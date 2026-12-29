@@ -7,8 +7,11 @@ answer is "cannot tell". Cannot tell is never taken as "older".
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import os
 import re
+import signal
 import uuid
 import weakref
 from pathlib import Path
@@ -26,20 +29,29 @@ class GitError(Exception):
     """The version could not be read; the text says what happened."""
 
 
-async def run(cwd: Path, *args: str, timeout: float = 120) -> tuple[int, str]:
+async def end(proc: asyncio.subprocess.Process) -> None:
+    """End a process started in a session of its own, and everything it started.
+
+    git leaves the network to helpers of its own; one that lives on can still
+    write into the checkout and keeps the output open. The wait is bounded.
+    """
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, signal.SIGKILL)
+    with contextlib.suppress(asyncio.TimeoutError):
+        await asyncio.wait_for(proc.wait(), 5)
+
+
+async def run(cwd: Path | str, *args: str, timeout: float = 120) -> tuple[int, str]:
     proc = await asyncio.create_subprocess_exec(
-        "git", *args, cwd=str(cwd),
+        "git", *args, cwd=str(cwd), start_new_session=True,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), timeout)
     except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
+        await end(proc)
         return -1, f"git {args[0]} did not finish within {timeout:.0f} s"
     except asyncio.CancelledError:
-        if proc.returncode is None:
-            proc.kill()
-            await proc.wait()
+        await end(proc)
         raise
     return proc.returncode or 0, out.decode("utf-8", errors="replace").strip()
 

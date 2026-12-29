@@ -125,10 +125,10 @@ export function useUpdates() {
         if (newest()) {
           setInfo(data);
           setFailed((now) => ({ ...now, info: false }));
-          setStatus(data.has_updates ? "A new version is available." : "You are up to date.");
+          // an answer without a look at the server says nothing about being up to date
+          if (data.fetch_error) setError(`Could not look for a new version: ${data.fetch_error}`);
+          else setStatus(data.has_updates ? "A new version is available." : "You are up to date.");
         }
-        // Clear any previous error on success
-        setError(null);
       } else {
         setError("Update check not available.");
       }

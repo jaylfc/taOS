@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from tinyagentos.cluster_update.git import turn
+from tinyagentos.cluster_update.git import fetch as git_fetch
 
 logger = logging.getLogger(__name__)
 
@@ -177,13 +177,7 @@ async def switch_to_branch(
 
     logger.info("update_runner: fetching origin/%s", branch)
     # `--` forces `branch` to be read as a refspec, never an option.
-    try:
-        async with turn(project_dir):
-            rc, out = await _run(["git", "fetch", "origin", "--", branch], project_dir)
-    except RuntimeError as exc:
-        logger.warning("update_runner: fetch failed: %s", exc)
-        return UpdateResult(previous_sha="", new_sha="", ok=False,
-                            message=f"Fetch failed — no changes applied. ({exc})")
+    rc, out = await git_fetch(project_dir, "origin", "--", branch)
     if rc != 0:
         logger.warning("update_runner: fetch returned non-zero: %s", out[:500])
         return UpdateResult(previous_sha="", new_sha="", ok=False,

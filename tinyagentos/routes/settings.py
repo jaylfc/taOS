@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import ipaddress
 import logging
@@ -22,7 +23,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from tinyagentos.auto_update import PREF_NAMESPACE, is_valid_branch_name, resolve_tracked_branch
-from tinyagentos.cluster_update.git import fetch as git_fetch
+from tinyagentos.cluster_update.git import end, fetch as git_fetch, turn
 from tinyagentos.config import save_config_locked, validate_config
 from tinyagentos.config_from_mapping import app_config_from_mapping
 from tinyagentos.data_snapshot import snapshot_data_dir
@@ -65,6 +66,7 @@ async def _run_capture(
     cwd: str | None = None,
     timeout: float | None = 600.0,
     env: dict[str, str] | None = None,
+    helpers_too: bool = False,
 ) -> tuple[int, str]:
     """Run a subprocess capturing combined stdout+stderr, with timeout.
 
@@ -93,6 +95,9 @@ async def _run_capture(
         Optional environment mapping for the child process. ``None`` (the
         default) inherits the parent environment unchanged; callers that
         need an override (e.g. uv's ``HOME``) pass a full env dict.
+    helpers_too:
+        Also end what the command started, on a timeout and when the caller is
+        cancelled. For a command that holds a checkout's turn.
     """
     proc = await asyncio.create_subprocess_exec(
         *cmd,
@@ -100,27 +105,26 @@ async def _run_capture(
         stderr=asyncio.subprocess.STDOUT,
         cwd=cwd,
         env=env,
+        start_new_session=helpers_too,
     )
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         return proc.returncode or 0, out.decode() if out else ""
     except asyncio.TimeoutError:
-        # Kill the subprocess so it doesn't leak. communicate() may have
-        # buffered some output before we hit the timeout but we can't
-        # safely retrieve it without potentially blocking again.  Don't
-        # rely on proc.wait() unbounded — on some Linux kernels the
-        # asyncio subprocess transport can hold a pipe FD open after
-        # SIGKILL, leaving wait() pending until manual reap (#323/#327
-        # CI flake).  So bound it.
-        try:
-            proc.kill()
-        except (ProcessLookupError, Exception):  # noqa: BLE001
-            pass
-        try:
-            await asyncio.wait_for(proc.wait(), timeout=2.0)
-        except (asyncio.TimeoutError, Exception):  # noqa: BLE001
-            pass
+        if helpers_too:
+            await end(proc)
+        else:
+            # Bounded: on some kernels the transport holds a pipe open after
+            # SIGKILL and wait() stays pending (#323/#327).
+            with contextlib.suppress(Exception):
+                proc.kill()
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(proc.wait(), timeout=2.0)
         return -1, f"[TIMEOUT after {timeout}s] cmd: {' '.join(cmd[:3])}..."
+    except asyncio.CancelledError:
+        if helpers_too:
+            await end(proc)
+        raise
 
 
 class ConfigUpdate(BaseModel):
@@ -1205,7 +1209,8 @@ async def _update_local_taosmd(request: Request, commit: str | None = None) -> d
     pull = ["git", "pull", "--ff-only"]
     if commit:   # the caller fetched it already, when it fixed the version
         pull = ["git", "merge", "--ff-only", commit]
-    rc, out = await _run_capture(pull, cwd=taosmd_dir)
+    async with turn(taosmd_dir):  # a pull fetches too
+        rc, out = await _run_capture(pull, cwd=taosmd_dir, helpers_too=True)
     if rc != 0:
         return {"error": f"taOSmd git pull failed: {out.strip()[-1500:]}"}
     announced = await _announce_taosmd_restart(
