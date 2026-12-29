@@ -8,7 +8,7 @@ from tinyagentos.config import load_config
 from tinyagentos.llm_gateway.resolve import routing_table
 from tinyagentos.scheduler.backend_catalog import BackendCatalog, BackendEntry
 
-from tests.test_routes_models import catalog_with_models, models_app, models_client  # noqa: F401
+from test_routes_models import catalog_with_models, models_app, models_client  # noqa: F401
 
 
 async def _add(client, name, port, priority):
