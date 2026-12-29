@@ -1,5 +1,6 @@
 // desktop/src/apps/StoreApp/BackendPillBar.tsx
 import { useMemo } from "react";
+import { FOCUS_INSET, FOCUS_OFF_FILL } from "@/components/look/styles";
 import { backendMeta } from "./backends";
 
 interface Props {
@@ -30,7 +31,7 @@ export function BackendPillBar({
 
   return (
     <div
-      className="flex gap-2 overflow-x-auto py-1.5 items-center"
+      className="-mx-1 flex gap-2 overflow-x-auto px-1 py-1.5 items-center"
       role="group"
       aria-label="Filter by backend"
     >
@@ -46,8 +47,8 @@ export function BackendPillBar({
             type="button"
             aria-pressed={isOn}
             onClick={() => toggle(b)}
-            className={`inline-flex h-[30px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3 text-xs font-semibold outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent max-md:h-11 ${
-              isOn ? "bg-accent text-on-accent" : "bg-shell-surface-active text-shell-text"
+            className={`inline-flex h-[30px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3 text-xs font-semibold max-md:h-11 ${
+              isOn ? `bg-accent text-on-accent ${FOCUS_OFF_FILL}` : `bg-shell-surface-active text-shell-text ${FOCUS_INSET}`
             }`}
           >
             <span aria-hidden="true">{meta.icon}</span>

@@ -11,7 +11,8 @@ import { useInstallEngine } from "./install-engine";
 import { useStore } from "./store-context";
 import { resolveRuntimeHostName } from "./runtime-host";
 import { openSite, projectSite } from "./use-app-menu";
-import { fitOf, line } from "./words";
+import { line } from "./words";
+import { useFit } from "./use-fit";
 import type { CatalogApp } from "./types";
 
 const FIT_TONE = { good: "text-shell-hue-green", slow: "text-shell-hue-orange", no: "text-shell-danger" };
@@ -37,7 +38,7 @@ export function DetailPage({ app, target, onBack }: { app: CatalogApp; target: s
   const host = store.runtimeHosts[app.id] ?? null;
   const hostName = app.installed ? resolveRuntimeHostName(host, store.installTargets) : null;
   const picked = store.installTargets.find((t) => t.name === (chosen.target ?? target));
-  const fit = fitOf(app, picked?.tier_id, !picked || picked.name === "local" ? undefined : picked.friendly_name ?? picked.label);
+  const fit = useFit(app, picked, chosen.variant ?? "auto");
   const site = projectSite(app);
   const variants = app.variants ?? [];
   const licence = app.weights_license || app.license;

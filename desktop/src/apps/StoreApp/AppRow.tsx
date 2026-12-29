@@ -25,11 +25,11 @@ export function AppRow({ app, target, canRemove, showVersion }: {
   const fit = compatVisuals(resolved);
   return (
     <div {...bind} data-testid={`store-row-${app.id}`} title={fit.tooltip || undefined} className="flex min-w-0 items-center gap-3.5 border-b border-shell-border py-[11px]">
-      <button type="button" tabIndex={-1} aria-hidden="true" onClick={() => store.openApp(app)} className="shrink-0 rounded-[13px]">
+      <button type="button" tabIndex={-1} aria-hidden="true" onClick={() => store.openApp(app, target)} className="shrink-0 rounded-[13px]">
         <AppIcon app={app} size={52} />
       </button>
       <div className="flex min-w-0 flex-1 flex-col">
-        <button type="button" aria-label={app.name} aria-description={line(app)} onClick={() => store.openApp(app)} className={cn("flex min-w-0 flex-col rounded-lg text-left max-md:min-h-11 max-md:justify-center", FOCUS)}>
+        <button type="button" aria-label={app.name} aria-description={line(app)} onClick={() => store.openApp(app, target)} className={cn("flex min-w-0 flex-col rounded-lg text-left max-md:min-h-11 max-md:justify-center", FOCUS)}>
           <span className="max-w-full truncate text-[15px] font-semibold leading-5 text-shell-text">{app.name}</span>
           <span className="max-w-full truncate text-[13px] leading-[18px] text-shell-text/70">{line(app)}</span>
         </button>

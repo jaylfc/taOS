@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Download } from "lucide-react";
 import { PillTabs, RoundButton, SearchField } from "@/components/look";
 import type { LatestVersion } from "@/lib/framework-api";
@@ -43,16 +43,22 @@ export function StoreShell(props: StoreProps & { phone?: boolean }) {
   } = props;
   const [section, setSection] = useState<SectionId>("discover");
   const [query, setQuery] = useState("");
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const [opened, setOpened] = useState<{ id: string; target: string } | null>(null);
+  const restore = useRef(false);
+  const tabs = useId();
   const opener = useRef<HTMLElement | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const detail = apps.find((a) => a.id === detailId);
+  const detail = apps.find((a) => a.id === opened?.id);
 
-  const goto = (s: SectionId) => { setSection(s); setDetailId(null); setQuery(""); };
-  const search = (q: string) => { setQuery(q); if (q) setDetailId(null); };
+  const goto = (s: SectionId) => { setSection(s); setOpened(null); setQuery(""); };
+  const search = (q: string) => { setQuery(q); if (q) setOpened(null); };
   useEffect(() => { if (scroller.current) scroller.current.scrollTop = 0; }, [section]);
-  // back from an app's page to the row that opened it
-  useEffect(() => { if (!detailId) opener.current?.focus(); }, [detailId]);
+  // back from an app's page to the row that opened it; only Back and Escape,
+  // since typing in the search also closes the page and must keep the focus
+  const back = () => { restore.current = true; setOpened(null); };
+  useEffect(() => {
+    if (!opened && restore.current) { restore.current = false; opener.current?.focus(); }
+  }, [opened]);
 
   const info: StoreInfo = {
     phone,
@@ -65,7 +71,7 @@ export function StoreShell(props: StoreProps & { phone?: boolean }) {
       if (app.type !== "agent-framework" || !newest) return 0;
       return agentList.filter((a) => a.framework === app.id && a.framework_version_sha && newest.sha !== a.framework_version_sha).length;
     },
-    openApp: (app) => { opener.current = document.activeElement as HTMLElement | null; setDetailId(app.id); },
+    openApp: (app, target) => { opener.current = document.activeElement as HTMLElement | null; setOpened({ id: app.id, target }); },
   };
 
   // The first machine, as Discover has always done; lists take the one picked in the filter.
@@ -74,9 +80,9 @@ export function StoreShell(props: StoreProps & { phone?: boolean }) {
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     // dialogs and menus sit outside this box and deal with their own Escape
-    if (e.key === "Escape" && detailId && !e.defaultPrevented && e.currentTarget.contains(e.target as Node)) {
+    if (e.key === "Escape" && opened && !e.defaultPrevented && e.currentTarget.contains(e.target as Node)) {
       e.preventDefault();
-      setDetailId(null);
+      back();
     }
   };
 
@@ -100,17 +106,17 @@ export function StoreShell(props: StoreProps & { phone?: boolean }) {
                   <RoundButton icon={Download} label="Installed" onClick={() => goto("installed")} />
                 </div>
                 <SearchField value={query} onChange={search} label="Search the Store" placeholder="Search the Store" />
-                <PillTabs label="Store sections" tabs={SECTIONS.map((s) => ({ id: s.id, label: s.label }))} active={section} onSelect={(id) => goto(id as SectionId)} />
+                <PillTabs id={tabs} label="Store sections" tabs={SECTIONS.map((s) => ({ id: s.id, label: s.label, panelId: `${tabs}-panel` }))} active={section} onSelect={(id) => goto(id as SectionId)} />
               </header>
             )}
             {/* kept while an app's page is open, so Back returns to the same place */}
-            <div ref={scroller} hidden={!!detail} className="min-h-0 flex-1 overflow-y-auto">
+            <div ref={scroller} hidden={!!detail} {...(phone ? { role: "tabpanel", id: `${tabs}-panel`, "aria-labelledby": `${tabs}-tab-${section}` } : {})} className="min-h-0 flex-1 overflow-y-auto">
               <StorePages {...props} section={section} query={query.trim()} phone={phone} target={first} listTarget={listTarget} onGoto={goto} />
             </div>
             {detail && (
               <div className="min-h-0 flex-1 overflow-y-auto">
                 <div className="mx-auto w-full max-w-[1000px] px-9 py-6 max-md:px-4">
-                  <DetailPage app={detail} target={section === "discover" || phone ? first : listTarget} onBack={() => setDetailId(null)} />
+                  <DetailPage app={detail} target={opened!.target} onBack={back} />
                 </div>
               </div>
             )}

@@ -12,6 +12,8 @@ export function ThemesPage({ query }: { query: string }) {
   const [installed, setInstalled] = useState<Theme[]>([]);
   const [error, setError] = useState(false);
   const active = useThemeStore((s) => s.activeThemeId);
+  // the theme that is on the page but whose save failed: it keeps its Apply
+  const [unsaved, setUnsaved] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -27,8 +29,9 @@ export function ThemesPage({ query }: { query: string }) {
   const q = query.toLowerCase();
   const rows = themes.filter((t) => t.name.toLowerCase().includes(q));
   const apply = (t: Theme) => {
+    setUnsaved(null);
     previewTheme(t.config, null);
-    keepTheme(t.theme_id, t.config);
+    void keepTheme(t.theme_id, t.config).then((saved) => { if (!saved) setUnsaved(t.theme_id); });
   };
 
   return (
@@ -36,6 +39,11 @@ export function ThemesPage({ query }: { query: string }) {
       <h2 className="m-0 text-2xl font-bold tracking-tight text-shell-text">Themes</h2>
       <p className="-mt-2 mb-0 text-sm text-shell-text/70">Pick the colours of taOS and its apps.</p>
       {error && <p role="alert" className="m-0 text-sm text-shell-hue-orange">Could not load installed themes. Showing built-in themes.</p>}
+      {unsaved && (
+        <p role="alert" className="m-0 text-sm text-shell-hue-orange">
+          {themes.find((t) => t.theme_id === unsaved)?.name} is on for now but could not be saved. Apply it again to retry.
+        </p>
+      )}
       {rows.length === 0 ? (
         <p className="py-10 text-center text-sm text-shell-text/70">No installed theme matches.</p>
       ) : (
@@ -54,7 +62,7 @@ export function ThemesPage({ query }: { query: string }) {
                   <span className="truncate text-[15px] font-semibold text-shell-text">{t.name}</span>
                   <span className="text-[13px] text-shell-text/70">{builtin.has(t.theme_id) ? "Built in" : "Installed"}</span>
                 </span>
-                {t.theme_id === active ? (
+                {t.theme_id === active && t.theme_id !== unsaved ? (
                   <span role="status" aria-label={`${t.name} in use`} className="px-2 text-[13px] font-semibold text-shell-hue-green">In use</span>
                 ) : (
                   <PillButton accessibleName={`Apply the ${t.name} theme`} onClick={() => apply(t)} className="h-[30px] max-md:h-11">Apply</PillButton>

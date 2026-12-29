@@ -37,7 +37,7 @@ export function IncompatibleToggle({ count, compatibleCount = 1, children }: Pro
           won't run on this hardware below. Pick a different device, or accept the warning to install anyway.
         </p>
       )}
-      <PillButton className="self-start" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <PillButton className="h-auto min-h-9 max-w-full self-start whitespace-normal py-2 text-left max-md:h-auto max-md:min-h-11" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         {none ? (open ? "Hide all" : "Show all") : `${open ? "Hide" : "Show"} ${count} model${count === 1 ? "" : "s"} that won't run on the selected devices`}
       </PillButton>
       {open && <div>{children}</div>}

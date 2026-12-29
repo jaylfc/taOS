@@ -10,7 +10,8 @@ export interface StoreInfo {
   recommendedFramework: string;
   /** Agents still on an older version of this framework. */
   affected: (app: CatalogApp) => number;
-  openApp: (app: CatalogApp) => void;
+  /** `target` is the machine of the list it was opened from. */
+  openApp: (app: CatalogApp, target: string) => void;
   /** A phone row only says Installed; the app's page has the actions. */
   phone?: boolean;
 }

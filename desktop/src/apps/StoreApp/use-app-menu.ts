@@ -7,12 +7,12 @@ export const projectSite = (app: CatalogApp) => (app.repo ? `https://github.com/
 export const openSite = (url: string) => window.open(url, "_blank", "noopener,noreferrer");
 
 /** Everything that can be done with one app. */
-export function useAppMenu(app: CatalogApp, target: string, onOpen?: (app: CatalogApp) => void) {
+export function useAppMenu(app: CatalogApp, target: string, onOpen?: (app: CatalogApp, target: string) => void) {
   const engine = useInstallEngine();
   return (): MenuItem[] => {
     const items: MenuItem[] = [];
     const state = engine.state(app.id);
-    if (onOpen) items.push({ label: "Look closer", action: () => onOpen(app) });
+    if (onOpen) items.push({ label: "Look closer", action: () => onOpen(app, target) });
     if (!app.installed) {
       items.push({ label: state.failed ? "Try again" : "Get", action: () => engine.install(app, target), disabled: state.busy });
     } else {

@@ -133,12 +133,20 @@ export async function restoreActiveTheme(): Promise<void> {
   }
 }
 
+const _kept = new Set<() => void>();
+/** Told whenever a theme is chosen, so a preview left open elsewhere can end. */
+export function onThemeKept(listener: () => void): () => void {
+  _kept.add(listener);
+  return () => { _kept.delete(listener); };
+}
+
 /** Makes a theme the person's choice. A colour set is applied here and leaves
  *  the wallpaper alone; any other theme has already been previewed on the page.
  *  Resolves false when the choice could not be saved. */
 export function keepTheme(themeId: string, cfg = builtinConfig(themeId)!): Promise<boolean> {
   _priorConfig = null;
   _previewing = false;
+  _kept.forEach((listener) => listener());
   watchSystemScheme();
   const colourSet = Boolean(cfg.colourSet);
   if (colourSet) applyThemeConfig(cfg);

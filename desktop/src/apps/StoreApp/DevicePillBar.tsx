@@ -1,4 +1,5 @@
 // desktop/src/apps/StoreApp/DevicePillBar.tsx
+import { FOCUS_INSET, FOCUS_OFF_FILL } from "@/components/look/styles";
 import { MachineLabel } from "@/components/MachineLabel";
 import { useMemo } from "react";
 import { X } from "lucide-react";
@@ -74,7 +75,7 @@ export function DevicePillBar({
 
   return (
     <div
-      className="flex gap-2 overflow-x-auto py-2 items-center"
+      className="-mx-1 flex gap-2 overflow-x-auto px-1 py-2 items-center"
       role="group"
       aria-label="Filter by device"
     >
@@ -94,8 +95,8 @@ export function DevicePillBar({
             aria-pressed={isOn}
             title={tooltip}
             onClick={() => toggle(d.name)}
-            className={`inline-flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[13px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${
-              isOn ? "bg-accent text-on-accent" : "bg-shell-surface-active text-shell-text"
+            className={`inline-flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[13px] font-semibold ${
+              isOn ? `bg-accent text-on-accent ${FOCUS_OFF_FILL}` : `bg-shell-surface-active text-shell-text ${FOCUS_INSET}`
             }`}
           >
             <span><MachineLabel row={d} fallback={d.friendly_name ?? d.label} /></span>

@@ -48,7 +48,6 @@ export function InstallProvider({ onInstall, onUninstall, children }: {
   const [states, setStates] = useState<Record<string, InstallState>>({});
   const [choices, setChoices] = useState<Record<string, Choice>>({});
   const [gates, setGates] = useState<Gate[]>([]);
-  const [submitting, setSubmitting] = useState(false);
   const running = useRef(new Set<string>());
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => () => { timers.current.forEach(clearTimeout); }, []);
@@ -137,6 +136,8 @@ export function InstallProvider({ onInstall, onUninstall, children }: {
   };
 
   const gate = gates[0];
+  // busy only with its own app: the next question must not wait for the last one
+  const submitting = gate ? (states[gate.app.id]?.busy ?? false) : false;
   const drop = () => setGates((g) => g.slice(1));
 
   return (
@@ -154,11 +155,9 @@ export function InstallProvider({ onInstall, onUninstall, children }: {
           appName={gate.app.name}
           detail={gate.detail}
           submitting={submitting}
-          onSave={async (code) => {
-            setSubmitting(true);
+          onSave={(code) => {
             drop();
-            await send(gate.app, gate.target, gate.variant, false, code);
-            setSubmitting(false);
+            void send(gate.app, gate.target, gate.variant, false, code);
           }}
           onDecline={drop}
         />
@@ -170,11 +169,7 @@ export function InstallProvider({ onInstall, onUninstall, children }: {
           weightsLicense={gate.license}
           text={gate.text}
           submitting={submitting}
-          onAccept={async () => {
-            setSubmitting(true);
-            await send(gate.app, gate.target, gate.variant, true);
-            setSubmitting(false);
-          }}
+          onAccept={() => void send(gate.app, gate.target, gate.variant, true)}
           onDecline={drop}
         />
       )}

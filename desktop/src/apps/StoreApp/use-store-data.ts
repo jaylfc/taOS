@@ -92,21 +92,6 @@ export function useStoreData() {
   }, [fetchCatalog]);
 
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch("/api/hardware", { headers: { Accept: "application/json" } });
-        const ct = res.headers.get("content-type") ?? "";
-        if (res.ok && ct.includes("application/json")) {
-          const data = await res.json();
-          if (!cancelled) setRecommendedFramework(String(data.recommended_framework ?? ""));
-        }
-      } catch { /* ignore */ }
-    })();
-    return () => { cancelled = true; };
-  }, []);
-
-  useEffect(() => {
     const modelIds = apps.filter((a) => a.type === "model").map((a) => a.id);
     if (modelIds.length === 0) return;
     let cancelled = false;
@@ -123,12 +108,16 @@ export function useStoreData() {
     return () => { cancelled = true; };
   }, [apps]);
 
-  useEffect(() => {
+  // What is said about the apps besides the catalogue; "Try again" asks it all again.
+  const fetchAbout = useCallback(() => {
+    fetch("/api/hardware", { headers: { Accept: "application/json" } })
+      .then((r) => r.ok ? r.json() : null).then((data) => { if (data) setRecommendedFramework(String(data.recommended_framework ?? "")); }).catch(() => {});
     fetchLatestFrameworks().then(setLatest).catch(() => {});
     fetch("/api/agents").then((r) => r.ok ? r.json() : []).then((j) => setAgentList(Array.isArray(j) ? j : (j?.agents ?? []))).catch(() => {});
     fetch("/api/apps/optional/catalog", { headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).then((data) => { if (Array.isArray(data?.apps)) setOptionalCatalog(data.apps); }).catch(() => {});
     refreshInstalled();
   }, [refreshInstalled]);
+  useEffect(() => { fetchAbout(); }, [fetchAbout]);
 
   const hydrated = useRef(false);
   useEffect(() => {
@@ -142,7 +131,7 @@ export function useStoreData() {
     hydrated.current = true;
   }, [installTargets, apps, userId, profileId]);
 
-  useEffect(() => { saveFilter(userId, profileId, { devices: selectedDevices, backends: selectedBackends }); }, [selectedDevices, selectedBackends, userId, profileId]);
+  useEffect(() => { if (hydrated.current) saveFilter(userId, profileId, { devices: selectedDevices, backends: selectedBackends }); }, [selectedDevices, selectedBackends, userId, profileId]);
 
   const handleInstall = useCallback((id: string) => {
     setApps((prev) => prev.map((a) => a.id === id ? { ...a, installed: true } : a));
@@ -158,6 +147,6 @@ export function useStoreData() {
   return {
     apps, loading, latest, agentList, installTargets, runtimeHosts, selectedDevices, setSelectedDevices,
     selectedBackends, setSelectedBackends, compatMap, optionalCatalog, recommendedFramework, handleInstall, handleUninstall,
-    offline, retry: () => { void fetchCatalog(); refreshInstalled(); },
+    offline, retry: () => { void fetchCatalog(); fetchAbout(); },
   };
 }

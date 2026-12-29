@@ -21,6 +21,7 @@ interface Props {
 export function ContextMenu({ x, y, items, onClose }: Props) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const chosen = useRef<{ label: string; index: number } | null>(null);
 
   // Close on outside click
   useEffect(() => {
@@ -33,13 +34,18 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
     return () => document.removeEventListener("mousedown", handler);
   }, [onClose]);
 
-  // Focus the first enabled menuitem on open, and refocus if items change while open
+  // Focus the first enabled item on open. Items rebuilt while open (a caller
+  // that re-renders, a label that changes) keep the focus where the person put
+  // it, so that Enter does not run another action.
   useEffect(() => {
-    const buttons = menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])');
-    if (buttons?.[0]) {
-      buttons[0].focus();
-      setActiveIndex(0);
-    }
+    const all = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+    const enabled = all.filter((b) => !b.disabled);
+    const was = chosen.current;
+    const same = was && (enabled.find((b) => b.dataset.label === was.label) ?? enabled.find((b) => b === all[was.index]));
+    const to = same || enabled[0];
+    if (!to) return;
+    to.focus();
+    setActiveIndex(enabled.indexOf(to));
   }, [items]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -141,6 +147,11 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
             key={i}
             role="menuitem"
             tabIndex={tabIndex}
+            data-label={item.label}
+            onFocus={(e) => {
+              const all = menuRef.current?.querySelectorAll('[role="menuitem"]') ?? [];
+              chosen.current = { label: item.label, index: Array.from(all).indexOf(e.currentTarget) };
+            }}
             onClick={() => {
               if (!item.disabled && item.action) {
                 item.action();

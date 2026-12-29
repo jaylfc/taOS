@@ -50,9 +50,11 @@ export function ListPage({ section, query, apps, incompatible, optional, target,
 }) {
   const [chip, setChip] = useState("all");
   const meta = SECTIONS.find((s) => s.id === section)!;
-  const chips = section === "apps" && !query ? APP_CHIPS.filter((c) => apps.some((a) => c.types.includes(a.type) || c.types.includes(a.category ?? ""))) : [];
+  const isOf = (types: string[]) => (a: CatalogApp) => types.includes(a.type) || types.includes(a.category ?? "");
+  const chips = section === "apps" && !query ? APP_CHIPS.filter((c) => [...apps, ...incompatible].some(isOf(c.types))) : [];
   const picked = chips.find((c) => c.id === chip);
-  const rows = picked ? apps.filter((a) => picked.types.includes(a.type) || picked.types.includes(a.category ?? "")) : apps;
+  const rows = picked ? apps.filter(isOf(picked.types)) : apps;
+  const unfit = picked ? incompatible.filter(isOf(picked.types)) : incompatible;
   const core = section === "updates" ? optional.filter((e) => e.installed && e.update_available) : [];
   const rowProps = { target, canRemove: !phone && section !== "discover", showVersion: section === "updates" };
   // Installed is grouped by kind, everything else is one list.
@@ -96,9 +98,9 @@ export function ListPage({ section, query, apps, incompatible, optional, target,
           </section>
         ))
       )}
-      {incompatible.length > 0 && (
-        <IncompatibleToggle count={incompatible.length} compatibleCount={rows.length}>
-          <RowGrid apps={incompatible} {...rowProps} />
+      {unfit.length > 0 && (
+        <IncompatibleToggle count={unfit.length} compatibleCount={rows.length}>
+          <RowGrid apps={unfit} {...rowProps} />
         </IncompatibleToggle>
       )}
     </div>

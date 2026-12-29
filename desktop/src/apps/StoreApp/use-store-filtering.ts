@@ -49,10 +49,11 @@ export function useStoreFiltering({ apps, query, section, installTargets, select
 
   // a remembered backend that is no longer on offer is let go
   useEffect(() => {
-    if (apps.length === 0) return;
+    // Themes lists no catalogue apps, which says nothing about a backend
+    if (apps.length === 0 || section === "themes") return;
     const offered = new Set(availableBackends);
     if (selectedBackends.some((b) => !offered.has(b))) onBackendsChange?.(selectedBackends.filter((b) => offered.has(b)));
-  }, [apps, availableBackends, selectedBackends, onBackendsChange]);
+  }, [apps, section, availableBackends, selectedBackends, onBackendsChange]);
 
   return { filtered, incompatible, availableBackends, selectedDeviceObjs };
 }

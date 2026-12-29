@@ -34,6 +34,7 @@ beforeEach(() => {
     if (u === "/api/store/installed-v2") return json({ installed: [] });
     if (u === "/api/agents" || u === "/api/themes") return json([]);
     if (u === "/api/store/install-v2") return json({ status: "installed" });
+    if (u === "/api/preferences/themes") return json({ ok: true });
     if (u === "/api/store/uninstall") return uninstallStatus === 200 ? json({ status: "ok" }) : json({ error: "It is in use" }, uninstallStatus);
     return new Response(null, { status: 404 });
   }));
@@ -70,7 +71,7 @@ describe("Store sections", () => {
     await open("Themes");
     fireEvent.click(screen.getByRole("button", { name: "Apply the taOS Light theme" }));
     await waitFor(() => expect(calls.some((c) => c.url === "/api/preferences/themes" && c.method === "PUT" && c.body.active_theme_id === "light")).toBe(true));
-    expect(screen.getByRole("status", { name: "taOS Light in use" })).toBeInTheDocument();
+    expect(await screen.findByRole("status", { name: "taOS Light in use" })).toBeInTheDocument();
   });
 });
 
