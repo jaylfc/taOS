@@ -8,9 +8,11 @@ import subprocess
 import sys
 
 from . import apply, caller, check, manifest, prove, repair, restart, session, signins, status, switch, temperature
+from . import trial, unattended
 from .config import Config, UpdateError
 
-VERBS = ("status", "check", "install", "back", "recover")
+VERBS = ("status", "check", "install", "back", "recover", "watch")
+WATCHER = "taos-update-trial.service"
 UNIT = "taos-update-apply"
 PROGRAM = "/usr/lib/taos/update/taos-desktop-update"
 
@@ -51,10 +53,20 @@ def hooks(cfg: Config) -> apply.Hooks:
     def lost(c, step):
         return session.lost_components(c, step, restart.desktop_user(c, uid, caller.seat_owner))
 
+    def unknown(c):
+        return restart.multiple_desktops(c) and restart.desktop_user(c, uid, caller.seat_owner) is None
+
+    def watch(c):
+        # covered without it: the boot unit judges the same trial, later
+        if subprocess.run(["/usr/bin/systemctl", "restart", "--no-block", WATCHER]).returncode != 0:
+            print("The sign-in watch did not start; the next start of the computer judges the update.",
+                  file=sys.stderr)
+
     pacer = temperature.Pacer(cfg)
     return apply.Hooks(health=health, prove=prove.prove, session=session_step, pace=pacer, who=who, lost=lost,
                        desktop=lambda c: target[0], idle=restart.nobody, multiple=restart.multiple_desktops,
-                       repair=lambda: repair.configure(cfg))
+                       repair=lambda: repair.configure(cfg), out=restart.signed_out, by_app=uid is not None,
+                       unknown=unknown, programs=prove.programs, watch=watch)
 
 
 def main(argv: list | None = None, cfg: Config | None = None) -> int:
@@ -70,7 +82,7 @@ def main(argv: list | None = None, cfg: Config | None = None) -> int:
         print(json.dumps(status.status(cfg) if verb == "status" else check.check(cfg)))
         return 0
     if os.geteuid() != 0:
-        print("This needs to run as the system administrator.", file=sys.stderr)
+        print(f"This needs to run as the system administrator: sudo {PROGRAM} {' '.join(args)}", file=sys.stderr)
         return 77
     os.umask(0o022)
     if (uid := _caller_uid()) is not None and (code := _detach(args, uid)) >= 0:
@@ -78,6 +90,8 @@ def main(argv: list | None = None, cfg: Config | None = None) -> int:
     try:
         if verb == "install":
             apply.install(cfg, args[1], hooks(cfg))
+        elif verb == "watch":
+            return unattended.run(cfg)
         elif verb == "back":
             print(apply.back(cfg, hooks(cfg)))
         else:
@@ -86,8 +100,11 @@ def main(argv: list | None = None, cfg: Config | None = None) -> int:
             finally:      # not while a half done update is still to be finished: that writes session files too
                 boot_id = signins.read_boot_id(cfg)
                 if not switch.journal_path(cfg).exists() and session.boot_check(cfg, journal=signins.read_journal,
-                                                                                 boot_id=boot_id):
-                    status.add_history(cfg, "session package put back: no sign-in since it was installed", None, None)
+                                                                                boot_id=boot_id):
+                    # a signed-out update says in its own words how it ended
+                    if status.history(cfg, 1)[0]["result"] not in (trial.WENT_BACK, trial.NO_START):
+                        status.add_history(cfg, "session package put back: no sign-in since it was installed", None,
+                                           None)
     except UpdateError as exc:
         print(str(exc), file=sys.stderr)
         return 1

@@ -134,6 +134,11 @@ def nobody(cfg: Config, version: Path) -> bool:
     return not any(checkable(cfg, int(p.name), version) for p in (cfg.root / "run/user").glob("[0-9]*"))
 
 
+def signed_out(cfg: Config) -> bool:
+    """No desktop anywhere has a piece that stays running: an update then waits for the next sign-in."""
+    return not any(set(running(cfg, int(p.name))) - ONESHOT for p in (cfg.root / "run/user").glob("[0-9]*"))
+
+
 def desktop_user(cfg: Config, asked: int | None, seat_owner) -> int | None:
     """Whose desktop to restart: the caller's, else the only one running, else the one at the screen."""
     if asked is not None and running(cfg, asked):

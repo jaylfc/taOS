@@ -9,6 +9,11 @@ from pathlib import Path
 from . import files, layout, session, signins, status
 from .config import Config
 
+INSTALLED = "Installed. It starts at the next sign-in."
+STARTED = "It started at the sign-in."
+WENT_BACK = "It did not start at the sign-in, so the desktop went back to what you had."
+NO_START = "No sign-in worked since the update, so the desktop went back to what you had."
+
 
 CONFIRM_BOOTS = 3   # the second boot after it was installed, with nobody signed in since
 def _guard(cfg: Config) -> Path:
@@ -42,8 +47,25 @@ def drop_trial(cfg: Config) -> None:
     _guard(cfg).unlink(missing_ok=True)
 
 
+def confirmed(cfg: Config) -> bool:
+    state = files.read_json(_guard(cfg))
+    return state is not None and _confirmed(cfg, state)
+
+
+def waiting(cfg: Config) -> dict | None:
+    """The trial still to be judged. One that a sign-in has confirmed is ended here."""
+    state = files.read_json(_guard(cfg))
+    if state is None or not _confirmed(cfg, state):
+        return state
+    if state.get("signed_out"):      # said before the guard goes: a cut repeats the line, never loses it
+        status.add_history(cfg, STARTED, None, None)
+        status.progress(cfg, "done", percent=100, message=STARTED)
+    _guard(cfg).unlink()             # before its proof is removed: a cut here must not undo a confirmed package
+    return None
+
+
 def installed_boot_guard(cfg: Config, txn: str, uid: int | None = None, current_from: str | None = None,
-                         boot: str | None = None, after: str | None = None) -> None:
+                         boot: str | None = None, after: str | None = None, signed_out: bool = False) -> None:
     """The session files changed (an update or a Go back) and they apply at the next sign-in, so the restart check
     cannot see them. Watch for one.
 
@@ -53,10 +75,7 @@ def installed_boot_guard(cfg: Config, txn: str, uid: int | None = None, current_
     failed sign-in): the start in which the update was installed is judged from the cursor on. A guard whose
     `boot` is null, the boot id could not be read while arming (tsk-xnavhn PR3 review point 16), counts the
     start of the install, as a guard written by the installed version does; the caller says so in the log."""
-    state = files.read_json(_guard(cfg))
-    if state is not None and _confirmed(cfg, state):
-        _guard(cfg).unlink()      # before its proof is removed: a cut here must not undo a confirmed package
-        state = None
+    state = waiting(cfg)
     confirm = cfg.state_dir / "confirm"
     shutil.rmtree(confirm, ignore_errors=True)
     confirm.mkdir(parents=True)
@@ -77,6 +96,8 @@ def installed_boot_guard(cfg: Config, txn: str, uid: int | None = None, current_
              "seen": state.get("seen", 0) if state else 0, "boot": boot}   # boot null when unreadable (point 16)
     if after is not None:
         guard["after"] = after
+    if signed_out or (state or {}).get("signed_out"):      # still nobody has had a desktop from this chain
+        guard.update(signed_out=True, armed={"boot": boot, "after": after})
     files.write_json(_guard(cfg), guard)
 
 
@@ -88,11 +109,8 @@ def disarm(cfg: Config, txn: str) -> None:
 
 def boot_check(cfg: Config, journal=None, boot_id: str | None = None) -> bool:
     """At boot: True when an unconfirmed session package was put back to what was there before."""
-    state = files.read_json(_guard(cfg))
+    state = waiting(cfg)
     if state is None:
-        return False
-    if _confirmed(cfg, state):
-        _guard(cfg).unlink()
         return False
     # point 3: judge the start that JUST ENDED, the boot id the guard holds (the start in which the update
     # was installed), not the one running now. A guard whose "boot" is null (the boot id could not be read
@@ -102,6 +120,12 @@ def boot_check(cfg: Config, journal=None, boot_id: str | None = None) -> bool:
     guard_boot = state.get("boot")
     if boot_id is not None and guard_boot == boot_id:
         return False   # already judged this start: no second count
+    elif state.get("signed_out") and journal is not None and boot_id is not None and guard_boot is not None:
+        from . import unattended
+        verdict = unattended.judge(cfg, journal, guard_boot, state.pop("after", None))
+        if verdict == "failed":          # no waiting for more starts: the next try must get a desktop
+            return restore(cfg, state, WENT_BACK)
+        counts = verdict == "unknown"
     elif guard_boot is None:
         counts = True   # unreadable or old-format guard: this start counts
     elif journal is not None and boot_id is not None:
@@ -129,6 +153,12 @@ def boot_check(cfg: Config, journal=None, boot_id: str | None = None) -> bool:
     # the 10th start: put back in any case (a login screen drawn but taking no input must not hold the PC)
     if state["seen"] >= signins.SEEN_LIMIT:
         status.add_history(cfg, "put back after ten starts without a sign-in", None, None)
+    return restore(cfg, state, NO_START if state.get("signed_out") else None)
+
+
+def restore(cfg: Config, state: dict, said: str | None) -> bool:
+    """Put back what was there before the first change nobody signed in to. `said` is the history line for a
+    signed-out update; None keeps the ordinary one."""
     undo = cfg.state_dir / "undo" / state["txn"]
     if not undo.is_dir():
         # the folder is gone: say so in the history, not success (tsk-xnavhn point 5)
@@ -162,14 +192,20 @@ def boot_check(cfg: Config, journal=None, boot_id: str | None = None) -> bool:
         if before is not None:
             status.write_installed(cfg, before)
         session.at("guard-record")
-        status.add_history(cfg, "the version went back by itself after an update nobody confirmed", None, None)
-    # 4. session files
-    session.restore_tree(cfg, undo)
+        if said is None:
+            status.add_history(cfg, "the version went back by itself after an update nobody confirmed", None, None)
+    # 4. session files: newest change first, so the oldest copy wins where two changes touched the same file, and a
+    # first change without a session package does not leave a later one's in place
+    for txn in reversed(state.get("txns") or [state["txn"]]):
+        session.restore_tree(cfg, cfg.state_dir / "undo" / txn)
     # what the LATER changes saved is a copy of the package nobody could sign in with: Go back never offers it
     for later in state.get("txns", [])[1:]:
         saved = cfg.state_dir / "undo" / later / "session.json"
         if saved.is_file():
             os.replace(saved, saved.with_name("session.json.untried"))
     # 5. the guard is removed last, so a cut between any step above and here repeats at the next boot
+    if said is not None:
+        status.add_history(cfg, said, None, None)
+        status.progress(cfg, "done", percent=100, message=said)
     _guard(cfg).unlink()
     return True

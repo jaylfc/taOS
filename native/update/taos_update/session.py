@@ -153,16 +153,19 @@ def _member(deb: Path, path: str) -> bytes | None:
 
 
 class Restore:
-    """"Go back": put the kwin folder as it was before the update being undone."""
+    """"Go back": put the kwin folder as it was before the update being undone, or before several of them (oldest
+    first), which is how two updates nobody signed in to are undone in one step."""
 
-    def __init__(self, cfg: Config, source: Path):
-        self.cfg, self.source = cfg, source
+    def __init__(self, cfg: Config, *sources: Path):
+        self.cfg, self.sources = cfg, sources
 
     def save(self, undo: Path) -> None:
-        save_tree(self.cfg, undo, also=set(files.read_json(self.source / "session.json", {})))
+        saved = [set(files.read_json(source / "session.json", {})) for source in self.sources]
+        save_tree(self.cfg, undo, also=set().union(*saved))
 
     def apply(self, undo: Path) -> None:
-        restore_tree(self.cfg, self.source)
+        for source in reversed(self.sources):
+            restore_tree(self.cfg, source)
 
 
 class Install:
@@ -250,13 +253,19 @@ def lost_components(cfg: Config, step_, uid: int | None) -> list:
     return sorted(now - after - AUTOMATIC - off)
 
 
+def will_install(cfg: Config, manifest: dict) -> bool:
+    """Whether this update brings a session package that has to be installed. Answerable before any download."""
+    deb = manifest.get("session_deb")
+    have = installed_version(cfg) if deb else None
+    return have is not None and (have != deb["version"] or _stale(cfg).exists())
+
+
 def step(cfg: Config, manifest: dict, downloads: Path, pace, previous_components=None):
     """The session step this update needs, or None. The package is downloaded and checked before anything changes."""
     from . import fetch
-    deb = manifest.get("session_deb")
-    have = installed_version(cfg) if deb else None
-    if have is None or (have == deb["version"] and not _stale(cfg).exists()):
+    if not will_install(cfg, manifest):
         return None
+    deb = manifest["session_deb"]
     path = downloads / "session.deb"
     fetch.large(cfg.release_url(manifest["release"], deb["name"]), path, deb["sha256"], pace)
     fields = _run(["dpkg-deb", "-f", str(path), "Package", "Version"], "Reading the session package")
