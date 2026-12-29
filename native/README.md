@@ -232,6 +232,23 @@ The Machines page, reached with the same segmented control, lists each cluster m
 
 Covered by `apps_tst_cluster_logic`, `apps_tst_cluster_ui` and `apps_tst_cluster_touch`.
 
+## Memory
+
+The native Memory app (`apps/memory`, `taos-memory`) shows whether memory works, the sorted sessions, how
+sorting works, each agent's memory settings and the service's settings. `apps/PARITY-memory.md` lists what
+it matches and what differs.
+
+Deep links: `--page overview|sessions|how|agents|settings`, `--item <session number or agent name>`,
+`--date YYYY-MM-DD`, `--query <words>`, `--sheet model|service|rebuild`. Sorting, rebuilding and every
+setting are offered to administrators only; rebuilding asks first. A failed read is said in the app's own
+words; the controller's error text, which can carry paths, is not shown.
+`apps/memory/tests/shots.sh <build dir> <out dir> [full|short] [theme ...]` draws the pictures against the
+fake controller.
+
+The client half is `taos-client/src/memory.rs` (the `memory.*` operations of the C ABI and `Taos::Memory` in
+Qt), tested against `testing/fake_memory.py`. A store the controller does not have is sent as `{}` and is
+`null` to the faces, never zero. No operation deletes a record.
+
 ## Routines
 
 The native Routines app (`apps/routines`, `taos-routines`) is where the controller's scheduled routines are looked after. Its engine (`RoutinesEngine`) holds what each row and page says and every change; `src/cron.cpp` reads cron as the controller does (UTC) and words it in the computer's time; the QML only shows and calls. `apps/PARITY-routines.md` lists what it matches, what the controller does not do, and the client operation behind each change.
@@ -243,6 +260,10 @@ Every `/api/tasks` route is admin only. Tests: `ctest -R routines`, against `app
 The native Models app (`apps/models`, `taos-models`) holds the models on your computers, the online AI services and the offline model; `taos-providers` still works and opens it on Cloud services. The provider engine (`ProvidersEngine`) holds what each row and page says and every change; the QML only shows and calls. `apps/PARITY-models.md` and `apps/PARITY-providers.md` list what it matches and the client operations behind each change, so an agent can do the same.
 
 A key is an argument of one call and is never a property or part of any text. Replacing a key that other providers use gives this provider its own unless the person asks to change it for all of them. A list request asks every provider and can take over ten seconds, so there is only one in flight, the last list stays on the screen, and what the controller has just taken is shown at once; the order of a provider is the exception, it is shown as the controller then reports it. A message about one provider is shown under that provider only. Tests: `ctest -R 'apps_tst_(models|providers)'`, against `apps/models/tests/fake_providers_controller.py`.
+
+## Calendar
+
+The native Calendar app (`apps/calendar`, `taos-calendar`) shows day, week, month and a phone layout over the controller's calendars and events. `CalendarEngine` (C++) does the loading, the layout of overlapping events, time zones (local time on screen, the event keeps its own zone, days with a clock change have 23 or 25 hours), every change and the undo; the QML only shows and calls. Writes carry the event's `version`; a 409 reads the event again and keeps what was typed. `calendar.event_*` frames on the OS stream reload the range. Calendar operations of the client: `calendar.*` (see `taos-client-ffi/README.md`). Parity and what is missing: `apps/PARITY-calendar.md`. Tests: `ctest -R apps_tst_calendar`, against `testing/fake_calendar.py`; pictures: `apps/calendar/tests/shots.sh`.
 
 ## Controller behaviours the typed API accounts for
 
@@ -581,8 +602,9 @@ focus ring.
 | `ListDetail` | A list beside one open item: `list`, `detail`, `detailOpen`, `detailTitle`, signal `backRequested` (the owner closes). It decides by its own width with `Look.isCompact`; narrow shows one pane with a back control, and the open item keeps its state. |
 | `ConfirmSheet` | A shared dialog that asks for confirmation with `title`, `detail`, `confirmText`, `destructive`, `busy` and `errorText`. Emits `accepted` and `rejected`. Regular and wider: a centred dialog up to 420 px. Compact: a sheet from the bottom, full width. Focus starts on Cancel when destructive. Tab stays inside, Escape and a press outside reject, and focus returns to the control that opened it. `accepted` does not close it: the owner sets `busy` while it works, then calls `close()` or sets `errorText`. |
 | `ColorLabel` | A dot and a word in one of `Look.hue()`'s colours. |
+| `FormSheet` | The form box of an app (title, fields, buttons as children): a centred card when wide, a sheet from below under 720 px. `boxWidth`, `busy` (no dismissal while saving), `dismiss()`, `boxName` (the box's objectName). Used by Models and Calendar. |
 | `TaosSwitch` | An on and off switch, 46 by 28. `label` is its spoken name, `flipped(on)` fires only when the person changes it. |
-| `Segmented { pill: true }` | Fully round, the choice on the window ground. `fill` shares the width and wraps long words; `held` leaves the choice to its binding, so a refused save never shows. |
+| `Segmented { pill: true }` | Fully round, the choice on the window ground. `fill` shares the width and wraps long words; `held` leaves the choice to its binding, so a refused save never shows. A segment may carry its own `objectName`. |
 | `TaosField { pill: true }`, `TaosCombo { pill: true }` | Fully round on the quiet control fill. |
 
 ```qml

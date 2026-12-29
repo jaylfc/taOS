@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Memory
+Comment=What your agents remember, and how it is sorted
+Exec=taos-memory %U
+Icon=my.taos.memory
+Terminal=false
+Categories=Utility;
+StartupWMClass=my.taos.memory
+StartupNotify=true
+SingleMainWindow=true
+X-taOS-AppId=my.taos.memory

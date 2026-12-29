@@ -462,5 +462,8 @@ fn set_base_url_repoints_the_client_and_rejects_bad_urls() {
 #[path = "support/files.rs"]
 mod files;
 
+#[path = "support/memory.rs"]
+mod memory;
+
 #[path = "support/providers.rs"]
 mod providers;

@@ -78,6 +78,34 @@ Reply *Models::deleteModel(const QString &modelId) const
     return m_c->call(u"models.delete"_s, {{u"model_id"_s, modelId}});
 }
 
+Reply *Memory::capabilities() const { return m_c->call(u"memory.capabilities"_s); }
+Reply *Memory::stats() const { return m_c->call(u"memory.stats"_s); }
+Reply *Memory::catalogStats() const { return m_c->call(u"memory.catalog_stats"_s); }
+Reply *Memory::sessionsOn(const QString &date) const { return m_c->call(u"memory.sessions_on"_s, {{u"date"_s, date}}); }
+Reply *Memory::search(const QString &query) const { return m_c->call(u"memory.search"_s, {{u"query"_s, query}}); }
+Reply *Memory::session(int id) const { return m_c->call(u"memory.session"_s, {{u"id"_s, id}}); }
+Reply *Memory::index(const QJsonObject &what) const { return m_c->call(u"memory.index"_s, what); }
+Reply *Memory::rebuild() const { return m_c->call(u"memory.rebuild"_s); }
+Reply *Memory::settings() const { return m_c->call(u"memory.settings"_s); }
+Reply *Memory::settingsSchema() const { return m_c->call(u"memory.settings_schema"_s); }
+Reply *Memory::setSettings(const QJsonObject &changes) const
+{
+    return m_c->call(u"memory.set_settings"_s, {{u"changes"_s, changes}});
+}
+Reply *Memory::model() const { return m_c->call(u"memory.model"_s); }
+Reply *Memory::setModel(const QString &model) const
+{
+    return m_c->call(u"memory.set_model"_s,
+                     model.isEmpty() ? QJsonObject{{u"clear"_s, true}} : QJsonObject{{u"model"_s, model}});
+}
+Reply *Memory::endpoint() const { return m_c->call(u"memory.endpoint"_s); }
+Reply *Memory::setEndpoint(const QString &url) const { return m_c->call(u"memory.set_endpoint"_s, {{u"url"_s, url}}); }
+Reply *Memory::agentConfig(const QString &name) const { return m_c->call(u"memory.agent_config"_s, {{u"name"_s, name}}); }
+Reply *Memory::setAgentConfig(const QString &name, const QJsonObject &config) const
+{
+    return m_c->call(u"memory.set_agent_config"_s, {{u"name"_s, name}, {u"config"_s, config}});
+}
+
 Reply *Providers::types() const { return m_c->call(u"providers.types"_s); }
 Reply *Providers::list() const { return m_c->call(u"providers.list"_s); }
 Reply *Providers::test(const QString &type, const QString &url) const
@@ -262,6 +290,44 @@ Reply *Files::download(const QString &location, const QString &path, const QStri
 {
     return m_c->call(u"files.download"_s,
                      {{u"location"_s, location}, {u"path"_s, path}, {u"dest"_s, dest}, {u"overwrite"_s, overwrite}});
+}
+Reply *Calendar::calendars() const { return m_c->call(u"calendar.calendars"_s); }
+Reply *Calendar::createCalendar(const QJsonObject &body) const
+{
+    return m_c->call(u"calendar.create_calendar"_s, {{u"body"_s, body}});
+}
+Reply *Calendar::events(const QString &start, const QString &end) const
+{
+    return m_c->call(u"calendar.events"_s, {{u"start"_s, start}, {u"end"_s, end}});
+}
+Reply *Calendar::event(const QString &id) const { return m_c->call(u"calendar.event"_s, {{u"id"_s, id}}); }
+Reply *Calendar::createEvent(const QJsonObject &body) const
+{
+    return m_c->call(u"calendar.create_event"_s, {{u"body"_s, body}});
+}
+Reply *Calendar::updateEvent(const QString &id, const QJsonObject &body) const
+{
+    return m_c->call(u"calendar.update_event"_s, {{u"id"_s, id}, {u"body"_s, body}});
+}
+Reply *Calendar::moveEvent(const QString &id, const QJsonObject &body) const
+{
+    return m_c->call(u"calendar.move_event"_s, {{u"id"_s, id}, {u"body"_s, body}});
+}
+Reply *Calendar::deleteEvent(const QString &id, const QString &occurrence, qint64 version) const
+{
+    QJsonObject args{{u"id"_s, id}};
+    if (!occurrence.isEmpty())
+        args.insert(u"occurrence"_s, occurrence);
+    if (version > 0)
+        args.insert(u"version"_s, version);
+    return m_c->call(u"calendar.delete_event"_s, args);
+}
+Reply *Calendar::restoreEvent(const QString &id, const QString &occurrence) const
+{
+    QJsonObject args{{u"id"_s, id}};
+    if (!occurrence.isEmpty())
+        args.insert(u"occurrence"_s, occurrence);
+    return m_c->call(u"calendar.restore_event"_s, args);
 }
 Reply *Files::downloadPath(const QString &apiPath, const QString &dest, bool overwrite) const
 {
