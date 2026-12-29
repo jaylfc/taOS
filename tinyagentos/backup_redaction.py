@@ -25,6 +25,7 @@ made before this change carry real values and restore unchanged.
 from __future__ import annotations
 
 import re
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -54,7 +55,14 @@ def _is_secret_key(key: str) -> bool:
     tokens = [t.lower() for part in _SPLIT_RE.split(key) for t in _CAMEL_RE.split(part) if t]
     if any(t in _SECRET_WORDS for t in tokens):
         return True
-    return any(f"{a}_{b}" in _SECRET_WORDS for a, b in zip(tokens, tokens[1:]))
+    return any(f"{a}_{b}" in _SECRET_WORDS for a, b in pairwise(tokens))
+
+
+def _always_secret(parent: str, key: str) -> bool:
+    """Env values (bar locale/zone/terminal) and webhook URLs, whatever the name."""
+    if parent == "env":
+        return key not in _ENV_KEEP and not key.startswith("LC_")
+    return parent == "webhooks[]" and key == "url"
 
 
 def _mask_shapes(text: str) -> str:
@@ -71,12 +79,8 @@ def _redact(value: Any, path: str, out: list[str], *, secret: bool = False,
         for k, v in value.items():
             ks = str(k)
             child = f"{path}.{ks}" if path else ks
-            if parent == "env" and ks not in _ENV_KEEP and not ks.startswith("LC_"):
-                res[k] = _redact(v, child, out, secret=True, parent=ks)
-            elif parent == "webhooks[]" and ks == "url":
-                res[k] = _redact(v, child, out, secret=True, parent=ks)
-            else:
-                res[k] = _redact(v, child, out, secret=secret or _is_secret_key(ks), parent=ks)
+            is_secret = secret or _always_secret(parent, ks) or _is_secret_key(ks)
+            res[k] = _redact(v, child, out, secret=is_secret, parent=ks)
         return res
     if isinstance(value, list):
         item_parent = f"{parent}[]" if parent else ""
