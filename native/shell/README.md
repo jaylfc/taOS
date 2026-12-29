@@ -55,18 +55,32 @@ Data classes (C++, exposed to QML as singletons in module `Taos.Bar`):
 
 The focused window's menus stand in the bar after its app's name (`bar/src/appmenu`).
 
-| Kind of program | What the bar shows |
-|---|---|
-| taOS apps | their menus, served by the shared app window (`common/menu/menuexporter.h`) |
-| Qt and KDE programs on Qt 6.9 or older (Debian 13's own) | their menu bar |
-| Qt 6.10 or newer, GTK, anything else | the menu under the app's name: About and Settings when the desktop entry declares them, Hide, Quit |
+| Kind of program | Menus of other programs off (default) | On |
+|---|---|---|
+| taOS apps | their menus, in the bar | the same |
+| Qt and KDE programs on Qt 6.9 or older (Debian 13's own) | their own menu bar, in their window | in the bar |
+| Qt 6.10 or newer on Wayland | their own menu bar, in their window | **no menu anywhere** (see below) |
+| GTK and programs that export no menu | the menu under the app's name | the same |
 
-The bar owns `com.canonical.AppMenu.Registrar`; a program registers its menu there. Which window it belongs to
-comes from the bus (the process of the connection) and the window bridge (the process of each window), so only
-windows of this computer qualify (not app groups or containers), and when several menus of one process cannot
-be matched with certainty the window gets the small menu. Registrations are kept in
-`$XDG_RUNTIME_DIR/taos-bar-menus.json`. No KWin permission is used: the menus of Qt 6.10+ programs would need
-`org_kde_plasma_window_management`, which would let the bar control every window, so it is not asked for.
+The menu under the app's name holds About and Settings when the desktop entry declares them, Hide and Quit.
+
+Two names, one object (`/com/canonical/AppMenu/Registrar`, interface `com.canonical.AppMenu.Registrar`):
+
+- `org.taos.AppMenu.Registrar` is taOS's own name. taOS apps register there (`common/menu/menuexporter.h`); the
+  bar owns it while the top bar draws menus.
+- `com.canonical.AppMenu.Registrar` is the name other programs look for. The bar takes it only while "Menus of
+  other programs too" is on. A Qt program asks once, at its start, whether that name has an owner, and if so
+  drops its in-window menu bar. Qt 6.9 and older then register with the owner. Qt 6.10 and newer register only on
+  X11; on Wayland they give the menu to KWin alone, which hands it on only to a program allowed to control every
+  window (`org_kde_plasma_window_management`). The bar does not ask for that, so with the switch on those
+  programs have no menu until the switch is off and they are restarted.
+
+Which window a menu belongs to comes from the bus (the process of the connection) and the window bridge (the
+process of each window), so only windows of this computer qualify (not app groups or containers). Menus of the
+focused window's process that no window can be named for are offered inside the menu under the app's name, as
+"Menus of <app>'s other windows", never as the window's own titles. Registrations are kept in
+`$XDG_RUNTIME_DIR/taos-bar-menus.json`. A window that asks not to be captured counts as private: the bar shows
+nothing for it.
 
 Every taOS app gets File, Edit, View, Window and Help from the shared window (`Taos.Style` `TaosAppMenu.qml`);
 an app adds its own through `TaosWindow.appMenus` and `menuTriggered(id)`. While the bar shows them the window
@@ -87,21 +101,22 @@ A press is sent only when the window the row was drawn for is still focused. Lim
 The bar is the status notifier watcher and host (`bar/src/tray`, `org.kde.StatusNotifierWatcher`). Icons stand after
 the bar's own plugins and before the clock. A click runs the icon (or opens its menu where it only has a menu), a
 right click or the Menu key opens the menu, a middle click is the secondary action, and an icon that asks for
-attention has a dot; its name is read to assistive tech. An icon is gone as soon as its program leaves the bus. From
+attention has a dot (a "-symbolic" icon takes the bar's text colour); its name is read to assistive tech. An icon is gone as soon as its program leaves the bus. From
 a program: at most 32 icons (8 a program), 64 characters of name, pictures up to 256x256, icons by theme name or a
 checked theme folder, never a file path. Nothing is shown or pressed while the desktop is locked.
 
 ### Menu and icon settings, and the command
 
-Settings > Desktop > Top bar, or `~/.config/taos/bar.json` (`globalMenu`, `statusIcons`, `statusOrder`), followed
-live. With menus off the bar frees the registrar and every program draws its own menus again. New icons are added
-to the end of the order. The same from a terminal or an agent, through the running bar (refused while locked):
+Settings > Desktop > Top bar, or `~/.config/taos/bar.json` (`globalMenu`, `foreignMenus`, `statusIcons`,
+`statusOrder`, `statusNames`), followed live. With menus off, taOS apps take theirs back at once; a program that
+already handed its menu over keeps it in the bar, because it cannot take it back before a restart. New icons are
+added to the end of the order; when 64 are kept, the oldest one that is not running is forgotten. The same from a terminal or an agent, through the running bar (refused while locked):
 
     taos-bar menu list                       # JSON: app, serial, menus and their rows
     taos-bar menu press <serial> <row id>    # refused if another window has the focus since the list
     taos-bar menu focus                      # open the first menu on screen
     taos-bar status list | menu <id> | press <id> <row id> | activate <id> | secondary <id>
-    taos-bar prefs [set global-menu|status-icons on|off | set status-order a,b]
+    taos-bar prefs [set global-menu|foreign-menus|status-icons on|off | set status-order a,b]
 
 A menu that fills itself only when opened can be empty on the first `list` or `status menu`; ask again. The phone
 session has neither menus nor status icons.
