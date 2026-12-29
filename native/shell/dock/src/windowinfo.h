@@ -20,6 +20,8 @@ struct WindowInfo {
     QString output;
     QString sandboxId;        // the sandbox the window engine reports for this window (empty when it reports none)
     QString location;         // where the window runs, as the engine reports it ("host", "app-group:<name>", ...); empty when unknown
+    QString handle;           // KWin's own window id (a uuid), what a picture of the window is asked by; empty elsewhere
+    bool noCapture = false;   // the window asks not to be captured: its icon is shown, no picture is asked for
     bool operator==(const WindowInfo &o) const;
     bool operator!=(const WindowInfo &o) const { return !(*this == o); }
 };

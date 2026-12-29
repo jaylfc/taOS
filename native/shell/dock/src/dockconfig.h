@@ -27,6 +27,8 @@ struct DockConfig {
     QStringList pinned;
     bool pinnedSet = false;
     QString outputs = QStringLiteral("primary");
+    bool previews = true;       // window previews when the pointer rests on an app (windowpreviews.h)
+    int previewDelay = 450;     // ms of rest before they open (0..2000)
     int gap = -1;               // px between the strip and the screen edge (0..24); -1: the session default
     QVector<DockZone> zones = DockZones::defaults();   // always the four zones, sanitised
     bool zonesSet = false;      // written only after the person (or an agent) edits a zone
@@ -39,7 +41,8 @@ struct DockConfig {
     bool operator==(const DockConfig &o) const {
         return position == o.position && attached == o.attached && autohide == o.autohide && size == o.size
             && magnify == o.magnify && hideInTiling == o.hideInTiling && pinned == o.pinned && pinnedSet == o.pinnedSet && outputs == o.outputs
-            && gap == o.gap && zones == o.zones && zonesSet == o.zonesSet && hiddenMetrics == o.hiddenMetrics && sections == o.sections && zoneStyle == o.zoneStyle;
+            && gap == o.gap && zones == o.zones && zonesSet == o.zonesSet && hiddenMetrics == o.hiddenMetrics && sections == o.sections && zoneStyle == o.zoneStyle
+            && previews == o.previews && previewDelay == o.previewDelay;
     }
     bool operator!=(const DockConfig &o) const { return !(*this == o); }
 };
@@ -73,6 +76,8 @@ class DockSettings : public QObject {
     Q_PROPERTY(int magnifyLevel READ magnifyLevel NOTIFY changed)
     Q_PROPERTY(bool hideInTiling READ hideInTiling NOTIFY changed)
     Q_PROPERTY(QString outputs READ outputs NOTIFY changed)
+    Q_PROPERTY(bool previews READ previews NOTIFY changed)
+    Q_PROPERTY(int previewDelay READ previewDelay NOTIFY changed)
     Q_PROPERTY(QString zoneStyle READ zoneStyle NOTIFY changed)
     Q_PROPERTY(QVariantMap zonesShown READ zonesShown NOTIFY changed)
     Q_PROPERTY(QVariantMap metricsShown READ metricsShown NOTIFY changed)
@@ -93,6 +98,8 @@ public:
     bool preview(const QString &key, int value);
     void endPreview();   // reads the file again first, so a value written on release does not flash the old one
     int gap() const { return m_c.gap; }
+    bool previews() const { return m_c.previews; }
+    int previewDelay() const { return m_c.previewDelay; }
     bool hideInTiling() const { return m_c.hideInTiling; }
     QString outputs() const { return m_c.outputs; }
     QString zoneStyle() const { return m_c.zoneStyle; }

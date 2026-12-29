@@ -859,7 +859,8 @@ runs it at start (`taos-kwin-session`), so a reboot heals the groups without a p
 
 The application dock: a layer-shell strip with pinned apps, running apps and minimised windows. Settings
 live in `~/.config/taos/dock.json` (`position` bottom|left|right, `attached`, `autohide`, `size`
-small|medium|large or 20 to 64, `magnify` true|false or 0 to 100, `hideInTiling` (default true), `pinned`, `outputs` primary|all, `gap`, `zones`,
+small|medium|large or 20 to 64, `magnify` true|false or 0 to 100, `hideInTiling` (default true), `previews` (default true), `previewDelay`
+(0 to 2000 ms, default 450), `pinned`, `outputs` primary|all, `gap`, `zones`,
 `zoneStyle`) and a running dock follows the file live.
 `taos-dock get|set <key> <value>|pin <id>|unpin <id>|list` edits it. Apps come from `.desktop` files; a window
 belongs to an app by its app_id (file id or StartupWMClass). Every item knows where its app runs, derived from all
@@ -909,6 +910,27 @@ the menu of the focused item; Up and Down move, Right or Enter on a row with a c
 closes it, Escape from the first panel closes the menu), Enter runs a row. Labels match the title bar buttons and the
 frame's window menu: Maximise, Full screen. `dockshot` (`--scene menu|taskbar-menu`, `--windows single|several`, `--sub`, `--light`)
 renders them offscreen.
+
+**Window previews.** Resting the pointer on an app (or a minimised window) with open windows shows one glass panel
+after `previewDelay`, in place of the tooltip: a card per window with its picture, title and, for a window that does
+not run on this computer, its location. A close button shows on the card under the pointer or the keyboard. A click
+brings the window to the front (a minimised one comes back), a middle click or the button closes that window only, and
+closing the last one closes the panel. Pointing along the dock changes the panel at once. The way from the icon to the
+panel does not close it; leaving both closes it after 300 ms. A click, a drag, a menu, Quick settings, Customise or a
+focused full-screen window shows no panel, and an auto-hiding dock stays while one is open. Many windows fold into rows
+(into columns beside a side dock) and then scroll. Keyboard: Super+D, move to the app, press the arrow away from the
+screen edge (Up for a bottom dock, Right for a left one, Left for a right one); arrows, Home, End and Tab walk the
+windows, Enter or Space chooses, Delete, Backspace or Ctrl+W closes the window, Escape goes back to the app. Every card is a
+button with the whole title as its name (`dock-preview:<window id>`, `dock-preview-close:<window id>`). Settings >
+Dock, or `taos-dock set previews false` / `taos-dock set previewDelay 800`; a missing or broken value means on, after
+450 ms. Agents act on windows with `taos-window list --json`, `focus <id>` and `close <id>`.
+
+Pictures are stills from KWin (`org.kde.KWin.ScreenShot2.CaptureWindow`), taken one at a time while the panel is open
+and every 2 s after, kept in memory at most 440x264 and dropped when it closes or the screen locks; none is written or
+logged. A locked screen, or a lock state that cannot be read (`org.freedesktop.ScreenSaver`, so also a session without
+one), shows no panel. A window that asks not to be captured (KWin versions with `excludeFromCapture`) shows its app
+icon, and so does every window when there is no picture: **KWin refuses the dock today, because no grant for that
+interface ships** (see `native/kwin/README.md`), and the sway session has no such interface.
 
 **Zones.** The dock is four zones on one layer surface per output, in an order the person chooses:
 

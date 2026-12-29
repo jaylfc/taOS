@@ -10,7 +10,7 @@ bool WindowInfo::operator==(const WindowInfo &o) const {
     return id == o.id && appId == o.appId && title == o.title && pid == o.pid && workspace == o.workspace
         && focused == o.focused && urgent == o.urgent && minimised == o.minimised && floating == o.floating
         && fullscreen == o.fullscreen && fullSize == o.fullSize && output == o.output
-        && location == o.location;
+        && location == o.location && handle == o.handle && noCapture == o.noCapture;
 }
 
 namespace WindowJson {
@@ -42,6 +42,8 @@ bool parseList(const QByteArray &json, QVector<WindowInfo> *out, QString *error)
         w.fullSize = o.value(QStringLiteral("full_size")).toBool(o.value(QStringLiteral("maximised")).toBool());
         w.output = o.value(QStringLiteral("output")).toString();
         w.location = o.value(QStringLiteral("location")).toString();
+        w.handle = o.value(QStringLiteral("uuid")).toString();
+        w.noCapture = o.value(QStringLiteral("no_capture")).toBool();
         if (w.id > 0) out->append(w);
     }
     return true;
@@ -76,6 +78,8 @@ QByteArray toJson(const QVector<WindowInfo> &ws) {
         o[QStringLiteral("title")] = w.title;
         o[QStringLiteral("pid")] = w.pid;
         o[QStringLiteral("workspace")] = w.workspace;
+        if (!w.handle.isEmpty()) o[QStringLiteral("uuid")] = w.handle;
+        if (w.noCapture) o[QStringLiteral("no_capture")] = true;
         o[QStringLiteral("focused")] = w.focused;
         if (w.urgent) o[QStringLiteral("urgent")] = true;
         o[QStringLiteral("minimised")] = w.minimised;

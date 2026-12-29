@@ -20,6 +20,13 @@
 - **Notifications**: the bell. Agents post to it with the `notifications_write` grant.
 - Other bundled apps (Library, Channels, Secrets, Routines, Images, MCP, Guides and more); if you do not know one, guess from its name and point to Guides.
 
+## Window previews in the native dock
+
+On the native desktop, resting the pointer on a running app in the dock shows its windows, with a close button on each;
+from the keyboard it is Super+D, the app, then the arrow away from the screen edge. To do the same without the panel:
+`taos-window list --json`, `taos-window focus <id>`, `taos-window close <id>`. The user can turn the previews off or
+change their delay in Settings > Dock, or with `taos-dock set previews false` and `taos-dock set previewDelay <ms>`.
+
 ## Pairing a small device
 
 On the native desktop, when a small device asks to pair, a "Pair a new device" window appears by itself with a QR code.

@@ -28,7 +28,11 @@ Item {
     onHoveredZoneChanged: Dock.setHoveredZone(hoveredZone)
     HoverHandler {
         id: hover
-        onHoveredChanged: { Dock.setPointerInside(hovered); if (!hovered) { root.ptrMain = -10000; root.hoveredZone = "" } }
+        onHoveredChanged: {
+            Dock.setPointerInside(hovered)
+            if (typeof Previews !== "undefined" && Previews) Previews.hoverDock(hovered)
+            if (!hovered) { root.ptrMain = -10000; root.hoveredZone = "" }
+        }
         onPointChanged: {
             if (!hovered) return
             var p = strip.mapFromItem(root, point.position.x, point.position.y)
@@ -79,6 +83,12 @@ Item {
         var ctrl = e.modifiers & Qt.ControlModifier
         var back = Dock.vertical ? Qt.Key_Up : Qt.Key_Left
         var fwd = Dock.vertical ? Qt.Key_Down : Qt.Key_Right
+        // Window previews: while the panel has the keys they go there; the arrow away from the screen edge opens it.
+        var previews = typeof Previews !== "undefined" ? Previews : null
+        var inward = Dock.position === "left" ? Qt.Key_Right : Dock.position === "right" ? Qt.Key_Left : Qt.Key_Up
+        var screen = (root.Window.window && root.Window.window.screen) ? root.Window.window.screen.name : ""
+        if (previews && previews.keyboard && previews.key(e.key, e.modifiers)) { e.accepted = true; return }
+        if (previews && !ctrl && e.key === inward && focusIndex >= 0 && previews.openFromKeyboard(focusIndex, screen)) { e.accepted = true; return }
         var pillItem = focusIndex >= 0 ? items.itemAt(focusIndex) : null
         if (!ctrl && pillItem && pillItem.isPill && Dock.pillExpanded && pillItem.pillKey(e.key)) e.accepted = true
         else if (e.key === back || e.key === fwd) {

@@ -101,6 +101,13 @@ Item {
     Keys.onSpacePressed: Dock.activate(index)
     Keys.onMenuPressed: slot.openMenuHere(false)
 
+    // Window previews: true when the panel stands in for this item's tooltip. An item without windows closes it.
+    function preview(inside) {
+        if (typeof Previews === "undefined" || !Previews || (inside && press.pressed)) return false
+        var screen = (slot.Window.window && slot.Window.window.screen) ? slot.Window.window.screen.name : ""
+        return Previews.hover(slot.index, inside, screen)
+    }
+    function dropPreview() { if (typeof Previews !== "undefined" && Previews) Previews.dismiss() }
     function centre() { return slot.mapToItem(host, slot.width / 2, slot.height / 2) }
     function openMenuHere(list) {
         var c = centre()
@@ -252,7 +259,10 @@ Item {
         acceptedButtons: slot.isPill ? Qt.RightButton : (Qt.LeftButton | Qt.RightButton | Qt.MiddleButton)
         property real startMain: 0
         function mainPos(m) { var p = press.mapToItem(slot.flowItem, m.x, m.y); return Dock.vertical ? p.y : p.x }
-        onPressed: (m) => { if (m.button === Qt.LeftButton) { startMain = mainPos(m); slot.dragDelta = 0 } }
+        onPressed: (m) => {
+            slot.dropPreview()   // a click, a menu or a drag: no panel
+            if (m.button === Qt.LeftButton) { startMain = mainPos(m); slot.dragDelta = 0 }
+        }
         onPositionChanged: (m) => {
             if (Dock.magnify) host.ptrMain = mainPos(m)   // hover moves too (hoverEnabled)
             if (!(pressedButtons & Qt.LeftButton) || slot.zone !== "pinned") return
@@ -287,9 +297,10 @@ Item {
         }
         onPressAndHold: (m) => { if (m.button === Qt.LeftButton && !slot.dragging && slot.isApp) { slot.longPressed = true; slot.openMenuHere(true) } }
         onContainsMouseChanged: {
+            var panel = slot.preview(containsMouse)
             if (containsMouse) {
                 if (host) host.hoveredZone = slot.islandKey
-                tipTimer.restart()
+                if (panel) { tipTimer.stop(); Dock.hideTip() } else tipTimer.restart()
             } else {
                 if (host && host.hoveredZone === slot.islandKey) host.hoveredZone = ""
                 tipTimer.stop(); Dock.hideTip()
