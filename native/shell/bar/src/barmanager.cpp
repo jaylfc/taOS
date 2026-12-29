@@ -83,7 +83,9 @@ QString BarManager::describeOutputs() const {
 
 void BarManager::openMenu(const QString &kind, const QString &output, qreal anchorRight) {
     const QString url = kind == QLatin1String("audio") ? m_o.audioMenuUrl
-                      : kind == QLatin1String("display") ? m_o.displayMenuUrl : m_o.networkMenuUrl;
+                      : kind == QLatin1String("display") ? m_o.displayMenuUrl
+                      : kind == QLatin1String("system") ? m_o.systemMenuUrl
+                      : m_o.networkMenuUrl;
     if (url.isEmpty()) return;
     // The same icon again closes it: the menu window covers the bar, so that click already closed it; a second open is ignored.
     closeMenu();
@@ -100,9 +102,16 @@ void BarManager::openMenu(const QString &kind, const QString &output, qreal anch
     v->setTitle(QStringLiteral("taos-menu"));
     const bool trayMenu = m_o.theme && !m_o.theme->topBar();
     const bool atBottom = trayMenu ? m_o.theme->dockEdge() == QLatin1String("bottom") : bottomEdge(m_o.theme);
-    v->setInitialProperties({{QStringLiteral("barHeight"), trayMenu ? m_o.theme->taskbarHeight() : barHeight()},
-                             {QStringLiteral("barEdge"), atBottom ? QStringLiteral("bottom") : QStringLiteral("top")},
-                             {QStringLiteral("anchorRight"), anchorRight}});
+    const bool leftAnchored = (kind == QLatin1String("system"));
+    QVariantMap props{{QStringLiteral("barHeight"), trayMenu ? m_o.theme->taskbarHeight() : barHeight()},
+                      {QStringLiteral("barEdge"), atBottom ? QStringLiteral("bottom") : QStringLiteral("top")}};
+    if (leftAnchored) {
+        props.insert(QStringLiteral("anchorLeft"), true);
+        props.insert(QStringLiteral("anchorX"), anchorRight);
+    } else {
+        props.insert(QStringLiteral("anchorRight"), anchorRight);
+    }
+    v->setInitialProperties(props);
     v->resize(s->geometry().size());
     v->setSource(QUrl(url));
     if (v->status() != QQuickView::Ready) {
