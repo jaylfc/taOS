@@ -13,6 +13,7 @@ class DockMetrics;
 class DockPresenceServer;
 class GlassRegion;
 class DockCard;
+class AgentsPanel;
 class PillClient;
 class Theme;
 
@@ -25,6 +26,8 @@ public:
     ~DockManager() override;
     void start();
     void setPresenceBus(const QDBusConnection &bus) { m_presenceBus = bus; }
+    void setAgentsPanel(AgentsPanel *p) { m_agents = p; }   // before start()
+    QQuickView *overlayView() const { return m_menu; }
     void openQuickSettingsPage(const QString &kind, const QString &outputName = QString());
     bool showsPillIsland() const;
 private slots:
@@ -33,6 +36,7 @@ private slots:
     void openMenu(qreal x, qreal y, int row);
     void closeMenu();
     void openSettings();
+    void openAgents(qreal x, qreal y, const QString &outputName);
     void showTip(const QString &text, qreal x, qreal y, const QString &detail);
     void hideTip();
 private:
@@ -54,6 +58,7 @@ private:
     PillClient *m_pill = nullptr;
     DockCard *m_card = nullptr;
     DockMetrics *m_metrics = nullptr;
+    AgentsPanel *m_agents = nullptr;
     QDBusConnection m_presenceBus = QDBusConnection::sessionBus();
     DockPresenceServer *m_presence = nullptr;
     QHash<QScreen *, QQuickView *> m_views;

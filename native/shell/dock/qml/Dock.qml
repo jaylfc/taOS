@@ -213,6 +213,17 @@ Item {
                 objectName: "dock-zone:" + modelData.zone
                 x: modelData.x; y: modelData.y; width: modelData.width; height: modelData.height
                 customRadius: isPillZone && Dock.pillExpanded ? 24 : -1
+                // While an agent waits for an answer the agents island turns amber.
+                Rectangle {
+                    objectName: "metricAgentsWaiting"
+                    visible: parent.modelData.zone === "metric:agents" && typeof Metrics !== "undefined" && Metrics !== null && Metrics.agentsWaiting > 0
+                    anchors.fill: parent
+                    radius: Math.min(width, height) / 2
+                    color: "transparent"
+                    border.width: 2
+                    border.color: Theme.attention
+                    Rectangle { anchors.fill: parent; radius: parent.radius; color: Theme.attention; opacity: 0.2 }
+                }
                 property real islandLift: (!Theme.reduceMotion && !Dock.attached && root.hoveredZone === modelData.zone) ? 2 : 0
                 Behavior on islandLift {
                     enabled: !Theme.reduceMotion

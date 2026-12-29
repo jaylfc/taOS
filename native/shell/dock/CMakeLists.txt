@@ -2,6 +2,7 @@
 # taos-dock: the application dock. The logic (desktop entries, model, layout, settings, engines) is a
 # static library so the tests link the very code the binary runs.
 find_package(Qt6 REQUIRED COMPONENTS Quick Qml)
+include(agents.cmake)
 
 add_library(taosdock_core STATIC
     src/windowinfo.cpp src/windowinfo.h src/windowengine.h
@@ -25,9 +26,10 @@ add_library(taosdock_core STATIC
     src/ailimits.cpp src/ailimits.h
     src/quicktools.cpp src/quicktools.h
     src/windowpreviews.cpp src/windowpreviews.h src/windowpreviews_shot.cpp src/windowpreviews_shot.h
+    src/agentspanel.cpp src/agentspanel.h
     ../common/session/desktopcreds.cpp ../common/session/desktopcreds.h)
 target_include_directories(taosdock_core PUBLIC src ../common/session)
-target_link_libraries(taosdock_core PUBLIC taos_common taos_usermodel taos_iconwatch taos_localstats Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus Qt6::Quick Qt6::Qml)
+target_link_libraries(taosdock_core PUBLIC taos_common taos_usermodel taos_iconwatch taos_localstats taosdock_agents Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus Qt6::Quick Qt6::Qml)
 target_compile_definitions(taosdock_core PUBLIC TAOS_DOCK_VERSION="${PROJECT_VERSION}")
 
 set(TAOS_DOCK_SHARED_BAR_QML
@@ -124,7 +126,8 @@ qt_add_resources(taos-dock dock_resources
         qml/QuickSettings.qml
         qml/QsTile.qml
         qml/QsAction.qml
-        qml/QsGlyph.qml qml/QsFoot.qml qml/QsMain.qml)
+        qml/QsGlyph.qml qml/QsFoot.qml qml/QsMain.qml
+        qml/AgentsPanel.qml qml/AgentLine.qml qml/AgentsMenu.qml qml/AgentButton.qml)
 qt_add_resources(taos-dock dock_bar_resources
     PREFIX /taos/bar
     BASE ${CMAKE_CURRENT_SOURCE_DIR}/../bar
@@ -250,7 +253,8 @@ qt_add_resources(test_dockpill dockpill_dock_resources
         qml/PillTimerText.qml qml/PillTimerStatus.qml qml/PillCard.qml qml/PillSeek.qml qml/PillCode.qml
         qml/MetricFace.qml qml/QuickSettings.qml
         qml/QsTile.qml qml/QsAction.qml
-        qml/QsGlyph.qml qml/QsFoot.qml qml/QsMain.qml)
+        qml/QsGlyph.qml qml/QsFoot.qml qml/QsMain.qml
+        qml/AgentsPanel.qml qml/AgentLine.qml qml/AgentsMenu.qml qml/AgentButton.qml)
 qt_add_resources(test_dockpill dockpill_toasts_resources
     PREFIX /taos/toasts
     BASE ${CMAKE_CURRENT_SOURCE_DIR}/../toasts
@@ -281,7 +285,8 @@ qt_add_resources(test_dockcard dockcard_resources
         qml/PillTimerText.qml qml/PillTimerStatus.qml qml/PillCard.qml qml/PillSeek.qml qml/PillCode.qml
         qml/MetricFace.qml qml/QuickSettings.qml
         qml/QsTile.qml qml/QsAction.qml
-        qml/QsGlyph.qml qml/QsFoot.qml qml/QsMain.qml)
+        qml/QsGlyph.qml qml/QsFoot.qml qml/QsMain.qml
+        qml/AgentsPanel.qml qml/AgentLine.qml qml/AgentsMenu.qml qml/AgentButton.qml)
 target_link_libraries(test_dockcard PRIVATE taosdock_core taosbar_core taospilld_core taosplugins_core LayerShellQt::Interface Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)
 target_include_directories(test_dockcard PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../bar/tests ${CMAKE_CURRENT_SOURCE_DIR}/../pilld/tests)
 target_compile_definitions(test_dockcard PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" TAOS_DBUS_DAEMON="dbus-daemon")
@@ -311,3 +316,26 @@ target_compile_definitions(test_dockpreviews PRIVATE TAOS_DOCK_FIXTURES="${CMAKE
     TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_DOCK_ICONS="${CMAKE_CURRENT_SOURCE_DIR}/../../apps/icons" TAOS_DBUS_DAEMON="dbus-daemon")
 add_test(NAME test_dockpreviews COMMAND test_dockpreviews)
 set_tests_properties(test_dockpreviews PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C.UTF-8" TIMEOUT 150)
+
+# The agents panel on the drawn dock: a fake controller (the Agents app's own), a fake taos-window and lock screen.
+qt_add_executable(test_dockagents tests/test_dockagents.cpp tests/dockagents_rig.h tests/dockagents_shots.inc tests/fakescreensaver.h
+    src/dockmanager.cpp src/dockoverlay.cpp src/dockmanager.h src/dockcard.cpp src/dockcard.h ../bar/src/menuhost.cpp ../bar/src/menuhost.h)
+qt_add_resources(test_dockagents dockagents_resources PREFIX /taos/dock BASE ${CMAKE_CURRENT_SOURCE_DIR} FILES
+    qml/Dock.qml qml/Taskbar.qml qml/TaskbarButton.qml qml/DockItem.qml qml/DockMenu.qml qml/DockCustomise.qml qml/DockEditLayer.qml
+    qml/DockAddList.qml qml/DockLook.qml qml/DockSegments.qml qml/DockButton.qml qml/DockSectionGlyph.qml qml/DockSliderRow.qml
+    qml/Tip.qml qml/MenuGlyph.qml qml/MenuPanel.qml qml/DockGlass.qml qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml
+    qml/StatusFace.qml qml/PillFace.qml qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml
+    qml/PillTransport.qml qml/PillTimerText.qml qml/PillTimerStatus.qml qml/PillCard.qml qml/PillSeek.qml qml/PillCode.qml
+    qml/MetricFace.qml qml/AgentsPanel.qml qml/AgentLine.qml qml/AgentsMenu.qml qml/AgentButton.qml)
+target_link_libraries(test_dockagents PRIVATE taosdock_core taosbar_core taostoasts_core taosplugins_core LayerShellQt::Interface Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)
+target_include_directories(test_dockagents PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../bar/tests)
+target_compile_definitions(test_dockagents PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" TAOS_DBUS_DAEMON="dbus-daemon"
+    TAOS_DOCK_ICONS="${CMAKE_CURRENT_SOURCE_DIR}/../../apps/icons" FAKE_AGENTS_PY="${TAOS_DOCK_NATIVE_DIR}/apps/agents/tests/fake_agents_controller.py")
+add_test(NAME test_dockagents COMMAND test_dockagents)
+set_tests_properties(test_dockagents PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C.UTF-8" TIMEOUT 200)
+
+# The Agents app's words (Tone.qml) for the panel: the same file, not a copy.
+foreach(_t taos-dock test_dockagents)
+    qt_add_resources(${_t} ${_t}_agents_words PREFIX /taos/agents BASE ${TAOS_DOCK_NATIVE_DIR}/apps/agents
+        FILES ${TAOS_DOCK_NATIVE_DIR}/apps/agents/qmldir ${TAOS_DOCK_NATIVE_DIR}/apps/agents/Tone.qml)
+endforeach()

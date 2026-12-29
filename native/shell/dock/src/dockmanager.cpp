@@ -10,6 +10,7 @@
 #include <QScreen>
 #include <cstdio>
 
+#include "agentspanel.h"
 #include "dockmetrics.h"
 #include "dockpresence.h"
 #include "glasspanels.h"
@@ -57,8 +58,9 @@ void DockManager::rebuild() {
 
 DockManager::~DockManager() {
     if (m_presence) m_presence->stop();
-    if (m_menu) { delete m_menuBlur; m_menuBlur = nullptr; m_menu->destroy(); delete m_menu; }
-    if (m_tip) { delete m_tipBlur; m_tipBlur = nullptr; m_tip->destroy(); delete m_tip; }
+    // Forgotten before the dock's windows go: a pointer over an item leaving calls hideTip() from inside their destroy().
+    if (m_menu) { delete m_menuBlur; m_menuBlur = nullptr; m_menu->destroy(); delete m_menu; m_menu = nullptr; }
+    if (m_tip) { delete m_tipBlur; m_tipBlur = nullptr; m_tip->destroy(); delete m_tip; m_tip = nullptr; }
     for (QQuickView *v : std::as_const(m_views)) { delete m_blurs.take(v); v->destroy(); delete v; }
 }
 
@@ -96,6 +98,7 @@ void DockManager::start() {
         }
         openOverlay(QStringLiteral("QuickSettings.qml"), QPointF(x, y), target);
     });
+    connect(m_c, &DockController::agentsRequested, this, &DockManager::openAgents);
     connect(m_c, &DockController::shrunkChanged, this, &DockManager::apply);
     connect(m_c, &DockController::tipRequested, this, &DockManager::showTip);
     connect(m_c, &DockController::tipHidden, this, &DockManager::hideTip);

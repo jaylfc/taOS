@@ -9,6 +9,7 @@ Item {
     id: mf
     property string metricId: ""
     property bool vertical: false
+    property bool onPill: false
 
     readonly property bool hasMetrics: typeof Metrics !== "undefined" && Metrics !== null
     readonly property int labelPx: Math.max(Dock.minText, 11, Math.round(Theme.fontSize * 14 / 13))
@@ -87,7 +88,22 @@ Item {
         }
     }
 
-    // 1. Agents island: robot icon, count, "working", and 9x9 radius-3 squares (full accent = busy, weaker = idle).
+    readonly property int waiting: hasMetrics ? Metrics.agentsWaiting : 0
+
+    // While an agent waits for an answer the agents island turns amber.
+    Rectangle {
+        objectName: "metricAgentsWaiting"
+        visible: mf.metricId === "agents" && mf.waiting > 0 && !mf.onPill   // on islands the whole island does (Dock.qml)
+        anchors.fill: parent
+        radius: height / 2
+        color: "transparent"
+        border.width: 2
+        border.color: Theme.attention
+        Rectangle { anchors.fill: parent; radius: parent.radius; color: Theme.attention; opacity: 0.2 }
+    }
+
+    // 1. Agents island: robot icon, count, "working" (or "waiting"), and 9x9 radius-3 squares (full accent = busy,
+    // weaker = idle, amber = waiting).
     Row {
         objectName: "metricAgentsRow"
         visible: mf.metricId === "agents"
@@ -107,7 +123,7 @@ Item {
             objectName: "metricAgentsCount"
             visible: !mf.vertical && !Dock.agentsCompact
             anchors.verticalCenter: parent.verticalCenter
-            text: mf.hasMetrics ? String(Metrics.agentsWorking) : "0"
+            text: mf.hasMetrics ? String(mf.waiting > 0 ? mf.waiting : Metrics.agentsWorking) : "0"
             textFormat: Text.PlainText
             font.family: Theme.fontStack
             font.pixelSize: mf.labelPx
@@ -118,7 +134,7 @@ Item {
             objectName: "metricAgentsLabel"
             visible: !mf.vertical && !Dock.agentsCompact
             anchors.verticalCenter: parent.verticalCenter
-            text: qsTr("working")
+            text: mf.waiting > 0 ? qsTr("waiting") : qsTr("working")
             textFormat: Text.PlainText
             font.family: Theme.fontStack
             font.pixelSize: mf.labelPx
@@ -134,10 +150,14 @@ Item {
                 model: mf.hasMetrics ? Metrics.agentStates : []
                 delegate: Rectangle {
                     required property var modelData
+                    required property int index
+                    // the waiting ones are the first of those that are not working
+                    readonly property int quiet: index - Metrics.agentStates.filter(s => s).length
+                    readonly property bool waits: !modelData && quiet >= 0 && quiet < mf.waiting
                     width: 9; height: 9
                     radius: 3
-                    color: Theme.accent
-                    opacity: modelData ? 1.0 : 0.25
+                    color: waits ? Theme.attention : Theme.accent
+                    opacity: modelData || waits ? 1.0 : 0.25
                 }
             }
         }

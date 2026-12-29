@@ -80,7 +80,9 @@ Item {
     readonly property bool hasMetrics: typeof Metrics !== "undefined" && Metrics !== null
     readonly property string metricAccessibleName: {
         if (!isMetric || !hasMetrics) return accessibleText
-        if (itemId === "agents") return qsTr("Agents, %1 working, open Agents").arg(Metrics.agentsWorking)
+        if (itemId === "agents") return Metrics.agentsWaiting > 0
+            ? qsTr("Agents, %1 waiting for you, %2 working, show agents").arg(Metrics.agentsWaiting).arg(Metrics.agentsWorking)
+            : qsTr("Agents, %1 working, show agents").arg(Metrics.agentsWorking)
         if (itemId === "cpu") return qsTr("Processor, %1 percent, open Activity").arg(Metrics.cpuPercent)
         if (itemId === "memory") return qsTr("Memory, %1, %2 percent, open Activity").arg(Metrics.memoryUsedText).arg(Metrics.memoryPercent)
         if (itemId === "limits") return Metrics.limitsText === "" ? qsTr("AI limits, %1 percent remaining, open Activity").arg(Metrics.limitsPrimaryPercent)
@@ -223,6 +225,7 @@ Item {
                 visible: slot.isMetric
                 metricId: slot.itemId
                 vertical: Dock.vertical
+                onPill: slot.host !== null && slot.host.pills
                 anchors.centerIn: parent
                 width: parent.width / Dock.unit
                 height: parent.height / Dock.unit
@@ -285,10 +288,11 @@ Item {
             if (m.button === Qt.RightButton) slot.openMenuHere(false)
             else if (m.button === Qt.MiddleButton) { if (slot.isApp) Dock.middleClick(slot.index) }
             else if (!slot.longPressed) {
-                if (slot.itemId === "status") {
+                if (slot.itemId === "status" || slot.itemId === "agents") {   // a panel, on the screen clicked
                     var c = slot.centre()
                     var outName = (slot.Window.window && slot.Window.window.screen) ? slot.Window.window.screen.name : ""
-                    Dock.openQuickSettings(c.x, c.y, outName)
+                    if (slot.itemId === "status") Dock.openQuickSettings(c.x, c.y, outName)
+                    else Dock.openAgents(c.x, c.y, outName)
                 } else {
                     Dock.activate(slot.index)
                 }

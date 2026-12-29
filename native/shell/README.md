@@ -964,6 +964,7 @@ taos-dock zone remove <zone> <item>
 taos-dock set zoneStyle theme|pills|dividers|gaps
 taos-dock set zones "system pinned -open custom"   # order and on/off in one line, what `get zones` prints (- hides)
 taos-dock activate <key>               # runs an item: system:search, custom:downloads, my.taos.files, ...
+taos-dock activate metrics:agents      # opens the agents panel (below, "Dock agents panel")
 taos-dock menu                         # opens the dock's own menu (below)
 ```
 
@@ -1129,6 +1130,38 @@ here.
 
 Tests: `test_quicksettings` (the real `QuickSettings.qml` over fake NetworkManager, BlueZ, sound, screen and lock;
 `TAOS_QS_SHOTS_DIR=<dir>` saves pictures of its states) and `test_brightness`.
+
+## Dock agents panel
+
+A click on the agents island (`dock/qml/AgentsPanel.qml`) shows who is there, instead of opening the Agents app; the
+panel's **Open Agents** button does that. While an agent waits for your answer the island turns amber and says how many
+wait.
+
+* **Lines:** one per agent: mark, name, state in words and, for a working agent, the kind of its last recorded step
+  ("Used a tool"; no task or message text). Those waiting for an answer come first, then by name. An agent only the
+  island knows (it runs outside this controller's containers) has no pause or stop, and says so.
+* **Actions:** only those that fit the state: Pause and Stop (running), Resume (paused), Start (stopped or failed), then
+  Message (opens Messages with that agent) and Open (the Agents app on that agent). Stop asks first. One request per
+  press; the line's buttons are disabled until it is answered; a refusal is written on the line. No action is taken for
+  0.4 s after the lines changed places. Restart is in the Agents app.
+* **One engine:** the list, the actions and their rights are the native Agents app's (`apps/agents/src/agentdirectory.cpp`
+  over `qt/taosqt`), built into `taos-dock`; who works and who waits is the island's own `GET /api/agents/working`. The
+  controller decides who may do what.
+* **States:** loading, not signed in, controller not reachable (with Try again), not allowed and no agents each have
+  their own sentence. The island itself still hides when there is nothing to show; the command below opens the panel
+  even then.
+* **Privacy:** while the screen is locked (or the lock has not answered) or a full-screen window is in front, the panel
+  closes, cannot be opened and reads nothing. Signed-in state and requests exist only while the panel is open.
+* **Keyboard:** Super+D, the agents island, Enter. Up and Down move between agents; Left, Right and Tab through the
+  controls; Enter or Space presses; Menu or Shift+F10 (or a right click) opens the line's actions; Escape cancels the
+  stop question, then closes. Every control has a spoken name ("Pause Researcher").
+* **Terminal and agents:** `taos-dock activate metrics:agents` opens the panel. The actions themselves:
+  `taosctl agents pause|resume|start|stop <name>`, `taos-messages --agent <name>`, `taos-agents --agent <name>`.
+* **Build:** `taos-dock` compiles `native/taos-client-ffi` with cargo (`TAOS_CARGO_TARGET_DIR`, `TAOS_CARGO_OFFLINE`, as
+  for `native/qt`).
+
+Tests: `test_dockagents` (the drawn dock and panel over the Agents app's fake controller; `TAOS_DOCK_AGENTS_SHOTS=<dir>`
+saves pictures).
 
 ## Dock AI limits island
 

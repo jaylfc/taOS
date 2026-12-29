@@ -40,6 +40,7 @@ void DockMetrics::setVisible(bool visible) {
 void DockMetrics::setLocked(bool locked) {
     if (m_locked == locked) return;
     m_locked = locked;
+    if (locked) m_agentMoods.clear();   // names are not kept behind a lock screen
     syncActive();
 }
 
@@ -175,6 +176,8 @@ void DockMetrics::pollController() {
 }
 
 void DockMetrics::clearAgents() {
+    m_agentMoods.clear();
+    m_agentsWaiting = 0;
     if (!m_agentsAvailable) return;
     m_agentsAvailable = false;
     m_agentsWorking = 0;
@@ -200,6 +203,7 @@ void DockMetrics::fetchAgents(const QString &baseUrl, const QString &session, co
         if (r->error() != QNetworkReply::NoError || status != 200) {
             // 404 (older controller) or no answer -> hide Agents island.
             clearAgents();
+            emit agentsPolled();
             return;
         }
         const QJsonDocument doc = QJsonDocument::fromJson(r->readAll());
@@ -207,14 +211,20 @@ void DockMetrics::fetchAgents(const QString &baseUrl, const QString &session, co
         const QJsonArray arr = root.value(u"agents"_s).toArray();
         if (!doc.isObject() || arr.isEmpty()) {
             clearAgents();
+            emit agentsPolled();
             return;
         }
         int working = 0;
+        int waiting = 0;
+        QVariantList moods;
         QVariantList rawStates;
         rawStates.reserve(arr.size());
         for (const QJsonValue &v : arr) {
             const QJsonObject o = v.toObject();
-            const bool busy = o.value(u"mood"_s).toString() == u"working"_s;
+            const QString mood = o.value(u"mood"_s).toString();
+            if (mood == u"needs_you"_s) ++waiting;
+            if (!m_locked) moods << QVariantMap{{u"name"_s, o.value(u"name"_s).toString()}, {u"mood"_s, mood}};
+            const bool busy = mood == u"working"_s;
             if (busy) ++working;
             rawStates.append(busy);
         }
@@ -222,13 +232,17 @@ void DockMetrics::fetchAgents(const QString &baseUrl, const QString &session, co
             working = std::max(0, root.value(u"working"_s).toInt(working));
         }
         const QVariantList states = capAgentSquares(rawStates);
-        if (!m_agentsAvailable || m_agentsWorking != working || m_agentStates != states) {
+        if (!m_agentsAvailable || m_agentsWorking != working || m_agentStates != states || m_agentsWaiting != waiting
+            || m_agentMoods != moods) {
+            m_agentsWaiting = waiting;
+            m_agentMoods = moods;
             m_agentsAvailable = true;
             m_agentsWorking = working;
             m_agentStates = states;
             emit changed();
             checkLayoutChange();
         }
+        emit agentsPolled();
     });
 }
 
@@ -252,6 +266,8 @@ void DockMetrics::setTestAgents(bool available, int working, const QVariantList 
     m_agentsAvailable = available;
     m_agentsWorking = working;
     m_agentStates = capAgentSquares(states);
+    m_agentMoods.clear();
+    m_agentsWaiting = 0;
     emit changed();
     checkLayoutChange();
 }

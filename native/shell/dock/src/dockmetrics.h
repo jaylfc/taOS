@@ -26,6 +26,7 @@ class DockMetrics : public QObject {
     Q_PROPERTY(bool agentsAvailable READ agentsAvailable NOTIFY changed)
     Q_PROPERTY(int agentsWorking READ agentsWorking NOTIFY changed)
     Q_PROPERTY(QVariantList agentStates READ agentStates NOTIFY changed)
+    Q_PROPERTY(int agentsWaiting READ agentsWaiting NOTIFY changed)
     Q_PROPERTY(bool cpuAvailable READ cpuAvailable NOTIFY changed)
     Q_PROPERTY(int cpuPercent READ cpuPercent NOTIFY changed)
     Q_PROPERTY(QVariantList cpuHistory READ cpuHistory NOTIFY changed)
@@ -59,6 +60,8 @@ public:
     bool agentsAvailable() const { return m_agentsAvailable; }
     int agentsWorking() const { return m_agentsWorking; }
     QVariantList agentStates() const { return m_agentStates; }
+    int agentsWaiting() const { return m_agentsWaiting; }   // how many wait for an answer (mood needs_you)
+    QVariantList agentMoods() const { return m_agentMoods; }   // {name, mood}, for the agents panel
 
     bool cpuAvailable() const { return m_cpuAvailable; }
     int cpuPercent() const { return m_cpuPercent; }
@@ -99,6 +102,7 @@ public slots:
 
 signals:
     void changed();
+    void agentsPolled();   // the agents route has just answered, or failed to
     // Emitted only when the set of available islands or agent square count changes (triggers dock relayout).
     void availabilityChanged();
 
@@ -135,6 +139,8 @@ private:
     bool m_agentsAvailable = false;
     int m_agentsWorking = 0;
     QVariantList m_agentStates;
+    QVariantList m_agentMoods;
+    int m_agentsWaiting = 0;
 
     bool m_cpuAvailable = false;
     int m_cpuPercent = 0;

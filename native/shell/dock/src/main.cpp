@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <unistd.h>
 
+#include "agentspanel.h"
 #include "dockcli.h"
 #include "dockipc.h"
 #include "windowpreviews.h"
@@ -175,10 +176,14 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Display", &display);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "MenuHost", &menuHost);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Plugins", &plugins);
+    AgentsPanel agents(&dock, &metrics, QDBusConnection::sessionBus());
     QQmlEngine engine;
     engine.addImageProvider(QStringLiteral("dockicon"), new DockIconProvider(&theme));
     DockManager mgr(&dock, &engine, &theme, &pill, &metrics);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Agents", &agents);
+    mgr.setAgentsPanel(&agents);
     WindowPreviews previews(&dock, QDBusConnection::sessionBus());
+    QObject::connect(&dock, &DockController::agentsRequested, &previews, &WindowPreviews::dismiss);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Previews", &previews);
     engine.addImageProvider(QStringLiteral("dockpreview"), new PreviewImages(previews.store()));
     PreviewSurface previewSurface(&previews, &dock, &engine, &theme);
