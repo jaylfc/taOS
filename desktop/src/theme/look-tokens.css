@@ -32,6 +32,7 @@
 
   /* Words for something that takes away or has gone wrong. */
   --color-shell-danger: #ff8a80;
+  --color-shell-ok: var(--color-shell-hue-green);
 }
 
 :root[data-scheme="light"] {
