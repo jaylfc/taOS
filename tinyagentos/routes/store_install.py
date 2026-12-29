@@ -10,6 +10,7 @@ script).
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from dataclasses import asdict
@@ -441,6 +442,24 @@ async def _legacy_install(request: Request, body: dict, app_id: str | None, targ
             backend = install_config.get("backend", install_config.get("method", "docker"))
         elif hasattr(install_block, "get"):
             backend = install_block.get("method", "docker")
+
+    # tsk-rb2dxa: docker and pip install on the CONTROLLER only today (the
+    # packaged installers below run DockerInstaller/PipInstaller and `compose
+    # up` here, with no regard to the requested target). A non-local target
+    # for those backends would install the app on the wrong host and then
+    # record that host as where it runs, so refuse it before any installer
+    # runs. Backends that already place remotely (lxc on a registered incus
+    # remote, rkllama via resolve_rkllama_url) are untouched.
+    if backend in ("docker", "pip"):
+        _raw_target = body.get("target_remote") or install_config.get("target_remote") or ""
+        if _raw_target and _raw_target != "local":
+            return JSONResponse(
+                {
+                    "reason": "target_not_supported",
+                    "error": f"{app_id} can only be installed on this controller for now",
+                },
+                status_code=409,
+            )
 
     meta = body.get("metadata") or {}
 
@@ -980,9 +999,17 @@ async def install_app(request: Request):
         progress.update(install_id, state="unpacking", detail=f"installing {manifest.type}")
         legacy_resp = await _legacy_install(request, body, manifest_id, target_remote)
         # Best-effort: read status code on the response to mark final
-        # state. JSONResponse defaults to 200 on success.
+        # state. JSONResponse defaults to 200 on success. Carry the error
+        # message through so the progress entry shows the same reason (tsk-rb2dxa).
         success = getattr(legacy_resp, "status_code", 200) < 400
-        progress.finish(install_id, success=success)
+        err_msg = None
+        if not success:
+            try:
+                _payload = json.loads(getattr(legacy_resp, "body", b"") or b"")
+                err_msg = _payload.get("error") if isinstance(_payload, dict) else None
+            except Exception:  # noqa: BLE001
+                err_msg = None
+        progress.finish(install_id, success=success, error=err_msg)
         return legacy_resp
 
     device = await get_device_capability(request, target_remote)
