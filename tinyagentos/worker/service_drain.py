@@ -8,7 +8,8 @@ from tinyagentos.worker.service_manifest import ServiceManifest
 # The controller renews a hold every 60 s and polls a picture every second, so
 # three quiet minutes mean that nobody is waiting for this service any more.
 DRAIN_IDLE_S = 180.0
-_HOLD_PATHS = {"/engine/load", "/engine/unload", "/engine/renew"}
+# What only the job that holds the engine may still ask for.
+_HOLDER_ONLY = {"/engine/load", "/engine/unload", "/engine/renew", "/prompt"}
 _CLEANUP_PATHS = {"/free", "/interrupt"}
 
 
@@ -47,15 +48,19 @@ class DrainingRoutes:
         seen = self._seen.get(sid)
         return seen is None or self._clock() - seen >= DRAIN_IDLE_S
 
-    def replace(self, old: dict[str, ServiceManifest], new: dict[str, ServiceManifest], holders: dict[str, str]) -> None:
-        """The manifests changed: keep the route of a removed service that is still at work."""
+    def replace(self, old: dict[str, ServiceManifest], new: dict[str, ServiceManifest], holders: dict[str, str],
+                *, link_down: bool = False) -> None:
+        """The manifests changed: keep the route of a removed service that is still at work.
+
+        While the link is down that is every managed one: the dead-man has yet to release it, however
+        long its grace is. Once the link is back, ``prune`` lets it go as any other."""
         for sid in new:
             self.routes.pop(sid, None)
         for sid, manifest in old.items():
             if sid in new:
                 continue
             at_work = self._in_flight.get(sid) or self._pictures.get(sid) or holders.get(sid)
-            if at_work and not self._quiet(sid):
+            if (link_down and manifest.ctl is not None) or (at_work and not self._quiet(sid)):
                 self.routes[sid] = manifest
 
     def prune(self) -> None:
@@ -64,11 +69,9 @@ class DrainingRoutes:
             self._pictures.pop(sid, None)
 
     @staticmethod
-    def allows(method: str, path: str, *, same_holder: bool, held: bool) -> bool:
+    def allows(method: str, path: str, *, same_holder: bool) -> bool:
         """May this request pass on a removed service? It may end work, never begin new work."""
         if method.upper() == "GET" or path in _CLEANUP_PATHS:
             return True
-        if path in _HOLD_PATHS:
-            return same_holder
-        # A job that holds the engine was accepted before the removal; its picture may still be asked for.
-        return path == "/prompt" and held
+        # The job that holds the engine was accepted before the removal: its picture may still be asked for.
+        return path in _HOLDER_ONLY and same_holder

@@ -326,7 +326,7 @@ class GpuBroker:
         self.ledger.unreserve(dev.uuid)
         await self.store.update_job(job_id, status="running", model=checkpoint)
         await self._event(job_id, "running", {"engine": comfy.name, "checkpoint": checkpoint})
-        result = await comfy.run(default_txt2img(job["prompt"], checkpoint, job["size"]))
+        result = await comfy.run(default_txt2img(job["prompt"], checkpoint, job["size"]), holder=job_id)
         if result is None:
             raise JobError(f"{self.label_for(comfy.name)} did not return an image (see controller log)")
         return result.image_bytes

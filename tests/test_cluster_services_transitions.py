@@ -136,8 +136,11 @@ def _ok(request):
     return httpx.Response(200, json={"path": request.url.path})
 
 
-async def _status(gate, method, path, body=b""):
-    return (await gate.handle(_req(method, "svc-a", path, body))).status
+async def _status(gate, method, path, body=b"", job=None):
+    req = _req(method, "svc-a", path, body)
+    if job is not None:
+        req.headers = [*req.headers, ("X-Taos-Holder", job)]
+    return (await gate.handle(req)).status
 
 
 @pytest.mark.asyncio
@@ -183,12 +186,15 @@ async def test_removed_service_serves_only_the_job_that_holds_it(tmp_path):
     (directory / "a.json").unlink()
     assert gate.heartbeat_services() == []
     assert await _status(gate, "POST", "/engine/load", other) == 404
-    assert await _status(gate, "POST", "/prompt", b"{}") == 200
+    assert await _status(gate, "POST", "/prompt", b"{}") == 404
+    assert await _status(gate, "POST", "/prompt", b"{}", job="job-2") == 404
+    assert await _status(gate, "POST", "/prompt", b"{}", job="job-1") == 200
+    assert await _status(gate, "GET", "/view") == 200
     assert await _status(gate, "POST", "/engine/renew", mine) == 200
     assert await _status(gate, "POST", "/engine/unload", mine) == 200
     assert await _status(gate, "GET", "/engine/status") == 200
     assert await _status(gate, "POST", "/engine/load", mine) == 404
-    assert await _status(gate, "POST", "/prompt", b"{}") == 404
+    assert await _status(gate, "POST", "/prompt", b"{}", job="job-1") == 404
 
 
 @pytest.mark.asyncio
@@ -207,3 +213,64 @@ async def test_link_loss_still_releases_a_removed_service(tmp_path):
     await gate.on_link_down_for(DRAIN_IDLE_S * 2)
     assert calls[-1] == "/engine/unload"
     gate.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("restarted", [False, True])
+async def test_service_removed_during_link_loss_is_still_released(tmp_path, restarted):
+    """The grace is longer than the quiet limit, and the file goes away in between."""
+    directory, now, calls = tmp_path / "services", _Now(), []
+
+    def answer(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, json={"holder": "fp1:job-1", "op": "ready"})
+
+    ctl = _ctl({"url": "http://127.0.0.1:9"}, _token(tmp_path), 300)
+    _write_manifest(directory, "a.json", _base(ctl=ctl))
+    gate = _gate([], services_dir=directory, transport=httpx.MockTransport(answer), clock=now)
+    assert await _status(gate, "POST", "/engine/load", b'{"holder": "job-1"}') == 200
+    if restarted:  # a restarted worker remembers no holder and asks the engine
+        gate._last_holder.clear()
+    await gate.on_link_down()
+    now.t += DRAIN_IDLE_S + 1
+    (directory / "a.json").unlink()
+    assert gate.heartbeat_services() == []
+    now.t += 120
+    await gate._sweep(now=now.t)
+    assert calls[-1] == "/engine/unload"
+    await gate.on_link_up()
+    gate.heartbeat_services()
+    now.t += DRAIN_IDLE_S
+    gate.heartbeat_services()
+    assert await _status(gate, "GET", "/engine/status") == 404
+    gate.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_picture_names_its_job_to_the_worker_and_not_to_the_engine(tmp_path, monkeypatch):
+    from tinyagentos.asset_gen import comfyui_client
+    from tinyagentos.gpu_broker.adapters import ComfyUIAdapter
+    from tinyagentos.gpu_broker.registry import EngineSpec
+
+    sent = []
+
+    def controller_side(request):
+        sent.append((request.url.path, request.headers.get("x-taos-holder")))
+        return httpx.Response(500)
+
+    monkeypatch.setattr(comfyui_client, "make_http_client",
+                        lambda **_kw: httpx.AsyncClient(transport=httpx.MockTransport(controller_side)))
+    assert await ComfyUIAdapter(EngineSpec("c", "comfyui", "http://c.test")).run({}, holder="job-1") is None
+    assert sent == [("/prompt", "job-1")]
+
+    seen = []
+
+    def engine_side(request):
+        seen.append(dict(request.headers))
+        return httpx.Response(200, json={})
+
+    directory = tmp_path / "services"
+    _write_manifest(directory, "a.json", _base())
+    gate = _gate([], services_dir=directory, transport=httpx.MockTransport(engine_side), clock=_Now())
+    assert await _status(gate, "POST", "/prompt", b"{}", job="job-1") == 200
+    assert "x-taos-holder" not in seen[0]

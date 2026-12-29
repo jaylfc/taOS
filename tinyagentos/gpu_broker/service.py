@@ -383,9 +383,15 @@ async def _build_broker(app):
     timings = BrokerTimings(**server.get("gpu_queue_timings", {}))
     cards = cards_for(specs, getattr(app.state, "cluster_manager", None), timings.worker_sample_max_age_s,
                       probe_gpus)
-    image_engine = server.get("gpu_image_engine") or next(iter(image_engine_names(specs)), None)
+    image_names = image_engine_names(specs)
+    image_engine = server.get("gpu_image_engine") or next(iter(image_names), None)
     if not any(s.name == image_engine for s in specs):
         return None
+    if image_engine not in image_names:  # a control-only engine cannot make pictures: the first that can does
+        logger.warning("gpu_image_engine %r makes no images; using %r", image_engine, next(iter(image_names), None))
+        if not image_names:
+            return None
+        image_engine = image_names[0]
     adapters = await build_adapters(app, specs)
     store = app.state.gpu_queue_store
     placement = await get_placement_store(app)

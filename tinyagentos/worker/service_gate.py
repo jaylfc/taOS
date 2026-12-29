@@ -26,6 +26,8 @@ HOP_BY_HOP = {
 }
 RESERVED_PREFIX = "_worker"
 RECONNECT_GRACE_S_DEFAULT = 25
+# The controller names the job of a picture with this header (asset_gen.comfyui_client.HOLDER_HEADER).
+HOLDER_HEADER = "x-taos-holder"
 _HOLDER_PATHS = {"/engine/load", "/engine/unload", "/engine/renew"}
 _JSON = {"content-type": "application/json"}
 _NO_SIG = object()
@@ -178,7 +180,7 @@ class ServiceGate:
         for item in headers or []:
             key, value = item[0], item[1]
             low = key.lower()
-            if low in HOP_BY_HOP or low.startswith("proxy-") or low == "authorization":
+            if low in HOP_BY_HOP or low.startswith("proxy-") or low in ("authorization", HOLDER_HEADER):
                 continue
             out[key] = value
         if token:
@@ -218,7 +220,7 @@ class ServiceGate:
             return
         loaded = [] if sig is None else load_manifests(self._services_dir, reconnect_grace_s=self._reconnect_grace_s)
         new = {m.id: m for m in loaded}
-        self._draining.replace(self._manifests, new, self._last_holder)
+        self._draining.replace(self._manifests, new, self._last_holder, link_down=self._down_at is not None)
         self._manifests = new
         self._sig = sig
 
@@ -228,7 +230,7 @@ class ServiceGate:
     def _may_finish(self, sid: str, method: str, path: str, holder: str | None) -> bool:
         held = self._last_holder.get(sid)
         same = bool(held and holder) and held in (holder, f"{self._prefix()}:{holder}")
-        return self._draining.allows(method, path, same_holder=same, held=bool(held))
+        return self._draining.allows(method, path, same_holder=same)
 
     def heartbeat_services(self) -> list[dict]:
         """Public service list for the heartbeat. A bad directory never raises."""
@@ -466,6 +468,8 @@ class ServiceGate:
             if self._prefix() is None:
                 return _err(409, "controller not pinned")
             holder = parsed[1]
+        elif path == "/prompt":
+            holder = next((v for k, v in req.headers or [] if k.lower() == HOLDER_HEADER), None)
         if req.service not in self._manifests and not self._may_finish(req.service, req.method, path, holder):
             return _err(404, "no such service")
         status = None

@@ -137,8 +137,8 @@ class ComfyUIAdapter:
     async def load(self, **_kw) -> None:
         return None  # ComfyUI loads its model on the first prompt
 
-    async def run(self, workflow: dict) -> ComfyUIResult | None:
-        return await self.client.generate(workflow)
+    async def run(self, workflow: dict, *, holder: str = "") -> ComfyUIResult | None:
+        return await self.client.generate(workflow, holder=holder)
 
     async def free(self, timeout_s: float = 30.0) -> FreeResult:
         return await self.client.free(timeout=timeout_s)

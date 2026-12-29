@@ -282,7 +282,10 @@ paired cluster worker. Give each engine in `gpu_engines` the worker's name:
   jobs while leaving any picture already being made to finish cleanly before the adapter
   is removed. The worker does its part: it keeps the route of a removed service that is
   still at work, but only for reading results, cleaning up, and the job that already
-  holds the engine. Three minutes after the last request that route is gone too. On controller startup all persisted service records begin offline
+  holds the engine. A picture names its job with the `X-Taos-Holder` header, which the
+  worker checks and does not pass on. Three minutes after the last request that route is
+  gone too; while the link to the controller is down it stays until the engine has been
+  released, however long the grace is. On controller startup all persisted service records begin offline
   (keeping any `label_override`) until a fresh heartbeat arrives; revoking or
   blocking a worker cleans up its services regardless of its prior status. Services with
   no cards stay record-only and multi-card services are refused with a log line
