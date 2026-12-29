@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { projectsApi, type ProjectMember } from "@/lib/projects";
 import { canvasApi } from "../canvas/canvas-api";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { Confirm } from "../shell/Confirm";
 import { withCsrf } from "@/lib/csrf";
 import { frameworkLabel } from "./names";
 import { Avatar, useMenu } from "@/components/look";
@@ -232,12 +232,11 @@ export function MemberRow({
           Remove
         </button>
       </div>
-      <ConfirmDialog
+      <Confirm
         open={confirmRemove}
         title="Remove member"
         message={`Remove ${label} from this project? Their project access is revoked. This does not delete the agent's identity.`}
         confirmLabel="Remove"
-        danger
         onCancel={() => setConfirmRemove(false)}
         onConfirm={async () => {
           setConfirmRemove(false);

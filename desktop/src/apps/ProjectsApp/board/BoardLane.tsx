@@ -23,7 +23,7 @@ export function BoardLane({ header, cells, columns = ALL, onDropTask }: BoardLan
   return (
     <div className={styles.row} style={{ gridTemplateColumns: `180px repeat(${columns.length}, minmax(200px, 1fr))` }}>
       <div className={styles.head}>
-        {header.kind === "assignee" && <Avatar id={header.key} size={32} />}
+        {header.kind === "assignee" && header.key !== "__unassigned__" && <Avatar id={header.key} size={32} />}
         <div>
           <div className={styles.name}>{header.title}</div>
           {header.subtitle && <div className={styles.sub}>{header.subtitle}</div>}

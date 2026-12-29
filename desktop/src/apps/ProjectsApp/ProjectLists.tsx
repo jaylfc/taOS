@@ -1,5 +1,5 @@
 import { type Project } from "@/lib/projects";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { Confirm } from "./shell/Confirm";
 import { CreateListDialog } from "./CreateListDialog";
 import { ListEntryRow } from "./lists/ListEntryRow";
 import { ListRow } from "./lists/ListRow";
@@ -140,24 +140,20 @@ export function ProjectLists({ project }: { project: Project }) {
         />
       )}
 
-      <ConfirmDialog
+      <Confirm
         open={!!deleteConfirmId}
         title="Delete list"
         message="This will delete the list and all its entries. This cannot be undone."
         confirmLabel="Delete"
-        cancelLabel="Cancel"
-        danger
         onConfirm={confirmDeleteList}
         onCancel={() => setDeleteConfirmId(null)}
       />
 
-      <ConfirmDialog
+      <Confirm
         open={!!removeConfirmEntry}
         title="Remove entry"
         message="Remove this entry from the list?"
         confirmLabel="Remove"
-        cancelLabel="Cancel"
-        danger
         onConfirm={confirmRemoveEntry}
         onCancel={() => setRemoveConfirmEntry(null)}
       />

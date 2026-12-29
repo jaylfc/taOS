@@ -111,7 +111,7 @@ export function ProjectTaskList({ projectId }: { projectId: string }) {
             role="tab"
             aria-selected={view === v}
             onClick={() => setView(v)}
-            className={`h-[30px] rounded-full px-3.5 text-[13px] font-semibold capitalize max-md:h-[38px] ${
+            className={`h-[30px] rounded-full px-3.5 text-[13px] font-semibold capitalize max-md:h-11 ${
               view === v ? "bg-shell-bg" : "text-shell-text/70"
             }`}
           >
@@ -149,7 +149,7 @@ export function ProjectTaskList({ projectId }: { projectId: string }) {
             />
           );
         })}
-        {visible.length === 0 && <li className="text-sm text-shell-text/70">No tasks.</li>}
+        {visible.length === 0 && <li className="py-3 text-sm text-shell-text/70">No tasks.</li>}
       </ul>
     </section>
   );

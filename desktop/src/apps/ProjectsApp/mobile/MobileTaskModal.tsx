@@ -239,6 +239,9 @@ export function MobileTaskModal({
   );
 }
 
+// fields and buttons inside a section are big enough for a finger
+const SECTION_BODY = "px-3 pb-3 [&_button]:min-h-11 [&_button]:rounded-full [&_button]:bg-shell-surface-active [&_button]:px-4 [&_input]:min-h-11 [&_input]:rounded-xl [&_input]:bg-shell-surface-active [&_input]:px-3 [&_[role=button]]:flex [&_[role=button]]:min-h-11 [&_[role=button]]:items-center";
+
 const SECTION_WORDS: Record<string, string> = { Hero: "Picture", Metadata: "Details", SubTasks: "Sub-tasks" };
 
 function Section({
@@ -256,7 +259,7 @@ function Section({
         <summary className="min-h-11 cursor-pointer list-none px-3 py-3 text-sm font-semibold">
           {SECTION_WORDS[label] ?? label}
         </summary>
-        <div className="px-3 pb-3">{children}</div>
+        <div className={SECTION_BODY}>{children}</div>
       </details>
     </section>
   );

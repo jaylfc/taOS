@@ -50,7 +50,7 @@ export function RoutineRow({ routine: r, onToggle, onRun, onDelete }: {
                     {r.trigger_kind}
                   </span>
                   <p className="text-sm font-medium text-shell-text">{r.title}</p>
-                  <label className="ml-auto flex items-center gap-1.5 text-xs text-shell-text/70">
+                  <label className="ml-auto flex items-center gap-1.5 text-xs text-shell-text/70 max-md:min-h-11">
                     <input
                       type="checkbox"
                       className={BOX}

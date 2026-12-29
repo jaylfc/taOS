@@ -150,7 +150,8 @@ function ColumnContent({ tasks, groupBy, ...item }: { tasks: BoardTask[]; groupB
     </ul>
   );
 
-  if (groups.length === 1 && groups[0]?.key === "_all") return list(tasks);
+  // one group that only says "Unassigned" tells nothing
+  if (groups.length === 1 && (groups[0]?.key === "_all" || groups[0]?.key === "_unassigned")) return list(tasks);
 
   return (
     <div className="flex flex-col">

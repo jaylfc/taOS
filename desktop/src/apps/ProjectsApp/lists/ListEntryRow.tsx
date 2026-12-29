@@ -28,7 +28,7 @@ export function ListEntryRow({ entry, showOriginal, onShowOriginal, onToggleDone
                         className="flex flex-col gap-1.5 rounded-[20px] bg-shell-surface px-[18px] py-3"
                       >
                         <div className="flex flex-wrap items-center gap-2">
-                          <label className="flex items-center gap-1.5 text-xs text-shell-text/70">
+                          <label className="flex items-center gap-1.5 text-xs text-shell-text/70 max-md:min-h-11">
                             <input
                               type="checkbox"
                               checked={!!entry.done}

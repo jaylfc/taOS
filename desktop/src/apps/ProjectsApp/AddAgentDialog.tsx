@@ -105,14 +105,13 @@ export function AddAgentDialog({
 
   return (
     <Dialog title="Add agent" onClose={handleClose} busy={submitting} className="w-[32rem]">
-      <form onSubmit={onSubmit} className="bg-zinc-900 p-4 rounded shadow w-full max-w-md space-y-3">
-        
+      <form onSubmit={onSubmit} className="flex flex-col gap-3">
         <fieldset className={GROUP}>
           <legend className={`${LABEL} float-left mb-1 w-full`}>Source</legend>
           <label className="mr-4 inline-flex min-h-8 items-center gap-2 text-sm max-md:min-h-11">
             <input type="radio" checked={mode === "new"} onChange={() => setMode("new")} /> New agent
           </label>
-          <label className="text-sm">
+          <label className="inline-flex min-h-8 items-center gap-2 text-sm max-md:min-h-11">
             <input type="radio" checked={mode === "existing"} onChange={() => setMode("existing")} /> Existing agent
           </label>
         </fieldset>

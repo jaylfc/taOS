@@ -36,7 +36,7 @@ export function ProjectHeader({ project, members, userId, userName, nameOf, comp
   return (
     <header className="flex flex-wrap items-center gap-x-4 gap-y-3">
       <ProjectMark id={project.id} size={56} />
-      <div className="min-w-0 flex-1 basis-40">
+      <div className="min-w-0 flex-1 basis-60">
         <h1 title={project.name} className="m-0 truncate text-2xl font-bold leading-8 tracking-tight">{project.name}</h1>
         <p className="m-0 truncate text-sm text-shell-text/70">
           {members === null ? "Members unknown" : peopleLine(people, agents.length)}
