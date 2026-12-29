@@ -18,7 +18,7 @@ import yaml
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
-from tinyagentos.backup_redaction import build_backup_archive, merge_restored_config
+from tinyagentos import backup_redaction, backup_restore
 from tinyagentos.config import AppConfig, save_config_locked, validate_config
 from tinyagentos.hardware import _detect_device_class
 from tinyagentos.auto_update import resolve_tracked_branch, is_valid_branch_name, PREF_NAMESPACE
@@ -307,7 +307,7 @@ async def test_backend_connection(request: Request):
 @router.post("/api/backup")
 async def create_backup(request: Request):
     """Create a downloadable backup of configuration and app data (secrets redacted)."""
-    buf = build_backup_archive(request.app.state.config_path.parent)
+    buf = backup_redaction.build_backup_archive(request.app.state.config_path.parent)
     return StreamingResponse(
         buf,
         media_type="application/gzip",
@@ -334,7 +334,7 @@ async def restore_backup(request: Request, file: UploadFile):
     if len(content) > _MAX_BACKUP_BYTES:
         return JSONResponse({"error": "backup file too large (64 MB max)"}, status_code=413)
     buf = io.BytesIO(content)
-    secrets_to_reenter: list[str] = []
+    report = backup_restore.RestoreReport()
     try:
         with tarfile.open(fileobj=buf, mode="r:gz") as tar:
             # Stage inside data_dir (same filesystem, so the moves are renames).
@@ -348,7 +348,7 @@ async def restore_backup(request: Request, file: UploadFile):
                 root = staging / "backup"
                 staged_config = root / "config.yaml"
                 if staged_config.is_file() and not staged_config.is_symlink():
-                    secrets_to_reenter = merge_restored_config(
+                    report = backup_restore.merge_restored_config(
                         staged_config, request.app.state.config_path,
                     )
                 if root.is_dir():
@@ -391,9 +391,9 @@ async def restore_backup(request: Request, file: UploadFile):
                 del request.app.state.taosmd_url
         except Exception:
             pass
-    # secrets_to_reenter: redacted in the backup and absent here, now empty.
-    return {"status": "restored", "message": "Backup restored successfully",
-            "secrets_to_reenter": secrets_to_reenter}
+    # Entries that came back without their secret: by path, and by name.
+    return {"status": "restored", "message": report.message(),
+            "secrets_to_reenter": report.paths, "entries_to_check": report.entries}
 
 
 class BackupSchedule(BaseModel):

@@ -1717,16 +1717,25 @@ cookie plus the CSRF double-submit on writes; no registry scope reaches them.
   check without saving. Answers `400` with `details` when validation fails.
 - `POST /api/backup` -- downloads a tar.gz of `config.yaml`, `installed.json`,
   `hardware.json` and the app catalogue. The `config.yaml` inside has every
-  secret value replaced with `[REDACTED]`: secret-named keys (`api_key`,
-  `token`, `llm_key`, `password` ...), `env` values other than locale,
-  timezone and terminal names, webhook URLs, and credential shapes in any
-  string (`tinyagentos/backup_redaction.py`).
+  secret replaced with `[REDACTED]`. Which key names hold a secret is decided
+  in `tinyagentos/secret_names.py` (`api_key`, `api_keys`, `token`, `password`
+  ..., every `env` value but locale, timezone and terminal names, headers,
+  webhook addresses); secrets inside text in `tinyagentos/secret_scrub.py`
+  (sign-in part and query values of an address, `--token X`, `-e NAME=X`,
+  `-H "X-Key: X"`, `name: value`, known key shapes). Both hide too much rather
+  than too little.
 - `POST /api/restore` -- multipart `file`, restores a backup tarball into the
-  data dir. Wherever the backup's `config.yaml` holds `[REDACTED]`, the
-  install's current value is kept (list entries matched by `name`/`id`). A
-  secret the install does not have is left empty and its path is listed in
-  the response's `secrets_to_reenter`. Older backups carrying real values
-  restore unchanged. **The path is `/api/restore`, NOT `/api/settings/restore`**, even
+  data dir. Where the backup's `config.yaml` holds `[REDACTED]`, this
+  machine's own value is put back only when the entry's name AND its address
+  (scheme, host, port, path, and what else says where it points: proxy, type,
+  command) are unchanged (`tinyagentos/backup_restore.py`). Otherwise a
+  changed file could have a stored key sent to another server. An entry that
+  does not pass comes back without its secret: `secrets_to_reenter` lists the
+  paths, `entries_to_check` the entries with a `reason`
+  (`not_on_this_machine`, `address_changed`, `entry_changed`), and `message`
+  says it in words. An agent whose container address changed since the backup
+  counts as changed. Older backups carrying real values restore unchanged.
+  **The path is `/api/restore`, NOT `/api/settings/restore`**, even
   though the handler sits in `routes/settings.py` beside the `/api/settings/*`
   routes. The upload is capped at 64 MB and the tarball goes
   through `tinyagentos/safe_archive.py`: over the shared bomb caps (256 MB
