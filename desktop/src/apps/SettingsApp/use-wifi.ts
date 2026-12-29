@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { useLatest } from "@/hooks/use-overlap";
 
 export interface AccessPoint {
   ssid: string;
@@ -29,43 +30,38 @@ export function useWifi() {
   const [disconnecting, setDisconnecting] = useState(false);
   const passwordInputRef = useRef<HTMLInputElement>(null);
   const joinButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const seq = useRef(0);
+  // a poll that is slower than the next one is still heard
+  const take = useLatest();
   const active = useRef(true);
 
   const load = useCallback(async () => {
-    const mine = ++seq.current;
+    const newest = take();
     try {
       const res = await fetch("/api/hardware/wifi", { credentials: "include" });
-      if (!active.current || mine !== seq.current) return;
       const body = await res.json().catch(() => null);
-      if (!active.current || mine !== seq.current) return;
-      if (!res.ok || body === null || typeof body.available !== "boolean") {
-        if (!active.current || mine !== seq.current) return;
+      const usable = res.ok && body !== null && typeof body.available === "boolean";
+      if (!active.current || !newest(usable)) return;
+      if (!usable) {
         setError("Could not load Wi-Fi state.");
         setStale(true);
         return;
       }
-      if (!active.current || mine !== seq.current) return;
       setAvailable(body.available);
-      if (!active.current || mine !== seq.current) return;
       setWifiEnabled(body.wifi_enabled ?? null);
       if (body.available && body.wifi_enabled && Array.isArray(body.access_points)) {
-        if (!active.current || mine !== seq.current) return;
         setAccessPoints(body.access_points);
       }
-      if (!active.current || mine !== seq.current) return;
       if (Array.isArray(body.devices)) {
         setDevices(body.devices);
       }
-      if (!active.current || mine !== seq.current) return;
       setError(null);
       setStale(false);
     } catch {
-      if (!active.current || mine !== seq.current) return;
+      if (!active.current || !newest(false)) return;
       setError("Could not reach taOS.");
       setStale(true);
     }
-  }, []);
+  }, [take]);
 
   const loadWithTimeout = () =>
     Promise.race([
@@ -102,6 +98,7 @@ export function useWifi() {
         return;
       }
       setStatus(null);
+      take()();
       await loadWithTimeout();
     } catch {
       setError("Could not reach taOS.");
@@ -130,6 +127,7 @@ export function useWifi() {
         return;
       }
       setStatus(null);
+      take()();
       await loadWithTimeout();
     } catch {
       setError("Could not reach taOS.");
@@ -200,6 +198,7 @@ export function useWifi() {
       setPassword("");
       setStatus(null);
       setSubmitting(false);
+      take()();
       load();
     } catch {
       setError("Could not reach taOS.");

@@ -21,6 +21,7 @@ import shutil
 from pathlib import Path
 
 from tinyagentos.atomic_io import atomic_write_text
+from tinyagentos.worker import update_requests
 
 logger = logging.getLogger(__name__)
 
@@ -64,8 +65,10 @@ def _install_dir() -> Path:
 
 
 def _repo_dir() -> Path:
-    """Return the taOS git checkout directory on this worker."""
-    return _install_dir() / "tinyagentos"
+    """Return the taOS git checkout on this worker: the install dir itself,
+    as install-worker.sh makes it, or the folder below it of older installs."""
+    root = _install_dir()
+    return root if (root / ".git").exists() else root / "tinyagentos"
 
 
 def _venv_dir() -> Path:
@@ -183,7 +186,6 @@ def _write_update_marker(
 ) -> None:
     """Write the in-progress marker so the post-restart hook knows to
     run health-check and signal the outcome."""
-    import datetime
     marker = {
         "checkpoint_tag": checkpoint_tag,
         "from_sha": from_sha,
@@ -271,11 +273,13 @@ async def create_checkpoint() -> dict:
     }
 
 
-async def pull_update(target_ref: str) -> dict:
+async def pull_update(target_ref: str, commit: str | None = None) -> dict:
     """Fetch and checkout the target ref (branch or tag).
 
     Args:
         target_ref: The git ref to check out (e.g. 'origin/master').
+        commit: Exactly this commit of that branch instead of its newest one.
+            Never an older one than what is there.
 
     Returns: dict with ok, output, exit_code.
     """
@@ -284,8 +288,7 @@ async def pull_update(target_ref: str) -> dict:
     # ``remote`` of the form ``ext::sh -c …`` in the slash branch would be
     # straight command execution.  The allowlist permits the characters a
     # real ref/remote name can contain and rejects everything else,
-    # including ``:`` and whitespace.  Not reachable today (nothing writes
-    # the update trigger yet), but the trigger writer lands next.
+    # including ``:`` and whitespace.
     if not _VALID_TARGET_REF.match(target_ref) or target_ref.startswith("-"):
         return {
             "ok": False,
@@ -327,6 +330,12 @@ async def pull_update(target_ref: str) -> dict:
             }
         branch = f"origin/{target_ref}"
 
+    if commit is not None:
+        refused = await _refuse_commit(commit)
+        if refused:
+            return {"ok": False, "output": refused, "exit_code": 1}
+        branch = commit
+
     # Check the fetched commit out on the local branch, creating or
     # resetting it with -B.  Checking out origin/<branch> alone detaches
     # HEAD, and moving the ref afterwards with `branch -f` does not
@@ -348,6 +357,17 @@ async def pull_update(target_ref: str) -> dict:
         "output": f"checked out {branch} ({sha_out.strip()[:8]})",
         "exit_code": 0,
     }
+
+
+async def _refuse_commit(commit: str) -> str:
+    """Why *commit* must not be installed over what is there, or ""."""
+    if not update_requests.is_commit(commit):
+        return f"invalid commit: {commit!r}"
+    if (await _run_git(["cat-file", "-e", f"{commit}^{{commit}}"]))[0] != 0:
+        return f"commit {commit[:12]} is not on that branch"
+    if (await _run_git(["merge-base", "--is-ancestor", "HEAD", commit]))[0] != 0:
+        return f"commit {commit[:12]} is not newer than the version that is installed"
+    return ""
 
 
 async def update_dependencies() -> dict:
@@ -535,6 +555,7 @@ async def run_full_update(
     agent,  # WorkerAgent instance (for signaling)
     state_dir: Path,
     graceful: bool = True,
+    commit: str | None = None,
 ) -> dict:
     """Run the full worker self-update lifecycle.
 
@@ -555,6 +576,7 @@ async def run_full_update(
         agent: WorkerAgent instance for heartbeat/signaling.
         state_dir: Worker state directory for the update marker.
         graceful: If True, wait for in-flight work to drain.
+        commit: Install exactly this commit of target_ref (the controller's order).
 
     Returns a dict describing each phase result. The restart phase
     is fire-and-forget — if it succeeds we never return.
@@ -568,20 +590,20 @@ async def run_full_update(
     results["checkpoint"] = cp
     if not cp["ok"]:
         logger.error("self-update: checkpoint failed — aborting update")
-        return {"ok": False, "error": "checkpoint failed", "phases": results}
+        return {"ok": False, "error": f"checkpoint failed: {cp.get('output', '')}", "phases": results}
 
     checkpoint_tag = cp.get("checkpoint_tag", "")
     from_sha = cp.get("git_sha", "")
 
     # ── Phase 2: Signal update-available ──────────────────────────
-    logger.info("self-update: phase 2 — signaling update-available")
-    status = await agent.report_update_available(reason=f"target={target_ref}")
-    results["signal_update_available"] = {"status_code": status}
-    if status not in (200, 0):
-        logger.warning(
-            "self-update: update-available signal returned %d — continuing anyway",
-            status,
-        )
+    # Not under an order: the controller has drained this worker already, and
+    # "update-available" would open it for new work again.
+    if commit is None:
+        logger.info("self-update: phase 2 — signaling update-available")
+        status = await agent.report_update_available(reason=f"target={target_ref}")
+        results["signal_update_available"] = {"status_code": status}
+        if status not in (200, 0):
+            logger.warning("self-update: update-available signal returned %d — continuing anyway", status)
 
     # ── Phase 3: Initiate self-drain ──────────────────────────────
     logger.info("self-update: phase 3 — initiating self-drain")
@@ -608,13 +630,13 @@ async def run_full_update(
 
     # ── Phase 5: Pull new code ────────────────────────────────────
     logger.info("self-update: phase 5 — pulling %s", target_ref)
-    pull = await pull_update(target_ref)
+    pull = await (pull_update(target_ref, commit) if commit else pull_update(target_ref))
     results["pull"] = pull
     if not pull["ok"]:
         logger.error("self-update: pull failed — aborting update")
         # Don't rollback yet — we haven't installed anything.
         await agent.notify_drain_complete()
-        return {"ok": False, "error": "pull failed", "phases": results}
+        return {"ok": False, "error": f"pull failed: {pull.get('output', '')}", "phases": results}
 
     # ── Phase 6: Update dependencies ──────────────────────────────
     logger.info("self-update: phase 6 — updating dependencies")
@@ -622,6 +644,7 @@ async def run_full_update(
     results["dependencies"] = deps
     if not deps["ok"]:
         logger.error("self-update: dependency update failed — rolling back")
+        await update_requests.settle(state_dir, "failed", f"dependency update failed: {deps.get('output', '')}")
         await rollback_to_checkpoint(checkpoint_tag)
         await agent.notify_drain_complete()
         return {"ok": False, "error": "dependency update failed", "phases": results}
@@ -654,6 +677,7 @@ async def run_full_update(
     # In normal operation, the process is killed by the restart.
     if not restart["ok"]:
         logger.error("self-update: restart failed — rolling back")
+        await update_requests.settle(state_dir, "failed", "the restart failed")
         await rollback_to_checkpoint(checkpoint_tag)
         clear_update_marker(state_dir)
         await agent.notify_drain_complete()
@@ -793,6 +817,20 @@ async def post_update_startup(
     from_sha = marker.get("from_sha", "")
     to_sha = marker.get("to_sha", "")
 
+    async def tell(outcome: str, reason: str = "") -> int:
+        """Keep the outcome (every heartbeat repeats it), then report it."""
+        await update_requests.settle(state_dir, outcome, reason)
+        return await signal_update_outcome(
+            controller_url=controller_url,
+            worker_name=agent.name,
+            outcome=outcome,
+            from_version=from_sha,
+            to_version=to_sha,
+            failure_reason=reason,
+            rollback_to=from_sha if outcome == "rollback" else "",
+            signing_key=agent._signing_key,
+        )
+
     # ── Already-rolled-back guard ──────────────────────────────────
     # restart-and-verify (in the deploy helper) rolls back on its own when
     # the new code never becomes healthy, and restarts the worker on the
@@ -814,19 +852,10 @@ async def post_update_startup(
                 "the update was already rolled back; reporting rollback",
                 head_sha[:8], to_sha[:8],
             )
-            await signal_update_outcome(
-                controller_url=controller_url,
-                worker_name=agent.name,
-                outcome="rollback",
-                from_version=from_sha,
-                to_version=to_sha,
-                failure_reason=(
-                    "update already rolled back by restart verification "
-                    f"(running {head_sha[:8]}, target was {to_sha[:8]})"
-                ),
-                rollback_to=from_sha,
-                signing_key=agent._signing_key,
-            )
+            await tell("rollback", (
+                "update already rolled back by restart verification "
+                f"(running {head_sha[:8]}, target was {to_sha[:8]})"
+            ))
             clear_update_marker(state_dir)
             return {
                 "ok": False,
@@ -853,18 +882,7 @@ async def post_update_startup(
         # ends this process. Afterwards the controller would never hear of it and
         # the surviving marker would roll back again on the next boot. Clearing
         # it here also limits a failed update to one rollback attempt.
-        await signal_update_outcome(
-            controller_url=controller_url,
-            worker_name=agent.name,
-            outcome="rollback",
-            from_version=from_sha,
-            to_version=to_sha,
-            failure_reason=(
-                f"new code did not start (stale marker, {marker_age:.0f}s)"
-            ),
-            rollback_to=from_sha,
-            signing_key=agent._signing_key,
-        )
+        await tell("rollback", f"new code did not start (stale marker, {marker_age:.0f}s)")
         clear_update_marker(state_dir)
         rollback_result = await rollback_to_checkpoint(checkpoint_tag)
         return {
@@ -890,19 +908,8 @@ async def post_update_startup(
             "self-update: health check FAILED — rolling back to %s",
             checkpoint_tag,
         )
-        # Signal rollback outcome (best-effort — we may not reach the
-        # controller if networking is the problem). Before the rollback, for
-        # the same reason as the stale-marker path above.
-        await signal_update_outcome(
-            controller_url=controller_url,
-            worker_name=agent.name,
-            outcome="rollback",
-            from_version=from_sha,
-            to_version=to_sha,
-            failure_reason=f"health-check: {health.get('output', 'unknown')}",
-            rollback_to=from_sha,
-            signing_key=agent._signing_key,
-        )
+        # Before the rollback, for the same reason as the stale-marker path.
+        await tell("rollback", f"health-check: {health.get('output', 'unknown')}")
 
         clear_update_marker(state_dir)
         rollback_result = await rollback_to_checkpoint(checkpoint_tag)
@@ -915,19 +922,11 @@ async def post_update_startup(
 
     # ── Health check passed ───────────────────────────────────────
     logger.info("self-update: health check PASSED")
+    await update_requests.settle(state_dir, "success")
     clear_update_marker(state_dir)
 
-    # Re-registering happens naturally via the agent's run loop —
-    # the agent calls register() after heartbeat 404s are resolved.
-    # We just need to signal the outcome.
-    status = await signal_update_outcome(
-        controller_url=controller_url,
-        worker_name=agent.name,
-        outcome="success",
-        from_version=from_sha,
-        to_version=to_sha,
-        signing_key=agent._signing_key,
-    )
+    # Re-registering happens in the agent's run loop; only the outcome is left.
+    status = await tell("success")
 
     logger.info(
         "self-update: outcome=success reported (status=%d)", status

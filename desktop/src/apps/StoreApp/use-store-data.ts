@@ -39,6 +39,8 @@ export function useStoreData() {
   // next install or uninstall.
   const refreshInstalled = useCallback((changedId?: string) => {
     if (changedId) setRuntimeHosts((prev) => withoutRuntimeHost(prev, changedId));
+    // an install or removal: where apps ran before it is old news
+    if (changedId) take("hosts")();
     const targets = take("targets");
     const running = take("hosts");
     void fetchInstallTargets().then((data) => { if (data && targets()) { setInstallTargets(data); setTargetsKnown(true); } });

@@ -2,100 +2,18 @@
  *  tokens on the page live in theme-store.ts, which re-exports these. */
 import { create } from "zustand";
 import type { ThemeConfig } from "@/theme/theme-config";
-import { BUILTIN_THEMES } from "@/theme/builtin-themes";
+import { DEFAULT_COLOUR_THEME_ID, parseColourThemeId, resolveColourTheme, systemSchemeQuery } from "@/theme/colour-sets";
+import { useThemeStore, applyThemeConfig, revertTheme } from "@/stores/theme-store";
 import {
-  DEFAULT_COLOUR_THEME_ID,
-  colourThemeId,
-  parseColourThemeId,
-  resolveColourTheme,
-  systemSchemeQuery,
-} from "@/theme/colour-sets";
-import {
-  useThemeStore,
-  applyThemeConfig,
-  revertTheme,
-  wallpaperFields,
-  DEFAULT_WP,
-} from "@/stores/theme-store";
+  applyThemeDefaultWallpaper,
+  bringBackColourWallpaper,
+  builtinConfig,
+  rememberColourWallpaper,
+  rememberWebPicture,
+  shownWallpaper,
+} from "@/stores/theme-wallpaper";
 
-// Apply the right wallpaper to the live desktop when the user actively SWITCHES
-// to a theme (keepTheme). This is symmetric: switching away from a theme that
-// set its own wallpaper (e.g. Indigo -> neural-live) back to Dark/Light must not
-// leave neural-live stuck. Resolution order:
-//   1. a wallpaper the user explicitly picked for the target theme, else
-//   2. the target theme's declared defaultWallpaperId, else
-//   3. the global default wallpaper (never the previous theme's).
-//
-// On BOOT/restore this is deliberately NOT called. The user's chosen wallpaper
-// is persisted separately (PUT /api/desktop/settings) and restored by
-// useSessionPersistence, and that persisted choice is authoritative. A theme's
-// declared default is applied (and thus persisted) when the user switches to
-// the theme, so it already survives restore through that persisted value.
-// Re-applying the theme default on boot would override a wallpaper the user
-// later picked while on the theme, which is exactly the "wallpaper always
-// resets" report in #1603 -- so the user's persisted pick now wins.
-function applyThemeDefaultWallpaper(themeId: string, cfg: ThemeConfig) {
-  const state = useThemeStore.getState();
-  // Explicit user choice for this theme always wins, else the theme's declared
-  // default, else the global default (never the previous theme's wallpaper).
-  const remembered = state.wallpaperIdByTheme[themeId];
-  const target = remembered ?? cfg.defaultWallpaperId ?? DEFAULT_WP.id;
-  if (!target) return; // no positive reason to change the wallpaper
-  if (target === state.wallpaperId) return; // already showing it
-  const wp = state.getWallpapers().find((w) => w.id === target);
-  if (!wp) return;
-  if (target === remembered) {
-    // Restoring the user's own pick: setWallpaper keeps the memory consistent.
-    state.setWallpaper(target);
-  } else {
-    // Applying a default must not be recorded as an explicit user choice, so a
-    // later genuine pick (or a changed theme default) still takes effect.
-    useThemeStore.setState(wallpaperFields(wp, target));
-  }
-}
-
-// Colour sets share one wallpaper: going from one to another leaves it alone.
-// The choice is remembered whenever a set is left (under all three ids of the
-// set), so that coming back from another theme can bring it back. LAST is for a
-// set that never had one of its own.
-const LAST = "colour-set:last";
-// Pictures from the web are in no list, so their fields are kept as they were.
-const webPictures = new Map<string, ReturnType<typeof wallpaperFields>>();
-
-function rememberColourWallpaper(leaving: string) {
-  const from = parseColourThemeId(leaving);
-  if (!from) return;
-  const s = useThemeStore.getState();
-  const id = s.wallpaperId;
-  if (!s.getWallpapers().some((w) => w.id === id)) webPictures.set(id, shownWallpaper());
-  const ids = (["dark", "light", "auto"] as const).map((c) => colourThemeId(from.set, c));
-  useThemeStore.setState({
-    wallpaperIdByTheme: { ...s.wallpaperIdByTheme, ...Object.fromEntries([...ids, LAST].map((k) => [k, id])) },
-  });
-}
-
-function bringBackColourWallpaper(themeId: string, leaving: string) {
-  const s = useThemeStore.getState();
-  const known = s.wallpaperIdByTheme[themeId] ?? s.wallpaperIdByTheme[LAST];
-  // nothing remembered (after a reload): only the other theme's own wallpaper goes
-  const own = s.themeDefaultWallpaperId[leaving] ?? builtinConfig(leaving)?.defaultWallpaperId;
-  const target = known ?? (s.wallpaperId === own ? DEFAULT_WP.id : s.wallpaperId);
-  if (target === s.wallpaperId) return;
-  const wp = s.getWallpapers().find((w) => w.id === target);
-  const fields = wp ? wallpaperFields(wp, target) : webPictures.get(target);
-  if (fields) useThemeStore.setState(fields);
-}
-
-const shownWallpaper = () => {
-  const s = useThemeStore.getState();
-  const names = Object.keys(wallpaperFields(DEFAULT_WP, "")) as (keyof ReturnType<typeof wallpaperFields>)[];
-  return Object.fromEntries(names.map((k) => [k, s[k]])) as ReturnType<typeof wallpaperFields>;
-};
-
-/** The config behind a built-in theme id, a `-auto` one resolved for today. */
-export function builtinConfig(themeId: string): ThemeConfig | undefined {
-  return (resolveColourTheme(themeId) ?? BUILTIN_THEMES.find((t) => t.theme_id === themeId))?.config;
-}
+export { builtinConfig };
 
 let _priorConfig: ThemeConfig | null = null;
 let _previewing = false;
@@ -114,22 +32,45 @@ function watchSystemScheme() {
     const cfg = resolveColourTheme(activeThemeId)!.config;
     // an open preview stays; reverting it then lands on today's scheme
     if (_previewing) _priorConfig = cfg;
-    else applyThemeConfig(cfg);
+    else show(cfg);
   });
 }
 
-export function previewTheme(cfg: ThemeConfig, priorCfg: ThemeConfig | null) {
-  _priorConfig = priorCfg;
-  _previewing = true;
-  _undoKeep = null;
+// The config whose tokens are on the page. Everything here goes through these
+// two, so it says what is really shown, which the theme in use need not be.
+let _shown: ThemeConfig | null = null;
+function show(cfg: ThemeConfig) {
+  _shown = cfg;
   applyThemeConfig(cfg);
+  sayCovered();
+}
+function showBase() {
+  _shown = null;
+  revertTheme();
+  sayCovered();
+}
+/** Whether a preview is on the page in place of the choice that was not saved. */
+function sayCovered() {
+  const { unsaved } = useUnsavedTheme.getState();
+  useUnsavedTheme.setState({ covered: Boolean(unsaved && _previewing && _shown !== unsaved.cfg) });
 }
 
-/** Back to the theme from before the preview, also after a Keep that was not saved. */
+export function previewTheme(cfg: ThemeConfig, priorCfg: ThemeConfig | null) {
+  // not told: the one an open preview would go back to, else what is on the page
+  _priorConfig = priorCfg ?? (_previewing ? _priorConfig : _shown);
+  _previewing = true;
+  _undoKeep = null;
+  show(cfg);
+}
+
+/** Back to the theme from before the preview, also after a Keep that was not
+ *  saved. A preview over a theme that was not saved goes back to that one. */
 export function revertPreview() {
+  const { unsaved } = useUnsavedTheme.getState();
+  if (unsaved && _previewing && _shown !== unsaved.cfg) return showUnsaved();
   if (_undoKeep) _undoKeep();
-  else if (_priorConfig) applyThemeConfig(_priorConfig);
-  else revertTheme();
+  else if (_priorConfig) show(_priorConfig);
+  else showBase();
   _priorConfig = null;
   _previewing = false;
   _undoKeep = null;
@@ -141,8 +82,8 @@ function undoTo(prior: ThemeConfig | null) {
   return () => {
     // by its id: "follow the day" may have turned since
     const cfg = builtinConfig(activeThemeId) ?? prior;
-    if (cfg) applyThemeConfig(cfg);
-    else revertTheme();
+    if (cfg) show(cfg);
+    else showBase();
     useThemeStore.setState({ ...wallpaper, activeThemeId, wallpaperIdByTheme });
   };
 }
@@ -152,6 +93,8 @@ function undoTo(prior: ThemeConfig | null) {
 // that reads fine and names nothing means the person never chose: they get
 // Graphite dark, and nothing is written for them.
 export async function restoreActiveTheme(): Promise<void> {
+  // a theme chosen while this reads is newer than what is read
+  const asked = _choice;
   try {
     const res = await fetch("/api/preferences/themes", { credentials: "include" });
     if (!res.ok) return;
@@ -167,9 +110,9 @@ export async function restoreActiveTheme(): Promise<void> {
         cfg = themes.find((t) => t.theme_id === themeId)?.config;
       }
     }
-    if (!cfg) return;
+    if (!cfg || asked !== _choice) return;
 
-    applyThemeConfig(cfg);
+    show(cfg);
     useThemeStore.setState({
       activeThemeId: themeId,
       themeDefaultWallpaper: {
@@ -200,10 +143,47 @@ export function onThemeKept(listener: () => void): () => void {
 
 /** The newest choice, when it could not be saved. Kept here, not in the page
  *  that made it: it is still true after that page is left and opened again. */
-export const useUnsavedTheme = create<{ unsaved: { id: string; cfg: ThemeConfig } | null }>(() => ({ unsaved: null }));
-export const dismissUnsavedTheme = () => useUnsavedTheme.setState({ unsaved: null });
+// `undo` goes back to the last theme known to be saved.
+export const useUnsavedTheme = create<{
+  unsaved: { id: string; cfg: ThemeConfig; undo: (() => void) | null } | null;
+  covered: boolean;
+}>(() => ({ unsaved: null, covered: false }));
+export const dismissUnsavedTheme = () => useUnsavedTheme.setState({ unsaved: null, covered: false });
 // every choice takes a number: only the newest one's answer is heard
 let _choice = 0;
+// The choices since the last one known to be saved, oldest first, each with the
+// way back to what was there before it. Which save worked is not known until it
+// answers, so the way back is worked out when it is taken.
+let _since: { choice: number; back: () => void }[] = [];
+// What Go back last undid: an older save still on its way may yet have worked.
+let _undone: typeof _since = [];
+function goBack() {
+  _since[0]?.back();
+  _undone = _since;
+  _since = [];
+}
+/** A choice that was gone back from turns out to be the saved one: it is put on,
+ *  as what was there before the choice after it. */
+function savedAfterAll(choice: number) {
+  const at = _undone.findIndex((entry) => entry.choice === choice);
+  const next = _undone[at + 1];
+  if (at < 0 || !next || _choice !== _undone[_undone.length - 1]!.choice) return;
+  next.back();
+  _undone = _undone.slice(at + 1);
+}
+
+/** Puts the choice that was not saved back on the page, if another preview has
+ *  taken its place since, and with it the way back it had. */
+export function showUnsaved() {
+  const { unsaved } = useUnsavedTheme.getState();
+  if (!unsaved) return;
+  _previewing = false;
+  if (_shown !== unsaved.cfg) show(unsaved.cfg);
+  else sayCovered();
+  // a colour set has no preview bar to go back from
+  _undoKeep = parseColourThemeId(unsaved.id) ? null : unsaved.undo;
+  _priorConfig = null;
+}
 
 /** Makes a theme the person's choice. A colour set is applied here; it keeps the
  *  wallpaper of the set before it, or brings back its own when it follows another
@@ -211,17 +191,26 @@ let _choice = 0;
  *  Resolves false when the choice could not be saved. */
 export function keepTheme(themeId: string, cfg = builtinConfig(themeId)!): Promise<boolean> {
   const colourSet = Boolean(cfg.colourSet);
+  // the same one again: it is shown, as it was, before it is kept
+  const unsaved = useUnsavedTheme.getState().unsaved;
+  if (!colourSet && unsaved?.id === themeId) {
+    showUnsaved();
+    cfg = unsaved.cfg;
+  }
   const choice = ++_choice;
   dismissUnsavedTheme();
-  const undo = colourSet ? null : _previewing ? undoTo(_priorConfig) : _undoKeep;
+  _since.push({ choice, back: undoTo(_previewing ? _priorConfig : _shown) });
+  // a colour set has no preview bar to go back from
+  const undo = colourSet ? null : goBack;
   _undoKeep = undo;
   _priorConfig = null;
   _previewing = false;
   _kept.forEach((listener) => listener());
   watchSystemScheme();
   const leaving = useThemeStore.getState().activeThemeId;
+  rememberWebPicture();
   rememberColourWallpaper(leaving);
-  if (colourSet) applyThemeConfig(cfg);
+  if (colourSet) show(cfg);
   useThemeStore.setState({
     activeThemeId: themeId,
     themeDefaultWallpaper: {
@@ -244,8 +233,15 @@ export function keepTheme(themeId: string, cfg = builtinConfig(themeId)!): Promi
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ active_theme_id: themeId }),
   }).then((r) => r.ok, () => false).then((saved) => {
-    if (saved && _undoKeep === undo) _undoKeep = null;
-    if (!saved && choice === _choice) useUnsavedTheme.setState({ unsaved: { id: themeId, cfg } });
+    if (saved) {
+      _since = _since.filter((entry) => entry.choice > choice);
+      savedAfterAll(choice);
+      if (choice === _choice) _undoKeep = null;
+    }
+    if (!saved && choice === _choice) {
+      useUnsavedTheme.setState({ unsaved: { id: themeId, cfg, undo: goBack } });
+      sayCovered();
+    }
     return saved;
   });
 }

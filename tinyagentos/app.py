@@ -833,6 +833,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             agent_model_key_store, cluster_pairing_store,
             worker_registry_store, capability_map_store, metrics_store,
             notif_store, notif_push_store, secrets_store, sso_store, cluster_service_store,
+            cluster_update_store,
         ])
         app.state.user_shares = user_shares_store
         app.state.sharing_grants = sharing_grants_store
@@ -1130,31 +1131,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         from tinyagentos.a2a_names_sender import start_registry_loops
         start_registry_loops(app)
 
-        async def _browser_reap_loop(app: FastAPI) -> None:
-            import asyncio as _asyncio
-            mgr = app.state.browser_sessions
-            cluster = app.state.cluster_manager
-            while True:
-                try:
-                    auth_token = getattr(app.state, "browser_worker_auth_token", None)
-                    reaped = await mgr.reap_idle()  # flips stale running→idle, returns ids
-                    for sid in reaped:
-                        try:
-                            s = await mgr.get_session(sid)
-                            if s and s.get("node") and s.get("container_id"):
-                                w = cluster.get_worker(s["node"])
-                                if w is not None:
-                                    await mgr.stop_on_worker(
-                                        sid, worker_url=w.url, container_id=s["container_id"],
-                                        auth_token=auth_token, set_status=None,
-                                    )
-                        except Exception as _sid_e:
-                            logger.warning("browser reap: stop for %s failed: %s", sid, _sid_e)
-                except Exception as _e:
-                    logger.warning("browser reap failed: %s", _e)
-                await _asyncio.sleep(300)
-
-        _create_supervised_task(_browser_reap_loop(app), app.state._background_tasks)
+        from tinyagentos.browser_reap import browser_reap_loop
+        _create_supervised_task(browser_reap_loop(app), app.state._background_tasks)
 
         _create_supervised_task(prune_loop(app.state.guest_outbox), app.state._background_tasks)
 
@@ -1905,6 +1883,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             notifications=getattr(app.state, "notifications", None),
         )
         logger.info("startup complete — accepting requests")
+        await start_cluster_updates(app)
 
         # Desktop single sign-on socket. Never fatal. The cluster-SSO remote
         # issuer is wired inside the helper (file-size ratchet, tsk-fmz7xa).
@@ -2114,6 +2093,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await password_reset_store.close()
         await cluster_pairing_store.close()
         await cluster_service_store.close()
+        await cluster_update_store.close()
         await agent_registry_store.close()
         await agent_view_store.close()
         await github_identities_store.close()
@@ -2446,6 +2426,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.cluster_pairing = cluster_pairing_store
     from tinyagentos.cluster.service_registry import init_cluster_services
     cluster_service_store = init_cluster_services(app, data_dir, config.server)
+    from tinyagentos.cluster_update.wiring import ClusterUpdateStore, init_cluster_updates, start_cluster_updates
+    cluster_update_store: ClusterUpdateStore = init_cluster_updates(app, data_dir)
     app.state.ble_pairing = ble_pairing_manager
     app.state.capability_map = capability_map_store
     app.state.council_roles = council_role_registry

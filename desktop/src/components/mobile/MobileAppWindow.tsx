@@ -2,6 +2,7 @@ import { Suspense, lazy, useMemo, useState } from "react";
 import { X, Minus } from "lucide-react";
 import { getApp } from "@/registry/app-registry";
 import { InstallHelperPanel } from "../InstallHelperPanel";
+import { WindowOwner } from "../window/owner";
 
 interface Props {
   appId: string;
@@ -124,7 +125,9 @@ export function MobileAppWindow({ appId, windowId, props, launchNonce = 0, onClo
             </div>
           }
         >
-          <LazyComponent key={`${windowId}:${launchNonce}`} windowId={windowId} {...(props ?? {})} />
+          <WindowOwner.Provider value={windowId}>
+            <LazyComponent key={`${windowId}:${launchNonce}`} windowId={windowId} {...(props ?? {})} />
+          </WindowOwner.Provider>
         </Suspense>
       </div>
     </div>

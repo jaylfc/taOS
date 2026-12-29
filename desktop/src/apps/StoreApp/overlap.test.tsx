@@ -58,6 +58,24 @@ describe("what is said about the apps", () => {
   });
 });
 
+describe("where an app runs", () => {
+  it("is not put back by a read asked before the app was installed", async () => {
+    const held: Array<(body: unknown) => Promise<void>> = [];
+    let asked = 0;
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url !== "/api/store/installed-v2") return Promise.resolve(new Response(null, { status: 404 }));
+      if (asked++ > 0) return Promise.resolve(json({}, 503));
+      return new Promise<Response>((done) => held.push((body) => act(async () => { done(json(body)); })));
+    }));
+    const { result } = renderHook(() => useStoreData());
+    await settle();
+    act(() => result.current.handleInstall("searx"));
+    await settle();
+    await held[0]!({ installed: [{ app_id: "searx", runtime_host: "old-box" }] });
+    expect(result.current.runtimeHosts.searx).toBeUndefined();
+  });
+});
+
 describe("the phone's device filter", () => {
   function Filter() {
     const [selected, setSelected] = useState(["local"]);
@@ -90,6 +108,37 @@ describe("where the footer says installs go", () => {
     // a search from Discover is a list
     fireEvent.change(screen.getByRole("searchbox", { name: "Search the Store" }), { target: { value: "sea" } });
     expect(footer()).toHaveTextContent("gpu-box");
+  });
+
+  const open = () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 })));
+    render(<StoreShell apps={APPS as any} loading={false} installTargets={TARGETS} selectedDevices={["gpu-box"]}
+      onDevicesChange={() => {}} selectedBackends={[]} compatMap={new Map()} onInstall={() => {}} />);
+    return () => screen.getByRole("group", { name: /installs go here/i });
+  };
+
+  it("is the controller on Studios, which installs there, and the list's on a search", () => {
+    const footer = open();
+    fireEvent.click(screen.getByRole("button", { name: "Studios" }));
+    expect(footer()).toHaveTextContent("Controller");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search the Store" }), { target: { value: "sea" } });
+    expect(footer()).toHaveTextContent("gpu-box");
+  });
+
+  it("stays the controller on a search of the themes, which lists no apps", () => {
+    const footer = open();
+    fireEvent.click(screen.getByRole("button", { name: "Themes" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search the Store" }), { target: { value: "sea" } });
+    expect(footer()).toHaveTextContent("Controller");
+  });
+
+  it("is the machine picked on an app's page", () => {
+    const footer = open();
+    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    fireEvent.click(screen.getByRole("button", { name: "SearX" }));
+    expect(footer()).toHaveTextContent("gpu-box");
+    fireEvent.change(screen.getByRole("combobox", { name: "Install on" }), { target: { value: "local" } });
+    expect(footer()).toHaveTextContent("Controller");
   });
 });
 

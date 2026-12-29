@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Check, KeyRound } from "lucide-react";
 import { PillButton } from "@/components/look";
 import { Field, Group, Input, Loading, Problem, Row, Spot } from "./parts";
@@ -14,8 +14,16 @@ function Profile({ user, onSaved }: { user: UserRecord; onSaved: () => void }) {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
+  // counts what is typed: "Saved" is only true of the words that were sent
+  const edits = useRef(0);
+  const edit = (set: (value: string) => void, value: string) => {
+    edits.current += 1;
+    set(value);
+    setSaved(false);
+  };
 
   const save = async () => {
+    const sent = edits.current;
     setSaving(true);
     setError("");
     const answer = await ask(`/auth/users/${encodeURIComponent(user.username)}/profile`, {
@@ -28,8 +36,10 @@ function Profile({ user, onSaved }: { user: UserRecord; onSaved: () => void }) {
       setError(answer.error);
       return;
     }
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+    if (sent === edits.current) {
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    }
     onSaved();
   };
 
@@ -41,10 +51,10 @@ function Profile({ user, onSaved }: { user: UserRecord; onSaved: () => void }) {
             <Input id="acct-username" value={user.username} readOnly />
           </Field>
           <Field id="acct-fullname" label="Full name">
-            <Input id="acct-fullname" value={fullName} placeholder="Your name" autoComplete="name" onChange={(e) => { setFullName(e.target.value); setSaved(false); }} />
+            <Input id="acct-fullname" value={fullName} placeholder="Your name" autoComplete="name" onChange={(e) => edit(setFullName, e.target.value)} />
           </Field>
           <Field id="acct-email" label="Email">
-            <Input id="acct-email" type="email" value={email} placeholder="you@example.com" autoComplete="email" onChange={(e) => { setEmail(e.target.value); setSaved(false); }} />
+            <Input id="acct-email" type="email" value={email} placeholder="you@example.com" autoComplete="email" onChange={(e) => edit(setEmail, e.target.value)} />
           </Field>
           <ErrorLine>{error}</ErrorLine>
           <div className="flex justify-end">

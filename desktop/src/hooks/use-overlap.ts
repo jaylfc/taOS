@@ -3,15 +3,16 @@ import { useCallback, useRef, useState } from "react";
 
 /** `take(key)` when something is asked, and call what it gives when the answer
  *  is here: false when a later asking of the same key has already been answered.
- *  A later asking that never answers in a usable way blocks nothing. */
+ *  An answer that is of no use is asked with `false`: it is checked all the same
+ *  but stands in no older answer's way. */
 export function useLatest() {
   const asked = useRef(0);
   const answered = useRef<Record<string, number>>({});
   return useCallback((key = "") => {
     const mine = ++asked.current;
-    return () => {
+    return (usable = true) => {
       if (mine < (answered.current[key] ?? 0)) return false;
-      answered.current[key] = mine;
+      if (usable) answered.current[key] = mine;
       return true;
     };
   }, []);

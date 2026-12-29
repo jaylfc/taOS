@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ThemesPage } from "./ThemesPage";
-import { keepTheme, revertPreview, useThemeStore } from "@/stores/theme-store";
+import { keepTheme, previewTheme, revertPreview, useThemeStore } from "@/stores/theme-store";
 
 let saves: Array<(status: number) => Promise<void>>;
 
@@ -61,5 +61,42 @@ describe("a theme that could not be saved", () => {
     await saves[1]!(403);
     act(() => revertPreview());
     expect(useThemeStore.getState().activeThemeId).toBe("graphite-dark");
+  });
+});
+
+const accent = () => document.documentElement.style.getPropertyValue("--color-accent");
+
+describe("applying it again", () => {
+  it("shows it, when another preview has taken its place meanwhile", async () => {
+    await open();
+    apply("taOS Indigo");
+    const indigo = accent();
+    // as Appearance in Settings does while the save is on its way
+    act(() => previewTheme({ tokens: { "--color-accent": "rgb(1, 2, 3)" }, structure: {}, effects: [], requires: [] }, null));
+    await saves[0]!(403);
+    apply("taOS Indigo");
+    expect(accent()).toBe(indigo);
+    await saves[1]!(403);
+    act(() => revertPreview());
+    expect(useThemeStore.getState().activeThemeId).toBe("graphite-dark");
+  });
+});
+
+describe("a theme with a picture from the web", () => {
+  it("gets it back after another theme was used", async () => {
+    await open();
+    apply("taOS Indigo");
+    await saves[0]!(200);
+    // as the wallpaper picker stores a picture found on the web
+    act(() => useThemeStore.setState((s) => ({
+      wallpaperId: "wallhaven-1", wallpaperImage: "url('https://example.org/a.jpg')", wallpaperFiles: undefined,
+      wallpaperIdByTheme: { ...s.wallpaperIdByTheme, indigo: "wallhaven-1" },
+    })));
+    apply("taOS Light");
+    await saves[1]!(200);
+    expect(useThemeStore.getState().wallpaperId).not.toBe("wallhaven-1");
+    apply("taOS Indigo");
+    await saves[2]!(200);
+    expect(useThemeStore.getState()).toMatchObject({ wallpaperId: "wallhaven-1", wallpaperImage: "url('https://example.org/a.jpg')" });
   });
 });
