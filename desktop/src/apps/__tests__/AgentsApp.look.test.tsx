@@ -65,7 +65,7 @@ describe("Agents, the new look", () => {
     serve([agent("ada")]);
     render(<AgentsApp windowId="t" />);
     fireEvent.contextMenu(await row("ada"));
-    for (const name of ["Open", "Pause", "Restart", "Stop", "View logs", "Manage skills", "Messages", "Delete"]) {
+    for (const name of ["Open", "Pause", "Restart", "Stop", "View logs", "Manage skills", "Messages", "Archive"]) {
       expect(screen.getByRole("menuitem", { name })).toBeInTheDocument();
     }
   });
@@ -77,7 +77,7 @@ describe("Agents, the new look", () => {
     });
     render(<AgentsApp windowId="t" />);
     fireEvent.contextMenu(await row("ada"));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
     const dialog = screen.getByRole("dialog", { name: 'Archive "ada"?' });
     fireEvent.click(within(dialog).getByRole("button", { name: "Archive" }));
     fireEvent.keyDown(document, { key: "Escape" });

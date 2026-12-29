@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { Activity, Bug, Cpu, Loader2, Shield } from "lucide-react";
 import { PillButton } from "@/components/look";
-import { FIELD } from "./look";
+import { DANGER_TEXT, FIELD, QUIET_TEXT } from "./look";
 import { KIND_FILTERS, fmtCost, fmtMs, type TraceEvent, type OtelSpan } from "./traces/format";
 import { TraceRow } from "./traces/TraceRow";
 
@@ -14,6 +14,13 @@ export function AgentTracesPanel({ agentName }: { agentName: string }) {
   const [debug, setDebug] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [kindFilter, setKindFilter] = useState("");
+  const [failed, setFailed] = useState(false);
+
+  // Rows of another agent or filter are not "older rows" of this one.
+  useEffect(() => {
+    setEvents([]);
+    setFailed(false);
+  }, [agentName, kindFilter]);
 
   const loadEvents = useCallback(async () => {
     try {
@@ -21,13 +28,14 @@ export function AgentTracesPanel({ agentName }: { agentName: string }) {
       const res = await fetch(
         `/api/agents/${encodeURIComponent(agentName)}/trace?limit=100${kindParam}`,
       );
-      if (res.ok) {
-        const data = await res.json();
-        // API returns newest-first; reverse for chronological display.
-        setEvents(((data.events ?? []) as TraceEvent[]).reverse());
-      }
+      if (!res.ok) throw new Error(String(res.status));
+      const data = await res.json();
+      // API returns newest-first; reverse for chronological display.
+      setEvents(((data.events ?? []) as TraceEvent[]).reverse());
+      setFailed(false);
     } catch {
-      // ignore — keep stale state visible
+      // The rows already read stay; the failure is said above them.
+      setFailed(true);
     }
     setLoading(false);
   }, [agentName, kindFilter]);
@@ -139,12 +147,25 @@ export function AgentTracesPanel({ agentName }: { agentName: string }) {
 
       {/* Event list */}
       <div className="flex-1 overflow-y-auto p-2 space-y-1">
+        {failed && (
+          <div role="status" className="flex flex-wrap items-center justify-center gap-2 px-2 py-2 text-sm">
+            <span className={DANGER_TEXT}>The traces could not be read.</span>
+            {events.length > 0 && (
+              <span className={QUIET_TEXT}>
+                {events.length} {events.length === 1 ? "event" : "events"} shown from before.
+              </span>
+            )}
+            <PillButton onClick={() => void loadEvents()}>Try again</PillButton>
+          </div>
+        )}
         {events.length === 0 ? (
+          !failed && (
           <div className="flex flex-col items-center justify-center h-full text-shell-text-tertiary gap-2">
             <Activity size={24} />
             <p className="text-sm">No traces yet</p>
             <p className="text-xs">Traces appear here as the agent runs</p>
           </div>
+          )
         ) : (
           events.map((evt) => (
             <TraceRow

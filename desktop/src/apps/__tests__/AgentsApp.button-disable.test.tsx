@@ -141,7 +141,7 @@ describe("AgentsApp — button disable for non-running agents (PR #469)", () => 
     render(<AgentsApp windowId="test" />);
     fireEvent.click(await screen.findByRole("button", { name: "Stopped Agent" }));
     fireEvent.click(screen.getByRole("button", { name: "More actions for agent-stopped" }));
-    expect(screen.getByRole("menuitem", { name: "Delete" })).not.toBeDisabled();
+    expect(screen.getByRole("menuitem", { name: "Archive" })).not.toBeDisabled();
   });
 });
 

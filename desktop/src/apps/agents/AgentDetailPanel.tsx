@@ -11,7 +11,7 @@ import { FrameworkTab } from "@/components/agent-settings/FrameworkTab";
 import { PermissionsTab } from "@/components/agent-settings/PermissionsTab";
 import { MigrationBanner } from "@/components/MigrationBanner";
 import { type Agent } from "./types";
-import { agentState } from "./agent-state";
+import { agentState, neverSetUp } from "./agent-state";
 import { AgentTrouble } from "./AgentTrouble";
 import { type AgentShortcut } from "@/hooks/use-agent-shortcuts";
 import { COLUMN, QUIET_TEXT } from "./look";
@@ -57,7 +57,7 @@ export function AgentDetailPanel({
   const all = running || wasRunning;
   const state = agentState(agent);
   // An agent in error keeps its logs: they are where the reason shows.
-  const open = state === "error" ? TABS.slice(0, 2) : [TABS[0]];
+  const open = state === "error" && !neverSetUp(agent) ? TABS.slice(0, 2) : [TABS[0]];
   const current: DetailTab = all || open.some((t) => t.id === tab) ? tab : "overview";
 
   const dismissMigrationBanner = async () => {
@@ -91,6 +91,7 @@ export function AgentDetailPanel({
         {!all && (
           <p className={`m-0 text-sm ${QUIET_TEXT}`}>
             {state === "stopped" && "Logs cannot be read while the agent is stopped. Start it to see them. "}
+            {neverSetUp(agent) && "There are no logs: the agent was never set up. "}
             {state === "deploying" && "Logs appear once the agent has been set up. "}
             Skills, messages and settings are available while the agent runs.
           </p>

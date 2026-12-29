@@ -39,7 +39,7 @@ describe("what an agent's page offers in each state", () => {
     ["Stopped", { status: "stopped" }, ["Start"]],
     ["Error", { status: "error" }, ["Start", "Restart", "Stop"]],
     ["Deploying", { status: "deploying" }, []],
-    ["Error", { status: "failed" }, ["Start", "Restart", "Stop"]],
+    ["Error", { status: "failed" }, []],
   ] as const)("%s (%o)", async (word, extra, buttons) => {
     server(extra);
     const group = await open();
@@ -49,14 +49,22 @@ describe("what an agent's page offers in each state", () => {
     const menu = screen.getByRole("menu");
     expect(LIFE.filter((w) => within(menu).queryByRole("menuitem", { name: w }))).toEqual(buttons);
     // A stopped or half set-up container cannot be read: no tab, a sentence instead.
-    expect(Boolean(screen.queryByRole("tab", { name: "Logs" }))).toBe(!["Stopped", "Deploying"].includes(word));
-    expect(Boolean(within(menu).queryByRole("menuitem", { name: "View logs" }))).toBe(!["Stopped", "Deploying"].includes(word));
+    const logs = !["Stopped", "Deploying"].includes(word) && extra.status !== "failed";
+    expect(Boolean(screen.queryByRole("tab", { name: "Logs" }))).toBe(logs);
+    expect(Boolean(within(menu).queryByRole("menuitem", { name: "View logs" }))).toBe(logs);
   });
 
   it("gives the reason of a failed deploy when the server has one", async () => {
     server({ status: "failed" }, { "/deploy-status": () => json({ status: "failed", error: "Not enough disk space" }) });
     await open();
     expect(await screen.findByText(/Not enough disk space/)).toBeInTheDocument();
+  });
+
+  it("says there is nothing to start after a set-up that did not finish", async () => {
+    server({ status: "failed" });
+    await open();
+    expect(await screen.findByText(/there is nothing to start/i)).toBeInTheDocument();
+    expect(screen.getByText(/never set up/i)).toBeInTheDocument();
   });
 
   it("says when the controller gave no reason", async () => {

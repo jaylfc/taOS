@@ -92,7 +92,7 @@ export function useAgentActions(data: AgentsData, onDeleted: (name: string) => v
             method: "DELETE",
             headers: { Accept: "application/json" },
           });
-          if (!res.ok) return (await said(res)) ?? `Delete failed (${res.status})`;
+          if (!res.ok) return (await said(res)) ?? `Archive failed (${res.status})`;
           onDeleted(name);
           void fetchAgents();
           void fetchArchived();

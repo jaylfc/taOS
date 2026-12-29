@@ -24,7 +24,7 @@ export function SectionPage({
         <h2 className="m-0 text-2xl font-bold max-md:text-[22px]">{SECTION_TITLE[section]}</h2>
         {section === "requests" && <RequestsPanel />}
         {section === "registry" && <RegistryPanel page />}
-        {section === "archived" && <ArchivedAgentsPanel page archived={archived} onRestore={onRestore} onPurge={onPurge} />}
+        {section === "archived" && <ArchivedAgentsPanel archived={archived} onRestore={onRestore} onPurge={onPurge} />}
         {section === "images" && <BaseImagesPanel page />}
       </div>
     </div>

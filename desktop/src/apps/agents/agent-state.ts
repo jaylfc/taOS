@@ -24,4 +24,7 @@ export function agentState(agent: Agent): AgentState {
 /** A status word as it is shown: with a capital. */
 export const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
+/** A deploy that did not finish leaves no container: nothing to start, stop or read. */
+export const neverSetUp = (agent: Agent) => (agent.status as string) === "failed";
+
 export const agentName = (agent: Agent) => agent.display_name || agent.name;

@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { Bot, Trash2, RotateCcw, ChevronRight, Archive } from "lucide-react";
+import { Bot, Trash2, RotateCcw } from "lucide-react";
 import { Avatar, PillButton, useMenu } from "@/components/look";
 import { agentPicture } from "./agent-picture";
 import { CARD, QUIET_TEXT } from "./look";
@@ -70,47 +69,22 @@ export function ArchivedAgentRow({
   );
 }
 
+/** The page of archived agents. */
 export function ArchivedAgentsPanel({
   archived,
   onRestore,
   onPurge,
-  page = false,
 }: {
-  /** Shown as a page of its own: open, with no header of its own. */
-  page?: boolean;
   archived: ArchivedAgent[];
   onRestore: (id: string, name: string) => void;
   onPurge: (id: string, name: string) => void;
 }) {
-  const [expanded, setExpanded] = useState(page);
-  if (archived.length === 0) return page ? <p className="m-0 text-sm text-shell-text/70">Nothing is archived.</p> : null;
+  if (archived.length === 0) return <p className="m-0 text-sm text-shell-text/70">Nothing is archived.</p>;
   return (
-    <section className={page ? "" : "mt-4"} aria-label="Archived agents">
-      {!page && (
-      <button
-        onClick={() => setExpanded(v => !v)}
-        className="flex items-center gap-2 text-xs text-shell-text-secondary hover:text-shell-text transition-colors mb-2"
-        aria-expanded={expanded}
-        aria-controls="archived-agents-panel"
-      >
-        <ChevronRight size={14} className={`transition-transform ${expanded ? "rotate-90" : ""}`} />
-        <Archive size={13} />
-        Archived ({archived.length})
-      </button>
-      )}
-      <div
-        id="archived-agents-panel"
-        className={`space-y-2 ${expanded ? "" : "hidden"}`}
-      >
-        {archived.map(entry => (
-          <ArchivedAgentRow
-            key={entry.id}
-            entry={entry}
-            onRestore={onRestore}
-            onPurge={onPurge}
-          />
-        ))}
-      </div>
+    <section className="space-y-2" aria-label="Archived agents">
+      {archived.map((entry) => (
+        <ArchivedAgentRow key={entry.id} entry={entry} onRestore={onRestore} onPurge={onPurge} />
+      ))}
     </section>
   );
 }

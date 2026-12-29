@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { type Agent } from "./types";
-import { agentState } from "./agent-state";
+import { agentState, neverSetUp } from "./agent-state";
 import { DANGER_TEXT, QUIET_TEXT } from "./look";
 
 /** What is wrong with an agent that is in error, or what one being set up is waiting for. */
@@ -34,7 +34,11 @@ export function AgentTrouble({ agent }: { agent: Agent }) {
       <span className={`font-semibold ${DANGER_TEXT}`}>
         {reason ? `What went wrong: ${reason}` : "The controller gave no reason for the error."}
       </span>{" "}
-      <span className={QUIET_TEXT}>Start or Restart tries again.</span>
+      <span className={QUIET_TEXT}>
+        {neverSetUp(agent)
+          ? "The set-up did not finish, so there is nothing to start. Archive the agent and deploy it again."
+          : "Start or Restart tries again."}
+      </span>
     </p>
   );
 }

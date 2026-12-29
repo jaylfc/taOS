@@ -16,7 +16,7 @@ export function FrameworkTab(
   const [elapsed, setElapsed] = useState(0);
 
   // Model change — swap the agent's primary model without a redeploy
-  // (POST /api/agents/{name}/model updates the LiteLLM route + resumes).
+  // (POST /api/agents/{name}/model updates the model route + resumes).
   const [currentModel, setCurrentModel] = useState<string | undefined>(agent.model);
   const [models, setModels] = useState<AgentModel[]>([]);
   const [modelsLoaded, setModelsLoaded] = useState(false);
@@ -33,7 +33,7 @@ export function FrameworkTab(
   const [draftPermitted, setDraftPermitted] = useState<string[]>([]);
   const [draftDirty, setDraftDirty] = useState(false);
 
-  // Routable models = LiteLLM /v1/models passthrough (single source of truth
+  // Routable models = the model gateway's list (single source of truth
   // for what an agent can use). Loaded when the picker is first opened.
   async function ensureModelsLoaded() {
     if (modelsLoaded) return;

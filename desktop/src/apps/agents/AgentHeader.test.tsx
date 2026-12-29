@@ -48,7 +48,7 @@ describe("AgentHeader", () => {
     renderRow();
     expect(screen.getByRole("button", { name: "View messages for scout" })).toBeEnabled();
     more();
-    for (const name of ["View logs", "Manage skills", "Messages", "Delete"]) {
+    for (const name of ["View logs", "Manage skills", "Messages", "Archive"]) {
       expect(screen.getByRole("menuitem", { name })).toBeEnabled();
     }
   });
@@ -58,7 +58,7 @@ describe("AgentHeader", () => {
     expect(screen.queryByRole("button", { name: "View messages for scout" })).toBeNull();
     more();
     expect(screen.queryByRole("menuitem", { name: "View logs" })).toBeNull();
-    expect(screen.getByRole("menuitem", { name: "Delete" })).toBeEnabled();
+    expect(screen.getByRole("menuitem", { name: "Archive" })).toBeEnabled();
     expect(screen.getByLabelText("Status: Stopped")).toBeInTheDocument();
   });
 

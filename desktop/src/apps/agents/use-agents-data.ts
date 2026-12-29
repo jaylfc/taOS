@@ -136,7 +136,9 @@ export function useAgentsData() {
     }
   }, []);
 
-  const fetchDiskStates = useCallback(async (agentNames: string[]) => {
+  /** `full` replaces the lot, dropping agents that are gone; without it only
+   *  the named agents are read again and the others keep their warning. */
+  const fetchDiskStates = useCallback(async (agentNames: string[], full = false) => {
     if (agentNames.length === 0) return;
     const results = await Promise.allSettled(
       agentNames.map(async (name) => {
@@ -166,7 +168,12 @@ export function useAgentsData() {
         next[r.value.name] = r.value.data;
       }
     }
-    setDiskStates(next);
+    setDiskStates((prev) => {
+      if (full) return next;
+      const kept = { ...prev };
+      for (const name of agentNames) delete kept[name];
+      return { ...kept, ...next };
+    });
   }, []);
 
   // Listen for agent-resumed events from the notification toast
@@ -185,7 +192,7 @@ export function useAgentsData() {
   // Fetch disk states whenever agent list changes
   useEffect(() => {
     if (agents.length > 0) {
-      fetchDiskStates(agents.map((a) => a.name));
+      fetchDiskStates(agents.map((a) => a.name), true);
     }
   }, [agents, fetchDiskStates]);
 

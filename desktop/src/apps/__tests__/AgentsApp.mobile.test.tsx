@@ -114,7 +114,7 @@ describe("AgentsApp mobile layout (390px viewport)", () => {
     for (const name of ["Logs", "Skills", "Messages"]) expect(screen.getByRole("tab", { name })).toBeTruthy();
     expect(screen.getByRole("button", { name: /view messages for my-agent/i })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "More actions for my-agent" }));
-    expect(screen.getByRole("menuitem", { name: "Delete" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Archive" })).toBeTruthy();
   });
 
   it("shows the page alone, with a Back button, on a phone", async () => {
