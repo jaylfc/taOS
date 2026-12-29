@@ -20,11 +20,11 @@
 #include "desktopview.h"
 #include "dockpresence.h"
 #include "barmanager.h"
+#include "barshell.h"
 #include "audio.h"
 #include "baripc.h"
 #include "soundengine.h"
 #include "toastsettings.h"
-#include "appmenu/appmenucontroller.h"
 #include "battery.h"
 #include "brightness.h"
 #include "pulsebackend.h"
@@ -215,17 +215,12 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Launcher", &launcher);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "SystemMenu", &systemMenu);
 
-    // The focused window's app in the bar. The phone shows none of it.
-    std::unique_ptr<WindowTracker> windows;
-    std::unique_ptr<AppMenuController> appMenu;
+    // The focused window's app and menus in the bar. The phone shows none of it.
+    std::unique_ptr<BarShell> shell;
     if (!GlassRegion::isPhoneProfile()) {
-        windows = std::make_unique<WindowTracker>(QDBusConnection::sessionBus());
-        appMenu = std::make_unique<AppMenuController>(windows.get(), nullptr, QDBusConnection::sessionBus());
-        appMenu->setLockProbe([&lockWatch] { return lockWatch.locked(); });
-        QObject::connect(&lockWatch, &Taos::Pairing::LockWatch::lockedChanged, appMenu.get(), &AppMenuController::update);
-        windows->start();
+        shell = std::make_unique<BarShell>(&lockWatch, &menuHost);
+        shell->registerQml();
     }
-    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "AppMenu", appMenu.get());
 
     BarManager::Options o;
     o.height = height;
@@ -239,6 +234,7 @@ int main(int argc, char **argv) {
     o.displayMenuUrl = QStringLiteral("qrc:/taos/bar/qml/DisplayMenu.qml");
     o.systemMenuUrl = QStringLiteral("qrc:/taos/bar/qml/SystemMenu.qml");
     o.osdUrl = QStringLiteral("qrc:/taos/bar/qml/Osd.qml");
+    o.appMenuUrl = QStringLiteral("qrc:/taos/bar/qml/AppMenuPopup.qml");
     o.host = &menuHost;
     o.dockPresence = &dockPresence;
     BarManager mgr(o);
@@ -248,6 +244,7 @@ int main(int argc, char **argv) {
             qPrintable(theme.source()), height, int(theme.reduceMotion()));
     QObject::connect(&audio, &Audio::flash, &mgr, &BarManager::showOsd);
     mgr.start();
+    if (shell) shell->attach(&mgr);
     if (haveSway) {
         // Session start and every monitor event: native mode, saved or recommended scale. A mode change that
         // nobody has confirmed yet (first run of a monitor) goes through the Keep this setting? dialog.

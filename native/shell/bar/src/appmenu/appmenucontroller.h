@@ -25,6 +25,7 @@ class AppMenuController : public QObject {
     Q_PROPERTY(QStringList titles READ titles NOTIFY changed)
     Q_PROPERTY(bool hasAppMenu READ hasAppMenu NOTIFY changed)
     Q_PROPERTY(int serial READ serial NOTIFY changed)
+    Q_PROPERTY(QString output READ output NOTIFY changed)
     Q_PROPERTY(int revision READ revision NOTIFY rowsChanged)
 public:
     AppMenuController(WindowTracker *windows, MenuRegistrar *registrar, const QDBusConnection &bus,
@@ -47,6 +48,12 @@ public:
     // Tells the app a menu is about to be seen (lazy menus fill now).
     Q_INVOKABLE void aboutToShow(int menu);
     Q_INVOKABLE bool press(int serial, const QString &id);
+    // A row picked in an open menu: pressed once the overlay has let go of the keyboard.
+    Q_INVOKABLE void choose(int serial, const QString &id);
+    // The screen the window is on.
+    QString output() const { return m_output; }
+    // The session key and the command: go to the first menu.
+    void requestFocusMenu() { if (!m_uuid.isEmpty()) emit focusMenuRequested(); }
     // While a menu is open the overlay holds the keyboard: "no window focused" is not a change.
     Q_INVOKABLE void setOpen(bool open);
     // Gives the keyboard back to the window the menus belong to.
@@ -77,6 +84,8 @@ private:
     QDBusConnection m_bus;
     std::function<bool()> m_locked = [] { return true; };
     std::unique_ptr<DBusMenuClient> m_client;
+    bool m_choosing = false;
+    QString m_output;
     QString m_appName, m_uuid, m_service, m_path;
     AppInfo m_info;
     qint64 m_pid = 0;

@@ -2,6 +2,7 @@
 #include "appmenucontroller.h"
 
 #include <QProcess>
+#include <QTimer>
 
 #include "applaunch.h"
 #include "dbusmenuclient.h"
@@ -69,6 +70,7 @@ void AppMenuController::update() {
     }
 
     const bool same = uuid == m_uuid && service == m_service && path == m_path;
+    if (w) m_output = w->output;
     if (same && !uuid.isEmpty()) return;
     if (same && name == m_appName) return;
 
@@ -236,8 +238,17 @@ bool AppMenuController::press(int serial, const QString &id) {
     return true;
 }
 
+void AppMenuController::choose(int serial, const QString &id) {
+    m_choosing = true;
+    QTimer::singleShot(120, this, [this, serial, id] {
+        press(serial, id);
+        m_choosing = false;
+        setOpen(false);
+    });
+}
+
 void AppMenuController::setOpen(bool open) {
-    if (open == m_open) return;
+    if (open == m_open || (!open && m_choosing)) return;
     m_open = open;
     if (!open) update();
 }

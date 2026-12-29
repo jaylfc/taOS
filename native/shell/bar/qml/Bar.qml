@@ -75,28 +75,14 @@ Item {
             onActivated: Launcher.launch()
             LauncherGlyph { anchors.verticalCenter: parent.verticalCenter }
         }
-        Item {
-            id: windowSlot
+        BarMenus {
             objectName: "windowSlot"
+            id: windowSlot
             height: parent.height
-            width: Math.max(120, Math.min(360, root.width * 0.28))
-            clip: true
-            Accessible.role: Accessible.StaticText
-            Accessible.name: text.text
-            Text {
-                id: text
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width
-                elide: Text.ElideRight
-                text: root.focusedAppName
-                textFormat: Text.PlainText
-                color: Theme.text
-                font.family: root.fontFamily
-                font.pixelSize: Theme.fontSize
-                font.weight: Font.DemiBold
-                renderType: Text.NativeRendering
-            }
-            // Group chip goes here later (app-model section 10); nothing is drawn while empty.
+            appName: root.focusedAppName
+            outputName: root.outputName
+            available: Math.max(120, (Theme.clockPlace === "center" ? root.width / 2 - 100 : rightRow.x - 16)
+                                     - leftRow.x - x - (Theme.clockPlace === "left" ? 180 : 0))
         }
         Loader { active: Theme.clockPlace === "left"; height: parent.height; sourceComponent: clockItem }
     }
