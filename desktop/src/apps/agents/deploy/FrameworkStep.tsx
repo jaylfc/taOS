@@ -1,3 +1,4 @@
+import { TickBox } from "../TickBox";
 import { Check } from "lucide-react";
 import type { DeployWizardState } from "./use-deploy-wizard";
 
@@ -109,9 +110,8 @@ export function FrameworkStep({ w }: { w: DeployWizardState }) {
                     htmlFor="experimental-acknowledge"
                     className="flex min-h-11 cursor-pointer select-none items-center gap-2"
                   >
-                    <input
+                    <TickBox
                       id="experimental-acknowledge"
-                      type="checkbox"
                       checked={experimentalAcknowledged}
                       onChange={(e) => {
                         setExperimentalAcknowledged(e.target.checked);
@@ -135,9 +135,8 @@ export function FrameworkStep({ w }: { w: DeployWizardState }) {
                     htmlFor="dev-mode-toggle"
                     className="flex min-h-11 cursor-pointer select-none items-center gap-2"
                   >
-                    <input
+                    <TickBox
                       id="dev-mode-toggle"
-                      type="checkbox"
                       checked={devMode}
                       onChange={(e) => {
                         setDevMode(e.target.checked);

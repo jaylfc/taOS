@@ -1,3 +1,4 @@
+import { TickBox } from "../TickBox";
 import { Check } from "lucide-react";
 import type { DeployWizardState } from "./use-deploy-wizard";
 
@@ -13,9 +14,8 @@ export function PermissionsStep({ w }: { w: DeployWizardState }) {
                     : "border-shell-border bg-shell-bg-deep hover:bg-shell-surface-active"
                 }`}
               >
-                <input
+                <TickBox
                   id="agent-user-memory"
-                  type="checkbox"
                   checked={canReadUserMemory}
                   onChange={(e) => setCanReadUserMemory(e.target.checked)}
                   className="mt-0.5 size-5 shrink-0 accent-accent"

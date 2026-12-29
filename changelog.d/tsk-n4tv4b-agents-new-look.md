@@ -27,3 +27,4 @@
 - Permissions, Memory, Framework, the taOS agent pages and the Prefetch on boot switch use the new look.
 - Skills, Messages, Traces and Requests use the new look.
 - The deploy, import, assign and invite forms use the shared field, button and heading styles.
+- On a light theme an empty tick box in the Agents app no longer looks filled, and the memory tiers stack on a phone instead of being cut off.

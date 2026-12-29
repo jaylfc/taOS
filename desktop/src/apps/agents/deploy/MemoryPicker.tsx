@@ -1,3 +1,4 @@
+import { TickBox } from "../TickBox";
 import { PillButton } from "@/components/look";
 import { Label } from "@/components/ui";
 import { MachineLabel } from "@/components/MachineLabel";
@@ -61,7 +62,7 @@ export function MemoryPicker({ w, onSkip }: MemoryWizardStepProps) {
       {memoryDeviceId && (
         <div>
           <Label className="mb-1.5 block text-xs">Memory tier</Label>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             {(Object.entries(MEMORY_TIER_INFO) as [string, typeof MEMORY_TIER_INFO[string]][]).map(([key, info]) => {
               const isRecommended = key === bestTier;
               const selected = memoryTierId === key;
@@ -114,8 +115,7 @@ export function MemoryPicker({ w, onSkip }: MemoryWizardStepProps) {
                 {failed ? "Try again" : "Set up memory layer"}
               </PillButton>
               <label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs text-shell-text-secondary">
-                <input
-                  type="checkbox"
+                <TickBox
                   checked={memorySkipModels}
                   onChange={e => setMemorySkipModels(e.target.checked)}
                   className="size-5 shrink-0 accent-accent"

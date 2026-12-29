@@ -1,3 +1,4 @@
+import { TickBox } from "./TickBox";
 import { FIELD, HEADING } from "./look";
 import { useEffect, useState } from "react";
 import { Dialog, PillButton } from "@/components/look";
@@ -206,8 +207,7 @@ export function AssignAgentToProjectDialog({
               <div className="clear-both" />
               {SCOPE_PRESETS.map((s) => (
                 <label key={s.value} className="flex min-h-11 items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
+                  <TickBox
                     className="size-5 shrink-0 accent-accent"
                     checked={scopes[s.value]}
                     disabled={s.disabled}
@@ -221,8 +221,7 @@ export function AssignAgentToProjectDialog({
                 </label>
               ))}
               <label className="mt-1 flex min-h-11 items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
+                <TickBox
                   className="size-5 shrink-0 accent-accent"
                   checked={isLead}
                   onChange={(e) => setIsLead(e.target.checked)}
@@ -242,8 +241,7 @@ export function AssignAgentToProjectDialog({
               )}
               {heldExtras.map((s) => (
                 <label key={s} className="flex min-h-11 items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
+                  <TickBox
                     className="size-5 shrink-0 accent-accent"
                     checked
                     readOnly
