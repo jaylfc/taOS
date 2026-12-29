@@ -1,6 +1,6 @@
 import { FIELD } from "../look";
 import { useState, useEffect } from "react";
-import { Dialog } from "@/components/look";
+import { Dialog, PillButton } from "@/components/look";
 import { projectsApi } from "@/lib/projects";
 import { copyText } from "@/lib/clipboard";
 
@@ -52,9 +52,19 @@ export function InviteExternalAgentPicker({
     };
   }, []);
 
-  const copy = async (text: string) => {
-    await copyText(text);
+  // What was copied last, to say so on its button and aloud.
+  const [copied, setCopied] = useState<string | null>(null);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const copy = async (what: string, text: string) => {
+    const ok = await copyText(text);
+    setCopied(ok ? what : null);
+    setCopyFailed(!ok);
   };
+  const copyButton = (what: string, label: string, text: string) => (
+    <PillButton className="shrink-0" accessibleName={label} onClick={() => void copy(what, text)}>
+      {copied === what ? "Copied" : "Copy"}
+    </PillButton>
+  );
 
   const mintOsInvite = async () => {
     setSubmitting(true);
@@ -72,13 +82,15 @@ export function InviteExternalAgentPicker({
         }),
       });
       if (!r.ok) {
-        const text = await r.text().catch(() => r.statusText);
-        throw new Error(`${r.status}: ${text}`);
+        const body = await r.json().catch(() => null);
+        const why = [body?.error, body?.detail].find((v) => typeof v === "string" && v);
+        setErr(`The invite could not be created: ${why ?? `the controller answered ${r.status}`}.`);
+        return;
       }
       const data = (await r.json()) as OsInviteResult;
       setResult(data);
     } catch (e) {
-      setErr(String(e));
+      setErr("The invite could not be created: the controller could not be reached.");
     } finally {
       setSubmitting(false);
     }
@@ -112,55 +124,31 @@ export function InviteExternalAgentPicker({
               <code className="text-sm break-all bg-shell-surface-active rounded px-2 py-1 flex-1">
                 {osInviteUrl(result.invite_id)}
               </code>
-              <button
-                type="button"
-                onClick={() => copy(osInviteUrl(result.invite_id))}
-                className="text-xs px-2 py-1 bg-shell-surface-active rounded hover:bg-shell-surface-active"
-                aria-label="Copy invite URL"
-              >
-                Copy
-              </button>
+              {copyButton("URL", "Copy invite URL", osInviteUrl(result.invite_id))}
             </div>
           </div>
           <div className="space-y-1">
             <div className="text-xs text-shell-text/70">PIN (shown once)</div>
             <div className="flex items-center gap-2">
               <div className="text-4xl font-bold tracking-widest tabular-nums">{result.pin}</div>
-              <button
-                type="button"
-                onClick={() => copy(result.pin)}
-                className="text-xs px-2 py-1 bg-shell-surface-active rounded hover:bg-shell-surface-active"
-                aria-label="Copy PIN"
-              >
-                Copy
-              </button>
+              {copyButton("PIN", "Copy PIN", result.pin)}
             </div>
           </div>
           <div className="space-y-1">
             <div className="text-xs text-shell-text/70">Agent instruction</div>
             <div className="flex items-start gap-2">
               <code className="text-xs break-all bg-shell-surface-active rounded px-2 py-1 flex-1">{instruction}</code>
-              <button
-                type="button"
-                onClick={() => copy(instruction)}
-                className="text-xs px-2 py-1 bg-shell-surface-active rounded hover:bg-shell-surface-active whitespace-nowrap"
-                aria-label="Copy instruction"
-              >
-                Copy
-              </button>
+              {copyButton("Instruction", "Copy instruction", instruction)}
             </div>
           </div>
           <p className="text-xs text-shell-text/70">
             This agent has no project yet. Assign it to projects later from its
             row in the registry.
           </p>
-          <button
-            type="button"
-            onClick={onCancel}
-            className="px-3 py-1 text-sm bg-shell-surface-active rounded hover:bg-shell-surface-active"
-          >
-            Done
-          </button>
+          <p role="status" className={copyFailed ? "m-0 text-xs" : "sr-only"}>
+            {copyFailed ? "Could not copy. Select the text and copy it yourself." : copied ? `${copied} copied` : ""}
+          </p>
+          <PillButton variant="primary" onClick={onCancel}>Done</PillButton>
         </section>
       ) : (
         <form
@@ -201,22 +189,11 @@ export function InviteExternalAgentPicker({
           {err && (
             <p role="alert" className="text-[var(--color-shell-hue-red)] text-xs">{err}</p>
           )}
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={onCancel}
-              disabled={submitting}
-              className="px-3 py-1 text-sm disabled:opacity-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="px-3 py-1 bg-accent text-on-accent rounded text-sm disabled:opacity-50"
-            >
+          <div className="flex flex-wrap justify-end gap-2">
+            <PillButton onClick={onCancel} disabled={submitting}>Cancel</PillButton>
+            <PillButton type="submit" variant="primary" disabled={submitting}>
               {selected ? "Continue" : submitting ? "Creating…" : "Create invite"}
-            </button>
+            </PillButton>
           </div>
         </form>
       )}

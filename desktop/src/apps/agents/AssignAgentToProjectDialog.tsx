@@ -1,6 +1,6 @@
 import { FIELD, HEADING } from "./look";
 import { useEffect, useState } from "react";
-import { Dialog } from "@/components/look";
+import { Dialog, PillButton } from "@/components/look";
 import { projectsApi, type Project } from "@/lib/projects";
 import { RegistryEntry } from "./RegistryPanel";
 
@@ -84,7 +84,8 @@ export function AssignAgentToProjectDialog({
       { credentials: "include" },
     )
       .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        if (r.status === 403) throw new Error("Only an administrator can see the scopes an agent holds");
+        if (!r.ok) throw new Error(`The controller answered ${r.status}`);
         return r.json();
       })
       .then((data: unknown) => {
@@ -153,7 +154,7 @@ export function AssignAgentToProjectDialog({
       });
       if (!r.ok) {
         const err = await r.json().catch(() => ({}));
-        throw new Error((err as { error?: string }).error ?? `HTTP ${r.status}`);
+        throw new Error((err as { error?: string }).error ?? `The agent could not be assigned: the controller answered ${r.status}.`);
       }
       const project = projects.find((p) => p.id === selectedProjectId);
       const label = project?.name || project?.slug || selectedProjectId;
@@ -173,13 +174,7 @@ export function AssignAgentToProjectDialog({
           <section className="space-y-3" aria-label="Assignment result">
             <p className="text-sm text-[var(--color-shell-hue-green)]">{confirmation}</p>
             <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-3 py-1 bg-shell-surface-active rounded hover:bg-shell-surface-active text-sm"
-              >
-                Done
-              </button>
+              <PillButton variant="primary" onClick={onClose}>Done</PillButton>
             </div>
           </section>
         ) : (
@@ -262,24 +257,15 @@ export function AssignAgentToProjectDialog({
             </fieldset>
 
             {error && <div role="alert" className="text-[var(--color-shell-hue-red)] text-xs">{error}</div>}
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                disabled={submitting}
-                className="px-3 py-1 text-sm disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
+            <div className="flex flex-wrap justify-end gap-2">
+              <PillButton onClick={onClose} disabled={submitting}>Cancel</PillButton>
+              <PillButton
                 type="submit"
-                disabled={
-                  submitting || !selectedProjectId || loadingProjects || heldLoading || !!heldErr
-                }
-                className="px-3 py-1 bg-accent text-on-accent rounded text-sm disabled:opacity-50"
+                variant="primary"
+                disabled={submitting || !selectedProjectId || loadingProjects || heldLoading || !!heldErr}
               >
                 {submitting ? "Assigning…" : "Assign to project"}
-              </button>
+              </PillButton>
             </div>
           </>
         )}

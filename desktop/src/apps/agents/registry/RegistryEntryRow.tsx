@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { CheckCircle, XCircle, PauseCircle, PlayCircle, ShieldOff, ScrollText, UserPlus, Pencil } from "lucide-react";
 import { PillButton, useMenu } from "@/components/look";
+import { Ask, type Question } from "../Ask";
 import { capital } from "../agent-state";
 import { FIELD, CARD, DANGER_TEXT, QUIET_TEXT } from "../look";
 import { stripAt, relativeTime, STATUS_STYLES, type RegistryEntry } from "./types";
@@ -35,7 +36,10 @@ export function RegistryEntryRow({
   const isOwner = entry.user_id === currentUserId;
   const canEditHandle = isAdmin || isOwner;
   const canRevoke = (isAdmin || isOwner) && (entry.status === "active" || entry.status === "suspended");
-  const canAssign = (isAdmin || isOwner) && entry.status === "active";
+  // The server lets only an administrator read held scopes and assign.
+  const canAssign = isAdmin && entry.status === "active";
+
+  const [question, setQuestion] = useState<Question | null>(null);
 
   useEffect(() => {
     setHandleDraft(stripAt(entry.handle));
@@ -73,14 +77,40 @@ export function RegistryEntryRow({
   }
 
   const who = stripAt(entry.display_name) || entry.canonical_id;
+
+  /** Taking access away for good is asked first. */
+  function ask(action: "reject" | "revoke", confirm: string, message: string) {
+    setQuestion({
+      title: `${confirm} "${who}"?`,
+      message,
+      confirm,
+      danger: true,
+      run: async () => {
+        try {
+          await onAction(entry.canonical_id, action);
+          return null;
+        } catch (e: unknown) {
+          return e instanceof Error ? e.message : String(e);
+        }
+      },
+    });
+  }
+  const askReject = () =>
+    ask("reject", "Reject", `${who} gets no access to taOS. This page has no way to take a rejection back.`);
+  const askRevoke = () =>
+    ask(
+      "revoke",
+      "Revoke",
+      `${who} stops working with taOS: its sign-in token is refused and it loses its access. This cannot be undone; to use it again it has to be registered anew.`,
+    );
   const actions = [
     { id: "approve", show: entry.status === "pending" && isAdmin, label: "Approve", name: `Approve ${who}`, icon: CheckCircle, run: () => void act("approve") },
-    { id: "reject", show: entry.status === "pending" && isAdmin, label: "Reject", name: `Reject ${who}`, icon: XCircle, danger: true, run: () => void act("reject") },
+    { id: "reject", show: entry.status === "pending" && isAdmin, label: "Reject", name: `Reject ${who}`, icon: XCircle, danger: true, run: askReject },
     { id: "suspend", show: entry.status === "active" && isAdmin, label: "Suspend", name: `Suspend ${who}`, icon: PauseCircle, run: () => void act("suspend") },
     { id: "reactivate", show: entry.status === "suspended" && isAdmin, label: "Reactivate", name: `Reactivate ${who}`, icon: PlayCircle, run: () => void act("reactivate") },
     { id: "assign", show: canAssign, label: "Assign to project", name: `Assign ${who} to project`, title: "Assign to project", icon: UserPlus, run: () => onAssign(entry) },
     { id: "grants", show: isAdmin && entry.status === "active", label: "Grants", name: `Manage grants for ${who}`, title: "Manage grants", icon: ScrollText, run: () => onGrants(entry) },
-    { id: "revoke", show: canRevoke, label: "Revoke", name: `Revoke ${who}`, icon: ShieldOff, danger: true, run: () => void act("revoke") },
+    { id: "revoke", show: canRevoke, label: "Revoke", name: `Revoke ${who}`, icon: ShieldOff, danger: true, run: askRevoke },
   ].filter((a) => a.show);
   const menu = useMenu(() => [
     ...(canEditHandle ? [{ label: "Edit handle", action: () => setEditingHandle(true) }] : []),
@@ -176,6 +206,7 @@ export function RegistryEntryRow({
           onRevoked={onRevoke}
         />
       )}
+      {question && <Ask question={question} onClose={() => setQuestion(null)} />}
       {menu.node}
     </div>
   );
