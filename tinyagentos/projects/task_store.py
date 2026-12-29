@@ -10,6 +10,7 @@ from tinyagentos.projects.ids import new_id
 from tinyagentos.projects.strike_store import StrikeStore
 from tinyagentos.projects.task_checklist import TaskChecklistMixin
 from tinyagentos.projects.task_status_line import TaskStatusLineMixin
+from tinyagentos.projects.task_to_check import TaskToCheckMixin
 from tinyagentos.projects.tx import ProjectsDBStore
 
 if TYPE_CHECKING:
@@ -51,7 +52,8 @@ CREATE TABLE IF NOT EXISTS project_tasks (
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL,
     status_note TEXT NOT NULL DEFAULT '',
-    status_note_at REAL
+    status_note_at REAL,
+    to_check_at REAL
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_project ON project_tasks(project_id, status);
 CREATE INDEX IF NOT EXISTS idx_tasks_parent ON project_tasks(parent_task_id);
@@ -134,7 +136,7 @@ def _row_to_task(row, description) -> dict:
 _UNCHANGED: object = object()
 
 
-class ProjectTaskStore(TaskStatusLineMixin, TaskChecklistMixin, ProjectsDBStore):
+class ProjectTaskStore(TaskStatusLineMixin, TaskToCheckMixin, TaskChecklistMixin, ProjectsDBStore):
     SCHEMA = TASK_SCHEMA
 
     def __init__(
@@ -294,10 +296,11 @@ class ProjectTaskStore(TaskStatusLineMixin, TaskChecklistMixin, ProjectsDBStore)
             )
         except Exception:
             pass
-        # Status line of a claimed card; same duplicate-column handling.
+        # Status line and to-check mark of a claimed card; same handling.
         for ddl in (
             "ALTER TABLE project_tasks ADD COLUMN status_note TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE project_tasks ADD COLUMN status_note_at REAL",
+            "ALTER TABLE project_tasks ADD COLUMN to_check_at REAL",
         ):
             try:
                 await self._db.execute(ddl)

@@ -25,6 +25,9 @@ Usage (the loop your 30-min cron runs):
                                         # you start a new step, not more than
                                         # about once a minute. No secrets or paths.
     taos_agent.py comment <id> "<text>"
+    taos_agent.py tocheck <id>          # work finished, a person or another agent
+                                        # should look before it is closed
+    taos_agent.py sendback <id> "<what needs changing>"  # take it back to work
     taos_agent.py close  <id> "<reason>"
     taos_agent.py release <id>
     taos_agent.py say "<channel>" "<message>"   # post to an A2A channel
@@ -190,6 +193,14 @@ def cmd_line(tid, text):
     print(_req(API, f"/api/projects/{PROJECT}/tasks/{tid}/status-line", {"note": text}))
 
 
+def cmd_tocheck(tid):
+    print(_req(API, f"/api/projects/{PROJECT}/tasks/{tid}/to-check", {}))
+
+
+def cmd_sendback(tid, comment=""):
+    print(_req(API, f"/api/projects/{PROJECT}/tasks/{tid}/send-back", {"comment": comment}))
+
+
 def cmd_comment(tid, text):
     print(_req(API, f"/api/projects/{PROJECT}/tasks/{tid}/comments", {"author_id": ME, "body": text}))
 
@@ -214,6 +225,8 @@ def main():
             "claim": lambda: cmd_claim(args[0]),
             "release": lambda: cmd_release(args[0]),
             "line": lambda: cmd_line(args[0], args[1]),
+            "tocheck": lambda: cmd_tocheck(args[0]),
+            "sendback": lambda: cmd_sendback(args[0], args[1] if len(args) > 1 else ""),
             "comment": lambda: cmd_comment(args[0], args[1]),
             "close": lambda: cmd_close(args[0], args[1] if len(args) > 1 else ""),
             "say": lambda: cmd_say(args[0], args[1]),

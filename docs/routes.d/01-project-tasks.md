@@ -17,7 +17,7 @@ Granting `project_tasks` also makes the agent a project member.
 - `POST /api/projects/{pid}/tasks/{id}/release` — releaser_id + strike?
 - `POST /api/projects/{pid}/tasks/{id}/close` — close a task
 - `POST /api/projects/{pid}/tasks/{id}/reopen` — reopen a closed task
-- `POST /api/projects/{pid}/tasks/{id}/status-line`: holder's status note
+- `POST /api/projects/{pid}/tasks/{id}/(status-line|to-check|send-back)`: card steps
 - `GET /api/projects/tasks/{id}/context` — get task context
 
 ### PATCH body semantics
