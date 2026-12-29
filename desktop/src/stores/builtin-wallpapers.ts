@@ -1,3 +1,5 @@
+import { TAOS_LOOKS } from "@/stores/taos-looks";
+
 // tsk-eklkjk: the five owner-requested wallpapers, split out of theme-store so
 // that file stays within its size baseline. Each entry carries per-size picture
 // files (dark + light) that pickWallpaperFile() matches to the viewport, so an
@@ -55,10 +57,19 @@ const WP_SIZES = [
   "5120x1440",
 ] as const;
 
-function wallpaperFiles(id: string, fallbackDark: string, fallbackLight: string) {
+// The looks added later ship one file per screen class.
+const WEB_SIZES = ["1080x2400", "2560x1440", "3440x1440", "3840x1200"] as const;
+
+function wallpaperFiles(
+  id: string,
+  fallbackDark: string,
+  fallbackLight: string,
+  sizes: readonly string[] = WP_SIZES,
+  big = "3840x2160",
+) {
   const dark: Record<string, string> = {};
   const light: Record<string, string> = {};
-  for (const s of WP_SIZES) {
+  for (const s of sizes) {
     dark[s] = `url('/static/wallpapers/${id}/dark-${s}.jpg')`;
     light[s] = `url('/static/wallpapers/${id}/light-${s}.jpg')`;
   }
@@ -66,8 +77,8 @@ function wallpaperFiles(id: string, fallbackDark: string, fallbackLight: string)
     files: { dark, light },
     // A sensible default image (the 4K dark) for contexts that do not call
     // pickWallpaperFile, plus the fallback colours behind the picture.
-    image: `url('/static/wallpapers/${id}/dark-3840x2160.jpg')`,
-    lightImage: `url('/static/wallpapers/${id}/light-3840x2160.jpg')`,
+    image: `url('/static/wallpapers/${id}/dark-${big}.jpg')`,
+    lightImage: `url('/static/wallpapers/${id}/light-${big}.jpg')`,
     fallback: fallbackDark,
     lightFallback: fallbackLight,
     thumb: `url('/static/wallpapers/${id}/thumb.jpg')`,
@@ -80,32 +91,46 @@ function wallpaperFiles(id: string, fallbackDark: string, fallbackLight: string)
 export const BUILTIN_WALLPAPERS: Wallpaper[] = [
   {
     id: "fjord",
-    label: "Fjord",
+    label: "Fjord without the name",
     ...wallpaperFiles("fjord", "#052623", "#d6f0e8"),
     kind: "image",
   },
   {
     id: "dune",
-    label: "Dune",
+    label: "Dune without the name",
     ...wallpaperFiles("dune", "#321013", "#fee7d4"),
     kind: "image",
   },
   {
     id: "flow",
-    label: "Flow",
+    label: "Flow (earlier)",
     ...wallpaperFiles("flow", "#17161b", "#eeedf2"),
     kind: "image",
   },
   {
     id: "mesh",
-    label: "Mesh",
+    label: "Mesh (earlier)",
     ...wallpaperFiles("mesh", "#1d1d24", "#e3e2e8"),
     kind: "image",
   },
   {
     id: "terrain",
-    label: "Terrain",
+    label: "Terrain (earlier)",
     ...wallpaperFiles("terrain", "#0e0e10", "#f0eff4"),
     kind: "image",
   },
+  // The six looks with and without the taOS name. Fjord and Dune without it
+  // are the two entries above.
+  ...TAOS_LOOKS.flatMap((l) =>
+    [
+      { id: l.named, label: l.title },
+      { id: l.plain, label: `${l.title} without the name` },
+    ]
+      .filter((w) => w.id !== "fjord" && w.id !== "dune")
+      .map((w) => ({
+        ...w,
+        ...wallpaperFiles(w.id, l.fallback, l.lightFallback, WEB_SIZES, "2560x1440"),
+        kind: "image" as const,
+      })),
+  ),
 ];

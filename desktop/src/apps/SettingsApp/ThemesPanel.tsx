@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Segmented } from "@/components/look";
 import { useThemeStore, APP_TYPE_INDICATOR_OPTIONS, WALLPAPER_FIT_OPTIONS } from "@/stores/theme-store";
 import { AppearanceChoice } from "./AppearanceChoice";
+import { LockPictureChoice } from "./LockPictureChoice";
 import { MoreThemes } from "./MoreThemes";
 import { Row } from "./parts";
 import { RadioRow } from "./RadioRow";
@@ -23,7 +24,7 @@ export function ThemesPanel() {
 
   return (
     <section aria-label="Appearance">
-      <AppearanceChoice saving={saving} onChoose={() => setPreviewId(null)} between={<WallpaperChoice />}>
+      <AppearanceChoice saving={saving} onChoose={() => setPreviewId(null)} between={<><WallpaperChoice /><LockPictureChoice /></>}>
         <Row title="Wallpaper fit" setting="appearance.fit" hint="How the picture fills the screen">
           <Segmented label="Wallpaper fit" options={FITS} value={fit} onPick={setFit} />
         </Row>

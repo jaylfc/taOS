@@ -10,11 +10,15 @@ on their screen, these rules hold.
 
 ## Wallpapers
 
-- Five picture wallpapers ship with the desktop: Fjord, Dune, Flow, Mesh and Terrain.
-  Each has a dark and a light version, and every version comes in six screen shapes
-  (1080x2400 portrait, 3440x1440, 3840x1200, 3840x2160, 3840x2400 and 5120x1440
-  ultrawide) plus a small 480 px picture per scheme (`thumb.jpg` dark, `thumb-light.jpg`
-  light). The pictures live in `static/wallpapers/<id>/`.
+- Six taOS looks: Neural, Flow, Mesh, Terrain, Fjord and Dune, each in dark and
+  light, with and without the taOS name. Ids: `<look>-taos` (with) and
+  `<look>-plain` (without); Fjord and Dune without the name are `fjord` and
+  `dune`. The first pictures of Flow, Mesh and Terrain stay available as `flow`,
+  `mesh` and `terrain`, shown as "(earlier)".
+- The pictures live in `static/wallpapers/<id>/`. The new ones come in one size
+  per screen class (1080x2400, 2560x1440, 3440x1440, 3840x1200); the earlier ones
+  in six. A device downloads only the file it shows, plus the 480 px tiles when
+  Settings is open (`thumb.jpg`, `thumb-light.jpg`).
 - The older built-in gradients, including the Graphite default, are unchanged and
   stay available. Graphite is still the default wallpaper.
 - A wallpaper is not one picture stretched to every screen. The desktop picks the
@@ -33,6 +37,37 @@ on their screen, these rules hold.
   from another theme (for example Indigo) brings back the wallpaper of that set.
 - A wallpaper chosen from Wallhaven, and a wallpaper remembered per theme
   (`wallpaperIdByTheme`), keep working as before.
+
+## Choosing, and the lock screen
+
+Settings, Appearance, on the desktop and on a phone: the six looks, a "taOS name"
+switch (With / Without), and "Lock screen picture": "Same as the desktop" (the
+standard) or "Own picture". Light or dark follows the theme.
+
+An agent does the same with an administrator session:
+`PUT /api/desktop/settings` with any of `wallpaper` (an id above),
+`wallpaperScheme` (`dark` or `light`; the web desktop sends it at start and on
+a theme change, when the controller holds the other one), `lockOwn` (true or false) and `lockWallpaper` (an id).
+A save changes only the fields it names, also when another save runs at the
+same moment. `GET /api/desktop/settings` reads them back. A running desktop takes a change the
+next time it loads.
+
+- The lock screen here is the device's own screen (`/auth/login` on the console of
+  a single-account install). The sign-in card other computers see has no picture.
+- "Same as the desktop" is the very same picture, name included. Behind the clock
+  and the password field (the top 31% and from 78% down) it carries a veil so text
+  stays readable: black under white text on a dark picture, white under dark text
+  on a light one. The band where the name stands is left alone.
+- When the shown picture carries the name (`*-taos`, Graphite, Classic and the
+  earlier Flow, Mesh and Terrain), the agent list ends above it and scrolls inside
+  itself (`tinyagentos/lock_list.py`; on very small or very wide screens there is
+  no room for a card above the name). The other lock screen tabs are not cut. The PIN keypad covers part of
+  the name while it is open.
+- The settings are the controller's one set, whoever saves them. With a second
+  account there is no lock screen at all.
+- An own picture that is no longer there falls back to the desktop's.
+- Animated wallpapers and pictures from the web cannot be drawn on the lock
+  screen; it keeps its plain background.
 
 ## Themes
 
@@ -62,7 +97,8 @@ Settings, Appearance holds them (the section was called Themes).
 
 - Four builtin themes ship for the new look: Fjord, Fjord Light, Dune and Dune
   Light. Each carries the tokens of taOS Dark or taOS Light with only the accent
-  tokens changed, and sets its own wallpaper as the theme default.
+  tokens changed, and sets its own wallpaper, the one with the taOS name, as the
+  theme default. A wallpaper the person picked is kept.
 - Dark then light accent: Fjord `#4fd8b4` and `#0d7f68`; Dune `#ff9d66` and
   `#b8501c`. Where the accent is text or carries text it reads at 4.5:1 contrast or
   better on the theme's body colour.
@@ -73,7 +109,9 @@ Settings, Appearance holds them (the section was called Themes).
 ## Where this lives
 
 - `desktop/src/stores/builtin-wallpapers.ts`: the `Wallpaper` type (with its
-  per-size `files`), the five picture wallpapers, and `wallpaperFiles`.
+  per-size `files`), the picture wallpapers, and `wallpaperFiles`.
+- `desktop/src/stores/taos-looks.ts`: the six looks and their ids.
+- `tinyagentos/lock_picture.py`: the lock screen's picture.
 - `desktop/src/stores/theme-store.ts`: the wallpaper list state, the per-theme
   wallpaper memory, and the theme store.
 - `desktop/src/stores/pick-wallpaper-file.ts`: the pure `pickWallpaperFile` picker.

@@ -64,6 +64,7 @@ export const PAGES: PageEntry[] = [
 export const SETTINGS: SettingEntry[] = [
   { id: "appearance.mode", page: "appearance", title: "Light or dark", words: "mode theme night day follow the day auto automatic" },
   { id: "appearance.wallpaper", page: "appearance", title: "Wallpaper", words: "background picture image photo" },
+  { id: "appearance.lockPicture", page: "appearance", title: "Lock screen picture", words: "lock wallpaper background taos name same desktop" },
   { id: "appearance.fit", page: "appearance", title: "Wallpaper fit", words: "background stretch tile center centre fill" },
   { id: "appearance.theme", page: "appearance", title: "Colours", words: "colors theme palette accent graphite ice warm mono" },
   { id: "appearance.reduceMotion", page: "appearance", title: "Reduce motion", words: "animations animation transitions" },

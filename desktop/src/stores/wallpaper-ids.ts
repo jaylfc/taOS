@@ -23,6 +23,17 @@ export const WALLPAPER_IDS = [
   "flow",
   "mesh",
   "terrain",
+  // the taOS looks (taos-looks.ts), with and without the name
+  "neural-taos",
+  "neural-plain",
+  "flow-taos",
+  "flow-plain",
+  "mesh-taos",
+  "mesh-plain",
+  "terrain-taos",
+  "terrain-plain",
+  "fjord-taos",
+  "dune-taos",
 ] as const;
 
 export type WallpaperId = (typeof WALLPAPER_IDS)[number];

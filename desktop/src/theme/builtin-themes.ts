@@ -136,7 +136,7 @@ export const BUILTIN_THEMES: BuiltinTheme[] = [
       structure: {},
       effects: [],
       requires: ["assistant", "launcher"],
-      defaultWallpaperId: "fjord",
+      defaultWallpaperId: "fjord-taos",
     },
   },
   {
@@ -161,7 +161,7 @@ export const BUILTIN_THEMES: BuiltinTheme[] = [
       structure: {},
       effects: [],
       requires: ["assistant", "launcher"],
-      defaultWallpaperId: "fjord",
+      defaultWallpaperId: "fjord-taos",
     },
   },
   {
@@ -181,7 +181,7 @@ export const BUILTIN_THEMES: BuiltinTheme[] = [
       structure: {},
       effects: [],
       requires: ["assistant", "launcher"],
-      defaultWallpaperId: "dune",
+      defaultWallpaperId: "dune-taos",
     },
   },
   {
@@ -205,7 +205,7 @@ export const BUILTIN_THEMES: BuiltinTheme[] = [
       structure: {},
       effects: [],
       requires: ["assistant", "launcher"],
-      defaultWallpaperId: "dune",
+      defaultWallpaperId: "dune-taos",
     },
   },
 ];

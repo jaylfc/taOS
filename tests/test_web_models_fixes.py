@@ -55,7 +55,9 @@ class TestProviderPriority:
         # What the controller holds after a start-up with these two configured.
         fallback.backends = sorted(app.state.config.backends, key=lambda b: b["priority"])
         # The test client runs no start-up, which is where the catalog is made.
-        catalog = BackendCatalog(app.state.config.backends, probe_fn=AsyncMock())
+        # A save asks every service at once, so the probe has to answer like one.
+        answer = {"status": "ok", "models": [{"name": "m1", "id": "m1"}]}
+        catalog = BackendCatalog(app.state.config.backends, probe_fn=AsyncMock(return_value=answer))
         app.state.backend_catalog = catalog
         catalog._entries = {"first": _entry("first", 10), "second": _entry("second", 20)}
 
@@ -64,7 +66,9 @@ class TestProviderPriority:
 
         names = [b["name"] for b in fallback.backends if b["name"] in ("first", "second")]
         assert names == ["second", "first"]
-        ordered = [e.name for e in catalog.backends_with_capability("llm-chat")]
+        await asyncio.wait_for(asyncio.gather(*app.state._background_tasks), 10)
+        ordered = [e.name for e in catalog.backends_with_capability("llm-chat")
+                   if e.name in ("first", "second")]
         assert ordered == ["second", "first"]
         table = await routing_table(app.state)
         urls = [e["litellm_params"].get("api_base", "") for e in table]

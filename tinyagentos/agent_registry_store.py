@@ -28,6 +28,7 @@ import aiosqlite
 from tinyagentos.base_store import BaseStore
 from tinyagentos.config import slugify_agent_name
 from tinyagentos.activity.model_switches import ensure_tables
+from tinyagentos.agent_registry_update import updated_with_previous
 
 logger = logging.getLogger(__name__)
 
@@ -1608,7 +1609,7 @@ class AgentRegistryStore(BaseStore):
                 cols.append("capabilities = ?")
                 vals.append(json.dumps(capabilities))
             if not cols:
-                return record
+                return updated_with_previous(record)
             vals.append(canonical_id)
             try:
                 await self._db.execute(
@@ -1622,7 +1623,7 @@ class AgentRegistryStore(BaseStore):
                     ) from exc
                 raise
             await self._db.commit()
-            return await self.get(canonical_id)
+            return updated_with_previous(await self.get(canonical_id), record)
 
     async def set_bio(self, canonical_id: str, bio: str) -> Optional[dict]:
         """Set the self-maintained directory bio on *canonical_id* (#2119).
