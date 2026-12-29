@@ -428,7 +428,8 @@ def save_config(config: AppConfig, path: Path) -> None:
     # (save_config is reachable outside save_config_locked's per-process
     # asyncio.Lock) from sharing one temp inode.
     atomic_write_text(
-        path, yaml.dump(config.to_dict(), default_flow_style=False, sort_keys=False)
+        path, yaml.dump(config.to_dict(), default_flow_style=False, sort_keys=False),
+        mode=0o600,  # agent entries and backends carry keys
     )
 
 async def save_config_locked(config: AppConfig, path: Path) -> None:

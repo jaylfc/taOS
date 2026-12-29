@@ -210,6 +210,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         if example.exists():
             import shutil
             shutil.copy2(example, config_path)
+    from tinyagentos.data_permissions import close_data_dir, keep_closed
+    close_data_dir(data_dir)
     config = load_config(config_path)
     controller_port = int(os.environ.get("TAOS_PORT", config.server.get("port", 6969)))
 
@@ -1472,6 +1474,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         from tinyagentos.startup_reconcilers import start_startup_reconcilers
         start_startup_reconcilers(app.state)
 
+        close_data_dir(data_dir)  # again: files the stores made during startup
+        _create_supervised_task(keep_closed(data_dir), app.state._background_tasks)
         app.state._startup_complete = True
         logger.info("startup complete — accepting requests")
 
