@@ -1,85 +1,93 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
 import Taos.Dock
-import Taos.Bar as Bar
-import "qrc:/taos/bar/qml" as BarQml
 
-Rectangle {
+// One of the big tiles: a round icon, name and state, and an arrow to its page. Pressing the tile switches it
+// when there is one thing to switch, else it opens the page; the arrow is its own target.
+Item {
     id: tile
     property string title: ""
     property string subtitle: ""
-    property bool active: false
-    property bool switchable: true    // false: a status that opens its settings, with nothing to toggle
-    property bool ownSwitch: false    // true: pressing the tile opens its settings; the switch is its own target
-    readonly property bool toggles: switchable && !ownSwitch
-    readonly property color iconColor: active ? Theme.accentText : Theme.text
-    default property alias icon: iconSlot.data
+    property string spoken: subtitle   // what a screen reader says where the tile has no room for it
+    property bool wraps: false         // a state ("Cable unplugged") takes two lines; a name is cut short
+    property string glyph: ""
+    property bool active: false      // drawn lit
+    property bool toggles: true      // false: the tile opens its page
+    property bool checked: active    // what the switch says, when it toggles
+    property bool canOpen: true
     signal toggled()
     signal opened()
-    height: 58
-    radius: 18
-    color: active ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.22) : Theme.raised
-    border.width: (toggleArea.activeFocus || openArea.activeFocus) ? 2 : 1
-    border.color: (toggleArea.activeFocus || openArea.activeFocus) ? Theme.focusRing
-                : active ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.45) : Theme.hairline
+    height: 62
+    readonly property real corner: Theme.radius(16)
+
+    function press() {
+        if (tile.toggles) tile.toggled()
+        else if (tile.canOpen) tile.opened()
+    }
+
+    Rectangle { anchors.fill: parent; radius: tile.corner; color: Theme.track }
+    Rectangle { anchors.fill: parent; radius: tile.corner; color: Theme.selection; visible: tile.active }
+    Rectangle {
+        anchors.fill: parent; radius: tile.corner
+        color: "transparent"
+        border.width: 2; border.color: Theme.focusRing
+        visible: toggleArea.activeFocus || openArea.activeFocus
+    }
 
     Item {
         id: toggleArea
+        objectName: tile.objectName + "-toggle"
         anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
-        width: parent.width - (tile.ownSwitch ? 54 : 30)
+        anchors.right: tile.canOpen ? openArea.left : parent.right
         activeFocusOnTab: true
         Accessible.role: tile.toggles ? Accessible.CheckBox : Accessible.Button
-        Accessible.name: tile.title + ", " + tile.subtitle
+        Accessible.name: tile.title + ", " + tile.spoken
         Accessible.checkable: tile.toggles
-        Accessible.checked: tile.toggles && tile.active
+        Accessible.checked: tile.toggles && tile.checked
         Accessible.focusable: true
-        Accessible.onPressAction: press()
-        Keys.onReturnPressed: press()
-        Keys.onEnterPressed: press()
-        Keys.onSpacePressed: press()
-        function press() { if (tile.toggles) tile.toggled(); else tile.opened() }
-
-        MouseArea { anchors.fill: parent; onClicked: toggleArea.press() }
-
-        Rectangle {
-            id: badge
-            anchors.left: parent.left; anchors.leftMargin: 10
-            anchors.verticalCenter: parent.verticalCenter
-            width: 32; height: 32; radius: 16
-            color: tile.active ? Theme.accent : Theme.hover
-            Item { id: iconSlot; anchors.centerIn: parent; width: 18; height: 18 }
-        }
-        Column {
-            anchors.left: badge.right; anchors.leftMargin: 8
-            anchors.right: parent.right; anchors.rightMargin: 4
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 1
-            Text {
-                width: parent.width; elide: Text.ElideRight
-                text: tile.title; color: Theme.text
-                font.family: Theme.fontStack; font.pixelSize: 12; font.weight: Font.DemiBold
-            }
-            Text {
-                width: parent.width; elide: Text.ElideRight
-                text: tile.subtitle; color: Theme.textSecondary
-                font.family: Theme.fontStack; font.pixelSize: 11
-            }
-        }
+        Accessible.onPressAction: tile.press()
+        Accessible.onToggleAction: tile.press()
+        Keys.onReturnPressed: tile.press()
+        Keys.onEnterPressed: tile.press()
+        Keys.onSpacePressed: tile.press()
+        MouseArea { anchors.fill: parent; onClicked: tile.press() }
     }
-    BarQml.MenuSwitch {
-        visible: tile.ownSwitch
-        objectName: tile.objectName + "-switch"
-        anchors.right: parent.right; anchors.rightMargin: 12
+
+    Rectangle {
+        id: badge
+        x: 12
         anchors.verticalCenter: parent.verticalCenter
-        label: tile.title
-        checked: tile.active
-        onToggled: tile.toggled()
+        width: 36; height: 36; radius: 18
+        color: tile.active ? Theme.accent : Theme.hover
+        QsGlyph { anchors.centerIn: parent; name: tile.glyph; color: tile.active ? Theme.accentText : Theme.text }
     }
+    Column {
+        anchors.left: badge.right; anchors.leftMargin: 12
+        anchors.right: tile.canOpen ? openArea.left : parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        Text {
+            width: parent.width; elide: Text.ElideRight
+            text: tile.title; textFormat: Text.PlainText; color: Theme.text
+            font.family: Theme.fontStack; font.pixelSize: Theme.fontSize + 1; font.weight: Font.Bold
+            Accessible.ignored: true
+        }
+        Text {
+            objectName: tile.objectName + "-subtitle"
+            width: parent.width; elide: Text.ElideRight
+            wrapMode: tile.wraps ? Text.WordWrap : Text.NoWrap
+            maximumLineCount: tile.wraps ? 2 : 1
+            text: tile.subtitle; textFormat: Text.PlainText; color: Theme.textSecondary
+            font.family: Theme.fontStack; font.pixelSize: Theme.fontSize
+            Accessible.ignored: true
+        }
+    }
+
     Item {
         id: openArea
-        visible: !tile.ownSwitch
+        objectName: tile.objectName + "-open"
+        visible: tile.canOpen
         anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: parent.bottom
-        width: 30
+        width: 34
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
         Accessible.name: qsTr("Open %1 settings").arg(tile.title)
@@ -89,7 +97,7 @@ Rectangle {
         Keys.onEnterPressed: tile.opened()
         Keys.onSpacePressed: tile.opened()
 
-        QsChevron { anchors.centerIn: parent; direction: 1; color: Theme.textSecondary }
+        QsGlyph { x: 8; anchors.verticalCenter: parent.verticalCenter; name: "car"; size: 14; color: Theme.textSecondary }
         MouseArea { anchors.fill: parent; onClicked: tile.opened() }
     }
 }

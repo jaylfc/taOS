@@ -23,6 +23,7 @@
 #include "audio.h"
 #include "battery.h"
 #include "bluezclient.h"
+#include "brightness.h"
 #include "displayconfig.h"
 #include "displaycontroller.h"
 #include "menuhost.h"
@@ -31,9 +32,11 @@
 #include "pluginfaces.h"
 #include "pluginregistry.h"
 #include "pulsebackend.h"
+#include "quicktools.h"
 #include "swayrunner.h"
 #include "theme.h"
 #include "thememanager.h"
+#include "toastsettings.h"
 #include <QDBusConnection>
 
 static int g_sigPipe[2] = {-1, -1};
@@ -127,6 +130,10 @@ int main(int argc, char **argv) {
     DisplayController display(&swayMsg, DisplayConfigFile());
     display.setSettleMs(400);
     PluginFaces plugins(PluginRegistry::Paths::defaults(), QDBusConnection::sessionBus());
+    // Quick settings: the screen's brightness, the session (lock, person, programs) and Do Not Disturb.
+    Brightness brightness;
+    QuickTools session(QDBusConnection::sessionBus());
+    ToastSettings notifySettings;
     PillClient pill(QDBusConnection::sessionBus());
     dock.attachPill(&pill);
     pill.start();
@@ -144,6 +151,9 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Bluetooth", &bluez);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Audio", &audio);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Battery", &battery);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Brightness", &brightness);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Session", &session);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Notify", &notifySettings);
     // Shared bar singletons so QuickSettings.qml embeds NetMenuBody, AudioMenuBody and DisplayMenuBody directly.
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", &theme);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Themes", &themes);

@@ -7,7 +7,8 @@ add_library(taosdisplay_core STATIC
     src/displayconfig.cpp src/displayconfig.h
     src/swayrunner.cpp src/swayrunner.h
     src/displaycontroller.cpp src/displaycontroller.h
-    src/outputwatcher.cpp src/outputwatcher.h)
+    src/outputwatcher.cpp src/outputwatcher.h
+    src/brightness.cpp src/brightness.h)
 target_include_directories(taosdisplay_core PUBLIC src)
 target_link_libraries(taosdisplay_core PUBLIC Qt6::Core)
 
@@ -25,3 +26,4 @@ endfunction()
 taos_display_test(test_displaymodel)
 taos_display_test(test_displayconfig)
 taos_display_test(test_displaycontroller)
+taos_display_test(test_brightness)

@@ -788,7 +788,8 @@ time. A first-run mode change is left to the bar, which subscribes to sway's
 `output` events, applies on hotplug and asks the Keep question; `taos-display
 apply --now` applies it at once with the same verify and undo, for a session
 without a bar. Also: `taos-display status`, `taos-display scale <output>
-<percent>`, `taos-display watch`.
+<percent>`, `taos-display watch`, `taos-display brightness [percent]` (see
+"Dock status island and Quick settings").
 
 Tests: `test_displaymodel` (mode choice from fixture `get_outputs` JSON: the
 ultrawide, a laptop panel, two outputs, no preferred information; scale from
@@ -974,6 +975,33 @@ vanishes or switches to taskbar mode, a 2-second grace timer expires and `taos-b
 controls never disappear. Inside the dock's System zone, the `status` item (`StatusFace.qml`) shows network state,
 volume and battery and opens the blurred `QuickSettings.qml` panel (radius 28, `glassPanel`), backed by the shared
 `taosbar_core` `NmClient`, `Network`, `BluezClient`, `Audio` and `Battery` singletons.
+
+**The first page** (`QsMain.qml`, 392 px wide):
+
+* **Tiles**, two by two: Wi-Fi, Ethernet, Bluetooth, Sound. Pressing a tile switches it; its arrow opens the page.
+  Hardware that is not there has no tile, and a tile left over at the end takes the whole row. One cable port: the tile
+  switches it (turning off the only connection asks first). More than one: the tile says how many and how many are
+  connected, and opens the network page, which lists each with its own switch.
+* **Sliders** (`bar/qml/ThickSlider.qml`, the shared thick slider of the panels): brightness and output volume. Brightness
+  shows only when the screen can do it (below). The icon sits on the fill, the number at the far end; Left and Right
+  move by 5, PageUp and PageDown by 10, Home and End go to the ends.
+* **Buttons**, four to a row, only ones that work here: Quiet (Do Not Disturb, the same `dnd` setting as Settings and
+  `taos-toasts dnd`), Dark, Screenshot (only with Spectacle installed), Display.
+* **Bottom line:** the person's picture and name, Settings, Lock and the power choices Sleep, Restart and Shut down
+  (the last two take a second press).
+
+While the screen is locked, or before the lock has answered (`common/lockwatch`, fails closed), the panel names no
+person, network or device, and the pages cannot be opened.
+
+**Brightness** (`display/src/brightness.*`): read and written only through child processes, so nothing waits on the
+screen. First the compositor's control (`kscreen-doctor -o`, then `output.<name>.brightness.<n>`; KWin, Plasma 6.3),
+preferring the screen the panel is on; else the machine's backlight (`/sys/class/backlight`, set through logind's
+`SetBrightness`). Never below 5 %. The same from a terminal or an agent: `taos-display brightness [percent]`. Not yet
+checked on a real screen, and the idle dimming of `taos-power` still returns to 100 % afterwards, whatever was chosen
+here.
+
+Tests: `test_quicksettings` (the real `QuickSettings.qml` over fake NetworkManager, BlueZ, sound, screen and lock;
+`TAOS_QS_SHOTS_DIR=<dir>` saves pictures of its states) and `test_brightness`.
 
 ## Dock AI limits island
 

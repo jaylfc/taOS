@@ -60,6 +60,7 @@ qt_add_resources(taos-bar bar_resources
         qml/AppearanceSection.qml
         qml/MenuFrame.qml
         qml/LevelSlider.qml
+        qml/ThickSlider.qml
         qml/LevelMeter.qml
         qml/DeviceGlyph.qml
         qml/BtRequestCard.qml
