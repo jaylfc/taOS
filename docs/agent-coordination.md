@@ -2344,3 +2344,7 @@ Each agent may use its own memory shelf (the name it is deployed under) and no
 other. A person can read an agent they own by opting in with
 `PUT /api/agents/{name}/memory-read` (and withdraw with `DELETE`). Only the
 agent's owner may do this; an agent's own credential gets 403.
+
+## Person and administrator routes
+
+Some routes act for the whole install or decide on a person's behalf.
