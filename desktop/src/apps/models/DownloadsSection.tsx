@@ -40,7 +40,7 @@ export function DownloadsSection({
               <DownloadProgressRow
                 name={variant ? `${name} (${variant})` : name}
                 state={st}
-                canRetry={isAdmin && Boolean(avail)}
+                canRetry={isAdmin && Boolean(avail) && downloading[`pending:${st.appId}`]?.status !== "starting"}
                 onUpdate={(next) => setDownloading((prev) => ({ ...prev, [id]: next }))}
                 onComplete={() => {
                   remove();

@@ -32,6 +32,7 @@ import {
   type ModelsPageId,
   type Provider,
 } from "./models/types";
+import { standalonePage } from "./models/standalone";
 
 type SourceFilter = "all" | "local" | "workers";
 
@@ -58,7 +59,7 @@ const COMPAT_STYLES: Record<string, { dot: string; label: string }> = {
 
 export function ModelsApp({
   windowId,
-  initialPage = "computers",
+  initialPage,
 }: {
   windowId: string;
   initialPage?: ModelsPageId;
@@ -68,7 +69,7 @@ export function ModelsApp({
 
   const openWindow = useProcessStore((s) => s.openWindow);
 
-  const [page, setPage] = useState<ModelsPageId>(initialPage);
+  const [page, setPage] = useState<ModelsPageId>(initialPage ?? standalonePage(windowId) ?? "computers");
   // Providers opened again: show its page without losing what this window holds.
   useEffect(() => {
     const show = (e: Event) => {

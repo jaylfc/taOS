@@ -9,6 +9,7 @@ export function useDownloads(isAdmin: boolean) {
 
   const discovered = useRef(false);
   const starts = useRef(0);
+  const waiting = useRef(new Set<string>());
 
   /** Asks what is already running, until the controller has answered once. */
   const fetchRunningDownloads = useCallback(async () => {
@@ -23,7 +24,8 @@ export function useDownloads(isAdmin: boolean) {
 
   const handleDownload = useCallback(
     async (model: AvailableModel) => {
-      if (!isAdmin) return;
+      // One start per model at a time: a second would share the row of the first.
+      if (!isAdmin || waiting.current.has(model.id)) return;
       // The download id is not known until the controller answers.
       const pending = `pending:${model.id}`;
       const rowKey = `start-${++starts.current}`;
@@ -34,14 +36,15 @@ export function useDownloads(isAdmin: boolean) {
           next[key] = { name: model.name, appId: model.id, rowKey, percent: 0, ...state };
           return next;
         });
-      if (!model.variantId) {
-        settle(pending, { status: "error", error: "No downloadable variant" });
-        return;
-      }
       // A new start replaces the model's failed rows.
       setDownloading((prev) =>
         Object.fromEntries(Object.entries(prev).filter(([, d]) => d.appId !== model.id || d.status !== "error")),
       );
+      if (!model.variantId) {
+        settle(pending, { status: "error", error: "No downloadable variant" });
+        return;
+      }
+      waiting.current.add(model.id);
       settle(pending, { status: "starting" });
       try {
         const res = await fetch(
@@ -65,6 +68,8 @@ export function useDownloads(isAdmin: boolean) {
         settle(downloadId, { status: "downloading", downloadId });
       } catch {
         settle(pending, { status: "error", error: "Could not reach backend" });
+      } finally {
+        waiting.current.delete(model.id);
       }
     },
     [isAdmin],
