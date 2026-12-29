@@ -301,6 +301,8 @@ async def test_rescope_and_delete_work_with_no_process(tmp_path):
 
 @pytest.mark.asyncio
 async def test_archive_restore_mints_key_with_no_process(client, app, monkeypatch):
+    from tests.fakes.remove_agent import every_agent_has_a_container
+
     """The restore route mints the agent a new key and pushes it into the
     container. Today it is skipped because LiteLLM is not running."""
     from tinyagentos.litellm_keystore import LiteLLMKeyStore, default_keystore_path
@@ -321,12 +323,9 @@ async def test_archive_restore_mints_key_with_no_process(client, app, monkeypatc
     async def fake_exec(name, cmd, timeout=300):
         return (0, "")
 
-    async def exists(name):
-        return True
-
-    monkeypatch.setattr("tinyagentos.containers.container_exists", exists)
+    every_agent_has_a_container(monkeypatch, app)
     monkeypatch.setattr("tinyagentos.deployer.deploy_agent", fake_deploy)
-    for fn in ("stop_container", "snapshot_create", "snapshot_restore", "start_container"):
+    for fn in ("stop_container", "snapshot_restore", "start_container"):
         monkeypatch.setattr(f"tinyagentos.containers.{fn}", ok)
     monkeypatch.setattr("tinyagentos.containers.set_env", fake_set_env)
     monkeypatch.setattr("tinyagentos.containers.exec_in_container", fake_exec)

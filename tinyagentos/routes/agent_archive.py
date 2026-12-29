@@ -13,10 +13,17 @@ from pathlib import Path
 
 from fastapi import Request
 
+from tinyagentos.agent_names import holds_container, names_held_by_archive  # noqa: F401
 from tinyagentos.config import release_agent_slug, reserve_agent_slug, save_config_locked
+from tinyagentos.containers import kept
 from tinyagentos.routes.agent_remove import (  # noqa: F401 - re-exported for the routes
     _revoke_gateway_keys,
     archive_agent_fully,
+)
+from tinyagentos.routes.agent_restore_kept import (
+    NEVER_HAD_A_CONTAINER,
+    RestoreUndo,
+    check_kept_container,
 )
 
 logger = logging.getLogger(__name__)
@@ -92,8 +99,13 @@ async def _restore_archived(request: Request, archive_id: str):
         return JSONResponse({"error": "Archive entry is corrupted (no slug)"}, status_code=500)
 
     snapshot_name = entry.get("snapshot_name")
-    if not snapshot_name:
+    kept_container = bool(entry.get("kept_container"))
+    if not snapshot_name and not kept_container:
         from fastapi.responses import JSONResponse
+        # ``archive_container`` is the pre-snapshot legacy format; anything
+        # else without a snapshot never had a container at all.
+        if not entry.get("archive_container"):
+            return JSONResponse({"error": NEVER_HAD_A_CONTAINER}, status_code=409)
         return JSONResponse(
             {"error": "Archive entry has no snapshot_name — created with legacy archive path"},
             status_code=500,
@@ -108,7 +120,7 @@ async def _restore_archived(request: Request, archive_id: str):
     # Reserve a unique slug for this restore path. This prevents concurrent
     # deploy/import/restore paths from picking the same name.
     try:
-        final_slug = await reserve_agent_slug(config, desired_slug)
+        final_slug = await reserve_agent_slug(config, desired_slug, own_entry_id=archive_id)
     except ValueError:
         from fastapi.responses import JSONResponse
         return JSONResponse({"error": "Could not resolve restore slug"}, status_code=500)
@@ -117,8 +129,15 @@ async def _restore_archived(request: Request, archive_id: str):
         data_dir = request.app.state.data_dir
         archive_base = _safe_archive_base(data_dir, entry)
 
-        # 1) Restore snapshot. Container must be stopped (archive left it stopped).
-        snap_result = await snapshot_restore(container, snapshot_name)
+        # 1) Restore snapshot. Container must be stopped (archive left it
+        #    stopped). A kept container is only checked: it IS the archive.
+        if kept_container:
+            found, refusal = await check_kept_container(entry, container)
+            if refusal is not None:
+                return refusal
+            snap_result = {"success": True}
+        else:
+            snap_result = await snapshot_restore(container, snapshot_name)
         if not snap_result.get("success"):
             out = (snap_result.get("output") or "").strip()
             from fastapi.responses import JSONResponse
@@ -131,6 +150,17 @@ async def _restore_archived(request: Request, archive_id: str):
                 },
                 status_code=500,
             )
+
+        # From here to the publication of the config entry every failure takes
+        # back what was done and keeps the archive entry (``undo``).
+        undo = RestoreUndo(config, entry, container)
+        llm_proxy = getattr(request.app.state, "llm_proxy", None)
+        new_key = None
+
+        async def revoke_new_credentials() -> None:
+            await asyncio.to_thread(_revoke_gateway_keys, request, final_slug, archive_id)
+            if new_key is not None:
+                await llm_proxy.delete_agent_key(new_key)
 
         # 1b) Re-mint the per-agent local token under the restored name before the
         #     container starts. The archived token is bound to the old name, which
@@ -148,40 +178,34 @@ async def _restore_archived(request: Request, archive_id: str):
                 final_slug,
                 canonical_id=restored_canonical_id,
             )
+            undo.revoke = revoke_new_credentials
             env_result = await set_env(container, "TAOS_LOCAL_TOKEN", local_token)
             if not env_result.get("success"):
                 raise RuntimeError(
                     f"set_env TAOS_LOCAL_TOKEN failed: {env_result.get('output') or 'unknown error'}"
                 )
         except Exception as exc:  # noqa: BLE001
-            logger.warning("restore: local token re-mint failed for %s: %s", container, exc)
-            from fastapi.responses import JSONResponse
-            return JSONResponse(
-                {"error": f"restore failed: local token re-mint failed: {exc}"},
-                status_code=500,
-            )
+            return await undo.fail(f"restore failed: local token re-mint failed: {exc}")
 
-        # 2) Rename if the slug changed (collision resolution).
+        # 2) Rename if the slug changed (collision resolution). A failed rename
+        #    stops the restore: the record must not name a missing container.
         rename_ok = True
-        target_container = f"taos-agent-{final_slug}"
+        target_container = container
         if final_slug != desired_slug:
+            target_container = f"taos-agent-{final_slug}"
             try:
                 rename_result = await rename_container(container, target_container)
-                rename_ok = rename_result.get("success", False)
-                if not rename_ok:
-                    logger.warning(
-                        "restore: rename %s -> %s failed: %s",
-                        container, target_container, rename_result.get("output", ""),
-                    )
+                failure = None if rename_result.get("success") else rename_result.get("output")
             except Exception as exc:  # noqa: BLE001
-                rename_ok = False
-                logger.warning("restore: rename failed: %s", exc)
-        else:
-            target_container = container
+                failure = str(exc) or type(exc).__name__
+            if failure is not None:
+                return await undo.fail(
+                    f"restore failed: could not rename {container} to "
+                    f"{target_container}: {failure}"
+                )
+            undo.name = target_container
 
         # 4) Mint a new key in the local key store.
-        llm_proxy = getattr(request.app.state, "llm_proxy", None)
-        new_key = None
         if llm_proxy:
             # Scoped to the models the agent had when archived (the default alias
             # when it had none), as a deploy would scope it.
@@ -193,6 +217,18 @@ async def _restore_archived(request: Request, archive_id: str):
             except Exception:
                 pass
 
+        # 4b) A kept container gives up its marks and gets its autostart back.
+        if kept_container:
+            undo.will_unmark(found)
+            try:
+                await kept.unmark_kept(
+                    target_container, autostart_before=entry.get("autostart_before"),
+                )
+            except Exception as exc:  # noqa: BLE001
+                return await undo.fail(
+                    f"restore failed: could not remove the archive marks: {exc}"
+                )
+
         # 8) Move config entry from archived_agents back to agents BEFORE
         #    starting the container. The restored agent's local token is bound
         #    to the canonical id, so the middleware looks up the CURRENT config
@@ -200,7 +236,9 @@ async def _restore_archived(request: Request, archive_id: str):
         #    bootstrap request answers 401 and fetch_bootstrap does not retry.
         restored = dict(original)
         restored["name"] = final_slug
-        restored["status"] = "stopped"
+        # An agent that was half made comes back as it was, and is not started.
+        was_failed = original.get("status") == "failed"
+        restored["status"] = "failed" if was_failed else "stopped"
         restored["host"] = ""
         if new_key is not None:
             restored["llm_key"] = new_key
@@ -217,19 +255,19 @@ async def _restore_archived(request: Request, archive_id: str):
             # Roll back in-memory mutations before returning 500
             config.agents = original_agents
             config.archived_agents = original_archived
-            logger.warning("restore: save_config_locked failed for %s: %s", final_slug, exc)
-            from fastapi.responses import JSONResponse
-            release_agent_slug(final_slug)
-            return JSONResponse(
-                {"error": f"restore failed: config save failed: {exc}"},
-                status_code=500,
-            )
+            return await undo.fail(f"restore failed: config save failed: {exc}")
 
         # 3) Start container.
-        try:
-            await start_container(target_container)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("restore: start_container failed for %s: %s", target_container, exc)
+        if not was_failed:
+            try:
+                start_result = await start_container(target_container)
+                if not start_result.get("success"):
+                    logger.warning(
+                        "restore: start_container failed for %s: %s",
+                        target_container, start_result.get("output", ""),
+                    )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("restore: start_container failed for %s: %s", target_container, exc)
 
         # 5) Update openclaw env in the restored container with the new key.
         #    Uses incus config set environment.OPENAI_API_KEY=<new> so the
@@ -335,8 +373,11 @@ async def purge_archived(request: Request, archive_id: str):
         return JSONResponse({"error": f"Archived agent '{archive_id}' not found"}, status_code=404)
 
     archived_slug = entry.get("archived_slug") or (entry.get("original") or {}).get("name") or ""
+    # Derive a name only for an entry that has a container: an entry that never
+    # had one must not destroy the container a later agent of that name owns.
+    has_container = holds_container(entry) or bool(entry.get("archive_container"))
     container_name = entry.get("container_name") or (
-        f"taos-agent-{archived_slug}" if archived_slug else ""
+        f"taos-agent-{archived_slug}" if archived_slug and has_container else ""
     )
     data_dir = request.app.state.data_dir
     archive_base = _safe_archive_base(data_dir, entry)

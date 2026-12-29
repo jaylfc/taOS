@@ -4,6 +4,7 @@ llm_key is the agent's bearer credential (``_resolve_agent_by_bearer``), so a
 response that carries it lets the reader act as the agent.
 """
 import pytest
+from tests.fakes.remove_agent import every_agent_has_a_container, install_fake
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from taos_test_csrf import csrf_event_hooks
@@ -427,12 +428,7 @@ class TestLocalTokenRevokeFailsClosed:
 
     @pytest.mark.asyncio
     async def test_archive_keeps_the_agent_when_the_token_cannot_be_revoked(self, owner_clients, client, app, monkeypatch):
-        import tinyagentos.containers as containers
-
-        async def no_container(*args, **kwargs):
-            return None
-        monkeypatch.setattr(containers, "container_exists", no_container)
-        monkeypatch.setattr(containers, "resolve_agent_container", no_container)
+        install_fake(monkeypatch, snapshots_allowed=True)  # no container
         _corrupt_bindings(app)
         assert (await client.delete("/api/agents/alpha")).status_code == 500
         assert any(a["name"] == "alpha" for a in app.state.config.agents)
@@ -525,15 +521,10 @@ class TestArchiveRestorePurgeWritesOffLoop:
             return real_to_thread(fn, *args, **kwargs)
 
         monkeypatch.setattr(agent_archive.asyncio, "to_thread", _record)
+        every_agent_has_a_container(monkeypatch, app)
 
         async def fake_stop(name, force=False):
             return {"success": True, "output": ""}
-
-        async def fake_snapshot_create(name, snapshot_name):
-            return {"success": True, "output": ""}
-
-        async def fake_container_exists(name):
-            return True
 
         async def fake_destroy(name):
             return {"success": True, "output": ""}
@@ -548,10 +539,6 @@ class TestArchiveRestorePurgeWritesOffLoop:
             return {"success": True}
 
         monkeypatch.setattr("tinyagentos.containers.stop_container", fake_stop)
-        monkeypatch.setattr("tinyagentos.containers.snapshot_create", fake_snapshot_create)
-        monkeypatch.setattr(
-            "tinyagentos.containers.container_exists", fake_container_exists
-        )
         monkeypatch.setattr("tinyagentos.containers.destroy_container", fake_destroy)
         monkeypatch.setattr("tinyagentos.containers.snapshot_restore", fake_snapshot_restore)
         monkeypatch.setattr("tinyagentos.containers.set_env", fake_set_env)

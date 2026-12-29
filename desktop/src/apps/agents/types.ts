@@ -61,6 +61,10 @@ export interface ArchivedAgent {
   archived_slug: string;
   archive_container: string;
   archive_dir: string;
+  archived_by?: string;
+  snapshot_name?: string | null;
+  kept_container?: boolean;
+  autostart_before?: string | null;
   original: {
     name?: string;
     display_name?: string;

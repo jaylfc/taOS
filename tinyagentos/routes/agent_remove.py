@@ -1,6 +1,6 @@
 """Remove an agent: ``archive_agent_fully`` and what only it uses.
 
-Moved out of ``agent_archive``, which re-exports it for the routes.
+``agent_archive`` re-exports it for the routes.
 """
 
 from __future__ import annotations
@@ -13,8 +13,15 @@ from pathlib import Path
 from fastapi import Request
 
 from tinyagentos.agent_db import find_agent
+from tinyagentos.agent_names import containers_of_others
 from tinyagentos.config import save_config_locked
-from tinyagentos.containers import SNAPSHOT_TIMEOUT_S
+from tinyagentos.containers import SNAPSHOT_TIMEOUT_S, kept
+from tinyagentos.routes.agent_remove_undo import (
+    PENDING,
+    as_before_remove,
+    mark_unfinished,
+    undo_before_revoke,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -66,13 +73,29 @@ async def _revoke_shelf_grants(request: Request, agent: dict, slug: str) -> None
         await grants.revoke_shelf_grants_on_shelf(scope, slug)
 
 
-async def archive_agent_fully(request: Request, name: str) -> dict:
-    """Archive via incus snapshot. Zero-copy on btrfs/ZFS pools; rsync fallback
-    on dir-backed. Container stays intact (snapshots live alongside); restoring
-    is snapshot restore. Purge = incus delete.
+def _actor(request: Request) -> str:
+    """Who removed the agent: the user id, ``local`` for the host token."""
+    if getattr(request.state, "via", None) == "local_token":
+        return "local"
+    return getattr(request.state, "user_id", None) or "unknown"
 
-    Archive target:
-      - pool: (default) — snapshot lives in-pool alongside the container.
+
+async def archive_agent_fully(request: Request, name: str) -> dict:
+    """Remove an agent so that it can be restored.
+
+    The container is stopped and kept. It is archived by an incus snapshot
+    (zero-copy on btrfs/ZFS pools, a full copy on dir-backed pools). When the
+    container's project refuses snapshots, the stopped container itself is the
+    archive: it is marked, kept off at boot, and no project setting is changed.
+
+    Order: find the container (no answer from incus changes nothing), stop it
+    and check that it stopped, archive it, revoke the agent's credentials, save
+    the settings, then the steps that may fail without harm. A failure before
+    the revoke is undone. A failure from the revoke to the save leaves the
+    agent stopped and listed as ``failed``; Remove can be repeated.
+
+    Archive target (snapshot archives only):
+      - pool: (default): snapshot lives in-pool alongside the container.
       - path:/abs/path — export snapshot tarball to that path.
       - s3://bucket — export + upload (not yet implemented; log + skip).
 
@@ -82,9 +105,7 @@ async def archive_agent_fully(request: Request, name: str) -> dict:
     import json as _json
 
     from tinyagentos.containers import (
-        container_exists,
-        resolve_agent_container,
-        snapshot_create,
+        candidate_agent_container_names,
         stop_container,
     )
 
@@ -92,6 +113,21 @@ async def archive_agent_fully(request: Request, name: str) -> dict:
     agent = find_agent(config, name)
     if agent is None:
         return {"error": f"Agent '{name}' not found", "status_code": 404}
+    slug = agent["name"]
+
+    # 0) Find the container before anything is changed. All naming conventions
+    #    (current, legacy ``taos-<slug>``, display-name variants) across ALL
+    #    projects, minus containers that belong to another agent.
+    others = containers_of_others(config, slug)
+    found = await kept.lookup([
+        n for n in candidate_agent_container_names(slug, agent.get("display_name"))
+        if n not in others
+    ])
+    if found == kept.UNKNOWN:
+        return {
+            "error": "The container service does not answer. Nothing was changed.",
+            "status_code": 503,
+        }
 
     agent_id = agent.get("id")
     if not agent_id:
@@ -100,32 +136,12 @@ async def archive_agent_fully(request: Request, name: str) -> dict:
         agent["id"] = agent_id
 
     ts = _archive_timestamp()
-    slug = agent["name"]
-    container = f"taos-agent-{slug}"
     snapshot_name = f"taos-archive-{ts}"
     data_dir = request.app.state.data_dir
     archive_subdir = f"{slug}-{ts}"
     archive_base = data_dir / "archive" / archive_subdir
 
-    # 0) Probe container existence first. A failed deploy can leave a config
-    #    row with no container behind it; in that case we skip stop/snapshot
-    #    entirely and decide between hard-delete and tombstone based on
-    #    whether there is any history worth preserving.
-    has_container = await container_exists(container)
-
-    # 0a) Record lost its container link, or the standard name is gone: probe
-    #     the legacy ``taos-<slug>`` convention and display-name variants across
-    #     ALL projects before treating this as an orphan row. A record whose
-    #     container_name drifted (e.g. an old "test" agent backed by a live
-    #     ``taos-test`` container) must NOT be hard-deleted while its container
-    #     keeps running -- resolve it and archive it through the snapshot path.
-    if not has_container:
-        resolved = await resolve_agent_container(slug, agent.get("display_name"))
-        if resolved:
-            container = resolved
-            has_container = True
-
-    if not has_container:
+    if found == kept.ABSENT:
         # Hard-delete when the agent has no chat history and no trace dir —
         # a tombstone for a never-used failed deploy is just archive clutter.
         # Otherwise create a tombstone (no snapshot) so the user can still
@@ -202,7 +218,7 @@ async def archive_agent_fully(request: Request, name: str) -> dict:
 
         # Tombstone path: write an archive entry with no snapshot so the
         # user can purge it from the Archived view.
-        original_snapshot = dict(agent)
+        original_snapshot = as_before_remove(agent)
         archive_entry = {
             "id": agent_id,
             "archived_at": ts,
@@ -210,6 +226,7 @@ async def archive_agent_fully(request: Request, name: str) -> dict:
             "snapshot_name": None,
             "export_path": None,
             "archive_dir": f"archive/{archive_subdir}",
+            "archived_by": _actor(request),
             "original": original_snapshot,
         }
         config.agents = [a for a in config.agents if a["name"] != name]
@@ -232,117 +249,151 @@ async def archive_agent_fully(request: Request, name: str) -> dict:
             "note": "orphan config row (no container); tombstone created",
         }
 
-    # 1) Force-stop the container. Best-effort — container may not exist
-    #    (partial deploy), which is fine; the snapshot step below is the gate.
-    try:
-        await stop_container(container, force=True)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("archive: stop failed for %s: %s", slug, exc)
+    # What to go back to. A repeated Remove uses what the first one saved.
+    pending = agent.get(PENDING)
+    autostart_before = (
+        pending["autostart_before"] if pending else found.config.get(kept.AUTOSTART)
+    )
+    container = found.name
+    keep_container = False
+    marked = False
 
-    # 2) Create snapshot. If this fails (container not found, pool error, etc.)
-    #    we abort without mutating config so the agent stays in the live list.
+    async def undone(error: str, status_code: int = 500) -> dict:
+        # After an earlier revoke there is nothing to go back to: leave the
+        # container stopped and marked.
+        if not pending:
+            error += await undo_before_revoke(
+                found, marked=marked, autostart_before=autostart_before,
+            )
+        return {"error": error, "status_code": status_code}
+
+    export_path: str | None = None
     try:
-        snap_result = await snapshot_create(container, snapshot_name)
-    except asyncio.TimeoutError:
-        return {
-            "error": (
+        # 1) Force-stop, then read the state again: the answer of the stop
+        #    command is not the proof.
+        try:
+            await stop_container(container, force=True)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("archive: stop failed for %s: %s", slug, exc)
+        after = await kept.lookup([container])
+        if not isinstance(after, kept.Found) or after.status != "Stopped":
+            return await undone(
+                f"archive failed: could not stop {container}. Agent left in live list."
+            )
+
+        # 2) Snapshot. Refused by the project: keep the container itself.
+        try:
+            snap = await kept.snapshot_plain(container, found.project, snapshot_name)
+        except asyncio.TimeoutError:
+            return await undone(
                 f"archive failed: snapshot {snapshot_name} on {container} "
                 f"did not finish within {SNAPSHOT_TIMEOUT_S}s (dir-backed pools "
                 f"copy the full rootfs). Agent left in live list; check "
                 f"`incus snapshot list {container}` for a partial taos-archive "
-                f"snapshot before retrying."
-            ),
-            "status_code": 504,
-        }
-
-    if not snap_result.get("success"):
-        out = (snap_result.get("output") or "").strip()
-        return {
-            "error": (
-                f"archive failed: could not create snapshot {snapshot_name} "
-                f"on {container}: {out or 'unknown error'}. "
-                f"Agent left in live list — fix container state and retry."
-            ),
-            "status_code": 500,
-        }
-
-    # 3) If archive.target is set to something other than "pool:", export
-    #    the snapshot as a tarball. "s3://" is logged + skipped (not yet
-    #    implemented per pivot doc §10.2).
-    export_path: str | None = None
-    archive_target = (config.archive or {}).get("target", "pool:")
-    if archive_target and archive_target != "pool:":
-        if archive_target.startswith("path:"):
-            dest_dir = archive_target[len("path:"):]
-            tarball_dir = Path(dest_dir) / archive_subdir
-            tarball_dir.mkdir(parents=True, exist_ok=True)
-            tarball_path = tarball_dir / f"{snapshot_name}.tar.gz"
-            from tinyagentos.containers import _run as _c_run
-            ecode, eout = await _c_run([
-                "incus", "export", f"{container}/{snapshot_name}",
-                str(tarball_path),
-            ], timeout=600)
-            if ecode == 0:
-                export_path = str(tarball_path)
-                logger.info("archive: exported snapshot to %s", export_path)
-            else:
-                logger.warning(
-                    "archive: incus export failed for %s/%s: %s — "
-                    "snapshot still in-pool, export path not recorded",
-                    container, snapshot_name, eout,
-                )
-        elif archive_target.startswith("s3://"):
-            logger.warning(
-                "archive: s3 export target '%s' not yet implemented — "
-                "snapshot lives in-pool only",
-                archive_target,
+                f"snapshot before retrying.",
+                504,
             )
-        else:
-            logger.warning("archive: unknown archive.target '%s', ignoring", archive_target)
+        if snap == kept.FORBIDDEN:
+            keep_container = marked = True
+            await kept.mark_kept(found, archive_id=agent_id, archived_by=_actor(request))
+        elif snap != kept.OK:
+            return await undone(
+                f"archive failed: could not create snapshot {snapshot_name} "
+                f"on {container}: {snap}. "
+                f"Agent left in live list. Fix container state and retry."
+            )
 
-    # 4) Export chat history to a host-side path alongside any tarball.
-    #    Chat is host-owned state; we don't write inside the container.
-    channel_id = agent.get("chat_channel_id")
-    if channel_id:
-        try:
-            msg_store = request.app.state.chat_messages
-            all_msgs = await msg_store.get_all_messages_for_channel(channel_id)
-            chat_export_dir = archive_base / "chat"
-            chat_export_dir.mkdir(parents=True, exist_ok=True)
-            chat_export_file = chat_export_dir / "chat-export.jsonl"
-            try:
-                with chat_export_file.open("w", encoding="utf-8") as fh:
-                    for m in all_msgs:
-                        fh.write(_json.dumps(m, default=str) + "\n")
-                chat_export_file.chmod(0o600)
-                logger.info(
-                    "archive: wrote %d messages to %s", len(all_msgs), chat_export_file
+        # 3) If archive.target is set to something other than "pool:", export
+        #    the snapshot as a tarball. "s3://" is logged + skipped (not yet
+        #    implemented per pivot doc §10.2).
+        archive_target = (config.archive or {}).get("target", "pool:")
+        if not keep_container and archive_target and archive_target != "pool:":
+            if archive_target.startswith("path:"):
+                export_path = await _export_snapshot(
+                    Path(archive_target[len("path:"):]) / archive_subdir,
+                    container, snapshot_name,
                 )
-            except Exception as exc:  # noqa: BLE001
+            elif archive_target.startswith("s3://"):
                 logger.warning(
-                    "archive: chat-export write failed for %s: %s — "
-                    "messages still in global DB, re-export safe to retry",
-                    slug, exc,
+                    "archive: s3 export target '%s' not yet implemented — "
+                    "snapshot lives in-pool only",
+                    archive_target,
                 )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("archive: chat-export failed for %s: %s", slug, exc)
+            else:
+                logger.warning("archive: unknown archive.target '%s', ignoring", archive_target)
+
+        # 4) Export chat history to a host-side path alongside any tarball.
+        #    Chat is host-owned state; we don't write inside the container.
+        channel_id = agent.get("chat_channel_id")
+        if channel_id:
+            try:
+                msg_store = request.app.state.chat_messages
+                all_msgs = await msg_store.get_all_messages_for_channel(channel_id)
+                chat_export_dir = archive_base / "chat"
+                chat_export_dir.mkdir(parents=True, exist_ok=True)
+                chat_export_file = chat_export_dir / "chat-export.jsonl"
+                try:
+                    with chat_export_file.open("w", encoding="utf-8") as fh:
+                        for m in all_msgs:
+                            fh.write(_json.dumps(m, default=str) + "\n")
+                    chat_export_file.chmod(0o600)
+                    logger.info(
+                        "archive: wrote %d messages to %s", len(all_msgs), chat_export_file
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "archive: chat-export write failed for %s: %s — "
+                        "messages still in global DB, re-export safe to retry",
+                        slug, exc,
+                    )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("archive: chat-export failed for %s: %s", slug, exc)
+
+    except Exception as exc:  # noqa: BLE001 - every failure here is undone
+        logger.warning("archive: failed for %s before the revoke: %s", slug, exc)
+        return await undone(f"archive failed: {str(exc) or type(exc).__name__}.")
 
     # 5) Revoke the agent's key-store key (best effort) and every LLM gateway
-    #    key bound to the agent. Both stores are local; nothing is gated on a
-    #    process. A failed local-token revoke stops here, before the config
-    #    moves the agent out of agents, so the archive can be retried.
+    #    key bound to the agent, then 6) move the config entry to
+    #    archived_agents and save. From here the agent is not started again: a
+    #    failure leaves it listed as failed, and Remove can be repeated.
+    live_agents = config.agents
+    archive_entry = None
+    step = "credential revoke"
     try:
         await asyncio.to_thread(_revoke_gateway_keys, request, slug, agent_id)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("archive: credential revoke failed for %s: %s", slug, exc)
-        return {"error": f"archive failed: credential revoke failed: {exc}", "status_code": 500}
-    try:
+        step = "shelf grant revoke"
         await _revoke_shelf_grants(request, agent, slug)
+        step = "config save"
+        # Record the actual container name (which may be the legacy
+        # ``taos-<slug>`` form) so restore/purge act on the real container.
+        archive_entry = {
+            "id": agent_id,
+            "archived_at": ts,
+            "archived_slug": slug,
+            "container_name": container,
+            "snapshot_name": None if keep_container else snapshot_name,
+            "export_path": export_path,
+            "archive_dir": f"archive/{archive_subdir}",
+            "archived_by": _actor(request),
+            "original": as_before_remove(agent),
+        }
+        if keep_container:
+            archive_entry["kept_container"] = True
+            archive_entry["autostart_before"] = autostart_before
+        config.agents = [a for a in config.agents if a["name"] != name]
+        config.archived_agents.append(archive_entry)
+        await save_config_locked(config, config.config_path)
     except Exception as exc:  # noqa: BLE001
-        logger.warning("archive: shelf grant revoke failed for %s: %s", slug, exc)
-        return {"error": f"archive failed: shelf grant revoke failed: {exc}", "status_code": 500}
+        logger.warning("archive: %s failed for %s: %s", step, slug, exc)
+        config.agents = live_agents
+        config.archived_agents = [e for e in config.archived_agents if e is not archive_entry]
+        note = await mark_unfinished(config, agent, autostart_before=autostart_before)
+        return {"error": f"archive failed: {step} failed: {exc}.{note}", "status_code": 500}
 
-    # 4b) Flag the channel archived with full metadata.
+    # 7) What may fail without harm: flag the channel archived with full
+    #    metadata, drop the old proxy key and any stale deploy task.
+    channel_id = agent.get("chat_channel_id")
     if channel_id:
         try:
             ch_store = request.app.state.chat_channels
@@ -365,34 +416,43 @@ async def archive_agent_fully(request: Request, name: str) -> dict:
         except Exception:
             pass
 
-    # 6) Move config entry out of agents into archived_agents. Record the
-    #    actual container name (which may be the legacy ``taos-<slug>`` form when
-    #    resolved in step 0a) so restore/purge act on the real container rather
-    #    than the derived ``taos-agent-<slug>`` name.
-    original_snapshot = dict(agent)
-    archive_entry = {
-        "id": agent_id,
-        "archived_at": ts,
-        "archived_slug": slug,
-        "container_name": container,
-        "snapshot_name": snapshot_name,
-        "export_path": export_path,
-        "archive_dir": f"archive/{archive_subdir}",
-        "original": original_snapshot,
-    }
-    config.agents = [a for a in config.agents if a["name"] != name]
-    config.archived_agents.append(archive_entry)
-    await save_config_locked(config, config.config_path)
-
     _deploy_tasks = getattr(request.app.state, "deploy_tasks", None)
     if _deploy_tasks is not None:
         _deploy_tasks.pop(slug, None)
 
-    return {
+    result = {
         "status": "archived",
         "name": slug,
         "id": agent_id,
         "archived_at": ts,
-        "snapshot_name": snapshot_name,
+        "snapshot_name": archive_entry["snapshot_name"],
         "export_path": export_path,
     }
+    if keep_container:
+        result["kept_container"] = True
+    return result
+
+
+async def _export_snapshot(tarball_dir: Path, container: str, snapshot_name: str) -> str | None:
+    """Export the snapshot into *tarball_dir*. A failure only logs: the
+    snapshot stays in the pool and no export path is recorded."""
+    from tinyagentos.containers import _run as _c_run
+
+    tarball_path = tarball_dir / f"{snapshot_name}.tar.gz"
+    try:
+        tarball_dir.mkdir(parents=True, exist_ok=True)
+        ecode, eout = await _c_run([
+            "incus", "export", f"{container}/{snapshot_name}",
+            str(tarball_path),
+        ], timeout=600)
+    except (asyncio.TimeoutError, OSError) as exc:
+        ecode, eout = 1, str(exc) or type(exc).__name__
+    if ecode != 0:
+        logger.warning(
+            "archive: incus export failed for %s/%s: %s — "
+            "snapshot still in-pool, export path not recorded",
+            container, snapshot_name, eout,
+        )
+        return None
+    logger.info("archive: exported snapshot to %s", tarball_path)
+    return str(tarball_path)

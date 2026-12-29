@@ -21,9 +21,6 @@
   post-mortem, without hard-deleting anything.
 - **Free resources without losing history** — archive stops the container and
   frees RAM/CPU. The workspace, memory, and trace data are all preserved.
-- **Clone an agent** — archive the original, restore it under a new name
-  (slug collision handling gives you `foo-2` automatically), then restore the
-  original too if you want both.
 - **Roll back a bad deploy** — archive the broken agent and restore from an
   earlier snapshot.
 
@@ -31,23 +28,29 @@
 
 ## Archive flow
 
-`DELETE /api/agents/{slug}` archives instead of hard-deleting.
+`DELETE /api/agents/{slug}` archives instead of hard-deleting. In the UI this is
+Remove.
 
-What happens:
+What happens, in this order:
 
-1. The container is force-stopped.
-2. A named incus snapshot is created:
+1. taOS asks incus for the agent's container (`taos-agent-{slug}`, the legacy
+   `taos-{slug}`, or the same two forms of the display name), across all
+   projects. A container that belongs to another agent is never picked. If incus
+   does not answer, the call returns `503` and nothing is changed.
+2. The container is force-stopped and its state is read again. It must be
+   `Stopped`.
+3. A named incus snapshot is created:
    `incus snapshot create taos-agent-{slug} taos-archive-<YYYYMMDDTHHMMSS>` (UTC).
-3. Chat history is exported to
+   If the container's project refuses snapshots, the stopped container itself is
+   the archive (a **kept container**, see below). No project setting is changed.
+4. Chat history is exported to
    `{data_dir}/archive/{slug}-<ts>/chat/chat-export.jsonl` on the host.
-   This copy is host-owned and survives even if the snapshot is later purged.
-4. The agent's gateway key is revoked.
-5. The DM channel is flagged archived in the chat store.
-6. The config entry moves from `agents` to `archived_agents`, with
-   `snapshot_name: taos-archive-<ts>` recorded.
+   This copy is host-owned and survives even if the archive is later purged.
+5. The agent's credentials and memory shelf grants are revoked.
+6. The config entry moves from `agents` to `archived_agents`.
+7. The DM channel is flagged archived in the chat store.
 
-The container (`taos-agent-{slug}`) remains in place and is left stopped.
-The snapshot lives in the same incus storage pool as the container.
+The container remains in place and is left stopped.
 
 ```bash
 curl -s -X DELETE http://127.0.0.1:6969/api/agents/<slug> \
@@ -62,15 +65,55 @@ Expected response on success:
   "name": "my-agent",
   "id": "a1b2c3d4e5f6",
   "archived_at": "20260416T143022",
-  "snapshot_name": "taos-archive-20260416T143022"
+  "snapshot_name": "taos-archive-20260416T143022",
+  "export_path": null
 }
 ```
+
+An agent that never had a container is deleted, or, when it has chat or trace
+history, archived without a snapshot.
+
+### Kept containers
+
+Some installs do not let taOS take snapshots. There the response has
+`"snapshot_name": null` and `"kept_container": true`, and the archived entry
+records `kept_container`, `autostart_before` and `archived_by`. The container
+carries these instance settings until it is restored or purged:
+
+| Setting | Value |
+|---|---|
+| `user.taos.archived-at` | UTC time of the removal |
+| `user.taos.archived-by` | user id (`local` for the host token) |
+| `user.taos.archive-id` | the archive entry's `id` |
+| `boot.autostart` | `false`, so it stays off after a restart of the machine |
+
+Do not start, change or delete a kept container by hand: it is the only copy of
+the agent's files. It is not exported for `archive.target`.
+
+### When Remove fails
+
+- Before the credentials are revoked, the change is undone: the marks are taken
+  off, `boot.autostart` goes back, and a container that was running is started
+  again. A paused agent is left stopped and the error says so. If the start
+  fails, the error says that too.
+- From the first revoke until the settings are saved, the agent is not started.
+  It stays listed with status `failed` and the reason "Removing did not finish.
+  Try Remove again." Run Remove again; it can be repeated until it succeeds. If
+  the settings file cannot be written, that state is only held in memory until
+  the service restarts.
 
 **Trace data is not included in the snapshot.** Traces live in
 `{data_dir}/trace/{slug}/` on the host, bind-mounted to `/root/.taos/trace/`
 at run time. They remain on the host after archive and are accessible to the
 trace API without entering the container. Pre-archive trace history is fully
 preserved.
+
+### The name stays taken
+
+While an archive has a container (kept or snapshot), the internal name stays
+taken. A new agent with the same typed name gets the next free internal name
+(`my-agent-2`) and keeps the typed name as its display name. A JSON import with
+that name is refused with `409`. Purge frees the name.
 
 ---
 
@@ -106,7 +149,9 @@ curl -s http://127.0.0.1:6969/api/agents/archived \
 ```
 
 Each entry contains `id`, `archived_at`, `archived_slug`, `snapshot_name`,
-and an `original` snapshot of the agent config at archive time.
+`archived_by` (entries made by this version), an `original` snapshot of the agent
+config at archive time, and for a kept container `kept_container: true` and
+`autostart_before`.
 
 ---
 
@@ -132,28 +177,28 @@ Expected response on success:
 
 **What restore does:**
 
-1. Resolves slug collision — if `my-agent` already exists as a live agent,
-   the restored agent gets `my-agent-2`, then `my-agent-3`, and so on.
-   If a collision is found the container is renamed before the snapshot restore.
-2. Restores the snapshot:
-   `incus snapshot restore taos-agent-{slug} taos-archive-<ts>`.
-   The container comes back with all its state exactly as it was at archive time.
-3. Mints a new gateway key (the old one was revoked at archive time).
-4. Writes the new key into the container via
-   `incus config set taos-agent-{slug} environment.OPENAI_API_KEY=<new_key>`.
-5. Restarts openclaw inside the container:
-   `incus exec taos-agent-{slug} -- systemctl restart openclaw`.
-6. Unflags the DM channel.
-7. If a chat export exists at `archive/{slug}-<ts>/chat/chat-export.jsonl`,
-   it is re-imported into the chat store.
-8. Adds the agent back to `config.agents` with `status: stopped`.
+1. Resolves the name. It is normally the old one. If a live agent already has it
+   (possible only for names handed out by an earlier version), the restored
+   agent gets `my-agent-2` and the container is renamed. A failed rename stops
+   the restore.
+2. Snapshot archive: restores the snapshot
+   (`incus snapshot restore taos-agent-{slug} taos-archive-<ts>`).
+   Kept container: no snapshot call. The container must exist, be `Stopped` and
+   carry this entry's `user.taos.archive-id`, otherwise the answer is `409`
+   (`503` if incus does not answer) and the entry stays.
+3. Writes a new local token and a new gateway key for the agent (the old ones
+   were revoked).
+4. Kept container: removes the three `user.taos.*` marks and puts
+   `boot.autostart` back.
+5. Moves the entry back to `config.agents`.
+6. Starts the container. An agent that was `failed` when it was removed comes
+   back as `failed` and is not started.
+7. Sets the new key in the container and restarts `openclaw.service` if present.
+8. Re-imports the chat export if there is one, and unflags the DM channel.
 
-The agent is **not** auto-started. Start it manually after verifying state:
-
-```bash
-curl -s -X POST http://127.0.0.1:6969/api/agents/<slug>/start \
-  -H "Authorization: Bearer $(cat data/.auth_local_token)"
-```
+Any failure before the entry has left the archive keeps the entry, puts the
+marks and the container name back and revokes the new credentials, so Restore
+can be run again.
 
 ---
 
@@ -176,12 +221,12 @@ Expected response:
 **What purge destroys:**
 
 - The container and all its snapshots via `incus delete --force taos-agent-{slug}`.
-  `incus delete --force` removes the container image and every snapshot
-  atomically; no separate snapshot cleanup step is needed.
+  For a kept container this is the only copy of the agent's files. An archive
+  that never had a container deletes no container.
 - The archive directory `data/archive/{slug}-<ts>/` and its contents (chat
-  export, any exported tarballs).
+  export), and the exported tarball if one was recorded.
 - DM channel and its message history.
-- The `archived_agents` config entry.
+- The `archived_agents` config entry. The name is free again.
 
 **What purge does not destroy:**
 
@@ -194,11 +239,11 @@ Expected response:
 ## Legacy archived agents (pre-Phase-2 format)
 
 Agents archived before Phase 2.B was deployed have no `snapshot_name` field
-in their `archived_agents` config entry. Attempting to restore them returns:
+in their `archived_agents` config entry, and an `archive_container` field instead.
+Attempting to restore them returns:
 
 ```
-HTTP 500: "This agent was created with a legacy archive path and cannot be
-restored via the snapshot path. See the runbook for recovery options."
+HTTP 500: "Archive entry has no snapshot_name — created with legacy archive path"
 ```
 
 This is a one-time concern — all newly archived agents use the snapshot path.
@@ -227,24 +272,33 @@ To identify all legacy entries:
 ```bash
 curl -s http://127.0.0.1:6969/api/agents/archived \
   -H "Authorization: Bearer $(cat data/.auth_local_token)" \
-  | jq '.[] | select(.snapshot_name == null) | {id, archived_slug, archived_at}'
+  | jq '.[] | select(.archive_container) | {id, archived_slug, archived_at}'
 ```
 
 ---
 
 ## Troubleshooting
 
-**Archive returns 500 "snapshot create failed".**
-The container may still be running or in an error state. Check:
+**Archive returns 503 "The container service does not answer".**
+Nothing was changed. Check that incus is running (`incus list`) and retry.
+
+**Archive returns 500 "could not stop" or "could not create snapshot".**
+The agent was put back as it was. Check the container, then retry:
 
 ```bash
 incus list taos-agent-<slug>
-incus stop taos-agent-<slug> --force
 ```
 
-Then retry the archive call. If the container does not exist, the archive
-still proceeds (snapshot step is skipped; chat export and config move still
-happen).
+**Agent listed as `failed` with "Removing did not finish".**
+Fix the cause named in the error (for example a full disk) and run Remove again.
+
+**Restore returns 409 "This agent never had a container".**
+There is nothing to restore. Create the agent again, then purge the entry.
+
+**Restore returns 409 "The kept container of this agent is missing, running or
+belongs to another archive".**
+Check `incus list` and `incus config show taos-agent-<slug>`. If the container
+was started by hand, stop it and retry.
 
 **Archive returns 500 "snapshot name conflict".**
 A snapshot named `taos-archive-<ts>` already exists on this container from a
@@ -270,15 +324,16 @@ incus info taos-agent-<slug>
 If the snapshot is absent and no tarball export exists, the agent state is
 unrecoverable. Purge the archive entry to clean up config.
 
-**Restore returns 500 "rename collision".**
+**Restore returns 500 "could not rename".**
 A container named `taos-agent-{final_slug}` already exists. The slug
 resolution loop should prevent this; if it happens it indicates a race or
 a manually-created container. Identify and remove the conflicting container
 with `incus list`, then retry.
 
-**Restore succeeds but agent stays at `status: stopped`.**
-Expected. Always start the agent explicitly after restore; auto-start would
-surprise users who are inspecting state before trusting the restored container.
+**Restored agent is listed as `stopped` or `failed`.**
+`stopped` is the recorded status until the agent reports in; the container has
+been started. `failed` means it was already `failed` when removed; it is not
+started.
 
 **Env rewrite failed (set_env returns error).**
 The container must be stopped but present for `incus config set environment.*`
@@ -307,7 +362,6 @@ If the unit is failed, inspect `incus exec taos-agent-<slug> -- journalctl -u op
   reasoning behind snapshot-based archives
 - `docs/design/architecture-pivot-v2.md` — full decision record; §3 covers the
   snapshot archive and restore flows; §8 covers the evolved thesis
-- `tinyagentos/routes/agents.py` — `_archive_agent_fully`,
-  `restore_archived_agent`, `purge_archived_agent`
-- `tinyagentos/containers/__init__.py` — `snapshot_create`, `snapshot_restore`,
-  `set_env`
+- `tinyagentos/routes/agent_remove.py`: `archive_agent_fully`
+- `tinyagentos/routes/agent_archive.py`: restore and purge
+- `tinyagentos/containers/kept.py`: lookup, plain snapshot, archive marks

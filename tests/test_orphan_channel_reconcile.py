@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.fakes.remove_agent import install_fake
+
 from tinyagentos.chat.orphan_reconcile import reconcile_orphan_dm_channels
 
 
@@ -28,9 +30,7 @@ class TestDestroyArchivesChannel:
     ):
         """/destroy of a never-used orphan row archives its DM channel instead
         of orphaning it (no container, no chat history, no trace)."""
-        async def _no_container(name):
-            return False
-        monkeypatch.setattr("tinyagentos.containers.container_exists", _no_container)
+        install_fake(monkeypatch, snapshots_allowed=True)  # no container
 
         chat_channels = app.state.chat_channels
         ch = await chat_channels.create_channel(

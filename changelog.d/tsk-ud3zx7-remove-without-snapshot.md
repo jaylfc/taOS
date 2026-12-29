@@ -1,0 +1,28 @@
+### Fixed
+
+- **Agents can be removed and restored again on every install.** On installs
+  where the container service does not allow snapshots (seen on Debian 13),
+  Remove answered with an error and left the agent stopped but still listed.
+  Remove now keeps the stopped container itself as the archive: it stays off,
+  also after a restart of the machine, and Restore brings the same container
+  back with its files. Remove no longer changes any setting of the container
+  service. Where snapshots work, archiving is as before.
+- **A failed Remove no longer leaves an agent stopped as if nothing had
+  happened.** The agent is started again, or, if its access had already been
+  withdrawn, listed as failed with "Removing did not finish. Try Remove again."
+  If the container service does not answer, nothing is changed.
+- **Restore** of a half made agent brings it back as failed without starting it,
+  and a restore that fails keeps the archive so that it can be tried again.
+  Restoring an agent that never had a container now says so.
+- **Purging** an archive that never had a container no longer deletes the
+  container of a later agent with the same name.
+
+### Changed
+
+- The internal name of a removed agent stays taken until the archive is purged.
+  A new agent with the same name is shown with the name you typed and gets the
+  next free internal name, for example `gardener-2`. JSON import refuses the
+  name.
+- Nothing to do on upgrade: existing archives load, restore and purge as
+  before. To go back to an earlier version, restore or purge kept containers
+  first: an earlier version cannot restore them.

@@ -3,20 +3,14 @@ from __future__ import annotations
 
 import pytest
 
+from tests.fakes.remove_agent import every_agent_has_a_container
+
 
 @pytest.mark.asyncio
 async def test_archiving_an_agent_revokes_its_shelf_and_person_read_grants(client, monkeypatch):
     app = client._transport.app
 
-    async def ok(*a, **k):
-        return {"success": True, "output": ""}
-
-    async def yes(*a, **k):
-        return True
-
-    monkeypatch.setattr("tinyagentos.containers.stop_container", ok)
-    monkeypatch.setattr("tinyagentos.containers.snapshot_create", ok)
-    monkeypatch.setattr("tinyagentos.containers.container_exists", yes)
+    every_agent_has_a_container(monkeypatch, app)
 
     registry = app.state.agent_registry
     grants = app.state.agent_grants
