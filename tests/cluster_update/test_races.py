@@ -179,6 +179,30 @@ async def test_two_looks_at_two_branches_at_once(repo):
     assert got == [repo.target, side] * 4
 
 
+async def test_fetches_into_one_checkout_take_turns(repo, monkeypatch):
+    """Git walks all refs while it fetches: a ref made or removed meanwhile ends it with "bad object"."""
+    side, real, busy, most = repo.elsewhere(), git.run, 0, 0
+
+    async def counted(cwd, *args, **kw):
+        nonlocal busy, most
+        if args[0] not in ("fetch", "update-ref"):
+            return await real(cwd, *args, **kw)
+        busy += 1
+        most = max(most, busy)
+        try:
+            await asyncio.sleep(0.01)
+            return await real(cwd, *args, **kw)
+        finally:
+            busy -= 1
+
+    monkeypatch.setattr(git, "run", counted)
+    looks = [git.newest(repo.checkout, b) for b in ("master", "side")]
+    looks += [git.compare(repo.checkout, "a" * 40, repo.target, "master") for _ in range(2)]
+    got = await asyncio.gather(*looks)
+    assert got[:2] == [repo.target, side]
+    assert most == 1
+
+
 async def test_a_waiting_plan_makes_room_when_only_taosmd_is_newer(farm_factory):
     async with farm_factory() as farm:
         store = farm.app.state.cluster_updates.store
