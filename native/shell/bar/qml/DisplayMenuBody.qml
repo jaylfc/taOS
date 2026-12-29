@@ -2,198 +2,59 @@
 import QtQuick
 import Taos.Bar
 
-// Shared body of the display menu, used by both taos-bar (DisplayMenu.qml)
-// and taos-dock (QuickSettings.qml) so nothing is written twice.
+// Shared body of the display menu, used by both taos-bar (DisplayMenu.qml) and taos-dock (QuickSettings.qml).
+// A control shows only when this machine has it: brightness when the screen (or a backlight) can be set, scale
+// and refresh rate for the screens the compositor lets us set.
 Column {
     id: root
     objectName: "displayMenuBody"
-    readonly property string fontFamily: Theme.fontStack
+    property bool showBack: false      // quick settings has somewhere to go back to
+    signal back()
     readonly property bool confirmVisible: confirmBox.visible
-    spacing: 2
-    function focusConfirm() { revertRow.forceActiveFocus() }
-    Component.onCompleted: Display.refresh()
-
-    // ---- The question, while a mode change is on trial ----
-    Column {
-        id: confirmBox
-        visible: Display.trialActive
-        width: parent.width
-        spacing: 2
-        Text {
-            width: parent.width
-            leftPadding: 10; rightPadding: 10; topPadding: 6
-            text: qsTr("Keep this display setting?")
-            color: Theme.text
-            font.family: root.fontFamily; font.pixelSize: 13; font.weight: Font.Bold
-            Accessible.role: Accessible.Heading
-            Accessible.name: text
-        }
-        Text {
-            width: parent.width
-            leftPadding: 10; rightPadding: 10; topPadding: 2
-            wrapMode: Text.WordWrap
-            text: qsTr("%1 now runs at %2.").arg(Display.trialLabel).arg(Display.trialText)
-            color: Theme.text
-            font.family: root.fontFamily; font.pixelSize: 13; font.weight: Font.Medium
-            Accessible.role: Accessible.StaticText
-            Accessible.name: text
-        }
-        Text {
-            width: parent.width
-            leftPadding: 10; rightPadding: 10; bottomPadding: 8
-            wrapMode: Text.WordWrap
-            text: qsTr("If you cannot see this, wait: it goes back by itself in %1 seconds.").arg(Display.trialSecondsLeft)
-            color: Theme.textSecondary
-            font.family: root.fontFamily; font.pixelSize: 12; font.features: { "tnum": 1 }
-            Accessible.role: Accessible.StaticText
-            Accessible.name: text
-        }
-        MenuRow {
-            id: revertRow
-            title: qsTr("Go back")
-            subtitle: qsTr("Escape does the same")
-            accessibleName: qsTr("Go back to the previous setting")
-            onActivated: Display.revert()
-        }
-        MenuRow {
-            id: keepRow
-            title: qsTr("Keep this setting")
-            accessibleName: qsTr("Keep this display setting")
-            emphasized: true
-            onActivated: Display.confirm()
-        }
+    readonly property var light: typeof Brightness !== "undefined" ? Brightness : null
+    spacing: 8
+    function focusConfirm() { confirmBox.focusRevert() }
+    Component.onCompleted: {
+        Display.refresh()
+        if (root.light) root.light.refresh(Screen.name)
     }
 
-    // ---- The settings ----
-    Text {
-        visible: !Display.trialActive && Display.outputs.length === 0
-        width: parent.width
-        leftPadding: 10; rightPadding: 10; topPadding: 6; bottomPadding: 8
-        wrapMode: Text.WordWrap
-        text: qsTr("No display information is available.")
-        color: Theme.textSecondary
-        font.family: root.fontFamily; font.pixelSize: 12
-        Accessible.role: Accessible.StaticText
-        Accessible.name: text
+    PanelHeader {
+        title: qsTr("Display")
+        showBack: root.showBack
+        backName: qsTr("Back to quick settings")
+        onBack: root.back()
     }
+
+    // The question, while a mode change is on trial: nothing else is offered.
+    DisplayTrial { id: confirmBox; visible: Display.trialActive }
+
+    ThickSlider {
+        id: bright
+        objectName: "displayBrightness"
+        visible: !Display.trialActive && root.light !== null && root.light.available
+        width: parent.width
+        label: qsTr("Brightness")
+        minimum: 5
+        value: root.light ? root.light.percent : 0
+        onMoved: function (v) { root.light.setPercent(v) }
+        DeviceGlyph { kind: "sun"; color: bright.iconColor; anchors.centerIn: parent }
+    }
+    PanelNote {
+        visible: text.length > 0
+        text: root.light ? root.light.errorText : ""
+        color: Theme.danger
+        Accessible.role: Accessible.AlertMessage
+    }
+
+    PanelNote { visible: !Display.trialActive && Display.outputs.length === 0; text: qsTr("No display information is available.") }
     Repeater {
         model: Display.trialActive ? 0 : Display.outputs.length
-        delegate: Column {
-            id: od
-            required property int index
-            readonly property var o: Display.outputs[od.index] || ({})
-            width: parent.width
-            spacing: 2
-
-            Rectangle { visible: od.index > 0; width: parent.width; height: 1; color: Theme.stroke; opacity: 0.8 }
-            Item {
-                width: parent.width
-                height: 40
-                Column {
-                    anchors.left: parent.left; anchors.leftMargin: 10
-                    anchors.right: parent.right; anchors.rightMargin: 10
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 1
-                    Text {
-                        width: parent.width
-                        text: od.o.label || ""
-                        elide: Text.ElideRight
-                        color: Theme.text
-                        font.family: root.fontFamily; font.pixelSize: 13; font.weight: Font.Bold
-                        Accessible.role: Accessible.Heading
-                        Accessible.name: text
-                    }
-                    Text {
-                        width: parent.width
-                        text: od.o.modeText || ""
-                        elide: Text.ElideRight
-                        color: Theme.textSecondary
-                        font.family: root.fontFamily; font.pixelSize: 12; font.features: { "tnum": 1 }
-                        Accessible.role: Accessible.StaticText
-                        Accessible.name: qsTr("Current: %1").arg(text)
-                    }
-                }
-            }
-
-            Text {
-                leftPadding: 10; topPadding: 2; bottomPadding: 2
-                text: qsTr("Scale")
-                color: Theme.textSecondary
-                font.family: root.fontFamily; font.pixelSize: 11; font.weight: Font.DemiBold
-                Accessible.role: Accessible.Heading
-                Accessible.name: qsTr("Scale for %1").arg(od.o.label || "")
-            }
-            Flow {
-                x: 10
-                width: parent.width - 20
-                spacing: 6
-                Repeater {
-                    model: od.o.scales ? od.o.scales.length : 0
-                    delegate: ChoiceChip {
-                        required property int index
-                        readonly property int pct: od.o.scales[index]
-                        text: pct + "%"
-                        checked: pct === od.o.scalePercent
-                        accessibleName: checked ? qsTr("%1 percent, selected").arg(pct) : qsTr("%1 percent").arg(pct)
-                        onActivated: Display.setScale(od.o.name, pct / 100)
-                    }
-                }
-            }
-            Text {
-                visible: Display.xwaylandPresent && Display.anyScaled
-                width: parent.width
-                leftPadding: 10; rightPadding: 10; topPadding: 4
-                wrapMode: Text.WordWrap
-                text: qsTr("Older X11 apps are scaled up and can look soft.")
-                color: Theme.textTertiary
-                font.family: root.fontFamily; font.pixelSize: 11
-                Accessible.role: Accessible.StaticText
-                Accessible.name: text
-            }
-
-            Text {
-                visible: od.o.rates && od.o.rates.length > 0
-                leftPadding: 10; topPadding: 8; bottomPadding: 2
-                text: qsTr("Refresh rate")
-                color: Theme.textSecondary
-                font.family: root.fontFamily; font.pixelSize: 11; font.weight: Font.DemiBold
-                Accessible.role: Accessible.Heading
-                Accessible.name: qsTr("Refresh rate for %1").arg(od.o.label || "")
-            }
-            Flow {
-                visible: od.o.rates && od.o.rates.length > 0
-                x: 10
-                width: parent.width - 20
-                spacing: 6
-                Repeater {
-                    model: od.o.rates ? od.o.rates.length : 0
-                    delegate: ChoiceChip {
-                        required property int index
-                        readonly property var r: od.o.rates[index]
-                        text: r.text
-                        checked: r.current
-                        accessibleName: checked ? qsTr("%1, selected").arg(r.text) : r.text
-                        onActivated: Display.setRefresh(od.o.name, r.mHz)
-                    }
-                }
-            }
-
-            Item { width: 1; height: 6 }
-            MenuRow {
-                title: qsTr("Use recommended settings")
-                subtitle: od.o.recommendedText || ""
-                accessibleName: qsTr("Use recommended settings for %1").arg(od.o.label || "")
-                emphasized: od.o.isRecommended === true
-                onActivated: Display.useRecommended(od.o.name)
-                MonitorGlyph { anchors.centerIn: parent; color: od.o.isRecommended === true ? Theme.text : Theme.textSecondary }
-                trailing: [ CheckGlyph { visible: od.o.isRecommended === true; anchors.verticalCenter: parent.verticalCenter } ]
-            }
-        }
+        delegate: DisplayOutput { width: root.width }
     }
 
-    AppearanceSection { visible: !Display.trialActive }
+    AppearanceSection { visible: !Display.trialActive; width: parent.width }
 
     // ---- Errors, in plain words ----
     ErrorNote { width: parent.width; text: Display.errorText; onDismissed: Display.clearError() }
-    Item { width: 1; height: 2 }
 }

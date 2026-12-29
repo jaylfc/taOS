@@ -65,6 +65,7 @@ void texts(QQuickItem *i, QStringList &out) {
 // One whole session around one panel.
 struct World {
     Setup s;
+    int sinkCard = -1;   // the sound card the output belongs to
     QTemporaryDir tmp;
     Theme theme;
     std::unique_ptr<ThemeManager> themes;
@@ -137,6 +138,7 @@ struct World {
         backend.st.connected = true;
         AudioDevice sink = Fx::sink(1, u"out"_s, s.sinkName);
         sink.volume = 63;
+        if (sinkCard >= 0) sink.card = sinkCard;
         sink.mute = s.muted;
         backend.st.sinks = {sink};
         backend.st.defaultSink = sink.name;
@@ -181,6 +183,7 @@ struct World {
         qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Session", tools.get());
         qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Notify", notify.get());
         qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Display", display.get());
+        qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Brightness", brightness.get());
         qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "MenuHost", menuHost.get());
         qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Plugins", plugins.get());
 
@@ -410,9 +413,16 @@ private slots:
             QVERIFY2(panel.contains(i->mapRectToScene(i->boundingRect())), qPrintable(n));
         }
     }
+    void networkAndBluetoothAreTwoPages();
+    void rowsAreTilesAndTheChosenOneIsMarked();
+    void soundHasThickSlidersWithMute();
+    void aCardsModesAreOneSegmentedControl();
+    void displayPageHasBrightnessOnlyWhenTheScreenCan();
+    void everyStopOnThePagesHasAName();
     void pictures();
 };
 
+#include "quicksettings_pages.inc"
 #include "quicksettings_shots.inc"
 
 QTEST_MAIN(QuickSettingsTest)

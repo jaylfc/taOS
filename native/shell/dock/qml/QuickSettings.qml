@@ -14,7 +14,7 @@ FocusScope {
     property real anchorY: 0
     property string edge: "bottom"
     property real clearance: 34
-    property string subpage: ""   // "", "net", "audio", "display"
+    property string subpage: ""   // "", "net", "bt", "audio", "display"
     readonly property string fontFamily: Theme.fontStack
     readonly property bool dark: Theme.variant !== "light"
     readonly property bool blurred: Theme.compositorBlur && Theme.dockSurface === "translucent"
@@ -29,7 +29,7 @@ FocusScope {
         if (n) n.forceActiveFocus()
     }
     function syncMenuHost() {
-        if (root.subpage === "net") Bar.MenuHost.setOpen(true, "network")
+        if (root.subpage === "net" || root.subpage === "bt") Bar.MenuHost.setOpen(true, "network")
         else if (root.subpage === "audio") Bar.MenuHost.setOpen(true, "audio")
         else if (root.subpage === "display") Bar.MenuHost.setOpen(true, "display")
         else Bar.MenuHost.setOpen(false, "")
@@ -75,7 +75,7 @@ FocusScope {
     Connections {
         target: Bar.MenuHost
         function onOpenRequested(kind, output, anchorRight) {
-            if (kind === "network") root.subpage = "net"
+            if (kind === "network") { if (root.subpage !== "bt") root.subpage = "net" }
             else if (kind === "audio") root.subpage = "audio"
             else if (kind === "display") root.subpage = "display"
         }
@@ -167,15 +167,11 @@ FocusScope {
             }
         }
 
-        Flickable {
+        BarQml.ScrollPanel {
             id: flick
             anchors.fill: parent
             anchors.margins: 16
-            contentWidth: width
             contentHeight: contentCol.implicitHeight
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            interactive: contentHeight > height
 
             Column {
                 id: contentCol
@@ -188,61 +184,38 @@ FocusScope {
                     onOpenPage: function (page) { root.subpage = page }
                 }
 
-                // ---- Second-level subpage (embeds real bar menu bodies) ----
+                // ---- Second-level pages: the bar's menu bodies, each with its own back button and switch ----
                 Column {
                     visible: root.subpage !== ""
                     width: parent.width
-                    spacing: 8
-
-                    Row {
-                        width: parent.width
-                        spacing: 8
-
-                        Rectangle {
-                            id: backBtn
-                            width: 30; height: 30; radius: 15
-                            color: backMa.containsMouse ? Theme.hover : Theme.raised
-                            border.width: backBtn.activeFocus ? 2 : 1
-                            border.color: backBtn.activeFocus ? Theme.focusRing : Theme.hairline
-                            activeFocusOnTab: true
-                            Accessible.role: Accessible.Button
-                            Accessible.name: qsTr("Back to quick settings")
-                            Accessible.focusable: true
-                            Accessible.onPressAction: backBtn.goBack()
-                            function goBack() { root.handleDismiss(false) }
-                            Keys.onReturnPressed: goBack()
-                            Keys.onEnterPressed: goBack()
-                            Keys.onSpacePressed: goBack()
-
-                            QsGlyph { anchors.centerIn: parent; name: "back"; size: 14 }
-                            MouseArea { id: backMa; anchors.fill: parent; hoverEnabled: true; onClicked: backBtn.goBack() }
-                        }
-
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: root.subpage === "net" ? qsTr("Network and Bluetooth")
-                                : root.subpage === "audio" ? qsTr("Sound")
-                                : qsTr("Display")
-                            color: Theme.text
-                            font.family: root.fontFamily; font.pixelSize: 14; font.weight: Font.DemiBold
-                            Accessible.role: Accessible.Heading
-                            Accessible.name: text
-                        }
-                    }
 
                     Loader {
                         id: subLoader
                         objectName: "subLoader"
                         width: parent.width
                         active: root.subpage !== ""
-                        source: root.subpage === "net" ? "qrc:/taos/bar/qml/NetMenuBody.qml"
+                        source: root.subpage === "net" || root.subpage === "bt" ? "qrc:/taos/bar/qml/NetMenuBody.qml"
                               : root.subpage === "audio" ? "qrc:/taos/bar/qml/AudioMenuBody.qml"
                               : root.subpage === "display" ? "qrc:/taos/bar/qml/DisplayMenuBody.qml"
                               : ""
                         onLoaded: {
+                            item.showBack = true
                             if (root.subpage === "display" && Bar.Display.trialActive && item && typeof item.focusConfirm === "function")
                                 Qt.callLater(function () { if (item) item.focusConfirm() })
                         }
+                    }
+                    // "net" and "bt" are two pages of one body.
+                    Binding {
+                        target: subLoader.item
+                        property: "page"
+                        value: root.subpage
+                        when: subLoader.item !== null && (root.subpage === "net" || root.subpage === "bt")
+                        restoreMode: Binding.RestoreNone
+                    }
+                    Connections {
+                        target: subLoader.item
+                        ignoreUnknownSignals: true
+                        function onBack() { root.handleDismiss(false) }
                     }
                 }
             }

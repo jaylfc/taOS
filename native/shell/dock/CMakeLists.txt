@@ -65,6 +65,22 @@ set(TAOS_DOCK_SHARED_BAR_QML
     ../bar/qml/PluginRename.qml
     ../bar/qml/PluginButton.qml
     ../bar/qml/NetMenuBody.qml
+    ../bar/qml/PanelHeader.qml
+    ../bar/qml/PanelSlider.qml
+    ../bar/qml/ScrollPanel.qml
+    ../bar/qml/SectionLabel.qml
+    ../bar/qml/PanelNote.qml
+    ../bar/qml/Choice.qml
+    ../bar/qml/WifiNetworks.qml
+    ../bar/qml/EthernetPorts.qml
+    ../bar/qml/BluetoothDevices.qml
+    ../bar/qml/AudioChoiceRow.qml
+    ../bar/qml/BtAudioDevice.qml
+    ../bar/qml/AudioProfiles.qml
+    ../bar/qml/AudioInput.qml
+    ../bar/qml/AudioPairing.qml
+    ../bar/qml/DisplayTrial.qml
+    ../bar/qml/DisplayOutput.qml
     ../bar/qml/AudioMenuBody.qml
     ../bar/qml/DisplayMenuBody.qml
 )

@@ -118,7 +118,7 @@ Column {
             subtitle: !Bluetooth.powered ? qsTr("Off") : (!main.locked && main.headset.length > 0 ? main.headset : qsTr("On"))
             canOpen: !main.locked
             onToggled: Bluetooth.setPowered(!Bluetooth.powered)
-            onOpened: main.openPage("net")
+            onOpened: main.openPage("bt")
         }
         QsTile {
             objectName: "tile-sound"

@@ -34,7 +34,7 @@ void QuickSettingsTest::pictures() {
         if (n == u"picture"_s) s.face = true;
         return s;
     };
-    for (const char *name : {"default", "wifi-only", "two-ports", "no-bluetooth", "muted", "no-brightness", "long-names", "power", "locked", "confirm", "low", "full", "picture"}) {
+    for (const char *name : {"default", "wifi-only", "two-ports", "no-bluetooth", "muted", "no-brightness", "long-names", "power", "locked", "confirm", "low", "full", "picture", "net", "bt", "audio", "display"}) {
         for (const QString &mode : {u"dark"_s, u"light"_s}) {
             World w;
             Setup s = state(name);
@@ -47,6 +47,10 @@ void QuickSettingsTest::pictures() {
             if (n == u"locked"_s) { w.saver.active = true; emit w.saver.ActiveChanged(true); }
             if (n == u"low"_s) w.audio->setPercent(0);
             if (n == u"full"_s) w.audio->setPercent(100);
+            if (n == u"net"_s || n == u"bt"_s || n == u"audio"_s || n == u"display"_s) {
+                w.root->setProperty("subpage", n);
+                QTest::qWait(250);
+            }
             if (QQuickItem *f = w.view->activeFocusItem()) f->setFocus(false);
             w.root->forceActiveFocus();
             QTest::qWait(250);

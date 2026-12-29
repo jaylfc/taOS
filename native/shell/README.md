@@ -608,16 +608,34 @@ Deny and Approve ignore presses for 0.8 s after the swap, so that a click aimed 
 - Test: `ctest -R test_pairing` (with `zbar-tools` installed it also decodes the drawn code at scales 1, 1.25, 1.5
   and 2 in dark and light), and `pairing/tests/test_pairing_kwin.py` runs the built bar in a real KWin.
 
+## The panel pages (network, Bluetooth, sound, display)
+
+One set of bodies, used by the bar's menus and by the dock's quick settings, so both look and behave alike. A panel is
+392 px wide (a phone screen: the screen less 8 px on each side) with a 28 px corner radius (times the theme's radius
+scale) and 16 px padding; a long list scrolls inside it, and a row that takes the keyboard is scrolled into view.
+
+* **Top line** (`PanelHeader.qml`): back button (in quick settings, and from the bar's Bluetooth page), name, and the
+  page's switch (Wi-Fi or Bluetooth).
+* **Rows** (`MenuRow.qml`) are rounded tiles with a round icon, name and state; the chosen one has the accent tint, a
+  filled icon and a tick.
+* **Sliders** (`ThickSlider.qml`, `PanelSlider.qml` with the mute button on the fill) and **choices of a few values**
+  (`Choice.qml`, one segmented control; values that do not fit one line become pills that wrap).
+* **A control shows only when the machine has it.** Brightness needs a screen or backlight that can be set; scale and
+  refresh rate need a compositor the display controller can set (sway). There is no Night light switch: nothing in the
+  shell drives one yet.
+* The bar has one network icon, so its network page has a "Bluetooth" row that opens the Bluetooth page.
+
 ## Sound menu and volume keys
 
 The volume icon opens a panel under it (same window kind, look and keys as the
 network menu; one menu at a time). Top to bottom: output volume with a mute
-switch; the outputs that are actually available, named for people ("USB
+button on the slider; "Play through" with the Bluetooth switch: the outputs that are actually available, named for people ("USB
 headset", "Headphones (Sony WH-1000XM4)", "Monitor speakers (HDMI 2)",
 "Speakers", "Line out (rear jack)") with a tick on the current one; a mode
 choice where it matters ("High quality music" or "Headset with microphone"
-for Bluetooth, analog or HDMI on one card); then the microphone with a live
-level meter, its volume and mute, and the input list. The icon shows none
+for Bluetooth, analog or HDMI on one card); then the microphone with its
+volume and mute, a live level meter, and the input list; last "Pair a new
+device". The icon shows none
 (no output), muted, or one to three waves.
 
 Backend: libpulse, which PipeWire serves through `pipewire-pulse` (Debian's
@@ -663,18 +681,18 @@ scale the compositor chose (sway only: on KWin the bar leaves the scale alone, a
 
 ## Bluetooth headphones and speakers (`shell/bluetooth`)
 
-The sound menu has a "Bluetooth devices" part under the wired outputs: the
-paired headphones, headsets and speakers, each shown once (connected first;
+The sound menu lists under "Play through" the
+paired headphones, headsets and speakers above the wired outputs, each shown once (connected first;
 Enter connects, or makes a connected one the sound output; Delete disconnects),
 and a Bluetooth switch. A Bluetooth output is not repeated in the output list.
 The device that is playing opens with its details under its row (the chevron
-opens and closes them): music or calls (A2DP or HFP) as one segmented choice.
+opens and closes them): Music or Calls (A2DP or HFP) as one segmented choice.
 Extras for particular devices are not in the core: a plugin whose
 `audio.device` matcher takes the device adds its section under the device's
 row (see `plugins/README.md`; the first is AirPods, `../plugins/org.taos.airpods`,
 offered in the Store and installed per person).
 
-"Pair new device..." is the only time the bar is the BlueZ pairing agent: it
+"Pair a new device" is the only time the bar is the BlueZ pairing agent: it
 registers the agent and looks for devices until Done (or the menu closes).
 Pairing questions (code to confirm, PIN, permission) are answered in the menu,
 and the focus starts on Cancel, so Return never pairs by accident.
@@ -709,6 +727,7 @@ about other devices or other actions stay.
 
 ## Network menu (Wi-Fi, Ethernet, Bluetooth)
 
+Two pages, each with its switch at the top: Wi-Fi (with Ethernet) and Bluetooth (your devices, then what is nearby).
 Clicking the network icon opens a frosted panel under it (a layer-shell surface
 on the OVERLAY layer covering the output, so a click outside, or Escape, closes
 it; Tab and the arrow keys move between rows, Enter or Space activates, Delete
@@ -799,7 +818,9 @@ atomic, idempotent), `test_displaycontroller` (a scripted compositor: revert on
 refusal, on a mode that is ignored, on a blanked output, the 10 second trial on
 a fake clock, scale commands, hotplug echo, the real `swaymsg` runner and the
 output watcher). Menu renders with fake data: `qmlshot display out.png
-[--fixture two.json] [--confirm] [--xwayland] [--set-scale 1.1]`.
+[--fixture two.json] [--confirm] [--xwayland] [--set-scale 1.1]`; `test_panels` (the real `DisplayMenu.qml`:
+brightness and the segmented choices). `qmlshot net|bt|audio|display out.png --mock` draws the panels with the made-up
+house of the approved picture.
 
 ## Stubbed or not done yet
 
@@ -986,6 +1007,9 @@ volume and battery and opens the blurred `QuickSettings.qml` panel (radius 28, `
 * **Sliders** (`bar/qml/ThickSlider.qml`, the shared thick slider of the panels): brightness and output volume. Brightness
   shows only when the screen can do it (below). The icon sits on the fill, the number at the far end; Left and Right
   move by 5, PageUp and PageDown by 10, Home and End go to the ends.
+* **Pages** (the network, Bluetooth, sound and display bodies of the bar's menus, `bar/qml/*MenuBody.qml`; see "The
+  panel pages" below): the Wi-Fi and Ethernet tiles and their arrows open the network page, the Bluetooth arrow the
+  Bluetooth page, the Sound arrow the sound page, the Display button the display page. Each has a back button.
 * **Buttons**, four to a row, only ones that work here: Quiet (Do Not Disturb, the same `dnd` setting as Settings and
   `taos-toasts dnd`), Dark, Screenshot (only with Spectacle installed), Display.
 * **Bottom line:** the person's picture and name, Settings, Lock and the power choices Sleep, Restart and Shut down
