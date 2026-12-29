@@ -8,8 +8,6 @@ command, because no real taosmd produces them.
 
 from __future__ import annotations
 
-import asyncio
-import json
 import shutil
 import sqlite3
 import stat
@@ -19,7 +17,6 @@ import textwrap
 from pathlib import Path
 
 import pytest
-import pytest_asyncio
 
 from tinyagentos import memory_store_guard as guard
 
