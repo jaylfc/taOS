@@ -1645,6 +1645,40 @@ Route module `tinyagentos/routes/app_network.py` (mounted through
   app answers `applies_on_next_start: true`. Local LXC proxy devices move to the chosen address. Each change
   is logged per app.
 
+## Store app proxy (`/apps/{id}/`, signed-in)
+
+Route modules `tinyagentos/routes/service_proxy.py` (HTTP),
+`service_proxy_ws.py` (WebSocket) and `service_proxy_rewrite.py`; middleware
+`tinyagentos/middleware/app_referer_route.py`.
+
+- Apps are written for the root of their own origin. The proxy tells the app
+  its prefix (`X-Forwarded-Prefix` and `X-Script-Name: /apps/{id}`) and moves
+  every root-relative URL it can see under the prefix: HTML attributes
+  (`href`, `src`, `action`, `srcset`, ...), CSS `url()`, meta refresh,
+  `Location` and `Set-Cookie` `Path`. Rewrites are idempotent. HTML and CSS
+  bodies up to 8 MB are rewritten; everything else streams unchanged in its
+  own `Content-Encoding`.
+- A URL the app's JavaScript builds (`fetch("/api/x")`) reaches the
+  controller root. App pages are served with `Referrer-Policy: same-origin`,
+  so such a request names its app page in `Referer` and is answered `307` to
+  `/apps/{id}/<path>` (method and body kept). Never for `/auth/...`,
+  service-worker script fetches or a foreign Referer. It is a redirect, not an
+  in-place proxy, so the next hop is signed-in.
+- Unsafe methods need a same-origin request (`Origin`, or `Sec-Fetch-Site`
+  when Origin is absent) instead of the `X-CSRF-Token` header, which an app's
+  own forms cannot send. The app sees `Origin`/`Referer` of its own upstream
+  address. A cookie named like a taOS cookie (`taos_session`, `csrf_token`,
+  ...) is dropped from the app's responses; taOS cookies and Bearer tokens
+  never reach the app; HTTP Basic credentials (the app's own sign-in) do.
+  The upstream client keeps no cookies between requests.
+- An app response without its own CSP gets `frame-ancestors 'self'` instead
+  of the desktop's policy (which would block the app's inline scripts).
+- WebSocket at any path under `/apps/{id}/`: valid `taos_session` (User-Agent
+  bound) and an Origin of this controller, checked before accepting and
+  before the app is dialled; close code `1008` otherwise. Subprotocols pass
+  through. Limit: a socket URL built from the site root (`/socket.io/`)
+  cannot be routed back (a handshake has no Referer and follows no redirect).
+
 ## Config save and restore (`/api/config`, session-only)
 
 Route module `tinyagentos/routes/settings.py`. Owner routes behind the session

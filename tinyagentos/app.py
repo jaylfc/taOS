@@ -1712,6 +1712,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     from tinyagentos.middleware.csrf import CSRFMiddleware
     app.add_middleware(CSRFMiddleware)
 
+    from tinyagentos.middleware.app_referer_route import AppRefererRouteMiddleware
+    app.add_middleware(AppRefererRouteMiddleware)
+
     # Startup guard — return 503 for non-exempt requests that arrive before
     # the lifespan has finished initialising app state.  Added last so it is
     # outermost (Starlette wraps in reverse add_middleware order) and runs

@@ -330,8 +330,10 @@ def register_all_routers(app):
     from tinyagentos.routes.recycle import router as recycle_router
     app.include_router(recycle_router, dependencies=_csrf)
 
+    # Store apps' own forms cannot carry the CSRF header; the proxy routes
+    # require a same-origin request instead (service_proxy.verify_same_origin).
     from tinyagentos.routes.service_proxy import router as service_proxy_router
-    app.include_router(service_proxy_router, dependencies=_csrf)
+    app.include_router(service_proxy_router)
 
     from tinyagentos.routes.apps import router as apps_router
     app.include_router(apps_router, dependencies=_csrf)
