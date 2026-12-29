@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { CheckCircle, XCircle, PauseCircle, PlayCircle, ShieldOff, ScrollText, UserPlus, Pencil } from "lucide-react";
 import { Input } from "@/components/ui";
 import { PillButton, useMenu } from "@/components/look";
+import { capital } from "../agent-state";
 import { CARD, DANGER_TEXT, QUIET_TEXT } from "../look";
 import { stripAt, relativeTime, STATUS_STYLES, type RegistryEntry } from "./types";
 import { PendingScopeRequests } from "./PendingScopeRequests";
@@ -101,9 +102,9 @@ export function RegistryEntryRow({
           </span>
           <span
             className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold ${STATUS_STYLES[entry.status] ?? ""}`}
-            aria-label={`Status: ${entry.status}`}
+            aria-label={`Status: ${capital(entry.status)}`}
           >
-            {entry.status}
+            {capital(entry.status)}
           </span>
           <span className={`text-xs ${QUIET_TEXT}`}>{entry.framework}</span>
         </div>

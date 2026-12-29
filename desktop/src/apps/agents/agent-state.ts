@@ -21,4 +21,7 @@ export function agentState(agent: Agent): AgentState {
   return agent.status in STATE_WORD ? (agent.status as AgentState) : "stopped";
 }
 
+/** A status word as it is shown: with a capital. */
+export const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+
 export const agentName = (agent: Agent) => agent.display_name || agent.name;

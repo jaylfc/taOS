@@ -58,7 +58,7 @@ export function useAgentsData() {
                 color: String(a.color ?? "#3b82f6"),
                 emoji: a.emoji ? String(a.emoji) : undefined,
                 status: String(a.status ?? "stopped") as Agent["status"],
-                vectors: Number(a.vectors ?? 0),
+                vectors: typeof a.vectors === "number" ? a.vectors : undefined,
                 framework: a.framework ? String(a.framework) : undefined,
                 model: a.model ? String(a.model) : undefined,
                 paused: Boolean(a.paused),

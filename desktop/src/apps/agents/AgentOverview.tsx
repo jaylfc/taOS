@@ -11,7 +11,7 @@ export function AgentOverview({ agent, diskState, update }: { agent: Agent; disk
     ["Runs on", machine(agent)],
     ["App", agent.framework ?? "Not set"],
     ["Model", agent.model ?? "Not set"],
-    ["Vectors", agent.vectors.toLocaleString()],
+    ["Memories", agent.vectors === undefined ? "Not counted yet" : agent.vectors.toLocaleString()],
     ["Name", agent.name],
   ];
   if (diskState) facts.push(["Disk", `${diskState.used_gib}/${diskState.quota_gib} GiB (${diskState.percent}%)`]);

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { ChevronRight, RefreshCw, ScrollText, ArrowRight } from "lucide-react";
+import { capital } from "../agent-state";
 
 interface GovernanceEvent {
   id: string;
@@ -39,7 +40,7 @@ export function GovernanceAuditPanel({ isAdmin }: { isAdmin: boolean }) {
         const data = await resp.json();
         setEvents((data.events ?? []) as GovernanceEvent[]);
       } else if (resp.status !== 404) {
-        setErr(`Failed to load audit log (${resp.status})`);
+        setErr(`Failed to load the history (${resp.status})`);
       }
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : "Network error");
@@ -55,7 +56,7 @@ export function GovernanceAuditPanel({ isAdmin }: { isAdmin: boolean }) {
   if (!isAdmin) return null;
 
   return (
-    <section className="mt-3" aria-label="Governance audit log">
+    <section className="mt-3" aria-label="History of changes to agents">
       <button
         onClick={() => setExpanded((v) => !v)}
         className="flex items-center gap-2 text-xs text-shell-text-tertiary hover:text-shell-text-secondary transition-colors mb-2 w-full"
@@ -68,7 +69,7 @@ export function GovernanceAuditPanel({ isAdmin }: { isAdmin: boolean }) {
           aria-hidden
         />
         <ScrollText size={12} aria-hidden />
-        <span>Governance audit log</span>
+        <span>History of changes to agents</span>
         {events.length > 0 && (
           <span className="text-shell-text-tertiary">({events.length})</span>
         )}
@@ -87,7 +88,7 @@ export function GovernanceAuditPanel({ isAdmin }: { isAdmin: boolean }) {
           <p className="text-xs text-[var(--color-shell-hue-red)]" role="alert">{err}</p>
         ) : events.length === 0 ? (
           <p className="text-xs text-shell-text-tertiary py-1">
-            No governance events recorded yet.
+            No changes recorded yet.
           </p>
         ) : (
           events.map((ev) => {
@@ -112,9 +113,9 @@ export function GovernanceAuditPanel({ isAdmin }: { isAdmin: boolean }) {
                     </code>
                   </div>
                   <div className="flex items-center gap-1 mt-0.5 text-shell-text-tertiary">
-                    <span>{p.before_status}</span>
+                    <span>{capital(p.before_status ?? "")}</span>
                     <ArrowRight size={10} aria-label="to" />
-                    <span>{p.after_status}</span>
+                    <span>{capital(p.after_status ?? "")}</span>
                     <span className="ml-2">{when}</span>
                   </div>
                 </div>

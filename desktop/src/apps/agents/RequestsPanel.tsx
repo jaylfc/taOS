@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { RefreshCw, AlertCircle, Clock } from "lucide-react";
+import { capital } from "./agent-state";
 import { Button } from "@/components/ui";
 import { ConsentActions } from "@/components/ConsentActions";
 
@@ -193,7 +194,7 @@ export function RequestsPanel() {
                                 : "bg-shell-danger/20 text-[var(--color-shell-hue-red)]"
                           }`}
                         >
-                          {isPending ? "Pending" : req.status}
+                          {capital(req.status)}
                         </span>
                       </div>
                       {req.reason && (
