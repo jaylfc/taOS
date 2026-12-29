@@ -6,7 +6,8 @@
 include_guard(GLOBAL)
 
 set(TAOS_FILE_PARTS_QML qmldir FileList.qml FileRow.qml Breadcrumb.qml)
-set(TAOS_FILE_PARTS_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/filesengine.cpp ${CMAKE_CURRENT_LIST_DIR}/src/filesengine.h)
+set(TAOS_FILE_PARTS_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/filesengine.cpp ${CMAKE_CURRENT_LIST_DIR}/src/filesengine.h
+    ${CMAKE_CURRENT_LIST_DIR}/src/filerows.cpp ${CMAKE_CURRENT_LIST_DIR}/src/filerows.h)
 foreach(files_part actions upload download grid reader)
   include(${CMAKE_CURRENT_LIST_DIR}/${files_part}.cmake)
 endforeach()

@@ -115,7 +115,9 @@ protected:
     virtual void watch();
     virtual void unwatch();
     void apply(const QJsonArray &rows);
+    void adopt(const QJsonArray &entries, const QJsonArray *ordered = nullptr);
     void showRows();
+    void present(const QJsonArray &ordered);
     void vanished();
     virtual void fetchStats();
     void openPending();
