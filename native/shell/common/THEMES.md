@@ -24,7 +24,7 @@ Themes in 3 and 4 survive updates. Adding or removing one shows up in the picker
     {"theme": "graphite", "mode": "dark", "windowButtons": "left"}   // windowButtons and lockWallpaper are optional
 
 `lockWallpaper` is a wallpaper id for a lock screen picture of the person's own, one for all themes. Without the key
-the lock screen shows the desktop picture without the taOS name. An own picture is shown in its dark version (the lock
+the lock screen shows the desktop picture, with or without the taOS name as the desktop has it. An own picture is shown in its dark version (the lock
 screen's text is light), exactly as picked (with or without the name). If it is not installed or cannot be read, the
 desktop picture shows. It is an id, never a path.
 

@@ -112,8 +112,9 @@ Item {
     }
 
     Column {
+        objectName: "lock-password-group"
         anchors.horizontalCenter: parent.horizontalCenter
-        y: parent.height * 0.70
+        y: parent.height * 0.78   // below the taOS name in the picture (its reflection ends at 72%)
         spacing: 12
         width: 280
 

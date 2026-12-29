@@ -7,7 +7,7 @@ The lock screen shows the desktop picture ("same", the standard) or a picture of
 - Read: `taos-theme get --json`. `lockWallpaperChoice` is `same` or the chosen id; `lockWallpaper` is the own picture
   that is shown (empty when it follows the desktop, or the chosen one is not installed).
 - Own picture: `taos-theme set-lock-wallpaper <id>`, with an id from `taos-theme wallpapers`. The id `<name>-plain` is
-  the version without the taOS name; the clock stands where the name is, so prefer it.
+  the version without the taOS name. Clock and password field leave the name free, so both read well.
 - Back to the desktop picture: `taos-theme set-lock-wallpaper same`.
 - Exit status: 0 done, 1 refused (not installed, a path, cannot save), 2 wrong usage.
 - A person does the same in Settings, Appearance, Lock screen.

@@ -235,4 +235,21 @@ TestCase {
         tryCompare(wp, "source", l.wallpaperLink, 3000, "unreadable: the desktop's")
         l.destroy()
     }
+
+    // The taOS name of a picture and its reflection end at 72% of the height: the password field starts below it.
+    function test_passwordFieldLeavesThePicturesNameFree() {
+        var f = createLock()
+        var l = f.lock
+        var sizes = [[1920, 1080], [3840, 1200], [1366, 768]]
+        for (var i = 0; i < sizes.length; i++) {
+            l.width = sizes[i][0]; l.height = sizes[i][1]
+            var box = null
+            for (var k = 0; k < l.children.length; k++)
+                if (l.children[k].objectName === "lock-password-group") box = l.children[k]
+            verify(box !== null, "the password group is there")
+            verify(box.y >= l.height * 0.74, "below the name at " + sizes[i] + " (y " + box.y + ")")
+            verify(box.y + box.height <= l.height - 40, "still on the screen at " + sizes[i])
+        }
+        l.destroy()
+    }
 }

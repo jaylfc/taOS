@@ -232,13 +232,6 @@ def resolve_file(variant: str, size: str, wp_id: str, wp_file: str) -> str:
     return ""
 
 
-def without_name(path: str) -> str:
-    """The same picture without the taOS name (<id>-plain beside <id>), or *path* when there is none."""
-    folder, name = os.path.split(path)
-    plain = os.path.join(f"{folder}-plain", name)
-    return plain if os.access(plain, os.R_OK) else path
-
-
 def _atomic_symlink(link: str, target: str) -> None:
     parent = os.path.dirname(link)
     try:
@@ -322,11 +315,9 @@ def build_swaybg_args(bg: str) -> tuple[list[str], str, str, bool, float | None]
         else:
             args.extend(["-o", name, "-c", "#141415"])
 
-    # The lock screen uses fixed light text, so current-wallpaper always points at the dark variant. Its clock
-    # stands where the taOS name is, so it gets the picture without the name.
+    # The lock screen uses fixed light text, so current-wallpaper always points at the dark variant,
+    # with or without the taOS name as the desktop has it: its clock and password field leave the name free.
     lock_file = resolve_file("dark", fallback_size, wp_id, wp_file) or fallback_file
-    if not is_own:
-        lock_file = without_name(lock_file)
     return args, mode, lock_file, is_own, next_change_ts
 
 

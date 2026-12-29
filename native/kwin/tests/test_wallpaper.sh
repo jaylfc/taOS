@@ -348,8 +348,8 @@ light_mode_symlink_points_at_dark_variant() {
     rc=$?; rm -rf "$d"; return $rc
 }
 
-the_lock_screen_gets_the_picture_without_the_name() {
-    # The name stands in the middle of the picture, right behind the clock and the light text of the lock screen.
+the_lock_screen_follows_the_desktop_name_included() {
+    # Clock and password field of the lock screen leave the middle, where the name stands, free.
     local d rc link; d=$(scratch); prepare "$d"
     mkdir -p "$d/w/dune" "$d/w/dune-plain" "$d/w/old"
     printf '#!/bin/sh\necho "{\\"variant\\": \\"light\\", \\"wallpaper\\": \\"$(cat "%s/look")\\"}"\n' "$d" >"$d/bin/taos-theme"
@@ -362,7 +362,7 @@ the_lock_screen_gets_the_picture_without_the_name() {
         env -u XDG_CACHE_HOME XDG_STATE_HOME="$d/state" HOME="$d/person" PATH="$d/bin:/usr/bin:/bin" timeout 20 "$d/bin/taos-kwin-wallpaper"
         readlink -f "$link"
     }
-    [ "$(lock_picture dune)" = "$d/w/dune-plain/dark-3840x1200.jpg" ] \
+    [ "$(lock_picture dune)" = "$d/w/dune/dark-3840x1200.jpg" ] \
         && grep -q "/w/dune/light-3840x1200.jpg" "$d/drawn" \
         && [ "$(lock_picture dune-plain)" = "$d/w/dune-plain/dark-3840x1200.jpg" ] \
         && [ "$(lock_picture old)" = "$d/w/old/dark-3840x1200.jpg" ]
@@ -416,7 +416,7 @@ check ten_quick_live_changes_leave_no_extra_swaybg ten_quick_live_changes_leave_
 check monitor_hotplug_unplug_and_rotate_via_sighup monitor_hotplug_unplug_and_rotate_via_sighup
 check slow_draw_does_not_flash_before_new_draws slow_draw_does_not_flash_before_new_draws
 check failed_reload_keeps_previous_wallpaper failed_reload_keeps_previous_wallpaper
-check the_lock_screen_gets_the_picture_without_the_name the_lock_screen_gets_the_picture_without_the_name
+check the_lock_screen_follows_the_desktop_name_included the_lock_screen_follows_the_desktop_name_included
 check light_mode_symlink_points_at_dark_variant light_mode_symlink_points_at_dark_variant
 check own_theme_wallpaper_creates_and_removes_own_link own_theme_wallpaper_creates_and_removes_own_link
 check bridge_screens_changed_refuses_foreign_pid bridge_screens_changed_refuses_foreign_pid

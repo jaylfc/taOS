@@ -35,12 +35,14 @@ QVariantList ThemeManager::pictureList(const QString &current, bool named, const
     return out;
 }
 
-// The lock screen's clock stands where the taOS name is, so it takes the desktop picture without the name.
+// The lock screen shows the desktop's very picture. On the sign-in screen the person and the password field stand
+// where the taOS name is, so it takes the version without the name.
 QString ThemeManager::desktopPictureForLock() const {
     if (!m_haveGood) return {};
     // The sign-in screen does not have a person's own themes: their pick is still found under their theme's name.
     QString id = m_o.role == Role::Greeter ? m_app.wallpaper.value(m_app.theme) : QString();
     if (!m_wallpapers.hasId(id)) id = resolveWallpaper(m_app, m_good, m_wallpapers).id;
+    if (m_o.role != Role::Greeter) return id;
     const WallpaperEntry *plain = m_wallpapers.plainFor(id);
     return plain ? plain->id : id;
 }
@@ -76,10 +78,7 @@ bool ThemeManager::setLockWallpaperOwn(bool own) {
     if (own) {
         // It starts as what the lock screen shows now (a theme's own file has no id: the default picture then).
         id = lockWallpaperId();
-        if (id.isEmpty()) {
-            const WallpaperEntry *plain = m_wallpapers.plainFor(m_wallpapers.defaultId());
-            id = plain ? plain->id : m_wallpapers.defaultId();
-        }
+        if (id.isEmpty()) id = m_wallpapers.defaultId();
         if (id.isEmpty()) return false;
     }
     m_writeError.clear();

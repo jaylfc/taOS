@@ -67,11 +67,13 @@ private Q_SLOTS:
         QTRY_VERIFY(themes->lockWallpaperOwn());
         QTRY_VERIFY(visible(u"lock-tile-fjord"_s));
         press(u"lock-tile-fjord"_s, Qt::Key_Return);
-        QTRY_COMPARE(themes->lockWallpaperId(), u"fjord-plain"_s);
+        QTRY_COMPARE(themes->lockWallpaperId(), u"fjord"_s);
         QTRY_VERIFY(item(u"lock-tile-fjord"_s));
         QAccessibleInterface *a = QAccessible::queryAccessibleInterface(item(u"lock-tile-fjord"_s));
         QVERIFY(a && a->state().checked);
-        press(u"lock-name"_s, Qt::Key_Left);                      // With the taOS name
+        press(u"lock-name"_s, Qt::Key_Right);                     // Without the taOS name
+        QTRY_COMPARE(themes->lockWallpaperId(), u"fjord-plain"_s);
+        press(u"lock-name"_s, Qt::Key_Left);                      // and with it again
         QTRY_COMPARE(themes->lockWallpaperId(), u"fjord"_s);
 
         press(u"wallpaper-tile-dune"_s, Qt::Key_Return);          // the desktop changes, the lock picture stays
@@ -83,7 +85,7 @@ private Q_SLOTS:
 
         press(u"lock-picture"_s, Qt::Key_Left);                   // Same as the desktop, at once
         QTRY_VERIFY(!themes->lockWallpaperOwn());
-        QCOMPARE(themes->lockWallpaperId(), u"dune-plain"_s);
+        QCOMPARE(themes->lockWallpaperId(), u"dune"_s);
         QTRY_VERIFY(!visible(u"lock-tile-fjord"_s));
         qunsetenv("TAOS_WALLPAPER_DIR");
     }

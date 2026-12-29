@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Verify >= 4.5 WCAG contrast for solid #EDEDEE lock screen ink over:
-1. The brightest 0.1% of all six built-in dark wallpapers, without the taOS name as the lock screen shows them, in both 3840x2160 (desktop)
+1. The brightest 0.1% of all six built-in dark wallpapers, in the version without the taOS name, in both 3840x2160 (desktop)
    and 1080x2400 (mobile) behind the 25% #0B0B0C (#400B0B0C) scrim.
 2. Pure white (#FFFFFF) theme-own wallpaper behind the strong scrim (#A60B0B0C desktop,
    #AD0B0B0C mobile).
-3. The pictures with the taOS name, which a person's own lock picture may be: the name stands in the middle, so what
+3. The pictures with the taOS name, which the lock screen shows when the desktop does: the name stands in the middle, so what
    counts is the brightest 0.1% where the lock screens write (clock and date above, the hint below).
 """
 import math
@@ -68,8 +68,8 @@ def check_builtin() -> None:
 
 # (left, top, right, bottom) as fractions of the screen: where each lock screen writes straight on the picture.
 TEXT_BANDS = {
-    "3840x2160": ((0.38, 0.15, 0.62, 0.31), (0.40, 0.73, 0.60, 0.80)),
-    "3840x1200": ((0.42, 0.15, 0.58, 0.31), (0.44, 0.73, 0.56, 0.80)),
+    "3840x2160": ((0.38, 0.15, 0.62, 0.31), (0.40, 0.81, 0.60, 0.88)),
+    "3840x1200": ((0.42, 0.15, 0.58, 0.31), (0.44, 0.81, 0.56, 0.88)),
     # phone: status row, clock, date, weather, tabs and the words of an empty tab down to 0.40; the hint at the bottom
     "1080x2400": ((0.02, 0.01, 0.98, 0.40), (0.25, 0.93, 0.75, 0.99)),
 }

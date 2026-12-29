@@ -32,9 +32,18 @@ private slots:
         ThemeManager m(&t, options(w));
         QVERIFY(m.start());
         QVERIFY(!m.lockWallpaperOwn());
-        QCOMPARE(m.lockWallpaperId(), QStringLiteral("dune-plain"));   // the desktop's, without the name
+        QCOMPARE(m.lockWallpaperId(), QStringLiteral("dune"));   // the very same picture, taOS name included
         QVERIFY(m.setMode(QStringLiteral("light")));
         QVERIFY(!slurp(h.appearance()).contains("lockWallpaper"));
+    }
+    void theDesktopWithoutTheNameIsFollowedToo() {
+        TestHome h;
+        TestWallpapers w;
+        put(h.appearance(), R"({"theme":"graphite","mode":"dark","wallpaper":{"graphite":"dune-plain"}})");
+        Theme t;
+        ThemeManager m(&t, options(w));
+        QVERIFY(m.start());
+        QCOMPARE(m.lockWallpaperId(), QStringLiteral("dune-plain"));
     }
     void anOwnPictureStaysWhenTheDesktopChanges() {
         TestHome h;
@@ -43,7 +52,7 @@ private slots:
         ThemeManager m(&t, options(w));
         QVERIFY(m.start());
         QVERIFY(m.setLockWallpaperOwn(true));
-        QCOMPARE(m.lockWallpaperId(), QStringLiteral("neural-plain"));  // starts with what the lock showed
+        QCOMPARE(m.lockWallpaperId(), QStringLiteral("neural"));  // starts with what the lock showed
         QVERIFY(m.setLockWallpaper(QStringLiteral("fjord")));
         QVERIFY(m.setWallpaper(QStringLiteral("dune")));
         QVERIFY(m.setMode(QStringLiteral("light")));
@@ -67,7 +76,7 @@ private slots:
         QSignalSpy spy(&m, &ThemeManager::appearanceChanged);
         QVERIFY(m.setLockWallpaperOwn(false));
         QVERIFY(spy.count() > 0);
-        QCOMPARE(m.lockWallpaperId(), QStringLiteral("dune-plain"));
+        QCOMPARE(m.lockWallpaperId(), QStringLiteral("dune"));
         QVERIFY(!slurp(h.appearance()).contains("lockWallpaper"));
     }
     void thePickerOffersBothVersions() {
@@ -79,10 +88,12 @@ private slots:
         QVERIFY(m.setLockWallpaperOwn(true));
         QCOMPARE(m.lockWallpapers().size(), 3);
         QVERIFY(m.lockWallpaperNameChoice());
+        QVERIFY(m.lockWallpaperNamed());
+        QVERIFY(m.setLockWallpaperNamed(false));
+        QCOMPARE(m.lockWallpaperId(), QStringLiteral("neural-plain"));
         QVERIFY(!m.lockWallpaperNamed());
         QVERIFY(m.setLockWallpaperNamed(true));
         QCOMPARE(m.lockWallpaperId(), QStringLiteral("neural"));
-        QVERIFY(m.lockWallpaperNamed());
         QVERIFY(!m.setLockWallpaper(QStringLiteral("/etc/passwd")));
         QVERIFY(!m.setLockWallpaper(QStringLiteral("nothing")));
         QCOMPARE(m.lockWallpaperId(), QStringLiteral("neural"));
@@ -95,13 +106,13 @@ private slots:
         ThemeManager m(&t, options(w));
         QVERIFY(m.start());
         QVERIFY(m.lockWallpaperOwn());
-        QCOMPARE(m.lockWallpaperId(), QStringLiteral("dune-plain"));
+        QCOMPARE(m.lockWallpaperId(), QStringLiteral("dune"));
         // installed in the index, its file gone
         put(h.appearance(), R"({"theme":"graphite","mode":"dark","wallpaper":{"graphite":"dune"},"lockWallpaper":"fjord"})");
         QVERIFY(QFile::remove(w.path() + QStringLiteral("/fjord/dark-3840x2160.jpg")));
         QVERIFY(QFile::remove(w.path() + QStringLiteral("/fjord/light-3840x2160.jpg")));
         m.reload();
-        QCOMPARE(m.lockWallpaperId(), QStringLiteral("dune-plain"));
+        QCOMPARE(m.lockWallpaperId(), QStringLiteral("dune"));
     }
     void aPathInTheFileIsNotRead() {
         TestHome h;
@@ -131,7 +142,7 @@ private slots:
         alex.reload();
         sam.reload();
         QCOMPARE(alex.lockWallpaperId(), QStringLiteral("fjord"));
-        QCOMPARE(sam.lockWallpaperId(), QStringLiteral("dune-plain"));
+        QCOMPARE(sam.lockWallpaperId(), QStringLiteral("dune"));
 
         // the sign-in screen: the picture of the person selected there
         ThemeManager::Options g = options(w);
@@ -142,7 +153,7 @@ private slots:
         greeter.previewUser(1001, getuid());
         QCOMPARE(greeter.signInWallpaperId(), QStringLiteral("fjord"));
         greeter.previewUser(1002, getuid());
-        QCOMPARE(greeter.signInWallpaperId(), QStringLiteral("dune-plain"));
+        QCOMPARE(greeter.signInWallpaperId(), QStringLiteral("dune-plain"));   // its card stands where the name is
         greeter.previewUser(-1);
         QCOMPARE(greeter.signInWallpaperId(), QString());
     }
