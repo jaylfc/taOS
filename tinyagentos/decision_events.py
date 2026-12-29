@@ -97,6 +97,7 @@ async def reopen_asked_list_items(request: Request, decision: dict) -> None:
     and never fails the answer. Only items still in ``asks`` carrying this
     decision's id are reopened; an item the agent moved on meanwhile keeps its
     state and text (the version rule). No-op when the store is not wired.
+    A reopened item tells its owner and taOSmd like any other change.
     """
     store = getattr(request.app.state, "agent_list_store", None)
     if store is None:
@@ -105,7 +106,11 @@ async def reopen_asked_list_items(request: Request, decision: dict) -> None:
     if not decision_id:
         return
     try:
-        await store.reopen_asked_for_question(decision_id)
+        reopened = await store.reopen_asked_for_question(decision_id)
+        from tinyagentos.routes.agent_list_support import announce_agent_changes
+
+        for item in reopened:
+            await announce_agent_changes(request, item["agent_id"], [item], "changed")
     except Exception:
         logger.warning(
             "could not reopen asked list items for decision %s",

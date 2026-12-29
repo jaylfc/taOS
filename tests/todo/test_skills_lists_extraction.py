@@ -192,7 +192,13 @@ async def test_proof2_existing_db_gains_new_tools(tmp_path):
                 expected["install_method"], expected["install_target"], time.time(),
             ),
         )
+    # init() already seeded the new rows; an old database has none of them.
+    await first._db.execute(
+        f"DELETE FROM skills WHERE id IN ({','.join('?' * len(NEW_TOOL_IDS))})",
+        tuple(NEW_TOOL_IDS),
+    )
     await first._db.commit()
+    assert not set(NEW_TOOL_IDS) & set(await _seed_rows(first))
     await first.close()
 
     # Second start: the SAME database, now with the new code (LIST_TOOL_DEFAULTS

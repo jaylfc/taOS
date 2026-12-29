@@ -6,6 +6,11 @@ after a restart.
 
 ## The rule
 
+OpenClaw and Hermes agents also find this rule in their `AGENTS.md`, written
+when taOS deploys them. Agents deployed earlier, and other frameworks, have it
+only from this chapter.
+
+
 - Add every request, every error and every change request at once, with the
   person's own words in `asked`.
 - Check each one against the list and earlier decisions before you act.
@@ -30,6 +35,12 @@ credential, never from an argument, and a made-up extra argument is refused.
   pairs; the tool itself does not.)
 
 The same list is reachable with `taosctl lists show|add|change|order`.
+
+## Asking a question
+
+`request_decision` records you as the asker from your sign-in; a `from_agent`
+argument is ignored for agents. Pass the returned `decision_id` as
+`question_id` on the item it belongs to.
 
 ## When a question is answered
 

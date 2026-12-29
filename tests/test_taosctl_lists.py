@@ -11,6 +11,7 @@ from __future__ import annotations
 import pytest
 
 from tinyagentos.cli.taosctl import __main__ as cli_main
+from tinyagentos.routes.agent_list_support import ReorderIn
 
 
 class _FakeClient:
@@ -84,12 +85,26 @@ def test_lists_change_patches_with_base_version(monkeypatch):
 
 
 def test_lists_order_puts_the_items_in_order(monkeypatch):
-    fake = _FakeClient()
+    class _WithItems(_FakeClient):
+        def get(self, path, params=None):
+            self.calls.append(("GET", path, params))
+            return {"items": [{"id": "a", "version": 4}, {"id": "b", "version": 7}]}
+
+    fake = _WithItems()
     rc = _run(monkeypatch, ["lists", "order", "--agent", "me", "--item", "a:1", "--item", "b:2"], fake)
     assert rc == 0
-    method, path, body = fake.calls[0]
+    method, path, body = fake.calls[-1]
     assert method == "PUT" and path == "/api/agents/me/list/items/reorder"
-    assert body["items"] == [{"id": "a", "position": 1}, {"id": "b", "position": 2}]
+    # The route refuses a payload its own model does not accept.
+    parsed = ReorderIn.model_validate(body)
+    assert [(e.id, e.position, e.base_version) for e in parsed.items] == [("a", 1, 4), ("b", 2, 7)]
+
+
+def test_lists_order_refuses_an_item_that_is_not_on_the_list(monkeypatch):
+    fake = _FakeClient()
+    with pytest.raises(SystemExit):
+        _run(monkeypatch, ["lists", "order", "--agent", "me", "--item", "gone:1"], fake)
+    assert [c[0] for c in fake.calls] == ["GET"]
 
 
 def test_lists_change_needs_base_version(monkeypatch):

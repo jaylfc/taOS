@@ -24,7 +24,9 @@ import logging
 
 from fastapi import Request
 
+from tinyagentos.routes.agent_list_support import announce_agent_changes
 from tinyagentos.todo.agent_list_store import ConflictError
+from tinyagentos.tools.agent_identity import signed_in_agent
 
 logger = logging.getLogger(__name__)
 
@@ -62,26 +64,6 @@ def _refuse_unknown(tool: str, args: dict) -> dict | None:
     return None
 
 
-async def _signed_in_agent(request: Request) -> str | None:
-    """The canonical id of the signed-in agent, from the credential only.
-
-    A bound local token carries its agent name (``request.state.agent_name``);
-    a registry JWT carries its canonical id in the token. Either way the agent
-    list is keyed by the CONFIGURED canonical id (``resolve_agent_record``), so
-    the name resolves through the registry's canonical id and nothing else.
-    ``None`` when the caller is not an agent or cannot be attributed.
-    """
-    from tinyagentos.auth_context import agent_bound_name, resolve_agent_record
-
-    bound = agent_bound_name(request)
-    if not bound:
-        return None
-    record = await resolve_agent_record(request, bound, canonical_first=True)
-    if record is None:
-        return None
-    return record.get("canonical_id")
-
-
 def _store(request: Request):
     store = getattr(request.app.state, "agent_list_store", None)
     if store is None:
@@ -92,20 +74,26 @@ def _store(request: Request):
 async def _question_owned_by_agent(request: Request, question_id: str, canonical: str) -> bool:
     """True when *question_id* is a decision THIS agent asked.
 
-    The decision store records the asker in ``from_agent``: the canonical id for
-    an agent with its own token, the configured name for one that asks through
-    the skill route. Only those two count. A display name is not unique and a
-    handle can move to another agent, so neither proves who asked.
+    The decision store records the asker in ``from_agent``: the canonical id
+    (what an agent's own questions carry), or the configured name on older rows.
+    Only those two count. A display name is not unique and a handle can move to
+    another agent, so neither proves who asked. A value that IS a registry id
+    names that agent only, also when another agent's configured name is spelled
+    the same.
     """
     dstore = getattr(request.app.state, "decision_store", None)
     decision = await dstore.get(question_id) if dstore is not None else None
     asker = (decision or {}).get("from_agent") or ""
     if not asker:
         return False
+    if asker == canonical:
+        return True
+    registry = getattr(request.app.state, "agent_registry", None)
+    if registry is not None and await registry.get(asker) is not None:
+        return False
     config = getattr(request.app.state, "config", None)
-    names = {agent.get("name") for agent in getattr(config, "agents", None) or []
-             if agent.get("registry_canonical_id") == canonical}
-    return asker == canonical or asker in names
+    return asker in {agent.get("name") for agent in getattr(config, "agents", None) or []
+                     if agent.get("registry_canonical_id") == canonical}
 
 
 def _slim(item: dict) -> dict:
@@ -142,7 +130,7 @@ async def execute_list_show(args: dict, request: Request) -> dict:
     if state is not None and state not in _STATES:
         return {"error": f"unknown state: {state!r}"}
     try:
-        signed_in = await _signed_in_agent(request)
+        signed_in = await signed_in_agent(request)
         if signed_in is None:
             return {"error": "list_show requires an agent sign-in"}
         canonical = signed_in
@@ -171,7 +159,7 @@ async def execute_list_add(args: dict, request: Request) -> dict:
     if question_id is not None and not isinstance(question_id, str):
         return {"error": "list_add 'question_id' must be a string"}
     try:
-        signed_in = await _signed_in_agent(request)
+        signed_in = await signed_in_agent(request)
         if signed_in is None:
             return {"error": "list_add requires an agent sign-in"}
         canonical = signed_in
@@ -185,6 +173,7 @@ async def execute_list_add(args: dict, request: Request) -> dict:
             agent_id=canonical, text=text, asked=asked, added_by=canonical,
             question_id=question_id,
         )
+        await announce_agent_changes(request, canonical, [item], "added")
         return {"ok": True, "item": _slim(item)}
     except ValueError as exc:
         return {"error": str(exc)}
@@ -214,7 +203,7 @@ async def execute_list_change(args: dict, request: Request) -> dict:
     if question_id is not None and not isinstance(question_id, str):
         return {"error": "list_change 'question_id' must be a string"}
     try:
-        signed_in = await _signed_in_agent(request)
+        signed_in = await signed_in_agent(request)
         if signed_in is None:
             return {"error": "list_change requires an agent sign-in"}
         canonical = signed_in
@@ -240,6 +229,9 @@ async def execute_list_change(args: dict, request: Request) -> dict:
             text=args.get("text"),
             question_id=question_id,
         )
+        # A call that changes nothing keeps the version and tells nobody.
+        if updated["version"] != existing["version"]:
+            await announce_agent_changes(request, canonical, [updated], "changed")
         return {"ok": True, "item": _slim(updated)}
     except ConflictError as exc:
         return {"error": "version conflict", "item": _slim(exc.item)}
@@ -262,7 +254,7 @@ async def execute_list_order(args: dict, request: Request) -> dict:
     if not isinstance(items, list) or not all(isinstance(i, str) for i in items):
         return {"error": "list_order requires 'items': a list of item ids"}
     try:
-        signed_in = await _signed_in_agent(request)
+        signed_in = await signed_in_agent(request)
         if signed_in is None:
             return {"error": "list_order requires an agent sign-in"}
         canonical = signed_in
@@ -278,6 +270,7 @@ async def execute_list_order(args: dict, request: Request) -> dict:
                 return {"error": f"item not on your list: {item_id}"}
             entries.append((item_id, position, canonical, item["version"]))
         moved = await store.reorder_items(entries, agent_id=canonical)
+        await announce_agent_changes(request, canonical, moved, "reordered")
         return {"ok": True, "items": [_slim(i) for i in moved]}
     except ConflictError as exc:
         return {"error": "version conflict", "item": _slim(exc.item)}

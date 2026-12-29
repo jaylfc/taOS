@@ -1699,6 +1699,7 @@ async def answer_decision_as_agent(
 
     async def _already_answered(current: dict):
         if (current.get("answer") or {}).get("value") == stored_value:
+            await _decision_events.reopen_asked_list_items(request, current)
             return current  # same answer repeated: the stored record, no error
         kept = await _keep_later_answer_as_note(
             request, decision_id, stored_value, source, canonical_id,
@@ -1725,6 +1726,7 @@ async def answer_decision_as_agent(
     # Broadcast live so open surfaces (chat + Decisions app) resolve in place.
     await _publish_answer_event(request, updated)
     await _close_decision_notification(request, updated)
+    await _decision_events.reopen_asked_list_items(request, updated)
 
     # Route the answer to the A2A bus so the asking agent can pick it up.
     # Consent side effects (app/execution/delegation grants) are intentionally

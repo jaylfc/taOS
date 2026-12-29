@@ -83,8 +83,10 @@ async def test_the_reopen_keeps_the_history(store):
     await store.reopen_asked_for_question("q9")
     # The reopen is recorded in the history like any other change.
     history = await store.history_for_item(asked["id"])
-    states = [row.get("to_state") or row.get("state") for row in history]
-    assert "open" in states
+    # Creation already wrote an "open" row, so only the reopened version counts.
+    assert (asked["version"] + 1, "open") in [
+        (row["version"], row.get("state")) for row in history
+    ]
 
 
 async def test_only_the_asked_item_of_that_question_is_reopened(store):

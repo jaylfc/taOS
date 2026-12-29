@@ -11,12 +11,8 @@ STRICT_READ_DIRECTIVE = (
     "Every section below is load-bearing."
 )
 
-# The list rule (tsk-2g3oow care item 2): how an agent works its own list. It
-# is a fixed block, so assembling the prompt every turn carries it exactly once
-# for every kind of agent, and an EXISTING agent gets it at its next start with
-# no redeploy (this is the runtime backstop; the deployer splices the same rule
-# into AGENTS.md for the frameworks that read it from there). Kept short, and
-# the agent's own soul_md / agent_md text is kept after it, never changed.
+# The running-list rule (tsk-2g3oow). ``agents_md`` writes it into AGENTS.md
+# at deploy; that is how an agent gets it today (see docs/agent-coordination.md).
 AGENT_LIST_RULE = (
     "Your list is your own: the agent signed in, never another. "
     "Add every request, error and change request at once, with the person's own "
@@ -72,9 +68,8 @@ def assemble_system_prompt(agent) -> str:
     """Assemble the agent's system prompt from its record fields.
 
     Pure function: call every turn rather than caching. The list rule is a
-    fixed part, so it is carried exactly once for every kind of agent and an
-    existing agent picks it up at its next start; the agent's own soul_md and
-    agent_md text is kept after it, never changed (tsk-2g3oow care item 2).
+    fixed part, carried once. No running agent is fed from here today (only
+    ``build_bootstrap_system_prompt`` calls it, and nothing sends its result).
     """
     parts: list[str] = [STRICT_READ_DIRECTIVE, AGENT_LIST_RULE]
     if getattr(agent, "memory_plugin", "taosmd") == "taosmd":

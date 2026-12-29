@@ -85,4 +85,12 @@ def _order(args, client):
         except ValueError:
             raise SystemExit(f"--item position must be an integer, got: {pos}")
         entries.append({"id": item_id, "position": position})
+    # The route wants the version each move is based on: read them first, as the
+    # list_order tool does.
+    listed = client.get(f"/api/agents/{args.agent}/list")
+    versions = {item["id"]: item["version"] for item in listed.get("items", [])}
+    for entry in entries:
+        if entry["id"] not in versions:
+            raise SystemExit(f"item not on the list: {entry['id']}")
+        entry["base_version"] = versions[entry["id"]]
     return client.put(f"/api/agents/{args.agent}/list/items/reorder", body={"items": entries})

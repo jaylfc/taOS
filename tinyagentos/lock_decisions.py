@@ -37,8 +37,17 @@ async def attach_pending_decisions(
         if agent_key and agent_key not in by_agent:
             by_agent[agent_key] = d
 
+    # A configured agent's question carries its canonical id, not its name.
+    config = getattr(request.app.state, "config", None)
+    ids = {
+        a.get("name"): str(a.get("registry_canonical_id") or "").lower()
+        for a in getattr(config, "agents", None) or [] if isinstance(a, dict)
+    }
+
     def _attach(agent: dict) -> None:
-        keys = agent.pop("decision_keys", None) or [agent["name"].strip().lower()]
+        keys = agent.pop("decision_keys", None) or [
+            agent["name"].strip().lower(), ids.get(agent["name"]) or "",
+        ]
         d = next((by_agent[k] for k in keys if k in by_agent), None)
         if not d:
             return

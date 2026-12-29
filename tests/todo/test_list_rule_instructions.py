@@ -5,18 +5,12 @@ once with the person's own words; check it against the list and earlier
 decisions; if they conflict, ask; work from the top; done only with proof;
 never drop one silently.
 
-It must go into the instructions of every kind of agent EXACTLY ONCE, also
-after a second start, and existing agents get it at their next start. Nothing
-a person wrote in those instructions may be changed or lost.
+Two places carry it:
 
-Two surfaces carry it (both existing):
-- ``prompt_assembly.assemble_system_prompt``: the runtime backstop, assembled
-  every turn for every agent, so an EXISTING agent gets it at its next start
-  with no redeploy. The rule is a fixed block, so it appears once by
-  construction, and the agent's own text (soul_md / agent_md) is kept after it.
-- ``deployer._splice_list_rules_block``: the sentinel-aware splice into
-  AGENTS.md at deploy (openclaw / hermes), idempotent across a second deploy,
-  preserving the person's text before and after the block.
+- ``agents_md.write_agents_md`` at deploy (OpenClaw / Hermes): the one that
+  reaches a running agent, idempotent, the person's text kept.
+- ``prompt_assembly.assemble_system_prompt``: carries it once; no running agent
+  is fed from that function today.
 """
 
 from __future__ import annotations

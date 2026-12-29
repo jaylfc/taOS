@@ -4709,7 +4709,7 @@ own identity:
 - `list_show` / `list_add` / `list_change` / `list_order` (`tinyagentos/tools/
   agent_list_tools.py`, dispatched from `routes/skill_exec.py`). The agent is
   ALWAYS the one signed in: identity is resolved from the credential
-  (`agent_bound_name`), never from an argument, and a made-up extra argument is
+  (`signed_in_agent`), never from an argument, and a made-up extra argument is
   REFUSED with an error, not ignored. `list_add` records the person's own words
   in `asked`; `list_change` passes `base_version` through (the version rule) and
   `done` needs proof, `dropped` needs a reason (the store refuses); `list_order`
@@ -4727,21 +4727,34 @@ rows at its next start (`_seed_defaults` is INSERT OR IGNORE).
 
 The rule (add every request, error and change request at once with the person's
 own words; check it against the list and earlier decisions; if they conflict,
-ask; work from the top; done only with proof; never drop one silently) goes into
-the instructions of every kind of agent exactly once:
+ask; work from the top; done only with proof; never drop one silently) reaches
+an agent's instructions in one place today:
 
-- `prompt_assembly.AGENT_LIST_RULE` is prepended in `assemble_system_prompt`,
-  so every agent kind carries it every turn and an existing agent has it at its
-  next start, with no redeploy.
-- `list_rules.splice_list_rules_block` splices the same rule into `AGENTS.md`
-  between sentinels at deploy (the deployer calls it beside the taosmd block).
-  The sentinel splice is idempotent and keeps whatever a person wrote outside
-  the sentinels, before AND after the rule.
+- At deploy, `agents_md.write_agents_md` splices it into `AGENTS.md` between
+  sentinels, for the frameworks in `AGENTS_MD_PATHS` (OpenClaw and Hermes),
+  whatever the `memory_mode` and whether or not taosmd can supply its rules.
+  Text outside the sentinels is kept. A file whose markers are not exactly one
+  begin followed by one end is left unchanged and a warning is logged.
+- Who does not get it: agents deployed before this change, until they are
+  deployed again, and every other framework.
+- `prompt_assembly.assemble_system_prompt` carries the same rule, but no running
+  agent is fed from it today (the OpenClaw bootstrap sends no system prompt).
 
 An answered question reopens its item: `agent_list_store.reopen_asked_for_question`
 sets items still in `asks` carrying that `question_id` back to `open` (the
 version rule: an item changed meanwhile is NOT overwritten), called best-effort
-from `decision_events.reopen_asked_list_items` when a decision is answered.
+from `decision_events.reopen_asked_list_items` when a person or a linked device
+answers a decision, and when the asking agent records the answer itself
+(`/answer/agent`, also on a repeat of the same answer). A reopened item and
+every change made with the list tools tell the owner and taOSmd like a change
+through the routes.
+
+Who is asking is read from the credential, both by the list tools and by
+`request_decision` (`tools/agent_identity.py`): a registry JWT is its subject, a
+bound token is the configured agent of that name. For an agent,
+`request_decision` stores that registry id as `from_agent` and ignores a
+`from_agent` argument; a person's session or the host token keeps the argument.
+Without an active registry identity the bound name is stored, or `@agent`.
 
 ## Scheduled routines (`/api/tasks/*`, admin only)
 
