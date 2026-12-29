@@ -1273,6 +1273,29 @@ rules keep it trustworthy:
 Reading the directory needs a human session or any active agent's registry
 JWT (identity only). There is no anonymous read.
 
+### Handle change notifies the agent (`PATCH /api/agents/registry/{id}`, tsk-mqkv4c)
+
+When a registry entry's `handle` (its readable alias, e.g. `@taOS-dev`) changes
+through `PATCH /api/agents/registry/{canonical_id}`, the controller emits one
+`agent.alias.changed` event on the EventBus. `EventBus.emit` routes it into the
+agent's `agent_messages` inbox and to the owner's stream channel
+(`user:<owner_id>`); it never reaches the broadcast channel, and a record with no
+owner still writes only the agent inbox row (the event is private). The read path
+is `GET /api/agents/{id}/messages`, which an agent may call with its own
+credential: a bound local agent token, or a registry JWT whose `sub` equals the
+path id (the row must be active and pass the rotation cutoff). With a registry
+JWT an agent names its canonical id there, never a name or handle. A bound local
+token may also use the configured name it is bound to, under which messages
+between local agents are kept; it is refused while the agent is suspended or
+revoked. Any other id gets
+the same answer an unknown id does, so one agent cannot read another's mail. The
+agent therefore adopts its new alias by reading its own inbox; the payload
+carries `canonical_id`, `old_handle` and `new_handle`. A display-name change
+still raises the human "Agent renamed" notification instead. Both are
+best-effort: the patch has already persisted, so a notification or event failure
+is logged and never turns a successful update into a 500, and a no-op patch
+(same handle) emits nothing.
+
 ### Recovering a user's drawing
 
 When a user accidentally deletes a canvas element, the row is soft-deleted
@@ -1709,6 +1732,15 @@ Scripts are served as files, not inlined: taOS sends `script-src 'self'`, so an
 inline `<script>` on an auth page is silently refused by the browser and the
 page renders perfectly while doing nothing. `test_script_is_never_inlined`
 guards this. Never "fix" a broken auth-page script by adding `unsafe-inline`.
+
+### The lock screen's picture
+
+The console lock page shows the desktop's wallpaper, or an own one, from the
+desktop settings: `PUT /api/desktop/settings` (administrator session, not part of
+the scoped registry JWT surface) takes `wallpaper`, `wallpaperScheme`, `lockOwn`
+and `lockWallpaper`. Only built-in pictures are drawn, by a name checked against
+the files on disk, and only on the console: no other caller is told which picture
+is set. Ids and behaviour: `docs/agent-manual/repo/20-wallpapers-themes.md`.
 
 ### CSRF and the sign-in routes
 
@@ -4091,6 +4123,11 @@ address there. Add the line again afterwards.
 999 (lower goes first; anything else is refused with 422). It applies at once,
 without a restart. `GET /api/models/downloads` names each download with
 `download_id` and, for catalog models, `app_id`.
+
+A provider that is added, changed or removed (`POST`, `PATCH`, `DELETE`) counts for the next request, without
+a restart. The answer does not wait for the catalog probe: models and state appear in the backend catalog a
+moment later. A cloud provider's own model list is still read before the answer (`POST` without models, every
+`PATCH`). A change also ends the 30 second pause after a failure.
 
 It is deliberately NOT bare `/v1`: `/v1/models` and `/v1/chat/completions`
 are Agent-as-a-Model (consent-key auth, see `routes/agent_model_api.py`) and

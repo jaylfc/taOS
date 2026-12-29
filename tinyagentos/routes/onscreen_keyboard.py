@@ -25,7 +25,8 @@ DESIGN RULES, each of which is load-bearing:
 from __future__ import annotations
 
 #: Minimum touch target. 44px is the smallest reliably-hittable target for a
-#: finger; the keys below are larger, and this is the floor they must not cross.
+#: finger; the keys below are larger, and this is the floor they must not cross
+#: (but in width on a phone, where ten of them do not fit: see OSK_STYLE).
 _MIN_TOUCH_PX = 44
 
 OSK_STYLE = """
@@ -68,6 +69,14 @@ OSK_STYLE = """
 .osk-key[data-wide="2"] { flex: 3.2 1 0; }
 .osk-key[aria-pressed="true"] { background: #3a3a44; border-color: #4c9aff; }
 .osk-key[data-accent="1"] { background: #3a3a44; }
+
+/* A phone is narrower than ten 44px keys (514px with the gaps), so a row was
+   cut off at both sides. The keys give up width there and keep their height. */
+@media (max-width: 519px) {
+  .osk { padding-left: 4px; padding-right: 4px; }
+  .osk-row { gap: 4px; }
+  .osk-key { min-width: 0; padding-left: 0; padding-right: 0; }
+}
 
 /* Numeric keypad: a 3-wide grid, centred, with larger targets than the
    full keyboard because a PIN is entered under time pressure at a wall. */
