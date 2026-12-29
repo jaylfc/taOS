@@ -5,6 +5,8 @@ devices, remote agents and other back ends are none of this module's business.
 """
 from __future__ import annotations
 
+import logging
+
 from tinyagentos import containers
 from tinyagentos.agent_link import forwarder
 
@@ -12,6 +14,25 @@ from tinyagentos.agent_link import forwarder
 def is_linked(agent) -> bool:
     return (isinstance(agent, dict) and agent.get("link") == "network"
             and not agent.get("remote") and bool(agent.get("name")))
+
+
+async def reapply_address_filter(container: str, project: str) -> None:
+    """With ``ipv4_filtering`` Incus pins the address a running nic had, so a
+    lease from a new bridge address is dropped. Setting the key again makes
+    Incus build the rule for the current bridge. A nic without it is left so."""
+    device = ["incus", "config", "device"]
+    where = ["--project", project]
+    code, output = await containers._run(
+        [*device, "get", container, "eth0", "security.ipv4_filtering", *where], timeout=30)
+    if code != 0 or output.strip() != "true":
+        return
+    for value in ("false", "true"):
+        code, output = await containers._run(
+            [*device, "set", container, "eth0", f"security.ipv4_filtering={value}", *where],
+            timeout=60)
+        if code != 0:
+            logger.warning("agent link: address filter of %s not set to %s: %s",
+                           container, value, output.strip()[-200:])
 
 
 async def update_container(link, container: str) -> str | None:
@@ -25,6 +46,7 @@ async def update_container(link, container: str) -> str | None:
     env = link.env_for(address, int(old.get("TAOS_LINK_CTL_LISTEN") or 6969))
     if old == env and await link.check(container, env) is None:
         return None
+    await reapply_address_filter(container, state["project"])
     if old:
         await forwarder.retarget(container, env)
     else:

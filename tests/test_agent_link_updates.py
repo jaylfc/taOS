@@ -59,6 +59,26 @@ async def test_an_old_target_is_rewritten_and_the_lease_renewed(rig):
 
 
 @pytest.mark.asyncio
+async def test_the_address_filter_is_applied_again_before_the_lease_is_renewed(rig):
+    """Incus pins the old address on a running nic; a new lease is dropped."""
+    rig.files["/etc/taos/link.env"] = _env(rig, "127.0.0.9")
+    await rig.link.update_agents()
+    words = [" ".join(c) for c in rig.calls]
+    off = next(i for i, w in enumerate(words) if "security.ipv4_filtering=false" in w)
+    on = next(i for i, w in enumerate(words) if "security.ipv4_filtering=true" in w)
+    renewed = next(i for i, w in enumerate(words) if "taos-link-retarget" in w)
+    assert off < on < renewed
+
+
+@pytest.mark.asyncio
+async def test_a_nic_without_the_filter_is_not_given_one(rig):
+    rig.ipv4_filtering = ""
+    rig.files["/etc/taos/link.env"] = _env(rig, "127.0.0.9")
+    await rig.link.update_agents()
+    assert rig.of("config", "set") == []
+
+
+@pytest.mark.asyncio
 async def test_a_right_target_is_only_checked(rig):
     rig.files["/etc/taos/link.env"] = _env(rig, "127.0.0.1")
     await rig.link.update_agents()

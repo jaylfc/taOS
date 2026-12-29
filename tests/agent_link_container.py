@@ -25,6 +25,7 @@ class FakeContainerHost:
         self.systemd = True
         self.filters_refused = False
         self.blocked = False  # a firewall between the card and the container
+        self.ipv4_filtering = "true"
 
     def of(self, *words) -> list[list[str]]:
         return [c for c in self.calls if all(w in c for w in words)]
@@ -48,6 +49,8 @@ class FakeContainerHost:
         if verb == "delete":
             self.exists = False
             return 0, ""
+        if cmd[1:4] == ["config", "device", "get"] and cmd[6] == "security.ipv4_filtering":
+            return 0, self.ipv4_filtering + "\n"
         if cmd[1:4] == ["config", "device", "override"] and self.filters_refused:
             return 1, "Error: not allowed"
         if cmd[1:4] == ["config", "device", "add"] and "proxy" in cmd:
