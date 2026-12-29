@@ -249,6 +249,12 @@ The client half is `taos-client/src/memory.rs` (the `memory.*` operations of the
 Qt), tested against `testing/fake_memory.py`. A store the controller does not have is sent as `{}` and is
 `null` to the faces, never zero. No operation deletes a record.
 
+## Routines
+
+The native Routines app (`apps/routines`, `taos-routines`) is where the controller's scheduled routines are looked after. Its engine (`RoutinesEngine`) holds what each row and page says and every change; `src/cron.cpp` reads cron as the controller does (UTC) and words it in the computer's time; the QML only shows and calls. `apps/PARITY-routines.md` lists what it matches, what the controller does not do, and the client operation behind each change.
+
+Every `/api/tasks` route is admin only. Tests: `ctest -R routines`, against `apps/routines/tests/fake_routines_controller.py`; pictures: `apps/routines/tests/shots.sh <build> <out>`.
+
 ## Models and providers
 
 The native Models app (`apps/models`, `taos-models`) holds the models on your computers, the online AI services and the offline model; `taos-providers` still works and opens it on Cloud services. The provider engine (`ProvidersEngine`) holds what each row and page says and every change; the QML only shows and calls. `apps/PARITY-models.md` and `apps/PARITY-providers.md` list what it matches and the client operations behind each change, so an agent can do the same.

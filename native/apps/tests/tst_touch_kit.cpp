@@ -35,6 +35,7 @@ const App kApps[] = {
     {"notifications", "tests/tst_touch_apps.cpp", ""},
     {"models", "models/tests/tst_providers_touch.cpp", ""},
     {"projects", "projects/tests/tst_projects_touch.cpp", ""},
+    {"routines", "routines/tests/tst_routines_touch.cpp", ""},
     {"settings", "settings/tests/tst_settings_touch.cpp", ""},
     {"setup", "setup/tests/tst_setup_touch.cpp", ""},
     {"store", "store/tests/tst_store_touch.cpp", ""},
