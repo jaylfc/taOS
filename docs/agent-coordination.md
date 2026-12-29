@@ -2360,3 +2360,4 @@ Some routes act for the whole install or decide on a person's behalf.
 - Chat canvas reads (`GET /api/canvas`, `GET /api/canvas/{id}/data`) carry no `edit_token`; the creator receives it from `generate`.
 - `GET /api/mcp/servers` lists environment variable names with values redacted; `GET /api/mcp/servers/{id}/config` does the same for everyone who is not an administrator.
 - `/api/archive/*`: administrator only (reads, record, tracking switch and compression). Export and daily dates are `YYYY-MM-DD`.
+- `POST /api/chat/messages` from a signed-in session follows the channel read rule of `/ws/chat`.

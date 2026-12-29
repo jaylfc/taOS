@@ -366,7 +366,13 @@ async def post_message(request: Request, user: CurrentUser = Depends(current_use
         # which compare against the session user's id, match the sender.
         body["author_id"] = str(user.user_id)
         body["author_type"] = "user"
-    
+        # Same channel rule as the chat socket.
+        if not user.is_admin:
+            channel = await request.app.state.chat_channels.get_channel(body.get("channel_id"))
+            if channel is None or not user_can_read_channel(channel, str(user.user_id)):
+                from fastapi import HTTPException
+                raise HTTPException(status_code=403, detail="Not a member of this channel")
+
     msg_store = request.app.state.chat_messages
     ch_store = request.app.state.chat_channels
     hub = request.app.state.chat_hub
