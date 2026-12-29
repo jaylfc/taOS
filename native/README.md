@@ -280,6 +280,15 @@ The native Models app (`apps/models`, `taos-models`) holds the models on your co
 
 A key is an argument of one call and is never a property or part of any text. Replacing a key that other providers use gives this provider its own unless the person asks to change it for all of them. A list request asks every provider and can take over ten seconds, so there is only one in flight, the last list stays on the screen, and what the controller has just taken is shown at once; the order of a provider is the exception, it is shown as the controller then reports it. A message about one provider is shown under that provider only. Tests: `ctest -R 'apps_tst_(models|providers)'`, against `apps/models/tests/fake_providers_controller.py`.
 
+## Calculator
+
+The native Calculator (`apps/calculator`, `taos-calculator`) asks the controller for nothing and works signed out.
+The arithmetic is C++ (`src/calcmath.cpp`), with no script engine; the web Calculator follows the same rules and
+both run the same table, `tests/cases.json`. History lasts as long as the window and is beside the keypad when the
+window is wide. Start arguments, also honoured by a running window: `--paste <text>`, `--keys <0-9 . + - * / = % C B N>`,
+`--page history`. What matches the web and what is added: `apps/calculator/PARITY-calculator.md`. Tests:
+`ctest -R apps_tst_calc`.
+
 ## Calendar
 
 The native Calendar app (`apps/calendar`, `taos-calendar`) shows day, week, month and a phone layout over the controller's calendars and events. `CalendarEngine` (C++) does the loading, the layout of overlapping events, time zones (local time on screen, the event keeps its own zone, days with a clock change have 23 or 25 hours), every change and the undo; the QML only shows and calls. Writes carry the event's `version`; a 409 reads the event again and keeps what was typed. `calendar.event_*` frames on the OS stream reload the range. Calendar operations of the client: `calendar.*` (see `taos-client-ffi/README.md`). Parity and what is missing: `apps/PARITY-calendar.md`. Tests: `ctest -R apps_tst_calendar`, against `testing/fake_calendar.py`; pictures: `apps/calendar/tests/shots.sh`.
