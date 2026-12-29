@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Calendar } from "lucide-react";
 import { PillButton, SearchField, Segmented } from "@/components/look";
 import { cn } from "@/lib/utils";
@@ -9,31 +9,20 @@ import { CARD, MUTED, Note, Row, Skeletons } from "./parts";
 import { SessionReader } from "./SessionReader";
 import type { Agent, Session } from "./types";
 import type { Sessions } from "./use-sessions";
+import { useWidth } from "./use-width";
 import { dayName, plural, shown, span } from "./words";
 
 const SEARCH_LIMIT = 20;
-
-function useWidth() {
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const watch = new ResizeObserver(() => setWidth(el.clientWidth));
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, []);
-  return { ref, width };
-}
 
 /** Choose a day or search, then open one and read it. Wide enough, the list
  *  stays beside what is read; otherwise the reading takes the page. */
 export function SessionsPage({ sessions: v, agents, compact, onBack }: {
   sessions: Sessions; agents: Agent[]; compact: boolean; onBack?: () => void;
 }) {
-  const { ref, width } = useWidth();
+  const { ref: room, width } = useWidth();
+  const ref = useRef<HTMLDivElement>(null);
   const reading = v.open > 0;
-  const beside = !compact && width >= 1000;
+  const beside = !compact && width >= 1080;
   const two = !compact && width >= 700 && !(beside && reading);
   const rows = v.rows.data ?? [];
   const heading = v.query
@@ -46,24 +35,24 @@ export function SessionsPage({ sessions: v, agents, compact, onBack }: {
     if (v.open) { last.current = v.open; return; }
     if (last.current) ref.current?.querySelector<HTMLElement>(`[data-session="${last.current}"] button`)?.focus();
     last.current = 0;
-  }, [v.open, ref]);
+  }, [v.open]);
 
   const row = (s: Session) => {
     const name = shown(s.topic) || "Untitled session";
     const when = v.query ? [dayName(s.date), span(s)].filter(Boolean).join(", ") : span(s);
     return (
-      <ul key={s.id} data-session={s.id} className="m-0 list-none p-0">
-        <Row title={name} detail={[when, s.category, shown(s.description, 300)].filter(Boolean).join(" · ")}
-          chosen={v.open === s.id} onPress={() => v.setOpen(s.id)}
-          menu={() => [
-            { label: `Read ${name}`, action: () => v.setOpen(s.id) },
-            ...(v.query && s.date ? [{ label: "Show its day", action: () => v.showDay(s.date!) }] : []),
-          ]} />
-      </ul>
+      <Row key={s.id} data={{ "data-session": s.id }} title={name}
+        detail={[when, s.category, shown(s.description, 300)].filter(Boolean).join(" · ")}
+        chosen={v.open === s.id} onPress={() => v.setOpen(s.id)}
+        menu={() => [
+          { label: `Read ${name}`, action: () => v.setOpen(s.id) },
+          ...(v.query && s.date ? [{ label: "Show its day", action: () => v.showDay(s.date!) }] : []),
+        ]} />
     );
   };
 
   return (
+    <div ref={room} className="flex min-h-0 min-w-0 flex-1">
     <PageFrame title="Sessions" line="What was talked about and done, by day. Times are UTC." icon={Calendar} tone="purple"
       width={beside && reading ? 1240 : 880} head={!(compact && reading)} onBack={onBack}>
       <div ref={ref} onKeyDown={(e) => {
@@ -109,7 +98,7 @@ export function SessionsPage({ sessions: v, agents, compact, onBack }: {
                     </p>
                   </div>
                 )}
-                {rows.length > 0 && <div className={CARD}>{rows.map(row)}</div>}
+                {rows.length > 0 && <ul aria-label="Sessions found" className={cn("m-0", CARD)}>{rows.map(row)}</ul>}
                 {v.query && rows.length >= SEARCH_LIMIT && (
                   <p className={cn("m-0 text-xs", MUTED)}>The first {SEARCH_LIMIT} matches are shown.</p>
                 )}
@@ -122,5 +111,6 @@ export function SessionsPage({ sessions: v, agents, compact, onBack }: {
         </div>
       </div>
     </PageFrame>
+    </div>
   );
 }

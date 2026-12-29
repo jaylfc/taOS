@@ -11,8 +11,8 @@ export interface Said {
 
 /** A page: a disc, its name and one line, then what is put in it, in a centred
  *  column that scrolls. */
-export function PageFrame({ title, line, icon, tone, actions, width = 720, head = true, said, onBack, children }: {
-  title: string; line?: string; icon: LucideIcon; tone: Tone; actions?: ReactNode;
+export function PageFrame({ title, name = title, line, icon, tone, actions, width = 720, head = true, said, onBack, children }: {
+  title: string; /** Said beside the way back on a phone. */ name?: string; line?: string; icon: LucideIcon; tone: Tone; actions?: ReactNode;
   width?: number; head?: boolean; said?: Said; onBack?: () => void; children: ReactNode;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -26,6 +26,7 @@ export function PageFrame({ title, line, icon, tone, actions, width = 720, head 
       {onBack && (
         <div className="flex items-center gap-2 px-2 pt-2">
           <RoundButton icon={ChevronLeft} label="Back to Memory" onClick={onBack} />
+          <span aria-hidden="true" className="text-[15px] font-semibold">{name}</span>
         </div>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-10 max-md:px-4">

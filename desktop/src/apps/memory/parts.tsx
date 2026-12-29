@@ -52,11 +52,11 @@ export function Note({ tone = "plain", title, detail, button, onPress }: {
 /** A row of a card: an optional disc, a name, a line, and what is at its end.
  *  With `onPress` the whole row opens something. `menu` is its right-click and
  *  long-press menu. */
-export function Row({ id, icon, tone, color, title, detail, end, onPress, chosen, menu, label, children }: {
+export function Row({ id, icon, tone, color, title, detail, end, onPress, chosen, opens = true, menu, label, data, children }: {
   id?: string; icon?: LucideIcon; tone?: Tone; color?: string; title: ReactNode; detail?: ReactNode;
-  end?: ReactNode; onPress?: () => void; chosen?: boolean; menu?: () => MenuItem[];
+  end?: ReactNode; onPress?: () => void; chosen?: boolean; /** Whether a chevron says it opens. */ opens?: boolean; menu?: () => MenuItem[];
   /** The accessible name, when the row is one button. */
-  label?: string; children?: ReactNode;
+  label?: string; data?: Record<`data-${string}`, string | number>; children?: ReactNode;
 }) {
   const { bind, node } = useMenu(menu ?? (() => []));
   const body = (
@@ -67,12 +67,12 @@ export function Row({ id, icon, tone, color, title, detail, end, onPress, chosen
         {detail && <span className={cn("line-clamp-3 block text-[13px] [overflow-wrap:anywhere]", MUTED)}>{detail}</span>}
       </span>
       {end}
-      {onPress && <ChevronRight aria-hidden="true" size={16} className={cn("shrink-0", MUTED)} />}
+      {onPress && opens && <ChevronRight aria-hidden="true" size={16} className={cn("shrink-0", MUTED)} />}
     </>
   );
   const shape = "flex min-h-14 w-full flex-wrap items-center gap-x-3.5 gap-y-2 py-[9px] text-left";
   return (
-    <li className="list-none" {...(menu ? bind : {})}>
+    <li className="list-none" {...data} {...(menu ? bind : {})}>
       {onPress ? (
         <button type="button" onClick={onPress} aria-label={label} aria-current={chosen ? "true" : undefined}
           className={cn(shape, "rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",

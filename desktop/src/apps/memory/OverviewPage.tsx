@@ -24,7 +24,7 @@ export function OverviewPage({ data, admin, onPage, onAgent, onBack }: {
   const agents = data.agents.data ?? [];
   const waiting = o.verdict === "loading";
   return (
-    <PageFrame title={o.headline} line={o.line} {...HEAD[o.verdict]} onBack={onBack}
+    <PageFrame name="Overview" title={o.headline} line={o.line} {...HEAD[o.verdict]} onBack={onBack}
       actions={<RoundButton icon={RefreshCw} label="Refresh" onClick={data.refresh} />}>
       {waiting ? <Skeletons label="Looking at the memory service" rows={5} /> : (
         <>

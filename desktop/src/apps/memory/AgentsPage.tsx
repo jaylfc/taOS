@@ -8,6 +8,7 @@ import { CARD, MUTED, Note, Row, SectionTitle, Skeletons } from "./parts";
 import type { Agent } from "./types";
 import { agentLine, agentTitle, LAYERS, type AgentsState } from "./use-agents";
 import type { Read } from "./use-read";
+import { useWidth } from "./use-width";
 import { title } from "./words";
 
 function Choice({ label, checked, disabled, onPick }: {
@@ -90,11 +91,14 @@ export function AgentsPage({ state, agents, admin, compact, onBack }: {
 }) {
   const rows = agents.data ?? [];
   const chosen = admin ? rows.find((a) => a.name === state.name) : undefined;
-  const beside = !compact;
+  const { ref: room, width } = useWidth();
+  const beside = !compact && (width === 0 || width >= 760);
   const first = rows[0]?.name;
   useEffect(() => {
-    if (beside && admin && !chosen && first) state.choose(first);
-  }, [beside, admin, chosen, first, state]);
+    // read from the box: this runs before the measured width has been drawn
+    const wide = !compact && !(room.current && room.current.clientWidth > 0 && room.current.clientWidth < 760);
+    if (wide && admin && !chosen && first) state.choose(first);
+  }, [compact, room, width, admin, chosen, first, state]);
 
   const last = useRef("");
   const column = useRef<HTMLUListElement>(null);
@@ -106,6 +110,7 @@ export function AgentsPage({ state, agents, admin, compact, onBack }: {
   }, [chosen]);
 
   return (
+    <div ref={room} className="flex min-h-0 min-w-0 flex-1">
     <PageFrame title="Agents" line="What each agent keeps in memory, and how." icon={Bot} tone="orange"
       width={beside && admin ? 960 : 720} head={!(compact && chosen)} said={state.said} onBack={onBack}>
       {!admin && <Note title="Only an administrator sees how an agent is set" />}
@@ -124,17 +129,17 @@ export function AgentsPage({ state, agents, admin, compact, onBack }: {
         {rows.length > 0 && (beside || !chosen) && (
           <ul ref={column} aria-label="Agents" className={cn("m-0 p-0", CARD, "px-[18px]", beside && admin && "w-[300px] shrink-0")}>
             {rows.map((a) => (
-              <div key={a.name} data-agent={a.name}>
-                <Row id={a.name} icon={Bot} color={a.color} title={agentTitle(a)} detail={agentLine(a, state.lines[a.name])}
-                  label={agentTitle(a)} chosen={beside && chosen?.name === a.name}
-                  onPress={admin ? () => state.choose(a.name) : undefined}
-                  menu={admin ? () => [{ label: `Open ${agentTitle(a)}`, action: () => state.choose(a.name) }] : undefined} />
-              </div>
+              <Row key={a.name} data={{ "data-agent": a.name }} id={a.name} icon={Bot} color={a.color}
+                title={agentTitle(a)} detail={agentLine(a, state.lines[a.name])} label={agentTitle(a)}
+                chosen={beside && chosen?.name === a.name} opens={!beside}
+                onPress={admin ? () => state.choose(a.name) : undefined}
+                menu={admin ? () => [{ label: `Open ${agentTitle(a)}`, action: () => state.choose(a.name) }] : undefined} />
             ))}
           </ul>
         )}
         {chosen && <Detail key={chosen.name} agent={chosen} state={state} beside={beside} onBack={() => state.choose("")} />}
       </div>
     </PageFrame>
+    </div>
   );
 }

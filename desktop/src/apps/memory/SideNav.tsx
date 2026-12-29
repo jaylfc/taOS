@@ -1,5 +1,5 @@
 import type { KeyboardEvent } from "react";
-import { Bot, Calendar, Repeat, SlidersHorizontal, Sparkles, type LucideIcon } from "lucide-react";
+import { Bot, Calendar, ChevronRight, Repeat, SlidersHorizontal, Sparkles, type LucideIcon } from "lucide-react";
 import { PersonRow, SideList, useMenu, type Tone } from "@/components/look";
 import type { MemoryData } from "./use-memory-data";
 import { overview, serviceWhere } from "./overview";
@@ -40,30 +40,32 @@ function arrows(e: KeyboardEvent<HTMLElement>) {
   }
 }
 
-function Item({ section: s, selected, onChoose, onRefresh }: {
-  section: Section; selected: boolean; onChoose: (p: Page) => void; onRefresh: () => void;
+function Item({ section: s, selected, opens, onChoose, onRefresh }: {
+  section: Section; selected: boolean; opens: boolean; onChoose: (p: Page) => void; onRefresh: () => void;
 }) {
   const menu = useMenu(() => [
     { label: `Open ${s.name}`, action: () => onChoose(s.page) },
     { label: "Refresh", action: onRefresh },
   ]);
   return (
-    <div {...menu.bind}>
+    <div className="relative" {...menu.bind}>
       <PersonRow id={s.page} data-section={s.page} name={s.name} status={s.line} color={s.tone} icon={s.icon}
         selected={selected} onKeyDown={arrows} onClick={() => onChoose(s.page)} />
+      {opens && <ChevronRight aria-hidden="true" size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-shell-text/70" />}
       {menu.node}
     </div>
   );
 }
 
 export function SideNav({ sections, page, onChoose, onRefresh }: {
+  /** Null on a phone, where a row opens its page. */
   sections: Section[]; page: Page | null; onChoose: (p: Page) => void; onRefresh: () => void;
 }) {
   return (
     <SideList title="Memory" className="w-[300px] max-md:w-full">
       <nav aria-label="Memory sections" className="flex flex-col gap-0.5">
         {sections.map((s) => (
-          <Item key={s.page} section={s} selected={page === s.page} onChoose={onChoose} onRefresh={onRefresh} />
+          <Item key={s.page} section={s} selected={page === s.page} opens={page === null} onChoose={onChoose} onRefresh={onRefresh} />
         ))}
       </nav>
     </SideList>
