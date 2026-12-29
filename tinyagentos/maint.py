@@ -189,16 +189,17 @@ def _blocked_by_permissions(problems: list[str]) -> bool:
     )
 
 
-def handoff_blocked_refresh(result) -> None:
+def handoff_blocked_refresh(result):
     """When a StopRefresh failed only on write permissions, replace its
-    problems with the maintenance-runner handoff message (in place).
+    problems with the maintenance-runner handoff message (in place) and return it.
+    The runner uses the signed step stop-artifacts-refresh, with its own copies.
 
     ``result`` is a tinyagentos.routes.settings.StopRefresh; typed loosely to
     avoid a circular import. No-op when the refresh did not fail on permissions, and
     for a per-user install: the root step looks after the system unit only.
     """
     if result.scope == "user" or not _blocked_by_permissions(result.problems):
-        return
+        return result
     handoff = queue_stop_artifacts_refresh()
     if handoff["queued"]:
         result.problems = [
@@ -210,3 +211,4 @@ def handoff_blocked_refresh(result) -> None:
             "the stop files are root-owned and could not be refreshed: "
             f"{handoff['reason']}"
         ]
+    return result
