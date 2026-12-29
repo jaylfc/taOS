@@ -4699,3 +4699,70 @@ Rules the routes enforce:
   writes one row to `agent_list_history` (item, version, who, when, what
   changed), so nothing is lost by a change either; going back to `open` keeps
   the old proof in the history.
+
+## Scheduled routines (`/api/tasks/*`, admin only)
+
+A routine is a stored cron command. The product never runs a stored command in
+a shell: a command is a key into the action registry
+(`tinyagentos/scheduler/routine_actions.py`), and a command with no action
+there cannot run.
+
+- `GET /api/tasks/actions` lists what a routine can do: `id`, plain `name`,
+  `description`. Starting actions: `create_backup` (snapshot the data dir; a
+  failed copy or a missing data folder ends the run as failed and names what
+  is missing, and older good snapshots are kept, never pruned on a failure;
+  a socket or a source file that vanishes mid-copy is not a failure, a copy
+  or backup folder that disappears is; the prune deletes the oldest in
+  creation order, never the snapshot just made, and runs with the copy in a
+  worker thread) and `memory_index` (re-index only
+  what really lacks an index, in stable pages, and record that it is done;
+  it says so when there is nothing to do or the memory service is not set
+  up; old entries that could not be cleared make the run fail, so it is
+  tried again; a memory service too old to clear by path is only logged).
+  The index record is a hash of exactly the words embedded, so an item
+  whose words changed is indexed again; the record is written in one
+  statement (`json_set`) that touches no other metadata and no `updated_at`.
+- `GET /api/tasks` lists routines (optionally `?agent=`), each with
+  `cannot_run` (true when its stored command has no action) and `last_result`
+  (`{started_at, duration_ms, ok, reason}`, `ok` null while a run is open).
+- `POST /api/tasks` and `PUT /api/tasks/{id}` refuse an invalid schedule
+  (also one that never happens, such as `0 0 31 2 *`), an
+  unknown timezone, and a command nobody can run, each with a plain reason
+  (400). `PUT` also changes `agent_name` and answers 404 for an unknown id.
+  Changing the schedule, time zone, or the on switch recomputes the next run
+  in the same write.
+- `POST /api/tasks/{id}/run` runs the routine now, once, also when it is
+  disabled; the schedule does not move and the result is recorded. A routine
+  that cannot run is refused (400) and never marked as run. A routine has one
+  run at a time, held in the database: a run now while one is open answers
+  409 with a plain sentence. A run left open by a restart is closed at start
+  as failed, "taOS restarted during this run"; a run stopped by a cancellation
+  is closed as failed, "the run was stopped", so it never locks the routine.
+  A handler may return a sentence for the person; it is stored as the reason
+  of the good run ("nothing to do", "indexed 12 item(s)").
+- `GET /api/tasks/{id}/runs` returns the run history, newest first, with
+  `limit` (default 50, 1 to 200; anything outside the range is 422) and
+  `cursor` (a run id) to page through it. A request without a limit never
+  returns the whole history.
+- Scheduling is wall-clock: each routine carries a `timezone` (IANA name,
+  default UTC), and the next due instant is computed in that zone, so a
+  routine stays right across both changes of the clock.
+- Presets (`GET /api/tasks/presets`, `POST /api/tasks/presets/{id}/apply`)
+  offer only commands that can run. Applying one twice for one agent changes
+  nothing the second time and says so (`already_applied`); applying one skips
+  tasks that cannot run and says so (`skipped_cannot_run`). On an existing
+  install a default preset is replaced only while the stored tasks are
+  exactly the old default (an edited one stays). Existing database rows that
+  hold an old, unrunnable command stay in the database and are shown as
+  "cannot run"; they are never marked as run.
+
+The tick loop claims a due routine and opens its run row in one transaction
+(the claim stops a double run, and is lost when the routine was edited
+meanwhile), then records the outcome; two ticks racing
+the same due instant fire the routine once. The tick trusts the stored
+`next_run` when there is one, so a routine does not run within a minute of a
+schedule change or a switch-on while `next_run` says tomorrow; a due instant
+missed while taOS was off still runs once, and only once. Rows from an older
+version get their `next_run` recomputed once at the upgrade open; a row whose
+schedule is broken keeps `next_run` NULL and the tick skips it, so it can
+still be changed or switched off.

@@ -34,8 +34,12 @@ class TestClaimRunAtomicity:
             await scheduler.claim_run(task_id, None, 1000, 2000),
             await scheduler.claim_run(task_id, None, 1000, 2000),
         ]
-        assert results.count(True) == 1
-        assert results.count(False) == 1
+        # Exactly one claim wins: it gets a run id, the loser gets None.
+        assert sum(1 for r in results if r is not None) == 1
+        assert sum(1 for r in results if r is None) == 1
+        # The claim and the run row it opens share one transaction.
+        runs = await scheduler.list_runs(task_id)
+        assert len(runs) == 1
 
 
 @pytest.mark.asyncio
@@ -72,8 +76,9 @@ class TestRunDueOnce:
     async def test_unknown_command_is_never_executed(self, scheduler, app_state):
         """SECURITY: an arbitrary command string (e.g. a preset like
         `curl http://evil`) must never be shell-executed. run_due_once must
-        not raise and must dispatch nothing for it."""
-        await scheduler.add_task("suspicious", "* * * * *", "curl http://evil")
+        not raise, must dispatch nothing for it, and must NOT mark it as
+        run (tsk-phzxwl: the row stays, shown "cannot run")."""
+        task_id = await scheduler.add_task("suspicious", "* * * * *", "curl http://evil")
 
         now = time.time() + 10 * 365 * 24 * 3600  # far future: always past-due
         dispatched = await run_due_once(app_state, now)
@@ -81,3 +86,6 @@ class TestRunDueOnce:
         assert dispatched == 0
         backups_root = app_state.data_dir / "data-backups"
         assert not backups_root.exists()
+        task = await scheduler.get_task(task_id)
+        assert task["last_run"] is None
+        assert task["cannot_run"] is True

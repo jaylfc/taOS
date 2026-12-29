@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 # Import readability for extraction
 import html as _html_mod
 from readability import Document
+from tinyagentos.knowledge_qmd import clear_old_chunks
 from tinyagentos.notification_recipient import existing_person_or_admin, owner_for_agent
 
 logger = logging.getLogger(__name__)
@@ -501,29 +502,13 @@ class IngestPipeline:
     async def _embed(self, item_id: str, title: str, content: str) -> int:
         """Send content to QMD for vector embedding into the 'knowledge' collection.
 
-        Returns the number of chunks that failed to embed.
+        Returns the failed chunks, plus 1 when the old chunks were not cleared.
         """
         if not self._qmd_base_url or not content:
             return 0
         text_to_embed = f"{title}\n\n{content}"
         chunks = _chunk_text(text_to_embed, max_chars=2000, overlap_chars=200)
-        # Delete old chunks for this item before inserting new ones so that
-        # re-embedding (e.g. after an update or algorithm change) does not leave
-        # orphaned chunks from a previous run.
-        try:
-            resp = await self._http_client.post(
-                f"{self._qmd_base_url}/delete-chunk",
-                json={
-                    "collection": "knowledge",
-                    "path": f"knowledge/{item_id}",
-                },
-                timeout=30,
-            )
-            if not (200 <= resp.status_code < 300):
-                logger.warning("QMD delete-chunk failed for item %s: %s", item_id, resp.status_code)
-        except Exception as exc:
-            logger.warning("QMD delete-chunk failed for item %s: %s", item_id, exc)
-        failures = 0
+        failures = await clear_old_chunks(self._http_client, self._qmd_base_url, item_id)
         for seq, chunk in enumerate(chunks):
             try:
                 resp = await self._http_client.post(
