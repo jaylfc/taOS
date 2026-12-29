@@ -2,6 +2,9 @@
 // Kept in their own module so SecretsApp.tsx stays within its file-size
 // baseline while gaining timeout, stale-response, and name-validation guards.
 
+import type { Secret } from "../SecretsApp";
+import { MASKED } from "./AddEditDialog";
+
 /** Names that URL normalization would collapse away from the named route. */
 export function isInvalidSecretName(name: string): boolean {
   const trimmed = name.trim();
@@ -74,4 +77,9 @@ async function readError(res: Response, fallback: string): Promise<string> {
     }
   } catch { /* ignore parse errors */ }
   return `${fallback} (${res.status})`;
+}
+
+/** The list with the value of `name` behind its mask again. */
+export function hideValue(secrets: Secret[], name: string): Secret[] {
+  return secrets.map((s) => (s.name === name ? { ...s, value: MASKED, revealed: false } : s));
 }

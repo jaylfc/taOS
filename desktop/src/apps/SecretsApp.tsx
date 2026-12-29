@@ -9,7 +9,7 @@ import { withCsrf } from "@/lib/csrf";
 import { AddEditDialog, MASKED } from "./secrets/AddEditDialog";
 import { SecretsMobileList } from "./secrets/SecretsMobileList";
 import { SecretsTable } from "./secrets/SecretsTable";
-import { clearAuditStateFor, isInvalidSecretName, INVALID_SECRET_NAME_MESSAGE, sendSecretMutation } from "./secrets/secret-requests";
+import { clearAuditStateFor, isInvalidSecretName, INVALID_SECRET_NAME_MESSAGE, hideValue, sendSecretMutation } from "./secrets/secret-requests";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -35,7 +35,6 @@ interface AuditEntry {
   source: string;
 }
 
-
 /* ------------------------------------------------------------------ */
 /*  Constants                                                          */
 /* ------------------------------------------------------------------ */
@@ -47,7 +46,6 @@ const CATEGORY_STYLES: Record<string, string> = {
   config: "bg-emerald-500/20 text-emerald-400",
   "github-installation": "bg-purple-500/20 text-purple-400",
 };
-
 
 /* ------------------------------------------------------------------ */
 /*  SecretsApp (main)                                                  */
@@ -413,9 +411,7 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
       }
       // What was shown, or is still on its way, is the value from before this save.
       revealGenRef.current.set(secret.name, (revealGenRef.current.get(secret.name) ?? 0) + 1);
-      setSecrets((prev) =>
-        prev.map((s) => (s.name === secret.name ? { ...s, value: MASKED, revealed: false } : s)),
-      );
+      setSecrets((prev) => hideValue(prev, secret.name));
       setDialog({ open: false, editing: null });
       setDialogError(null);
       await fetchSecrets();
