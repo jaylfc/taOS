@@ -35,6 +35,7 @@
 #include "fakebluez.h"
 #include "fakenm.h"
 #include "launcher.h"
+#include "systemmenu.h"
 #include "menuhost.h"
 #include "network.h"
 #include "nmclient.h"
@@ -180,6 +181,36 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Audio", &audio);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Battery", &battery);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Launcher", &launcher);
+    QTemporaryDir sysTmp;
+    const QString xbelPath = sysTmp.filePath(QStringLiteral("recently-used.xbel"));
+    {
+        QFile xf(xbelPath);
+        if (xf.open(QIODevice::WriteOnly)) {
+            xf.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<xbel version=\"1.1\">"
+                     "<bookmark href=\"file:///home/taos/plan-january.md\" modified=\"2026-12-28T12:00:00Z\"><title>plan-january.md</title></bookmark>"
+                     "<bookmark href=\"file:///home/taos/release-notes.md\" modified=\"2026-12-28T11:00:00Z\"><title>release-notes.md</title></bookmark>"
+                     "</xbel>\n");
+        }
+    }
+    SystemMenu::Deps sysDeps;
+    sysDeps.programExists = [](const QString &) { return true; };
+    sysDeps.launch = [](const QString &, const QStringList &) { return true; };
+    sysDeps.runCommand = [](const QString &prog, const QStringList &args, std::function<void(int, const QByteArray &)> done) {
+        if (prog == QLatin1String("taos-desktop-update") && args.value(0) == QLatin1String("status"))
+            done(0, R"({"available":true,"updates_count":2})");
+        else
+            done(0, "[]");
+    };
+    sysDeps.probeServices = [](SystemMenu::ServiceCaps *c) {
+        c->screenSaver = c->kwinShutdown = c->login1Suspend = c->login1Reboot = c->login1PowerOff = true;
+    };
+    sysDeps.powerCall = [](const QString &) { return true; };
+    sysDeps.lockCall = []() { return true; };
+    sysDeps.logoutCall = []() { return true; };
+    sysDeps.recentXbelPath = xbelPath;
+    SystemMenu systemMenu(sysDeps);
+    systemMenu.refresh();
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "SystemMenu", &systemMenu);
 
     // Display: a scripted compositor (the owner's ultrawide by default) and a fake /sys/class/drm.
     QTemporaryDir dispDir;
@@ -204,12 +235,13 @@ int main(int argc, char **argv) {
     QQuickView v;
     v.setColor(QColor("#2b3a55"));  // stand-in wallpaper: the real one sits behind the menu
     v.setResizeMode(QQuickView::SizeRootObjectToView);
-    const QString file = what == "net" ? "NetMenu.qml" : what == "audio" ? "AudioMenu.qml" : what == "display" ? "DisplayMenu.qml" : what == "osd" ? "Osd.qml" : "Bar.qml";
+    const QString file = what == "net" ? "NetMenu.qml" : what == "audio" ? "AudioMenu.qml" : what == "display" ? "DisplayMenu.qml" : what == "system" ? "SystemMenu.qml" : what == "osd" ? "Osd.qml" : "Bar.qml";
     if (what == "osd") size = QSize(260, 84);
-    if (what == "bar") size.setHeight(40);
+    if (what == "bar") size.setHeight(34);
     v.resize(size);
-    if (what == "net" || what == "audio" || what == "display") v.setInitialProperties({{"barHeight", 40}, {"anchorRight", size.width() - 80.0}});
-    else if (what == "bar") v.setInitialProperties({{"barHeight", 40}, {"outputName", "FAKE-1"}});
+    if (what == "net" || what == "audio" || what == "display") v.setInitialProperties({{"barHeight", 34}, {"anchorRight", size.width() - 80.0}});
+    else if (what == "system") v.setInitialProperties({{"barHeight", 34}, {"anchorLeft", true}, {"anchorX", 12.0}});
+    else if (what == "bar") v.setInitialProperties({{"barHeight", 34}, {"outputName", "FAKE-1"}});
     v.setSource(QUrl::fromLocalFile(qmlDir + "/" + file));
     if (v.status() != QQuickView::Ready) {
         for (const auto &e : v.errors()) fprintf(stderr, "qml: %s\n", qPrintable(e.toString()));

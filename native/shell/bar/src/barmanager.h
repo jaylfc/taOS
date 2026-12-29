@@ -25,7 +25,7 @@ public:
         QString trayUrl;
         QString onlyOutput;  // empty: every output
         QString qmlUrl;
-        QString networkMenuUrl, audioMenuUrl, displayMenuUrl, osdUrl;
+        QString networkMenuUrl, audioMenuUrl, displayMenuUrl, systemMenuUrl, osdUrl;
         QString pilldBusName;   // empty: session bus; private bus connection name in tests
         MenuHost *host = nullptr;
         DockPresenceClient *dockPresence = nullptr;

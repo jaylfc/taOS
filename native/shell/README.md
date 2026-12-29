@@ -1005,6 +1005,13 @@ Tests: `test_dockailimits` (fake controller on 127.0.0.1, controlled clock) and 
 `Dock.qml`). A picture from a saved answer: `dockshot out.png --metrics --limits answer.json [--now <epoch seconds>]`
 (with `--scene tip --app metrics:limits` for the tip).
 
+## Top bar system menu (`taos-bar`, tsk-lgwuhe)
+
+- Clicking the **taOS** mark at the far left opens a left-anchored glass drop-down (`SystemMenu.qml`, `SystemMenu` singleton) with About this computer, Settings, Updates (with badge from `taos-desktop-update status`), Store, Recent items (with Clear), Force quit, Sleep, Restart, Shut down, Lock screen, and Sign out. Any row whose backing binary or D-Bus service is absent is hidden. Restart, Shut down, and Sign out require an explicit confirmation step before calling the power/session service.
+- The app launcher sits one click away beside the taOS mark.
+- `MenuFrame.qml` supports both left- and right-anchored menus, arrow keys, type-to-find keyboard focus, and Escape to cancel confirmation or close and return focus.
+- Clicking the date and time opens the dock's home panel (`activate system:status` on `$XDG_RUNTIME_DIR/taos-shell/dock.sock`).
+
 ## Installing the whole desktop
 
 `native/install-desktop.sh --shell-build <dir> --apps-build <dir>... [--root <fake root>]`

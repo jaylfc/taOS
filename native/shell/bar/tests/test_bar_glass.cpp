@@ -16,6 +16,7 @@
 #include "glasspanels.h"
 #include "pillservice.h"
 #include "pillstore.h"
+#include "systemmenu.h"
 #include "theme.h"
 #include "thememanager.h"
 
@@ -113,6 +114,59 @@ private slots:
         const GlassRect r = latest.first();
         QCOMPARE(r.x, 1240 - 348);
         QVERIFY(r.rTL >= 12);
+    }
+
+    void systemMenuOpensLeftAnchoredAndSupportsTypeToFindAndConfirm() {
+        SystemMenu::Deps d;
+        d.programExists = [](const QString &) { return true; };
+        d.launch = [](const QString &, const QStringList &) { return true; };
+        d.runCommand = [](const QString &, const QStringList &, std::function<void(int, const QByteArray &)> done) {
+            done(0, R"({"available":true,"updates_count":3})");
+        };
+        d.probeServices = [](SystemMenu::ServiceCaps *c) {
+            c->screenSaver = c->kwinShutdown = c->login1Suspend = c->login1Reboot = c->login1PowerOff = true;
+        };
+        d.powerCall = [](const QString &) { return true; };
+        d.lockCall = []() { return true; };
+        d.logoutCall = []() { return true; };
+        SystemMenu sysMenu(d);
+        sysMenu.refresh();
+        qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "SystemMenu", &sysMenu);
+
+        QQuickView view(engine, nullptr);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.resize(1920, 1080);
+        view.setInitialProperties({
+            {QStringLiteral("barHeight"), 34},
+            {QStringLiteral("barEdge"), QStringLiteral("top")},
+            {QStringLiteral("anchorLeft"), true},
+            {QStringLiteral("anchorX"), 12.0},
+        });
+        view.setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_BAR_QML_DIR "/SystemMenu.qml")));
+        QVERIFY2(view.status() == QQuickView::Ready, qPrintable(view.errors().isEmpty() ? QString() : view.errors().first().toString()));
+        view.show();
+
+        QVector<GlassRect> latest;
+        GlassPanels::Tracker tracker(view.rootObject(), [&](const QVector<GlassRect> &r) { latest = r; },
+                                     QStringLiteral("glassPanel"), &view);
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QTRY_VERIFY_WITH_TIMEOUT(latest.size() == 1 && latest.first().x == 12 && latest.first().y == 40, 1500);
+        QCOMPARE(latest.first().w, 276);
+
+        // Type-to-find "sto" focuses the Store row.
+        QTest::keyClick(&view, Qt::Key_S);
+        QTest::keyClick(&view, Qt::Key_T);
+        QTest::keyClick(&view, Qt::Key_O);
+        QQuickItem *storeRow = view.rootObject()->findChild<QQuickItem *>(QStringLiteral("sysRow_store"));
+        QVERIFY(storeRow);
+        QTRY_VERIFY(storeRow->hasActiveFocus());
+
+        // Arming restart shows the confirmation card; Escape cancels it without closing.
+        sysMenu.requestConfirm(QStringLiteral("restart"));
+        QQuickItem *confirmCard = view.rootObject()->findChild<QQuickItem *>(QStringLiteral("confirmCard"));
+        QVERIFY(confirmCard && confirmCard->isVisible());
+        QTest::keyClick(&view, Qt::Key_Escape);
+        QTRY_VERIFY(sysMenu.armedAction().isEmpty());
     }
 
     void barManagerShowOsdFeedsPilldVolumeAndBrightness() {

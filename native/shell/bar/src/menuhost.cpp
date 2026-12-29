@@ -35,8 +35,8 @@ void MenuHost::setOpen(bool on, const QString &kind) {
             m_bt->setScan(false);
             m_bt->setAgent(false);
         }
-    } else if (m_kind == QLatin1String("display")) {
-        // Nothing to switch to live: the display controller reads when the menu asks.
+    } else if (m_kind == QLatin1String("display") || m_kind == QLatin1String("system")) {
+        // Nothing to switch to live: these menus read when opened.
     } else {
         m_nm->setActive(on);
         m_bt->setActive(on);
@@ -47,6 +47,7 @@ void MenuHost::setOpen(bool on, const QString &kind) {
 void MenuHost::openNetwork(const QString &output, qreal anchorRight) { emit openRequested(QStringLiteral("network"), output, anchorRight); }
 void MenuHost::openAudio(const QString &output, qreal anchorRight) { emit openRequested(QStringLiteral("audio"), output, anchorRight); }
 void MenuHost::openDisplay(const QString &output, qreal anchorRight) { emit openRequested(QStringLiteral("display"), output, anchorRight); }
+void MenuHost::openSystem(const QString &output, qreal anchorLeft) { emit openRequested(QStringLiteral("system"), output, anchorLeft); }
 void MenuHost::finishClose() { emit closeFinished(); }
 
 void MenuHost::announce(QQuickItem *item, const QString &text) {

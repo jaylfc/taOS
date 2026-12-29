@@ -35,6 +35,7 @@
 #include "lockwatch.h"
 #include "pairingcontroller.h"
 #include "launcher.h"
+#include "systemmenu.h"
 #include "menuhost.h"
 #include "nmclient.h"
 #include "network.h"
@@ -175,6 +176,8 @@ int main(int argc, char **argv) {
     Battery battery;
     Launcher launcher;
     launcher.setCommand(p.value(optLauncher));
+    SystemMenu systemMenu;
+    systemMenu.refresh();
 
     // Display: native mode and scale per output. Only meaningful under sway (SWAYSOCK); elsewhere the item hides itself.
     SwayMsg swayMsg;
@@ -204,6 +207,7 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Audio", &audio);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Battery", &battery);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Launcher", &launcher);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "SystemMenu", &systemMenu);
 
     BarManager::Options o;
     o.height = height;
@@ -215,6 +219,7 @@ int main(int argc, char **argv) {
     o.networkMenuUrl = QStringLiteral("qrc:/taos/bar/qml/NetMenu.qml");
     o.audioMenuUrl = QStringLiteral("qrc:/taos/bar/qml/AudioMenu.qml");
     o.displayMenuUrl = QStringLiteral("qrc:/taos/bar/qml/DisplayMenu.qml");
+    o.systemMenuUrl = QStringLiteral("qrc:/taos/bar/qml/SystemMenu.qml");
     o.osdUrl = QStringLiteral("qrc:/taos/bar/qml/Osd.qml");
     o.host = &menuHost;
     o.dockPresence = &dockPresence;
@@ -301,12 +306,14 @@ int main(int argc, char **argv) {
         focusKey.start();
         pairing.start();
     }
-    // Screenshots and demos: TAOS_BAR_OPEN_MENU=network|audio opens that menu once the bar is up (no pointer needed).
+    // Screenshots and demos: TAOS_BAR_OPEN_MENU=network|audio|display|system opens that menu once the bar is up.
     const QString openMenu = qEnvironmentVariable("TAOS_BAR_OPEN_MENU");
     if (!openMenu.isEmpty())
         QTimer::singleShot(2000, &app, [&] {
-            if (QScreen *s = QGuiApplication::primaryScreen())
-                emit menuHost.openRequested(openMenu, s->name(), s->geometry().width() - 40);
+            if (QScreen *s = QGuiApplication::primaryScreen()) {
+                const qreal anchor = openMenu == QLatin1String("system") ? 12.0 : s->geometry().width() - 40.0;
+                emit menuHost.openRequested(openMenu, s->name(), anchor);
+            }
         });
     return app.exec();
 }

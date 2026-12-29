@@ -61,7 +61,7 @@ Item {
     }
     Column {
         anchors.left: parent.left
-        anchors.leftMargin: 42
+        anchors.leftMargin: leadSlot.children.length > 0 ? 42 : 12
         anchors.right: trailRow.left
         anchors.rightMargin: 8
         anchors.verticalCenter: parent.verticalCenter

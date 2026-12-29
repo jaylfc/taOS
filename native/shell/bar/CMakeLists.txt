@@ -18,6 +18,7 @@ add_library(taosbar_core STATIC
     src/soundengine.cpp src/soundengine.h
     src/battery.cpp src/battery.h
     src/launcher.cpp src/launcher.h
+    src/systemmenu.cpp src/systemmenu.h
     src/workspaces.cpp src/workspaces.h)
 target_include_directories(taosbar_core PUBLIC src)
 target_link_libraries(taosbar_core PUBLIC taos_common taosdisplay_core Qt6::Core Qt6::Gui Qt6::DBus Qt6::Network PkgConfig::PULSE)
@@ -35,6 +36,8 @@ qt_add_resources(taos-bar bar_resources
         qml/StripBar.qml
         qml/Tray.qml
         qml/BarItem.qml
+        qml/LauncherGlyph.qml
+        qml/SystemMenu.qml
         qml/NetworkIcon.qml
         qml/VolumeIcon.qml
         qml/BatteryIcon.qml
@@ -97,6 +100,8 @@ endfunction()
 taos_bar_test(test_clock)
 taos_bar_test(test_network)
 taos_bar_test(test_battery)
+taos_bar_test(test_systemmenu)
+target_link_libraries(test_systemmenu PRIVATE Qt6::DBus Qt6::Network)
 taos_bar_test(test_theme)
 taos_bar_test(test_audiostate)
 taos_bar_test(test_audio)

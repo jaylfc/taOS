@@ -51,12 +51,18 @@ Item {
 
         BarItem {
             id: taosButton
+            objectName: "taosButton"
             interactive: true
             accessibleName: qsTr("taOS menu")
-            onActivated: Launcher.launch()
-            // The wordmark in the text colour (white on dark, near-black on
-            // light) with a faint halo of the same colour, like the wallpaper's
-            // glowing wordmark, never the accent colour.
+            accessibleHint: qsTr("Opens the taOS system menu")
+            onActivated: MenuHost.openSystem(root.outputName, taosButton.mapToItem(null, 0, 0).x)
+            Rectangle {
+                width: 11
+                height: 11
+                radius: 5.5
+                color: Theme.accent
+                anchors.verticalCenter: parent.verticalCenter
+            }
             Text {
                 id: wordmark
                 text: "taOS"
@@ -64,19 +70,18 @@ Item {
                 font.family: root.fontFamily
                 font.pixelSize: Theme.fontSize
                 font.weight: Font.Bold
-                renderType: Text.QtRendering
+                renderType: Text.NativeRendering
                 anchors.verticalCenter: parent.verticalCenter
-                layer.enabled: true
-                layer.effect: MultiEffect {
-                    shadowEnabled: true
-                    shadowColor: Theme.text
-                    shadowOpacity: Theme.variant === "light" ? 0.22 : 0.55
-                    shadowBlur: 0.45
-                    blurMax: 12
-                    shadowHorizontalOffset: 0
-                    shadowVerticalOffset: 0
-                }
             }
+        }
+        BarItem {
+            id: launcherButton
+            objectName: "launcherButton"
+            interactive: true
+            accessibleName: qsTr("Apps")
+            accessibleHint: qsTr("Opens the app launcher")
+            onActivated: Launcher.launch()
+            LauncherGlyph { anchors.verticalCenter: parent.verticalCenter }
         }
         Item {
             id: windowSlot
@@ -187,7 +192,11 @@ Item {
     Component {
         id: clockItem
         BarItem {
+            objectName: "clockButton"
+            interactive: typeof SystemMenu !== "undefined" && SystemMenu !== null && SystemMenu.canOpenHomePanel
             accessibleName: qsTr("Date and time: %1 %2").arg(Clock.date).arg(Clock.time)
+            accessibleHint: qsTr("Opens the home panel")
+            onActivated: SystemMenu.openHomePanel(root.outputName)
             spacing: 8
             Text {
                 text: Clock.date
