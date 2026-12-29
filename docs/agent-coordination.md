@@ -2356,3 +2356,4 @@ Some routes act for the whole install or decide on a person's behalf.
 - `/ws/chat`: every frame follows the same channel read rule as HTTP; a refused frame gets an `error` frame and the socket stays open. Only the author or an administrator deletes a message.
 - Mail (`/api/mail/*`): agent tokens are refused on every route, including `taosctl mail` run with one, until a mail grant exists.
 - `GET /api/dashboard/activity`: the caller's own and broadcast notifications only.
+- `GET /api/preferences/taos_agent` never returns the model key; saving the namespace without it keeps it.
