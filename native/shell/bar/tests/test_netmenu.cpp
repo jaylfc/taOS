@@ -8,6 +8,7 @@
 #include <QtTest>
 
 #include "bluezclient.h"
+#include "fakebluez.h"
 #include "fakenm.h"
 #include "menuhost.h"
 #include "network.h"
@@ -240,6 +241,34 @@ private slots:
         for (const QString &s : shown)
             QVERIFY2(!s.contains(QStringLiteral("manag"), Qt::CaseInsensitive) && !s.contains(QStringLiteral("another program"), Qt::CaseInsensitive)
                      && !s.contains(QStringLiteral("permission"), Qt::CaseInsensitive), qPrintable(s));
+    }
+    // The bar has one network icon: the Bluetooth page is one named, keyboard-reachable row away, and back again.
+    void bluetooth_is_its_own_page_with_its_switch() {
+        const auto one = [this](const QString &name) -> QQuickItem * {
+            QList<QQuickItem *> out;
+            collect(view->rootObject(), [&](QQuickItem *i) { return i->objectName() == name && i->isVisible(); }, out);
+            return out.isEmpty() ? nullptr : out.first();
+        };
+        const auto press = [this](QQuickItem *i) {
+            i->forceActiveFocus(Qt::TabFocusReason);
+            QTest::keyClick(view.get(), Qt::Key_Return);
+        };
+        QDBusConnection bzBus = bus.connect(QStringLiteral("bz"));   // each fake owns "/" on its connection
+        FakeBluez bz(bzBus);
+        QVERIFY(bzBus.registerService(QStringLiteral("org.bluez")));
+        bzc->start();
+        QTRY_VERIFY(one(QStringLiteral("pageSwitch-wifi")));
+        QVERIFY(!one(QStringLiteral("pageSwitch-bluetooth")));
+        QTRY_VERIFY(one(QStringLiteral("bluetoothPage")));
+        QCOMPARE(QAccessible::queryAccessibleInterface(one(QStringLiteral("bluetoothPage")))->role(), QAccessible::Button);
+        press(one(QStringLiteral("bluetoothPage")));
+        QTRY_VERIFY(one(QStringLiteral("pageSwitch-bluetooth")));
+        QVERIFY(!one(QStringLiteral("pageSwitch-wifi")));
+        QQuickItem *back = one(QStringLiteral("panelBack"));
+        QVERIFY(back);
+        press(back);
+        QTRY_VERIFY(one(QStringLiteral("pageSwitch-wifi")));
+        bzBus.unregisterService(QStringLiteral("org.bluez"));
     }
     // One row and one switch per cable port, also for a port NetworkManager does not run.
     void every_port_has_a_row_and_a_working_switch_data() {

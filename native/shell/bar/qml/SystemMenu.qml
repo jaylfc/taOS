@@ -10,6 +10,9 @@ MenuFrame {
     id: root
     objectName: "systemMenu"
     anchorLeft: true
+    padding: 8  // a menu, tighter and less round than the panels
+    rowSpacing: 2
+    panelRadius: Math.round(14 * Theme.radiusScale)
     panelWidth: width > 0 && width < 480 ? width - 16 : 276
     title: qsTr("taOS menu")
     dismissible: subview === "" && SystemMenu.armedAction === ""
@@ -71,18 +74,21 @@ MenuFrame {
         spacing: 2
 
         MenuRow {
+            plain: true
             objectName: "sysRow_about"
             visible: SystemMenu.hasAbout
             title: qsTr("About this computer")
             onActivated: SystemMenu.openAbout()
         }
         MenuRow {
+            plain: true
             objectName: "sysRow_settings"
             visible: SystemMenu.hasSettings
             title: qsTr("Settings")
             onActivated: SystemMenu.openSettings()
         }
         MenuRow {
+            plain: true
             objectName: "sysRow_updates"
             visible: SystemMenu.hasUpdates
             title: qsTr("Updates")
@@ -91,7 +97,6 @@ MenuFrame {
             trailing: Rectangle {
                 objectName: "updatesBadge"
                 visible: SystemMenu.updateAvailable
-                anchors.verticalCenter: parent ? parent.verticalCenter : undefined
                 width: 8
                 height: 8
                 radius: 4
@@ -99,6 +104,7 @@ MenuFrame {
             }
         }
         MenuRow {
+            plain: true
             objectName: "sysRow_store"
             visible: SystemMenu.hasStore
             title: qsTr("Store")
@@ -111,6 +117,7 @@ MenuFrame {
         }
 
         MenuRow {
+            plain: true
             objectName: "sysRow_recent"
             visible: SystemMenu.hasRecent
             title: qsTr("Recent items")
@@ -124,6 +131,7 @@ MenuFrame {
             }
         }
         MenuRow {
+            plain: true
             objectName: "sysRow_forcequit"
             visible: SystemMenu.hasForceQuit
             title: qsTr("Force quit")
@@ -151,12 +159,14 @@ MenuFrame {
         }
 
         MenuRow {
+            plain: true
             objectName: "sysRow_sleep"
             visible: SystemMenu.canSleep
             title: qsTr("Sleep")
             onActivated: SystemMenu.sleep()
         }
         MenuRow {
+            plain: true
             id: restartRow
             objectName: "sysRow_restart"
             visible: SystemMenu.canRestart
@@ -168,6 +178,7 @@ MenuFrame {
             }
         }
         MenuRow {
+            plain: true
             id: shutdownRow
             objectName: "sysRow_shutdown"
             visible: SystemMenu.canShutdown
@@ -185,12 +196,14 @@ MenuFrame {
         }
 
         MenuRow {
+            plain: true
             objectName: "sysRow_lock"
             visible: SystemMenu.canLock
             title: qsTr("Lock screen")
             onActivated: SystemMenu.lockScreen()
         }
         MenuRow {
+            plain: true
             id: signoutRow
             objectName: "sysRow_signout"
             visible: SystemMenu.canSignOut
@@ -216,6 +229,7 @@ MenuFrame {
         spacing: 2
 
         MenuRow {
+            plain: true
             objectName: "recentBack"
             title: qsTr("‹ Recent items")
             emphasized: true
@@ -225,6 +239,7 @@ MenuFrame {
         Repeater {
             model: SystemMenu.recentItems
             delegate: MenuRow {
+                plain: true
                 required property var modelData
                 title: modelData.title || ""
                 subtitle: modelData.subtitle || ""
@@ -233,6 +248,7 @@ MenuFrame {
         }
         Divider { visible: SystemMenu.recentItems.length > 0 }
         MenuRow {
+            plain: true
             objectName: "recentClear"
             visible: SystemMenu.recentItems.length > 0
             title: qsTr("Clear recent items")

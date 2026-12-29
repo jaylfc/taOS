@@ -118,7 +118,7 @@ Item {
         // Magnification: grows towards the pointer, away from the screen edge. Off under reduced motion; never the clock, status, pill or metric islands.
         readonly property real along: slot.geom.main + slot.geom.length / 2
         readonly property real mag: (Dock.magnify && !Theme.reduceMotion && !slot.isClock && !slot.isStatus && !slot.isPill && !slot.isMetric && host.ptrMain > -5000)
-            ? 1 + 0.55 * Math.exp(-Math.pow((along - host.ptrMain) / (Dock.cell * 1.25), 2)) : 1
+            ? 1 + Dock.magnifyLevel / 100 * Math.exp(-Math.pow((along - host.ptrMain) / (Dock.cell * 1.25), 2)) : 1
         readonly property bool appHover: !slot.cells && !slot.isClock && !slot.isStatus && !slot.isPill && !slot.isMetric && slot.hovered && !slot.dragging && !Theme.reduceMotion && !Dock.magnify
         readonly property real targetLift: Theme.reduceMotion ? 0
             : slot.cells ? (slot.hovered ? 3 : 0)
@@ -160,7 +160,7 @@ Item {
             visible: slot.isClock
             vertical: Dock.vertical
             anchors.fill: parent
-            anchors.margins: 4
+            anchors.margins: Math.round(4 * Dock.unit)
         }
         Rectangle {
             visible: slot.isStatus
@@ -170,11 +170,14 @@ Item {
             border.width: (!slot.cells && slot.kbd) ? 2 : 0
             border.color: Theme.focusRing
             Behavior on color { enabled: !Theme.reduceMotion; ColorAnimation { duration: 120 } }
-            StatusFace {
+            StatusFace {   // drawn at the 28 px size, then scaled with the dock
                 id: statusFace
                 visible: slot.isStatus
                 vertical: Dock.vertical
-                anchors.fill: parent
+                anchors.centerIn: parent
+                width: parent.width / Dock.unit
+                height: parent.height / Dock.unit
+                scale: Dock.unit
             }
         }
         Rectangle {
@@ -184,12 +187,16 @@ Item {
             color: "transparent"
             border.width: (!slot.cells && slot.kbd && !Dock.pillExpanded) ? 2 : 0
             border.color: Theme.focusRing
-            PillFace {
+            PillFace {   // the island scales with the dock; the open card is a panel and keeps its size
                 id: pillFace
+                readonly property real k: Dock.pillExpanded ? 1 : Dock.unit
                 visible: slot.isPill
                 vertical: Dock.vertical
                 keyboardFocused: slot.kbd
-                anchors.fill: parent
+                anchors.centerIn: parent
+                width: parent.width / k
+                height: parent.height / k
+                scale: k
             }
         }
         Rectangle {
@@ -203,7 +210,10 @@ Item {
                 visible: slot.isMetric
                 metricId: slot.itemId
                 vertical: Dock.vertical
-                anchors.fill: parent
+                anchors.centerIn: parent
+                width: parent.width / Dock.unit
+                height: parent.height / Dock.unit
+                scale: Dock.unit
             }
         }
         Rectangle {   // cells: a small tick under a running app's cell
@@ -217,9 +227,11 @@ Item {
         Rectangle {   // running (4x3), focused (14x3 accent), wants attention (14x3 amber)
             objectName: "appIndicator"
             visible: !slot.cells && slot.kind === "app" && (slot.running || slot.urgent)
-            width: Dock.vertical ? 3 : ((slot.focused || slot.urgent) ? 14 : 4)
-            height: Dock.vertical ? ((slot.focused || slot.urgent) ? 14 : 4) : 3
-            radius: 2
+            readonly property int thick: Math.max(2, Math.round(3 * Dock.unit))
+            readonly property int extent: Math.max(3, Math.round(((slot.focused || slot.urgent) ? 14 : 4) * Dock.unit))
+            width: Dock.vertical ? thick : extent
+            height: Dock.vertical ? extent : thick
+            radius: thick / 2
             color: slot.urgent ? Theme.attention : slot.focused ? Theme.accent : Theme.textSecondary
             x: Dock.vertical ? (Dock.position === "left" ? 2 : slot.width - width - 2) : (slot.width - width) / 2
             y: Dock.vertical ? (slot.height - height) / 2 : slot.height - height - 2

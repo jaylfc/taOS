@@ -24,6 +24,7 @@
 #include "soundengine.h"
 #include "toastsettings.h"
 #include "battery.h"
+#include "brightness.h"
 #include "pulsebackend.h"
 #include "clock.h"
 #include "displaycontroller.h"
@@ -194,6 +195,8 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "DockPresence", &dockPresence);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Workspaces", &workspaces);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Display", &display);
+    Brightness brightness;   // the display menu's slider; it reads when the menu opens
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Brightness", &brightness);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", &theme);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Themes", &themes);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Clock", &clock);

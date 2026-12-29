@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Dev tool: renders the dock (and its menu or settings popover) offscreen with fixture windows.
-//   dockshot out.png [--scene dock|menu|taskbar-menu|settings] [--position bottom|left|right] [--attached] [--size small|medium|large]
+//   dockshot out.png [--scene dock|menu|taskbar-menu|settings] [--position bottom|left|right] [--attached] [--size small|medium|large|20..64]
 //            [--light] [--theme id] [--magnify] [--size-px WxH]
 //            [--app key]            the menu of this dock item (default: Activity), found by key, not by position
 //            [--windows single|several]   Activity with one window or with two (default several)
@@ -110,7 +110,9 @@ int main(int argc, char **argv) {
     cfg.position = opt("--position", QStringLiteral("bottom"));
     cfg.attached = a.contains(QLatin1String("--attached"));
     cfg.size = opt("--size", QStringLiteral("small"));
-    cfg.magnify = a.contains(QLatin1String("--magnify"));
+    // --magnify alone is `true`; --magnify 0..100 the level.  --pointer 0..1 rests the pointer that far along the strip
+    cfg.magnify = !a.contains(QLatin1String("--magnify")) ? QStringLiteral("false")
+                  : DockValues::magnifyLevel(opt("--magnify", QString())) >= 0 ? opt("--magnify", QString()) : QStringLiteral("true");
     if (const QString zs = opt("--zone-style", QString()); !zs.isEmpty()) cfg.zoneStyle = zs;
     if (a.contains(QLatin1String("--clock"))) { DockZones::addItem(&cfg.zones, QStringLiteral("custom"), QStringLiteral("clock"), -1, nullptr); cfg.zonesSet = true; }
     DockConfigFile::write(tmp.path() + QStringLiteral("/dock.json"), cfg);
@@ -296,6 +298,14 @@ int main(int argc, char **argv) {
             return false;
         };
         if (!ring(v.rootObject())) fprintf(stderr, "no position bar to focus\n");
+    });
+    if (const QString at = opt("--pointer", QString()); !at.isEmpty()) QTimer::singleShot(400, [&, at] {
+        std::function<QQuickItem *(QQuickItem *)> find = [&](QQuickItem *i) -> QQuickItem * {
+            if (i->objectName() == QLatin1String("dock")) return i;
+            for (QQuickItem *c : i->childItems()) if (QQuickItem *f = find(c)) return f;
+            return nullptr;
+        };
+        if (QQuickItem *d = find(v.rootObject())) d->setProperty("ptrMain", at.toDouble() * dock.layout().stripMain);
     });
     QTimer::singleShot(900, [&] {
         const QImage img = v.grabWindow();

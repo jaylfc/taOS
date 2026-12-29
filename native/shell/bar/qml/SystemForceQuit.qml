@@ -11,6 +11,7 @@ Column {
     signal back()
 
     MenuRow {
+        plain: true
         objectName: "forceQuitBack"
         title: qsTr("‹ Force quit")
         emphasized: true
@@ -34,6 +35,7 @@ Column {
         model: SystemMenu.runningWindows
         delegate: MenuRow {
             id: row
+            plain: true
             required property var modelData
             objectName: "quitRow_" + modelData.id
             title: modelData.title || ""
@@ -43,7 +45,6 @@ Column {
             trailing: PillButton {
                 id: button
                 objectName: "quitButton_" + row.modelData.id
-                anchors.verticalCenter: parent ? parent.verticalCenter : undefined
                 text: row.modelData.stuck ? qsTr("Force quit") : qsTr("Quit")
                 accessibleName: row.modelData.stuck ? qsTr("Force quit %1").arg(row.title)
                                                     : qsTr("Quit %1").arg(row.title)

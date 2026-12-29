@@ -24,7 +24,7 @@ Item {
     readonly property bool hasBattery: typeof Battery !== "undefined" && Battery !== null
     readonly property bool showBattery: hasBattery && Battery.present
     // 14 px at default Theme.fontSize (13), scaling proportionally with the user's text size.
-    readonly property int labelPx: Math.max(11, Math.round(Theme.fontSize * 14 / 13))
+    readonly property int labelPx: Math.max(Dock.minText, 11, Math.round(Theme.fontSize * 14 / 13))
 
     component LineGlyph: Item {
         id: g
@@ -149,7 +149,7 @@ Item {
                 font.pixelSize: st.labelPx
                 font.weight: Font.DemiBold
                 font.features: { "tnum": 1 }
-                renderType: Text.NativeRendering
+                renderType: Dock.unit === 1 ? Text.NativeRendering : Text.QtRendering
             }
         }
 
@@ -177,7 +177,7 @@ Item {
                 font.pixelSize: st.labelPx
                 font.weight: Font.DemiBold
                 font.features: { "tnum": 1 }
-                renderType: Text.NativeRendering
+                renderType: Dock.unit === 1 ? Text.NativeRendering : Text.QtRendering
             }
         }
     }
@@ -232,10 +232,10 @@ Item {
                 text: st.showAudio ? (Audio.muted ? qsTr("Mute") : (Audio.percent + " %")) : ""
                 color: (st.showAudio && Audio.muted) ? st.mutedInk : st.ink
                 font.family: st.fontFamily
-                font.pixelSize: Math.max(9, st.labelPx - 1)
+                font.pixelSize: Math.max(Dock.minText, st.labelPx - 1)
                 font.weight: Font.DemiBold
                 font.features: { "tnum": 1 }
-                renderType: Text.NativeRendering
+                renderType: Dock.unit === 1 ? Text.NativeRendering : Text.QtRendering
             }
         }
     }

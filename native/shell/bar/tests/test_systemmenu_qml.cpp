@@ -4,6 +4,7 @@
 #include <QQuickItem>
 #include <QQuickView>
 #include <QtQml>
+#include <memory>
 
 #include "audio.h"
 #include "bluezclient.h"
@@ -164,6 +165,21 @@ private slots:
         QTest::qWait(50);
         click(QStringLiteral("quitButton_3"));
         QCOMPARE(m_fake->killed, QList<qint64>{kFakePid});
+    }
+
+    void menuRowsArePlainAndPanelRowsKeepTheirIcon() {
+        start();
+        QQuickItem *row = item(QStringLiteral("sysRow_sleep"));
+        QCOMPARE(row->height(), 36.0);
+        QVERIFY(!find(row, QStringLiteral("rowIcon"))->isVisible());
+        QQmlComponent ordinary(m_view->engine());
+        ordinary.setData("import Taos.Bar\nMenuRow { width: 300; title: \"Home\" }",
+                         QUrl::fromLocalFile(QStringLiteral(TAOS_BAR_QML_DIR "/inline.qml")));
+        std::unique_ptr<QQuickItem> other(qobject_cast<QQuickItem *>(ordinary.create()));
+        QVERIFY2(other, qPrintable(ordinary.errorString()));
+        other->setParentItem(m_view->rootObject());
+        QVERIFY(find(other.get(), QStringLiteral("rowIcon"))->isVisible());
+        QVERIFY(other->height() >= 46);
     }
 
     void withOnlyActivityTheRowOpensActivity() {

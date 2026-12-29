@@ -77,7 +77,7 @@ private slots:
             QCOMPARE(Layout::pillPadding, 14);
             QCOMPARE(Layout::pillGap, 9);
             QCOMPARE(l.zoneRects.size(), 2);
-            QCOMPARE(l.zoneRects[1].x() - (l.zoneRects[0].x() + l.zoneRects[0].width()), 9);
+            QCOMPARE(l.zoneRects[1].x() - (l.zoneRects[0].x() + l.zoneRects[0].width()), qRound(9 * c.icon / 28.0));   // gaps scale with the icons
             QCOMPARE(l.zoneRects[0].height(), c.cross);
         }
     }

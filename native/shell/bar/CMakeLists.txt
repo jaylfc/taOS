@@ -46,6 +46,22 @@ qt_add_resources(taos-bar bar_resources
         qml/BatteryIcon.qml
         qml/NetMenu.qml
         qml/NetMenuBody.qml
+        qml/PanelHeader.qml
+        qml/PanelSlider.qml
+        qml/ScrollPanel.qml
+        qml/SectionLabel.qml
+        qml/PanelNote.qml
+        qml/Choice.qml
+        qml/WifiNetworks.qml
+        qml/EthernetPorts.qml
+        qml/BluetoothDevices.qml
+        qml/AudioChoiceRow.qml
+        qml/BtAudioDevice.qml
+        qml/AudioProfiles.qml
+        qml/AudioInput.qml
+        qml/AudioPairing.qml
+        qml/DisplayTrial.qml
+        qml/DisplayOutput.qml
         qml/MenuPanel.qml
         qml/MenuRow.qml
         qml/MenuSwitch.qml
@@ -66,6 +82,7 @@ qt_add_resources(taos-bar bar_resources
         qml/AppearanceSection.qml
         qml/MenuFrame.qml
         qml/LevelSlider.qml
+        qml/ThickSlider.qml
         qml/LevelMeter.qml
         qml/DeviceGlyph.qml
         qml/BtRequestCard.qml
@@ -141,6 +158,14 @@ target_link_libraries(test_netmenu PRIVATE taosbar_core taosplugins_core Qt6::Qu
 target_compile_definitions(test_netmenu PRIVATE TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}" TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
 add_test(NAME test_netmenu COMMAND test_netmenu)
 set_tests_properties(test_netmenu PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 200)
+
+# The display menu through DisplayMenu.qml: brightness, segmented choices.
+qt_add_executable(test_panels tests/test_panels.cpp src/menuhost.cpp src/menuhost.h)
+target_link_libraries(test_panels PRIVATE taosbar_core taosplugins_core Qt6::Quick Qt6::Qml Qt6::Test Qt6::DBus)
+target_include_directories(test_panels PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../display/tests)
+target_compile_definitions(test_panels PRIVATE TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_DISPLAY_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/../display/tests/fixtures")
+add_test(NAME test_panels COMMAND test_panels)
+set_tests_properties(test_panels PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
 
 # Real QML offscreen blur-panel tests for Osd.qml and MenuFrame.qml, plus BarManager::showOsd -> taos-pilld.
 qt_add_executable(test_bar_glass tests/test_bar_glass.cpp src/barmanager.cpp src/barmanager.h src/menuhost.cpp src/menuhost.h)
