@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "dbusmenuclient.h"
 
+#include <QDBusVariant>
 #include <QDBusMetaType>
 
 DBusMenuClient::DBusMenuClient(const QDBusConnection &bus, const QString &service, const QString &path, QObject *parent)
@@ -119,8 +120,9 @@ void DBusMenuClient::onAboutToShowReply(const QDBusPendingCall &pc, int parentId
 
 void DBusMenuClient::sendEvent(int id, const QString &eventId, const QVariant &data, uint timestamp) {
     QDBusMessage msg = QDBusMessage::createMethodCall(m_service, m_path, QLatin1String(IFACE), QStringLiteral("Event"));
-    QVariant d = data.isValid() ? data : QVariant(QString());
-    msg.setArguments({id, eventId, d, timestamp});
+    // The data is a D-Bus variant ("v"): a bare string makes the signature "issu", which no toolkit answers to.
+    const QDBusVariant d(data.isValid() ? data : QVariant(QString()));
+    msg.setArguments({id, eventId, QVariant::fromValue(d), timestamp});
     QDBusPendingCall pc = m_bus.asyncCall(msg, MenuCaps::EventTimeoutMs);
     auto *w = new QDBusPendingCallWatcher(pc, this);
     connect(w, &QDBusPendingCallWatcher::finished, this, [this, w]() {

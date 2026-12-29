@@ -312,3 +312,7 @@ says why: `bin/taos-session-select` (it chose between sway and KWin; the login n
 `taos-kwin-session` directly) and the compiled `bin/taos-kwin-swaybg` (built by `swaybg/build.sh`).
 `swaybg/build.sh` has been checked as far as the pinned download and the patch, not built end to end
 (no meson on the machine this was written on).
+
+`tests/bar-menus/` runs the top bar's menus with a real Qt Widgets program in a real KWin (CI job `kwin-window-fit`):
+the program registers its menu, the bar pairs it with the right window, a row runs, the keyboard returns, a second
+window has its own menu, and with no bar (or other programs' menus off) the menu stays in the window.

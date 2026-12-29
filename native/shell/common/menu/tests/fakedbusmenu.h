@@ -166,6 +166,11 @@ private:
     }
 
     void handleEvent(const QDBusMessage &m) {
+        // As a real toolkit does: a call with other argument types finds no method at all.
+        if (m.signature() != QLatin1String("isvu")) {
+            send(m.createErrorReply(QDBusError::UnknownMethod, QStringLiteral("Event takes isvu, not ") + m.signature()));
+            return;
+        }
         const QList<QVariant> a = m.arguments();
         EventRecord rec;
         rec.id = a.value(0).toInt();
