@@ -126,17 +126,54 @@ describe("SecretsApp audit log", () => {
 
   it("clears a deleted secret's audit state so a same-name secret does not inherit it", async () => {
     const secretA = { id: 1, name: "KEY_A", category: "api-key", description: "a", agents: [] };
+    let items: Array<Record<string, unknown>> = [secretA];
     vi.stubGlobal(
       "fetch",
-      mockFetch({
-        "/api/secrets": { ok: true, body: [secretA] },
-        "/api/secrets/1/audit": {
+      vi.fn().mockImplementation((input: string, init?: RequestInit) => {
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (input === "/api/secrets" && method === "GET") {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            headers: { get: () => "application/json" },
+            json: () => Promise.resolve(items),
+          });
+        }
+        if (input === "/api/secrets/KEY_A" && method === "DELETE") {
+          items = [];
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            headers: { get: () => "application/json" },
+            json: () => Promise.resolve({ status: "deleted" }),
+          });
+        }
+        if (input === "/api/secrets" && method === "POST") {
+          items = [{ id: 2, name: "KEY_A", category: "api-key", description: "", agents: [] }];
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            headers: { get: () => "application/json" },
+            json: () => Promise.resolve({ id: 2, status: "created" }),
+          });
+        }
+        if (input === "/api/secrets/1/audit") {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            headers: { get: () => "application/json" },
+            json: () =>
+              Promise.resolve([
+                { id: 1, secret_id: 1, agent_name: "agent-a", read_at: 1700000000, source: "agent" },
+              ]),
+          });
+        }
+        return Promise.resolve({
           ok: true,
-          body: [
-            { id: 1, secret_id: 1, agent_name: "agent-a", read_at: 1700000000, source: "agent" },
-          ],
-        },
-        "*": { ok: true, body: {} },
+          status: 200,
+          headers: { get: () => "application/json" },
+          json: () => Promise.resolve({}),
+        });
       }),
     );
     render(<SecretsApp windowId="win-1" />);
@@ -146,8 +183,9 @@ describe("SecretsApp audit log", () => {
     await waitFor(() => expect(screen.getByText("agent-a")).toBeTruthy());
 
     fireEvent.click(screen.getByLabelText(/delete key_a/i));
+    fireEvent.click(screen.getByRole("button", { name: /^delete$/i }));
     await flush();
-    expect(screen.queryByText("KEY_A")).toBeNull();
+    await waitFor(() => expect(screen.queryByText("KEY_A")).toBeNull());
 
     // Recreate a secret with the same name: it must not open with the
     // deleted secret's access log already showing.
