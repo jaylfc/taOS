@@ -921,11 +921,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         app.state.todo_store = todo_store
         app.state.coding_launcher = coding_launcher
         projects_root.mkdir(parents=True, exist_ok=True)
-        try:
-            from tinyagentos.userspace.seed import seed_bundled_apps
-            await seed_bundled_apps(userspace_apps, data_dir / "apps")
-        except Exception:
-            logger.warning("bundled app seeding failed", exc_info=True)
+        from tinyagentos.userspace.seed import seed_at_boot
+        await seed_at_boot(userspace_apps, data_dir / "apps")
         mcp_supervisor = MCPSupervisor(mcp_store, catalog=registry, notif_store=notif_store, secrets_store=secrets_store)
         app.state.mcp_supervisor = mcp_supervisor
         # The marketplace uninstall path delegates to the supervisor (it drops
