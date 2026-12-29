@@ -67,6 +67,16 @@ describe("the restart dialog", () => {
     expect(document.activeElement).toBe(button);
   });
 
+  it("closes an open menu with its window and does not bring it back", async () => {
+    const w = await openWindow();
+    fireEvent.contextMenu(screen.getByRole("heading", { level: 1 }));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    w.minimise();
+    expect(screen.queryByRole("menu")).toBeNull();
+    w.restore();
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
   it("does not lose a restart that is under way, nor take the focus while hidden", async () => {
     const w = await openWindow();
     ask();
