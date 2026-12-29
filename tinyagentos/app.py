@@ -833,6 +833,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             agent_model_key_store, cluster_pairing_store,
             worker_registry_store, capability_map_store, metrics_store,
             notif_store, notif_push_store, secrets_store, sso_store, cluster_service_store,
+            cluster_update_store,
         ])
         app.state.user_shares = user_shares_store
         app.state.sharing_grants = sharing_grants_store
@@ -1882,6 +1883,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             notifications=getattr(app.state, "notifications", None),
         )
         logger.info("startup complete — accepting requests")
+        await start_cluster_updates(app)
 
         # Desktop single sign-on socket. Never fatal. The cluster-SSO remote
         # issuer is wired inside the helper (file-size ratchet, tsk-fmz7xa).
@@ -2091,6 +2093,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await password_reset_store.close()
         await cluster_pairing_store.close()
         await cluster_service_store.close()
+        await cluster_update_store.close()
         await agent_registry_store.close()
         await agent_view_store.close()
         await github_identities_store.close()
@@ -2423,6 +2426,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.cluster_pairing = cluster_pairing_store
     from tinyagentos.cluster.service_registry import init_cluster_services
     cluster_service_store = init_cluster_services(app, data_dir, config.server)
+    from tinyagentos.cluster_update.wiring import init_cluster_updates, start_cluster_updates
+    cluster_update_store = init_cluster_updates(app, data_dir)  # a ClusterUpdateStore
     app.state.ble_pairing = ble_pairing_manager
     app.state.capability_map = capability_map_store
     app.state.council_roles = council_role_registry

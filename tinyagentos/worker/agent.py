@@ -20,6 +20,7 @@ from tinyagentos.cluster.gpu_device_probe import (
 )
 from tinyagentos.cluster.worker_protocol import WORKER_HEARTBEAT_INTERVAL_S
 from tinyagentos.hardware import METAL_RESOURCE_NAME
+from tinyagentos.worker import update_requests
 from tinyagentos.worker.storage_backup_marker import delete_storage_backup_marker, read_storage_backup_marker
 
 if TYPE_CHECKING:
@@ -1215,10 +1216,12 @@ class WorkerAgent:
                 "generation": self._generation,
                 "services": self._load_service_gate().heartbeat_services() if self._link_offered else [],
             }
-            # Attach worker update-check state so the controller surfaces it
-            # in the Resource Manager / cluster view.
-            if self._update_service is not None:
-                payload["update_state"] = self._update_service.get_state()
+            # Which version runs and how the last update order ended, with the
+            # update-check state beside it (Resource Manager / cluster view).
+            payload["update_state"] = {
+                **(self._update_service.get_state() if self._update_service is not None else {}),
+                **await asyncio.to_thread(update_requests.report, self._state_dir),
+            }
             body = _json.dumps(payload).encode()
             auth_headers = sign_request_headers(self._signing_key, self.name, "POST", path, body)
             auth_headers["content-type"] = "application/json"
@@ -1244,6 +1247,7 @@ class WorkerAgent:
                                 "heartbeat response stopped echoing generation - "
                                 "split-brain layer-2 protection may be degraded"
                             )
+                        update_requests.accept(self._state_dir, resp_json.get("update_request"))
                         request = resp_json.get("benchmark_request")
                         self._last_heartbeat_request = request if isinstance(request, dict) else None
                     except Exception as exc:  # noqa: BLE001
@@ -1380,12 +1384,15 @@ class WorkerAgent:
                 agent=self,
                 state_dir=self._state_dir,
                 graceful=graceful,
+                commit=trigger.get("commit"),
             )
             if not result.get("ok"):
+                update_requests.finish(self._state_dir, "failed", str(result.get("error", "unknown")))
                 logger.error(
                     "self-update: update failed: %s", result.get("error", "unknown")
                 )
-        except Exception:
+        except Exception as exc:
+            update_requests.finish(self._state_dir, "failed", f"{type(exc).__name__}: {exc}")
             logger.error("self-update: update threw exception", exc_info=True)
 
         # The update reached a terminal state. A cancellation skips this on
@@ -1413,12 +1420,17 @@ class WorkerAgent:
             logger.warning("claimed update trigger unreadable — removing")
             claimed_path.unlink(missing_ok=True)
             return
+        if trigger.get("requested_by") == "controller" and update_requests.settled(self._state_dir):
+            # It ended (and was reported); only the clean-up was cut off by the restart.
+            claimed_path.unlink(missing_ok=True)
+            return
         if attempts >= UPDATE_TRIGGER_MAX_ATTEMPTS:
             logger.error(
                 "self-update: giving up on %s after %d interrupted attempts",
                 trigger.get("target_ref", "?"), attempts,
             )
             claimed_path.unlink(missing_ok=True)
+            update_requests.finish(self._state_dir, "failed", "the update was interrupted every time")
             await self.notify_drain_complete()
             return
         logger.warning(

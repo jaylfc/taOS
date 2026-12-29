@@ -1558,6 +1558,56 @@ minted (node sign-in, the controller's own screen or its desktop sign-in
 socket); a browser, a bearer token or an agent gets `null` in the first three.
 It is for display and grants nothing.
 
+## Update everything (`/api/updates/plan`)
+
+One saved plan brings the controller and then every worker to one exact commit,
+one device at a time (`tinyagentos/cluster_update/`, state in
+`<data>/cluster_updates.db`). Desktops and phones are not part of it yet.
+
+- `GET /api/updates/plan`: `{plan, active, preview}`. `plan` is the one that is
+  going or ended last, `preview` what a new one would do. Every signed-in caller
+  and every agent may read it, a registry JWT included (no scope needed).
+- `POST /api/updates/plan` (starts one, or gives back the one that is going:
+  `created` says which), `/retry` `{device?}`, `/leave-out` `{device}`, `/stop`:
+  admin session or the host's local token. **An agent gets 403 on all four: ask
+  the owner in Decisions.** The body of a request never stands in for that yes.
+- Plan status: `running`, `paused` (a device failed or a question is open),
+  `waiting` (only devices that are off, or that a person must look at, are left),
+  `done`, `stopped`. At most one plan is not ended; the database enforces it.
+- Device state: `waiting`, `finishing its work`, `updating`, `checking`, `done`,
+  `waits until it is on`, `waits for a person`, `failed`, `left out`.
+  `went_back` on a failed device: `true` it runs its earlier version, `false` it
+  runs the new one, `null` unknown. `running` is the commit the device itself
+  reported last, `null` when it never said.
+- `done` needs the target (or something newer) from the device itself, its own
+  health answer, and every engine and service it offered before.
+- After a failure no later device is touched. Nothing is tried again by itself.
+- Event `updates.plan.changed` (`{plan_id}`) on the broadcast channel: read the
+  plan again. A paused plan is also a notification (source `updates.plan`), which
+  leaves every screen once a person answered.
+- Refusals carry `code`: `own_changes`, `old_workers_not_served` (send
+  `accept_old_workers_not_served: true` after the person agreed),
+  `version_unreachable`, `version_unknown`, `controller_first`, `in_hand`,
+  `nothing_to_retry`, `no_plan`, `unknown_device`, `changed`.
+
+**The worker's part.** A worker opens no port, so its order travels in the
+answer to its heartbeat: `update_request: {id, commit, branch}`, repeated until
+the heartbeat's `update_state.request.id` shows that it was taken.
+`update_state` further carries `commit` (what the process was started from),
+`boot` (one value per start), `machine` (a one-way mark: a worker on the
+controller's own computer is one row with it) and `request.state` (`accepted`,
+`success`, `rollback`, `failed`). A worker that sends no `commit` is shown as
+"waits for a person": its version is unknown, not old.
+
+**A release that cannot serve workers of the version before it** says so in
+`update-compat.json` at the root of the repository:
+`{"serves_previous_workers": false}`. No file means it can.
+
+`POST /api/cluster/workers/update-all` and `GET .../update-all/{job_id}` answer
+as before and are now a plan with the workers only, up to the commit the
+controller runs. New there: a failure ends the job, later workers are not
+touched. `taosctl update all | status | retry | leave-out | stop` wraps the plan.
+
 ## Lock-screen feed (`/api/cluster/lock-feed`, temporary until P3 sync)
 
 INTERIM SURFACE: Jay's Orange Pi (home controller) agents should appear on the

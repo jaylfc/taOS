@@ -37,6 +37,8 @@ def include_cluster_routers(app: FastAPI, deps: list) -> None:
 
     app.include_router(cluster_router, dependencies=deps)
     app.include_router(drain_router, dependencies=deps)
+    from tinyagentos.routes.cluster_update import router as cluster_update_router
+    app.include_router(cluster_update_router, dependencies=deps)
     app.include_router(lock_feed_router, dependencies=deps)
     # The worker link websocket takes no CSRF deps: its HMAC upgrade check and
     # in-session challenge (routes/cluster_link.py) are its only gate.

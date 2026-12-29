@@ -250,6 +250,7 @@ _AGENT_TOKEN_PATHS = (
     | _CONTAINER_REQUEST_PATHS
     | frozenset({
         "/api/agents/me/models",
+        "/api/updates/plan",  # reading only: the route verifies the token, deciding needs an admin
         "/api/agents/me/model",
         "/api/agents/directory",
         # An agent renews its own token here, so a token that has just lapsed

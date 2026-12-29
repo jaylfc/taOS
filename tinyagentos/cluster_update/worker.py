@@ -1,0 +1,143 @@
+"""A worker's step. The worker is told in the answer to its own heartbeat (it
+opens no port), does the update with its own self-update, and says afterwards
+which version it runs, whether it is healthy and what it offers.
+"""
+from __future__ import annotations
+
+from tinyagentos.cluster_update import git
+from tinyagentos.cluster_update.store import (
+    CHECKING, DONE, FINISHING, LEFT_OUT, OFF, PERSON, UPDATING)
+
+WORK_LIMIT = 30 * 60      # how long a job may go on before the person is asked
+GONE_AFTER = 2 * 60       # not heard from while its work ends: it was switched off
+SILENT_LIMIT = 15 * 60    # not heard from during the update (installing takes minutes)
+UPDATE_LIMIT = 30 * 60
+SETTLE = 2 * 60           # a restart may pass through the old version for a moment
+CHECK_LIMIT = 5 * 60
+START_GRACE = 60          # after the controller's own start, before "off" is said
+
+NO_VERSION = ("This worker does not say which version it runs, so it is not known whether it needs the update. "
+              "Run the worker installer once more on that computer; the plan then goes on with it by itself.")
+
+
+def order_of(plan: dict, step: dict) -> dict:
+    return {"id": f"{plan['id']}:{step['pos']}:{step['attempt']}",
+            "commit": plan["target"], "branch": plan["branch"]}
+
+
+def busy(updates, plan: dict, name: str) -> bool:
+    return any(n == name for n, _ in updates.work()) or plan["detail"].get("held", {}).get(name, 0) > updates.now()
+
+
+def heard(updates, step: dict) -> float:
+    report = updates.reports.get(step["name"])
+    return max(report.at if report else 0.0, step["since"], updates.started_at)
+
+
+async def ready(updates, plan: dict, step: dict) -> bool:
+    """Can this one be updated now? Settles the row when that is already known."""
+    name, now = step["name"], updates.now()
+    if await updates.worker_id(name) != step["device_id"]:
+        await updates.set_step(step, state=LEFT_OUT, since=now, reason="It is no longer part of the cluster.")
+        return False
+    worker = updates.cluster.get_worker(name)
+    status = worker.status if worker is not None else "offline"
+    report = updates.reports.get(name)
+    if status not in ("online", "update-available") or report is None:
+        starting = now - updates.started_at < START_GRACE and status in ("stale", "online", "update-available")
+        if not starting and step["state"] != OFF:
+            why = "It is on, but takes no work right now." if status in ("draining", "yielded") else ""
+            await updates.set_step(step, state=OFF, since=now, reason=why)
+        return False
+    if report.commit is None:
+        if step["state"] != PERSON:
+            await updates.set_step(step, state=PERSON, since=now, reason=NO_VERSION)
+        return False
+    how = await updates.compare(report.commit, plan["target"], plan["branch"])
+    if how in (git.SAME, git.NEWER):
+        await updates.set_step(step, state=DONE, running=report.commit, since=now, done_at=now, reason="")
+        return False
+    if how == git.OLDER:
+        return True
+    await updates.set_step(step, running=report.commit)
+    await updates.ask(plan, step, "It runs a version this update does not follow, or one that cannot be compared. "
+                                  "Nothing was changed on it.")
+    return False
+
+
+async def begin(updates, plan: dict, step: dict) -> None:
+    report, now = updates.reports[step["name"]], updates.now()
+    taken = await updates.set_step(
+        step, state=FINISHING, reason="", running=report.commit, from_commit=report.commit,
+        started_at=now, since=now, detail={"boot": report.boot, "services": sorted(report.services)})
+    if taken:
+        await updates.cluster.drain_worker(step["name"], graceful=True)   # no new work from here on
+
+
+async def on_heartbeat(updates, plan: dict, step: dict) -> dict | None:
+    """The order to hand over in the answer to this heartbeat, if it is time."""
+    order, report = order_of(plan, step), updates.reports[step["name"]]
+    if step["state"] == FINISHING and not plan["stopping"]:
+        # No await between "no work left" and "takes no work": nothing can slip in.
+        idle = not busy(updates, plan, step["name"])
+        updates.cluster.get_worker(step["name"]).status = "draining"
+        if idle and await updates.set_step(step, state=UPDATING, since=updates.now()):
+            return order
+    elif step["state"] == UPDATING and (report.order or {}).get("id") != order["id"]:
+        return order
+    return None
+
+
+async def go_on(updates, plan: dict, step: dict) -> None:
+    now, name = updates.now(), step["name"]
+    if step["state"] == FINISHING:
+        if now - step["since"] > WORK_LIMIT:
+            await updates.free(name)
+            await updates.ask(plan, step, "It is still at work after 30 minutes. The work goes on; "
+                                          "try again later or leave this worker out.")
+        elif now - heard(updates, step) > GONE_AFTER:
+            await updates.free(name)
+            await updates.set_step(step, state=OFF, since=now, reason="")
+        return
+
+    report = updates.reports.get(name)
+    if report is not None:
+        said = report.order if report.order and report.order["id"] == order_of(plan, step)["id"] else {}
+        old = report.commit == step["from_commit"]
+        if said.get("state") in ("rollback", "failed"):
+            await updates.set_step(step, running=report.commit)
+            await updates.fail(plan, step, f"The update did not work on it: {said['reason'] or 'no reason was given'}.",
+                               went_back=old if report.commit else None)
+            return
+        restarted = bool(report.boot) and report.boot != step["detail"].get("boot")
+        if restarted and report.commit:
+            how = await updates.compare(report.commit, plan["target"], plan["branch"])
+            if how in (git.SAME, git.NEWER):
+                await _check(updates, plan, step, report, said)
+                return
+            if now - report.boot_since > SETTLE:
+                await updates.set_step(step, running=report.commit)
+                await updates.fail(plan, step, "It came back with its earlier version." if old
+                                   else "It came back with a version that is not the one of this update.", went_back=old)
+                return
+    if now - heard(updates, step) > SILENT_LIMIT:
+        await updates.fail(plan, step, "It has not come back. Its state is unknown until it is heard from again.")
+    elif now - step["since"] > UPDATE_LIMIT:
+        await updates.fail(plan, step, "The update did not finish within 30 minutes.",
+                           went_back=(report.commit == step["from_commit"]) if report and report.commit else None)
+
+
+async def _check(updates, plan: dict, step: dict, report, said: dict) -> None:
+    """It runs the target. Done needs its own health answer and all it offered before."""
+    now = updates.now()
+    if step["state"] == UPDATING:
+        await updates.set_step(step, state=CHECKING, running=report.commit, since=now)
+        return
+    lost = set(step["detail"].get("services", ())) - report.services
+    healthy = said.get("state") == "success"
+    if healthy and not lost and updates.cluster.get_worker(step["name"]).status in ("online", "update-available"):
+        await updates.set_step(step, state=DONE, running=report.commit, since=now, done_at=now, reason="")
+    elif now - step["since"] > CHECK_LIMIT:
+        what = f"It no longer offers {', '.join(sorted(lost))}." if lost else "It did not say that it is healthy."
+        await updates.fail(plan, step, f"It runs the new version and stays on it, but not everything works. {what}",
+                           went_back=False)

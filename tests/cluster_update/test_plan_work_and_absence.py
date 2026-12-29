@@ -1,0 +1,174 @@
+"""Work goes first, a device that is off holds up nobody, and nobody goes backwards."""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from tinyagentos.cluster.worker_protocol import GpuLease
+
+pytestmark = pytest.mark.asyncio
+
+
+def _lease(farm, worker: str, seconds: float = 600) -> str:
+    cluster = farm.app.state.cluster_manager
+    import time
+
+    cluster._leases["l_1"] = GpuLease(  # noqa: SLF001
+        lease_id="l_1", resource_id=f"{worker}:gpu-cuda-0", caller="job",
+        expires_at=time.time() + seconds)
+    return "l_1"
+
+
+async def test_a_controller_that_has_the_target_is_not_touched(farm_factory, repo):
+    async with farm_factory(current=True) as farm:
+        one = await farm.worker("one")
+        await farm.press()
+        await farm.until("controller", "done")
+        await one.order()
+        assert farm.applied == []
+
+
+async def test_a_running_job_ends_first(farm_factory, repo):
+    async with farm_factory(current=True) as farm:
+        one = await farm.worker("one")
+        _lease(farm, "one")
+        await farm.press()
+        await farm.until("one", "finishing its work")
+        for _ in range(5):
+            assert await one.beat() is None, "an update was handed out under a running job"
+        # no new job may start on it meanwhile
+        claimed = await farm.app.state.cluster_manager.claim_lease("one:gpu-cuda-0", "other", 60)
+        assert claimed is None
+        farm.app.state.cluster_manager._leases.clear()  # noqa: SLF001
+        assert (await one.order())["commit"] == repo.target
+
+
+async def test_a_job_that_does_not_end_is_a_question_and_goes_on(farm_factory, repo):
+    async with farm_factory(current=True) as farm:
+        one = await farm.worker("one")
+        lease = _lease(farm, "one", 100000)
+        await farm.press()
+        await farm.until("one", "finishing its work")
+        farm.clock.ahead = 31 * 60
+        await one.beat()
+        row = await farm.until("one", "waits for a person")
+        assert "work" in row["reason"]
+        assert (await farm.plan())["status"] == "paused"
+        cluster = farm.app.state.cluster_manager
+        assert lease in cluster._leases, "the job was cut off"  # noqa: SLF001
+        assert await one.beat() is None
+        assert cluster.get_worker("one").status == "online", "it must take work again"
+
+
+async def test_work_known_before_the_controller_restarted_still_counts(farm_factory, repo):
+    async with farm_factory(real=True) as farm:
+        one = await farm.worker("one")
+        _lease(farm, "one", 600)
+        await farm.press()
+        await farm.until("controller", "updating")
+        for _ in range(100):
+            if farm.applied:
+                break
+            await asyncio.sleep(0.02)
+        await farm.restart()   # leases live in memory only
+        await one.beat()
+        await farm.until("one", "finishing its work")
+        assert await one.beat() is None
+        farm.clock.ahead = 700
+        assert (await one.order())["commit"] == repo.target
+
+
+async def test_a_worker_that_is_off_does_not_hold_up_the_others(farm_factory, repo):
+    async with farm_factory(current=True) as farm:
+        off = await farm.worker("off", load=0.0)
+        on = await farm.worker("on", load=0.9)
+        farm.app.state.cluster_manager.get_worker("off").status = "offline"
+        await farm.press()
+        await on.update_well()
+        await farm.until("on", "done")
+        assert (await farm.row("off"))["state"] == "waits until it is on"
+        assert (await farm.until_plan("waiting"))["status"] == "waiting"
+        # days later it is switched on, and gets the update by itself
+        farm.clock.ahead = 3 * 86400
+        await farm.quiet()
+        await off.update_well()
+        await farm.until_plan("done")
+
+
+async def test_a_plan_older_than_two_weeks_is_stopped(farm_factory, repo):
+    async with farm_factory(current=True) as farm:
+        off = await farm.worker("off")
+        farm.app.state.cluster_manager.get_worker("off").status = "offline"
+        await farm.press()
+        await farm.until_plan("waiting")
+        farm.clock.ahead = 15 * 86400
+        assert (await farm.until_plan("stopped"))["reason"]
+        assert await off.beat() is None
+
+
+async def test_a_worker_with_something_newer_is_left_as_it_is(farm_factory, repo):
+    async with farm_factory(current=True) as farm:
+        ahead = await farm.worker("ahead", load=0.0)
+        behind = await farm.worker("behind", load=0.9)
+        _lease(farm, "ahead")
+        await farm.press()
+        # while the plan is going, somebody brought it to a later release by hand
+        order = await behind.order()
+        ahead.commit = repo.commit("newer than the plan")
+        await ahead.beat()
+        await behind.take(order)
+        await behind.come_back(repo.target)
+        await farm.until("ahead", "done")
+        assert (await farm.row("ahead"))["running"] == ahead.commit
+        assert ahead.orders == [] and len(behind.orders) == 1
+
+
+async def test_a_worker_on_another_line_stops_the_plan_and_asks(farm_factory, repo):
+    side = repo.elsewhere()
+    async with farm_factory(current=True) as farm:
+        odd = await farm.worker("odd", commit=side)
+        await farm.press()
+        row = await farm.until("odd", "waits for a person")
+        assert (await farm.plan())["status"] == "paused"
+        assert row["reason"]
+        assert await odd.beat() is None
+
+
+async def test_a_worker_that_does_not_say_its_version_is_unknown_not_done(farm_factory, repo):
+    async with farm_factory(current=True) as farm:
+        mute = await farm.worker("mute", commit=None, load=0.0)
+        on = await farm.worker("on", load=0.9)
+        await farm.press()
+        row = await farm.until("mute", "waits for a person")
+        assert row["running"] is None and "version" in row["reason"]
+        assert await mute.beat() is None
+        await on.update_well()          # it holds up nobody
+        await farm.until("on", "done")
+        # brought up to date by hand, it now says so, and the plan sees it
+        mute.commit = repo.target
+        await mute.beat()
+        await farm.until_plan("done")
+
+
+async def test_the_controllers_own_worker_is_one_row(farm_factory, repo):
+    async with farm_factory(current=True) as farm:
+        same = farm.app.state.cluster_updates.machine = "same-computer"
+        mine = await farm.worker("mine", machine=same)
+        await farm.press()
+        await mine.update_well()
+        plan = await farm.until_plan("done")
+        assert [d["kind"] for d in plan["devices"]] == ["controller"]
+        assert len(mine.orders) == 1
+
+
+async def test_a_worker_removed_from_the_cluster_is_left_out(farm_factory, repo):
+    async with farm_factory(current=True) as farm:
+        await farm.worker("gone")
+        farm.app.state.cluster_manager.get_worker("gone").status = "offline"
+        await farm.press()
+        await farm.until("gone", "waits until it is on")
+        removed = await farm.client.delete("/api/cluster/workers/gone")
+        assert removed.status_code == 200, removed.text
+        await farm.until("gone", "left out")
+        await farm.until_plan("done")

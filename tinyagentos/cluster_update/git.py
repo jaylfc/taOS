@@ -1,0 +1,108 @@
+"""Which commit a plan aims at, and which of two commits is the newer one.
+
+The answers come from the controller's own checkout. Installs are shallow
+clones, so an older commit may be missing at first; it is fetched before the
+answer is "cannot tell". Cannot tell is never taken as "older".
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from pathlib import Path
+
+COMMIT = re.compile(r"^[0-9a-f]{40}$")
+SAME, OLDER, NEWER, APART, UNKNOWN = "same", "older", "newer", "apart", "unknown"
+COMPAT_FILE = "update-compat.json"
+_DEEPEN = "1000"
+
+
+class GitError(Exception):
+    """The version could not be read; the text says what happened."""
+
+
+async def run(cwd: Path, *args: str, timeout: float = 120) -> tuple[int, str]:
+    proc = await asyncio.create_subprocess_exec(
+        "git", *args, cwd=str(cwd),
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return -1, f"git {args[0]} did not finish within {timeout:.0f} s"
+    except asyncio.CancelledError:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+        raise
+    return proc.returncode or 0, out.decode("utf-8", errors="replace").strip()
+
+
+async def head(cwd: Path) -> str | None:
+    try:
+        rc, out = await run(cwd, "rev-parse", "HEAD", timeout=20)
+    except OSError:
+        return None
+    return out if rc == 0 and COMMIT.match(out) else None
+
+
+async def newest(cwd: Path, branch: str) -> str:
+    """The commit *branch* has on the remote right now."""
+    rc, out = await run(cwd, "fetch", "--quiet", "origin", "--", branch)
+    if rc != 0:
+        raise GitError(f"The newest version could not be fetched: {out[-300:]}")
+    rc, out = await run(cwd, "rev-parse", "FETCH_HEAD")
+    if rc != 0 or not COMMIT.match(out):
+        raise GitError("The newest version could not be read after the fetch.")
+    return out
+
+
+async def _has(cwd: Path, commit: str) -> bool:
+    return (await run(cwd, "cat-file", "-e", f"{commit}^{{commit}}"))[0] == 0
+
+
+async def _look(cwd: Path, commit: str, target: str) -> str:
+    if not (await _has(cwd, commit) and await _has(cwd, target)):
+        return UNKNOWN
+    for first, second, answer in ((commit, target, OLDER), (target, commit, NEWER)):
+        rc, _ = await run(cwd, "merge-base", "--is-ancestor", first, second)
+        if rc == 0:
+            return answer
+        if rc != 1:
+            return UNKNOWN
+    return APART
+
+
+async def compare(cwd: Path, commit: str, target: str, branch: str) -> str:
+    """How *commit* stands to *target*: same, older, newer, apart or unknown."""
+    if commit == target:
+        return SAME
+    if not (COMMIT.match(commit) and COMMIT.match(target)):
+        return UNKNOWN
+    answer = await _look(cwd, commit, target)
+    if answer in (OLDER, NEWER):
+        return answer
+    # Not settled yet: the branch may have moved on, or the history is cut short.
+    await run(cwd, "fetch", "--quiet", "origin", "--", branch)
+    answer = await _look(cwd, commit, target)
+    for _ in range(2):
+        if answer in (OLDER, NEWER) or (await run(cwd, "rev-parse", "--is-shallow-repository"))[1] != "true":
+            return answer
+        if (await run(cwd, "fetch", "--quiet", f"--deepen={_DEEPEN}", "origin", "--", branch, timeout=600))[0] != 0:
+            return UNKNOWN
+        answer = await _look(cwd, commit, target)
+    if answer == APART and (await run(cwd, "rev-parse", "--is-shallow-repository"))[1] == "true":
+        return UNKNOWN   # the common start may lie before the cut
+    return answer
+
+
+async def serves_previous_workers(cwd: Path, target: str) -> bool:
+    """False only when the release itself says that it cannot (its manifest)."""
+    rc, out = await run(cwd, "show", f"{target}:{COMPAT_FILE}")
+    if rc != 0:
+        return True
+    try:
+        return json.loads(out).get("serves_previous_workers", True) is not False
+    except (ValueError, AttributeError) as exc:
+        raise GitError(f"{COMPAT_FILE} of the new version cannot be read: {exc}") from exc
