@@ -1708,6 +1708,15 @@ inline `<script>` on an auth page is silently refused by the browser and the
 page renders perfectly while doing nothing. `test_script_is_never_inlined`
 guards this. Never "fix" a broken auth-page script by adding `unsafe-inline`.
 
+### The lock screen's picture
+
+The console lock page shows the desktop's wallpaper, or an own one, from the
+desktop settings: `PUT /api/desktop/settings` (administrator session, not part of
+the scoped registry JWT surface) takes `wallpaper`, `wallpaperScheme`, `lockOwn`
+and `lockWallpaper`. Only built-in pictures are drawn, by a name checked against
+the files on disk, and only on the console: no other caller is told which picture
+is set. Ids and behaviour: `docs/agent-manual/repo/20-wallpapers-themes.md`.
+
 ### CSRF and the sign-in routes
 
 `verify_csrf` is attached **router-wide** in `tinyagentos/routes/__init__.py`
@@ -4089,6 +4098,11 @@ address there. Add the line again afterwards.
 999 (lower goes first; anything else is refused with 422). It applies at once,
 without a restart. `GET /api/models/downloads` names each download with
 `download_id` and, for catalog models, `app_id`.
+
+A provider that is added, changed or removed (`POST`, `PATCH`, `DELETE`) counts for the next request, without
+a restart. The answer does not wait for the catalog probe: models and state appear in the backend catalog a
+moment later. A cloud provider's own model list is still read before the answer (`POST` without models, every
+`PATCH`). A change also ends the 30 second pause after a failure.
 
 It is deliberately NOT bare `/v1`: `/v1/models` and `/v1/chat/completions`
 are Agent-as-a-Model (consent-key auth, see `routes/agent_model_api.py`) and
