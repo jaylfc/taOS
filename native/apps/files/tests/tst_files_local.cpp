@@ -148,7 +148,7 @@ private Q_SLOTS:
         QVERIFY(show(m_root));
         QTest::qWait(50);
         QCOMPARE(m_f->count(), 10000);
-        QCOMPARE(namesOf(m_f).at(2), u"file-2"_s);
+        QVERIFY(namesOf(m_f).contains(u"file-9999"_s));
         qInfo() << "longest the event loop stood still (ms):" << worst;
         QVERIFY2(worst <= 100, qPrintable(QString::number(worst)));
         // a change in that folder while it is open

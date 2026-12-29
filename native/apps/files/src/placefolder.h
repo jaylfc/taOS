@@ -72,7 +72,13 @@ private:
     void setActionError(const QString &text);
     bool finish(bool ok, const QString &error = {});
     void scan();
-    void scanned(int gen, const Listing &listing);
+    struct Read {
+        Listing listing;
+        QJsonArray entries, ordered;
+        QString key;
+        bool ascending;
+    };
+    void scanned(int gen, const Read &result);
     void send(const QString &route, const QJsonObject &body);
 
     FileParts::FileActions m_actions;

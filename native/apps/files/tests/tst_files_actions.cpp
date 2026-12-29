@@ -63,6 +63,7 @@ private Q_SLOTS:
         QCOMPARE(readFile(at(u"b.txt"_s)), QByteArray("BBB"));
         // a name taken by a link that leads nowhere is taken
         QVERIFY(QFile::link(at(u"nowhere"_s), at(u"dangling"_s)));
+        QVERIFY(waitFor([&] { return namesOf(m_f).contains(u"dangling"_s); }));
         QVERIFY(!m_f->rename(u"a.txt"_s, u"dangling"_s));
         QVERIFY(QFileInfo(at(u"dangling"_s)).isSymLink());
         QVERIFY(done(m_f->rename(u"a.txt"_s, u"c.txt"_s)));

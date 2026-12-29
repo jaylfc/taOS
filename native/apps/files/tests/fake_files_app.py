@@ -74,7 +74,7 @@ class H(fc.H):
                 if k in b:
                     S[k] = b[k]
             for k, v in b.get("set", {}).items():
-                (S["files"] if k in S["files"] else S)[k] = v
+                (S if k in S else S["files"])[k] = v
             if "sitting" in b:
                 fc.set_sitting(b["sitting"])
         self.send_json({"ok": True})
