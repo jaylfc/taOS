@@ -113,3 +113,19 @@ async def test_an_error_inside_a_step_does_not_end_the_job(farm_factory, repo, m
         job = await _job(farm, job_id, "completed", "failed")
         assert job["status"] == "completed" and job["updated"] == ["one"]
         assert len(calls) > 1, "the error was really met"
+
+
+async def test_a_worker_that_was_off_is_not_updated_by_a_job_that_has_ended(farm_factory, repo):
+    async with farm_factory(current=True) as farm:
+        one = await farm.worker("one")
+        off = await farm.worker("off")
+        manager = farm.app.state.cluster_manager
+        manager.get_worker("off").status = "offline"
+        job_id = (await farm.client.post(URL)).json()["job_id"]
+        await one.update_well()
+        await _job(farm, job_id, "completed")
+        manager.get_worker("off").status = "online"   # it is switched on again
+        await farm.quiet()
+        assert await off.beat() is None and off.orders == []
+        job = await _job(farm, job_id, "completed")
+        assert job["skipped"] == ["off"] and job["updated"] == ["one"] and job["total_targets"] == 1

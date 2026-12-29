@@ -1247,7 +1247,8 @@ class WorkerAgent:
                                 "heartbeat response stopped echoing generation - "
                                 "split-brain layer-2 protection may be degraded"
                             )
-                        update_requests.accept(self._state_dir, resp_json.get("update_request"))
+                        await update_requests.take(
+                            self._state_dir, resp_json.get("update_request"), self.name, self._signing_key)
                         request = resp_json.get("benchmark_request")
                         self._last_heartbeat_request = request if isinstance(request, dict) else None
                     except Exception as exc:  # noqa: BLE001
@@ -1346,6 +1347,7 @@ class WorkerAgent:
         # an earlier process.
         if claimed_path.exists():
             await self._recover_claimed_trigger(trigger_path, claimed_path)
+        await update_requests.recover(self._state_dir)
         if not trigger_path.exists():
             return False
 
@@ -1387,13 +1389,14 @@ class WorkerAgent:
                 commit=trigger.get("commit"),
             )
             if not result.get("ok"):
-                update_requests.finish(self._state_dir, "failed", str(result.get("error", "unknown")))
+                await update_requests.settle(self._state_dir, "failed", str(result.get("error", "unknown")))
                 logger.error(
                     "self-update: update failed: %s", result.get("error", "unknown")
                 )
         except Exception as exc:
-            update_requests.finish(self._state_dir, "failed", f"{type(exc).__name__}: {exc}")
             logger.error("self-update: update threw exception", exc_info=True)
+            await update_requests.settle(self._state_dir, "failed", f"{type(exc).__name__}: {exc}")
+            await self.notify_drain_complete()
 
         # The update reached a terminal state. A cancellation skips this on
         # purpose, so shutting down mid-update resumes it on the next start.
@@ -1429,8 +1432,8 @@ class WorkerAgent:
                 "self-update: giving up on %s after %d interrupted attempts",
                 trigger.get("target_ref", "?"), attempts,
             )
+            await update_requests.settle(self._state_dir, "failed", "the update was interrupted every time")
             claimed_path.unlink(missing_ok=True)
-            update_requests.finish(self._state_dir, "failed", "the update was interrupted every time")
             await self.notify_drain_complete()
             return
         logger.warning(

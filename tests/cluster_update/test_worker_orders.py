@@ -1,0 +1,238 @@
+"""Whose order the worker takes, and that a full disk never stands in the way
+of undoing an update."""
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+import tinyagentos.worker.self_update as su
+from tinyagentos.worker import update_requests
+
+from .orders_for_tests import ID, order
+
+pytestmark = pytest.mark.asyncio
+TRIGGER = "update-trigger.json"
+
+
+async def _hand_over(agent, what) -> bool:
+    """One heartbeat whose answer carries *what*; was it taken?"""
+    trigger = agent._state_dir / TRIGGER
+    trigger.unlink(missing_ok=True)
+    agent.answer = {"generation": 1, "update_request": what}
+    assert await agent.heartbeat() == 200
+    return trigger.exists()
+
+
+def _unsigned() -> dict:
+    return {k: v for k, v in order().items() if k not in ("timestamp", "signature")}
+
+
+@pytest.mark.parametrize("what", [
+    pytest.param(_unsigned, id="unsigned"),
+    pytest.param(lambda: order(key=b"x" * 32), id="another key"),
+    pytest.param(lambda: order(name="two"), id="meant for another worker"),
+    pytest.param(lambda: order(commit="b" * 40, signature=order()["signature"]), id="another commit"),
+    pytest.param(lambda: {**order(), "branch": "side"}, id="another branch"),
+    pytest.param(lambda: {**order(), "id": "p1:0:2"}, id="another id"),
+    pytest.param(lambda: {**order(), "timestamp": str(int(time.time()) - 4000)}, id="another time"),
+    pytest.param(lambda: {**order(), "signature": 5}, id="not a text"),
+])
+async def test_only_an_order_signed_for_this_worker_is_taken(agent, what):
+    assert not await _hand_over(agent, what())
+    assert await _hand_over(agent, order())   # control
+
+
+async def test_an_old_signed_order_is_not_taken(agent, monkeypatch):
+    real = time.time
+    monkeypatch.setattr("tinyagentos.worker.pairing.time.time", lambda: real() - 4000)
+    old = order()
+    monkeypatch.undo()
+    agent._signing_key = b"k" * 32
+    assert update_requests.check(old, "one", b"k" * 32)
+    assert not update_requests.check(order(), "one", b"k" * 32)   # control
+
+
+async def test_an_order_that_has_ended_is_not_taken_again(agent):
+    first = order()
+    assert await _hand_over(agent, first)
+    await update_requests.settle(agent._state_dir, "failed", "x")
+    second = order(ident="p1:0:2")
+    assert await _hand_over(agent, second)
+    await update_requests.settle(agent._state_dir, "success")
+    assert not await _hand_over(agent, first), "an order from before was played again"
+    assert not await _hand_over(agent, second)
+    assert await _hand_over(agent, order(ident="p1:0:3"))   # control
+
+
+# -- the disk is full ----------------------------------------------------------
+
+def _full_disk(monkeypatch):
+    def refuse(*_a, **_k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(update_requests, "atomic_write_text", refuse)
+
+
+@pytest.fixture
+def steps(monkeypatch):
+    """The update's steps played; what was called, in order."""
+    called, works = [], {"update_dependencies": True, "restart_service": True, "run_health_check": True}
+
+    def play(name, answer):
+        async def step(*_a, **_k):
+            called.append(name)
+            return {**answer, "ok": works.get(name, answer.get("ok"))}
+        monkeypatch.setattr(su, name, step)
+
+    play("create_checkpoint", {"ok": True, "checkpoint_tag": "tag", "git_sha": "a" * 40})
+    for name in ("pull_update", "update_dependencies", "run_migrations", "restart_service",
+                 "rollback_to_checkpoint", "run_health_check"):
+        play(name, {"ok": True, "output": "x"})
+
+    async def no_answer(**_k):
+        return 0
+
+    async def git(_args, **_k):
+        return 0, "b" * 40
+
+    monkeypatch.setattr(su, "signal_update_outcome", no_answer)
+    monkeypatch.setattr(su, "_run_git", git)
+    monkeypatch.setattr(su, "POST_RESTART_GRACE_PERIOD", 0)
+    return called, works
+
+
+@pytest.mark.parametrize("broken", ["update_dependencies", "restart_service"])
+async def test_an_update_is_undone_although_its_end_cannot_be_written(agent, steps, monkeypatch, broken):
+    called, works = steps
+    works[broken] = False
+    assert await _hand_over(agent, order())
+    _full_disk(monkeypatch)
+    assert await agent._check_update_trigger() is True
+    assert "rollback_to_checkpoint" in called
+    assert agent._lifecycle_status is None, "it stays drained"
+    assert not (agent._state_dir / "update-trigger.claimed.json").exists()
+    # it is still said, from memory, as long as this process runs
+    await agent.heartbeat()
+    assert agent.sent[-1]["update_state"]["request"]["state"] == "failed"
+
+
+@pytest.mark.parametrize("stale", [False, True])
+async def test_a_bad_start_is_undone_although_its_end_cannot_be_written(agent, steps, monkeypatch, stale):
+    called, works = steps
+    works["run_health_check"] = False
+    assert await _hand_over(agent, order("b" * 40))
+    su._write_update_marker(agent._state_dir, "tag", "a" * 40, "b" * 40)
+    if stale:
+        monkeypatch.setattr(su, "_marker_age_seconds", lambda _m: 1e9)
+    _full_disk(monkeypatch)
+    await su.post_update_startup("http://controller.invalid:1", agent, agent._state_dir)
+    assert "rollback_to_checkpoint" in called
+
+
+async def test_an_error_in_the_update_ends_the_drain(agent, monkeypatch):
+    async def breaks(**kw):
+        await kw["agent"].initiate_self_drain()
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(su, "run_full_update", breaks)
+    assert await _hand_over(agent, order())
+    _full_disk(monkeypatch)
+    assert await agent._check_update_trigger() is True
+    assert agent._lifecycle_status is None
+
+
+async def test_giving_up_ends_the_drain_although_it_cannot_be_written(agent, monkeypatch):
+    assert await _hand_over(agent, order())
+    (agent._state_dir / TRIGGER).replace(agent._state_dir / "update-trigger.claimed.json")
+    claimed = agent._state_dir / "update-trigger.claimed.json"
+    claimed.write_text(json.dumps({**json.loads(claimed.read_text()), "attempts": 99}))
+    agent._lifecycle_status = "draining"
+    _full_disk(monkeypatch)
+    assert await agent._check_update_trigger() is False
+    assert agent._lifecycle_status is None and not claimed.exists()
+
+
+# -- the worker stops at a bad moment --------------------------------------------
+
+def _saved(state_dir: Path, state: str = "accepted") -> None:
+    state_dir.joinpath("update-request.json").write_text(json.dumps(
+        {"id": ID, "commit": "a" * 40, "branch": "feat/x", "state": state, "reason": ""}))
+
+
+async def test_an_order_kept_without_its_trigger_is_carried_out_after_the_start(agent, monkeypatch):
+    ran = []
+
+    async def update(**kw):
+        ran.append((kw["target_ref"], kw["commit"]))
+        return {"ok": True}
+
+    monkeypatch.setattr(su, "run_full_update", update)
+    _saved(agent._state_dir)
+    assert await agent._check_update_trigger() is True
+    assert ran == [("origin/feat/x", "a" * 40)]
+
+
+@pytest.mark.parametrize("there", ["settled", "marker", "claimed"])
+async def test_an_order_that_was_begun_is_not_started_from_the_saved_one(agent, tmp_path, there):
+    _saved(tmp_path, "success" if there == "settled" else "accepted")
+    if there == "marker":
+        su._write_update_marker(tmp_path, "tag", "a" * 40, "b" * 40)
+    if there == "claimed":
+        (tmp_path / "update-trigger.claimed.json").write_text("{}")
+    await update_requests.recover(tmp_path)
+    assert not (tmp_path / TRIGGER).exists()
+
+
+async def test_a_saved_order_is_not_started_without_end(tmp_path):
+    _saved(tmp_path)
+    for _ in range(3):
+        await update_requests.recover(tmp_path)
+        assert (tmp_path / TRIGGER).exists()
+        (tmp_path / TRIGGER).unlink()
+    await update_requests.recover(tmp_path)
+    assert not (tmp_path / TRIGGER).exists()
+    assert update_requests.report(tmp_path)["request"]["state"] == "failed"
+
+
+# -- writing to disk -------------------------------------------------------------
+
+async def test_writes_leave_the_loop_alone_and_keep_their_order(agent, monkeypatch):
+    real, began, go, threads = update_requests.atomic_write_text, threading.Event(), threading.Event(), []
+
+    def slow(path, text, *a, **k):
+        threads.append(threading.current_thread())
+        began.set()
+        assert go.wait(5)
+        return real(path, text, *a, **k)
+
+    monkeypatch.setattr(update_requests, "atomic_write_text", slow)
+    agent.answer = {"generation": 1, "update_request": order()}
+    taking = asyncio.ensure_future(agent.heartbeat())
+    for _ in range(500):
+        if began.is_set():
+            break
+        await asyncio.sleep(0.01)   # the loop turns although the write hangs
+    assert began.is_set()
+    ending = asyncio.ensure_future(update_requests.settle(agent._state_dir, "failed", "later"))
+    await asyncio.sleep(0.05)
+    assert not ending.done(), "the end was written before the order it belongs to"
+    go.set()
+    await asyncio.gather(taking, ending)
+    assert threading.main_thread() not in threads
+    assert update_requests.report(agent._state_dir)["request"]["state"] == "failed"
+
+
+# -- drained for the whole update ---------------------------------------------------
+
+@pytest.mark.parametrize("commit, said", [("a" * 40, ["draining"]), (None, ["update-available", "draining"])])
+async def test_under_an_order_it_never_says_that_it_takes_work(agent, steps, commit, said):
+    """Without an order (the worker's own update) nothing changes."""
+    agent.sent.clear()
+    await su.run_full_update("origin/master", "http://controller.invalid:1", agent, agent._state_dir,
+                             graceful=False, commit=commit)
+    assert [s["status"] for s in agent.sent] == said

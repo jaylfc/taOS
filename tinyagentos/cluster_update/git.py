@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import uuid
 from pathlib import Path
 
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
@@ -49,13 +50,20 @@ async def head(cwd: Path) -> str | None:
 
 async def newest(cwd: Path, branch: str) -> str:
     """The commit *branch* has on the remote right now."""
-    rc, out = await run(cwd, "fetch", "--quiet", "origin", "--", branch)
-    if rc != 0:
-        raise GitError(f"The newest version could not be fetched: {out[-300:]}")
-    rc, out = await run(cwd, "rev-parse", "FETCH_HEAD")
-    if rc != 0 or not COMMIT.match(out):
-        raise GitError("The newest version could not be read after the fetch.")
-    return out
+    # A name of its own: FETCH_HEAD belongs to whichever fetch came last, and two
+    # fetches at once cannot both move origin/<branch> (so: an empty refmap).
+    own = f"refs/taos-update/{uuid.uuid4().hex}"
+    try:
+        rc, out = await run(cwd, "fetch", "--quiet", "--no-write-fetch-head", "--refmap=", "origin", "--",
+                            f"+refs/heads/{branch}:{own}")
+        if rc != 0:
+            raise GitError(f"The newest version could not be fetched: {out[-300:]}")
+        rc, out = await run(cwd, "rev-parse", "--verify", own)
+        if rc != 0 or not COMMIT.match(out):
+            raise GitError("The newest version could not be read after the fetch.")
+        return out
+    finally:
+        await run(cwd, "update-ref", "-d", own)
 
 
 async def _has(cwd: Path, commit: str) -> bool:
@@ -84,12 +92,14 @@ async def compare(cwd: Path, commit: str, target: str, branch: str) -> str:
     if answer in (OLDER, NEWER):
         return answer
     # Not settled yet: the branch may have moved on, or the history is cut short.
-    await run(cwd, "fetch", "--quiet", "origin", "--", branch)
+    await run(cwd, "fetch", "--quiet", "--refmap=", "origin", "--", branch)
     answer = await _look(cwd, commit, target)
     for _ in range(2):
         if answer in (OLDER, NEWER) or (await run(cwd, "rev-parse", "--is-shallow-repository"))[1] != "true":
             return answer
-        if (await run(cwd, "fetch", "--quiet", f"--deepen={_DEEPEN}", "origin", "--", branch, timeout=600))[0] != 0:
+        rc, _ = await run(cwd, "fetch", "--quiet", "--refmap=", f"--deepen={_DEEPEN}", "origin", "--", branch,
+                          timeout=600)
+        if rc != 0:
             return UNKNOWN
         answer = await _look(cwd, commit, target)
     if answer == APART and (await run(cwd, "rev-parse", "--is-shallow-repository"))[1] == "true":

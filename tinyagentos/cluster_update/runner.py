@@ -55,8 +55,6 @@ async def _next_worker(updates, plan: dict) -> None:
     if ready:
         busy = {name for name, _ in updates.work()}
         least = min(ready, key=lambda s: (s["name"] in busy, updates.cluster.get_worker(s["name"]).load, s["pos"]))
-        if now["status"] != RUNNING:
-            await updates.store.set_plan(plan["id"], status=RUNNING)
         await worker.begin(updates, plan, least)
         return
     still = [s["state"] for s in now["steps"] if s["state"] in OPEN]

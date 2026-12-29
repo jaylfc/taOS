@@ -133,7 +133,7 @@ async def update_all_workers(request: Request):
                              "message": "No online remote workers to update"}, status_code=202)
     try:
         plan, _made = await updates.begin("workers", _who(request), detail={"skipped": skipped},
-                                          only={w.name for w in workers if w.status != "draining"})
+                                          only={w.name for w in targets})
     except Refused as exc:
         return _refused(exc)
     return JSONResponse({"job_id": plan["id"], "status": "running"}, status_code=202)

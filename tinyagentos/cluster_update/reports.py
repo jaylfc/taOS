@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from tinyagentos.cluster.worker_protocol import canonical_capabilities
 from tinyagentos.cluster_update.git import COMMIT
 
 _WORD = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
@@ -28,10 +29,11 @@ class Report:
     services: set[str] = field(default_factory=set)
 
 
-def services_of(backends: list | None, services: list | None = None) -> set[str]:
-    """The names of everything a device offers right now. An engine that is only
-    switched off until somebody needs it (its lifecycle says so) is offered."""
-    found = set()
+def services_of(backends: list | None, services: list | None = None, capabilities: list | None = None) -> set[str]:
+    """The names of everything a device offers right now: engines, services and
+    what it can do. An engine that is only switched off until somebody needs it
+    (its lifecycle says so) is offered, with all it can do."""
+    found, able = set(), list(capabilities or [])
     for kind, rows in (("", backends), ("service ", services)):
         for row in rows or []:
             if isinstance(row, dict) and (
@@ -39,7 +41,8 @@ def services_of(backends: list | None, services: list | None = None) -> set[str]
                 name = row.get("name") or row.get("id") or row.get("type")
                 if name:
                     found.add(f"{kind}{name}")
-    return found
+                able += row.get("capabilities") or [] if not kind else []
+    return found | {f"capability {name}" for name in canonical_capabilities(filter(_word, able))}
 
 
 def read(body, now: float, before: Report | None = None) -> Report:
@@ -57,4 +60,4 @@ def read(body, now: float, before: Report | None = None) -> Report:
         at=now, commit=commit if isinstance(commit, str) and COMMIT.match(commit) else None,
         boot=boot, boot_since=before.boot_since if before and before.boot == boot else now,
         machine=_word(said.get("machine")), order=order,
-        services=services_of(body.backends, body.services))
+        services=services_of(body.backends, body.services, body.capabilities))

@@ -8,7 +8,8 @@ import sys
 import pytest
 
 import tinyagentos.worker.self_update as su
-from tinyagentos.worker.agent import WorkerAgent
+
+from .orders_for_tests import ID, KEY, order
 
 
 def _git(cwd, *args: str) -> str:
@@ -17,48 +18,6 @@ def _git(cwd, *args: str) -> str:
 
 
 pytestmark = pytest.mark.asyncio
-
-ID = "p1:one:1"
-
-
-class _Response:
-    status_code = 200
-
-    def __init__(self, body):
-        self._body = body
-
-    def json(self):
-        return self._body
-
-
-@pytest.fixture
-def agent(tmp_path, monkeypatch):
-    """The real agent; only the HTTP call to the controller is played."""
-    from tinyagentos.worker import pairing
-
-    monkeypatch.setattr(pairing, "load_signing_key", lambda _d: b"k" * 32)
-    made = WorkerAgent("http://controller.invalid:1", name="one", state_dir=tmp_path)
-    monkeypatch.setattr(made, "detect_backends", lambda: _nothing())
-    made.sent, made.answer = [], {"generation": 1}
-
-    class Client:
-        def __init__(self, **_k): ...
-        async def __aenter__(self): return self
-        async def __aexit__(self, *_a): return False
-        async def post(self, _url, content=None, headers=None):
-            made.sent.append(json.loads(content))
-            return _Response(made.answer)
-
-    monkeypatch.setattr("tinyagentos.worker.agent.httpx.AsyncClient", Client)
-    return made
-
-
-async def _nothing():
-    return []
-
-
-def _order(commit: str, ident: str = ID) -> dict:
-    return {"id": ident, "commit": commit, "branch": "master"}
 
 
 async def test_the_order_in_the_heartbeat_starts_one_update(agent, monkeypatch):
@@ -69,7 +28,7 @@ async def test_the_order_in_the_heartbeat_starts_one_update(agent, monkeypatch):
         return {"ok": False, "error": "pull failed"}
 
     monkeypatch.setattr(su, "run_full_update", update)
-    agent.answer = {"generation": 1, "update_request": _order("a" * 40)}
+    agent.answer = {"generation": 1, "update_request": order("a" * 40)}
     assert await agent.heartbeat() == 200
     assert await agent._check_update_trigger() is True
     assert ran[0]["commit"] == "a" * 40 and ran[0]["graceful"] is False
@@ -80,19 +39,25 @@ async def test_the_order_in_the_heartbeat_starts_one_update(agent, monkeypatch):
     said = agent.sent[-1]["update_state"]["request"]
     assert (said["id"], said["state"]) == (ID, "failed") and "pull failed" in said["reason"]
     # control: a new order is carried out
-    agent.answer = {"generation": 1, "update_request": _order("a" * 40, "p1:one:2")}
+    agent.answer = {"generation": 1, "update_request": order("a" * 40, "p1:0:2")}
     await agent.heartbeat()
     assert await agent._check_update_trigger() is True
+
+
+def _changed(bad: dict) -> dict:
+    """Badly formed, but signed all the same: the form is checked for itself."""
+    good = {"commit": "a" * 40, "ident": ID, "branch": "master"}
+    return order(**{**good, **{("ident" if k == "id" else k): v for k, v in bad.items()}})
 
 
 @pytest.mark.parametrize("bad", [
     {"commit": "--upload-pack=x"}, {"commit": "a" * 39}, {"branch": "-x"}, {"branch": "a:b"},
     {"id": ""}, {"id": 5}, {"commit": None}])
 async def test_a_bad_order_is_not_taken(agent, tmp_path, bad):
-    agent.answer = {"generation": 1, "update_request": {**_order("a" * 40), **bad}}
+    agent.answer = {"generation": 1, "update_request": _changed(bad)}
     assert await agent.heartbeat() == 200
     assert not (tmp_path / "update-trigger.json").exists()
-    agent.answer = {"generation": 1, "update_request": _order("a" * 40)}   # control
+    agent.answer = {"generation": 1, "update_request": order("a" * 40)}   # control
     await agent.heartbeat()
     assert (tmp_path / "update-trigger.json").exists()
 
@@ -122,7 +87,7 @@ async def test_a_branch_with_a_slash_in_its_name(repo, tmp_path, monkeypatch):
     _git(repo.remote, "checkout", "-q", "-b", "feat/new", repo.target)
     wanted = repo.commit("on the feature branch")
     monkeypatch.setattr(su, "_repo_dir", lambda: repo.checkout)
-    assert update_requests.accept(tmp_path, {"id": "p:1:1", "commit": wanted, "branch": "feat/new"})
+    assert await update_requests.take(tmp_path, order(wanted, branch="feat/new"), "one", KEY)
     trigger = json.loads((tmp_path / "update-trigger.json").read_text())
     done = await su.pull_update(trigger["target_ref"], trigger["commit"])
     assert done["ok"], done
@@ -134,7 +99,7 @@ async def test_the_worker_needs_nothing_of_the_controller():
     """A worker installs the worker extra only: the plan's own code stays out of it."""
     code = ("import sys, tinyagentos.worker.update_requests\n"
             "print([m for m in sys.modules if m.split('.')[0] in ('fastapi', 'aiosqlite')"
-            " or m.startswith('tinyagentos.cluster_update.') and not m.endswith('.machine')])")
+            " or m.startswith('tinyagentos.cluster_update.') and m.rsplit('.')[-1] not in ('machine', 'orders')])")
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert done.stdout.strip() == "[]"
 
@@ -149,7 +114,7 @@ async def test_a_worker_never_goes_backwards(repo, monkeypatch):
 async def _after_restart(agent, tmp_path, monkeypatch, healthy: bool):
     from tinyagentos.worker import update_requests
 
-    update_requests.accept(tmp_path, _order("b" * 40))
+    await update_requests.take(tmp_path, order("b" * 40), "one", KEY)
     (tmp_path / "update-trigger.json").unlink()
     su._write_update_marker(tmp_path, "tag", "a" * 40, "b" * 40)
 

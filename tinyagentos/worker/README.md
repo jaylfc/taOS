@@ -330,8 +330,11 @@ file is a second entry point (see "Local trigger" after the flow). Either way
 the worker executes the same lifecycle:
 
 1. **Order**: the worker opens no port, so the order comes in the answer to its
-   heartbeat: `update_request` `{id, commit, branch}` (`update_requests.py`). It
-   is kept in `update-request.json` in the state dir and carried out once. The
+   heartbeat: `update_request` `{id, commit, branch, timestamp, signature}`
+   (`update_requests.py`), signed with this worker's own key. An order that is
+   unsigned, meant for another worker, too old or already ended is refused. It
+   is kept in `update-request.json` in the state dir and carried out once; one
+   that was kept but not started before a stop is started after it. The
    worker installs exactly that commit and refuses one that is not newer than
    what it has. Every heartbeat says which commit runs and how the last order
    ended, so a lost report is not lost for good.

@@ -1580,7 +1580,9 @@ one device at a time (`tinyagentos/cluster_update/`, state in
   runs the new one, `null` unknown. `running` is the commit the device itself
   reported last, `null` when it never said.
 - `done` needs the target (or something newer) from the device itself, its own
-  health answer, and every engine and service it offered before.
+  health answer, and every engine, service and capability it offered before. A
+  retry after a failed check asks for all of that again and compares with what
+  the device offered before the first try; the version alone never settles it.
 - After a failure no later device is touched. Nothing is tried again by itself.
 - Event `updates.plan.changed` (`{plan_id}`) on the broadcast channel: read the
   plan again. A paused plan is also a notification (source `updates.plan`), which
@@ -1591,7 +1593,11 @@ one device at a time (`tinyagentos/cluster_update/`, state in
   `nothing_to_retry`, `no_plan`, `unknown_device`, `changed`.
 
 **The worker's part.** A worker opens no port, so its order travels in the
-answer to its heartbeat: `update_request: {id, commit, branch}`, repeated until
+answer to its heartbeat: `update_request: {id, commit, branch, timestamp,
+signature}`. It is signed for that worker with the worker's own key, the way its
+requests are (`cluster_update/orders.py`); the worker takes no unsigned, changed,
+old or already ended order. From the order until its check is over the worker
+gets no new work, whatever it reports. The order is repeated until
 the heartbeat's `update_state.request.id` shows that it was taken.
 `update_state` further carries `commit` (what the process was started from),
 `boot` (one value per start), `machine` (a one-way mark: a worker on the

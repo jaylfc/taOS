@@ -20,7 +20,7 @@ CHECK_LIMIT = 5 * 60
 
 def _own_services(updates) -> set[str]:
     local = updates.cluster.get_worker("local") if updates.cluster else None
-    return services_of(local.backends) if local is not None else set()
+    return services_of(local.backends, None, local.capabilities) if local is not None else set()
 
 
 async def begin(updates, plan: dict, step: dict) -> None:
@@ -34,7 +34,10 @@ async def begin(updates, plan: dict, step: dict) -> None:
                                       "Nothing was changed.")
         return
     if how in (git.SAME, git.NEWER) and not await updates.memory_is_behind(plan["taosmd_target"]):
-        await updates.set_step(step, state=DONE, running=running, since=now, done_at=now)
+        if step["detail"].get("again"):   # the check failed before: the version alone proves nothing
+            await updates.start_step(step, state=CHECKING, running=running, since=now)
+        else:
+            await updates.set_step(step, state=DONE, running=running, since=now, done_at=now)
         return
 
     # Work the controller knows about lives in its memory and is gone after the
@@ -42,11 +45,10 @@ async def begin(updates, plan: dict, step: dict) -> None:
     held: dict[str, float] = {}
     for name, until in updates.work():
         held[name] = max(until, held.get(name, 0))
-    await updates.store.set_plan(plan["id"], detail={**plan["detail"], "held": held})
-    changed = await updates.set_step(
-        step, state=UPDATING, running=running, from_commit=running, started_at=now, since=now,
-        detail={"boot": updates.boot, "services": sorted(_own_services(updates))})
-    if not changed:
+    services = step["detail"]["services"] if step["detail"].get("again") else sorted(_own_services(updates))
+    if not await updates.start_step(
+            step, held=held, state=UPDATING, running=running, from_commit=running, started_at=now, since=now,
+            detail={"boot": updates.boot, "services": services}):
         return
     try:
         result = await updates.apply_controller(target, plan["taosmd_target"])

@@ -576,8 +576,7 @@ async def run_full_update(
         agent: WorkerAgent instance for heartbeat/signaling.
         state_dir: Worker state directory for the update marker.
         graceful: If True, wait for in-flight work to drain.
-
-        commit: Install exactly this commit of target_ref.
+        commit: Install exactly this commit of target_ref (the controller's order).
 
     Returns a dict describing each phase result. The restart phase
     is fire-and-forget — if it succeeds we never return.
@@ -597,14 +596,14 @@ async def run_full_update(
     from_sha = cp.get("git_sha", "")
 
     # ── Phase 2: Signal update-available ──────────────────────────
-    logger.info("self-update: phase 2 — signaling update-available")
-    status = await agent.report_update_available(reason=f"target={target_ref}")
-    results["signal_update_available"] = {"status_code": status}
-    if status not in (200, 0):
-        logger.warning(
-            "self-update: update-available signal returned %d — continuing anyway",
-            status,
-        )
+    # Not under an order: the controller has drained this worker already, and
+    # "update-available" would open it for new work again.
+    if commit is None:
+        logger.info("self-update: phase 2 — signaling update-available")
+        status = await agent.report_update_available(reason=f"target={target_ref}")
+        results["signal_update_available"] = {"status_code": status}
+        if status not in (200, 0):
+            logger.warning("self-update: update-available signal returned %d — continuing anyway", status)
 
     # ── Phase 3: Initiate self-drain ──────────────────────────────
     logger.info("self-update: phase 3 — initiating self-drain")
@@ -645,7 +644,7 @@ async def run_full_update(
     results["dependencies"] = deps
     if not deps["ok"]:
         logger.error("self-update: dependency update failed — rolling back")
-        update_requests.finish(state_dir, "failed", f"dependency update failed: {deps.get('output', '')}")
+        await update_requests.settle(state_dir, "failed", f"dependency update failed: {deps.get('output', '')}")
         await rollback_to_checkpoint(checkpoint_tag)
         await agent.notify_drain_complete()
         return {"ok": False, "error": "dependency update failed", "phases": results}
@@ -678,7 +677,7 @@ async def run_full_update(
     # In normal operation, the process is killed by the restart.
     if not restart["ok"]:
         logger.error("self-update: restart failed — rolling back")
-        update_requests.finish(state_dir, "failed", "the restart failed")
+        await update_requests.settle(state_dir, "failed", "the restart failed")
         await rollback_to_checkpoint(checkpoint_tag)
         clear_update_marker(state_dir)
         await agent.notify_drain_complete()
@@ -820,7 +819,7 @@ async def post_update_startup(
 
     async def tell(outcome: str, reason: str = "") -> int:
         """Keep the outcome (every heartbeat repeats it), then report it."""
-        update_requests.finish(state_dir, outcome, reason)
+        await update_requests.settle(state_dir, outcome, reason)
         return await signal_update_outcome(
             controller_url=controller_url,
             worker_name=agent.name,
@@ -923,7 +922,7 @@ async def post_update_startup(
 
     # ── Health check passed ───────────────────────────────────────
     logger.info("self-update: health check PASSED")
-    update_requests.finish(state_dir, "success")
+    await update_requests.settle(state_dir, "success")
     clear_update_marker(state_dir)
 
     # Re-registering happens in the agent's run loop; only the outcome is left.

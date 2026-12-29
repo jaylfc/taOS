@@ -276,7 +276,7 @@ _as_worker_user() {
     local command="$1"; shift
     if [[ "$(id -u)" == "0" && -e "$WORKER_DIR" ]]; then
         local owner
-        owner="$(stat -c %U "$WORKER_DIR" 2>/dev/null || stat -f %Su "$WORKER_DIR")" \
+        owner="$(stat -L -c %U "$WORKER_DIR" 2>/dev/null || stat -L -f %Su "$WORKER_DIR")" \
             || die "cannot tell who owns $WORKER_DIR"
         if [[ "$owner" != "root" ]]; then
             local pass=("TAOS_INSTALL_DIR=$WORKER_DIR" "TAOS_BRANCH=$BRANCH") var

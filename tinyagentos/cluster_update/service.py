@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 
 from tinyagentos.cluster import identity
-from tinyagentos.cluster_update import apply, git, reports, runner, worker
+from tinyagentos.cluster_update import apply, git, orders, reports, runner, transitions, worker
 from tinyagentos.cluster_update.machine import machine_mark
 from tinyagentos.cluster_update.store import (
     FAILED, FINISHING, IN_HAND, LEFT_OUT, OPEN, PAUSED, PERSON, RUNNING, STOPPED, UPDATING, WAITING, WAITING_PLAN,
@@ -64,6 +64,9 @@ class ClusterUpdates:
                 await self.end(plan, STOPPED, why)
             elif not await self.store.claim(plan["id"], plan["runner"], self.boot):
                 logger.warning("cluster update: another controller process already runs plan %s", plan["id"])
+            else:   # before the first worker is back: it takes no work until its check is over
+                self.cluster.update_holds |= {
+                    s["name"] for s in plan["steps"] if s["kind"] == "worker" and s["state"] in IN_HAND}
 
     def _not_ours(self, plan: dict) -> str:
         own = identity.controller_device_id(self.data_dir)
@@ -104,8 +107,14 @@ class ClusterUpdates:
     async def worker_id(self, name: str) -> str | None:
         return (await identity.worker_identity(self.app.state, name))["device_id"]
 
+    async def hold(self, name: str) -> None:
+        """No new work for this worker, whatever it reports, until ``free``."""
+        self.cluster.update_holds.add(name)
+        await self.cluster.drain_worker(name, graceful=True)
+
     async def free(self, name: str) -> None:
         """The worker may take work again."""
+        self.cluster.update_holds.discard(name)
         found = self.cluster.get_worker(name)
         if found is not None and found.status == "draining":
             await self.cluster.cancel_drain(name)
@@ -128,19 +137,24 @@ class ClusterUpdates:
     async def ask(self, plan: dict, step: dict, why: str) -> None:
         await self._pause(plan, step, PERSON, why, None)
 
+    async def start_step(self, step: dict, **values) -> bool:
+        """Take the device in hand, unless the plan is paused or stopping by now."""
+        done = await transitions.start(self.store, step, **values)
+        if done:
+            await self.changed(step["plan_id"])
+        return done
+
     async def _pause(self, plan: dict, step: dict, state: str, why: str, went_back: bool | None) -> None:
-        if not await self.store.set_step(step, state=state, reason=why, went_back=went_back, since=self.now()):
+        status = await transitions.pause(self.store, step, state, why, went_back, self.now())
+        if status is None:
             return
         if step["kind"] == "worker":
             await self.free(step["name"])
-        current = await self.store.get(plan["id"])
-        if current["stopping"]:
-            await self.end(plan, STOPPED, f"Stopped by a person. {step['name']}: {why}")
+        if status == STOPPED:
+            await self._answered(plan)
             return
-        await self.store.set_plan(plan["id"], status=PAUSED, reason=f"{step['name']}: {why}",
-                                  detail={**current["detail"], "asks": step["device_id"]})
         notices = getattr(self.app.state, "notifications", None)
-        if notices is not None:
+        if status == PAUSED and notices is not None:
             await notices.add("The update needs you", f"{step['name']}: {why} Every later device keeps its version.",
                               level="warning", source=NOTICE, data={"request_id": plan["id"]})
         await self.changed(plan["id"])
@@ -174,7 +188,9 @@ class ClusterUpdates:
                 return None
             for step in plan["steps"]:
                 if step["kind"] == "worker" and step["name"] == body.name and step["state"] in (FINISHING, UPDATING):
-                    return await worker.on_heartbeat(self, plan, step)
+                    order = await worker.on_heartbeat(self, plan, step)
+                    key = await self.app.state.cluster_pairing.get_signing_key(body.name) if order else None
+                    return orders.sign(order, body.name, key) if key else None
         except Exception:
             logger.exception("cluster update: the heartbeat of %s could not be used", body.name)
         return None
@@ -218,10 +234,13 @@ class ClusterUpdates:
         step = self._pick(plan, device) if device else None
         if step is None or step["state"] not in (FAILED, PERSON):
             raise Refused("nothing_to_retry", "Nothing is waiting for another try.")
-        if not await self.store.set_step(step, state=WAITING, attempt=step["attempt"] + 1, reason="",
-                                         went_back=None, since=self.now(), detail={}):
-            raise Refused("changed", "The update has moved on. Look again.")
-        return await self._resume(plan, step)
+        # After a failure the first list of what it offered stays, and so does the
+        # need to check: a missing service must not become the new normal.
+        before = step["detail"]
+        again = before.get("again") or (step["state"] == FAILED and "services" in before)
+        return await self._decide(plan, step, state=WAITING, attempt=step["attempt"] + 1, reason="",
+                                  went_back=None,
+                                  detail={"services": before["services"], "again": True} if again else {})
 
     async def leave_out(self, device: str) -> dict:
         plan = await self._active()
@@ -231,28 +250,20 @@ class ClusterUpdates:
                                               "Try again or stop the update.")
         if step["state"] not in (*OPEN, FAILED):
             raise Refused("in_hand", "This device is being updated right now or is already finished.")
-        if not await self.store.set_step(step, state=LEFT_OUT, since=self.now()):
-            raise Refused("changed", "The update has moved on. Look again.")
-        return await self._resume(plan, step)
+        return await self._decide(plan, step, state=LEFT_OUT)
 
-    async def _resume(self, plan: dict, step: dict) -> dict:
-        if plan["status"] != PAUSED or plan["detail"].get("asks") == step["device_id"]:
-            await self.store.set_plan(plan["id"], status=RUNNING, reason="", detail={**plan["detail"], "asks": None})
-            await self._answered(plan)
-        else:
-            await self.changed(plan["id"])
+    async def _decide(self, plan: dict, step: dict, **values) -> dict:
+        goes_on = await transitions.answer(self.store, step, since=self.now(), **values)
+        if goes_on is None:
+            raise Refused("changed", "The update has moved on. Look again.")
+        await (self._answered(plan) if goes_on else self.changed(plan["id"]))
         return await self.store.get(plan["id"])
 
     async def stop(self) -> dict:
         """No further device. One that is being updated finishes first."""
         plan = await self._active()
-        await self.store.set_plan(plan["id"], stopping=1)   # from here on no order is handed over
-        plan = await self.store.get(plan["id"])
-        for step in plan["steps"]:
-            if step["state"] == FINISHING and await self.store.set_step(step, state=WAITING, since=self.now()):
-                await self.free(step["name"])
-        plan = await self.store.get(plan["id"])
-        if not any(s["state"] in IN_HAND for s in plan["steps"]):
-            await self.end(plan, STOPPED, "Stopped by a person.")
-        await self.changed(plan["id"])
+        done = await transitions.stop(self.store, plan["id"], self.now())
+        for name in done[0] if done else ():
+            await self.free(name)
+        await (self._answered(plan) if done and done[1] else self.changed(plan["id"]))
         return await self.store.get(plan["id"])

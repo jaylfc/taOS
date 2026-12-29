@@ -853,6 +853,19 @@ setup_python_venv() {
         warn "libtorrent python bindings not available — torrent model mesh disabled (worker still functional)"
 }
 
+# sudo gives the helper root's home and none of the worker's environment, so the
+# installed copy has to know by itself where this worker lives. Without it the
+# helper looked in root's home and no worker could make its update checkpoint.
+tell_helper_worker_dir() {
+    local helper="$1" sudo_cmd="${2:-}"
+    if [[ ! "$INSTALL_DIR" =~ ^/[A-Za-z0-9._/@+-]+$ ]]; then
+        warn "install dir $INSTALL_DIR has unusual characters; this worker cannot update itself"
+        return 0
+    fi
+    $sudo_cmd sed -i.orig "s|^WORKER_DIR=.*|WORKER_DIR=\"\${TAOS_INSTALL_DIR:-$INSTALL_DIR}\"|" "$helper"
+    $sudo_cmd rm -f "$helper.orig"
+}
+
 # Install the worker daemon as a system service INSIDE the worker LXC, where
 # we always run as root (so no sudo / no $USER gymnastics — unlike
 # install_linux_systemd_system which targets the bare-host legacy path).
@@ -2202,19 +2215,6 @@ _unused_have_root_or_sudo() {
         return 0
     fi
     return 1
-}
-
-# sudo gives the helper root's home and none of the worker's environment, so the
-# installed copy has to know by itself where this worker lives. Without it the
-# helper looked in root's home and no worker could make its update checkpoint.
-tell_helper_worker_dir() {
-    local helper="$1" sudo_cmd="${2:-}"
-    if [[ ! "$INSTALL_DIR" =~ ^/[A-Za-z0-9._/@+-]+$ ]]; then
-        warn "install dir $INSTALL_DIR has unusual characters; this worker cannot update itself"
-        return 0
-    fi
-    $sudo_cmd sed -i.orig "s|^WORKER_DIR=.*|WORKER_DIR=\"\${TAOS_INSTALL_DIR:-$INSTALL_DIR}\"|" "$helper"
-    $sudo_cmd rm -f "$helper.orig"
 }
 
 install_deploy_helper() {

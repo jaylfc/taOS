@@ -82,6 +82,7 @@ class ClusterManager:
     ):
         self._workers: dict[str, WorkerInfo] = {}
         self._leases: dict[str, GpuLease] = {}
+        self.update_holds: set[str] = set()   # no new work, whatever they report (cluster_update)
         # Serializes all lease-table mutations (claim/release/renew/expiry
         # sweep) so a claim's find-existing -> check-VRAM -> store sequence
         # is atomic even when multiple requests are in flight at once.
@@ -407,7 +408,7 @@ class ClusterManager:
         info.last_heartbeat = time.time()
         if info.free_vram_mb is not None:
             info.last_vram_report_at = time.time()
-        info.status = "online"
+        info.status = "draining" if info.name in self.update_holds else "online"
         self._workers[info.name] = info
         logger.info(f"Worker registered: {info.name} ({info.platform}, {len(info.capabilities)} capabilities)")
 
@@ -604,10 +605,7 @@ class ClusterManager:
         # defeat the drain (taOS #890). Similarly, protect "update-available"
         # so a periodic status-less heartbeat doesn't silently cancel the
         # update signal before the worker can initiate the drain.
-        # Block status-less heartbeats AND invalid status values for protected
-        # workers. Explicit valid-status transitions (e.g. "update-available"
-        # → "draining") are still honoured.
-        # Allow yielded workers to resume to online status.
+        # Explicit valid transitions still count; yielded may go back to online.
         if worker.status == "yielded" and status == "online":
             worker.status = "online"
         elif worker.status not in _VALID_STATUSES or (status is not None and status in _VALID_STATUSES):
@@ -625,6 +623,8 @@ class ClusterManager:
                     worker.status = status
             else:
                 worker.status = "online"
+        if name in self.update_holds:
+            worker.status = "draining"
         if models is not None:
             worker.models = models
         if backends is not None:

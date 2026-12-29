@@ -54,10 +54,16 @@ async def ready(updates, plan: dict, step: dict) -> bool:
             await updates.set_step(step, state=PERSON, since=now, reason=NO_VERSION)
         return False
     how = await updates.compare(report.commit, plan["target"], plan["branch"])
-    if how in (git.SAME, git.NEWER):
+    again = step["detail"].get("again")   # its check failed before: the version alone proves nothing
+    if again and how == git.NEWER:   # brought further by hand; never set back, but looked at
+        lost = set(step["detail"]["services"]) - report.services
+        if lost:
+            await updates.ask(plan, step, f"It runs a newer version, but no longer offers {', '.join(sorted(lost))}.")
+            return False
+    if how in (git.SAME, git.NEWER) and not (again and how == git.SAME):
         await updates.set_step(step, state=DONE, running=report.commit, since=now, done_at=now, reason="")
         return False
-    if how == git.OLDER:
+    if how in (git.OLDER, git.SAME):   # the same once more: only a new start gives a new answer
         return True
     await updates.set_step(step, running=report.commit)
     await updates.ask(plan, step, "It runs a version this update does not follow, or one that cannot be compared. "
@@ -67,21 +73,24 @@ async def ready(updates, plan: dict, step: dict) -> bool:
 
 async def begin(updates, plan: dict, step: dict) -> None:
     report, now = updates.reports[step["name"]], updates.now()
-    taken = await updates.set_step(
-        step, state=FINISHING, reason="", running=report.commit, from_commit=report.commit,
-        started_at=now, since=now, detail={"boot": report.boot, "services": sorted(report.services)})
+    again = step["detail"].get("again")   # then what it offered before the first try still counts
+    taken = await updates.start_step(
+        step, state=FINISHING, reason="", running=report.commit,
+        from_commit=step["from_commit"] if again and report.commit == plan["target"] else report.commit,
+        started_at=now, since=now, detail={
+            **({"again": True} if again else {}), "boot": report.boot,
+            "services": step["detail"]["services"] if again else sorted(report.services)})
     if taken:
-        await updates.cluster.drain_worker(step["name"], graceful=True)   # no new work from here on
+        await updates.hold(step["name"])   # no new work until the check is over
 
 
 async def on_heartbeat(updates, plan: dict, step: dict) -> dict | None:
     """The order to hand over in the answer to this heartbeat, if it is time."""
     order, report = order_of(plan, step), updates.reports[step["name"]]
     if step["state"] == FINISHING and not plan["stopping"]:
-        # No await between "no work left" and "takes no work": nothing can slip in.
+        # The heartbeat has set it to draining before this (update_holds): nothing can slip in.
         idle = not busy(updates, plan, step["name"])
-        updates.cluster.get_worker(step["name"]).status = "draining"
-        if idle and await updates.set_step(step, state=UPDATING, since=updates.now()):
+        if idle and await updates.start_step(step, state=UPDATING, since=updates.now()):
             return order
     elif step["state"] == UPDATING and (report.order or {}).get("id") != order["id"]:
         return order
@@ -135,8 +144,9 @@ async def _check(updates, plan: dict, step: dict, report, said: dict) -> None:
         return
     lost = set(step["detail"].get("services", ())) - report.services
     healthy = said.get("state") == "success"
-    if healthy and not lost and updates.cluster.get_worker(step["name"]).status in ("online", "update-available"):
-        await updates.set_step(step, state=DONE, running=report.commit, since=now, done_at=now, reason="")
+    if healthy and not lost and updates.cluster.get_worker(step["name"]).status != "offline":
+        if await updates.set_step(step, state=DONE, running=report.commit, since=now, done_at=now, reason=""):
+            await updates.free(step["name"])
     elif now - step["since"] > CHECK_LIMIT:
         what = f"It no longer offers {', '.join(sorted(lost))}." if lost else "It did not say that it is healthy."
         await updates.fail(plan, step, f"It runs the new version and stays on it, but not everything works. {what}",

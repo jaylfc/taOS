@@ -120,10 +120,11 @@ class ClusterUpdateStore(BaseStore):
 
         async def work():
             active = await self._rows(
-                "SELECT id, status, target FROM update_plans WHERE status IN ('running', 'paused', 'waiting')")
+                "SELECT id, status, target, taosmd_target FROM update_plans WHERE status IN ('running', 'paused', 'waiting')")
             if active:
                 old = active[0]
-                if old["status"] != WAITING_PLAN or old["target"] == plan["target"]:
+                same = (old["target"], old["taosmd_target"]) == (plan["target"], plan.get("taosmd_target"))
+                if old["status"] != WAITING_PLAN or same:
                     return old["id"], False
                 await self._db.execute(
                     "UPDATE update_plans SET status = 'stopped', finished_at = ?, reason = ? WHERE id = ?",
@@ -152,39 +153,44 @@ class ClusterUpdateStore(BaseStore):
             return existing, False
         return await self.get(found), made
 
-    async def _change(self, table: str, allowed: frozenset, values: dict, where: str, args: tuple) -> bool:
+    async def plan_now(self, plan_id: str) -> dict | None:
+        """The plan's own row if it has not ended (read inside a transaction)."""
+        rows = await self._rows("SELECT * FROM update_plans WHERE id = ?"
+                                " AND status IN ('running', 'paused', 'waiting')", (plan_id,))
+        return rows[0] if rows else None
+
+    async def _put(self, table: str, allowed: frozenset, values: dict, where: str, args: tuple) -> bool:
+        """The bare UPDATE; the caller holds the transaction."""
         unknown = set(values) - allowed
         if unknown:
             raise ValueError(f"not a column of {table}: {sorted(unknown)}")
         values = {k: json.dumps(v) if k == "detail" else v for k, v in values.items()}
-        changed = 0
-
-        async def work():
-            nonlocal changed
-            cur = await self._db.execute(
+        async with self._db.execute(
                 f"UPDATE {table} SET {', '.join(f'{k} = ?' for k in values)} WHERE {where}",
-                (*values.values(), *args))
-            changed = cur.rowcount
-            await cur.close()
+                (*values.values(), *args)) as cur:
+            return cur.rowcount > 0
 
-        await self._immediate_write(work, what=f"cluster update: {table}")
-        return changed > 0
+    async def put_plan(self, plan_id: str, values: dict) -> bool:
+        return await self._put("update_plans", _PLAN_COLUMNS, values,
+                               "id = ? AND status IN ('running', 'paused', 'waiting')", (plan_id,))
 
-    async def set_plan(self, plan_id: str, *, expect: tuple[str, ...] = ACTIVE, **values) -> bool:
-        marks = ", ".join("?" * len(expect))
-        return await self._change("update_plans", _PLAN_COLUMNS, values,
-                                  f"id = ? AND status IN ({marks})", (plan_id, *expect))
-
-    async def claim(self, plan_id: str, before: str, runner: str) -> bool:
-        """This process takes the plan over from the one that had it. Once."""
-        return await self._change("update_plans", _PLAN_COLUMNS, {"runner": runner},
-                                  "id = ? AND runner = ? AND status IN ('running', 'paused', 'waiting')",
-                                  (plan_id, before))
-
-    async def set_step(self, step: dict, **values) -> bool:
+    async def put_step(self, step: dict, values: dict) -> bool:
         """Change *step* if it is still in the state and attempt the caller saw."""
-        return await self._change(
+        return await self._put(
             "update_plan_steps", _STEP_COLUMNS, values,
             "plan_id = ? AND device_id = ? AND state = ? AND attempt = ? AND EXISTS (SELECT 1 FROM update_plans"
             " WHERE id = plan_id AND status IN ('running', 'paused', 'waiting'))",
             (step["plan_id"], step["device_id"], step["state"], step["attempt"]))
+
+    async def set_plan(self, plan_id: str, **values) -> bool:
+        return await self._immediate_write(lambda: self.put_plan(plan_id, values), what="cluster update: plan")
+
+    async def claim(self, plan_id: str, before: str, runner: str) -> bool:
+        """This process takes the plan over from the one that had it. Once."""
+        return await self._immediate_write(lambda: self._put(
+            "update_plans", _PLAN_COLUMNS, {"runner": runner},
+            "id = ? AND runner = ? AND status IN ('running', 'paused', 'waiting')", (plan_id, before)),
+            what="cluster update: take over")
+
+    async def set_step(self, step: dict, **values) -> bool:
+        return await self._immediate_write(lambda: self.put_step(step, values), what="cluster update: step")

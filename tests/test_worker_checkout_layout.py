@@ -76,31 +76,48 @@ def test_a_path_that_is_shell_text_is_never_written_into_the_helper(tmp_path):
     assert copy.read_text() == HELPER.read_text()
 
 
-def test_root_never_touches_the_checkout_itself(tmp_path):
+def _as_root(tmp_path: Path, worker_dir: Path, command: list[str], stat: str) -> str:
+    """Run the helper believing that it is root. *stat* is the body of a stat
+    stub: who owns the folder is played, so the test is the same for any user."""
+    stubs, called = tmp_path / "bin", tmp_path / "called"
+    stubs.mkdir(exist_ok=True)
+    called.write_text("")
+    bodies = {
+        "id": "echo 0",
+        # A real git here would be git run by root: it must not be reached.
+        "git": f"echo git-as-root >> {called}; exit 9",
+        "stat": stat,
+        "sudo": f'echo "$@" >> {called}\nwhile [ "$1" != "--" ]; do shift; done; shift\n'
+                f'PATH={os.environ["PATH"]} exec "$@"',
+    }
+    for name, body in bodies.items():
+        (stubs / name).write_text(f"#!/bin/sh\n{body}\n")
+        (stubs / name).chmod(0o755)
+    subprocess.run(["bash", str(HELPER), *command], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                   env=_env(tmp_path, TAOS_INSTALL_DIR=str(worker_dir),
+                            PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}"))
+    return called.read_text()
+
+
+@pytest.mark.parametrize("command", [["checkpoint"], ["checkpoint-files"], ["trigger-update", "origin/dev"]])
+def test_root_never_touches_the_checkout_itself(tmp_path, command):
     """The owner of the folder can write its git config and its venv. A root
     that ran them would be root for every program of that user."""
-    install, stubs = tmp_path / "install", tmp_path / "bin"
+    install = tmp_path / "install"
     _checkout(install)
-    stubs.mkdir()
-    called = tmp_path / "called"
-    (stubs / "id").write_text("#!/bin/sh\necho 0\n")
-    # A real git here would be git run by root: it must not be reached.
-    (stubs / "git").write_text(f"#!/bin/sh\necho git-as-root >> {called}\nexit 9\n")
-    (stubs / "sudo").write_text(
-        f'#!/bin/sh\necho "$@" >> {called}\nwhile [ "$1" != "--" ]; do shift; done; shift\n'
-        f'PATH={os.environ["PATH"]} exec "$@"\n')
-    for stub in stubs.iterdir():
-        stub.chmod(0o755)
-    owner = subprocess.run(["id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
-    for command in (["checkpoint"], ["checkpoint-files"], ["trigger-update", "origin/dev"]):
-        called.write_text("")
-        done = subprocess.run(["bash", str(HELPER), *command], capture_output=True, text=True,
-                              stdin=subprocess.DEVNULL,
-                              env=_env(tmp_path, TAOS_INSTALL_DIR=str(install),
-                                       PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}"))
-        assert done.returncode == 0, done.stderr + done.stdout
-        assert "git-as-root" not in called.read_text()
-        assert called.read_text().startswith(f"-H -u {owner} -- env TAOS_INSTALL_DIR={install} ")
+    called = _as_root(tmp_path, install, command, "echo worker-user")
+    assert "git-as-root" not in called
+    assert called.startswith(f"-H -u worker-user -- env TAOS_INSTALL_DIR={install} ")
+
+
+def test_the_owner_of_a_linked_folder_is_the_owner_of_what_it_points_to(tmp_path):
+    install, link = tmp_path / "install", tmp_path / "link"
+    _checkout(install)
+    link.symlink_to(install)
+    # A link made by root to a folder of the worker's user: only -L sees the user.
+    called = _as_root(tmp_path, link, ["checkpoint"], 'case " $* " in *" -L "*) echo worker-user;; *) echo root;; esac')
+    assert "git-as-root" not in called
+    assert called.startswith("-H -u worker-user -- ")
 
 
 def test_both_ways_to_install_the_helper_tell_it():
