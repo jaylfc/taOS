@@ -20,6 +20,7 @@ from tinyagentos.cluster.gpu_device_probe import (
 )
 from tinyagentos.cluster.worker_protocol import WORKER_HEARTBEAT_INTERVAL_S
 from tinyagentos.hardware import METAL_RESOURCE_NAME
+from tinyagentos.worker.storage_backup_marker import delete_storage_backup_marker, read_storage_backup_marker
 
 if TYPE_CHECKING:
     from tinyagentos.worker.update_check import WorkerUpdateService
@@ -42,33 +43,6 @@ _REPAIR_LOG_INTERVAL = 300  # 5 minutes
 # health check reads it as proof of work -- a worker process that is
 # alive but cannot reach the controller never refreshes it (PR #1910).
 HEARTBEAT_OK_FILENAME = "last-heartbeat-ok"
-
-
-# Marker dropped by install-worker.sh when it backs up an existing
-# taos-worker-pool. The worker forwards it to the controller once on
-# registration; controller materialises a notification + a workspace
-# text file. Worker deletes the marker after a successful POST so it
-# doesn't repeat the alert on every reconnect.
-_STORAGE_BACKUP_MARKER = Path("/var/lib/tinyagentos-worker/storage-backup.json")
-
-
-def _read_storage_backup_marker() -> dict | None:
-    """Return the parsed storage-backup marker if present, else None.
-    Errors swallowed -- the marker is best-effort plumbing and must not
-    break worker registration."""
-    try:
-        if not _STORAGE_BACKUP_MARKER.exists():
-            return None
-        return json.loads(_STORAGE_BACKUP_MARKER.read_text())
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def _delete_storage_backup_marker() -> None:
-    try:
-        _STORAGE_BACKUP_MARKER.unlink(missing_ok=True)
-    except Exception:  # noqa: BLE001
-        pass
 
 
 def _detect_lan_ip(controller_url: str) -> str | None:
@@ -1037,7 +1011,7 @@ class WorkerAgent:
         # Forward the storage-backup marker once. Controller materialises
         # a workspace text file + a notification so the user sees the
         # rename next time they open taOS.
-        backup = _read_storage_backup_marker()
+        backup = read_storage_backup_marker()
         if backup:
             payload["pending_storage_backup"] = backup
 
@@ -1091,7 +1065,7 @@ class WorkerAgent:
                     logger.warning(f"could not read generation from register response: {exc}")
                 logger.info(f"Registered with controller as '{self.name}'")
                 if backup:
-                    _delete_storage_backup_marker()
+                    delete_storage_backup_marker()
                 return True
         except Exception as e:
             logger.error(f"Failed to register: {e}")
