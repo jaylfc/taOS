@@ -199,6 +199,16 @@ async def test_the_machines_own_token_is_refused_on_the_model_port(rig):
 
 
 @pytest.mark.asyncio
+async def test_the_machines_own_token_is_refused_on_the_controller_port(rig):
+    """No agent is given it: the deployer mints each one a token of its own."""
+    host = {"Authorization": f"Bearer {rig.app.state.auth.get_local_token()}"}
+    reply = await rig.get(rig.ctl, "/api/health", headers=host)
+    assert reply.status_code == 403
+    mine = {"Authorization": f"Bearer {rig.token('one')}"}
+    assert (await rig.get(rig.ctl, "/api/health", headers=mine)).status_code == 200
+
+
+@pytest.mark.asyncio
 async def test_a_model_key_must_belong_to_the_agent_at_that_address(rig):
     mine = {"Authorization": f"Bearer {rig.key('one')}"}
     theirs = {"Authorization": f"Bearer {rig.key('two')}"}

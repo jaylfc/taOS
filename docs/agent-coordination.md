@@ -3989,10 +3989,10 @@ runs `incus project set`.
   `networkctl reconfigure eth0` runs and the container checks from inside. A
   container started outside taOS after an address change gets the new target
   at the next controller start.
-- **Firewall.** `scripts/agent-link-firewall.sh <install dir>` (run by the
-  installer) allows the two ports on the bridge when ufw or firewalld is
-  already active. With firewalld it is a rich rule on the bridge's address;
-  run it again if that address changes.
+- **Firewall.** The installer allows the two ports on the bridge when ufw or
+  firewalld is already active. With firewalld it is a rich rule on the bridge's
+  address. After that address changes, or after enabling a firewall or updating
+  from inside the app, run the installer again (the command in the README).
 - **Not covered.** Remote agents, Docker, native and Apple back ends, and
   `taos worker convert-to-lxc` (a separate process, so proxy devices only).
   Going back to beta.64 or older: a `link: network` agent has no route there;

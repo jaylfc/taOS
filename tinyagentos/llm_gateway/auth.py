@@ -383,6 +383,11 @@ def _matches_file(presented: str, path: Path) -> bool:
     return _ct_equal(presented, stored)
 
 
+def is_host_token(presented: str, data_dir: Path | None) -> bool:
+    """The machine's own shared local token (never a per-agent one)."""
+    return data_dir is not None and _matches_file(presented, Path(data_dir) / ".auth_local_token")
+
+
 def agent_of_key(presented: str, data_dir: Path | None) -> str | None:
     """The agent a model key belongs to, or None: not a live agent key."""
     if data_dir is None or _TOKEN_RE.fullmatch(presented) is None:

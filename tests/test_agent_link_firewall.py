@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(sys.platform != "linux" or not shutil.which("bas
                                 reason="installer step is Linux bash")
 
 
-def _run(tmp_path, *, ufw=None, firewalld=None, bridges="incusbr-999 7838 6972", zone=""):
+def _run(tmp_path, *, ufw=None, firewalld=None, bridges="incusbr-999 7838 6972", zone="", real_bridge="incusbr-999"):
     """Run the script with fake tools; returns ``(process, recorded calls)``."""
     bin_dir, log = tmp_path / "bin", tmp_path / "calls"
     bin_dir.mkdir()
@@ -43,7 +43,9 @@ esac''')
     python.write_text(f'#!/bin/bash\necho "python $*" >> "{log}"\n'
                       + (f"printf '%s\\n' '{bridges}'\n" if bridges else "exit 1\n"))
     python.chmod(0o755)
-    env = {"PATH": f"{bin_dir}:/usr/bin:/bin"}
+    net = tmp_path / "net"
+    (net / real_bridge / "bridge").mkdir(parents=True)
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "TAOS_SYS_CLASS_NET": str(net)}
     done = subprocess.run(["bash", str(SCRIPT), str(install)], env=env, capture_output=True, text=True,
                           timeout=30)
     return done, log.read_text().splitlines()
@@ -96,6 +98,22 @@ def test_unknown_bridge_warns_and_opens_nothing(tmp_path):
 def test_a_port_that_is_off_is_not_opened(tmp_path):
     _, calls = _run(tmp_path, ufw="active", bridges="incusbr-999 0 6972")
     assert len(_changes(calls)) == 1
+
+
+def test_a_card_that_is_not_a_bridge_gets_no_rule(tmp_path):
+    done, calls = _run(tmp_path, ufw="active", bridges="eth0 7838 6972")
+    assert done.returncode == 0
+    assert _changes(calls) == []
+    assert "not a bridge" in done.stderr
+
+
+@pytest.mark.parametrize("port", ["22", "1023", "65536"])
+def test_a_port_outside_the_unprivileged_range_gets_no_rule(tmp_path, port):
+    done, calls = _run(tmp_path, ufw="active", bridges=f"incusbr-999 {port} 6972")
+    assert done.returncode == 0
+    assert _changes(calls) == [
+        "ufw allow in on incusbr-999 to any port 6972 proto tcp comment taOS agent link"]
+    assert f"port {port}" in done.stderr
 
 
 def test_the_installer_runs_the_step_after_the_service():

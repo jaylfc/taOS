@@ -11,6 +11,9 @@ PATH="$PATH:/usr/sbin:/sbin"
 log()  { echo "[agent-link] $*"; }
 warn() { echo "[agent-link] warning: $*" >&2; }
 
+# The bridge and the ports come from a program that runs as the taOS user, so
+# both are checked before a rule is made. The variable is for the tests.
+sys_net="${TAOS_SYS_CLASS_NET:-/sys/class/net}"
 sudo_cmd=()
 [[ "$(id -u)" != "0" ]] && sudo_cmd=(sudo -n)
 as_root() { "${sudo_cmd[@]}" "$@"; }
@@ -32,14 +35,20 @@ if [[ "$(id -u)" == "0" ]] && id -u taos >/dev/null 2>&1; then
 fi
 if ! bridges=$(cd "$install_dir" && "${ask[@]}") || [[ -z "$bridges" ]]; then
     warn "could not find the agents' bridge, so no firewall rule was added."
-    warn "  once Incus answers, run: bash $install_dir/scripts/agent-link-firewall.sh $install_dir"
+    warn "  once Incus answers, run the installer again (the command in the README)."
     exit 0
 fi
 
 while read -r card llm_port ctl_port; do
-    [[ "$card" =~ ^[A-Za-z0-9_.-]+$ ]] || continue
+    if ! [[ "$card" =~ ^[A-Za-z0-9_.-]+$ && -d "$sys_net/$card/bridge" ]]; then
+        warn "'$card' is not a bridge: no firewall rule added for it"
+        continue
+    fi
     for port in "$llm_port" "$ctl_port"; do
-        [[ "$port" =~ ^[0-9]+$ ]] && (( port > 0 )) || continue
+        if ! [[ "$port" =~ ^[1-9][0-9]{3,4}$ ]] || (( port < 1024 || port > 65535 )); then
+            warn "port $port is not between 1024 and 65535: no firewall rule added"
+            continue
+        fi
         if (( ufw_on )); then
             if as_root ufw allow in on "$card" to any port "$port" proto tcp comment 'taOS agent link' >/dev/null; then
                 log "ufw: agents on $card may reach port $port"

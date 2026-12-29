@@ -118,7 +118,8 @@ Run without `sudo` to install as a user-mode systemd unit instead. The script is
 Agents reach the controller over the machine's own Incus bridge, so the
 installer asks for no extra Incus permission for the `taos` user. If ufw or
 firewalld is already active it allows the two agent ports (7838 and 6972) on
-that bridge only; it never turns a firewall on.
+that bridge only; it never turns a firewall on. If you enable a firewall
+later, run the installer again; it does this step by itself.
 
 ### Verified installs
 

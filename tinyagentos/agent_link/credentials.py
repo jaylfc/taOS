@@ -42,13 +42,16 @@ def llm_refusal(headers, agent: str, *, data_dir: Path) -> str | None:
 
 def controller_refusal(headers, agent: str, *, auth, data_dir: Path) -> str | None:
     """The controller port: a per-agent token or agent key must be this
-    agent's own."""
-    from tinyagentos.llm_gateway.auth import agent_of_key
+    agent's own. The machine's own local token is refused: the deployer never
+    gives it to an agent."""
+    from tinyagentos.llm_gateway.auth import agent_of_key, is_host_token
 
     for value in _authorization(headers):
         token = _bearer(value)
         if token is None:
             continue
+        if is_host_token(token, data_dir):
+            return "the machine's own token is not an agent's"
         for owner in (auth.get_local_token_agent(token), agent_of_key(token, data_dir)):
             if owner is not None and owner != agent:
                 return "this credential belongs to another agent"
