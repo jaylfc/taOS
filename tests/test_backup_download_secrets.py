@@ -141,3 +141,45 @@ async def test_old_format_backup_with_real_values_still_restores(client):
     assert resp.status_code == 200, resp.text
     restored = yaml.safe_load(config_path.read_text())
     assert restored["backends"][0]["api_key"] == "sk-from-old-backup-0123456789"
+
+
+@pytest.mark.asyncio
+async def test_reordered_webhooks_never_swap_secrets(client):
+    """Webhooks have no name or id. If the live list changed after the
+    backup, a hook's URL must not be copied onto a different hook."""
+    config_path = client._transport.app.state.config_path
+    data = yaml.safe_load(config_path.read_text()) or {}
+    hook_a = "https://discord.com/api/webhooks/1/aaaaaaaaaaaaaaaaaaaa"
+    hook_b = "https://discord.com/api/webhooks/2/bbbbbbbbbbbbbbbbbbbb"
+    data["webhooks"] = [
+        {"url": hook_a, "events": ["agent.error"]},
+        {"url": hook_b, "events": ["task.done"]},
+    ]
+    config_path.write_text(yaml.safe_dump(data))
+    blob = await _download(client)
+
+    live = yaml.safe_load(config_path.read_text())
+    live["webhooks"] = list(reversed(live["webhooks"]))
+    config_path.write_text(yaml.safe_dump(live))
+
+    resp = await client.post(
+        "/api/restore", files={"file": ("b.tar.gz", blob, "application/gzip")},
+    )
+    assert resp.status_code == 200, resp.text
+    hooks = yaml.safe_load(config_path.read_text())["webhooks"]
+    assert hooks[0]["events"] == ["agent.error"]
+    assert hooks[0]["url"] in ("", hook_a)
+    assert hooks[1]["url"] in ("", hook_b)
+    assert len(resp.json()["secrets_to_reenter"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_numeric_secret_values_are_redacted(client):
+    config_path = client._transport.app.state.config_path
+    data = yaml.safe_load(config_path.read_text()) or {}
+    data.setdefault("server", {})["unlock_pin"] = 482913
+    config_path.write_text(yaml.safe_dump(data))
+    blob = await _download(client)
+    with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tar:
+        cfg = yaml.safe_load(tar.extractfile("backup/config.yaml").read())
+    assert cfg["server"]["unlock_pin"] == "[REDACTED]"

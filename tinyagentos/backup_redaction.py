@@ -7,8 +7,8 @@ kept, so the backup restores.
 
 What counts as a secret (matched like ``tinyagentos.log_redaction``):
 
-* any non-empty string under a secret-named key (``api_key``, ``token``,
-  ``llm_key``, ``password``, ``secret_key`` ...; whole-word, so
+* any non-empty string or number under a secret-named key (``api_key``,
+  ``token``, ``llm_key``, ``password``, ``pin`` ...; whole-word, so
   ``keyboard_layout`` is not a key);
 * every value in an ``env`` mapping except locale, timezone and terminal
   names (an innocent variable name says nothing about its value);
@@ -18,7 +18,7 @@ What counts as a secret (matched like ``tinyagentos.log_redaction``):
 
 On restore, ``merge_restored_config`` puts the restoring install's current
 value back wherever the backup holds the marker, matching list entries by
-``name``/``id`` (else position). A secret the install does not have is left
+``name``/``id``, else by position only when every non-redacted field agrees. A secret the install does not have is left
 empty and its path reported, never written as the literal marker. Backups
 made before this change carry real values and restore unchanged.
 """
@@ -99,6 +99,9 @@ def _redact(value: Any, path: str, out: list[str], *, secret: bool = False,
         if masked != value:
             out.append(path)
         return masked
+    if secret and isinstance(value, (int, float)) and not isinstance(value, bool):
+        out.append(path)  # a numeric PIN or code is a secret too
+        return PLACEHOLDER
     return value
 
 
@@ -122,7 +125,25 @@ def _match(item: Any, live: list, index: int) -> Any:
                     if isinstance(cand, dict) and cand.get(ident) == item[ident]:
                         return cand
                 return None
+        # No identity (webhooks): reuse the entry at the same position only
+        # when every non-redacted field agrees, so one hook's secret never
+        # lands on another hook after the list was edited.
+        cand = live[index] if index < len(live) else None
+        if not isinstance(cand, dict):
+            return None
+        same = all(cand.get(k) == v for k, v in item.items() if not _has_marker(v))
+        return cand if same else None
     return live[index] if index < len(live) else None
+
+
+def _has_marker(value: Any) -> bool:
+    if isinstance(value, str):
+        return PLACEHOLDER in value
+    if isinstance(value, dict):
+        return any(_has_marker(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_has_marker(v) for v in value)
+    return False
 
 
 def _merge(backup: Any, live: Any, path: str, missing: list[str]) -> Any:
