@@ -10,4 +10,6 @@ bool isCommand(const QString &word);
 int run(const QStringList &args, const QString &configPath, QString *out, QString *err, const QStringList &appDirs = {});
 bool isZoneCommand(const QString &word);   // zones | zone (dockzonecli.cpp)
 int runZones(const QStringList &args, const QString &configPath, QString *out, QString *err);
+bool isSectionCommand(const QString &word);   // sections | section (docksectioncli.cpp)
+int runSections(const QStringList &args, const QString &configPath, QString *out, QString *err);
 }

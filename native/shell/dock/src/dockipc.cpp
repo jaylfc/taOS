@@ -23,7 +23,7 @@ bool DockIpc::isCommand(const QString &line) {
     }
     if (w == QLatin1String("activate")) return !line.section(QLatin1Char(' '), 1).trimmed().isEmpty();
     return line == w && (w == QLatin1String("reveal") || w == QLatin1String("hide") || w == QLatin1String("toggle") || w == QLatin1String("focus")
-                         || w == QLatin1String("menu"));
+                         || w == QLatin1String("menu") || w == QLatin1String("customise"));
 }
 
 DockIpc::DockIpc(QObject *parent) : QObject(parent) {

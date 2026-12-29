@@ -79,6 +79,7 @@ private slots:
         qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", theme);
         qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", dock);
         qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "DockSettings", dock->settings());
+        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "DockSettings", dock->settings());
         qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Metrics", metrics);
         engine = new QQmlEngine;
         engine->addImageProvider(QStringLiteral("dockicon"), new DockIconProvider);
@@ -201,7 +202,7 @@ private slots:
         QFETCH(QString, name);
         QFETCH(QString, key);
         QFETCH(int, atEnd);
-        auto v = show("DockSettings.qml", QSize(1280, 1080));
+        auto v = show("DockCustomise.qml", QSize(1280, 1080));
         QQuickItem *row = find(v->rootObject(), name);
         QVERIFY2(row, qPrintable(name));
         QTest::qWait(200);

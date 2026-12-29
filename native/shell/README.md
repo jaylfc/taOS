@@ -925,8 +925,8 @@ file says), and otherwise only while the app is running and its launcher file do
 foot: the dock starts it again from its launcher line). A container app marked single-window in its manifest, such as
 ComfyUI, gets that line. The app menu never carries dock options. The dock's own menu is on a right click of empty dock
 space or the gap between two zones, on Ctrl+Menu (or Ctrl+Shift+F10) while the dock has the keyboard, and on
-`taos-dock menu`: Zones (a switch per zone), Zone style, Position, Size, Magnify icons, Hide automatically, Dock
-settings. A System or Custom item's own menu is Open and Remove from Dock.
+`taos-dock menu`: Zones (a switch per zone), Zone style, Position, Size, Magnify icons, Hide automatically, Customise
+the dock. A System or Custom item's own menu is Open and Remove from Dock.
 
 **Keyboard.** Super+D gives the dock the keyboard (`taos-dock focus` over the socket). Left and Right (Up and Down on a
 side dock) move through every item and cross zones; Ctrl with an arrow, or Page Up and Page Down, jumps to the first
@@ -935,6 +935,54 @@ its menu; Escape gives the keyboard back. Every item has an accessible name ("No
 4 items, newest report.pdf", "Overview, show all windows and desktops"), the button role (the clock is static text
 with the time), its zone as the description, and a stable `objectName` (`dock-item:<key>`; pills are
 `dock-zone:<id>`).
+
+**Customise the dock.** One screen over the dock in edit mode, opened from the dock menu's "Customise the dock", from
+Settings > Dock, or with `taos-dock customise`. It replaces the old dock settings panel.
+
+Each section of the dock gets a dashed outline and a minus. Drag a section to move it; the others make room and
+`dock.json` is written once, on the drop. "Add a section" lists what is away: click one to put it back, or drag it to
+the place you want on the dock. While the screen is open nothing on the dock starts or opens, magnification is off, and
+window changes are applied when it closes. A section with nothing to show (no music playing) is still there, so it can
+be moved or removed. Escape or Done closes. Reset asks first, then offers Undo while the screen stays open
+(`taos-dock section undo` works later). Reset puts back the sections and the look; pinned apps are never touched.
+
+The sections are `apps` (launcher, pinned, open and minimised apps; it can be moved, never removed, so the launcher and
+the pins cannot be lost), `agents`, `cpu`, `memory`, `limits`, `disk`, `status` (Quick settings), `pill` (Live
+activity), `search`, `overview`, `notifications`, `downloads` and `clock`. A measuring section is offered only where
+it can be read on this computer. Inside the apps section, the Look column's "Apps shown" switches Pinned and Open.
+
+| Old settings panel | On the Customise screen |
+| --- | --- |
+| Position | Look > Place |
+| Floating or attached | Look > Edge |
+| Size, Magnification | Look > the same sliders |
+| Hide automatically, Hide while tiling | Look > Hide: Never, When tiling (the default), Always |
+| Show on | Look > Screens: Main, All |
+| Zone style | Look > Sections: Theme, Islands, Lines, Gaps |
+| Pinned and Open zone switches | Look > Apps shown |
+| System, Custom and measuring island switches | add or remove that section |
+
+By keyboard: the first stop is the sections of the dock. Tab and Shift+Tab go through them, the arrows move the one in
+focus, Delete removes it, then Tab reaches the cards, the Look rows and the buttons. Each section, minus, card and
+choice has a name; moves, adds and removals are announced to a screen reader. With reduced motion nothing slides.
+
+The order is `"sections": [...]` in `dock.json`. It holds order only; which sections are on stays in `zones` and
+`hiddenMetrics`, so the zone commands keep working (moving a zone moves its sections together). A file without the key
+looks as before and is not rewritten until something is changed; after the first change each section is its own
+island. Names this version does not know are kept in the file. The same engine serves the command line:
+
+```
+taos-dock sections [--json]            # id, on/off, label
+taos-dock section add <id> [position]
+taos-dock section remove <id>
+taos-dock section move <id> <position>  # 0 = first
+taos-dock section reset
+taos-dock section undo
+taos-dock customise                    # opens the screen in the running dock
+```
+
+On a screen too narrow for every section at the smallest icon size (1024 px wide with all of them on), the ends of the
+row are cut off while customising; the keyboard and the command line still reach them.
 
 **Live readouts.** The Downloads item watches the XDG download folder (QFileSystemWatcher, debounced). The
 notification badge polls `GET /api/notifications/count` on the controller every 30 s with the desktop's session file
@@ -954,7 +1002,7 @@ is unknown and no badge shows. `TAOS_DOCK_NOTIFY_COUNT=off` turns this off too.
 drawing scaled by size / 28 (islands, gaps, padding, badges, island text); text is never under 10 px. The open pill
 card keeps its own size. A `cells` theme keeps its fixed cells.
 
-Both are sliders in the dock's settings panel and in Settings, and dragging the empty space between two sections away
+Both are sliders on the Customise the dock screen and in Settings, and dragging the empty space between two sections away
 from the screen edge (or towards it) changes the size too. The dock follows while the pointer moves; the file is
 written once, on release. From a terminal or an agent:
 
