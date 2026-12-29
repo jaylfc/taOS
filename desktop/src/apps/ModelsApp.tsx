@@ -222,6 +222,7 @@ export function ModelsApp({
     void fetchProviders();
     const iv = setInterval(() => {
       void fetchModels();
+      void fetchRunningDownloads();
       void fetchProviders();
     }, 30_000);
     return () => clearInterval(iv);
@@ -247,10 +248,12 @@ export function ModelsApp({
 
   useRefreshOnFocus(() => {
     void fetchModels();
+    void fetchRunningDownloads();
     void fetchProviders();
   });
   useOnBackendRecovered(() => {
     void fetchModels();
+    void fetchRunningDownloads();
     void fetchProviders();
   });
 
@@ -459,6 +462,15 @@ export function ModelsApp({
               </div>
             )}
 
+            <DownloadsSection
+              downloading={downloading}
+              setDownloading={setDownloading}
+              available={available}
+              isAdmin={isAdmin}
+              onDownload={handleDownload}
+              onDownloaded={fetchModels}
+            />
+
             {loading ? (
               <p className="text-sm text-shell-text-tertiary text-center py-12">Loading models...</p>
             ) : error && downloaded.length === 0 ? (
@@ -472,15 +484,6 @@ export function ModelsApp({
               </div>
             ) : (
               <>
-                <DownloadsSection
-                  downloading={downloading}
-                  setDownloading={setDownloading}
-                  available={available}
-                  isAdmin={isAdmin}
-                  onDownload={handleDownload}
-                  onDownloaded={fetchModels}
-                />
-
                 <section aria-label="Downloaded models" className="space-y-2">
                   <div className="flex items-center gap-2">
                     <HardDrive size={14} className="text-shell-text-tertiary" />
@@ -546,9 +549,9 @@ export function ModelsApp({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {filteredAvailable.map((m) => {
                         const compat = COMPAT_STYLES[m.compatibility] ?? COMPAT_STYLES.green!;
-                        const dl = downloading[m.id];
-                        const isDl = dl != null && dl.status !== "error";
-                        const isErr = dl != null && dl.status === "error";
+                        const mine = Object.values(downloading).filter((d) => d.appId === m.id);
+                        const isDl = mine.some((d) => d.status !== "error");
+                        const isErr = !isDl && mine.length > 0;
                         return (
                           <Card key={m.id}>
                             <CardHeader className="flex flex-row items-start justify-between gap-2">

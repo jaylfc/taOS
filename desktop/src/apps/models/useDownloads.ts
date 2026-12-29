@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { withCsrf } from "@/lib/csrf";
 import { loadRunningDownloads } from "./runningDownloads";
 import type { AvailableModel, DownloadState } from "./types";
@@ -7,8 +7,15 @@ import type { AvailableModel, DownloadState } from "./types";
 export function useDownloads(isAdmin: boolean) {
   const [downloading, setDownloading] = useState<Record<string, DownloadState>>({});
 
+  const discovered = useRef(false);
+  const starts = useRef(0);
+
+  /** Asks what is already running, until the controller has answered once. */
   const fetchRunningDownloads = useCallback(async () => {
+    if (discovered.current) return;
     const active = await loadRunningDownloads();
+    if (!active) return;
+    discovered.current = true;
     if (Object.keys(active).length > 0) {
       setDownloading((prev) => ({ ...active, ...prev }));
     }
@@ -17,14 +24,21 @@ export function useDownloads(isAdmin: boolean) {
   const handleDownload = useCallback(
     async (model: AvailableModel) => {
       if (!isAdmin) return;
+      // The download id is not known until the controller answers.
+      const pending = `pending:${model.id}`;
+      const rowKey = `start-${++starts.current}`;
+      const settle = (key: string, state: Omit<DownloadState, "name" | "appId" | "percent" | "rowKey">) =>
+        setDownloading((prev) => {
+          const next = { ...prev };
+          delete next[pending];
+          next[key] = { name: model.name, appId: model.id, rowKey, percent: 0, ...state };
+          return next;
+        });
       if (!model.variantId) {
-        setDownloading((prev) => ({
-          ...prev,
-          [model.id]: { name: model.name, percent: 0, status: "error", error: "No downloadable variant" },
-        }));
+        settle(pending, { status: "error", error: "No downloadable variant" });
         return;
       }
-      setDownloading((prev) => ({ ...prev, [model.id]: { name: model.name, percent: 0, status: "starting" } }));
+      settle(pending, { status: "starting" });
       try {
         const res = await fetch(
           "/api/models/download",
@@ -37,26 +51,16 @@ export function useDownloads(isAdmin: boolean) {
         );
         const data = await res.json().catch(() => ({}) as Record<string, unknown>);
         if (!res.ok || !data.download_id) {
-          setDownloading((prev) => ({
-            ...prev,
-            [model.id]: {
-              name: model.name,
-              percent: 0,
-              status: "error",
-              error: (data.error as string) || (data.detail as string) || "Could not start download",
-            },
-          }));
+          settle(pending, {
+            status: "error",
+            error: (data.error as string) || (data.detail as string) || "Could not start download",
+          });
           return;
         }
-        setDownloading((prev) => ({
-          ...prev,
-          [model.id]: { name: model.name, percent: 0, status: "downloading", downloadId: String(data.download_id) },
-        }));
+        const downloadId = String(data.download_id);
+        settle(downloadId, { status: "downloading", downloadId });
       } catch {
-        setDownloading((prev) => ({
-          ...prev,
-          [model.id]: { name: model.name, percent: 0, status: "error", error: "Could not reach backend" },
-        }));
+        settle(pending, { status: "error", error: "Could not reach backend" });
       }
     },
     [isAdmin],

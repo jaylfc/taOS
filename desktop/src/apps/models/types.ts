@@ -25,6 +25,10 @@ export interface AvailableModel {
 
 export interface DownloadState {
   downloadId?: string;
+  /** The catalogue model this download belongs to; one model can have several. */
+  appId?: string;
+  /** Keeps a row started here the same element once its download id is known. */
+  rowKey?: string;
   name?: string;
   percent: number;
   status: "starting" | "downloading" | "complete" | "error";

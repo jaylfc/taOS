@@ -23,24 +23,34 @@ export function DownloadsSection({
     <section aria-label="Downloads in progress" className="space-y-2">
       <h2 className="text-xs font-semibold uppercase tracking-wide text-shell-text-tertiary">Downloading</h2>
       {Object.entries(downloading).map(([id, st]) => {
-        const avail = available.find((m) => m.id === id);
+        const avail = available.find((m) => m.id === st.appId);
+        const name = avail?.name ?? st.name ?? id;
+        // Two downloads of one model are told apart by their variant.
+        const several = Object.values(downloading).filter((d) => d.appId === st.appId).length > 1;
+        const variant = several && st.appId && id.startsWith(`${st.appId}-`) ? id.slice(st.appId.length + 1) : "";
+        const remove = () =>
+          setDownloading((prev) => {
+            const next = { ...prev };
+            delete next[id];
+            return next;
+          });
         return (
-          <Card key={id}>
+          <Card key={st.rowKey ?? id}>
             <CardContent className="p-3">
               <DownloadProgressRow
-                name={avail?.name ?? st.name ?? id}
+                name={variant ? `${name} (${variant})` : name}
                 state={st}
                 canRetry={isAdmin && Boolean(avail)}
                 onUpdate={(next) => setDownloading((prev) => ({ ...prev, [id]: next }))}
                 onComplete={() => {
-                  setDownloading((prev) => {
-                    const next = { ...prev };
-                    delete next[id];
-                    return next;
-                  });
+                  remove();
                   void onDownloaded();
                 }}
-                onRetry={() => avail && void onDownload(avail)}
+                onRetry={() => {
+                  if (!avail) return;
+                  remove();
+                  void onDownload(avail);
+                }}
               />
             </CardContent>
           </Card>
