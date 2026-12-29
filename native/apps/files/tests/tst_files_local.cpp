@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // This computer's folders: what is listed, every state, changes while open, late answers, 10 000 names.
+#include <QScopeGuard>
 #include <QSemaphore>
 #include <unistd.h>
 
@@ -80,11 +81,14 @@ private Q_SLOTS:
         writeFile(shut + u"/x"_s);
         writeFile(open + u"/x"_s);
         QVERIFY(QFile::setPermissions(shut, {}));
+        // also when a check fails: a folder nobody can open would stay behind
+        const auto reopen = qScopeGuard([&] {
+            QFile::setPermissions(shut, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        });
         QVERIFY(show(shut));
         QCOMPARE(prop(m_f, "state"), u"refused"_s);
         QCOMPARE(prop(m_f, "reason"), u"refused"_s);
         QVERIFY(!prop(m_f, "errorText").isEmpty());
-        QFile::setPermissions(shut, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
         QVERIFY(show(open));
         QCOMPARE(namesOf(m_f), QStringList{u"x"_s});
     }

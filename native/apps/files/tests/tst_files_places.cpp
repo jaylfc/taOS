@@ -131,6 +131,18 @@ private Q_SLOTS:
         QCOMPARE(text(other, "stateText"), u"Not connected yet"_s);
         QCOMPARE(can(other), QStringList());
     }
+    void an_older_controller_without_machine_ids_still_lists()
+    {
+        m_s->seed(); // no this-computer route (404) and no ids on the rows
+        QVERIFY(load());
+        QVERIFY(waitFor([&] { return text(u"here"_s, "name") == u"This computer"_s; }));
+        QCOMPARE(m_p->state(), u"ready"_s);
+        QCOMPARE(text(u"controller"_s, "name"), u"Controller"_s);
+        QVERIFY(!row(u"here"_s).value(u"isController"_s).toBool());
+        // which of them is this computer is not known, so none is taken for it
+        QCOMPARE(ids(u"devices"_s), (QStringList{u"here"_s, u"controller"_s, u"workspace"_s, u"pictures"_s,
+                                                 u"device:name:attic"_s, u"device:name:bench"_s}));
+    }
     void it_asks_exactly_these_routes_and_shows_no_address()
     {
         QVERIFY(load());
