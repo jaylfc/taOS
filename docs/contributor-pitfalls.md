@@ -283,3 +283,9 @@ build `native/kwin/decoration/glassregion` against the system Qt (`cmake -S nati
 and run `TAOS_KWIN_QML_DIR=/tmp/kwin-qml python3 native/kwin/tests/window-fit/test_window_feel_kwin.py`
 and `TAOS_KWIN_QML_DIR=/tmp/kwin-qml python3 native/kwin/tests/window-fit/check_window_frames_blur_kwin.py`.
 The second one needs `libgles2` (else KWin draws without OpenGL and the check skips) and `qt6-svg-plugins` (else SVG app icons stay empty).
+
+**25. A fake D-Bus service must refuse what a real one refuses.**
+The top bar's fake menu server answered `Event` with any argument types, so every test passed while no real program
+ran a pressed row (`data` must be a variant, signature `isvu`). Check the signature in the fake, and drive a real
+program where one exists: `native/kwin/tests/bar-menus/` (CI job `kwin-window-fit` in `.github/workflows/native.yml`)
+runs the bar's menus with a real Qt program in a real KWin.
