@@ -39,6 +39,7 @@ export function TaskCard({ task, onOpen, onMove, justClaimed, draggable, element
       draggable={draggable}
       onDragStart={(e) => onDragStart?.(e, task)}
       aria-label={task.title}
+      aria-describedby={task.status_note ? `${task.id}-status-line` : undefined}
     >
       <span className={styles.priEdge} aria-hidden />
       <TaskCardCover kind={cover} />
@@ -48,6 +49,7 @@ export function TaskCard({ task, onOpen, onMove, justClaimed, draggable, element
           {task.parent_task_id && <span className={styles.parent}>↳</span>}
         </div>
         <div className={styles.title}>{task.title}</div>
+        {task.status_note && <div id={`${task.id}-status-line`} className={styles.statusLine} data-testid="status-line">{task.status_note}</div>}
         {elementName && <span className={styles.elBadge}>{elementName}</span>}
         {quarantined && (
           <div className={styles.quarantineBadge} role="status" aria-label={`Quarantined: ${task.strike_count ?? 0} strikes`}>

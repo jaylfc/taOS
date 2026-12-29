@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from tinyagentos.userspace.seed import _DEFAULT_SEED_DIR, seed_bundled_apps
+from tinyagentos.userspace.seed import _DEFAULT_SEED_DIR, seed_at_boot, seed_bundled_apps
 from tinyagentos.userspace.store import UserspaceAppStore
 
 
@@ -143,5 +143,22 @@ async def test_real_bundled_welcome_app_seeds(tmp_path):
         assert "app.kv" in row["permissions_requested"]
         assert "app.notify" in row["permissions_requested"]
         assert (apps_root / "taos-welcome" / "index.html").exists()
+    finally:
+        await store.close()
+
+@pytest.mark.asyncio
+async def test_seed_at_boot_seeds_and_never_stops_the_start(tmp_path, monkeypatch, caplog):
+    store = await _store(tmp_path)
+    try:
+        await seed_at_boot(store, tmp_path / "apps")
+        bundled = [d for d in _DEFAULT_SEED_DIR.iterdir() if (d / "manifest.yaml").exists()]
+        assert bundled and list((tmp_path / "apps").iterdir())
+
+        async def broken(*_args):
+            raise RuntimeError("no space left")
+
+        monkeypatch.setattr("tinyagentos.userspace.seed.seed_bundled_apps", broken)
+        await seed_at_boot(store, tmp_path / "apps")
+        assert "bundled app seeding failed" in caplog.text
     finally:
         await store.close()

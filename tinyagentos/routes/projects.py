@@ -38,6 +38,8 @@ from tinyagentos.routes.project_task_models import (
     CloseIn,
     CreateTaskIn,
     ReleaseIn,
+    SendBackIn,
+    StatusLineIn,
     ReopenIn,
     UpdateTaskIn,
     _TaskRequestModelMixin,
@@ -1359,6 +1361,59 @@ async def release_task(
         return JSONResponse({"error": "not claimed by releaser"}, status_code=409)
     _beads_mark_dirty(request, project_id)
     return await store.get_task(task_id)
+
+
+async def _claim_step(request: Request, project_id: str, task_id: str, step):
+    """The steps on a claimed card (status line, to check, send back): the
+    holder, the project owner or an admin. *step* runs the store method as
+    ``step(store, actor_id, holder_only)``.
+    """
+    pstore = request.app.state.project_store
+    auth = await _authorize_task_actor(request, pstore, project_id)
+    if isinstance(auth, JSONResponse):
+        return auth
+    actor_id, is_agent, _project = auth
+    store = request.app.state.project_task_store
+    existing = await store.get_task(task_id)
+    if existing is None or existing["project_id"] != project_id:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    refusal = await step(store, actor_id, is_agent)
+    if refusal:
+        return JSONResponse({"error": refusal[1]}, status_code=refusal[0])
+    return await store.get_task(task_id)
+
+
+@router.post("/api/projects/{project_id}/tasks/{task_id}/status-line")
+async def set_task_status_line(
+    project_id: str, task_id: str, payload: StatusLineIn, request: Request
+):
+    """Set or clear (empty ``note``) the line saying what is being done on a
+    card; rules in ``projects/task_status_line.py``."""
+    return await _claim_step(
+        request, project_id, task_id,
+        lambda store, actor, agent: store.set_status_note(task_id, actor, payload.note, holder_only=agent),
+    )
+
+
+@router.post("/api/projects/{project_id}/tasks/{task_id}/to-check")
+async def mark_task_to_check(project_id: str, task_id: str, request: Request):
+    """The work is done and waits for a look; the card stays claimed."""
+    return await _claim_step(
+        request, project_id, task_id,
+        lambda store, actor, agent: store.mark_to_check(task_id, actor, holder_only=agent),
+    )
+
+
+@router.post("/api/projects/{project_id}/tasks/{task_id}/send-back")
+async def send_task_back(
+    project_id: str, task_id: str, request: Request, payload: SendBackIn | None = None
+):
+    """End the wait; ``comment`` (optional) is saved as a comment on the card."""
+    comment = payload.comment if payload else ""
+    return await _claim_step(
+        request, project_id, task_id,
+        lambda store, actor, agent: store.send_back(task_id, actor, comment, holder_only=agent),
+    )
 
 
 @router.post("/api/projects/{project_id}/tasks/{task_id}/close")

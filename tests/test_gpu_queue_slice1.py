@@ -132,9 +132,10 @@ async def test_hold_is_renewed_during_long_job(tmp_path, monkeypatch):
     comfy = broker.adapters["comfyui"]
     orig_run = comfy.run
 
-    async def gated_run(workflow):
+    async def gated_run(workflow, *, holder):
+        assert holder == job_id
         await asyncio.wait_for(renewed_twice.wait(), timeout=5.0)
-        return await orig_run(workflow)
+        return await orig_run(workflow, holder=holder)
 
     comfy.run = gated_run
     job_id = await broker.submit(prompt="x", size="512x512", chat_ref="c", agent="ann")

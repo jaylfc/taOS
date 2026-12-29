@@ -36,6 +36,8 @@ from fastapi import APIRouter
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from tinyagentos.auth_context import is_agent_caller
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
@@ -47,7 +49,8 @@ _MERGED_MAXSIZE = 256
 
 
 async def _relay(
-    src: asyncio.Queue, dst: asyncio.Queue, lag: dict, allowed_kinds: set | None = None
+    src: asyncio.Queue, dst: asyncio.Queue, lag: dict, allowed_kinds: set | None = None,
+    hidden_source: str | None = None,
 ) -> None:
     """Move events from a channel queue into the merged queue, never blocking.
 
@@ -56,7 +59,7 @@ async def _relay(
     rather than stalling the relay (which would silently stop delivery for
     the whole connection and pin both channel queues in memory).
 
-    The kind filter is applied HERE rather than at the yield, so an unwanted
+    The filters (kinds asked for, a source this caller may not see) are applied HERE rather than at the yield, so an unwanted
     kind never occupies one of the bounded slots. Filtering later would let a
     busy unrelated kind evict the events this subscriber actually asked for
     and report a lag that, from the subscriber's point of view, never happened.
@@ -64,6 +67,8 @@ async def _relay(
     while True:
         ev = await src.get()
         if allowed_kinds is not None and ev.kind not in allowed_kinds:
+            continue
+        if hidden_source is not None and ev.source == hidden_source:
             continue
         while True:
             try:
@@ -108,6 +113,8 @@ async def os_events(request: Request):
     allowed_kinds = _requested or None
 
     user_ch = f"user:{user_id}"
+    # The calendar is the person's own: there is no agent permission for it.
+    hidden = "calendar" if is_agent_caller(request) else None
 
     async def gen():
         # Subscribe and start the relays INSIDE the generator, not in the
@@ -132,11 +139,11 @@ async def os_events(request: Request):
 
             relay_tasks = [
                 asyncio.create_task(
-                    _relay(user_q, merged, lag, allowed_kinds),
+                    _relay(user_q, merged, lag, allowed_kinds, hidden),
                     name="os-events-relay-user",
                 ),
                 asyncio.create_task(
-                    _relay(bcast_q, merged, lag, allowed_kinds),
+                    _relay(bcast_q, merged, lag, allowed_kinds, hidden),
                     name="os-events-relay-bcast",
                 ),
             ]

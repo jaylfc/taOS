@@ -4,6 +4,7 @@ import styles from "./ProjectBoard.module.css";
 import { BoardToolbar } from "./BoardToolbar";
 import { BoardColumn } from "./BoardColumn";
 import { BoardLane } from "./BoardLane";
+import { checkApi, isWaiting } from "./checkApi";
 import { TaskCard } from "./TaskCard";
 import { useBoardData } from "./useBoardData";
 import { useBoardLive } from "./useBoardLive";
@@ -22,6 +23,8 @@ export interface ProjectBoardProps {
   projectId: string;
   currentUserId: string;
   onOpenTask?: (id: string) => void;
+  /** Called on every live task change. The board holds the only live connection. */
+  onTaskEvent?: () => void;
   isLead?: boolean;
   /** When set, the board is scoped to this element and the element filter bar
    *  is hidden (the element is the active filter). Used by element drill-in. */
@@ -36,13 +39,21 @@ const VALID_GROUPS: GroupBy[] = ["assignee", "parent", "label", "priority"];
 const MOBILE_COLUMNS: ReadonlyArray<MobileBoardColumn> = [
   { id: "ready", label: "Ready" },
   { id: "claimed", label: "Claimed" },
+  { id: "check", label: "To check" },
   { id: "closed", label: "Closed" },
   { id: "quarantined", label: "Quarantined" },
   { id: "parked", label: "Parked" },
 ];
-type ColStatus = "ready" | "claimed" | "closed" | "quarantined" | "parked";
+type ColStatus = "ready" | "claimed" | "check" | "closed" | "quarantined" | "parked";
 
-export function ProjectBoard({ projectId, currentUserId, onOpenTask, isLead, elementId }: ProjectBoardProps) {
+// A waiting card stays "claimed" on the server; on the board it has its own
+// column and is not counted under Claimed as well.
+const columnOf = (t: Task): ColStatus =>
+  isWaiting(t) ? "check" : t.status === "open" ? "ready" : (t.status as ColStatus);
+
+const MOVE_LABEL: Partial<Record<ColStatus, string>> = { check: "To check" };
+
+export function ProjectBoard({ projectId, currentUserId, onOpenTask, onTaskEvent, isLead, elementId }: ProjectBoardProps) {
   const [viewMode, setViewMode] = useState<ViewMode>("lanes");
   const [groupBy, setGroupBy] = useState<GroupBy>("assignee");
   const [filters, setFilters] = useState<Filters>({ ...EMPTY_FILTERS, elementId: elementId ?? null });
@@ -82,6 +93,7 @@ export function ProjectBoard({ projectId, currentUserId, onOpenTask, isLead, ele
     applyEvent(e);
     if (e.kind.startsWith("task.")) {
       void refresh();
+      onTaskEvent?.();
     }
   });
 
@@ -91,7 +103,8 @@ export function ProjectBoard({ projectId, currentUserId, onOpenTask, isLead, ele
 
   const tasksByColumn = useMemo<Record<string, BoardTask[]>>(() => ({
     ready: filtered.filter((t) => t.status === "open"),
-    claimed: filtered.filter((t) => t.status === "claimed"),
+    claimed: filtered.filter((t) => columnOf(t) === "claimed"),
+    check: filtered.filter(isWaiting),
     closed: filtered.filter((t) => t.status === "closed"),
     quarantined: filtered.filter((t) => t.status === "quarantined"),
     parked: filtered.filter((t) => t.status === "parked"),
@@ -105,7 +118,8 @@ export function ProjectBoard({ projectId, currentUserId, onOpenTask, isLead, ele
 
   const counts = useMemo(() => ({
     ready: filtered.filter(t => t.status === "open").length,
-    claimed: filtered.filter(t => t.status === "claimed").length,
+    claimed: filtered.filter(t => columnOf(t) === "claimed").length,
+    check: filtered.filter(isWaiting).length,
     closed: filtered.filter(t => t.status === "closed").length,
     quarantined: filtered.filter(t => t.status === "quarantined").length,
     parked: filtered.filter(t => t.status === "parked").length,
@@ -142,6 +156,8 @@ export function ProjectBoard({ projectId, currentUserId, onOpenTask, isLead, ele
           case "claim": await projectsApi.tasks.claim(projectId, c.taskId, c.claimerId); break;
           case "release": await projectsApi.tasks.release(projectId, c.taskId, c.releaserId); break;
           case "close": await projectsApi.tasks.close(projectId, c.taskId, c.closedBy); break;
+          case "to_check": await checkApi.mark(projectId, c.taskId); break;
+          case "send_back": await checkApi.sendBack(projectId, c.taskId); break;
           case "update": await projectsApi.tasks.update(projectId, c.taskId, c.patch as Partial<ProjectTask>); break;
         }
       } catch (err) {
@@ -152,7 +168,7 @@ export function ProjectBoard({ projectId, currentUserId, onOpenTask, isLead, ele
       }
     }
     const moved = tasks.find(t => t.id === taskId);
-    if (moved) setAnnouncement(`Moved ${moved.title} to ${columnStatus}`);
+    if (moved) setAnnouncement(`Moved ${moved.title} to ${MOVE_LABEL[columnStatus] ?? columnStatus}`);
   };
 
   const renderCard = (t: Task, drag = true) => {
@@ -225,9 +241,8 @@ export function ProjectBoard({ projectId, currentUserId, onOpenTask, isLead, ele
       />
       {viewMode === "kanban" ? (
         <div className={styles.cols}>
-          {(["ready", "claimed", "closed", "quarantined", "parked"] as ColStatus[]).map(s => {
-            const dataStatus = s === "ready" ? "open" : s;
-            const cards = filtered.filter(t => t.status === dataStatus);
+          {(["ready", "claimed", "check", "closed", "quarantined", "parked"] as ColStatus[]).map(s => {
+            const cards = filtered.filter(t => columnOf(t) === s);
             return (
               <BoardColumn key={s} status={s} count={cards.length} onDropTask={s === "quarantined" || s === "parked" ? undefined : (id) => dispatchDnd(id, s)}>
                 {cards.map(t => renderCard(t))}
@@ -241,6 +256,7 @@ export function ProjectBoard({ projectId, currentUserId, onOpenTask, isLead, ele
             <span />
             <span>Ready · {counts.ready}</span>
             <span>Claimed · {counts.claimed}</span>
+            <span>To check · {counts.check}</span>
             <span>Closed · {counts.closed}</span>
             <span>Quarantined · {counts.quarantined}</span>
             <span>Parked · {counts.parked}</span>
@@ -251,7 +267,8 @@ export function ProjectBoard({ projectId, currentUserId, onOpenTask, isLead, ele
               header={lane.header}
               cells={{
                 ready: lane.cards.filter(t => t.status === "open").map(t => renderCard(t)),
-                claimed: lane.cards.filter(t => t.status === "claimed").map(t => renderCard(t)),
+                claimed: lane.cards.filter(t => columnOf(t) === "claimed").map(t => renderCard(t)),
+                check: lane.cards.filter(isWaiting).map(t => renderCard(t)),
                 closed: lane.cards.filter(t => t.status === "closed").map(t => renderCard(t, false)),
                 quarantined: lane.cards.filter(t => t.status === "quarantined").map(t => renderCard(t, false)),
                 parked: lane.cards.filter(t => t.status === "parked").map(t => renderCard(t, false)),
@@ -264,7 +281,7 @@ export function ProjectBoard({ projectId, currentUserId, onOpenTask, isLead, ele
       {movePopover && (
         <div role="dialog" aria-label="Move task" className={styles.movePop}>
           <p>Move to:</p>
-          {(["ready", "claimed", "closed"] as ColStatus[]).map(s => (
+          {(["ready", "claimed", "check", "closed"] as ColStatus[]).map(s => (
             <button
               key={s}
               type="button"
@@ -274,7 +291,7 @@ export function ProjectBoard({ projectId, currentUserId, onOpenTask, isLead, ele
                 void dispatchDnd(id, s);
               }}
             >
-              {s}
+              {MOVE_LABEL[s] ?? s}
             </button>
           ))}
           <button type="button" onClick={() => setMovePopover(null)}>Cancel</button>

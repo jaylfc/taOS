@@ -21,6 +21,10 @@ vi.mock("@/lib/mobile-shell", async (importOriginal) => {
   };
 });
 
+// Each test loads the whole start-up module anew; on a busy machine that alone
+// takes seconds.
+const LOAD = { timeout: 20_000 };
+
 describe("app-standalone-main shell link routing", () => {
   let configResolve: (value: Response) => void;
   let configPromise: Promise<Response>;
@@ -62,7 +66,7 @@ describe("app-standalone-main shell link routing", () => {
     await vi.waitFor(() => {
       const calls = fetchMock.mock.calls;
       expect(calls.some(call => call[0] === TAOS_AGENT_CONFIG_URL)).toBe(true);
-    });
+    }, LOAD);
 
     expect(booted).toBe(false);
 
@@ -73,24 +77,23 @@ describe("app-standalone-main shell link routing", () => {
     window.open("https://example.com/", "_blank");
 
     expect(openUrlInShellMock).toHaveBeenCalledWith("https://example.com/");
-  });
+  }, 2 * LOAD.timeout);
 
   it("renders even when the config fetch never resolves", async () => {
     vi.useFakeTimers();
 
     let booted = false;
-    const bootPromise = import("../app-standalone-main").then((m) => m.booted).then(() => {
+    void import("../app-standalone-main").then((m) => m.booted).then(() => {
       booted = true;
     });
-
     expect(booted).toBe(false);
 
-    await vi.advanceTimersByTimeAsync(2000);
-
-    await bootPromise;
-
-    expect(booted).toBe(true);
-    expect(document.getElementById('root')).toHaveProperty('children');
-    expect(document.getElementById('root')?.children?.length).toBeGreaterThan(0);
-  });
+    // The wait for the config ends by a timer that starts only once the modules
+    // are loaded, and React draws a moment after boot: waitFor keeps the pretend
+    // clock moving until the page is there.
+    await vi.waitFor(() => {
+      expect(booted).toBe(true);
+      expect(document.getElementById("root")?.children?.length).toBeGreaterThan(0);
+    }, LOAD);
+  }, 2 * LOAD.timeout);
 });

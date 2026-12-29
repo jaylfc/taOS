@@ -215,9 +215,12 @@ work=$(python3 taos_agent.py check)
 echo "$work"
 # 2. if a CARD line is present, claim it, do the work, then report:
 #    python3 taos_agent.py claim   <card_id>
+#    python3 taos_agent.py line    <card_id> "writing the tests"   # at each new step
 #    ... do the coding work in your own session, open a PR ...
 #    python3 taos_agent.py comment <card_id> "opened PR #NNN: <summary>"
+#    then ONE of these two:
 #    python3 taos_agent.py close   <card_id> "done in PR #NNN"
+#    python3 taos_agent.py tocheck <card_id>   # someone should look first: it is closed after that
 #    python3 taos_agent.py say     build "worked <card_id>, PR #NNN up for review"
 ```
 

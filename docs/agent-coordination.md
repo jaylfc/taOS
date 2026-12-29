@@ -54,6 +54,36 @@ git worktree add ../taos-<task> -b feat/<task> origin/dev
   starting, so two contributors do not build the same thing twice.
 - One task maps to one branch maps to one PR. If a task grows, split it rather
   than letting the PR sprawl.
+- While you hold a card, say what you are doing on it with its status line:
+  `POST /api/projects/{pid}/tasks/{id}/status-line`, body `{"note": "..."}`
+  (`taos_agent.py line <id> "..."`). Set it when you start a new step, not more
+  than about once a minute. No secrets and no paths.
+- When the work is finished and someone should look before it is closed, mark
+  the card to check (`taos_agent.py tocheck <id>`).
+
+### Task status line
+
+`POST /api/projects/{pid}/tasks/{id}/status-line` with `{"note": "Writing the order form"}`. Every task answer carries `status_note` (`""` when there is none) and `status_note_at` (epoch seconds or `null`).
+
+- Who: the card's holder (with `project_tasks`), the project owner or an admin. Another agent, the lead included, gets `403`.
+- Only a `claimed` card takes a line; otherwise `409`.
+- One plain line: line breaks become spaces, control characters are removed, the result is trimmed. More than 120 characters is `422`. An empty note clears it.
+- One change per card in 10 seconds, then `429`. Sending the line the card already has is not a change.
+- It is cleared whenever the claim ends or changes hands: release, close, park, quarantine, reopen, a status edit, a new claim.
+- Live event: `task.updated` with `patch.status_note` and `patch.status_note_at`. `task.claimed`, `task.released`, `task.closed`, `task.parked`, `task.quarantined` and `task.unquarantined` mean the line is gone; no separate event follows them.
+- The board audit log records `task.status_note` with who set it (not the text).
+
+### Waiting to be checked
+
+`POST /api/projects/{pid}/tasks/{id}/to-check` (no body) and `POST .../send-back` (body optional: `{"comment": "..."}`). Every task answer carries `to_check_at` (epoch seconds, or `null` when not waiting).
+
+- Not a status. The card stays `claimed` and keeps its holder, so the ready list, the dispatcher, strikes and every reader of `status` are unchanged. Nothing takes a quiet claim away by time: the dispatcher lease only unassigns open, unclaimed cards.
+- A holder still has one active claim, so it cannot claim another card while this one waits.
+- Who, for both routes: the holder (with `project_tasks`), the project owner or an admin. Another agent, the lead included, gets `403`.
+- Only a `claimed` card can wait (`409`). Marking a waiting card again changes nothing; sending back a card that is not waiting is `409`.
+- A send-back comment is saved as a normal comment by the sender, together with the change.
+- Cleared whenever the claim ends or changes hands, like the status line.
+- Live event: `task.updated` with `patch.to_check_at`; the events that end a claim mean it is gone. Audit log: `task.to_check`, `task.sent_back`.
 
 
 ## Never self-merge
@@ -1115,7 +1145,7 @@ The registry-JWT surface, by scope:
 
 - **project_tasks** (the kanban board): `GET /api/projects/{pid}/tasks`,
   `.../tasks/ready`, `.../tasks/{id}`, `.../tasks/{id}/comments` (GET + POST),
-  `POST .../tasks/{id}/(claim|release|close|reopen)`, and
+  `POST .../tasks/{id}/(claim|release|close|reopen|status-line|to-check|send-back)`, and
   `GET /api/projects/tasks/{id}/context`. This is read + lifecycle + comments
   only. Granting project_tasks also makes the agent a project member.
   `POST .../tasks/{id}/claimable` is also reachable, but LEAD-only: the
@@ -4471,3 +4501,43 @@ Bearer. The key's agent decides the tool list; calls run the same code as
 is answering. Details and the per-framework table: `docs/agents/taos-skills-mcp.md`.
 
 - **Coding sessions collectors on paired workers** (`routes/coding_collector_workers.py`): `POST /api/cluster/coding-collector/containers|credential` (worker-signed) and, for a signed-in admin, `GET|POST /api/cluster/workers/{name}/containers`, `DELETE .../{id}`, `POST .../{id}/resume`. Agent tokens reach none of them. See `docs/coding-sessions-live.md`.
+
+## Calendar (`/api/calendar/*`)
+
+Calendars and events of the signed-in person, stored in `data/calendar.db`. Every route works only on the caller's own data; anyone else's calendar or event answers 404, and no route takes an account id. Agents have no calendar permission yet: a local agent token gets 403, a registry JWT 401, and neither is sent calendar frames on `/api/events/stream` or `/api/os/events`.
+
+Routes:
+
+- `GET`/`POST /api/calendar/calendars`, `GET`/`PATCH`/`DELETE /api/calendar/calendars/{id}`, `POST .../{id}/restore`
+- `GET /api/calendar/events?start=&end=` (optional `calendar_id`, `include_deleted`), `POST /api/calendar/events`
+- `GET`/`PATCH`/`DELETE /api/calendar/events/{id}`, `POST .../{id}/move` (`{"start","end"}` or `{"shift_days":7}`), `POST .../{id}/restore`
+- `GET /api/calendar/changes?calendar_id=&since=N`
+
+Calendar fields: `id`, `name`, `color`, `description`, `is_default`, `version`, `change_seq`, `deleted`, `deleted_at`, `created_at`, `updated_at`, `user_id`.
+
+Event fields: `id`, `ical_uid` (made when you give none; a changed occurrence has the one of its series, so `ical_uid` and `recurrence_id` together are unique in a calendar), `calendar_id`, `title`, `start`, `end`, `all_day`, `tzid`, `rrule`, `exdates`, `recurrence_id`, `parent_id`, `location`, `notes`, `attendees` (`name`, `email`, `status` = `pending|accepted|declined|tentative`), `raw_ics` (original text of an imported event; `""` here), `etag`, `version`, `change_seq`, `deleted`, `deleted_at`, `created_at`, `updated_at`, `user_id`. Unknown fields in a request are refused (422).
+
+Times:
+
+- A timed event takes `start`/`end` as ISO 8601 with an offset and needs `tzid` (IANA name). Answers give them in that zone. Stored in UTC.
+- An all-day event takes dates, `end` being the day after the last one, and has `tzid: ""`.
+- A range is `[start, end)` and returns every event that overlaps it. All-day events are matched against the dates of the offsets you send.
+- `shift_days` keeps the local clock time across summer time changes.
+
+Repeating events:
+
+- `rrule` (`""` = no repeat) takes `FREQ` (`DAILY|WEEKLY|MONTHLY|YEARLY`), `INTERVAL`, `COUNT` or `UNTIL`, `BYDAY`, `BYMONTHDAY`, `BYMONTH`, `BYSETPOS`, `WKST`. `UNTIL` is a date for all-day events, else a UTC time ending in `Z`. A rule that is wrong or could never end being worked out answers 400 with a sentence. `FREQ=DAILY` with `INTERVAL` above 1 takes no `BY` parts.
+- A range answer holds one entry per occurrence, each with its own `recurrence_id`. Unchanged ones have the series' `id`, `etag` and `version`; a changed one has its own, and `parent_id` names the series. More than 2000 occurrences in one answer is refused (400): ask for a shorter range.
+- To change, move or delete ONE occurrence, send its `recurrence_id` as `occurrence` (body field on `PATCH` and move, query on `DELETE` and restore) to the series' `id`. Without `occurrence` the whole series changes. A changed occurrence becomes an event of its own with `parent_id` and `recurrence_id`; use its `id` (no `occurrence`) from then on. It keeps its own time when the series moves.
+- `exdates` are occurrences left out, as `recurrence_id` values.
+
+Concurrency and sync:
+
+- `etag` changes on every write and is also sent as the `ETag` header. An event write with `If-Match` naming another one answers 412 (weak `W/` tags never match, `*` means any). Calendars have no `etag` and ignore `If-Match`: send `version`. A body or query `version` that is old answers 409 with `current`. A change to one occurrence also changes the series' `etag`.
+- A calendar's `change_seq` rises in the same transaction as every write in it. `changes` returns `{"calendar_id", "change_seq", "events", "removed"}`: events (series and changed occurrences as stored, deleted ones included) written after `since`, and the events that moved to another calendar. Keep `change_seq` and send it as the next `since`.
+
+Delete only marks. A calendar with live events is not deleted (409), and a calendar is restored before its events. Live frames are `calendar.event_created|updated|deleted` with `entity_type` (`calendars` or `events`) and `id` only.
+
+Errors: 400 bad time, rule or occurrence use; 404 not yours, gone, or no such occurrence; 409 version, calendar not empty or deleted, `ical_uid` taken; 412 old `etag`; 422 unknown field or over a limit (title 500, calendar name 200, location 500, description 2000, notes 20000, 200 attendees).
+
+CLI: `taosctl calendar list|create|list-events|create-event|update-event|move|delete|restore|delete-calendar|restore-calendar|changes|seed-demo`. `create-event` and `update-event` take `--tzid`, `--rrule` and `--exdate`; `move`, `delete`, `restore` and `update-event` take `--occurrence`.

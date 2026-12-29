@@ -41,7 +41,7 @@ def new_kind(monkeypatch):
     return {"name": "new", "kind": "other", "url": "http://n.test", "token_secret": "N"}
 
 
-async def _get_broker(tmp_path, monkeypatch, engines, secrets):
+async def _get_broker(tmp_path, monkeypatch, engines, secrets, **server):
     install(monkeypatch, World())
     monkeypatch.setattr("tinyagentos.gpu_probe.shutil.which", lambda _name: None)
     qs, ps = QueueStore(tmp_path / "q.db"), GpuPlacementStore(tmp_path / "p.db")
@@ -52,7 +52,7 @@ async def _get_broker(tmp_path, monkeypatch, engines, secrets):
         return {"value": secrets[name]} if name in secrets else None
 
     state = SimpleNamespace(
-        config=SimpleNamespace(server={"gpu_engines": engines}), secrets=SimpleNamespace(get=get),
+        config=SimpleNamespace(server={"gpu_engines": engines, **({"gpu_image_engine": server["image_engine"]} if server else {})}), secrets=SimpleNamespace(get=get),
         gpu_queue_store=qs, gpu_placement_store=ps, data_dir=tmp_path,
         chat_messages=None, chat_channels=None, chat_hub=None, cluster_manager=None)
     return await get_broker(SimpleNamespace(state=state))
@@ -120,5 +120,16 @@ async def test_both_kinds_get_their_adapter_and_token(tmp_path, monkeypatch):
         assert broker.adapters["strata"]._token == "tok-s"
         assert broker.adapters["comfyui"].ctl._token == "tok-c"
         assert (broker.image_engine, broker.default_engine) == ("comfyui", "strata")
+    finally:
+        await broker.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_configured_engine_without_images_never_gets_picture_jobs(tmp_path, monkeypatch):
+    """The first engine that makes images takes over, as when an engine changes later."""
+    broker = await _get_broker(tmp_path, monkeypatch, [STRATA, COMFY], {"S": "tok-s"}, image_engine="strata")
+    try:
+        assert broker.image_engine == "comfyui"
+        assert broker.qcfg.gpu_image_engine == "comfyui"
     finally:
         await broker.stop()
