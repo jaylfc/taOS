@@ -7,15 +7,21 @@ sessions are unaffected.
 """
 from __future__ import annotations
 
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
 
-from tinyagentos.auth_context import CurrentUser, is_agent_token
+from tinyagentos.auth_context import CurrentUser, current_user, is_agent_token
 
 
 def refuse_agent_token(request: Request) -> None:
     """403 for a per-agent local token. Use as a route dependency."""
     if is_agent_token(request):
         raise HTTPException(status_code=403, detail="forbidden")
+
+
+def person_user(request: Request, user: CurrentUser = Depends(current_user)) -> CurrentUser:
+    """``current_user``, refusing agent tokens: for data no grant covers yet."""
+    refuse_agent_token(request)
+    return user
 
 
 async def require_project_owner_or_admin(

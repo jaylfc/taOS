@@ -2354,3 +2354,4 @@ Some routes act for the whole install or decide on a person's behalf.
 - System agent: chat and attachment upload are administrator only.
 - Approving, denying and answering: an agent token is refused on `POST /api/decisions/{id}/answer` and on scope request approve and deny. Creating requests and decisions is unchanged, and so is `answer/agent`. A grant naming a project is approved only by that project's owner or an administrator. A `device_pairing` card is answered only from a signed-in owner or administrator session.
 - `/ws/chat`: every frame follows the same channel read rule as HTTP; a refused frame gets an `error` frame and the socket stays open. Only the author or an administrator deletes a message.
+- Mail (`/api/mail/*`): agent tokens are refused on every route, including `taosctl mail` run with one, until a mail grant exists.
