@@ -122,6 +122,17 @@ private slots:
         d->setOutputSize(QSize(3840, 1200));
         QCOMPARE(d->iconSize(), 64);
     }
+    // a long row at a large size: the icons give up a little before the card is squeezed until its title is cut off
+    void theCardKeepsRoomForItsTitleInALargeFullDock() {
+        LayoutInput in;
+        in.size = QStringLiteral("64");
+        in.zones = {QVector<int>(20, 2), {2}};
+        in.pillZoneIndex = 1;
+        in.pillWidthPx = 600;
+        const Layout l = DockLayout::compute(in);
+        QVERIFY(l.iconSize < 64);
+        QVERIFY2(l.pillRect.width() >= int(std::lround(185 * l.iconSize / 28.0)), qPrintable(QString::number(l.pillRect.width())));
+    }
     void verticalDockTakesTheNumber() {
         for (const char *side : {"left", "right"}) {
             auto d = dock(file(QByteArray(R"({"size":48,"position":")") + side + "\"}"));

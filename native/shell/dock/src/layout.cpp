@@ -40,7 +40,8 @@ static int layoutZones(const LayoutInput &in, Layout &l, int maxMain) {
     const auto scaled = [k](int px) { return int(std::lround(px * k)); };
     const int between = pills ? scaled(Layout::pillGap) : cells ? Layout::cellsZoneGap : scaled(Layout::zoneSlot);
     const int inner = pills ? scaled(Layout::pillPadding) : 0;
-    const int minPill = scaled(150);
+    // above 28 px a long row gives up icon size before the card is so narrow that a short title is cut off
+    const int minPill = scaled(k > 1 ? 185 : 150);
     const int itemGap = pills ? int(std::lround(l.iconSize * double(Layout::pillItemGap) / 28.0)) : 0;
 
     // A round island (one item, pills only): as long as the strip is thick, its slot the whole circle.

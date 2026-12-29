@@ -969,7 +969,8 @@ The accessibility tree has them as sliders: `Size` and `Magnification` (`dock-se
 
 **Fit.** On a screen too narrow for the row, the measuring islands fold away first, in the usual order. A dock still
 longer than its screen then shrinks its icons two pixels at a time until it fits (never below 20 px). The chosen
-number stays in the file. With the dock on several screens it is laid out for the smallest of them.
+number stays in the file. Above 28 px the island card keeps room for a short title, and the icons give up size before
+it is squeezed further. With the dock on several screens it is laid out for the smallest of them.
 `dockshot` renders every look offscreen: `--zone-style`, `--clock`, `--notify N`, `--decisions N`, `--downloads N`,
 `--pinned-from <dock.json>`, `--scene strip-menu [--sub]`.
 
