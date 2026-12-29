@@ -18,15 +18,14 @@ import { getApp } from "@/registry/app-registry";
 import { useProcessStore } from "@/stores/process-store";
 import { CloudServicesPage, ProviderDetailPanel } from "./models/CloudServicesPage";
 import { AddProviderDialog } from "./models/AddProviderDialog";
-import { DownloadProgressRow } from "./models/DownloadProgressRow";
+import { DownloadsSection } from "./models/DownloadsSection";
 import { EngineList } from "./models/EngineList";
-import { loadRunningDownloads } from "./models/runningDownloads";
+import { useDownloads } from "./models/useDownloads";
 import {
   FALLBACK_CLOUD_TYPES,
   FALLBACK_LOCAL_TYPES,
   type AgentSummary,
   type AvailableModel,
-  type DownloadState,
   type DownloadedModel,
   type ModelsPageId,
   type Provider,
@@ -75,7 +74,6 @@ export function ModelsApp({
   const [search, setSearch] = useState("");
   const [source, setSource] = useState<SourceFilter>("all");
   const [computerFilter, setComputerFilter] = useState<string | null>(null);
-  const [downloading, setDownloading] = useState<Record<string, DownloadState>>({});
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<DownloadedModel | null>(null);
   const [deleteError, setDeleteError] = useState<Record<string, string>>({});
@@ -178,12 +176,7 @@ export function ModelsApp({
     setLoading(false);
   }, [controllerName]);
 
-  const fetchRunningDownloads = useCallback(async () => {
-    const active = await loadRunningDownloads();
-    if (Object.keys(active).length > 0) {
-      setDownloading((prev) => ({ ...active, ...prev }));
-    }
-  }, []);
+  const { downloading, setDownloading, fetchRunningDownloads, handleDownload } = useDownloads(isAdmin);
 
   const fetchProviders = useCallback(async () => {
     try {
@@ -288,54 +281,6 @@ export function ModelsApp({
       }
     },
     [fetchModels, isAdmin],
-  );
-
-  const handleDownload = useCallback(
-    async (model: AvailableModel) => {
-      if (!isAdmin) return;
-      if (!model.variantId) {
-        setDownloading((prev) => ({
-          ...prev,
-          [model.id]: { name: model.name, percent: 0, status: "error", error: "No downloadable variant" },
-        }));
-        return;
-      }
-      setDownloading((prev) => ({ ...prev, [model.id]: { name: model.name, percent: 0, status: "starting" } }));
-      try {
-        const res = await fetch(
-          "/api/models/download",
-          withCsrf({
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ app_id: model.id, variant_id: model.variantId }),
-          }),
-        );
-        const data = await res.json().catch(() => ({}) as Record<string, unknown>);
-        if (!res.ok || !data.download_id) {
-          setDownloading((prev) => ({
-            ...prev,
-            [model.id]: {
-              name: model.name,
-              percent: 0,
-              status: "error",
-              error: (data.error as string) || (data.detail as string) || "Could not start download",
-            },
-          }));
-          return;
-        }
-        setDownloading((prev) => ({
-          ...prev,
-          [model.id]: { name: model.name, percent: 0, status: "downloading", downloadId: String(data.download_id) },
-        }));
-      } catch {
-        setDownloading((prev) => ({
-          ...prev,
-          [model.id]: { name: model.name, percent: 0, status: "error", error: "Could not reach backend" },
-        }));
-      }
-    },
-    [isAdmin],
   );
 
   const cloudProviders = useMemo(
@@ -521,35 +466,14 @@ export function ModelsApp({
               </div>
             ) : (
               <>
-                {Object.keys(downloading).length > 0 && (
-                  <section aria-label="Downloads in progress" className="space-y-2">
-                    <h2 className="text-xs font-semibold uppercase tracking-wide text-shell-text-tertiary">Downloading</h2>
-                    {Object.entries(downloading).map(([id, st]) => {
-                      const avail = available.find((m) => m.id === id);
-                      return (
-                        <Card key={id}>
-                          <CardContent className="p-3">
-                            <DownloadProgressRow
-                              name={avail?.name ?? st.name ?? id}
-                              state={st}
-                              canRetry={isAdmin && Boolean(avail)}
-                              onUpdate={(next) => setDownloading((prev) => ({ ...prev, [id]: next }))}
-                              onComplete={() => {
-                                setDownloading((prev) => {
-                                  const next = { ...prev };
-                                  delete next[id];
-                                  return next;
-                                });
-                                void fetchModels();
-                              }}
-                              onRetry={() => avail && void handleDownload(avail)}
-                            />
-                          </CardContent>
-                        </Card>
-                      );
-                    })}
-                  </section>
-                )}
+                <DownloadsSection
+                  downloading={downloading}
+                  setDownloading={setDownloading}
+                  available={available}
+                  isAdmin={isAdmin}
+                  onDownload={handleDownload}
+                  onDownloaded={fetchModels}
+                />
 
                 <section aria-label="Downloaded models" className="space-y-2">
                   <div className="flex items-center gap-2">
