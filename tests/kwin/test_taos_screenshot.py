@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -34,6 +35,7 @@ def stub_bin(tmp_path: Path) -> tuple[Path, Path]:
     (bindir / "kscreen-doctor").write_text(
         "#!/bin/sh\n"
         'printf "kscreen-doctor %s\\n" "$*" >> "${TAOS_TEST_CALLS_DIR}/kscreen-doctor"\n'
+        'printf "kscreen-doctor %s\\n" "$*" >> "${TAOS_TEST_CALLS_DIR}/all"\n'
         'case "$*" in\n'
         '    *"--dpms show"*)\n'
         '        idxf="${TAOS_TEST_CALLS_DIR}/.show-idx"\n'
@@ -50,6 +52,7 @@ def stub_bin(tmp_path: Path) -> tuple[Path, Path]:
         bindir,
         "spectacle",
         'printf "spectacle %s\\n" "$*" >> "${TAOS_TEST_CALLS_DIR}/spectacle"\n'
+        'printf "spectacle\\n" >> "${TAOS_TEST_CALLS_DIR}/all"\n'
         'exit "${TAOS_TEST_SPECTACLE_EXIT:-0}"\n',
     )
     write_fake(
@@ -135,6 +138,14 @@ class TestTaosScreenshot:
             "kscreen-doctor --dpms show",
             "kscreen-doctor --dpms on",
             "kscreen-doctor --dpms show",
+            "kscreen-doctor --dpms show",
+            "kscreen-doctor --dpms off",
+        ]
+        assert calls(calls_dir, "all") == [
+            "kscreen-doctor --dpms show",
+            "kscreen-doctor --dpms on",
+            "kscreen-doctor --dpms show",
+            "spectacle",
             "kscreen-doctor --dpms show",
             "kscreen-doctor --dpms off",
         ]
@@ -333,3 +344,89 @@ class TestBridgeScreenshotCommands:
         ]
         assert "--no-limit" not in screenshot
         assert "--no-limit" in region
+
+
+class TestTwoCapturesAtOnce:
+    """The display is a real state file here, and each capture waits for a file before it ends."""
+
+    def setup_display(self, tmp_path: Path, state: str) -> dict[str, str]:
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        (tmp_path / "run").mkdir()
+        (tmp_path / "dpms").write_text(state)
+        write_fake(
+            bindir,
+            "kscreen-doctor",
+            'case "$*" in\n'
+            '  *"--dpms show"*) echo "dpms mode for screen DP-1: $(cat "$T/dpms")";;\n'
+            '  *"--dpms on"*) printf on > "$T/dpms";;\n'
+            '  *"--dpms off"*) printf off > "$T/dpms";;\n'
+            "esac",
+        )
+        # $1: the name of the capture. It says what the display was at its start and at its end.
+        write_fake(
+            bindir,
+            "spectacle",
+            'cat "$T/dpms" > "$T/$1.started"\n'
+            'while [ ! -e "$T/$1.finish" ]; do sleep 0.02; done\n'
+            'cat "$T/dpms" > "$T/$1.ended"',
+        )
+        write_fake(bindir, "logger", ":")
+        return {
+            "PATH": str(bindir) + os.pathsep + os.environ.get("PATH", ""),
+            "XDG_RUNTIME_DIR": str(tmp_path / "run"),
+            "T": str(tmp_path),
+        }
+
+    def start(self, env: dict[str, str], *args: str) -> subprocess.Popen:
+        return subprocess.Popen(["sh", str(SCRIPT), *args], env=env)
+
+    def wait_for(self, path: Path) -> str:
+        end = time.monotonic() + 15
+        while time.monotonic() < end:
+            if path.exists() and path.read_text():
+                return path.read_text()
+            time.sleep(0.02)
+        raise AssertionError(f"{path.name} never came")
+
+    def test_a_region_being_drawn_keeps_the_display_on(self, tmp_path: Path) -> None:
+        env = self.setup_display(tmp_path, "off")
+        full = self.start(env, "spectacle", "full")
+        assert self.wait_for(tmp_path / "full.started") == "on"
+        region = self.start(env, "--no-limit", "spectacle", "region")
+        assert self.wait_for(tmp_path / "region.started") == "on"
+
+        (tmp_path / "full.finish").touch()
+        assert full.wait(15) == 0
+        assert (tmp_path / "dpms").read_text() == "on"
+        (tmp_path / "region.finish").touch()
+        assert region.wait(15) == 0
+        assert (tmp_path / "region.ended").read_text() == "on"
+        assert (tmp_path / "dpms").read_text() == "on"
+
+    def test_a_region_drawn_meanwhile_leaves_the_display_on(self, tmp_path: Path) -> None:
+        env = self.setup_display(tmp_path, "off")
+        full = self.start(env, "spectacle", "full")
+        self.wait_for(tmp_path / "full.started")
+        (tmp_path / "region.finish").touch()
+        assert self.start(env, "--no-limit", "spectacle", "region").wait(15) == 0
+
+        (tmp_path / "full.finish").touch()
+        assert full.wait(15) == 0
+        assert (tmp_path / "dpms").read_text() == "on"
+
+    def test_two_full_captures_both_see_a_lit_display_and_it_sleeps_after(
+        self, tmp_path: Path
+    ) -> None:
+        env = self.setup_display(tmp_path, "off")
+        one = self.start(env, "spectacle", "one")
+        self.wait_for(tmp_path / "one.started")
+        two = self.start(env, "spectacle", "two")
+        time.sleep(0.3)
+        (tmp_path / "one.finish").touch()
+        assert one.wait(15) == 0
+        assert self.wait_for(tmp_path / "two.started") == "on"
+        (tmp_path / "two.finish").touch()
+        assert two.wait(15) == 0
+        assert (tmp_path / "two.ended").read_text() == "on"
+        assert (tmp_path / "dpms").read_text() == "off"

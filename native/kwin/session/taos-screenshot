@@ -18,6 +18,24 @@ if [ "${1:-}" = "--no-limit" ]; then
     shift
 fi
 
+# Captures that run at the same time. Full-screen ones wait for each other (one that hangs is stopped
+# after 20 s). A region capture holds "region" while it runs and adds a line to it at its start and
+# its end, so that an older full-screen capture sees that a person used the display meanwhile.
+locks="${XDG_RUNTIME_DIR:-}/taos-screenshot"
+drawn() { wc -l < "$locks/region" 2>/dev/null; }
+before=""
+if [ -n "${XDG_RUNTIME_DIR:-}" ] && mkdir -p "$locks" && exec 8>>"$locks/region" 9>>"$locks/full"; then
+    if [ $region -eq 1 ]; then
+        flock -w 10 -s 8
+        echo start >&8
+    else
+        flock -w 45 9
+        before=$(drawn)
+    fi
+else
+    locks=""
+fi
+
 # A remote attach holds the display: leave its power state alone.
 slept=""
 if ! "$SELF_DIR/taos-display-attached" >/dev/null 2>&1; then
@@ -33,8 +51,16 @@ if [ -n "$slept" ]; then
     done
 fi
 
-if [ $region -eq 1 ]; then "$@"; else timeout 20 "$@"; fi
+if [ $region -eq 1 ]; then "$@" 8>&- 9>&-; else timeout 20 "$@" 8>&- 9>&-; fi
 rc=$?
+
+if [ -n "$locks" ]; then
+    if [ $region -eq 1 ]; then
+        echo end >&8
+    elif ! flock -n 8 || [ "$(drawn)" != "$before" ]; then
+        slept=""   # a person draws a region, or did: the monitors stay on
+    fi
+fi
 
 # Back to sleep, also after a failed capture. kscreen-doctor takes the monitors to leave alone, and
 # switches ALL of them when none is left, so it is only asked while one that slept is still there.
