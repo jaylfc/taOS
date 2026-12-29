@@ -181,7 +181,7 @@ QJsonObject itemToJson(const PillItem &item, bool locked) {
         o.insert(u"body"_s, item.body);
         QJsonArray acts;
         for (const PillAction &a : item.actions) {
-            acts.append(QJsonObject{{u"key"_s, a.key}, {u"label"_s, a.label}});
+            acts.append(QJsonObject{{u"key"_s, a.key}, {u"label"_s, a.label}, {u"role"_s, a.role}});
         }
         o.insert(u"actions"_s, acts);
         break;

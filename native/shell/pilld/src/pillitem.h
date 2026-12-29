@@ -26,6 +26,7 @@ enum class PillKind {
 struct PillAction {
     QString key;
     QString label;
+    QString role;   // "primary" (approves), "danger" (refuses) or empty
 };
 
 struct PillItem {

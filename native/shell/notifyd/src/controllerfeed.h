@@ -17,6 +17,7 @@
 // the toast back saying why.
 #include <QFileSystemWatcher>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
 #include <QSet>
@@ -97,6 +98,10 @@ private:
     void closeItem(quint32 id);
     void markRead(const QString &decisionId);
     void reconcile();
+    /// The questions open before this connection (controlleropen.cpp).
+    void fetchOpen();
+    void showOpen(const QJsonArray &items, const QHash<QString, QList<QJsonObject>> &rows);
+    QJsonObject rowFor(const QJsonObject &decision) const;
     quint32 show(const Item &item, quint32 replaces = 0);
     QString location() const;
     void setStreaming(bool on);
@@ -111,6 +116,8 @@ private:
     QHash<QString, quint32> m_byChannel;     ///< one toast per conversation: a new message replaces it
     QHash<QString, quint32> m_byDecision;    ///< one toast per decision, however many rows announce it
     QHash<QString, QList<qint64>> m_bellRows; ///< per decision shown here: its unread bell rows
+    QSet<QString> m_offered;                 ///< decisions raised here once: a fetch does not raise them again
+    bool m_unfetched = false;                ///< the open questions could not be read
     QSet<QString> m_closed;                  ///< decisions closed anywhere (bounded), so a late row shows nothing
     QList<QString> m_closedOrder;
     QTimer m_recheck;                        ///< a decision that could not be read is asked again

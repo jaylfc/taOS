@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "pillclient.h"
 
+#include <algorithm>
 #include <QClipboard>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
@@ -96,6 +97,7 @@ void PillClient::onServiceRegistered(const QString &) {
 void PillClient::onServiceUnregistered(const QString &) {
     const bool wasConnected = m_connected;
     m_connected = false;
+    m_lockKnown = false;
     m_open = false;
     const bool cleared = clearItem();
     if (wasConnected && !cleared) emit changed();
@@ -106,27 +108,6 @@ void PillClient::onItemsChanged(const QString &json) {
     m_connected = true;
     applyItemsJson(json);
     if (!wasConnected && m_kind == QLatin1String("rest")) emit changed();
-}
-
-void PillClient::onLockedChanged(bool locked) {
-    setLockedState(locked);
-}
-
-void PillClient::setLockedState(bool locked) {
-    if (m_locked == locked) return;
-    m_locked = locked;
-    m_copyFailed = false;
-    if (locked) {
-        // Drop the words at once: the filtered list from taos-pilld arrives a moment later.
-        m_open = false;
-        m_title.clear();
-        m_body.clear();
-        m_appName.clear();
-        m_actions.clear();
-        m_timer.clear();
-        for (const char *key : {"title", "artist", "artUrl", "appName", "icon"}) m_media.remove(QLatin1String(key));
-    }
-    emit changed();
 }
 
 bool PillClient::clearItem() {
@@ -181,9 +162,13 @@ void PillClient::applyItemsJson(const QString &json) {
         const QString label = ao.value(u"label"_s).toString();
         if (!key.isEmpty() || !label.isEmpty()) {
             // The question's id makes each question's buttons their own: the face reuses buttons for an equal list.
-            m_actions << QVariantMap{{u"key"_s, key}, {u"label"_s, label.isEmpty() ? key : label}, {u"notifyId"_s, m_notifyId}};
+            m_actions << QVariantMap{{u"key"_s, key}, {u"label"_s, label.isEmpty() ? key : label}, {u"notifyId"_s, m_notifyId},
+                                     {u"role"_s, ao.value(u"role"_s).toString()}};
         }
     }
+    // The approving answer stands last, where the face paints it; the others keep their order.
+    std::stable_partition(m_actions.begin(), m_actions.end(),
+                          [](const QVariant &a) { return a.toMap().value(u"role"_s).toString() != u"primary"_s; });
     if (m_itemId != prevId || m_notifyId != prevNotifyId || m_title != prevTitle || m_body != prevBody || m_actions != prevActions) {
         m_itemChangedTimer.restart();
     }
