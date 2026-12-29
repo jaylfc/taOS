@@ -4020,10 +4020,15 @@ the provider's hosted default; an LM Studio one just fails). `openai-compatible`
 really is your Strata.
 
 The mark is about one endpoint. Changing the address with
-`PATCH /api/providers/{name}` removes it; `PUT /api/config` saves exactly what
-you send, so take the line out yourself if you move the address there. Editing
-the provider in the Providers app removes it too (the app deletes and re-adds
-the entry), even with the address unchanged. Add the line again afterwards.
+`PATCH /api/providers/{name}` removes it (the Models app uses the same route, so
+changing the address there does too; other changes keep it). `PUT /api/config`
+saves exactly what you send, so take the line out yourself if you move the
+address there. Add the line again afterwards.
+
+`PATCH /api/providers/{name}` also takes `priority`, a whole number from 1 to
+999 (lower goes first; anything else is refused with 422). It applies at once,
+without a restart. `GET /api/models/downloads` names each download with
+`download_id` and, for catalog models, `app_id`.
 
 It is deliberately NOT bare `/v1`: `/v1/models` and `/v1/chat/completions`
 are Agent-as-a-Model (consent-key auth, see `routes/agent_model_api.py`) and
@@ -4541,3 +4546,96 @@ Delete only marks. A calendar with live events is not deleted (409), and a calen
 Errors: 400 bad time, rule or occurrence use; 404 not yours, gone, or no such occurrence; 409 version, calendar not empty or deleted, `ical_uid` taken; 412 old `etag`; 422 unknown field or over a limit (title 500, calendar name 200, location 500, description 2000, notes 20000, 200 attendees).
 
 CLI: `taosctl calendar list|create|list-events|create-event|update-event|move|delete|restore|delete-calendar|restore-calendar|changes|seed-demo`. `create-event` and `update-event` take `--tzid`, `--rrule` and `--exdate`; `move`, `delete`, `restore` and `update-event` take `--occurrence`.
+
+## Agent lists (`/api/agents/{id}/list`, tsk-gs5qe4)
+
+One running to-do list per agent, kept for good. The agent list is its own
+store (`tinyagentos/todo/agent_list_store.py`, tables in the same `todo.db` as
+TodoStore); that store is the only master. The person's own To do and a
+project's own lists are untouched, and `ProjectsDBStore` gets no row, copy or
+reference.
+
+Identity is the agent's OWN sign-in, never a name in the arguments: a bound
+local token (or a registry JWT) resolves to the agent's registry canonical id
+through the shared `resolve_agent_record` helper (beside `resolve_agent_owner`
+in `auth_context.py`). A CONFIGURED agent is attributed through its
+`registry_canonical_id` and nothing else: its name is a config slug another
+agent may also hold as a registry slug or handle, so resolving the name by slug
+or handle would hand the list to somebody else's agent. An ambiguous slug
+attributes nobody. The path id is that canonical id: a registry row with that
+id is taken before a configured agent of the same name; every other spelling
+resolves as usual. Only the list routes read the path in this order
+(`canonical_first`). Routes keyed by the configured name keep the name first,
+because they act on that name. `tools/todo_tools.py`'s
+`agent_name`-argument pattern is deliberately NOT copied here.
+
+The four agent routes are allowlisted in `auth_middleware.py`
+(`tinyagentos/agent_list_allowlist.py`), so an agent with a registry JWT (all
+our own seats) can reach its own list: the route verifies the JWT identity ==
+the path canonical id, and the middleware enforces the same rotation cutoff as
+every other identity path, so a suspended or superseded token is refused. A
+refused agent token never counts as its owner: person rights need a session or
+the host's own token.
+
+- `GET /api/agents/{id}/list?project_id=&state=`: read the list, filterable.
+- `POST /api/agents/{id}/list/items`: add one item (`text`, optional `asked`,
+  `project_id`, `card_id`, `question_id`). An item may only land in a project
+  the agent is a member of, else 404.
+- `POST /api/agents/{id}/list/items/bulk`: several items in one request, all
+  or none: one transaction, every item validated before any write.
+- `PATCH /api/agents/{id}/list/items/{item_id}`: change (`state`, `proof`,
+  `reason`, `text`, `position`, `project_id`, `card_id`, `question_id`,
+  `base_version`). `base_version` is required. `text` is correctable and the
+  previous text goes to the history row. `proof` and `reason` are correctable
+  while the item is `done` or `dropped`; in any other state they get 422.
+- `PUT /api/agents/{id}/list/items/reorder`: set positions in one transaction;
+  each entry must carry the version it is based on, an event is emitted per moved
+  item, and "who" is recorded for a person too.
+- `GET /api/projects/{project_id}/agent-lists`: only that project's items,
+  after the project's membership check; no hint of the others (no count,
+  title or order). Only agents that are in the project now; an agent that left
+  keeps its items on its own list. Owning the project is not owning its agents:
+  a person sees the items of their own agents, an admin those of all. For
+  people only: an agent gets 404 with its local token and 401 with a registry
+  JWT, because this route is not on the agent allowlist.
+
+A project member row may hold the agent's canonical id, a configured hex id or
+name, or a registry handle. `tinyagentos/projects/member_ids.py` finds the agent
+behind each, so older projects work without a migration; a handle that went to a
+later agent brings no membership. `POST /api/projects/{project_id}/members`
+stores a registry agent under its canonical id whatever spelling was sent, keeps
+the hex id or name of a configured agent (tasks, routines and the a2a channel
+are keyed by it), and makes no second row for an agent that is already in. Use
+the `member_id` of the answer. Remove and lead accept the other spellings too.
+
+Item fields: `text`; `asked` (the person's own words, written once at creation,
+never changed after); `state` (`open`, `working`, `asks`, `done`, `dropped`);
+`proof` (required to enter `done`, 1..4000 chars); `reason` (required to enter
+`dropped`, 1..4000); `project_id` (or none); `order`; `who added it`; `card_id`;
+`question_id`; `version`.
+
+Rules the routes enforce:
+
+- The agent by its own token changes its own list and reads no other: agent B
+  reading or changing agent A's list gets 404 (existence hiding), agent A works.
+- A person sees the lists of their own agents; in a project, only that
+  project's items of their own agents that belong to it. Everybody else gets 404.
+- `done` without proof, `dropped` without a reason: 422.
+- Changes carry the version they are based on; a stale one gets 409 with the
+  present item. The version check is atomic (read, compare and write in one
+  transaction; the UPDATE carries `WHERE id = ? AND version = ?`), so two
+  changes from the same version cannot both win. A write answers with the item
+  as that write left it, and a read never shows a write that is not finished.
+- The person's words (`asked`) are fixed for good, for persons too: a caller
+  that sends `asked` on a change is refused 403, not silently dropped.
+- Every change is an event on the OWNER's stream (`agent.list.changed`), taken
+  from the registry row for every caller, plus a best-effort line to taOSmd
+  handed to a background task; neither raises into the request after the change
+  is committed. An error answer of taOSmd is logged like a failed connection.
+- `GET /api/events` (the stored event trace) gives a person only the events
+  addressed to them (target `user:<id>`), of every kind, and an admin all;
+  `limit` counts after that filter.
+- No route deletes, and the store has no delete method. Every change also
+  writes one row to `agent_list_history` (item, version, who, when, what
+  changed), so nothing is lost by a change either; going back to `open` keeps
+  the old proof in the history.

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { PillButton, Toggle } from "@/components/look";
+import { usePending } from "@/hooks/use-overlap";
 import { MemoryStorePanel } from "@/apps/SettingsApp/MemoryStorePanel";
 import { Group, Input, Loading, Nothing, Problem, Row, Spot } from "./parts";
 import { isObject, send, useRead } from "./use-read";
@@ -17,17 +18,15 @@ const JSON_PUT = { method: "PUT", headers: { "Content-Type": "application/json" 
 
 function Capture() {
   const { data, failed, busy, reload, set } = useRead("/api/user-memory/settings", (b) => (isObject(b) ? (b as MemorySettings) : null));
-  const [saving, setSaving] = useState<string | null>(null);
+  const saving = usePending();
   const [error, setError] = useState<string | null>(null);
 
-  const update = async (key: string, value: boolean) => {
-    setSaving(key);
+  const update = (key: string, value: boolean) => saving.run(key, async () => {
     setError(null);
     const problem = await send("/api/user-memory/settings", { ...JSON_PUT, body: JSON.stringify({ [key]: value }) });
     if (problem) setError(problem);
     else set((now) => ({ ...now, [key]: value }));
-    setSaving(null);
-  };
+  });
 
   return (
     <Spot id="memory.capture">
@@ -38,7 +37,7 @@ function Capture() {
         <Group title="What is remembered" lead="Everything stays on this device.">
           {KINDS.map((k) => (
             <Row key={k.key} title={k.label} hint={k.desc} htmlFor={`memory-${k.key}`}>
-              <Toggle id={`memory-${k.key}`} label={`Capture ${k.label}`} checked={!!data[k.key]} disabled={saving === k.key}
+              <Toggle id={`memory-${k.key}`} label={`Capture ${k.label}`} checked={!!data[k.key]} disabled={saving.has(k.key)}
                 onChange={(v) => void update(k.key, v)} />
             </Row>
           ))}

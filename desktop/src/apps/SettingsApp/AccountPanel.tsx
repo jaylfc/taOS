@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { fetchAccount, logout, type AccountState } from "@/lib/account-client";
+import { useLatest, usePending } from "@/hooks/use-overlap";
+import { fetchAccount, logout, type Account, type AccountState } from "@/lib/account-client";
 import { LocalAccountCard, CountryCard, type LocalUser } from "./LocalAccountCards";
 import { Loading, Problem, Spot } from "./parts";
 import { SignInMethodCard } from "./SignInMethodCard";
@@ -35,20 +36,29 @@ export function AccountSection() {
     return () => { mounted.current = false; };
   }, []);
 
+  const take = useLatest();
+  const signingOut = usePending();
+  // false: something newer has been answered meanwhile, so this one is not shown
   const load = useCallback(async () => {
+    const newest = take();
     const next = await fetchAccount();
-    if (mounted.current) setState(next);
+    if (!mounted.current || !newest()) return null;
+    setState(next);
     return next;
-  }, []);
+  }, [take]);
   useEffect(() => { void load(); }, [load]);
+  const signedIn = (account: Account) => {
+    take()();
+    setState({ kind: "signed-in", account });
+  };
 
-  const handleSignOut = async () => {
+  const handleSignOut = () => signingOut.run("out", async () => {
     setStillIn(false);
     await logout();
     // what is really true now: the service may not have done it
     const now = await load();
-    if (mounted.current) setStillIn(now.kind === "signed-in");
-  };
+    if (mounted.current && now) setStillIn(now.kind === "signed-in");
+  });
 
   return (
     <section aria-label="Account">
@@ -65,9 +75,9 @@ export function AccountSection() {
             The account service is not reachable right now. Accounts run on taos.my; try again once you are connected.
           </Problem>
         )}
-        {state.kind === "signed-out" && <SignedOut onSignedIn={(account) => setState({ kind: "signed-in", account })} />}
+        {state.kind === "signed-out" && <SignedOut onSignedIn={signedIn} />}
         {stillIn && <Problem>That did not work: this device is still connected.</Problem>}
-        {state.kind === "signed-in" && <SignedIn account={state.account} onSignOut={() => void handleSignOut()} />}
+        {state.kind === "signed-in" && <SignedIn account={state.account} busy={signingOut.has("out")} onSignOut={() => void handleSignOut()} />}
       </Spot>
     </section>
   );

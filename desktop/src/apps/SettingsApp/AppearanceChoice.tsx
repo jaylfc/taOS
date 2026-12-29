@@ -30,7 +30,7 @@ export function AppearanceChoice({ saving, onChoose, between, children }: {
 
   const choose = (nextSet: string, choice: SchemeChoice) => {
     onChoose();
-    void saving.save("colours", colourThemeId(nextSet, choice));
+    void saving.save(colourThemeId(nextSet, choice));
   };
 
   return (

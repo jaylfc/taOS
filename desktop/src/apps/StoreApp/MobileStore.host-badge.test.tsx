@@ -48,14 +48,14 @@ afterEach(() => cleanup());
 describe("MobileStore installed-app host badge (#760)", () => {
   it("badges a worker-hosted installed app with the machine name", () => {
     renderMobile({ "some-service": "192.168.1.20" });
-    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Apps" }));
     expect(screen.getByRole("img", { name: "Hosted on gpu-box" })).toBeTruthy();
     expect(screen.queryByText(/192\.168\.1\.20/)).toBeNull();
   });
 
   it("shows no badge for an app running on the controller", () => {
     renderMobile({ "some-service": "127.0.0.1" });
-    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Apps" }));
     expect(screen.queryByRole("img", { name: /hosted on/i })).toBeNull();
   });
 });

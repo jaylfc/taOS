@@ -18,6 +18,11 @@ class BackendFallback:
         self._last_failed: dict[str, float] = {}   # name -> last failure time
         self._backoff_seconds = 30
 
+    def resort(self) -> None:
+        """Order the backends again after a priority changed."""
+        # A new list, so a request walking the old one is not disturbed.
+        self.backends = sorted(self.backends, key=lambda b: b.get("priority", 99))
+
     async def request(self, method: str, path: str, **kwargs) -> tuple[dict | None, str | None]:
         """Make a request to the highest-priority healthy backend.
 

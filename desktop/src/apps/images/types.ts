@@ -73,12 +73,26 @@ export const STAGED_TOOLS: ReadonlySet<EditTool> = new Set<EditTool>([
   "vary",
 ]);
 
+/** Install hint shown when a tool's capability has no healthy backend.
+ * Names the backend that can actually serve the tool — the same answers
+ * the routes give: Image Edit for erase/inpaint, IOPaint or FLUX Fill for
+ * Extend, IOPaint for background removal and upscale. Tools absent here
+ * fall back to the IOPaint hint. */
+export const TOOL_BACKEND_HINT: Partial<Record<EditTool, string>> = {
+  erase: "Install Image Edit from the Store to use this tool.",
+  inpaint: "Install Image Edit from the Store to use this tool.",
+  extend: "Install IOPaint or FLUX Fill from the Store to use this tool.",
+};
+
 /** Which editing capability each tool needs a healthy backend for.
  *  Tools absent from this map (adjust, vary) need no backend. */
 export const TOOL_CAPABILITY: Partial<Record<EditTool, EditCapability>> = {
   erase: "image_editing",
   inpaint: "image_editing",
-  extend: "image_editing",
+  // Extend is its own capability: the image-edit service serves erase and
+  // inpaint but cannot grow the canvas, so gating Extend on image_editing
+  // alone would offer an operation every request then fails.
+  extend: "outpaint",
   removebg: "background_removal",
   upscale: "upscale",
 };
@@ -86,11 +100,13 @@ export const TOOL_CAPABILITY: Partial<Record<EditTool, EditCapability>> = {
 /** Capability gate returned by GET /api/images/edit/capabilities. */
 export type EditCapability =
   | "image_editing"
+  | "outpaint"
   | "background_removal"
   | "upscale";
 
 export interface EditCapabilities {
   image_editing: boolean;
+  outpaint: boolean;
   background_removal: boolean;
   upscale: boolean;
   /** Per-tier health for image-editing (quality = flux-fill, fast =

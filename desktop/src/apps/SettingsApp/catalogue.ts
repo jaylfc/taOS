@@ -52,7 +52,7 @@ export const PAGES: PageEntry[] = [
   { id: "offline_model", title: "Offline model", group: "This computer", icon: Cpu, admin: true, words: "local ai no internet on-device" },
   { id: "updates", title: "Software update", group: "This computer", icon: RefreshCw, admin: true, wide: true, words: "updates upgrade new version release" },
   { id: "about", title: "About", group: "This computer", icon: Info, admin: true, words: "system info device hardware" },
-  { id: "account", title: "Account", group: "People", icon: UserCircle, wide: true, words: "sign in login profile" },
+  { id: "account", title: "Account", group: "People", icon: UserCircle, wide: true, words: "accounts sign in login profile" },
   { id: "users", title: "Users", group: "People", icon: Users, wide: true, words: "people family team members" },
   { id: "memory", title: "Memory", group: "Your data", icon: Brain, admin: true, wide: true, words: "remember history privacy taosmd" },
   { id: "backup", title: "Back up settings", group: "Your data", icon: Download, admin: true, words: "backup restore export copy" },
@@ -130,7 +130,9 @@ const OLD_NAMES: Record<string, PageId> = { system: "about", wifi: "network", bl
 
 export function pageFor(section: string | undefined): PageId | undefined {
   if (!section) return undefined;
-  return OLD_NAMES[section] ?? PAGES.find((p) => p.id === section)?.id;
+  // own names only: a link may say "toString"
+  if (Object.prototype.hasOwnProperty.call(OLD_NAMES, section)) return OLD_NAMES[section];
+  return PAGES.find((p) => p.id === section)?.id;
 }
 
 export interface Hit {

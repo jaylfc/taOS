@@ -22,7 +22,7 @@ import { LockScreenPanel } from "@/apps/SettingsApp/LockScreenPanel";
 import { LogsSection } from "@/apps/SettingsApp/LogsPanel";
 import { MemorySection } from "@/apps/SettingsApp/MemorySection";
 import { NotificationsPanel } from "@/apps/SettingsApp/NotificationsPanel";
-import { OfflineModelPanel } from "@/apps/SettingsApp/OfflineModelPanel";
+import { OfflineModelLink } from "@/apps/SettingsApp/OfflineModelLink";
 import { PerformancePanel } from "@/apps/SettingsApp/PerformancePanel";
 import { StorageSection } from "@/apps/SettingsApp/StorageSection";
 import { ThemesPanel } from "@/apps/SettingsApp/ThemesPanel";
@@ -30,7 +30,7 @@ import { UpdatesSection } from "@/apps/SettingsApp/UpdatesPanel";
 import { UsersSection } from "@/apps/SettingsApp/UsersPanel";
 import { WifiPanel } from "@/apps/SettingsApp/WifiPanel";
 
-const CONTENT: Record<PageId, () => ReactNode> = {
+const CONTENT: Record<PageId, (windowId: string) => ReactNode> = {
   appearance: () => <ThemesPanel />,
   dock: () => <DockSection />,
   desktop: () => <DesktopSection />,
@@ -42,7 +42,7 @@ const CONTENT: Record<PageId, () => ReactNode> = {
   controller: () => <ControllerSection />,
   storage: () => <StorageSection />,
   performance: () => <PerformancePanel />,
-  offline_model: () => <OfflineModelPanel />,
+  offline_model: (windowId) => <OfflineModelLink windowId={windowId} />,
   updates: () => <UpdatesSection />,
   about: () => <AboutSection />,
   account: () => <AccountSection />,
@@ -54,7 +54,7 @@ const CONTENT: Record<PageId, () => ReactNode> = {
   advanced: () => <AdvancedSection />,
 };
 
-export function SettingsApp({ windowId: _windowId, section }: { windowId: string; section?: string }) {
+export function SettingsApp({ windowId, section }: { windowId: string; section?: string }) {
   const root = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const scroller = useRef<HTMLElement>(null);
@@ -112,9 +112,10 @@ export function SettingsApp({ windowId: _windowId, section }: { windowId: string
   };
 
   const onPhonePage = compact && showPage;
-  // the row that was pressed is gone: the page's title takes over the focus
+  // the row that was pressed is gone: the page's title takes over the focus,
+  // unless a searched setting has already taken it (its effect runs first)
   useEffect(() => {
-    if (onPhonePage) heading.current?.focus({ preventScroll: true });
+    if (onPhonePage && !target?.taken) heading.current?.focus({ preventScroll: true });
   }, [onPhonePage]);
 
   const body = () => {
@@ -129,7 +130,7 @@ export function SettingsApp({ windowId: _windowId, section }: { windowId: string
     if (page === "performance" && hwClass !== "rk3588") {
       return <p className="m-0 text-sm text-shell-text/70">Performance mode is only there on devices with an RK3588 chip.</p>;
     }
-    return CONTENT[page]();
+    return CONTENT[page](windowId);
   };
 
   return (

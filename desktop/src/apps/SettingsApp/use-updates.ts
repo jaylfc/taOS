@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
+import { useLatest, usePending } from "@/hooks/use-overlap";
 import { CHANNEL_OPTIONS, type AutoUpdatePrefs, type BranchInfo, type OptionalAppCatalogEntry, type UpdateInfo, type UpdateStatus } from "./updates-types";
 import { send } from "./use-read";
 
@@ -32,19 +33,26 @@ export function useUpdates() {
   // Advanced / branch selector state
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [branchInfo, setBranchInfo] = useState<BranchInfo | null>(null);
-  const [selectedBranch, setSelectedBranch] = useState<string>("");
-  const [customBranch, setCustomBranch] = useState<string>("");
+  const [selectedBranch, setBranch] = useState<string>("");
+  const [customBranch, setCustom] = useState<string>("");
+  // a channel the person chose is not put back by a read that comes later
+  const picked = useRef(false);
+  const setSelectedBranch = useCallback((branch: string) => { picked.current = true; setBranch(branch); }, []);
+  const setCustomBranch = useCallback((branch: string) => { picked.current = true; setCustom(branch); }, []);
   const [switching, setSwitching] = useState(false);
   const [showSwitchConfirm, setShowSwitchConfirm] = useState(false);
   const systemCardRef = useRef<HTMLDivElement>(null);
 
   const gone = useRef(false);
+  const take = useLatest();
+  const saving = usePending();
   const load = useCallback(async (part: UpdatePart) => {
     let ok = false;
+    const newest = take(part);
     try {
       const res = await fetch(URLS[part]);
       const data = res.ok ? await res.json() : null;
-      if (gone.current) return;
+      if (gone.current || !newest()) return;
       if (data && typeof data === "object") {
         if (part === "prefs") {
           fullPrefsRef.current = data as AutoUpdatePrefs;
@@ -58,8 +66,10 @@ export function useUpdates() {
           ok = true;
         } else if (part === "branches" && typeof data.current === "string") {
           setBranchInfo(data);
-          setSelectedBranch(data.current);
-          setCustomBranch(CHANNEL_OPTIONS.some((c) => c.branch === data.current) ? "" : data.current);
+          if (!picked.current) {
+            setBranch(data.current);
+            setCustom(CHANNEL_OPTIONS.some((c) => c.branch === data.current) ? "" : data.current);
+          }
           ok = true;
         } else if (part === "apps" && Array.isArray(data.apps)) {
           setOptionalCatalog(data.apps);
@@ -67,8 +77,8 @@ export function useUpdates() {
         }
       }
     } catch { /* told through `failed` */ }
-    if (!gone.current) setFailed((now) => ({ ...now, [part]: !ok }));
-  }, []);
+    if (!gone.current && newest()) setFailed((now) => ({ ...now, [part]: !ok }));
+  }, [take]);
 
   useEffect(() => {
     gone.current = false;
@@ -76,7 +86,8 @@ export function useUpdates() {
     return () => { gone.current = true; };
   }, [load]);
 
-  const savePrefs = useCallback(async (next: AutoUpdatePrefs) => {
+  // one at a time: each save sends both settings, and a refused one puts both back
+  const savePrefs = useCallback((next: AutoUpdatePrefs) => saving.run("prefs", async () => {
     const prev = prefs;
     const merged = { ...fullPrefsRef.current, ...next };
     setPrefs(next);
@@ -88,7 +99,7 @@ export function useUpdates() {
     setPrefsError(problem);
     if (problem) setPrefs(prev); // the true value again
     else fullPrefsRef.current = merged;
-  }, [prefs]);
+  }), [prefs, saving]);
 
   const checkUpdates = async () => {
     setChecking(true);
@@ -98,6 +109,8 @@ export function useUpdates() {
       const res = await fetch("/api/settings/update-check");
       if (res.ok) {
         const data = (await res.json()) as UpdateInfo;
+        // newer than a read still on its way
+        take("info")();
         setInfo(data);
         setFailed((now) => ({ ...now, info: false }));
         setStatus(data.has_updates ? "A new version is available." : "You are up to date.");
@@ -209,6 +222,7 @@ export function useUpdates() {
     status,
     error,
     prefs,
+    prefsSaving: saving.has("prefs"),
     prefsError,
     failed,
     load,

@@ -60,13 +60,14 @@ export function UsersSection() {
   const { data, failed, busy, reload } = useRead("/auth/status", (b) =>
     isObject(b) ? { multiUser: !!b.multi_user, user: isObject(b.user) ? (b.user as unknown as UserRecord) : null } : null);
   const [changing, setChanging] = useState(false);
+  const [profileSaves, setProfileSaves] = useState(0);
   const user = data?.user;
   return (
     <section aria-label="Users and account settings">
       {failed && <Problem role="status" onRetry={reload}>Could not read your account.</Problem>}
       {!data && busy && <Loading />}
       {data && !user && <p className="m-0 mb-5 text-sm text-shell-text/70">Nobody is signed in on this device.</p>}
-      {user && <Profile key={user.username} user={user} onSaved={() => void reload()} />}
+      {user && <Profile key={user.username} user={user} onSaved={() => { setProfileSaves((n) => n + 1); void reload(); }} />}
       {user && (
         <Group label="Password">
           <Row title="Change password" setting="users.password" hint="You need your current one.">
@@ -75,7 +76,7 @@ export function UsersSection() {
         </Group>
       )}
       <StaySignedIn />
-      {user?.is_admin && <PeopleCard me={user.username} multiUser={!!data?.multiUser} />}
+      {user?.is_admin && <PeopleCard me={user.username} multiUser={!!data?.multiUser} stamp={profileSaves} />}
       {changing && user && <ChangePasswordModal username={user.username} onClose={() => setChanging(false)} />}
     </section>
   );

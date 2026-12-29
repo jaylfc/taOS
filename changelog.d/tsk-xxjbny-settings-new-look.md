@@ -50,3 +50,21 @@
 - With reduced effects, light colour sets keep their own background colour instead
   of a cool white.
 - The chosen tab in pill-shaped tab bars has a line round it, so it shows in light.
+- A theme that could not be saved is still said, and can still be kept or undone,
+  after you leave Appearance and open it again, also when it was applied in the
+  Store. An older save that fails no longer speaks for a newer choice, and a late
+  one no longer closes the preview you are looking at.
+- With an installed theme in use, previews wait until that theme has been read,
+  so Go back can return to it.
+- Switches and menus stay off while their own save runs (Memory, Notifications,
+  the two update settings), and Disconnect cannot be pressed twice. A late answer
+  no longer replaces a newer one (Account, Software update), and a release channel
+  you picked is not put back.
+- Rows that only have a menu (shortcuts, Bluetooth devices, About, logs) can be
+  reached with Tab; Enter, Space or the menu key opens the menu.
+- On a phone, a setting opened from the search keeps the focus.
+- A new or reset invite code that did not arrive intact is said, not shown empty.
+- The People list shows your new name right after you save it.
+- The result of Rebuild is shown also when the version could not be read.
+- The search finds "accounts", and a link to a page that does not exist opens
+  Appearance instead of breaking the window.

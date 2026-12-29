@@ -10,7 +10,7 @@ import { useUpdates } from "./use-updates";
 export function UpdatesPanel() {
   const updates = useUpdates();
   const {
-    checking, applying, rebuilding, info, status, error, prefs, prefsError, failed, load, updateStatus, showRestartModal,
+    checking, applying, rebuilding, info, status, error, prefs, prefsSaving, prefsError, failed, load, updateStatus, showRestartModal,
     setShowRestartModal, showSwitchConfirm, systemCardRef, savePrefs, checkUpdates, applyUpdate, rebuildFrontend,
     triggerRestart, scrollToSystem, hasPendingRestart, installedOptional,
   } = updates;
@@ -34,16 +34,21 @@ export function UpdatesPanel() {
           <Row
             title={news ? "Update available" : "Installed version"}
             setting="updates.version"
-            hint={info ? (
+            hint={(
               <>
-                {news && "Installed "}<span className="tabular-nums">{info.current_version}</span>
-                {news?.new_version && <>, new <span className="font-semibold tabular-nums text-shell-text">{news.new_version}</span></>}
-                {info.current_commit && (
-                  <span className="block font-mono text-xs">{info.current_commit}{news?.new_commit ? ` → ${news.new_commit}` : ""}</span>
-                )}
+                {info ? (
+                  <>
+                    {news && "Installed "}<span className="tabular-nums">{info.current_version}</span>
+                    {news?.new_version && <>, new <span className="font-semibold tabular-nums text-shell-text">{news.new_version}</span></>}
+                    {info.current_commit && (
+                      <span className="block font-mono text-xs">{info.current_commit}{news?.new_commit ? ` → ${news.new_commit}` : ""}</span>
+                    )}
+                  </>
+                ) : failed.info ? "Not known" : "Reading..."}
+                {/* also when the version is not known: a rebuild has its own answer */}
                 {status && <span role="status" className="mt-1 block text-shell-text">{status}</span>}
               </>
-            ) : failed.info ? "Not known" : "Reading..."}
+            )}
           >
             <PillButton icon={RefreshCw} onClick={() => void checkUpdates()} disabled={checking}>{checking ? "Checking..." : "Check Now"}</PillButton>
             {news && (
@@ -64,12 +69,12 @@ export function UpdatesPanel() {
       {prefs && (
         <Group label="Update settings">
           <Row title="Check for updates automatically" setting="updates.auto" htmlFor="updates-auto" hint="Every hour, with a message when there is a new version">
-            <Toggle id="updates-auto" label="Check for updates automatically" checked={prefs.check_enabled ?? true}
+            <Toggle id="updates-auto" label="Check for updates automatically" checked={prefs.check_enabled ?? true} disabled={prefsSaving}
               onChange={(v) => void savePrefs({ ...prefs, check_enabled: v })} />
           </Row>
           <Row title="Anonymous install ping" setting="updates.ping" htmlFor="updates-ping"
             hint="Counts installs with a random id, nothing personal. Updates work either way.">
-            <Toggle id="updates-ping" label="Anonymous install ping" checked={prefs.update_ping_enabled ?? true}
+            <Toggle id="updates-ping" label="Anonymous install ping" checked={prefs.update_ping_enabled ?? true} disabled={prefsSaving}
               onChange={(v) => void savePrefs({ ...prefs, update_ping_enabled: v })} />
           </Row>
         </Group>
