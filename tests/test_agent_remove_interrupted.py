@@ -162,3 +162,63 @@ async def test_a_repeated_remove_keeps_the_container_it_already_marked(client, a
     assert (await restore(client, entry["id"])).status_code == 200
     assert not any(m in box["config"] for m in MARKS)
     assert box["config"]["boot.autostart"] == "true" and box["status"] == "Running"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before", ["true", None])
+async def test_autostart_survives_a_remove_cut_off_right_after_the_marks(client, app, monkeypatch, before):
+    import tinyagentos.routes.agent_remove as module
+
+    fake = install_fake(monkeypatch, snapshots_allowed=False)
+    await add_agent(app, "gardener")
+    box = fake.add("taos-agent-gardener")
+    box["config"].pop("boot.autostart", None)
+    if before:
+        box["config"]["boot.autostart"] = before
+    real = module.kept.mark_kept
+
+    async def cut(*args, **kwargs):
+        await real(*args, **kwargs)
+        raise ServiceStopped
+
+    with monkeypatch.context() as broken:
+        broken.setattr(module.kept, "mark_kept", cut)
+        with pytest.raises(BaseException):  # the client may wrap it
+            await remove(client)
+    _start_again(app)
+    assert box["config"]["boot.autostart"] == "false" and live(app) is not None
+    # Even when snapshots work by now, the marked container stays the archive.
+    fake.snapshots_allowed = True
+    assert (await remove(client, "gardener")).status_code == 200
+    entry = entry_for(app)
+    assert entry["kept_container"] and entry["autostart_before"] == before
+    assert (await restore(client, entry["id"])).status_code == 200
+    assert box["config"].get("boot.autostart") == before
+    assert not any(key.startswith("user.taos.") for key in box["config"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("snapshots", [False, True])
+async def test_purge_keeps_the_archive_when_the_container_cannot_be_deleted(client, app, monkeypatch, snapshots):
+    fake = install_fake(monkeypatch, snapshots_allowed=snapshots)
+    await add_agent(app, "gardener")
+    fake.add("taos-agent-gardener")
+    assert (await remove(client, "gardener")).status_code == 200
+    archive_id = entry_for(app)["id"]
+    fake.fail("delete", times=1)
+    first = await client.delete(f"/api/agents/archived/{archive_id}")
+    assert first.status_code == 500 and "could not delete" in first.json()["error"]
+    assert entry_for(app)["id"] == archive_id and "taos-agent-gardener" in fake.containers
+    assert (await client.delete(f"/api/agents/archived/{archive_id}")).status_code == 200
+    assert entry_for(app) is None and not fake.containers
+
+
+@pytest.mark.asyncio
+async def test_purge_is_fine_when_the_container_is_already_gone(client, app, monkeypatch):
+    fake = install_fake(monkeypatch, snapshots_allowed=False)
+    await add_agent(app, "gardener")
+    fake.add("taos-agent-gardener")
+    assert (await remove(client, "gardener")).status_code == 200
+    fake.containers.clear()
+    assert (await client.delete(f"/api/agents/archived/{entry_for(app)['id']}")).status_code == 200
+    assert entry_for(app) is None

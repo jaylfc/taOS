@@ -22,7 +22,11 @@ ARCHIVED_AT = "user.taos.archived-at"
 ARCHIVED_BY = "user.taos.archived-by"
 ARCHIVE_ID = "user.taos.archive-id"
 AUTOSTART = "boot.autostart"
-MARKS = (ARCHIVED_AT, ARCHIVED_BY, ARCHIVE_ID)
+# What boot.autostart was before the container was kept, "" when it was not set.
+# It is on the container, so it also survives a Remove that is cut off before
+# the archive is saved.
+AUTOSTART_BEFORE = "user.taos.autostart-before"
+MARKS = (ARCHIVED_AT, ARCHIVED_BY, ARCHIVE_ID, AUTOSTART_BEFORE)
 
 
 class KeptError(RuntimeError):
@@ -91,19 +95,28 @@ async def set_values(name: str, project: str, values: dict) -> None:
         await _config("set", name, project, f"{key}={value}")
 
 
+def autostart_before(found: Found) -> str | None:
+    """The owner's ``boot.autostart``, also when the container is marked already."""
+    if AUTOSTART_BEFORE in found.config:
+        return found.config[AUTOSTART_BEFORE] or None
+    return found.config.get(AUTOSTART)
+
+
 async def mark_kept(found: Found, *, archive_id: str, archived_by: str) -> str | None:
     """Mark the stopped container as an archive and keep it off at boot.
 
     Returns the previous ``boot.autostart`` value, ``None`` when it was not set.
     No secrets go into the marks. Marks already there are overwritten.
     """
+    before = autostart_before(found)
     await set_values(found.name, found.project, {
+        AUTOSTART_BEFORE: before or "",
         ARCHIVED_AT: datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         ARCHIVED_BY: archived_by,
         ARCHIVE_ID: archive_id,
         AUTOSTART: "false",
     })
-    return found.config.get(AUTOSTART)
+    return before
 
 
 async def unmark_kept(name: str, *, autostart_before: str | None) -> None:

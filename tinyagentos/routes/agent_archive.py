@@ -28,6 +28,7 @@ from tinyagentos.agent_restore_kept import (
     lifecycle_lock,
 )
 from tinyagentos.config import release_agent_slug, reserve_agent_slug, save_config_locked
+from tinyagentos.containers import kept
 from tinyagentos.routes.agent_remove import (  # noqa: F401 - re-exported for the routes
     _revoke_gateway_keys,
     archive_agent_fully,
@@ -355,13 +356,22 @@ async def _purge_archived(request: Request, archive_id: str):
     archive_base = _safe_archive_base(data_dir, entry)
 
     # 1) Destroy container (destroys all snapshots too in incus).
-    #    "not found" is fine — container may already be gone.
+    #    Already gone is fine. Still there, or no answer: keep the entry, it is
+    #    the only way to the container and to a second try.
     if container_name:
         container_name = await current_container(entry, container_name)
         try:
-            await destroy_container(container_name)
-        except Exception:
-            pass
+            result = await destroy_container(container_name)
+        except Exception as exc:  # noqa: BLE001 - reported below
+            result = {"success": False, "output": str(exc) or type(exc).__name__}
+        if not result.get("success") and await kept.lookup([container_name]) != kept.ABSENT:
+            from fastapi.responses import JSONResponse
+            logger.warning("purge: could not delete %s: %s", container_name, result.get("output"))
+            return JSONResponse(
+                {"error": f"purge failed: could not delete {container_name}: "
+                          f"{(result.get('output') or '').strip()}. Nothing else was deleted, try again."},
+                status_code=500,
+            )
 
     # 2) Wipe exported archive tarball path if one was recorded.
     export_path = entry.get("export_path")

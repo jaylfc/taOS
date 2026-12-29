@@ -261,7 +261,7 @@ async def _archive_agent(request: Request, name: str) -> dict:
     pending = agent.get(PENDING)
     known = pending or agent.get(RESTORE_UNFINISHED)
     autostart_before = (
-        known.get("autostart_before") if known else found.config.get(kept.AUTOSTART)
+        known.get("autostart_before") if known else kept.autostart_before(found)
     )
     container = found.name
     keep_container = False
@@ -295,7 +295,11 @@ async def _archive_agent(request: Request, name: str) -> dict:
         #    and so does one after a restore that was cut off: only a kept
         #    container carries its marks and its autostart on.
         try:
-            if (pending and pending.get("kept_container")) or agent.get(RESTORE_UNFINISHED):
+            if (
+                (pending and pending.get("kept_container"))
+                or agent.get(RESTORE_UNFINISHED)
+                or kept.ARCHIVE_ID in found.config
+            ):
                 snap = kept.FORBIDDEN
             else:
                 snap = await kept.snapshot_plain(container, found.project, snapshot_name)
