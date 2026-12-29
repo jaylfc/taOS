@@ -131,9 +131,11 @@ async def test_a_failed_remove_does_not_bring_another_agent_back(client, app, mo
     monkeypatch.setattr(module, "_revoke_shelf_grants", revoke)
     first = asyncio.create_task(remove(client, "gardener"))
     await asyncio.wait_for(waiting.wait(), 10)
-    assert (await remove(client, "cook")).status_code == 200
+    second = asyncio.create_task(remove(client, "cook"))
+    await asyncio.wait({second}, timeout=0.5)
     go_on.set()
     assert (await first).status_code == 500
+    assert (await second).status_code == 200
     for config in (app.state.config, saved(app)):
         names = [a["name"] for a in config.agents]
         assert names.count("gardener") == 1 and "cook" not in names

@@ -1,6 +1,8 @@
 """Shared set-up for the Remove / Restore route tests."""
 from __future__ import annotations
 
+import asyncio
+
 from tinyagentos.config import load_config, save_config_locked
 from fakes.incus_state import FakeIncus
 
@@ -16,6 +18,10 @@ async def add_agent(app, slug: str = "gardener", status: str = "running") -> dic
 
 
 def install_fake(monkeypatch, snapshots_allowed: bool) -> FakeIncus:
+    # A lock belongs to the event loop it first waited in, and each test has its own.
+    lock = asyncio.Lock()
+    for module in ("agent_archive", "agent_remove"):
+        monkeypatch.setattr(f"tinyagentos.routes.{module}.lifecycle_lock", lock)
     fake = FakeIncus(snapshots_allowed=snapshots_allowed)
     monkeypatch.setattr("tinyagentos.containers._run", fake.run)
     return fake
