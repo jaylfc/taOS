@@ -10,6 +10,6 @@
   `--page new|preset:<id>|edit|delete`.
 - `Client::routines()`, the `routines.*` operations of the C ABI and `Taos::Routines` in Qt.
 
-Known limits, all from the controller: only an administrator can see or change routines; only the
-commands the controller has built in are carried out, and it does not say which those are; there is
-no run history, last result or Run now; the agent of a routine cannot be changed after it is made.
+- Known limits, all from the controller: only an administrator can see or change routines; only the
+  commands the controller has built in are carried out, and it does not say which those are; there is
+  no run history, last result or Run now; the agent of a routine cannot be changed after it is made.

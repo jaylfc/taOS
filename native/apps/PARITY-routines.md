@@ -32,7 +32,7 @@ Status: **done**, **different** (on purpose), **not built** (why).
 | Row: name, agent | | done | The agent by its display name (`GET /api/agents`). |
 | Row: cron text | | different | In words ("Every weekday at 09:00"). The cron text is on the page. |
 | Row: command | | different | On the page, with the instructions. |
-| Row: last run | | different | "Last due", because nothing says it ran. |
+| Row: last run | | different | "Last due", because nothing says it ran. On the row of a switched off routine, and on every page. |
 | Row: next run | `next_run` | different | Worked out from the schedule (see above). |
 | Last result, last runs | none | not built | The controller keeps neither. |
 | Run now | none | not built | No route. |

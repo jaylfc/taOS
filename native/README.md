@@ -232,6 +232,12 @@ The Machines page, reached with the same segmented control, lists each cluster m
 
 Covered by `apps_tst_cluster_logic`, `apps_tst_cluster_ui` and `apps_tst_cluster_touch`.
 
+## Routines
+
+The native Routines app (`apps/routines`, `taos-routines`) is where the controller's scheduled routines are looked after. Its engine (`RoutinesEngine`) holds what each row and page says and every change; `src/cron.cpp` reads cron as the controller does (UTC) and words it in the computer's time; the QML only shows and calls. `apps/PARITY-routines.md` lists what it matches, what the controller does not do, and the client operation behind each change.
+
+Every `/api/tasks` route is admin only. Tests: `ctest -R routines`, against `apps/routines/tests/fake_routines_controller.py`; pictures: `apps/routines/tests/shots.sh <build> <out>`.
+
 ## Controller behaviours the typed API accounts for
 
 * `GET /api/notifications` returns every pinned grant row plus at most 20
