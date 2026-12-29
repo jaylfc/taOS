@@ -414,7 +414,7 @@ private slots:
         QVERIFY(DockStripMenu::apply(QStringLiteral("dock-set:zoneStyle:dividers"), &e));
         QCOMPARE(e.zoneStyle, QStringLiteral("dividers"));
         QVERIFY(DockStripMenu::apply(QStringLiteral("dock-set:magnify:true"), &e));
-        QVERIFY(e.magnify);
+        QCOMPARE(e.magnify, QStringLiteral("true"));
         QVERIFY(!DockStripMenu::apply(QStringLiteral("dock-set:size:huge"), &e));
     }
 

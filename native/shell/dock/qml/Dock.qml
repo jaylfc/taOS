@@ -133,6 +133,54 @@ Item {
             onClicked: (m) => { var c = mapToItem(root, m.x, m.y); Dock.hideTip(); Dock.openStripMenu(c.x, c.y) }
             Accessible.ignored: true
         }
+        // empty space between two sections: dragged away from the screen edge the dock grows, towards it it shrinks
+        MouseArea {
+            id: sizeHandle
+            objectName: "dockSizeHandle"
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton
+            hoverEnabled: true
+            property bool overGap: false
+            property real startDistance: 0
+            property int startSize: 0
+            property int size: 0
+            function inGap(x, y) {
+                var z = Dock.zoneRects
+                var p = Dock.vertical ? y : x
+                for (var i = 0; i + 1 < z.length; ++i) {
+                    var end = Dock.vertical ? z[i].y + z[i].height : z[i].x + z[i].width
+                    if (p >= end && p < (Dock.vertical ? z[i + 1].y : z[i + 1].x)) return true
+                }
+                return false
+            }
+            // from the screen edge, which stays put while the surface grows
+            function edgeDistance(m) {
+                var p = mapToItem(root, m.x, m.y)
+                return Dock.position === "left" ? p.x : Dock.position === "right" ? root.width - p.x : root.height - p.y
+            }
+            function step(d) { Dock.commitSetting("size", Math.max(20, Math.min(64, Dock.sizePx + d))) }
+            cursorShape: overGap || pressed ? (Dock.vertical ? Qt.SizeHorCursor : Qt.SizeVerCursor) : Qt.ArrowCursor
+            onPressed: (m) => {
+                if (!inGap(m.x, m.y)) { m.accepted = false; return }
+                Dock.hideTip()
+                startDistance = edgeDistance(m)
+                startSize = size = Dock.sizePx
+            }
+            onPositionChanged: (m) => {
+                if (!pressed) { overGap = inGap(m.x, m.y); return }
+                // half a pixel of icon per pixel of pointer: the strip's edge stays near the pointer
+                var next = Math.max(20, Math.min(64, startSize + Math.round((edgeDistance(m) - startDistance) / 2)))
+                if (next !== size) { size = next; Dock.previewSetting("size", size) }
+            }
+            onExited: overGap = false
+            onReleased: Dock.commitSetting("size", size)
+            onCanceled: Dock.endPreview()
+            Accessible.role: Accessible.Slider
+            Accessible.name: qsTr("Dock size")
+            Accessible.description: qsTr("%1 pixels. Drag the space between two sections, or use Dock settings").arg(Dock.sizePx)
+            Accessible.onIncreaseAction: step(2)
+            Accessible.onDecreaseAction: step(-2)
+        }
         // one strip (dividers, gaps)
         DockGlass { visible: !root.pills && !root.cells; anchors.fill: parent }
         // one pill per zone (glass, content, islands and KWin blur stay locked together with no split jump)

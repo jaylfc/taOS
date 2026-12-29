@@ -16,7 +16,7 @@ add_library(taosdock_core STATIC
     src/dockcli.cpp src/dockcli.h src/dockzonecli.cpp
     src/iconprovider.cpp src/iconprovider.h
     src/desktopmode.cpp src/desktopmode.h
-    src/dockipc.cpp src/dockipc.h
+    src/dockipc.cpp src/dockipc.h src/dockvalues.h
     src/livesources.cpp src/livesources.h
     src/decisioncount.cpp src/decisioncount.h
     src/pillclient.cpp src/pillclient.h
@@ -95,6 +95,7 @@ qt_add_resources(taos-dock dock_resources
         qml/DockItem.qml
         qml/DockMenu.qml
         qml/DockSettings.qml
+        qml/DockSliderRow.qml
         qml/Tip.qml
         qml/MenuGlyph.qml
         qml/MenuPanel.qml
@@ -149,6 +150,7 @@ taos_dock_test(test_decisioncount)
 taos_dock_test(test_dockmetrics)
 taos_dock_test(test_dockwhere)
 taos_dock_test(test_dockailimits)
+taos_dock_test(test_docksize)
 set_tests_properties(test_dockailimits PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LC_ALL=C.UTF-8;TZ=UTC")
 
 # Dev tool: renders the dock, its menu and the settings popover offscreen (tests/dockshot.cpp).
@@ -167,6 +169,16 @@ target_compile_definitions(test_dockqml PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURR
     TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
 add_test(NAME test_dockqml COMMAND test_dockqml)
 set_tests_properties(test_dockqml PROPERTIES ENVIRONMENT "LC_ALL=C" TIMEOUT 120)
+qt_add_executable(test_docksizeqml tests/test_docksizeqml.cpp)
+qt_add_resources(test_docksizeqml docksize_bar_resources
+    PREFIX /taos/bar
+    BASE ${CMAKE_CURRENT_SOURCE_DIR}/../bar
+    FILES ${TAOS_DOCK_SHARED_BAR_QML})
+target_link_libraries(test_docksizeqml PRIVATE taosdock_core Qt6::Test Qt6::Quick Qt6::Qml)
+target_compile_definitions(test_docksizeqml PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+    TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+add_test(NAME test_docksizeqml COMMAND test_docksizeqml)
+set_tests_properties(test_docksizeqml PROPERTIES ENVIRONMENT "LC_ALL=C" TIMEOUT 120)
 qt_add_executable(test_dockailimitsqml tests/test_dockailimitsqml.cpp)
 target_link_libraries(test_dockailimitsqml PRIVATE taosdock_core Qt6::Test Qt6::Quick Qt6::Qml)
 target_compile_definitions(test_dockailimitsqml PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
@@ -217,7 +229,7 @@ qt_add_resources(test_dockpill dockpill_dock_resources
     PREFIX /taos/dock
     BASE ${CMAKE_CURRENT_SOURCE_DIR}
     FILES qml/Dock.qml qml/Taskbar.qml qml/TaskbarButton.qml qml/DockItem.qml qml/DockMenu.qml
-        qml/DockSettings.qml qml/Tip.qml qml/MenuGlyph.qml qml/MenuPanel.qml qml/DockGlass.qml
+        qml/DockSettings.qml qml/DockSliderRow.qml qml/Tip.qml qml/MenuGlyph.qml qml/MenuPanel.qml qml/DockGlass.qml
         qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml qml/StatusFace.qml qml/PillFace.qml
         qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml qml/PillTransport.qml
         qml/PillTimerText.qml qml/PillTimerStatus.qml qml/PillCard.qml qml/PillSeek.qml qml/PillCode.qml
@@ -248,7 +260,7 @@ qt_add_resources(test_dockcard dockcard_resources
     PREFIX /taos/dock
     BASE ${CMAKE_CURRENT_SOURCE_DIR}
     FILES qml/Dock.qml qml/Taskbar.qml qml/TaskbarButton.qml qml/DockItem.qml qml/DockMenu.qml
-        qml/DockSettings.qml qml/Tip.qml qml/MenuGlyph.qml qml/MenuPanel.qml qml/DockGlass.qml
+        qml/DockSettings.qml qml/DockSliderRow.qml qml/Tip.qml qml/MenuGlyph.qml qml/MenuPanel.qml qml/DockGlass.qml
         qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml qml/StatusFace.qml qml/PillFace.qml
         qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml qml/PillTransport.qml
         qml/PillTimerText.qml qml/PillTimerStatus.qml qml/PillCard.qml qml/PillSeek.qml qml/PillCode.qml

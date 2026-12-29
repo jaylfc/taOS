@@ -1,20 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "dockipc.h"
 
+#include "dockvalues.h"
+
 #include <QDir>
 #include <QFile>
 #include <QLocalSocket>
 #include <sys/stat.h>
 #include <unistd.h>
 
-QString DockIpc::socketPath() {
-    const QString run = qEnvironmentVariable("XDG_RUNTIME_DIR");
-    const QString dir = run.isEmpty() ? QStringLiteral("/tmp/taos-shell-%1").arg(getuid()) : run + QStringLiteral("/taos-shell");
-    return dir + QStringLiteral("/dock.sock");
-}
+QString DockIpc::socketPath() { return DockValues::socketPath(); }
 
 bool DockIpc::isCommand(const QString &line) {
     const QString w = line.section(QLatin1Char(' '), 0, 0);
+    if (w == QLatin1String("preview")) {   // preview size 20..64 | preview magnify 0..100 | preview end
+        const QStringList p = line.split(QLatin1Char(' '));
+        if (p.size() == 2) return p.at(1) == QLatin1String("end");
+        int v = 0;
+        if (p.size() != 3 || !DockValues::isWholeNumber(p.at(2), &v)) return false;
+        return (p.at(1) == QLatin1String("size") && DockValues::sizePx(p.at(2)) >= 0)
+            || (p.at(1) == QLatin1String("magnify") && DockValues::magnifyLevel(p.at(2)) >= 0);
+    }
     if (w == QLatin1String("activate")) return !line.section(QLatin1Char(' '), 1).trimmed().isEmpty();
     return line == w && (w == QLatin1String("reveal") || w == QLatin1String("hide") || w == QLatin1String("toggle") || w == QLatin1String("focus")
                          || w == QLatin1String("menu"));

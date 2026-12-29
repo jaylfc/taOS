@@ -5,6 +5,7 @@
 #include <QSize>
 #include <QTimer>
 #include <QVariantList>
+#include <QtMath>
 #include <functional>
 
 #include "desktopentry.h"
@@ -31,6 +32,13 @@ class DockController : public QObject {
     Q_PROPERTY(bool autohide READ autohide NOTIFY layoutChanged)
     Q_PROPERTY(bool magnify READ magnify NOTIFY layoutChanged)
     Q_PROPERTY(int iconSize READ iconSize NOTIFY layoutChanged)
+    // The chosen size and magnification (iconSize is smaller when the dock had to shrink to fit).
+    Q_PROPERTY(int sizePx READ sizePx NOTIFY layoutChanged)
+    Q_PROPERTY(int magnifyLevel READ magnifyLevel NOTIFY layoutChanged)
+    // How much larger than the 28 px drawing everything in the dock is drawn, and the smallest font size (before that
+    // scale) which still shows at 10 px.
+    Q_PROPERTY(qreal unit READ unit NOTIFY layoutChanged)
+    Q_PROPERTY(int minText READ minText NOTIFY layoutChanged)
     Q_PROPERTY(int cell READ cell NOTIFY layoutChanged)
     Q_PROPERTY(int separatorWidth READ separatorWidth NOTIFY layoutChanged)
     Q_PROPERTY(int padding READ padding NOTIFY layoutChanged)
@@ -87,6 +95,14 @@ public:
     QRect stripRect() const { return m_layout.strip; }
     int slideDistance() const { return m_layout.slideDistance(); }
     bool magnify() const { return m_settings.magnify(); }
+    int sizePx() const { return m_settings.sizePx(); }
+    int magnifyLevel() const { return m_settings.magnifyLevel(); }
+    qreal unit() const { return m_cells ? 1.0 : m_layout.iconSize / 28.0; }   // cells have their own fixed size
+    int minText() const { return qCeil(10.0 / unit()); }
+    // A slider or the drag between two sections: preview while it moves, commit once on release.
+    Q_INVOKABLE void previewSetting(const QString &key, int value) { m_settings.preview(key, value); }
+    Q_INVOKABLE void commitSetting(const QString &key, int value) { m_settings.set(key, QString::number(value)); }
+    Q_INVOKABLE void endPreview() { m_settings.endPreview(); }
     bool revealed() const { return m_revealed; }
     // Auto-hidden for a moment already: the surface is only the thin edge line, so it blurs and covers nothing.
     bool shrunk() const { return m_shrunk; }

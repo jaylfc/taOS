@@ -15,7 +15,7 @@ private slots:
         const QString p = d.path() + QStringLiteral("/taos/dock.json");   // the folder does not exist yet
         DockConfig c;
         c.position = QStringLiteral("left"); c.attached = true; c.autohide = true; c.size = QStringLiteral("large");
-        c.magnify = true; c.hideInTiling = false; c.outputs = QStringLiteral("all");
+        c.magnify = QStringLiteral("true"); c.hideInTiling = false; c.outputs = QStringLiteral("all");
         c.pinned = {QStringLiteral("a"), QStringLiteral("b")}; c.pinnedSet = true;
         QVERIFY(DockConfigFile::write(p, c));
         DockConfig r;

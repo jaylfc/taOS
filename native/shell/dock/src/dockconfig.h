@@ -6,11 +6,13 @@
 #include <QTimer>
 #include <QVariantMap>
 
+#include "dockvalues.h"
 #include "dockzones.h"
 
 // The per person dock setting: ~/.config/taos/dock.json
-//   {"position":"bottom|left|right","attached":false,"autohide":false,"size":"small|medium|large",
-//    "magnify":false,"hideInTiling":true,"pinned":["my.taos.dashboard.desktop-id", ...],"outputs":"primary|all",
+//   {"position":"bottom|left|right","attached":false,"autohide":false,"size":"small|medium|large" or 20..64,
+//    "magnify":false|true or 0..100,   (dockvalues.h)
+//    "hideInTiling":true,"pinned":["my.taos.dashboard.desktop-id", ...],"outputs":"primary|all",
 //    "zones":[...],"zoneStyle":"theme|pills|dividers|gaps"}   (zones: see dockzones.h)
 // `pinned` absent means "the defaults for this machine" (the dock computes them from the installed
 // entries); once the person pins or unpins something the list is written and wins.
@@ -19,7 +21,7 @@ struct DockConfig {
     bool attached = false;
     bool autohide = false;
     QString size = QStringLiteral("small");
-    bool magnify = false;
+    QString magnify = QStringLiteral("false");
     bool hideInTiling = true;   // a tiling workspace auto-hides the dock (desktop.json decides which are tiling)
     QStringList pinned;
     bool pinnedSet = false;
@@ -65,6 +67,8 @@ class DockSettings : public QObject {
     Q_PROPERTY(bool autohide READ autohide NOTIFY changed)
     Q_PROPERTY(QString size READ size NOTIFY changed)
     Q_PROPERTY(bool magnify READ magnify NOTIFY changed)
+    Q_PROPERTY(int sizePx READ sizePx NOTIFY changed)
+    Q_PROPERTY(int magnifyLevel READ magnifyLevel NOTIFY changed)
     Q_PROPERTY(bool hideInTiling READ hideInTiling NOTIFY changed)
     Q_PROPERTY(QString outputs READ outputs NOTIFY changed)
     Q_PROPERTY(QString zoneStyle READ zoneStyle NOTIFY changed)
@@ -78,7 +82,14 @@ public:
     bool attached() const { return m_c.attached; }
     bool autohide() const { return m_c.autohide; }
     QString size() const { return m_c.size; }
-    bool magnify() const { return m_c.magnify; }
+    bool magnify() const { return magnifyLevel() > 0; }
+    // What the dock shows: the file's value, or the one being dragged.
+    int sizePx() const { return m_previewSize >= 0 ? m_previewSize : DockValues::sizePx(m_c.size); }
+    int magnifyLevel() const { return m_previewMagnify >= 0 ? m_previewMagnify : DockValues::magnifyLevel(m_c.magnify); }
+    // Shows a size or a magnification without writing it (while a slider moves). False for another key or a value out of
+    // range. It ends with endPreview(), with set() of that key, or by itself when nothing more is heard.
+    bool preview(const QString &key, int value);
+    void endPreview();   // reads the file again first, so a value written on release does not flash the old one
     int gap() const { return m_c.gap; }
     bool hideInTiling() const { return m_c.hideInTiling; }
     QString outputs() const { return m_c.outputs; }
@@ -103,6 +114,8 @@ signals:
 private:
     void rewatch();
     bool commit(const DockConfig &c);
+    int m_previewSize = -1, m_previewMagnify = -1;
+    QTimer m_previewTimeout;
     QString m_path, m_err;
     DockConfig m_c;
     QFileSystemWatcher m_watch;

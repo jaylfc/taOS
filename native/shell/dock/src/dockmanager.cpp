@@ -106,6 +106,7 @@ void DockManager::start() {
             if (wanted(s) && !m_views.contains(s)) addScreen(s);
             else if (!wanted(s) && m_views.contains(s)) removeScreen(s);
         }
+        fitScreens();
         syncPresence();
     });
     connect(qGuiApp, &QGuiApplication::screenAdded, this, &DockManager::addScreen);
@@ -159,7 +160,7 @@ void DockManager::addScreen(QScreen *s) {
     m_card->watch(v);
     v->setResizeMode(QQuickView::SizeRootObjectToView);
     v->setTitle(QStringLiteral("taos-dock"));
-    m_c->setOutputSize(s->geometry().size());
+    fitScreens();
     v->resize(taskbar() ? taskbarRect(s->geometry().size()).size() : m_c->layout().surface);
     v->setSource(QUrl(taskbar() ? QStringLiteral("qrc:/taos/dock/qml/Taskbar.qml") : QStringLiteral("qrc:/taos/dock/qml/Dock.qml")));
     if (v->status() != QQuickView::Ready) {
@@ -183,7 +184,16 @@ void DockManager::removeScreen(QScreen *s) {
     delete m_blurs.take(v);
     v->destroy();
     delete v;
+    fitScreens(s);
     syncPresence();
+}
+
+// One layout serves every screen that shows the dock: made for the smallest, so nothing is cut off on any.
+void DockManager::fitScreens(const QScreen *leaving) {
+    QVector<QSize> sizes;
+    for (QScreen *s : QGuiApplication::screens())
+        if (s != leaving && wanted(s)) sizes << s->geometry().size();
+    if (!sizes.isEmpty()) m_c->setOutputSize(DockLayout::fitSize(sizes));
 }
 
 void DockManager::configure(QQuickView *v, QScreen *s) {

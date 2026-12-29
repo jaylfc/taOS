@@ -851,7 +851,7 @@ runs it at start (`taos-kwin-session`), so a reboot heals the groups without a p
 
 The application dock: a layer-shell strip with pinned apps, running apps and minimised windows. Settings
 live in `~/.config/taos/dock.json` (`position` bottom|left|right, `attached`, `autohide`, `size`
-small|medium|large, `magnify`, `hideInTiling` (default true), `pinned`, `outputs` primary|all, `gap`, `zones`,
+small|medium|large or 20 to 64, `magnify` true|false or 0 to 100, `hideInTiling` (default true), `pinned`, `outputs` primary|all, `gap`, `zones`,
 `zoneStyle`) and a running dock follows the file live.
 `taos-dock get|set <key> <value>|pin <id>|unpin <id>|list` edits it. Apps come from `.desktop` files; a window
 belongs to an app by its app_id (file id or StartupWMClass). Every item knows where its app runs, derived from all
@@ -969,7 +969,31 @@ something changed and every 30 s, so an answer given on the web, a device or ano
 The icon's accessible name says it ("Decisions, running, 1 window, 2 waiting"). With no session or no answer the number
 is unknown and no badge shows. `TAOS_DOCK_NOTIFY_COUNT=off` turns this off too.
 
-**Fit.** A dock longer than its screen shrinks its icons two pixels at a time until it fits (never below 28 px).
+**Size and magnification.** `size` is the icon size in pixels, 20 to 64, or a word: `small` (28), `medium` (36),
+`large` (48). `magnify` is how far the icon under the pointer grows, in percent, 0 (off) to 100; `true` is 55 and
+`false` is 0. A word in the file stays a word: nothing is rewritten on upgrade. Everything in the dock is the 28 px
+drawing scaled by size / 28 (islands, gaps, padding, badges, island text); text is never under 10 px. The open pill
+card keeps its own size. A `cells` theme keeps its fixed cells.
+
+Both are sliders in the dock's settings panel and in Settings, and dragging the empty space between two sections away
+from the screen edge (or towards it) changes the size too. The dock follows while the pointer moves; the file is
+written once, on release. From a terminal or an agent:
+
+```
+taos-dock set size 24            taos-dock get size
+taos-dock set magnify 30         taos-dock get magnify
+taos-dock preview size 40        # shown by the running dock, not written
+taos-dock preview magnify 80
+taos-dock preview end            # back to the file (also happens by itself after 20 s)
+```
+
+The accessibility tree has them as sliders: `Size` and `Magnification` (`dock-settings-size`, `dock-settings-magnify`;
+`setting-dock.size`, `setting-dock.magnify` in Settings) and `Dock size` on the dock itself (`dockSizeHandle`).
+
+**Fit.** On a screen too narrow for the row, the measuring islands fold away first, in the usual order. A dock still
+longer than its screen then shrinks its icons two pixels at a time until it fits (never below 20 px). The chosen
+number stays in the file. Above 28 px the island card keeps room for a short title, and the icons give up size before
+it is squeezed further. With the dock on several screens it is laid out for the smallest of them.
 `dockshot` renders every look offscreen: `--zone-style`, `--clock`, `--notify N`, `--decisions N`, `--downloads N`,
 `--pinned-from <dock.json>`, `--scene strip-menu [--sub]`.
 

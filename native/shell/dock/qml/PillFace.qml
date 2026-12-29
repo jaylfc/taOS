@@ -25,8 +25,9 @@ Item {
     // Nothing moves and nothing ticks in a hidden window or a dock that has slid away.
     readonly property bool onScreen: visible && Window.visibility !== Window.Hidden
                                      && !(Dock.autohide === true && Dock.revealed === false)
-    readonly property int labelPx: Math.max(11, Math.round(Theme.fontSize * 14 / 13))
-    readonly property int subPx: Math.max(10, Math.round(Theme.fontSize * 12.5 / 13))
+    readonly property int floorPx: Dock.pillExpanded ? 10 : Dock.minText
+    readonly property int labelPx: Math.max(floorPx, 11, Math.round(Theme.fontSize * 14 / 13))
+    readonly property int subPx: Math.max(floorPx, Math.round(Theme.fontSize * 12.5 / 13))
     readonly property color ink: Theme.text
     readonly property color mutedInk: Theme.textSecondary
     readonly property color trackBg: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, Theme.variant === "light" ? 0.12 : 0.16)

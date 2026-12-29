@@ -144,10 +144,11 @@ void DockController::relayout() {
     syncMetricsFold();
     LayoutInput in;
     in.position = m_settings.position();
-    in.size = m_settings.size();
+    in.size = QString::number(m_settings.sizePx());
     in.attached = m_settings.attached();
     in.autohide = effectiveAutohide();
     in.magnify = m_settings.magnify();
+    in.magnifyLevel = m_settings.magnifyLevel();
     in.gap = DockLayout::resolveGap(m_settings.gap());
     in.output = m_output;
     zoneInput(&in);
@@ -200,6 +201,8 @@ void DockController::handleCommand(const QString &w) {
     else if (w == QLatin1String("focus")) { if (m_kbd) releaseKeyboard(); else grabKeyboard(); }
     else if (w == QLatin1String("menu")) { reveal(); const QRect r = m_layout.strip; openStripMenu(r.center().x(), r.center().y()); }
     else if (w.startsWith(QLatin1String("activate "))) activateKey(w.mid(9).trimmed());
+    else if (w == QLatin1String("preview end")) m_settings.endPreview();
+    else if (w.startsWith(QLatin1String("preview "))) m_settings.preview(w.section(QLatin1Char(' '), 1, 1), w.section(QLatin1Char(' '), 2, 2).toInt());
 }
 
 void DockController::reveal() { m_inside = true; updateReveal(); m_hideTimer.stop(); }

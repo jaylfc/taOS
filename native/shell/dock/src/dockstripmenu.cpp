@@ -53,11 +53,14 @@ QVector<DockMenuRow> rows(const DockConfig &c, const QString &effectiveStyle) {
     v << pos;
     DockMenuRow size = row(QStringLiteral("size"), QObject::tr("Size"));
     const QString s = QObject::tr("Size");
-    size.children << choice(QStringLiteral("size"), QStringLiteral("small"), QObject::tr("Small"), c.size, s)
-                  << choice(QStringLiteral("size"), QStringLiteral("medium"), QObject::tr("Medium"), c.size, s)
-                  << choice(QStringLiteral("size"), QStringLiteral("large"), QObject::tr("Large"), c.size, s);
+    // a word is ticked when the number in the file is its number
+    const int px = DockValues::sizePx(c.size);
+    const QString word = px == 28 ? QStringLiteral("small") : px == 36 ? QStringLiteral("medium") : px == 48 ? QStringLiteral("large") : c.size;
+    size.children << choice(QStringLiteral("size"), QStringLiteral("small"), QObject::tr("Small"), word, s)
+                  << choice(QStringLiteral("size"), QStringLiteral("medium"), QObject::tr("Medium"), word, s)
+                  << choice(QStringLiteral("size"), QStringLiteral("large"), QObject::tr("Large"), word, s);
     v << size;
-    v << toggle(QStringLiteral("magnify"), c.magnify, QObject::tr("Magnify icons"));
+    v << toggle(QStringLiteral("magnify"), DockValues::magnifyLevel(c.magnify) > 0, QObject::tr("Magnify icons"));
     v << toggle(QStringLiteral("autohide"), c.autohide, QObject::tr("Hide automatically"));
     v << sep();
     v << row(QStringLiteral("overview"), QObject::tr("Overview"));
