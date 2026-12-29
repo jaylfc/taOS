@@ -501,15 +501,15 @@ class IngestPipeline:
     async def _embed(self, item_id: str, title: str, content: str) -> int:
         """Send content to QMD for vector embedding into the 'knowledge' collection.
 
-        Returns the number of chunks that failed to embed.
+        Returns the failed chunks, plus 1 when the old chunks were not cleared.
         """
         if not self._qmd_base_url or not content:
             return 0
-        text_to_embed = f"{title}\n\n{content}"
-        chunks = _chunk_text(text_to_embed, max_chars=2000, overlap_chars=200)
+        chunks = _chunk_text(f"{title}\n\n{content}", max_chars=2000, overlap_chars=200)
         # Delete old chunks for this item before inserting new ones so that
         # re-embedding (e.g. after an update or algorithm change) does not leave
         # orphaned chunks from a previous run.
+        failures = 1  # stays 1 when the delete never answers
         try:
             resp = await self._http_client.post(
                 f"{self._qmd_base_url}/delete-chunk",
@@ -519,11 +519,11 @@ class IngestPipeline:
                 },
                 timeout=30,
             )
+            failures = int(resp.status_code not in (*range(200, 300), 404))  # 404: no endpoint
             if not (200 <= resp.status_code < 300):
                 logger.warning("QMD delete-chunk failed for item %s: %s", item_id, resp.status_code)
         except Exception as exc:
             logger.warning("QMD delete-chunk failed for item %s: %s", item_id, exc)
-        failures = 0
         for seq, chunk in enumerate(chunks):
             try:
                 resp = await self._http_client.post(

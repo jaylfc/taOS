@@ -41,7 +41,7 @@ class TaskScheduler(TaskRunsMixin, BaseStore):
     async def _post_init(self) -> None:
         # Bring the table up (guarded ALTERs) and, on a pre-upgrade database,
         # recompute every stale next_run once (task_upgrade.py, round 3).
-        await upgrade_schema(self._db, self.next_after)
+        await upgrade_schema(self, self.next_after)
         # Seed the default presets, replacing an old-default preset row (the
         # commands nobody can run) while an edited one stays (task_presets.py).
         await _seed_presets(self._db, DEFAULT_PRESETS)
@@ -55,13 +55,17 @@ class TaskScheduler(TaskRunsMixin, BaseStore):
     ) -> int:
         now = int(time.time())
         next_run = self.next_after({"schedule": schedule, "timezone": timezone or ""}, now)
-        cursor = await self._db.execute(
-            "INSERT INTO scheduled_tasks (name, agent_name, schedule, command,"
-            " description, created_at, timezone, next_run) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (name, agent_name, schedule, command, description, now, timezone or "", next_run),
-        )
-        await self._db.commit()
-        return cursor.lastrowid
+
+        async def work():
+            cursor = await self._db.execute(
+                "INSERT INTO scheduled_tasks (name, agent_name, schedule, command,"
+                " description, created_at, timezone, next_run) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (name, agent_name, schedule, command, description, now,
+                 timezone or "", next_run),
+            )
+            return cursor.lastrowid
+
+        return await self._immediate_write(work, what="task create")
 
     async def list_tasks(self, agent_name: str | None = None) -> list[dict]:
         sql = f"SELECT {_TASK_FIELDS} FROM scheduled_tasks"

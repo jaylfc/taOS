@@ -34,18 +34,20 @@ class RoutineAction:
     handler: Callable[..., Awaitable["str | None"]]
 
 
-def _prune_auto_backups(backups_root) -> None:
+def _prune_auto_backups(backups_root, just_made) -> None:
     """Delete the oldest auto-* snapshots beyond _AUTO_BACKUP_KEEP.
 
-    Runs in the worker thread (the caller reaches it through asyncio.to_thread):
+    Folder names carry the time to the microsecond, so name order is creation
+    order. *just_made* is never deleted, also when the clock stepped back and
+    older folders carry later names. Runs in the worker thread (the caller reaches it through asyncio.to_thread):
     deleting whole folders on the event loop would stall the server.
     """
     auto_backups = sorted(
-        (p for p in backups_root.glob("auto-*") if p.is_dir()),
+        (p for p in backups_root.glob("auto-*") if p.is_dir() and p != just_made),
         key=lambda p: p.name,
         reverse=True,
     )
-    for stale in auto_backups[_AUTO_BACKUP_KEEP:]:
+    for stale in auto_backups[_AUTO_BACKUP_KEEP - 1:]:
         try:
             shutil.rmtree(stale)
         except OSError as exc:
@@ -66,7 +68,7 @@ async def _run_backup(app_state) -> str:
 
     def work():
         backup_path = snapshot_data_dir_strict(data_dir, "auto")
-        _prune_auto_backups(data_dir / "data-backups")
+        _prune_auto_backups(data_dir / "data-backups", backup_path)
         return backup_path
 
     backup_path = await asyncio.to_thread(work)

@@ -8,6 +8,8 @@ also when it is off.
 """
 from __future__ import annotations
 
+import time
+
 from croniter import croniter
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
@@ -21,6 +23,7 @@ from tinyagentos.scheduler.routine_actions import (
     list_actions,
 )
 from tinyagentos.scheduler.task_runner import run_task_now
+from tinyagentos.scheduler.task_upgrade import next_run_or_none
 
 router = APIRouter(dependencies=[Depends(require_admin)])
 
@@ -35,6 +38,12 @@ def _bad_schedule(schedule: str) -> JSONResponse:
         {"error": f"invalid schedule: {schedule!r} is not a valid cron expression"},
         status_code=400,
     )
+
+
+def _schedule_ok(scheduler, schedule: str) -> bool:
+    """A cron expression that also happens some day ("0 0 31 2 *" never does)."""
+    return croniter.is_valid(schedule) and next_run_or_none(
+        scheduler.next_after, {"schedule": schedule}, time.time()) is not None
 
 
 def _bad_command(command: str) -> JSONResponse:
@@ -92,7 +101,7 @@ async def create_task(request: Request, body: TaskCreate):
     if len(body.name) > _NAME_MAX or len(body.schedule) > _SCHEDULE_MAX \
             or len(body.command) > _COMMAND_MAX or len(body.description) > _DESC_MAX:
         return JSONResponse({"error": "a field is too long"}, status_code=400)
-    if not croniter.is_valid(body.schedule):
+    if not _schedule_ok(scheduler, body.schedule):
         return _bad_schedule(body.schedule)
     if not is_dispatchable(body.command):
         return _bad_command(body.command)
@@ -153,7 +162,7 @@ async def update_task(request: Request, task_id: int, body: TaskUpdate):
     changes = body.model_dump(exclude_none=True)
     if not changes:
         return JSONResponse({"error": "No fields to update"}, status_code=400)
-    if "schedule" in changes and not croniter.is_valid(changes["schedule"]):
+    if "schedule" in changes and not _schedule_ok(scheduler, changes["schedule"]):
         return _bad_schedule(changes["schedule"])
     if "command" in changes and not is_dispatchable(changes["command"]):
         return _bad_command(changes["command"])

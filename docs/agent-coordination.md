@@ -4651,17 +4651,21 @@ there cannot run.
   `description`. Starting actions: `create_backup` (snapshot the data dir; a
   failed copy or a missing data folder ends the run as failed and names what
   is missing, and older good snapshots are kept, never pruned on a failure;
-  a socket or a file that vanishes mid-copy is not a failure, and the copy
-  and the prune run in a worker thread) and `memory_index` (re-index only
+  a socket or a source file that vanishes mid-copy is not a failure, a copy
+  or backup folder that disappears is; the prune deletes the oldest in
+  creation order, never the snapshot just made, and runs with the copy in a
+  worker thread) and `memory_index` (re-index only
   what really lacks an index, in stable pages, and record that it is done;
   it says so when there is nothing to do or the memory service is not set
-  up). The index record is a hash of exactly the words embedded, so an item
+  up; old entries that could not be cleared make the run fail, so it is
+  tried again). The index record is a hash of exactly the words embedded, so an item
   whose words changed is indexed again; the record is written in one
   statement (`json_set`) that touches no other metadata and no `updated_at`.
 - `GET /api/tasks` lists routines (optionally `?agent=`), each with
   `cannot_run` (true when its stored command has no action) and `last_result`
   (`{started_at, duration_ms, ok, reason}`, `ok` null while a run is open).
-- `POST /api/tasks` and `PUT /api/tasks/{id}` refuse an invalid schedule, an
+- `POST /api/tasks` and `PUT /api/tasks/{id}` refuse an invalid schedule
+  (also one that never happens, such as `0 0 31 2 *`), an
   unknown timezone, and a command nobody can run, each with a plain reason
   (400). `PUT` also changes `agent_name` and answers 404 for an unknown id.
   Changing the schedule, time zone, or the on switch recomputes the next run
@@ -4692,7 +4696,8 @@ there cannot run.
   "cannot run"; they are never marked as run.
 
 The tick loop claims a due routine and opens its run row in one transaction
-(the claim stops a double run), then records the outcome; two ticks racing
+(the claim stops a double run, and is lost when the routine was edited
+meanwhile), then records the outcome; two ticks racing
 the same due instant fire the routine once. The tick trusts the stored
 `next_run` when there is one, so a routine does not run within a minute of a
 schedule change or a switch-on while `next_run` says tomorrow; a due instant

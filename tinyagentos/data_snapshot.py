@@ -11,6 +11,7 @@ import os
 import shutil
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -126,6 +127,9 @@ def _copy_entry_strict(src, dst) -> None:
         if not dst.parent.is_dir():
             # The backup folder itself is gone: what was copied is lost.
             raise SnapshotError(f"the backup folder {dst.parent} disappeared") from exc
+        if os.path.lexists(src) and exc.filename != os.fspath(src):
+            # The source is still there: it is the copy that is missing.
+            raise SnapshotError(f"the copy {dst} disappeared") from exc
         # The source vanished between listing and copying: not an error.
         return
     except OSError as exc:
@@ -138,8 +142,8 @@ def snapshot_data_dir_strict(data_dir: Path, prefix: str = "auto") -> Path:
     The honest counterpart of snapshot_data_dir for a scheduled routine: a
     missing data folder, or any copy failure, raises SnapshotError naming what
     is missing or failed, so the run is recorded "failed" instead of "ok".
-    The destination name carries a unique suffix, so two backups taken in the
-    same wall-clock second never write into one folder.
+    The destination name carries the microsecond (so names sort by creation)
+    and a unique suffix, so two backups never write into one folder.
 
     Security is identical to snapshot_data_dir: owner-only (0o700), symlinks
     preserved as links and never dereferenced. A socket or a file that vanishes
@@ -150,7 +154,8 @@ def snapshot_data_dir_strict(data_dir: Path, prefix: str = "auto") -> Path:
     ts = time.strftime("%Y%m%dT%H%M%S", time.gmtime())
     backups_root = data_dir / "data-backups"
     backups_root.mkdir(parents=True, exist_ok=True)
-    dest = backups_root / f"{prefix}-{ts}-{uuid.uuid4().hex[:8]}"
+    micro = datetime.now(timezone.utc).microsecond
+    dest = backups_root / f"{prefix}-{ts}-{micro:06d}-{uuid.uuid4().hex[:8]}"
     dest.mkdir(parents=True, exist_ok=False)
     for d in (backups_root, dest):
         try:
@@ -166,6 +171,8 @@ def snapshot_data_dir_strict(data_dir: Path, prefix: str = "auto") -> Path:
         except SnapshotError as exc:
             failed.append(str(exc))
     _harden_perms(dest)
+    if not failed and not dest.is_dir():
+        failed.append(f"the backup folder {dest} disappeared")
     if failed:
         shutil.rmtree(dest, ignore_errors=True)
         raise SnapshotError("the backup copy failed for: " + "; ".join(failed))

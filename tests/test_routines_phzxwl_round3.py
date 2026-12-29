@@ -247,6 +247,7 @@ async def test_a_row_with_a_broken_schedule_is_not_run_by_the_tick(scheduler, ap
         "UPDATE scheduled_tasks SET schedule = 'every day', next_run = NULL WHERE id = ?",
         (broken,),
     )
+    await scheduler._db.commit()  # add_task opens its own transaction
     good = await scheduler.add_task("Good", "* * * * *", "create_backup")
     await scheduler._db.execute(
         "UPDATE scheduled_tasks SET last_run = 0, next_run = 0 WHERE id = ?", (good,)

@@ -157,7 +157,7 @@ async def reindex_unindexed(pipeline, store) -> dict:
 
     if failures:
         return {"status": "failed", "indexed": indexed,
-                "reason": f"{failures} chunk(s) failed to embed"}
+                "reason": f"{failures} chunk(s) failed to embed or clear"}
     if indexed == 0:
         return {"status": "ok", "indexed": 0, "reason": "nothing to do: every item is indexed"}
     return {"status": "ok", "indexed": indexed, "reason": f"indexed {indexed} item(s)"}

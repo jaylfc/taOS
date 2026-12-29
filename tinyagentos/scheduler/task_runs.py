@@ -50,11 +50,15 @@ class TaskRunsMixin:
                 for r in await cur.fetchall()
             ]
 
-    async def claim_run(self, task_id: int, prev_last_run, run_ts: int, next_run: int) -> int | None:
+    async def claim_run(self, task_id: int, prev_last_run, run_ts: int, next_run: int,
+                        seen: dict | None = None) -> int | None:
         """Atomically claim a due instant AND open its run row in ONE
         transaction (lead lesson: history sits in the same transaction as the
         change). Guarded on the previous last_run still matching, so two
-        concurrent ticks cannot both fire a due instant; also refuses while a
+        concurrent ticks cannot both fire a due instant. *seen* is the row the
+        caller decided from: when its next_run, schedule, time zone or command
+        was changed since, the claim is lost, so an edit is never overwritten
+        by the old schedule. Also refuses while a
         run is already open (ok IS NULL), so a tick never stacks a second run.
         Returns the new run id, or None when the claim was lost or one is open."""
         async def work():
@@ -64,12 +68,19 @@ class TaskRunsMixin:
             )
             if await open_row.fetchone():
                 return None  # a run is already open: the database holds the lock
+            unchanged, seen_values = "", ()
+            if seen is not None:
+                unchanged = (" AND next_run IS ? AND schedule = ?"
+                             " AND timezone = ? AND command = ?")
+                seen_values = (seen["next_run"], seen["schedule"],
+                               seen["timezone"], seen["command"])
             cursor = await self._db.execute(
                 "UPDATE scheduled_tasks SET last_run = ?, next_run = ?, "
                 "last_started_at = ? "
                 "WHERE id = ? AND enabled = 1 "
-                "AND ((last_run IS NULL AND ? IS NULL) OR last_run = ?)",
-                (run_ts, next_run, run_ts, task_id, prev_last_run, prev_last_run),
+                "AND ((last_run IS NULL AND ? IS NULL) OR last_run = ?)" + unchanged,
+                (run_ts, next_run, run_ts, task_id, prev_last_run, prev_last_run,
+                 *seen_values),
             )
             if cursor.rowcount == 0:
                 return None

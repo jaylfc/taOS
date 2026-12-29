@@ -28,7 +28,9 @@ from croniter import croniter
 from tinyagentos.scheduler.routine_actions import ACTIONS, is_dispatchable
 from tinyagentos.scheduler.task_locks import (
     STOPPED_REASON,
+    acquire_settled,
     close_orphaned_runs,
+    finish_settled,
     lock_open_run,
 )
 
@@ -53,7 +55,8 @@ async def run_task_now(app_state, task_id: int) -> dict:
         return {"status": "cannot_run", "id": task_id,
                 "reason": f"cannot run: unknown routine action {task['command']!r}"}
     started_at = int(time.time())
-    run_id = await lock_open_run(scheduler, task_id, started_at)
+    run_id = await acquire_settled(
+        scheduler, lock_open_run(scheduler, task_id, started_at))
     if run_id is None:
         return {"status": "already_running", "id": task_id,
                 "reason": "this routine is already running"}
@@ -63,25 +66,25 @@ async def run_task_now(app_state, task_id: int) -> dict:
         note = await action.handler(app_state)
     except asyncio.CancelledError:
         # The run was stopped (a restart, a shutdown): close the row as failed
-        # under a shield so it never stays open and locks the routine, then
-        # let the cancellation through (tsk-phzxwl round 3, point 1).
+        # so it never stays open and locks the routine, then let the
+        # cancellation through (tsk-phzxwl round 3, point 1).
         duration_ms = int((time.monotonic() - started) * 1000)
-        await asyncio.shield(
-            scheduler.finish_run(
-                run_id, ok=False, reason=STOPPED_REASON, duration_ms=duration_ms
-            )
+        await finish_settled(
+            scheduler, run_id, ok=False, reason=STOPPED_REASON, duration_ms=duration_ms
         )
         raise
     except Exception as exc:  # noqa: BLE001 - the result is what the person sees
         duration_ms = int((time.monotonic() - started) * 1000)
         reason = f"{type(exc).__name__}: {exc}"
-        await scheduler.finish_run(run_id, ok=False, reason=reason, duration_ms=duration_ms)
+        await finish_settled(
+            scheduler, run_id, ok=False, reason=reason, duration_ms=duration_ms)
         logger.exception("routine %s run-now failed", task_id)
         return {"status": "failed", "id": task_id, "ok": False, "reason": reason,
                 "duration_ms": duration_ms}
     duration_ms = int((time.monotonic() - started) * 1000)
     reason = note if isinstance(note, str) else ""
-    await scheduler.finish_run(run_id, ok=True, reason=reason, duration_ms=duration_ms)
+    await finish_settled(
+        scheduler, run_id, ok=True, reason=reason, duration_ms=duration_ms)
     return {"status": "ok", "id": task_id, "ok": True, "reason": reason,
             "duration_ms": duration_ms}
 
@@ -125,11 +128,11 @@ async def run_due_once(app_state, now: float) -> int:
             if due_at > now:
                 continue
             next_run = scheduler.next_after(task, now)
-            run_id = await scheduler.claim_run(
-                task["id"], task["last_run"], int(now), next_run
-            )
+            run_id = await acquire_settled(scheduler, scheduler.claim_run(
+                task["id"], task["last_run"], int(now), next_run, seen=task
+            ))
             if run_id is None:
-                # Another tick already fired this due instant, or a run is open.
+                # Already fired, a run is open, or the row changed meanwhile.
                 continue
             dispatched += 1
             action = ACTIONS[task["command"]]
@@ -137,20 +140,19 @@ async def run_due_once(app_state, now: float) -> int:
             try:
                 note = await action.handler(app_state)
             except asyncio.CancelledError:
-                # Stopped (a restart, a shutdown): close the row as failed under
-                # a shield so it never stays open, then let it through (point 1).
+                # Stopped (a restart, a shutdown): close the row as failed so
+                # it never stays open, then let it through (point 1).
                 duration_ms = int((time.monotonic() - started) * 1000)
-                await asyncio.shield(
-                    scheduler.finish_run(
-                        run_id, ok=False, reason=STOPPED_REASON,
-                        duration_ms=duration_ms,
-                    )
+                await finish_settled(
+                    scheduler, run_id, ok=False, reason=STOPPED_REASON,
+                    duration_ms=duration_ms,
                 )
                 raise
             except Exception as exc:  # noqa: BLE001 - recorded, never hidden
                 duration_ms = int((time.monotonic() - started) * 1000)
-                await scheduler.finish_run(
-                    run_id, ok=False, reason=f"{type(exc).__name__}: {exc}",
+                await finish_settled(
+                    scheduler, run_id, ok=False,
+                    reason=f"{type(exc).__name__}: {exc}",
                     duration_ms=duration_ms,
                 )
                 logger.exception(
@@ -159,8 +161,8 @@ async def run_due_once(app_state, now: float) -> int:
                 continue
             duration_ms = int((time.monotonic() - started) * 1000)
             reason = note if isinstance(note, str) else ""
-            await scheduler.finish_run(run_id, ok=True, reason=reason,
-                                       duration_ms=duration_ms)
+            await finish_settled(scheduler, run_id, ok=True, reason=reason,
+                                 duration_ms=duration_ms)
         except asyncio.CancelledError:
             raise
         except Exception:

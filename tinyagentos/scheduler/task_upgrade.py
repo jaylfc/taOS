@@ -37,7 +37,8 @@ async def recompute_next_runs(db, next_after) -> int:
     """Recompute the stored next_run of every row, once (point 3).
 
     *next_after* is the store's own timezone-aware computation. Returns how
-    many rows were updated. Broken schedules get NULL (point 2).
+    many rows were updated. Broken schedules get NULL (point 2). The caller
+    owns the transaction and commits.
     """
     now = time.time()
     count = 0
@@ -52,30 +53,34 @@ async def recompute_next_runs(db, next_after) -> int:
             "UPDATE scheduled_tasks SET next_run = ? WHERE id = ?", (nxt, r[0])
         )
         count += 1
-    await db.commit()
     if count:
         logger.info("scheduler upgrade: recomputed next_run for %d row(s)", count)
     return count
 
 
-async def upgrade_schema(db, next_after) -> None:
+async def upgrade_schema(store, next_after) -> None:
     """Bring the scheduled_tasks table up, guarded by the column marker.
 
     The timezone column is absent only in a database from before the upgrade,
     so the one-time next_run recompute rides on that marker and never runs
-    again. last_started_at follows the same guarded pattern.
+    again. Column and recompute are ONE transaction: an interrupted upgrade
+    leaves no marker and is done at the next start. last_started_at follows
+    the same guarded pattern.
     """
-    cols = {row[1] for row in await (await db.execute(
-        "PRAGMA table_info(scheduled_tasks)")).fetchall()}
-    if "timezone" not in cols:
-        await db.execute(
-            "ALTER TABLE scheduled_tasks ADD COLUMN timezone TEXT NOT NULL DEFAULT ''")
-        # One-time upgrade (tsk-phzxwl round 3, point 3): rows from before the
-        # stored-next-run tick hold a next_run the old code computed from
-        # last_run. Recompute it once, here, so the tick that trusts next_run
-        # starts from truth. Later opens never run it again.
-        await recompute_next_runs(db, next_after)
-    if "last_started_at" not in cols:
-        await db.execute(
-            "ALTER TABLE scheduled_tasks ADD COLUMN last_started_at INTEGER")
-    await db.commit()
+    async def work():
+        db = store._db
+        cols = {row[1] for row in await (await db.execute(
+            "PRAGMA table_info(scheduled_tasks)")).fetchall()}
+        if "timezone" not in cols:
+            await db.execute(
+                "ALTER TABLE scheduled_tasks ADD COLUMN timezone TEXT NOT NULL DEFAULT ''")
+            # One-time upgrade (tsk-phzxwl round 3, point 3): rows from before
+            # the stored-next-run tick hold a next_run the old code computed
+            # from last_run. Recompute it once, here, so the tick that trusts
+            # next_run starts from truth. Later opens never run it again.
+            await recompute_next_runs(db, next_after)
+        if "last_started_at" not in cols:
+            await db.execute(
+                "ALTER TABLE scheduled_tasks ADD COLUMN last_started_at INTEGER")
+
+    await store._immediate_write(work, what="scheduler upgrade")

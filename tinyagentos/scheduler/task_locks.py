@@ -15,6 +15,7 @@ against any other writer on the same connection.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,43 @@ async def lock_open_run(store, task_id: int, started_at: int) -> int | None:
         return row.lastrowid
 
     return await store._immediate_write(work, what="task lock")
+
+
+async def _settle(coro) -> tuple[asyncio.Task, bool]:
+    """Run a write to its end even when the caller is cancelled meanwhile.
+
+    A write that is already committing cannot be taken back, so its answer is
+    waited for. Returns the finished task and whether a cancellation arrived.
+    """
+    task = asyncio.ensure_future(coro)
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            cancelled = True
+    return task, cancelled
+
+
+async def finish_settled(store, run_id: int, **outcome) -> None:
+    """Record a run's outcome, then let a cancellation that arrived through."""
+    task, cancelled = await _settle(store.finish_run(run_id, **outcome))
+    if cancelled:
+        if task.exception() is not None:
+            logger.error("run %s could not be closed: %s", run_id, task.exception())
+        raise asyncio.CancelledError
+    task.result()
+
+
+async def acquire_settled(store, coro) -> int | None:
+    """Take a run (lock or claim). Cancelled meanwhile: close the run this very
+    call opened, and no other, before the cancellation goes on."""
+    task, cancelled = await _settle(coro)
+    if not cancelled:
+        return task.result()
+    if task.exception() is None and task.result() is not None:
+        await finish_settled(store, task.result(), ok=False, reason=STOPPED_REASON)
+    raise asyncio.CancelledError
 
 
 async def close_orphaned_runs(store) -> int:
