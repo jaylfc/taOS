@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS gpu_queue_jobs (
     id TEXT PRIMARY KEY, status TEXT NOT NULL, prompt TEXT NOT NULL, size TEXT NOT NULL,
     chat_ref TEXT, agent TEXT, user_id TEXT, engine TEXT, app TEXT, error TEXT, result_path TEXT,
     created_at REAL NOT NULL, updated_at REAL NOT NULL,
-    band INTEGER, priority INTEGER NOT NULL DEFAULT 0, device TEXT, model TEXT, started_at REAL, finished_at REAL
+    band INTEGER, priority INTEGER NOT NULL DEFAULT 0, device TEXT, model TEXT, started_at REAL, finished_at REAL,
+    kind TEXT NOT NULL DEFAULT 'image', settings TEXT NOT NULL DEFAULT '{}', cancel_requested INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS gpu_queue_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, ts REAL NOT NULL,
@@ -23,9 +24,16 @@ CREATE TABLE IF NOT EXISTS gpu_queue_config (key TEXT PRIMARY KEY, value TEXT NO
 """
 _JOB_COLS = ("id", "status", "prompt", "size", "chat_ref", "agent", "user_id", "engine", "app", "error",
              "result_path", "created_at", "updated_at", "band", "priority", "device", "model", "started_at",
-             "finished_at")
-_UPDATABLE = {"status", "error", "result_path", "engine", "device", "model", "started_at", "finished_at"}
+             "finished_at", "kind", "settings", "cancel_requested")
+_UPDATABLE = {"status", "error", "result_path", "engine", "device", "model", "started_at", "finished_at",
+              "settings", "cancel_requested"}
 TERMINAL = ("done", "failed", "cancelled")
+
+
+def _job(row) -> dict:
+    job = dict(zip(_JOB_COLS, row))
+    job["settings"] = json.loads(job["settings"] or "{}")
+    return job
 
 
 class QueueStore(BaseStore):
@@ -43,18 +51,24 @@ class QueueStore(BaseStore):
             ("model", "ALTER TABLE gpu_queue_jobs ADD COLUMN model TEXT"),
             ("started_at", "ALTER TABLE gpu_queue_jobs ADD COLUMN started_at REAL"),
             ("finished_at", "ALTER TABLE gpu_queue_jobs ADD COLUMN finished_at REAL"),
+            ("kind", "ALTER TABLE gpu_queue_jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'image'"),
+            ("settings", "ALTER TABLE gpu_queue_jobs ADD COLUMN settings TEXT NOT NULL DEFAULT '{}'"),
+            ("cancel_requested",
+             "ALTER TABLE gpu_queue_jobs ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0"),
         ):
             if col not in cols:
                 await self._db.execute(ddl)
         await self._db.commit()
 
     async def create_job(self, *, prompt, size, chat_ref, agent, user_id, engine, app: str | None = None,
-                         band: int | None = None) -> str:
-        job_id, now = uuid.uuid4().hex[:12], time.time()
+                         band: int | None = None, kind: str = "image", settings: dict | None = None,
+                         job_id: str | None = None) -> str:
+        job_id, now = job_id or uuid.uuid4().hex[:12], time.time()
         await self._db.execute(
             "INSERT INTO gpu_queue_jobs (id,status,prompt,size,chat_ref,agent,user_id,engine,app,created_at,"
-            "updated_at,band) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (job_id, "queued", prompt, size, chat_ref, agent, user_id, engine, app, now, now, band))
+            "updated_at,band,kind,settings) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (job_id, "queued", prompt, size, chat_ref, agent, user_id, engine, app, now, now, band, kind,
+             json.dumps(settings or {})))
         await self._db.commit()
         return job_id
 
@@ -62,6 +76,8 @@ class QueueStore(BaseStore):
         bad = set(fields) - _UPDATABLE
         if bad:
             raise ValueError(f"cannot update {bad}")
+        if "settings" in fields:
+            fields["settings"] = json.dumps(fields["settings"])
         sets = ", ".join(f"{k} = ?" for k in fields)
         await self._db.execute(f"UPDATE gpu_queue_jobs SET {sets}, updated_at = ? WHERE id = ?",
                                (*fields.values(), time.time(), job_id))
@@ -81,6 +97,26 @@ class QueueStore(BaseStore):
         """Mark a queued or blocked job cancelled. One statement, so it cannot race the start."""
         return await self._transition(job_id, "cancelled")
 
+    async def request_render_cancel(self, job_id: str) -> bool:
+        """Atomically request cancellation of an unfinished render job."""
+        cur = await self._db.execute(
+            "UPDATE gpu_queue_jobs SET cancel_requested = 1, updated_at = ? "
+            "WHERE id = ? AND kind = 'render' AND status NOT IN ('done','failed','cancelled')",
+            (time.time(), job_id),
+        )
+        await self._db.commit()
+        return cur.rowcount > 0
+
+    async def finish_render_job(self, job_id: str, result_path: str, finished_at: float) -> bool:
+        """Atomically mark a render done only if cancel_requested is 0 and not already terminal."""
+        cur = await self._db.execute(
+            "UPDATE gpu_queue_jobs SET status = 'done', result_path = ?, finished_at = ?, updated_at = ? "
+            "WHERE id = ? AND cancel_requested = 0 AND status NOT IN ('done','failed','cancelled')",
+            (result_path, finished_at, finished_at, job_id),
+        )
+        await self._db.commit()
+        return cur.rowcount > 0
+
     async def claim_job(self, job_id: str) -> bool:
         """A worker takes a queued or blocked job; False if it was cancelled meanwhile."""
         return await self._transition(job_id, "starting")
@@ -96,7 +132,7 @@ class QueueStore(BaseStore):
         async with self._db.execute(f"SELECT {','.join(_JOB_COLS)} FROM gpu_queue_jobs WHERE id = ?",
                                     (job_id,)) as cur:
             row = await cur.fetchone()
-        return dict(zip(_JOB_COLS, row)) if row else None
+        return _job(row) if row else None
 
     async def list_jobs(self, limit: int = 50, *, user_id: str | None = None,
                         states: list[str] | None = None) -> list[dict]:
@@ -115,13 +151,22 @@ class QueueStore(BaseStore):
                 f"SELECT {','.join(_JOB_COLS)} FROM gpu_queue_jobs{clause}"
                 f" ORDER BY (status IN ({terminal})), created_at DESC LIMIT ?", (*args, limit)) as cur:
             rows = await cur.fetchall()
-        return [dict(zip(_JOB_COLS, r)) for r in rows]
+        return [_job(r) for r in rows]
 
     async def waiting_jobs(self) -> list[dict]:
         async with self._db.execute(
                 f"SELECT {','.join(_JOB_COLS)} FROM gpu_queue_jobs WHERE status IN ('queued','blocked')") as cur:
             rows = await cur.fetchall()
-        return [dict(zip(_JOB_COLS, r)) for r in rows]
+        return [_job(r) for r in rows]
+
+    async def unfinished(self, kind: str) -> list[dict]:
+        """Every job of *kind* that has not ended, oldest first."""
+        marks = ",".join("?" * len(TERMINAL))
+        async with self._db.execute(
+                f"SELECT {','.join(_JOB_COLS)} FROM gpu_queue_jobs WHERE kind = ? AND status NOT IN ({marks})"
+                " ORDER BY created_at", (kind, *TERMINAL)) as cur:
+            rows = await cur.fetchall()
+        return [_job(r) for r in rows]
 
     async def models_seen(self) -> list[str]:
         """Every model a job ran with, so a model nobody placed still shows in the settings."""

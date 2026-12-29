@@ -130,6 +130,7 @@ _ALLOWED_SCOPES = frozenset({
     "canvas_read", "canvas_write",
     "decisions_read", "decisions_write",
     "observatory_control",
+    "gpu_render",
     "notifications_write",
     "memory_read",
     # Memory access: write to an agent's own memory namespace.

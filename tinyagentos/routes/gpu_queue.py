@@ -53,7 +53,7 @@ async def submit_image_job(request: Request, body: ImageJobBody):
 @router.get("/api/images/jobs/{job_id}")
 async def get_image_job(request: Request, job_id: str):
     job = await (await _broker(request)).store.get_job(job_id)
-    if job is None:
+    if job is None or job["kind"] != "image":  # a render has its own, owner-checked routes
         raise HTTPException(404, "no such job")
     return job
 
@@ -63,7 +63,7 @@ async def cancel_image_job(request: Request, job_id: str, user=Depends(current_u
     """Cancel a queued or blocked job. Its owner or an admin may; a job that already started cannot be."""
     broker = await _broker(request)
     job = await broker.store.get_job(job_id)
-    if job is None:
+    if job is None or job["kind"] != "image":
         raise HTTPException(404, "no such job")
     require_owner_or_admin(user, job["user_id"] or "")
     if not await broker.cancel_job(job_id):

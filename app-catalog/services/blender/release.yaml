@@ -1,0 +1,15 @@
+# The Blender release the render engine (tinyagentos/engine_ctl/blender_ctl.py) runs.
+# NOT a manifest on purpose: there is no way yet to install an engine next to a
+# graphics card, so the Store must not offer it. It becomes manifest.yaml with
+# that install path.
+id: blender
+name: Blender
+version: 5.2.6
+license: GPL-3.0-or-later
+homepage: https://www.blender.org
+url: https://download.blender.org/release/Blender5.2/blender-5.2.6-linux-x64.tar.xz
+sha256: cb46b4a3f2cb033e4a1813d024ca5b184bd8738194e5aca8e6d313cd8a4cde4e
+platform: linux-x86_64
+download_bytes: 384196244
+installed_bytes: 1247687461
+also_needs: [bubblewrap]

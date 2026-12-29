@@ -1,5 +1,6 @@
 """taosctl gpu placement -- which cards an app, engine or model may use, a model's RAM cap, a VRAM budget.
-Also the GPU queue: taosctl gpu jobs|bump|devices|config (see commands/_gpu_queue.py).
+Also the GPU queue: taosctl gpu jobs|bump|devices|config (see commands/_gpu_queue.py)
+and renders: taosctl gpu render submit|status|fetch|cancel (commands/_gpu_render.py).
 
   taosctl gpu placement list [--kind app|engine|model]
   taosctl gpu placement get <id> --kind model
@@ -14,7 +15,7 @@ from __future__ import annotations
 from urllib.parse import quote
 
 from tinyagentos.cli.taosctl.argtypes import positive_int
-from tinyagentos.cli.taosctl.commands import _gpu_queue
+from tinyagentos.cli.taosctl.commands import _gpu_queue, _gpu_render
 
 NOUN = "gpu"
 KINDS = ("app", "engine", "model")
@@ -48,6 +49,7 @@ def register(subparsers) -> None:
     rp.add_argument("id", help="Engine name")
     rp.set_defaults(func=_restart)
     _gpu_queue.register(nouns)
+    _gpu_render.register(nouns)
 
 
 def _path(args) -> str:
