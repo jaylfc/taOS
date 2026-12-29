@@ -56,7 +56,7 @@ PageFrame {
             Choice {
                 label: qsTr("Preview delay")
                 options: [{ value: "200", label: qsTr("Short") }, { value: "450", label: qsTr("Normal") }, { value: "900", label: qsTr("Long") }]
-                current: String(page.dock.previewDelay)
+                current: page.dock.previewDelay <= 300 ? "200" : page.dock.previewDelay <= 650 ? "450" : "900"   // the nearest, if set by hand
                 onPicked: (v) => page.dock.set("previewDelay", v)
             }
         }

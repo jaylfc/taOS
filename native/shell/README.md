@@ -920,7 +920,7 @@ panel does not close it; leaving both closes it after 300 ms. A click, a drag, a
 focused full-screen window shows no panel, and an auto-hiding dock stays while one is open. Many windows fold into rows
 (into columns beside a side dock) and then scroll. Keyboard: Super+D, move to the app, press the arrow away from the
 screen edge (Up for a bottom dock, Right for a left one, Left for a right one); arrows, Home, End and Tab walk the
-windows, Enter or Space chooses, Delete (or Ctrl+W) closes the window, Escape goes back to the app. Every card is a
+windows, Enter or Space chooses, Delete, Backspace or Ctrl+W closes the window, Escape goes back to the app. Every card is a
 button with the whole title as its name (`dock-preview:<window id>`, `dock-preview-close:<window id>`). Settings >
 Dock, or `taos-dock set previews false` / `taos-dock set previewDelay 800`; a missing or broken value means on, after
 450 ms. Agents act on windows with `taos-window list --json`, `focus <id>` and `close <id>`.

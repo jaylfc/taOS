@@ -105,6 +105,8 @@ int main(int argc, char *argv[])
         }
         rig.ctx->nav()->navigate(QStringLiteral("dock"), QStringLiteral("dock.autohide"));
         shot(QStringLiteral("deeplink-dock-autohide-") + mode);
+        rig.ctx->nav()->navigate(QStringLiteral("dock"), QStringLiteral("dock.previewDelay"));
+        shot(QStringLiteral("deeplink-dock-previews-") + mode);
         // Lock and screen: the advanced group opens for a deep link, at narrow desktop width, and at phone width.
         rig.ctx->nav()->navigate(QStringLiteral("lock"), QStringLiteral("lock.keepOnMedia"));
         shot(QStringLiteral("lock-advanced-") + mode);
