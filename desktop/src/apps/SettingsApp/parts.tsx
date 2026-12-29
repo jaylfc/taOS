@@ -1,8 +1,9 @@
 /** What every Settings page is made of. */
-import { Children, createContext, forwardRef, useContext, useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from "react";
+import { Children, createContext, forwardRef, useContext, useEffect, useId, useRef, useState, type InputHTMLAttributes, type ReactNode } from "react";
 import { GroupCard, PillButton, useMenu } from "@/components/look";
 import type { MenuItem } from "@/components/ContextMenu";
 import { cn } from "@/lib/utils";
+import { useRowStop } from "./use-row-stop";
 
 /** The setting somebody asked for in the search. `taken` is set once it is
  *  shown, so a page that draws again does not jump back to it. */
@@ -64,23 +65,27 @@ const NO_ITEMS = () => [];
 export function Row({ title, hint, children, icon, setting, htmlFor, stack, menu }: RowProps) {
   const { ref, marked } = useTarget(setting);
   const { bind, node } = useMenu(menu ?? NO_ITEMS);
+  const titleId = useId();
+  const stop = useRowStop(ref, menu, bind.onContextMenu);
   const name = "text-sm font-semibold text-shell-text [overflow-wrap:anywhere]";
   return (
     <div
       ref={ref}
-      tabIndex={setting ? -1 : undefined}
+      tabIndex={stop.alone ? 0 : setting ? -1 : undefined}
       data-setting={setting}
       {...(menu ? bind : {})}
+      {...(stop.alone ? { role: "group", "aria-labelledby": titleId, "aria-keyshortcuts": "Enter Shift+F10", onKeyDown: stop.onKeyDown } : {})}
       className={cn(
         "-mx-2 flex min-w-0 flex-1 items-center gap-x-3.5 gap-y-2.5 rounded-xl px-2 py-0.5 outline-none transition-shadow duration-300 motion-reduce:transition-none",
         stack ? "flex-col items-stretch" : "flex-wrap",
         marked && "ring-2 ring-accent",
+        stop.alone && "focus-visible:ring-2 focus-visible:ring-accent",
       )}
     >
       <div className={cn("flex min-w-0 items-center gap-3.5", !stack && "flex-[1_1_12rem]")}>
         {icon && <span aria-hidden="true" className="flex shrink-0 text-shell-text/70">{icon}</span>}
         <div className="min-w-0 flex-1">
-          {htmlFor ? <label htmlFor={htmlFor} className={cn(name, "block cursor-pointer")}>{title}</label> : <p className={cn(name, "m-0")}>{title}</p>}
+          {htmlFor ? <label id={titleId} htmlFor={htmlFor} className={cn(name, "block cursor-pointer")}>{title}</label> : <p id={titleId} className={cn(name, "m-0")}>{title}</p>}
           {hint && <div className="mt-0.5 text-[13px] leading-[18px] text-shell-text/70 [overflow-wrap:anywhere]">{hint}</div>}
         </div>
       </div>

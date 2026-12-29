@@ -1,5 +1,6 @@
 /** Choosing, previewing and restoring a theme. The store and the code that puts
  *  tokens on the page live in theme-store.ts, which re-exports these. */
+import { create } from "zustand";
 import type { ThemeConfig } from "@/theme/theme-config";
 import { BUILTIN_THEMES } from "@/theme/builtin-themes";
 import {
@@ -190,16 +191,33 @@ export async function restoreActiveTheme(): Promise<void> {
   }
 }
 
+const _kept = new Set<() => void>();
+/** Told whenever a theme is chosen, so a preview left open elsewhere can end. */
+export function onThemeKept(listener: () => void): () => void {
+  _kept.add(listener);
+  return () => { _kept.delete(listener); };
+}
+
+/** The newest choice, when it could not be saved. Kept here, not in the page
+ *  that made it: it is still true after that page is left and opened again. */
+export const useUnsavedTheme = create<{ unsaved: { id: string; cfg: ThemeConfig } | null }>(() => ({ unsaved: null }));
+export const dismissUnsavedTheme = () => useUnsavedTheme.setState({ unsaved: null });
+// every choice takes a number: only the newest one's answer is heard
+let _choice = 0;
+
 /** Makes a theme the person's choice. A colour set is applied here; it keeps the
  *  wallpaper of the set before it, or brings back its own when it follows another
  *  theme. Any other theme has already been previewed on the page.
  *  Resolves false when the choice could not be saved. */
 export function keepTheme(themeId: string, cfg = builtinConfig(themeId)!): Promise<boolean> {
   const colourSet = Boolean(cfg.colourSet);
+  const choice = ++_choice;
+  dismissUnsavedTheme();
   const undo = colourSet ? null : _previewing ? undoTo(_priorConfig) : _undoKeep;
   _undoKeep = undo;
   _priorConfig = null;
   _previewing = false;
+  _kept.forEach((listener) => listener());
   watchSystemScheme();
   const leaving = useThemeStore.getState().activeThemeId;
   rememberColourWallpaper(leaving);
@@ -227,6 +245,7 @@ export function keepTheme(themeId: string, cfg = builtinConfig(themeId)!): Promi
     body: JSON.stringify({ active_theme_id: themeId }),
   }).then((r) => r.ok, () => false).then((saved) => {
     if (saved && _undoKeep === undo) _undoKeep = null;
+    if (!saved && choice === _choice) useUnsavedTheme.setState({ unsaved: { id: themeId, cfg } });
     return saved;
   });
 }

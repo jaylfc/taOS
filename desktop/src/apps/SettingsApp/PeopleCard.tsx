@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Copy, KeyRound, Plus, Trash2 } from "lucide-react";
 import { Avatar, PillButton, RoundButton } from "@/components/look";
 import { copyText } from "@/lib/clipboard";
@@ -19,12 +19,18 @@ export interface UserRecord {
 }
 
 /** Everybody with an account here. Only an administrator sees it. */
-export function PeopleCard({ me, multiUser }: { me: string; multiUser: boolean }) {
+export function PeopleCard({ me, multiUser, stamp }: {
+  me: string;
+  multiUser: boolean;
+  /** Goes up when a person was changed elsewhere on the page. */
+  stamp: number;
+}) {
   const { data: users, failed, busy, reload } = useRead("/auth/users", (b) =>
     isObject(b) && Array.isArray(b.users) ? (b.users as UserRecord[]) : null);
   const [adding, setAdding] = useState(false);
   const [resetTarget, setResetTarget] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  useEffect(() => { if (stamp) void reload(); }, [stamp, reload]);
 
   return (
     <Spot id="users.people">

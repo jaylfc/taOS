@@ -17,6 +17,7 @@ import {
 import { Slider, Chip, GroupLabel, Segmented } from "./controls";
 import {
   STAGED_TOOLS,
+  TOOL_BACKEND_HINT,
   TOOL_CAPABILITY,
   type EditCapabilities,
   type EditTool,
@@ -27,10 +28,10 @@ import {
 /*  EditView — tool rail + canvas + tool options + action bar          */
 /*                                                                     */
 /*  Adjust is a REAL client-side op (CSS filters). Erase / Inpaint /    */
-/*  Remove BG / Extend / Upscale are wired to the editing backend       */
-/*  (IOPaint) via /api/images/edit, /remove-bg, /upscale. Ops whose     */
-/*  capability has no healthy backend are disabled with an "install a   */
-/*  backend" affordance. Variations stays staged (no dedicated backend).*/
+/*  Remove BG / Extend / Upscale are wired to the editing backends via  */
+/*  /api/images/edit, /remove-bg, /upscale. Ops whose capability has    */
+/*  no healthy backend are disabled with an "install a backend" hint;   */
+/*  Variations stays staged (no dedicated backend).                     */
 /* ------------------------------------------------------------------ */
 
 interface ToolDef {
@@ -123,8 +124,7 @@ export function EditView({ image, onApplyAdjust, onEdited }: EditViewProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Set when the last edit result was served by a lower tier than requested
-  // (e.g. Quality asked for flux-fill but iopaint's prompt-ignoring eraser
-  // ran instead), so the result is never presented as if it were Quality.
+  // (e.g. Quality asked for flux-fill but iopaint's prompt-ignoring eraser ran).
   const [downgradeNotice, setDowngradeNotice] = useState<string | null>(null);
 
   const [caps, setCaps] = useState<EditCapabilities | null>(null);
@@ -165,6 +165,7 @@ export function EditView({ image, onApplyAdjust, onEdited }: EditViewProps) {
   // Is the current tool's capability backed by a healthy backend?
   const requiredCap = TOOL_CAPABILITY[tool];
   const capAvailable = !requiredCap || (caps ? caps[requiredCap] : false);
+  const backendHint = TOOL_BACKEND_HINT[tool] ?? "Install IOPaint from the Store to use this tool.";
   const isMasking = tool === "erase" || tool === "inpaint";
 
   // Is the Quality tier's own backend (flux-fill) actually healthy? If not,
@@ -618,8 +619,7 @@ export function EditView({ image, onApplyAdjust, onEdited }: EditViewProps) {
                 <Store size={14} />
                 Editing backend needed
               </span>
-              Install an editing backend (IOPaint) from the Store to use this
-              tool.
+              {backendHint}
             </div>
           )}
 

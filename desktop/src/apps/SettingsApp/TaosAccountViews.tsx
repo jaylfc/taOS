@@ -56,13 +56,13 @@ function UsernameRow({ username }: { username?: string | null }) {
   );
 }
 
-export function SignedIn({ account, onSignOut }: { account: Account; onSignOut: () => void }) {
+export function SignedIn({ account, busy, onSignOut }: { account: Account; busy?: boolean; onSignOut: () => void }) {
   const { username, email } = account;
   const name = username ?? email.split("@")[0] ?? "taOS account";
   return (
     <Group label="taOS account">
       <Row icon={<UserCircle size={24} strokeWidth={1.6} />} title={name} hint={<>{username && <span className="block">@{username}</span>}<span className="block">{email}</span></>}>
-        <PillButton icon={LogOut} onClick={onSignOut}>Disconnect</PillButton>
+        <PillButton icon={LogOut} disabled={busy} onClick={onSignOut}>Disconnect</PillButton>
       </Row>
       <TaosgoRow account={account} />
       <UsernameRow username={username} />

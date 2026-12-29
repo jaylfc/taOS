@@ -56,6 +56,9 @@ BACKEND_CAPABILITIES: dict[str, set[str]] = {
     "comfyui": {"image-generation"},
     # IOPaint (lama-cleaner successor): LaMa erase/inpaint + rembg + RealESRGAN.
     "iopaint": {"image-editing", "background-removal", "upscale"},
+    # The taOS image-edit service (#4491): erase only until part 3 adds the
+    # remove-bg and upscale endpoints; not advertised before it can serve them.
+    "image-edit": {"image-editing"},
     # FLUX.1-Fill served via an inpaint/outpaint endpoint — the quality tier.
     "flux-fill": {"image-editing"},
     # Speech: ASR via faster-whisper / whisper.cpp OpenAI-compatible servers;
@@ -310,6 +313,12 @@ class BackendCatalog:
         ]
         matches.sort(key=lambda e: e.priority)
         return matches
+
+    def set_priority(self, name: str, priority: int) -> None:
+        """Re-rank one backend now instead of at the next probe pass."""
+        entry = self._entries.get(name)
+        if entry is not None:
+            entry.priority = priority
 
     def set_lifecycle_state(self, name: str, state: str) -> None:
         """Called by LifecycleManager to update a backend's lifecycle state."""

@@ -73,7 +73,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 async function goToServicesTab() {
-  const servicesBtn = await screen.findByRole("button", { name: /^services$/i });
+  const servicesBtn = await screen.findByRole("button", { name: /^apps$/i });
   fireEvent.click(servicesBtn);
 }
 
@@ -103,7 +103,7 @@ describe("Store non-commercial weights license gate (#169)", () => {
 
     // Install must not have gone through yet -- the Install button (not
     // Uninstall) is still the card's action.
-    expect(screen.queryByRole("button", { name: /uninstall musicgen/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /remove musicgen/i })).not.toBeInTheDocument();
   });
 
   it("re-POSTs with accepted: true and installs after Agree & Install", async () => {

@@ -62,8 +62,13 @@ export function AddUserModal({ onClose, onAdded }: { onClose: () => void; onAdde
       setError(answer.error);
       return;
     }
-    setCode(String(answer.data.invite_code ?? ""));
     onAdded();
+    const invite = answer.data.invite_code;
+    if (typeof invite !== "string" || !invite) {
+      setError("The answer was unreadable, so there is no invite code to show. If the person is in the list, use Reset password for a new one.");
+      return;
+    }
+    setCode(invite);
   };
 
   if (code !== null) {
