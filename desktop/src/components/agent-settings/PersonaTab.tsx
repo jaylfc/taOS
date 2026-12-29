@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { Dialog, PillButton } from "@/components/look";
+import { AREA, HEADING } from "@/apps/agents/look";
 import { PersonaPicker } from "../persona-picker/PersonaPicker";
 import type { PersonaSelection } from "../persona-picker/types";
 
@@ -68,99 +70,72 @@ export function PersonaTab({ agent, onUpdated }: PersonaTabProps) {
       ? "Custom"
       : "Blank";
 
+  const closePicker = () => {
+    setPendingSelection(null);
+    setShowPicker(false);
+  };
+
   return (
-    <div className="h-full overflow-auto p-4 flex flex-col gap-3">
-      <div className="flex items-center justify-between">
-        <span className="text-xs uppercase opacity-60">{sourceLabel}</span>
-        <button
-          onClick={() => setShowPicker(true)}
-          className="text-xs px-2 py-1 rounded border border-shell-border hover:bg-shell-surface-active transition-colors"
-        >
-          Swap persona…
-        </button>
+    <div className="flex h-full flex-col gap-3 overflow-auto p-4">
+      <div className="flex items-center justify-between gap-3">
+        <span className={`min-w-0 truncate ${HEADING}`}>{sourceLabel}</span>
+        <PillButton onClick={() => setShowPicker(true)}>Swap persona…</PillButton>
       </div>
+
       <label className="flex flex-col gap-1">
-        <span className="text-xs uppercase opacity-60">Soul</span>
+        <span className={HEADING}>Soul</span>
         <textarea
           value={soul}
           onChange={(e) => setSoul(e.target.value)}
           rows={10}
-          className="border border-shell-border rounded bg-shell-bg px-2 py-1 font-mono text-xs text-shell-text-secondary resize-none focus:outline-none focus:ring-1 focus:ring-accent"
+          className={`${AREA} resize-none font-mono text-xs`}
           aria-label="Agent soul (identity)"
         />
       </label>
+
       <label className="flex flex-col gap-1">
-        <span className="text-xs uppercase opacity-60">Agent.md — operational rules</span>
+        <span className={HEADING}>Agent.md: operational rules</span>
         <textarea
           value={agentMd}
           onChange={(e) => setAgentMd(e.target.value)}
           rows={8}
-          className="border border-shell-border rounded bg-shell-bg px-2 py-1 font-mono text-xs text-shell-text-secondary resize-none focus:outline-none focus:ring-1 focus:ring-accent"
+          className={`${AREA} resize-none font-mono text-xs`}
           aria-label="Agent operational rules"
         />
       </label>
-      <button
-        disabled={saving}
-        onClick={save}
-        className="self-end bg-accent text-on-accent hover:bg-accent/90 disabled:opacity-50 px-3 py-1.5 rounded text-sm transition-colors"
-      >
-        {saving ? "Saving…" : "Save"}
-      </button>
 
-      {/* Swap persona modal */}
+      <PillButton variant="primary" className="self-end" disabled={saving} onClick={save}>
+        {saving ? "Saving…" : "Save"}
+      </PillButton>
+
       {showPicker && (
-        <div
-          className="fixed inset-0 bg-shell-bg-deep/70 flex items-center justify-center z-50"
-          onClick={() => { setPendingSelection(null); setShowPicker(false); }}
+        <Dialog
+          title="Swap persona"
+          onClose={closePicker}
+          // the question on top takes Escape first
+          busy={pendingSelection !== null}
+          className="w-[40rem]"
+          actions={<PillButton onClick={closePicker}>Close</PillButton>}
         >
-          <div
-            className="bg-shell-bg border border-shell-border rounded-lg p-4 w-[480px] max-h-[80vh] overflow-auto flex flex-col gap-3"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-medium">Swap persona</span>
-              <button
-                onClick={() => { setPendingSelection(null); setShowPicker(false); }}
-                className="text-xs opacity-60 hover:opacity-100"
-                aria-label="Close"
-              >
-                ✕
-              </button>
-            </div>
-            <PersonaPicker onSelect={setPendingSelection} />
-          </div>
-        </div>
+          <PersonaPicker onSelect={setPendingSelection} />
+        </Dialog>
       )}
 
-      {/* Confirmation dialog */}
       {pendingSelection && (
-        <div
-          className="fixed inset-0 bg-shell-bg-deep/70 flex items-center justify-center z-60"
-          onClick={() => setPendingSelection(null)}
+        <Dialog
+          title="Replace the Soul?"
+          onClose={() => setPendingSelection(null)}
+          actions={
+            <>
+              <PillButton onClick={() => setPendingSelection(null)}>Cancel</PillButton>
+              <PillButton variant="primary" onClick={confirmSwap}>Confirm</PillButton>
+            </>
+          }
         >
-          <div
-            className="bg-shell-bg border border-shell-border rounded-lg p-5 w-[360px] flex flex-col gap-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <p className="text-sm">
-              Replace Soul with <strong>{pendingName}</strong>? Agent.md stays as-is.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setPendingSelection(null)}
-                className="text-xs px-3 py-1.5 rounded border border-shell-border hover:bg-shell-surface-active transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={confirmSwap}
-                className="text-xs px-3 py-1.5 rounded bg-accent text-on-accent hover:bg-accent/90 transition-colors"
-              >
-                Confirm
-              </button>
-            </div>
-          </div>
-        </div>
+          <p className="m-0 text-sm">
+            Replace Soul with <strong>{pendingName}</strong>? Agent.md stays as-is.
+          </p>
+        </Dialog>
       )}
     </div>
   );
