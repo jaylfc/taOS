@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "menuexporter.h"
+
+#include <QDBusMessage>
+#include <QDBusMetaType>
+#include <QDBusPendingCallWatcher>
+#include <QDBusServiceWatcher>
+
+#include "menumodel.h"
+
+namespace {
+const QString kIface = QStringLiteral("com.canonical.dbusmenu");
+const QString kRegistrar = QStringLiteral("com.canonical.AppMenu.Registrar");
+const QString kRegistrarPath = QStringLiteral("/com/canonical/AppMenu/Registrar");
+
+// "Ctrl+Shift+Z" as the dbusmenu "aas": one list of keys per chord.
+QList<QStringList> chord(QString text) {
+    if (text.isEmpty()) return {};
+    text.replace(QStringLiteral("Ctrl+"), QStringLiteral("Control+"));
+    return {text.split(QLatin1Char('+'), Qt::SkipEmptyParts)};
+}
+}  // namespace
+
+MenuExporter::MenuExporter(const QDBusConnection &bus, QObject *parent) : QDBusVirtualObject(parent), m_bus(bus) {
+    registerDBusMenuTypes();
+    qDBusRegisterMetaType<QList<QStringList>>();
+    static int count = 0;
+    m_path = QStringLiteral("/org/taos/AppMenu/%1").arg(++count);
+    m_bus.registerVirtualObject(m_path, this);
+    auto *watch = new QDBusServiceWatcher(kRegistrar, m_bus, QDBusServiceWatcher::WatchForOwnerChange, this);
+    connect(watch, &QDBusServiceWatcher::serviceOwnerChanged, this,
+            [this](const QString &, const QString &, const QString &owner) {
+                m_barOwner = owner;
+                if (owner.isEmpty()) setShown(false);
+                else announce();
+            });
+    // Is the bar already there?
+    QDBusMessage ask = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/"),
+                                                      QStringLiteral("org.freedesktop.DBus"), QStringLiteral("GetNameOwner"));
+    ask.setArguments({kRegistrar});
+    auto *w = new QDBusPendingCallWatcher(m_bus.asyncCall(ask, 3000), this);
+    connect(w, &QDBusPendingCallWatcher::finished, this, [this, w] {
+        w->deleteLater();
+        const QDBusMessage r = w->reply();
+        if (r.type() != QDBusMessage::ReplyMessage || !m_barOwner.isEmpty()) return;
+        m_barOwner = r.arguments().value(0).toString();
+        announce();
+    });
+}
+
+MenuExporter::~MenuExporter() {
+    if (m_shown) {
+        QDBusMessage m = QDBusMessage::createMethodCall(kRegistrar, kRegistrarPath, kRegistrar, QStringLiteral("UnregisterWindow"));
+        m.setArguments({uint(0)});
+        m_bus.asyncCall(m);
+    }
+    m_bus.unregisterObject(m_path);
+}
+
+void MenuExporter::announce() {
+    if (m_barOwner.isEmpty() || m_menus.isEmpty()) return;
+    QDBusMessage m = QDBusMessage::createMethodCall(kRegistrar, kRegistrarPath, kRegistrar, QStringLiteral("RegisterWindow"));
+    m.setArguments({uint(0), QVariant::fromValue(QDBusObjectPath(m_path))});
+    auto *w = new QDBusPendingCallWatcher(m_bus.asyncCall(m, 3000), this);
+    connect(w, &QDBusPendingCallWatcher::finished, this, [this, w] {
+        w->deleteLater();
+        // Only a bar that took the menu may hide the window's own.
+        setShown(!w->isError() && !m_barOwner.isEmpty());
+    });
+}
+
+void MenuExporter::setShown(bool shown) {
+    if (shown == m_shown) return;
+    m_shown = shown;
+    emit shownInBarChanged();
+}
+
+void MenuExporter::setMenus(const QVariantList &menus) {
+    if (menus == m_menus) return;
+    const bool first = m_menus.isEmpty();
+    m_menus = menus;
+    emit menusChanged();
+    QDBusMessage s = QDBusMessage::createSignal(m_path, kIface, QStringLiteral("LayoutUpdated"));
+    s.setArguments({++m_revision, 0});
+    m_bus.send(s);
+    if (first) announce();
+}
+
+void MenuExporter::focusBar() {
+    if (m_shown) m_bus.asyncCall(QDBusMessage::createMethodCall(kRegistrar, kRegistrarPath, kRegistrar, QStringLiteral("FocusMenu")));
+}
+
+int MenuExporter::numberFor(const QString &id) {
+    auto it = m_numbers.find(id);
+    if (it == m_numbers.end()) it = m_numbers.insert(id, int(m_numbers.size()) + 1);
+    return it.value();
+}
+
+QString MenuExporter::introspect(const QString &) const {
+    return QStringLiteral("<interface name=\"com.canonical.dbusmenu\"/>");
+}
+
+// One row (or menu) and everything below it.
+static MenuLayoutItem layout(const QVariantMap &row, const std::function<int(const QString &)> &number) {
+    MenuLayoutItem item;
+    if (row.value(QStringLiteral("separator")).toBool()) {
+        item.id = number(QStringLiteral("separator:%1").arg(row.value(QStringLiteral("at")).toString()));
+        item.properties.insert(QStringLiteral("type"), QStringLiteral("separator"));
+        return item;
+    }
+    item.id = number(row.value(QStringLiteral("id")).toString());
+    QString label = row.value(QStringLiteral("text")).toString();
+    label.replace(QLatin1Char('_'), QStringLiteral("__"));
+    item.properties.insert(QStringLiteral("label"), label);
+    if (!row.value(QStringLiteral("enabled"), true).toBool()) {
+        item.properties.insert(QStringLiteral("enabled"), false);
+        item.properties.insert(QStringLiteral("accessible-desc"), row.value(QStringLiteral("reason")).toString());
+    }
+    if (row.contains(QStringLiteral("check"))) {
+        item.properties.insert(QStringLiteral("toggle-type"), QStringLiteral("checkmark"));
+        item.properties.insert(QStringLiteral("toggle-state"), row.value(QStringLiteral("checked")).toBool() ? 1 : 0);
+    }
+    const QList<QStringList> keys = chord(row.value(QStringLiteral("shortcut")).toString());
+    if (!keys.isEmpty()) item.properties.insert(QStringLiteral("shortcut"), QVariant::fromValue(keys));
+    const QVariantList items = row.value(QStringLiteral("items")).toList();
+    if (!items.isEmpty()) item.properties.insert(QStringLiteral("children-display"), QStringLiteral("submenu"));
+    int at = 0;
+    for (const QVariant &v : items) {
+        QVariantMap child = v.toMap();
+        child.insert(QStringLiteral("at"), QStringLiteral("%1.%2").arg(item.id).arg(++at));
+        item.children << layout(child, number);
+    }
+    return item;
+}
+
+static const MenuLayoutItem *find(const MenuLayoutItem &in, int id) {
+    if (in.id == id) return &in;
+    for (const MenuLayoutItem &c : in.children)
+        if (const MenuLayoutItem *f = find(c, id)) return f;
+    return nullptr;
+}
+
+bool MenuExporter::handleMessage(const QDBusMessage &m, const QDBusConnection &) {
+    if (m.interface() != kIface) return false;
+    const auto number = [this](const QString &id) { return numberFor(id); };
+    MenuLayoutItem root;
+    for (const QVariant &v : std::as_const(m_menus)) root.children << layout(v.toMap(), number);
+    root.properties.insert(QStringLiteral("children-display"), QStringLiteral("submenu"));
+    const QString member = m.member();
+    if (member == QLatin1String("GetLayout")) {
+        const MenuLayoutItem *at = find(root, m.arguments().value(0).toInt());
+        m_bus.send(m.createReply({m_revision, QVariant::fromValue(at ? *at : MenuLayoutItem())}));
+    } else if (member == QLatin1String("AboutToShow")) {
+        m_bus.send(m.createReply(false));
+    } else if (member == QLatin1String("Event")) {
+        const int id = m.arguments().value(0).toInt();
+        const MenuLayoutItem *at = find(root, id);
+        // Only the bar presses, only "clicked", only a row that is there and enabled.
+        if (at && m.service() == m_barOwner && m.arguments().value(1).toString() == QLatin1String("clicked")
+            && at->children.isEmpty() && at->properties.value(QStringLiteral("enabled"), true).toBool()) {
+            const QString name = m_numbers.key(id);
+            QMetaObject::invokeMethod(this, [this, name] { emit triggered(name); }, Qt::QueuedConnection);
+        }
+        m_bus.send(m.createReply());
+    } else {
+        return false;
+    }
+    return true;
+}

@@ -104,7 +104,8 @@ private:
     MenuLayoutItem build(int parentId, int depth) {
         MenuLayoutItem item;
         item.id = parentId;
-        if (depth <= 0) return item;
+        // -1 is "all of it" (counted down, so that a menu that contains itself ends).
+        if (depth == 0 || depth < -8) return item;
         for (const QVariantMap &pm : m_children.value(parentId)) {
             MenuLayoutItem child;
             child.id = pm.value(QStringLiteral("id")).toInt();
@@ -112,10 +113,10 @@ private:
             props.remove(QStringLiteral("id"));
             props.remove(QStringLiteral("children"));
             child.properties = props;
-            if (depth > 1 || depth < 0) {
+            if (depth != 1) {
                 // recurse for children if available
                 if (m_children.contains(child.id)) {
-                    MenuLayoutItem sub = build(child.id, depth > 1 ? depth - 1 : (depth < 0 ? -1 : 0));
+                    MenuLayoutItem sub = build(child.id, depth - 1);
                     child.children = sub.children;
                 }
             }

@@ -51,6 +51,26 @@ Data classes (C++, exposed to QML as singletons in module `Taos.Bar`):
 | `Theme` | `<themes dir>/<id>/theme.json`, see below | once |
 | `Launcher` | the command of the taOS button (on the phone `taos-home`, with `taos-launcher daemon --home` as the home screen under the apps) | on click |
 
+### App menus
+
+The focused window's menus stand in the bar after its app's name (`bar/src/appmenu`).
+
+| Kind of program | What the bar shows |
+|---|---|
+| taOS apps | their menus, served by the shared app window (`common/menu/menuexporter.h`) |
+| Qt and KDE programs on Qt 6.9 or older (Debian 13's own) | their menu bar |
+| Qt 6.10 or newer, GTK, anything else | the menu under the app's name: About and Settings when the desktop entry declares them, Hide, Quit |
+
+The bar owns `com.canonical.AppMenu.Registrar`; a program registers its menu there. Which window it belongs to
+comes from the bus (the process of the connection) and the window bridge (the process of each window), so only
+windows of this computer qualify (not app groups or containers), and when several menus of one process cannot
+be matched with certainty the window gets the small menu. Registrations are kept in
+`$XDG_RUNTIME_DIR/taos-bar-menus.json`. No KWin permission is used: the menus of Qt 6.10+ programs would need
+`org_kde_plasma_window_management`, which would let the bar control every window, so it is not asked for.
+
+A press is sent only when the window the row was drawn for is still focused. Limits on what a program sends:
+24 titles, 200 rows a menu, 2000 rows, depth 5, plain text, icons by theme name only.
+
 ### Theme
 
 The person's choice is `~/.config/taos/appearance.json` (`{"theme","mode"}`, mode

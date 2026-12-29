@@ -2,9 +2,11 @@
 // The focused window's name and menus in the bar, over a fake window bridge and fake apps on a private bus.
 #include <QtTest>
 #include <QJsonDocument>
+#include <QSignalSpy>
 #include <QStandardPaths>
 
 #include "appmenu_rig.h"
+#include "menuexporter.h"
 
 class TestAppMenu : public QObject {
     Q_OBJECT
@@ -48,6 +50,166 @@ private slots:
         secret.insert(QStringLiteral("private"), true);
         r->show({secret});
         QTRY_COMPARE(r->menu->appName(), QString());
+    }
+    void pairingNeverGuesses() {
+        QList<MenuRegistration> regs{{":1.1", "/a", 5, 1, 1000, {}}};
+        // one menu, one window that appeared with it: at once
+        QVERIFY(menupairing::pair(&regs, {{"w", 5, 1001}}, 1001));
+        QCOMPARE(regs.at(0).uuid, QStringLiteral("w"));
+        // a window that was there before the menu: wait for the one the menu may belong to
+        regs = {{":1.1", "/a", 5, 1, 9000, {}}};
+        QVERIFY(!menupairing::pair(&regs, {{"old", 5, 0}}, 9000));
+        QVERIFY(menupairing::pair(&regs, {{"old", 5, 0}, {"new", 5, 9050}}, 9500));
+        QCOMPARE(regs.at(0).uuid, QStringLiteral("new"));
+        // two menus and two windows at the same moment: no telling, so neither gets one
+        regs = {{":1.1", "/a", 5, 1, 100, {}}, {":1.1", "/b", 5, 2, 100, {}}};
+        QVERIFY(!menupairing::pair(&regs, {{"x", 5, 110}, {"y", 5, 110}}, 5000));
+        // never across processes
+        regs = {{":1.1", "/a", 5, 1, 100, {}}};
+        QVERIFY(!menupairing::pair(&regs, {{"z", 6, 110}}, 5000));
+    }
+    void registrarMapsWindowToMenu() {
+        auto app = r->app({"_File", "_Edit"});
+        r->show({win("a", "org.example.Writer", QCoreApplication::applicationPid(), true)});
+        QTRY_COMPARE(r->menu->titles(), QStringList({"File", "Edit"}));
+        QCOMPARE(r->menu->rows(0).value(0).toMap().value("text").toString(), QStringLiteral("File one"));
+    }
+    void focusChangeSwapsTheMenusAndAPressReachesOneApp() {
+        const qint64 pid = QCoreApplication::applicationPid();
+        auto first = r->app({"File"});
+        r->show({win("a", "org.example.Writer", pid, true)});
+        QTRY_COMPARE(r->menu->titles(), QStringList({"File"}));
+        const int old = r->menu->serial();
+        auto second = r->app({"Image"}, 8);
+        r->show({win("a", "org.example.Writer", pid, false), win("b", "org.example.paint", pid, true)});
+        QTRY_COMPARE(r->menu->titles(), QStringList({"Image"}));
+        QCOMPARE(r->menu->appName(), QStringLiteral("Paint"));
+        QVERIFY(!r->menu->press(old, "m:101"));  // drawn for the other window
+        QVERIFY(r->menu->press(r->menu->serial(), "m:101"));
+        QTRY_COMPARE(second->eventCount(), 1);
+        QTest::qWait(100);
+        QCOMPARE(second->eventCount(), 1);
+        QCOMPARE(first->eventCount(), 0);
+        QVERIFY(r->verbs.contains(QStringList({"focus", "b"})));
+    }
+    void lateAnswerOfTheOldWindowChangesNothing() {
+        const qint64 pid = QCoreApplication::applicationPid();
+        auto slow = r->app({"Old"});
+        QList<QDBusMessage> held;
+        slow->methods["com.canonical.dbusmenu.GetLayout"] = [&held](const QDBusMessage &m) { held << m; };
+        r->show({win("a", "org.example.Writer", pid, true)});
+        QTRY_VERIFY(!held.isEmpty());
+        r->show({win("a", "org.example.Writer", pid, false), win("b", "org.example.paint", pid, true)});
+        QTRY_COMPARE(r->menu->appName(), QStringLiteral("Paint"));
+        MenuLayoutItem stale;
+        stale.children << MenuLayoutItem{1, {{"label", "Old"}}, {}};
+        slow->reply(held.first(), {uint(9), QVariant::fromValue(stale)});
+        QTest::qWait(200);
+        QCOMPARE(r->menu->titles(), QStringList());
+    }
+    void anAppWithoutAMenuGetsHideAndQuit() {
+        r->show({win("a", "org.example.Writer", 4242, true)});
+        QTRY_COMPARE(r->menu->appName(), QStringLiteral("Writer"));
+        QCOMPARE(r->menu->titles(), QStringList());
+        QStringList texts;
+        for (const QVariant &v : r->menu->rows(-1))
+            if (!v.toMap().value("separator").toBool()) texts << v.toMap().value("text").toString();
+        QCOMPARE(texts, QStringList({"Hide Writer", "Quit Writer"}));
+        QVERIFY(r->menu->press(r->menu->serial(), "app.quit"));
+        QTRY_VERIFY(r->verbs.contains(QStringList({"close", "a"})));
+        QCOMPARE(r->verbs.size(), 1);
+    }
+    void appsFromElsewhereGetNoMenu() {
+        auto app = r->app({"File"});
+        r->show({win("a", "org.example.Writer", QCoreApplication::applicationPid(), true, "container:work")});
+        QTRY_COMPARE(r->menu->appName(), QStringLiteral("Writer"));
+        QTest::qWait(700);
+        QCOMPARE(r->menu->titles(), QStringList());
+    }
+    void hostileMenusStayInsideTheLimits() {
+        auto app = r->app({});
+        for (int i = 1; i <= 3000; ++i)
+            app->addItem(0, i, {{"label", QStringLiteral("<b>t\x01</b>") + QString(5000, QLatin1Char('x'))},
+                                {"children-display", "submenu"}, {"icon-name", "/etc/passwd"}});
+        app->addItem(1, 9001, {{"label", "loop"}, {"children-display", "submenu"}});
+        app->addItem(9001, 1, {{"label", "back"}, {"children-display", "submenu"}});
+        r->show({win("a", "org.example.Writer", QCoreApplication::applicationPid(), true)});
+        QTRY_VERIFY(!r->menu->titles().isEmpty());
+        QVERIFY(r->menu->titles().size() <= 24);
+        const QString title = r->menu->titles().first();
+        QVERIFY(title.size() <= 40 && !title.contains(QLatin1Char('<')) && !title.contains(QChar(1)));
+        QVERIFY(r->menu->rows(0).size() <= 200);
+    }
+    void lockedHasNoMenusAndRefusesAPress() {
+        auto app = r->app({"File"});
+        r->show({win("a", "org.example.Writer", QCoreApplication::applicationPid(), true)});
+        QTRY_COMPARE(r->menu->titles(), QStringList({"File"}));
+        const int serial = r->menu->serial();
+        r->locked = true;
+        r->menu->update();
+        QCOMPARE(r->menu->titles(), QStringList());
+        QVERIFY(r->menu->rows(-1).isEmpty());
+        QVERIFY(!r->menu->press(serial, "m:101"));
+        QVERIFY(!r->menu->press(r->menu->serial(), "app.quit"));
+    }
+    void anOpenMenuSurvivesTheOverlayTakingTheKeyboard() {
+        auto app = r->app({"File"});
+        const qint64 pid = QCoreApplication::applicationPid();
+        r->show({win("a", "org.example.Writer", pid, true)});
+        QTRY_COMPARE(r->menu->titles(), QStringList({"File"}));
+        QSignalSpy lost(r->menu.get(), &AppMenuController::targetLost);
+        r->menu->setOpen(true);
+        r->show({win("a", "org.example.Writer", pid, false)});
+        QTest::qWait(200);
+        QCOMPARE(r->menu->titles(), QStringList({"File"}));
+        r->show({});  // the app quit
+        QTRY_COMPARE(lost.size(), 1);
+        QCOMPARE(r->menu->titles(), QStringList());
+    }
+    void registrationsSurviveARestartOfTheBar() {
+        auto app = r->app({"File"});
+        r->show({win("a", "org.example.Writer", QCoreApplication::applicationPid(), true)});
+        QTRY_COMPARE(r->menu->titles(), QStringList({"File"}));
+        QDBusConnection bar = r->bus.connect(QStringLiteral("rig-bar-2"));
+        MenuRegistrar again(bar, r->dir.filePath(QStringLiteral("menus.json")));
+        again.start();
+        QCOMPARE(again.menuFor(QStringLiteral("a")).path, QStringLiteral("/MenuBar/1"));
+        QDBusConnection::disconnectFromBus(QStringLiteral("rig-bar-2"));
+    }
+    void aTaosAppExportsItsMenusAndHidesItsOwn() {
+        QDBusConnection c = r->bus.connect(QStringLiteral("rig-taos"));
+        r->connections << QStringLiteral("rig-taos");
+        MenuExporter window(c);
+        QStringList done;
+        connect(&window, &MenuExporter::triggered, this, [&done](const QString &id) { done << id; });
+        window.setMenus({QVariantMap{{"id", "file"}, {"text", "File"}, {"items", QVariantList{
+            QVariantMap{{"id", "file.close"}, {"text", "Close Window"}, {"shortcut", "Ctrl+W"}},
+            QVariantMap{{"separator", true}},
+            QVariantMap{{"id", "file.print"}, {"text", "Print"}, {"enabled", false}, {"reason", "No printer"}}}}}});
+        QTRY_VERIFY(window.shownInBar());
+        r->show({win("a", "org.example.Writer", QCoreApplication::applicationPid(), true)});
+        QTRY_COMPARE(r->menu->titles(), QStringList({"File"}));
+        QTRY_COMPARE(r->menu->rows(0).size(), 3);
+        const QVariantMap first = r->menu->rows(0).at(0).toMap();
+        QCOMPARE(first.value("shortcut").toString(), QStringLiteral("Ctrl+W"));
+        const QVariantMap off = r->menu->rows(0).at(2).toMap();
+        QCOMPARE(off.value("enabled").toBool(), false);
+        QCOMPARE(off.value("reason").toString(), QStringLiteral("No printer"));
+        QVERIFY(!r->menu->press(r->menu->serial(), off.value("id").toString()));
+        QVERIFY(r->menu->press(r->menu->serial(), first.value("id").toString()));
+        QTRY_COMPARE(done, QStringList({"file.close"}));
+        // only the bar presses: another program calling the app is not heard
+        QDBusMessage m = QDBusMessage::createMethodCall(c.baseService(), window.path(), "com.canonical.dbusmenu", "Event");
+        m.setArguments({first.value("id").toString().mid(2).toInt(), "clicked", QVariant::fromValue(QDBusVariant(0)), uint(0)});
+        r->bridgeBus.asyncCall(m);
+        QTest::qWait(150);
+        QCOMPARE(done.size(), 1);
+        r->registrar->setActive(false);  // the bar goes, or is told not to show menus
+        QTRY_VERIFY(!window.shownInBar());
+        QTRY_COMPARE(r->menu->titles(), QStringList());
+        r->registrar->setActive(true);
+        QTRY_VERIFY(window.shownInBar());
+        QTRY_COMPARE(r->menu->titles(), QStringList({"File"}));
     }
     void bridgeGoneShowsNothing() {
         r->show({win("a", "org.example.Writer", 11, true)});

@@ -32,9 +32,10 @@ const QDBusArgument &operator>>(const QDBusArgument &a, MenuLayoutItem &item) {
         QVariant v;
         a >> v;
         const QDBusArgument &childArg = v.value<QDBusArgument>();
+        if (childArg.currentSignature() != QLatin1String("(ia{sv}av)")) continue;
         MenuLayoutItem ch;
         childArg >> ch;
-        item.children << ch;
+        if (item.children.size() < MenuCaps::MaxRowsPerMenu) item.children << ch;
     }
     a.endArray();
     a.endStructure();
@@ -106,7 +107,16 @@ MenuModel::Item MenuModel::parseItem(const MenuLayoutItem &node) {
     // shortcut: accept QStringList or list of strings/structs
     QVariant sc = p.value(QStringLiteral("shortcut"));
     if (sc.typeId() == QMetaType::QStringList) it.shortcut = sc.toStringList();
-    else if (sc.canConvert<QVariantList>()) {
+    else if (sc.metaType() == QMetaType::fromType<QDBusArgument>()) {
+        // The real wire type is "aas": one list of keys per chord.
+        const QDBusArgument arg = sc.value<QDBusArgument>();
+        if (arg.currentSignature() == QLatin1String("aas")) {
+            QList<QStringList> chords;
+            arg >> chords;
+            for (const QStringList &keys : std::as_const(chords))
+                if (it.shortcut.size() < 4) it.shortcut.append(MenuCaps::sanitizeShortcut(keys.join(QLatin1Char('+'))));
+        }
+    } else if (sc.canConvert<QVariantList>()) {
         QVariantList vl = sc.toList();
         for (const QVariant &v : vl) {
             if (v.typeId() == QMetaType::QString) it.shortcut.append(v.toString());
@@ -137,12 +147,37 @@ bool MenuModel::applyLayout(const MenuLayoutItem &layout, uint revision) {
 bool MenuModel::applyLayout(int parentId, const MenuLayoutItem &layout, uint revision) {
     if (revision < m_revision) return false;
     m_revision = revision;
-    QList<Item> rows;
-    for (const auto &c : layout.children) rows.append(parseItem(c));
-    m_rows[parentId] = rows;
+    dropBelow(parentId);
+    m_rows.remove(parentId);
+    int total = totalRowCount();
+    store(parentId, layout.children, 1, &total);
     emit revisionChanged(m_revision);
     emit rowsChanged(parentId);
     return true;
+}
+
+// The rows of a menu that is being replaced take their submenus with them.
+void MenuModel::dropBelow(int parentId) {
+    const QList<Item> old = m_rows.value(parentId);
+    for (const Item &row : old) {
+        if (row.id == parentId || !m_rows.contains(row.id)) continue;
+        dropBelow(row.id);
+        m_rows.remove(row.id);
+    }
+}
+
+// Keeps a whole answered tree, inside the limits: rows per menu, rows in all, depth.
+void MenuModel::store(int parentId, const QList<MenuLayoutItem> &children, int depth, int *total) {
+    QList<Item> rows;
+    for (const auto &c : children) {
+        if (rows.size() >= MenuCaps::MaxRowsPerMenu || *total >= MenuCaps::MaxTotalRows) break;
+        rows.append(parseItem(c));
+        ++*total;
+    }
+    m_rows[parentId] = rows;
+    if (depth >= MenuCaps::MaxMenuDepth) return;
+    for (const auto &c : children)
+        if (!c.children.isEmpty() && c.id != 0 && !m_rows.contains(c.id)) store(c.id, c.children, depth + 1, total);
 }
 
 void MenuModel::clear() {

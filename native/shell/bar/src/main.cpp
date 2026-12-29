@@ -220,7 +220,7 @@ int main(int argc, char **argv) {
     std::unique_ptr<AppMenuController> appMenu;
     if (!GlassRegion::isPhoneProfile()) {
         windows = std::make_unique<WindowTracker>(QDBusConnection::sessionBus());
-        appMenu = std::make_unique<AppMenuController>(windows.get());
+        appMenu = std::make_unique<AppMenuController>(windows.get(), nullptr, QDBusConnection::sessionBus());
         appMenu->setLockProbe([&lockWatch] { return lockWatch.locked(); });
         QObject::connect(&lockWatch, &Taos::Pairing::LockWatch::lockedChanged, appMenu.get(), &AppMenuController::update);
         windows->start();

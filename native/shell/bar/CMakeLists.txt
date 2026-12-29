@@ -22,9 +22,10 @@ add_library(taosbar_core STATIC
     src/systempower.cpp src/systemupdates.cpp src/systemforcequit.cpp
     src/workspaces.cpp src/workspaces.h
     src/appmenu/windowtracker.cpp src/appmenu/windowtracker.h src/appmenu/appinfo.cpp src/appmenu/appinfo.h
-    src/appmenu/appmenucontroller.cpp src/appmenu/appmenucontroller.h)
+    src/appmenu/appmenucontroller.cpp src/appmenu/appmenucontroller.h
+    src/appmenu/menuregistrar.cpp src/appmenu/menuregistrar.h src/appmenu/menupairing.cpp src/appmenu/menupairing.h)
 target_include_directories(taosbar_core PUBLIC src)
-target_link_libraries(taosbar_core PUBLIC taos_common taosdisplay_core Qt6::Core Qt6::Gui Qt6::DBus Qt6::Network PkgConfig::PULSE)
+target_link_libraries(taosbar_core PUBLIC taos_common taos_menu_core taosdisplay_core Qt6::Core Qt6::Gui Qt6::DBus Qt6::Network PkgConfig::PULSE)
 target_compile_definitions(taosbar_core PUBLIC TAOS_BAR_VERSION="${PROJECT_VERSION}")
 
 qt_add_executable(taos-bar src/main.cpp src/barmanager.cpp src/barmanager.h src/menuhost.cpp src/menuhost.h)
@@ -149,6 +150,7 @@ target_compile_definitions(test_theme PRIVATE TAOS_BAR_SOURCE_DIR="${CMAKE_CURRE
 
 taos_bar_test(test_appmenu)
 target_link_libraries(test_appmenu PRIVATE Qt6::DBus)
+target_include_directories(test_appmenu PRIVATE ${TAOS_COMMON_DIR}/menu/tests ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_compile_definitions(test_appmenu PRIVATE TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}")
 
 # The real SystemMenu.qml over faked system calls.
