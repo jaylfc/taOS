@@ -9,6 +9,7 @@ from pydantic import BaseModel, model_validator
 
 from tinyagentos.auth_context import require_admin
 from tinyagentos.mcp.proxy import call_tool
+from tinyagentos.mcp.redact import redact_config_env
 from tinyagentos.themes.schema import ThemeError, theme_vocabulary, validate_theme_config
 
 # MCP servers are a system-global integration surface. Every lifecycle /
@@ -58,6 +59,7 @@ async def list_servers(request: Request):
     supervisor = request.app.state.mcp_supervisor
     servers = await store.list_servers()
     for s in servers:
+        s["config"] = redact_config_env(s.get("config"))
         status = supervisor.get_status(s["id"])
         s.update(status)
     return JSONResponse({"servers": servers})
