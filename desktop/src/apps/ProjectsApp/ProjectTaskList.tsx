@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { projectsApi, type ProjectTask } from "@/lib/projects";
+import { TaskRow } from "./tasks/TaskRow";
 
 type View = "ready" | "claimed" | "closed";
 
@@ -101,8 +102,8 @@ export function ProjectTaskList({ projectId }: { projectId: string }) {
       : tasks;
 
   return (
-    <section>
-      <nav role="tablist" aria-label="Task view" className="flex gap-1 mb-3">
+    <section className="mx-auto w-full max-w-3xl">
+      <nav role="tablist" aria-label="Task view" className="mb-3 flex w-max gap-1 rounded-full bg-shell-surface-active p-[3px]">
         {(["ready", "claimed", "closed"] as View[]).map((v) => (
           <button
             key={v}
@@ -110,8 +111,8 @@ export function ProjectTaskList({ projectId }: { projectId: string }) {
             role="tab"
             aria-selected={view === v}
             onClick={() => setView(v)}
-            className={`px-2 py-1 text-sm rounded ${
-              view === v ? "bg-zinc-700" : "bg-zinc-900 text-zinc-400"
+            className={`h-[30px] rounded-full px-3.5 text-[13px] font-semibold capitalize max-md:h-11 ${
+              view === v ? "bg-shell-bg" : "text-shell-text/70"
             }`}
           >
             {v}
@@ -125,62 +126,30 @@ export function ProjectTaskList({ projectId }: { projectId: string }) {
           value={newTitle}
           onChange={(e) => setNewTitle(e.target.value)}
           placeholder="Add a task…"
-          className="w-full px-3 py-2 bg-zinc-800 rounded text-sm md:flex-1 md:px-2 md:py-1"
+          className="h-9 w-full rounded-full bg-shell-surface-active px-4 text-sm max-md:h-11 md:flex-1"
         />
-        <button type="submit" className="px-4 py-2 bg-blue-600 rounded text-sm md:w-auto md:px-3 md:py-1">
+        <button type="submit" className="h-9 rounded-full bg-accent px-5 text-[13px] font-semibold text-on-accent max-md:h-11">
           Add
         </button>
       </form>
 
-      {error && <div role="alert" className="text-red-400 text-xs mb-2">{error}</div>}
+      {error && <div role="alert" className="text-shell-danger text-xs mb-2">{error}</div>}
 
-      <ul className="space-y-1" aria-label={`${view} tasks`}>
+      <ul className="m-0 list-none divide-y divide-shell-border rounded-[20px] bg-shell-surface px-[18px] py-0.5" aria-label={`${view} tasks`}>
         {visible.map((t) => {
-          const ownsClaim = !!currentUserId && t.claimed_by === currentUserId;
+          const mine = view === "claimed" && !!currentUserId && t.claimed_by === currentUserId;
           return (
-            <li key={t.id} className="flex flex-col gap-2 bg-zinc-900 px-3 py-2 rounded md:flex-row md:items-center md:justify-between md:gap-4">
-              <div className="min-w-0 flex-1">
-                <div className="text-sm truncate" title={t.title}>{t.title}</div>
-                <div className="text-xs text-zinc-500 truncate">
-                  {t.id}
-                  {t.claimed_by ? ` · claimed by ${t.claimed_by}` : ""}
-                  {t.closed_at ? ` · closed` : ""}
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-2 text-xs md:flex-nowrap">
-                {view === "ready" && (
-                  <button
-                    type="button"
-                    disabled={!currentUserId}
-                    onClick={() => claim(t.id)}
-                    className="px-2 py-1 bg-zinc-800 rounded disabled:opacity-50"
-                  >
-                    Claim
-                  </button>
-                )}
-                {view === "claimed" && ownsClaim && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => release(t.id)}
-                      className="px-2 py-1 bg-zinc-800 rounded"
-                    >
-                      Release
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => close(t.id)}
-                      className="px-2 py-1 bg-emerald-700 rounded"
-                    >
-                      Close
-                    </button>
-                  </>
-                )}
-              </div>
-            </li>
+            <TaskRow
+              key={t.id}
+              task={t}
+              onClaim={view === "ready" ? () => claim(t.id) : undefined}
+              canClaim={!!currentUserId}
+              onRelease={mine ? () => release(t.id) : undefined}
+              onClose={mine ? () => close(t.id) : undefined}
+            />
           );
         })}
-        {visible.length === 0 && <li className="text-sm text-zinc-500">No tasks.</li>}
+        {visible.length === 0 && <li className="py-3 text-sm text-shell-text/70">No tasks.</li>}
       </ul>
     </section>
   );

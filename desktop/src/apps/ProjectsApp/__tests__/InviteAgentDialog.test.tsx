@@ -269,7 +269,7 @@ describe("InviteAgentDialog", () => {
       render(<InviteAgentDialog projectId={PID} onClose={() => {}} onMinted={() => {}} />);
     });
     const form = screen.getByRole("dialog", { name: "Invite external agent" }).querySelector("form")!;
-    expect(form.className.split(/\s+/)).toContain("text-zinc-100");
+    expect(form.className.split(/\s+/)).toContain("text-shell-text");
     const submit = screen.getByRole("button", { name: /create invite/i });
     expect(submit.className).not.toContain("disabled:opacity-50");
   });

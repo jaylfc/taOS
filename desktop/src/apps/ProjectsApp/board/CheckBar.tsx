@@ -37,7 +37,7 @@ export function CheckBar({ projectId, task, onDone }: { projectId: string; task:
     setComment("");
     await readAgain();
   };
-  const button = "rounded-lg bg-zinc-800 px-3 py-1.5 text-[13px] text-zinc-100 disabled:opacity-50";
+  const button = "min-h-9 rounded-full bg-shell-surface-active px-4 text-[13px] font-semibold disabled:opacity-45 max-md:min-h-11";
 
   if (unread) {
     return (
@@ -56,7 +56,7 @@ export function CheckBar({ projectId, task, onDone }: { projectId: string; task:
           <input
             aria-label="What needs changing"
             placeholder="What needs changing (optional)"
-            className="min-w-0 flex-1 rounded-lg border border-zinc-700 bg-transparent px-3 py-1.5 text-[13px]"
+            className="min-w-0 flex-1 h-9 rounded-full bg-shell-surface-active px-3.5 text-[13px] max-md:h-11"
             value={comment}
             onChange={(e) => setComment(e.target.value)}
           />
@@ -71,7 +71,7 @@ export function CheckBar({ projectId, task, onDone }: { projectId: string; task:
           Mark to check
         </button>
       )}
-      {failed && <span role="alert" className="text-[13px] text-red-400">That did not work. Try again.</span>}
+      {failed && <span role="alert" className="text-[13px] text-shell-danger">That did not work. Try again.</span>}
     </div>
   );
 }

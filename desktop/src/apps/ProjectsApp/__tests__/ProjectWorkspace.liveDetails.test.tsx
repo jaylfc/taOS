@@ -7,7 +7,7 @@ import { ProjectWorkspace } from "../ProjectWorkspace";
 vi.mock("../canvas/CanvasView", () => ({ CanvasView: () => <div /> }));
 vi.mock("@/apps/FilesApp", () => ({ FilesApp: () => <div /> }));
 vi.mock("@/apps/MessagesApp", () => ({ MessagesApp: () => <div /> }));
-vi.mock("../ProjectWorkspacePane", () => ({ ProjectWorkspacePane: () => <div /> }));
+vi.mock("../overview/Overview", () => ({ Overview: () => <div /> }));
 
 const project = {
   id: "p1", slug: "p1", name: "P1", description: "", status: "active", created_by: "u1", created_at: 0, updated_at: 0,
@@ -54,7 +54,7 @@ describe("open card details", () => {
       render(<ProjectWorkspace project={project} onChanged={() => {}} />);
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("tab", { name: "board" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Board" }));
     });
     const line = () => screen.getByRole("dialog").querySelector("[data-testid=status-line]");
     await waitFor(() => expect(line()).toHaveTextContent("Writing"));

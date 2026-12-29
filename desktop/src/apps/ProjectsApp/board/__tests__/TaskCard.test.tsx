@@ -12,10 +12,10 @@ const t: Task = {
 };
 
 describe("TaskCard", () => {
-  it("renders title, id, labels, priority bar", () => {
+  it("renders title, labels and priority", () => {
     render(<TaskCard task={t} onOpen={() => {}} />);
     expect(screen.getByText("Wire up auth")).toBeInTheDocument();
-    expect(screen.getByText("t1")).toBeInTheDocument();
+    expect(screen.getByText("High")).toBeInTheDocument();
     expect(screen.getByText("feature")).toBeInTheDocument();
   });
 
@@ -31,13 +31,14 @@ describe("TaskCard", () => {
     expect(screen.getByTestId("task-card")).toHaveClass(/just-?claimed/i);
   });
 
-  it("calls onMove when M is pressed while focused", () => {
-    const move = vi.fn();
-    render(<TaskCard task={t} onOpen={() => {}} onMove={move} />);
+  it("opens the move menu when M is pressed while focused", () => {
+    const run = vi.fn();
+    render(<TaskCard task={t} onOpen={() => {}} moves={[{ label: "Move to Done", run }]} />);
     const card = screen.getByRole("button");
     card.focus();
     fireEvent.keyDown(card, { key: "M" });
-    expect(move).toHaveBeenCalledWith("t1");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move to Done" }));
+    expect(run).toHaveBeenCalled();
   });
 
   it("renders quarantine badge and unquarantine action when quarantined", () => {
