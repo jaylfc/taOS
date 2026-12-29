@@ -8,6 +8,8 @@
 #include <unistd.h>
 
 #include "lockwatch.h"
+#include "mprissource.h"
+#include "pilltimer.h"
 #include "pillservice.h"
 #include "pillstore.h"
 #include "toastsettings.h"
@@ -66,6 +68,11 @@ int main(int argc, char **argv) {
         fprintf(stderr, "taos-pilld: failed to register %s on session bus\n", Taos::Pilld::kServiceName);
         return 1;
     }
+    Taos::Pilld::MprisSource mpris(&store);
+    Taos::Pilld::PillTimer timer(&store, Taos::Pilld::PillTimer::defaultPath());
+    service.setSources(&mpris, &timer);
+    mpris.start(bus);
+    timer.start(bus);
     fprintf(stderr, "taos-pilld %s ready on %s\n", TAOS_PILLD_VERSION, Taos::Pilld::kServiceName);
     return app.exec();
 }

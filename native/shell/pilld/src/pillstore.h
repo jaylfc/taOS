@@ -27,6 +27,10 @@ public:
     void setCodeTtlMs(int ms) { m_codeTtlMs = ms; }
 
     void upsert(PillItem item);
+    // For sources that re-read their state: silent when nothing shown differs, and a player keeps its place
+    // unless what it plays (or whether it plays) changed.
+    void update(PillItem item);
+    PillItem item(const QString &id) const { return m_items.value(id); }
     bool remove(const QString &id);
     int removeBySender(const QString &sender);
 
@@ -47,6 +51,7 @@ public:
 
     // Returns the login code once (empty if locked, missing, or expired) and deletes it immediately.
     QString consumeCode(const QString &id);
+    QString peekCode(const QString &id) const;  // read without consuming; nothing while locked
 
     QList<PillItem> orderedItems() const;
     QString toJson() const;
