@@ -535,7 +535,8 @@ async def rename_container(old_name: str, new_name: str) -> dict:
     Container must already be stopped — incus/docker rename refuses to
     rename a running instance.
     """
-    code, output = await _run(["incus", "rename", old_name, new_name])
+    proj_args = await _project_args(old_name)
+    code, output = await _run(["incus", "rename", *proj_args, old_name, new_name])
     return {"success": code == 0, "output": output}
 
 
@@ -677,7 +678,8 @@ async def snapshot_restore(name: str, snapshot_name: str) -> dict:
 
     Returns ``{"success": bool, "output": str}``.
     """
-    code, output = await _run(["incus", "snapshot", "restore", name, snapshot_name])
+    proj_args = await _project_args(name)
+    code, output = await _run(["incus", "snapshot", "restore", *proj_args, name, snapshot_name])
     return {"success": code == 0, "output": output}
 
 
@@ -994,8 +996,9 @@ async def set_env(name: str, key: str, value: str) -> dict:
 
     Returns ``{"success": bool, "output": str}``.
     """
+    proj_args = await _project_args(name)
     code, output = await _run([
-        "incus", "config", "set", name, f"environment.{key}={value}",
+        "incus", "config", "set", *proj_args, name, f"environment.{key}={value}",
     ])
     return {"success": code == 0, "output": output}
 

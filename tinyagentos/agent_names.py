@@ -6,6 +6,9 @@ container) still owns ``taos-agent-<name>``, so that name is not free.
 from __future__ import annotations
 
 _PREFIX = "taos-agent-"
+# On an archive entry: the name a restore was about to give the container. It
+# is saved before the rename, so an interrupted restore still finds it.
+RESTORE_NAME = "restore_name"
 
 
 def holds_container(entry: dict) -> bool:
@@ -29,9 +32,9 @@ def names_held_by_archive(config, own_entry_id: str | None = None) -> set[str]:
     names: set[str] = set()
     for entry in _held_entries(config, own_entry_id):
         names.add(_slug_of(entry))
-        container = entry.get("container_name") or ""
-        if container.startswith(_PREFIX):
-            names.add(container[len(_PREFIX):])
+        for container in (entry.get("container_name"), entry.get(RESTORE_NAME)):
+            if container and container.startswith(_PREFIX):
+                names.add(container[len(_PREFIX):])
     names.discard("")
     return names
 
@@ -50,4 +53,6 @@ def containers_of_others(config, slug: str) -> set[str]:
     held.discard(f"{_PREFIX}{slug}")
     for entry in _held_entries(config, None):
         held.add(entry.get("container_name") or f"{_PREFIX}{_slug_of(entry)}")
+        if entry.get(RESTORE_NAME):
+            held.add(entry[RESTORE_NAME])
     return held

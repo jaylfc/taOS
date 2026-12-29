@@ -45,7 +45,8 @@ What happens, in this order:
    the archive (a **kept container**, see below). No project setting is changed.
 4. Chat history is exported to
    `{data_dir}/archive/{slug}-<ts>/chat/chat-export.jsonl` on the host.
-   This copy is host-owned and survives even if the archive is later purged.
+   This copy is host-owned: it survives the removal of the container, and is
+   deleted when the archive is purged.
 5. The agent's credentials and memory shelf grants are revoked.
 6. The config entry moves from `agents` to `archived_agents`.
 7. The DM channel is flagged archived in the chat store.
@@ -98,7 +99,8 @@ the agent's files. It is not exported for `archive.target`.
   fails, the error says that too.
 - From the first revoke until the settings are saved, the agent is not started.
   It stays listed with status `failed` and the reason "Removing did not finish.
-  Try Remove again." Run Remove again; it can be repeated until it succeeds. If
+  Try Remove again." Run Remove again; it can be repeated until it succeeds. A
+  container that was already marked as kept stays a kept container. If
   the settings file cannot be written, that state is only held in memory until
   the service restarts.
 
@@ -179,8 +181,8 @@ Expected response on success:
 
 1. Resolves the name. It is normally the old one. If a live agent already has it
    (possible only for names handed out by an earlier version), the restored
-   agent gets `my-agent-2` and the container is renamed. A failed rename stops
-   the restore.
+   agent gets `my-agent-2` and the container is renamed. The new name is saved
+   in the entry (`restore_name`) first. A failed rename stops the restore.
 2. Snapshot archive: restores the snapshot
    (`incus snapshot restore taos-agent-{slug} taos-archive-<ts>`).
    Kept container: no snapshot call. The container must exist, be `Stopped` and
@@ -188,17 +190,19 @@ Expected response on success:
    (`503` if incus does not answer) and the entry stays.
 3. Writes a new local token and a new gateway key for the agent (the old ones
    were revoked).
-4. Kept container: removes the three `user.taos.*` marks and puts
-   `boot.autostart` back.
-5. Moves the entry back to `config.agents`.
+4. Moves the entry back to `config.agents` and saves the settings.
+5. Kept container: removes the three `user.taos.*` marks and puts
+   `boot.autostart` back. If that fails, the agent is restored all the same and
+   the answer has a `warning`: it may stay off after a restart of the machine.
 6. Starts the container. An agent that was `failed` when it was removed comes
    back as `failed` and is not started.
 7. Sets the new key in the container and restarts `openclaw.service` if present.
 8. Re-imports the chat export if there is one, and unflags the DM channel.
 
 Any failure before the entry has left the archive keeps the entry, puts the
-marks and the container name back and revokes the new credentials, so Restore
-can be run again.
+container name back and revokes the new credentials, so Restore can be run
+again. The same holds when the service stops in the middle: until the settings
+are saved the container keeps its marks, and it is also found under the new name.
 
 ---
 

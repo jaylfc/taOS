@@ -75,7 +75,7 @@ async def test_13_json_import_refuses_the_name_of_a_kept_agent(client, app, monk
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("step", ["token", "unmark", "save"])
+@pytest.mark.parametrize("step", ["token", "save"])
 @pytest.mark.parametrize("renamed", [False, True])
 async def test_a_failed_restore_of_a_kept_container_keeps_it_archived(client, app, monkeypatch, step, renamed):
     fake, archive_id = await _removed(client, app, monkeypatch)
@@ -86,8 +86,6 @@ async def test_a_failed_restore_of_a_kept_container_keeps_it_archived(client, ap
     with monkeypatch.context() as broken:
         if step == "token":
             fake.fail("config set", contains="environment.TAOS_LOCAL_TOKEN", times=1)
-        elif step == "unmark":
-            fake.fail("config unset", contains="user.taos.archive-id", times=1)
         else:
             import tinyagentos.config as config_module
 

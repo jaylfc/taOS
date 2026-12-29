@@ -69,7 +69,7 @@ async def undo_before_revoke(
 
 
 async def mark_unfinished(
-    config, agent: dict, *, autostart_before: str | None,
+    config, agent: dict, *, autostart_before: str | None, kept_container: bool,
 ) -> str:
     """Record on the live agent that Remove did not finish, and save.
 
@@ -81,6 +81,9 @@ async def mark_unfinished(
         "status_reason": agent.get("status_reason"),
         "autostart_before": autostart_before,
     })
+    # Once the container is marked, a repeated Remove keeps to that archive.
+    if kept_container:
+        agent[PENDING]["kept_container"] = True
     agent["status"] = "failed"
     agent["status_reason"] = UNFINISHED_REASON
     try:

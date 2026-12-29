@@ -282,8 +282,12 @@ async def archive_agent_fully(request: Request, name: str) -> dict:
             )
 
         # 2) Snapshot. Refused by the project: keep the container itself.
+        #    A repeated Remove keeps to the kind of archive the first one made.
         try:
-            snap = await kept.snapshot_plain(container, found.project, snapshot_name)
+            if pending and pending.get("kept_container"):
+                snap = kept.FORBIDDEN
+            else:
+                snap = await kept.snapshot_plain(container, found.project, snapshot_name)
         except asyncio.TimeoutError:
             return await undone(
                 f"archive failed: snapshot {snapshot_name} on {container} "
@@ -357,7 +361,7 @@ async def archive_agent_fully(request: Request, name: str) -> dict:
     #    key bound to the agent, then 6) move the config entry to
     #    archived_agents and save. From here the agent is not started again: a
     #    failure leaves it listed as failed, and Remove can be repeated.
-    live_agents = config.agents
+    position = next((i for i, a in enumerate(config.agents) if a is agent), 0)
     archive_entry = None
     step = "credential revoke"
     try:
@@ -386,9 +390,13 @@ async def archive_agent_fully(request: Request, name: str) -> dict:
         await save_config_locked(config, config.config_path)
     except Exception as exc:  # noqa: BLE001
         logger.warning("archive: %s failed for %s: %s", step, slug, exc)
-        config.agents = live_agents
+        # Put back only this agent: others may have been removed meanwhile.
+        if not any(a is agent for a in config.agents):
+            config.agents.insert(position, agent)
         config.archived_agents = [e for e in config.archived_agents if e is not archive_entry]
-        note = await mark_unfinished(config, agent, autostart_before=autostart_before)
+        note = await mark_unfinished(
+            config, agent, autostart_before=autostart_before, kept_container=keep_container,
+        )
         return {"error": f"archive failed: {step} failed: {exc}.{note}", "status_code": 500}
 
     # 7) What may fail without harm: flag the channel archived with full

@@ -13,9 +13,12 @@ from pathlib import Path
 
 from fastapi import Request
 
-from tinyagentos.agent_names import holds_container, names_held_by_archive  # noqa: F401
+from tinyagentos.agent_names import (  # noqa: F401 - re-exported for the routes
+    RESTORE_NAME,
+    holds_container,
+    names_held_by_archive,
+)
 from tinyagentos.config import release_agent_slug, reserve_agent_slug, save_config_locked
-from tinyagentos.containers import kept
 from tinyagentos.routes.agent_remove import (  # noqa: F401 - re-exported for the routes
     _revoke_gateway_keys,
     archive_agent_fully,
@@ -24,6 +27,8 @@ from tinyagentos.routes.agent_restore_kept import (
     NEVER_HAD_A_CONTAINER,
     RestoreUndo,
     check_kept_container,
+    current_container,
+    finish_kept,
 )
 
 logger = logging.getLogger(__name__)
@@ -115,7 +120,8 @@ async def _restore_archived(request: Request, archive_id: str):
     # ``container_name`` (set by the archive path, and may be the legacy
     # ``taos-<slug>`` form); fall back to the derived name for entries written
     # before that field existed.
-    container = entry.get("container_name") or f"taos-agent-{desired_slug}"
+    recorded = entry.get("container_name") or f"taos-agent-{desired_slug}"
+    container = await current_container(entry, recorded)
 
     # Reserve a unique slug for this restore path. This prevents concurrent
     # deploy/import/restore paths from picking the same name.
@@ -132,7 +138,7 @@ async def _restore_archived(request: Request, archive_id: str):
         # 1) Restore snapshot. Container must be stopped (archive left it
         #    stopped). A kept container is only checked: it IS the archive.
         if kept_container:
-            found, refusal = await check_kept_container(entry, container)
+            _found, refusal = await check_kept_container(entry, container)
             if refusal is not None:
                 return refusal
             snap_result = {"success": True}
@@ -191,8 +197,16 @@ async def _restore_archived(request: Request, archive_id: str):
         #    stops the restore: the record must not name a missing container.
         rename_ok = True
         target_container = container
-        if final_slug != desired_slug:
+        if final_slug != desired_slug or container != recorded:
             target_container = f"taos-agent-{final_slug}"
+        if target_container != container:
+            # Saved first: when this restore is interrupted after the rename,
+            # the next one (or Purge) still finds the container.
+            entry[RESTORE_NAME] = target_container
+            try:
+                await save_config_locked(config, config.config_path)
+            except Exception as exc:  # noqa: BLE001
+                return await undo.fail(f"restore failed: config save failed: {exc}")
             try:
                 rename_result = await rename_container(container, target_container)
                 failure = None if rename_result.get("success") else rename_result.get("output")
@@ -217,18 +231,6 @@ async def _restore_archived(request: Request, archive_id: str):
             except Exception:
                 pass
 
-        # 4b) A kept container gives up its marks and gets its autostart back.
-        if kept_container:
-            undo.will_unmark(found)
-            try:
-                await kept.unmark_kept(
-                    target_container, autostart_before=entry.get("autostart_before"),
-                )
-            except Exception as exc:  # noqa: BLE001
-                return await undo.fail(
-                    f"restore failed: could not remove the archive marks: {exc}"
-                )
-
         # 8) Move config entry from archived_agents back to agents BEFORE
         #    starting the container. The restored agent's local token is bound
         #    to the canonical id, so the middleware looks up the CURRENT config
@@ -243,19 +245,21 @@ async def _restore_archived(request: Request, archive_id: str):
         if new_key is not None:
             restored["llm_key"] = new_key
 
-        # Save original state for rollback on save failure
-        original_agents = list(config.agents)
-        original_archived = list(config.archived_agents)
-
         config.agents.append(restored)
         config.archived_agents = [a for a in config.archived_agents if a.get("id") != archive_id]
         try:
             await save_config_locked(config, config.config_path)
         except Exception as exc:  # noqa: BLE001
-            # Roll back in-memory mutations before returning 500
-            config.agents = original_agents
-            config.archived_agents = original_archived
+            # Take back only this agent: others may have changed meanwhile.
+            config.agents = [a for a in config.agents if a is not restored]
+            if not any(a is entry for a in config.archived_agents):
+                config.archived_agents.append(entry)
             return await undo.fail(f"restore failed: config save failed: {exc}")
+
+        # 8b) Only now does a kept container give up its marks and get its
+        #     autostart back. Interrupted before the save, it is still a
+        #     complete archive and Restore can be run again.
+        warning = await finish_kept(target_container, entry) if kept_container else None
 
         # 3) Start container.
         if not was_failed:
@@ -340,7 +344,7 @@ async def _restore_archived(request: Request, archive_id: str):
         if _deploy_tasks is not None:
             _deploy_tasks.pop(final_slug, None)
 
-        return {
+        result = {
             "status": "restored",
             "id": archive_id,
             "name": final_slug,
@@ -348,6 +352,9 @@ async def _restore_archived(request: Request, archive_id: str):
             "container_renamed": rename_ok,
             "new_llm_key": new_key is not None,
         }
+        if warning:
+            result["warning"] = warning
+        return result
     finally:
         # Release the reservation once the entry is appended (or the restore
         # failed before config mutation) so a later deploy can reuse the name.
@@ -385,6 +392,7 @@ async def purge_archived(request: Request, archive_id: str):
     # 1) Destroy container (destroys all snapshots too in incus).
     #    "not found" is fine — container may already be gone.
     if container_name:
+        container_name = await current_container(entry, container_name)
         try:
             await destroy_container(container_name)
         except Exception:

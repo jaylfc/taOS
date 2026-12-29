@@ -5,6 +5,7 @@ import logging
 
 from fastapi.responses import JSONResponse
 
+from tinyagentos.agent_names import RESTORE_NAME
 from tinyagentos.config import save_config_locked
 from tinyagentos.containers import kept
 
@@ -33,35 +34,58 @@ async def check_kept_container(entry: dict, container: str):
     return found, None
 
 
+async def current_container(entry: dict, recorded: str) -> str:
+    """The name the entry's container has now.
+
+    A restore that was interrupted after its rename leaves the container under
+    the name saved in ``restore_name``. *recorded* wins unless it is not there
+    (or, for a kept container, is not this archive).
+    """
+    renamed = entry.get(RESTORE_NAME)
+    if not renamed or renamed == recorded:
+        return recorded
+    for name in (recorded, renamed):
+        found = await kept.lookup([name])
+        if isinstance(found, kept.Found) and (
+            not entry.get("kept_container")
+            or found.config.get(kept.ARCHIVE_ID) == entry.get("id")
+        ):
+            return name
+    return recorded
+
+
+async def finish_kept(container: str, entry: dict) -> str | None:
+    """Take the marks off a container whose agent is live again and put its
+    autostart back. Returns what could not be done, for the answer."""
+    try:
+        await kept.unmark_kept(container, autostart_before=entry.get("autostart_before"))
+    except Exception as exc:  # noqa: BLE001 - reported to the caller
+        logger.error("restore: could not remove the archive marks of %s: %s", container, exc)
+        return (
+            "The agent is restored, but its container could not be fully reset "
+            f"and may stay off after a restart of the machine: {exc}"
+        )
+    return None
+
+
 class RestoreUndo:
-    """What to take back while the entry has not yet left the archive."""
+    """What to take back while the entry has not yet left the archive.
+
+    The archive marks are not part of it: they stay on until the settings that
+    list the agent as live are saved.
+    """
 
     def __init__(self, config, entry: dict, container: str):
         self.config = config
         self.entry = entry
         self.original_name = container
         self.name = container  # the container's current name
-        self.marks: dict = {}  # set once the marks may have been removed
-        self.project = ""
         self.revoke = None  # takes back the credentials minted for the restore
 
-    def will_unmark(self, found: kept.Found) -> None:
-        self.project = found.project
-        self.marks = {
-            key: found.config[key]
-            for key in (*kept.MARKS, kept.AUTOSTART) if key in found.config
-        }
-
     async def fail(self, error: str, status_code: int = 500) -> JSONResponse:
-        """Put the marks and the container name back, then answer *error*."""
+        """Put the container name back, then answer *error*."""
         from tinyagentos.containers import rename_container
 
-        if self.marks:
-            try:
-                await kept.set_values(self.name, self.project, self.marks)
-            except Exception as exc:  # noqa: BLE001 - reported to the caller
-                logger.error("restore: could not put the marks back on %s: %s", self.name, exc)
-                error += f" The archive marks could not be put back: {exc}."
         if self.name != self.original_name:
             try:
                 result = await rename_container(self.name, self.original_name)

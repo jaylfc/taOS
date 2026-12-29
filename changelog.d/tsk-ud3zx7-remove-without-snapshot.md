@@ -14,6 +14,12 @@
 - **Restore** of a half made agent brings it back as failed without starting it,
   and a restore that fails keeps the archive so that it can be tried again.
   Restoring an agent that never had a container now says so.
+- **A restore that is interrupted**, for example by a restart of the service, can
+  be run again. If the container's autostart cannot be put back, the agent is
+  restored and the answer carries a warning. Restore now also works when the
+  container is in another project than the default one.
+- **Removing two agents at the same time:** when one of the two fails, the other
+  no longer comes back into the list.
 - **Purging** an archive that never had a container no longer deletes the
   container of a later agent with the same name.
 
