@@ -4,31 +4,26 @@ import { MachineLabel } from "@/components/MachineLabel";
 import { MEMORY_TIER_INFO, bestMemoryTierForDevice } from "./memory-tiers";
 import type { MemoryWizardStepProps } from "./MemoryWizardStep";
 
-export function MemoryPicker({
-  setMemoryPlugin,
-  memoryDeviceId,
-  setMemoryDeviceId,
-  memoryTierId,
-  setMemoryTierId,
-  memoryInstallTargets,
-  memoryDevicesLoaded,
-  memorySetupTaskId,
-  memorySetupState,
-  memorySetupMsg,
-  memorySetupError,
-  memorySkipModels,
-  setMemorySkipModels,
-  handleSetup,
-  isRunning,
-}: MemoryWizardStepProps & { handleSetup: () => void; isRunning: boolean }) {
+export function MemoryPicker({ w, onSkip }: MemoryWizardStepProps) {
+  const {
+    memoryDeviceId,
+    setMemoryDeviceId,
+    memoryTierId,
+    setMemoryTierId,
+    memoryInstallTargets,
+    memoryDevicesLoaded,
+    memorySkipModels,
+    setMemorySkipModels,
+    memorySetup,
+  } = w;
+  const { taskId, state, msg, error, lost, start } = memorySetup;
+  const failed = state === "failed";
   // Full picker mode (no default, or user clicked Change)
   const selectedDevice = memoryInstallTargets.find(t => t.name === memoryDeviceId);
   const bestTier = selectedDevice ? bestMemoryTierForDevice(selectedDevice.tier_id) : null;
 
   return (
     <div className="space-y-4">
-      <span className="block text-xs text-shell-text-secondary">Memory Layer</span>
-
       {/* Device picker */}
       <div>
         <Label className="mb-1.5 block text-xs">Device</Label>
@@ -100,15 +95,23 @@ export function MemoryPicker({
       {/* Setup button + progress */}
       {memoryDeviceId && memoryTierId && (
         <div className="space-y-2">
-          {!memorySetupTaskId && (
+          {(taskId || failed) && (
+            <div className={`px-3 py-2 rounded-lg text-xs ${
+              state === "done"
+                ? "bg-[var(--color-shell-hue-green)]/10 border border-[var(--color-shell-hue-green)]/30 text-[var(--color-shell-hue-green)]"
+                : failed
+                  ? "bg-shell-danger/10 border border-shell-danger/30 text-[var(--color-shell-hue-red)]"
+                  : "bg-shell-bg-deep border border-shell-border text-shell-text-secondary"
+            }`} role="status" aria-live="polite">
+              {msg || "Working…"}
+              {error && <div className="mt-1 text-[var(--color-shell-hue-red)]">{error}</div>}
+              {lost && <div className="mt-1">The progress cannot be read at the moment. Still trying.</div>}
+            </div>
+          )}
+          {(!taskId || failed) && (
             <>
-              <PillButton
-                variant="primary"
-                className="w-full"
-                onClick={handleSetup}
-                disabled={isRunning}
-              >
-                Set up memory layer
+              <PillButton variant="primary" className="w-full" onClick={start}>
+                {failed ? "Try again" : "Set up memory layer"}
               </PillButton>
               <label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs text-shell-text-secondary">
                 <input
@@ -121,25 +124,13 @@ export function MemoryPicker({
               </label>
             </>
           )}
-          {memorySetupTaskId && (
-            <div className={`px-3 py-2 rounded-lg text-xs ${
-              memorySetupState === "done"
-                ? "bg-[var(--color-shell-hue-green)]/10 border border-[var(--color-shell-hue-green)]/30 text-[var(--color-shell-hue-green)]"
-                : memorySetupState === "failed"
-                  ? "bg-shell-danger/10 border border-shell-danger/30 text-[var(--color-shell-hue-red)]"
-                  : "bg-shell-bg-deep border border-shell-border text-shell-text-secondary"
-            }`} role="status" aria-live="polite">
-              {memorySetupMsg || "Working…"}
-              {memorySetupError && <div className="mt-1 text-[var(--color-shell-hue-red)]">{memorySetupError}</div>}
-            </div>
-          )}
         </div>
       )}
 
       {/* Skip link */}
       <button
         type="button"
-        onClick={() => setMemoryPlugin(null)}
+        onClick={onSkip}
         className="inline-flex min-h-9 items-center rounded-full px-2 text-[13px] font-semibold text-accent-strong outline-none hover:bg-shell-surface-active focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11"
       >
         Skip memory for this agent

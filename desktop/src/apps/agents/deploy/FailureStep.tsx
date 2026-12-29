@@ -8,8 +8,7 @@ import type { DeployWizardState } from "./use-deploy-wizard";
 export function FailureStep({ w }: { w: DeployWizardState }) {
   const { onWorkerFailure, setOnWorkerFailure, fallbackModels, setFallbackModels, fallbackModelOpen, setFallbackModelOpen, models, modelsLoaded, modelsComplete, selectedModel, kvQuantOptions, kvCacheQuantK, setKvCacheQuantK, kvCacheQuantV, setKvCacheQuantV, kvCacheQuantBoundaryLayers, setKvCacheQuantBoundaryLayers } = w;
   return (
-            <div className="space-y-4">
-              <span className="block text-xs text-shell-text-secondary mb-2">Worker Failure Policy</span>
+            <div role="group" aria-label="Worker Failure Policy" className="space-y-4">
               <div>
                 <label htmlFor="agent-failure-policy" className={`${HEADING} mb-1.5 block`}>
                   On worker failure

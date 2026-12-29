@@ -4,8 +4,7 @@ import type { DeployWizardState } from "./use-deploy-wizard";
 export function FrameworkStep({ w }: { w: DeployWizardState }) {
   const { frameworks, selectedFramework, setSelectedFramework, experimentalAcknowledged, setExperimentalAcknowledged, devMode, setDevMode, recommendedFramework } = w;
   return (
-            <div className="space-y-2">
-              <span className="block text-xs text-shell-text-secondary mb-2">Select Framework</span>
+            <div role="group" aria-label="Select Framework" className="space-y-2">
               {frameworks
                 .map((fw) => {
                   const isExperimental = fw.verification_status === "experimental";

@@ -10,13 +10,12 @@ export function ReviewStep({
   secrets: SecretRow[];
 }) {
   return (
-            <div className="space-y-3">
-              <span className="block text-xs text-shell-text-secondary mb-2">Review Import</span>
+            <div role="group" aria-label="Review Import" className="space-y-3">
               <div className="rounded-lg bg-shell-bg-deep border border-shell-border divide-y divide-shell-border">
                 {[
                   ["Framework", "Hermes"],
-                  ["Bundle", bundle ? `${bundle.name} (${formatBundleSize(bundle.size)})` : "unknown"],
-                  ["Name", customSlug || name.trim() || "unknown"],
+                  ["Bundle", bundle ? `${bundle.name} (${formatBundleSize(bundle.size)})` : "No file chosen"],
+                  ["Name", customSlug || name.trim() || "Not set"],
                   ["Model", model.trim() || "From bundle"],
                   ["Secrets", `${secrets.filter((r) => r.key.trim()).length} provided`],
                 ].map(([label, value]) => (

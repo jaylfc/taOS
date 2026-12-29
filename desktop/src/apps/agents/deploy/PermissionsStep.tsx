@@ -4,8 +4,7 @@ import type { DeployWizardState } from "./use-deploy-wizard";
 export function PermissionsStep({ w }: { w: DeployWizardState }) {
   const { canReadUserMemory, setCanReadUserMemory } = w;
   return (
-            <div className="space-y-4">
-              <span className="block text-xs text-shell-text-secondary mb-2">Permissions</span>
+            <div role="group" aria-label="Permissions" className="space-y-4">
               <label
                 htmlFor="agent-user-memory"
                 className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${

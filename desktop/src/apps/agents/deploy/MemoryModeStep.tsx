@@ -2,32 +2,26 @@ import { MemoryWizardStep } from "./MemoryWizardStep";
 import type { DeployWizardState } from "./use-deploy-wizard";
 
 export function MemoryModeStep({ w }: { w: DeployWizardState }) {
-  const { memoryMode, setMemoryMode, memoryPlugin, setMemoryPlugin, memoryDeviceId, setMemoryDeviceId, memoryTierId, setMemoryTierId, memoryDefault, setMemoryDefault, memoryInstallTargets, setMemoryInstallTargets, memoryDevicesLoaded, setMemoryDevicesLoaded, memorySetupTaskId, setMemorySetupTaskId, memorySetupState, setMemorySetupState, memorySetupMsg, setMemorySetupMsg, memorySetupError, setMemorySetupError, memoryPickerMode, setMemoryPickerMode, memorySkipModels, setMemorySkipModels } = w;
+  const { memoryMode, setMemoryMode } = w;
   return (
             <div className="space-y-4">
-              <span className="block text-xs text-shell-text-secondary mb-2">Memory Mode</span>
-              <div className="grid grid-cols-3 gap-2">
+              <div role="group" aria-label="Memory mode" className="grid grid-cols-3 gap-2">
                 {([
                   ["both", "Both", "Framework memory + taOSmd"],
                   ["framework", "Framework only", "Native memory, no taOSmd"],
                   ["taosmd", "taOSmd only", "Durable shared memory"],
                 ] as const).map(([value, label, desc]) => {
-                  const needsTaosmd = value === "both" || value === "taosmd";
-                  const disabled = needsTaosmd && memoryPlugin === null;
-                  const selected = (memoryPlugin === null ? "framework" : memoryMode) === value;
+                  const selected = memoryMode === value;
                   return (
                     <button
                       key={value}
                       type="button"
                       onClick={() => setMemoryMode(value)}
-                      disabled={disabled}
-                      title={disabled ? "needs the taOSmd memory layer" : undefined}
+                      aria-pressed={selected}
                       className={`p-2.5 rounded-lg border text-left transition-colors ${
-                        disabled
-                          ? "border-shell-border bg-shell-bg-deep opacity-50 cursor-not-allowed"
-                          : selected
-                            ? "border-accent bg-accent/10"
-                            : "border-shell-border bg-shell-bg-deep hover:bg-shell-surface-active"
+                        selected
+                          ? "border-accent bg-accent/10"
+                          : "border-shell-border bg-shell-bg-deep hover:bg-shell-surface-active"
                       }`}
                     >
                       <div className="text-xs font-semibold">{label}</div>
@@ -46,32 +40,7 @@ export function MemoryModeStep({ w }: { w: DeployWizardState }) {
               {memoryMode !== "framework" && (
                 <div className="border-t border-shell-border pt-3">
                   <span className="block text-xs text-shell-text-secondary mb-2">Memory Layer</span>
-                  <MemoryWizardStep
-                    memoryPlugin={memoryPlugin}
-                    setMemoryPlugin={setMemoryPlugin}
-                    memoryDeviceId={memoryDeviceId}
-                    setMemoryDeviceId={setMemoryDeviceId}
-                    memoryTierId={memoryTierId}
-                    setMemoryTierId={setMemoryTierId}
-                    memoryDefault={memoryDefault}
-                    setMemoryDefault={setMemoryDefault}
-                    memoryInstallTargets={memoryInstallTargets}
-                    setMemoryInstallTargets={setMemoryInstallTargets}
-                    memoryDevicesLoaded={memoryDevicesLoaded}
-                    setMemoryDevicesLoaded={setMemoryDevicesLoaded}
-                    memorySetupTaskId={memorySetupTaskId}
-                    setMemorySetupTaskId={setMemorySetupTaskId}
-                    memorySetupState={memorySetupState}
-                    setMemorySetupState={setMemorySetupState}
-                    memorySetupMsg={memorySetupMsg}
-                    setMemorySetupMsg={setMemorySetupMsg}
-                    memorySetupError={memorySetupError}
-                    setMemorySetupError={setMemorySetupError}
-                    memoryPickerMode={memoryPickerMode}
-                    setMemoryPickerMode={setMemoryPickerMode}
-                    memorySkipModels={memorySkipModels}
-                    setMemorySkipModels={setMemorySkipModels}
-                  />
+                  <MemoryWizardStep w={w} onSkip={() => setMemoryMode("framework")} />
                 </div>
               )}
             </div>

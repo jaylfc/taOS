@@ -44,10 +44,10 @@ export function DetailsStep({
                   return (
                     <>
                       <div className="text-xs opacity-60 mt-1">
-                        Slug: <code>{slug || "unknown"}</code>{" "}
+                        Slug: <code>{slug || "none yet"}</code>{" "}
                         {!slug && (
                           <span>
-                            (this name has no Latin letters -- click "edit" to
+                            (this name has no Latin letters: click "edit" to
                             set a slug yourself, or the agent name will be
                             rejected){" "}
                           </span>

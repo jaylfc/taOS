@@ -30,8 +30,7 @@ export function BundleStep({ bundle, setBundle }: { bundle: File | null; setBund
   }
 
   return (
-            <div className="space-y-3">
-              <span className="block text-xs text-shell-text-secondary mb-2">Profile Bundle</span>
+            <div role="group" aria-label="Profile Bundle" className="space-y-3">
 
               {/* How to get your bundle */}
               <div className="rounded-lg border border-shell-border bg-shell-bg-deep px-4 py-3 space-y-2.5">
@@ -55,7 +54,7 @@ export function BundleStep({ bundle, setBundle }: { bundle: File | null; setBund
                   </button>
                 </div>
                 <p className="text-xs text-shell-text-tertiary leading-relaxed">
-                  Your API keys are not in the bundle by design, so you'll add those in the Secrets step.
+                  Your API keys are not in the bundle by design, so you'll add those in the Details step.
                 </p>
                 <a
                   href={HERMES_DOCS_URL}
@@ -134,10 +133,6 @@ export function BundleStep({ bundle, setBundle }: { bundle: File | null; setBund
               {bundle && !bundleCheck.ok && bundleCheck.error && (
                 <p className="text-xs text-[var(--color-shell-hue-red)]" role="alert">{bundleCheck.error}</p>
               )}
-
-              <p className="text-xs text-shell-text-tertiary">
-                Secrets are not included in the bundle by design, so you'll supply them in the next step.
-              </p>
             </div>
   );
 }

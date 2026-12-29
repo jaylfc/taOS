@@ -5,13 +5,12 @@ import type { DeployWizardState } from "./use-deploy-wizard";
 export function ReviewStep({ w }: { w: DeployWizardState }) {
   const { name, color, emoji, frameworks, selectedFramework, models, selectedModel, modelsComplete, memoryPlugin, memoryTierId, memoryDeviceId, memoryMode, memory, cpus, canReadUserMemory, onWorkerFailure, fallbackModels, kvQuantOptions, kvCacheQuantK, kvCacheQuantV, kvCacheQuantBoundaryLayers } = w;
   return (
-            <div className="space-y-3">
-              <span className="block text-xs text-shell-text-secondary mb-2">Review Configuration</span>
+            <div role="group" aria-label="Review Configuration" className="space-y-3">
               <div className="rounded-lg bg-shell-bg-deep border border-shell-border divide-y divide-shell-border">
                 {[
                   ["Name", name],
                   ["Color", color],
-                  ["Emoji", emoji.trim() || "unknown"],
+                  ["Emoji", emoji.trim() || "None"],
                   ["Framework", frameworks.find((f) => f.id === selectedFramework)?.name ?? selectedFramework],
                   ["Model", models.find((m) => m.id === selectedModel)?.name ?? selectedModel],
                   ["Memory layer", memoryPlugin === null ? "Skipped" : memoryTierId ? `taOSmd · ${memoryTierId} on ${memoryDeviceId}` : "taOSmd (global default)"],

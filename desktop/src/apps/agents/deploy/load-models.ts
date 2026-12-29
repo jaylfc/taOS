@@ -64,13 +64,13 @@ export async function loadDeployModels(
         });
       } catch { complete = false; }
 
-      // Fetch cloud provider models from LiteLLM's /v1/models passthrough,
+      // Fetch cloud provider models from the in-process model gateway (/api/providers/models),
       // this is the authoritative list of what the proxy actually routes,
       // so it stays in sync with provider config reloads and catches models
       // that /api/providers misses (e.g. kilocode's "kilo-auto/free" alias
       // when the upstream /models probe failed but the yaml seed registered).
       // We fetch /api/providers in parallel to build an id→provider-name
-      // map so each LiteLLM entry still surfaces under the right group.
+      // map so each gateway entry still surfaces under the right group.
       const cloudModels: Model[] = [];
       try {
         const [modelsRes, providersRes] = await Promise.all([
@@ -121,7 +121,7 @@ export async function loadDeployModels(
               }
             }
           }
-        } catch { complete = false; /* treat providers as empty, still render what LiteLLM knows */ }
+        } catch { complete = false; /* treat providers as empty, still render what the gateway knows */ }
 
         const mct = modelsRes.headers.get("content-type") ?? "";
         if (!modelsRes.ok || !mct.includes("application/json")) complete = false;
@@ -135,11 +135,11 @@ export async function loadDeployModels(
           for (const entry of data) {
             const mid = entry?.id;
             if (!mid || typeof mid !== "string") continue;
-            // Skip the internal alias entries LiteLLM exposes for routing
+            // Skip the internal alias entries the gateway lists for routing
             // defaults, they'd show up as a confusing "default" entry.
             if (mid === "default" || mid === "taos-embedding-default") continue;
             const provider = providerByModelId.get(mid);
-            if (!provider) continue; // not a known provider, LiteLLM internal alias
+            if (!provider) continue; // not a known provider, internal alias
             const key = `${provider.kind}:${provider.name}:${mid}`;
             if (seen.has(key)) continue;
             seen.add(key);

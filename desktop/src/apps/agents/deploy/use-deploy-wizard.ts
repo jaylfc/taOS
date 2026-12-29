@@ -5,6 +5,7 @@ import { useProcessStore } from "@/stores/process-store";
 import { getApp } from "@/registry/app-registry";
 import { COLORS } from "../constants";
 import { useDeployCatalog } from "./use-deploy-catalog";
+import { useMemorySetup } from "./use-memory-setup";
 
 export const STEPS = ["Persona", "Name & Color", "Framework", "Model", "Memory", "Permissions", "Failure Policy", "Review"];
 
@@ -46,7 +47,6 @@ export function useDeployWizard(open: boolean, onClose: (deployed?: boolean) => 
   };
   // Step 4, Memory layer
   // null = no choice yet (show picker); "taosmd" = enabled; null plugin = skipped
-  const [memoryPlugin, setMemoryPlugin] = useState<"taosmd" | null>("taosmd");
   const [memoryMode, setMemoryMode] = useState<"both" | "framework" | "taosmd">("both");
   const [memoryDeviceId, setMemoryDeviceId] = useState<string | null>(null);
   const [memoryTierId, setMemoryTierId] = useState<string | null>(null);
@@ -54,29 +54,12 @@ export function useDeployWizard(open: boolean, onClose: (deployed?: boolean) => 
   const [memoryDefault, setMemoryDefault] = useState<{ device_id: string; tier_id: string; tier_name: string; models_skipped?: boolean } | null | "none">(null);
   const [memoryInstallTargets, setMemoryInstallTargets] = useState<Array<{ name: string; friendly_name: string; tier_id: string }>>([]);
   const [memoryDevicesLoaded, setMemoryDevicesLoaded] = useState(false);
-  const [memorySetupTaskId, setMemorySetupTaskId] = useState<string | null>(null);
-  const [memorySetupState, setMemorySetupState] = useState<string>("pending");
-  const [memorySetupMsg, setMemorySetupMsg] = useState<string>("");
-  const [memorySetupError, setMemorySetupError] = useState<string | null>(null);
   const [memoryPickerMode, setMemoryPickerMode] = useState<"default" | "picker">("default");
   const [memorySkipModels, setMemorySkipModels] = useState(false);
 
-  // When the taOSmd memory layer is skipped, the only coherent mode is
-  // "framework". "both" and "taosmd" modes require the taOSmd plugin, so snap
-  // the mode whenever the plugin is null. This makes the pair unrepresentable
-  // instead of surfacing a 400 at deploy time.
-  useEffect(() => {
-    if (memoryPlugin === null) {
-      setMemoryMode("framework");
-    }
-  }, [memoryPlugin]);
-
-  // When memory_mode is "framework", the taOSmd plugin must be disabled.
-  useEffect(() => {
-    if (memoryMode === "framework" && memoryPlugin !== null) {
-      setMemoryPlugin(null);
-    }
-  }, [memoryMode]);
+  // The mode says whether the taOSmd layer is used, so the two cannot disagree.
+  const memoryPlugin = memoryMode === "framework" ? null : ("taosmd" as const);
+  const memorySetup = useMemorySetup(memoryDeviceId, memoryTierId, memorySkipModels);
 
   // Step 5, Permissions
   const [canReadUserMemory, setCanReadUserMemory] = useState(false);
@@ -114,16 +97,12 @@ export function useDeployWizard(open: boolean, onClose: (deployed?: boolean) => 
       setSelectedModel("");
       setMemory("");
       setCpus("");
-      setMemoryPlugin("taosmd");
       setMemoryMode("both");
       setMemoryDeviceId(null);
       setMemoryTierId(null);
       setMemoryDefault(null);
       setMemoryInstallTargets([]);
-      setMemorySetupTaskId(null);
-      setMemorySetupState("pending");
-      setMemorySetupMsg("");
-      setMemorySetupError(null);
+      memorySetup.reset();
       setMemoryPickerMode("default");
       setCanReadUserMemory(false);
       setOnWorkerFailure("pause");
@@ -160,7 +139,7 @@ export function useDeployWizard(open: boolean, onClose: (deployed?: boolean) => 
     // Step 4 (Memory): always advanceable, user can skip
     if (step === 4) {
       // Block only while a setup task is actively running
-      if (memorySetupTaskId && memorySetupState !== "done" && memorySetupState !== "failed") return false;
+      if (memoryPlugin && memorySetup.running && !memorySetup.lost) return false;
       return true;
     }
     return true;
@@ -174,7 +153,7 @@ export function useDeployWizard(open: boolean, onClose: (deployed?: boolean) => 
     setDeployError(null);
     try {
       const memMb = memory ? parseInt(memory, 10) : null;
-      const memoryLimit = memMb === null ? null : memMb >= 1024 ? `${Math.round(memMb / 1024)}GB` : `${memMb}MB`;
+      const memoryLimit = memMb === null ? null : memMb % 1024 === 0 ? `${memMb / 1024}GB` : `${memMb}MB`;
       const res = await fetch("/api/agents/deploy", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -227,10 +206,9 @@ export function useDeployWizard(open: boolean, onClose: (deployed?: boolean) => 
     color, setColor, emoji, setEmoji, selectedFramework, setSelectedFramework,
     experimentalAcknowledged, setExperimentalAcknowledged, devMode, setDevMode,
     selectedModel, setSelectedModel, memory, setMemory, cpus, setCpus, openProvidersApp,
-    memoryPlugin, setMemoryPlugin, memoryMode, setMemoryMode, memoryDeviceId, setMemoryDeviceId,
+    memoryPlugin, memorySetup, memoryMode, setMemoryMode, memoryDeviceId, setMemoryDeviceId,
     memoryTierId, setMemoryTierId, memoryDefault, setMemoryDefault, memoryInstallTargets, setMemoryInstallTargets,
-    memoryDevicesLoaded, setMemoryDevicesLoaded, memorySetupTaskId, setMemorySetupTaskId,
-    memorySetupState, setMemorySetupState, memorySetupMsg, setMemorySetupMsg, memorySetupError, setMemorySetupError,
+    memoryDevicesLoaded, setMemoryDevicesLoaded, 
     memoryPickerMode, setMemoryPickerMode, memorySkipModels, setMemorySkipModels,
     canReadUserMemory, setCanReadUserMemory, onWorkerFailure, setOnWorkerFailure,
     fallbackModels, setFallbackModels, fallbackModelOpen, setFallbackModelOpen,

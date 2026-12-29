@@ -1,9 +1,8 @@
 /**
  * DeployWizard — memory mode + plugin pair coherence (tsk-m23asr).
  *
- * Verifies that skipping the taOSmd memory layer makes the "both" and
- * "taosmd" memory_mode buttons unselectable (disabled) and that the
- * wizard cannot produce the incoherent pair (null plugin + both/taosmd
+ * Verifies that the mode alone decides whether the taOSmd layer is used, so
+ * that every mode stays choosable and the wizard cannot produce the incoherent pair (null plugin + both/taosmd
  * mode) that the server rejects with a 400.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -169,7 +168,7 @@ async function advanceToMemoryStep() {
   fireEvent.click(screen.getByRole("button", { name: /next/i }));
 
   // Step 4: Memory — wait for the Memory Mode heading
-  await waitFor(() => screen.getByText("Memory Mode"));
+  await waitFor(() => screen.getByRole("group", { name: "Memory mode" }));
 }
 
 describe("DeployWizard — memory mode/plugin pair coherence", () => {
@@ -190,61 +189,31 @@ describe("DeployWizard — memory mode/plugin pair coherence", () => {
     expect(taosmdBtn).not.toBeDisabled();
   });
 
-  it("disables both and taosmd mode buttons after clicking Skip memory", async () => {
+  it("keeps all three modes choosable after Skip, and both sides of the pair agree", async () => {
     await advanceToMemoryStep();
 
-    // Click "Skip memory for this agent" inside the MemoryWizardStep.
-    const skipLink = await screen.findByText(/skip memory for this agent/i);
-    fireEvent.click(skipLink);
+    fireEvent.click(await screen.findByText(/skip memory for this agent/i));
 
-    // After the useEffect snaps memoryMode to "framework", both and taosmd
-    // buttons must be disabled, and "framework only" must be selected.
-    const bothBtn = screen.getByText("Both").closest("button")!;
-    const taosmdBtn = screen.getByText("taOSmd only").closest("button")!;
-    const fwBtn = screen.getByText("Framework only").closest("button")!;
+    const button = (name: string) => screen.getByText(name).closest("button")!;
+    expect(button("Framework only")).toHaveAttribute("aria-pressed", "true");
+    for (const name of ["Both", "Framework only", "taOSmd only"]) expect(button(name)).not.toBeDisabled();
+    expect(screen.queryByText(/skip memory for this agent/i)).toBeNull();
 
-    await waitFor(() => {
-      expect(bothBtn).toBeDisabled();
-      expect(taosmdBtn).toBeDisabled();
-    });
-    expect(bothBtn).toHaveAttribute("title", "needs the taOSmd memory layer");
-    expect(taosmdBtn).toHaveAttribute("title", "needs the taOSmd memory layer");
-    expect(fwBtn).not.toBeDisabled();
+    fireEvent.click(button("Both"));
+    expect(await screen.findByText(/skip memory for this agent/i)).toBeInTheDocument();
   });
 
-  it("does not allow selecting a disabled mode button via click", async () => {
+  it.each([
+    ["Framework only", null, "framework"],
+    ["Both", "taosmd", "both"],
+    ["taOSmd only", "taosmd", "taosmd"],
+  ] as const)("posts a pair the server accepts for %s", async (label, plugin, mode) => {
     await advanceToMemoryStep();
-
-    const skipLink = await screen.findByText(/skip memory for this agent/i);
-    fireEvent.click(skipLink);
-
-    const bothBtn = screen.getByText("Both").closest("button")!;
-    await waitFor(() => expect(bothBtn).toBeDisabled());
-
-    // Clicking a disabled button must not change the mode.
-    fireEvent.click(bothBtn);
-    await waitFor(() => {
-      const fwBtn = screen.getByText("Framework only").closest("button")!;
-      expect(fwBtn).toHaveClass("border-accent");
-    });
-  });
-
-  it("snaps the selected mode to framework after clicking Skip memory", async () => {
-    await advanceToMemoryStep();
-
-    // Initially "Both" is selected (default mode).
-    const bothBtn = screen.getByText("Both").closest("button")!;
-    expect(bothBtn).toHaveClass("border-accent");
-
-    // Click "Skip memory for this agent".
-    const skipLink = await screen.findByText(/skip memory for this agent/i);
-    fireEvent.click(skipLink);
-
-    // After the useEffect snaps memoryMode to "framework", the
-    // "Framework only" button must be the selected one.
-    const fwBtn = screen.getByText("Framework only").closest("button")!;
-    await waitFor(() => {
-      expect(fwBtn).toHaveClass("border-accent");
-    });
+    fireEvent.click(screen.getByText(label).closest("button")!);
+    for (let i = 0; i < 3; i++) fireEvent.click(screen.getByRole("button", { name: /next|deploy agent/i }));
+    fireEvent.click(screen.getByRole("button", { name: /deploy agent/i }));
+    await waitFor(() => expect(makeFetch.mock.calls.some(([u]) => String(u) === "/api/agents/deploy")).toBe(true));
+    const call = makeFetch.mock.calls.find(([u]) => String(u) === "/api/agents/deploy") as unknown as [string, RequestInit];
+    expect(JSON.parse(String(call[1].body))).toMatchObject({ memory_plugin: plugin, memory_mode: mode });
   });
 });
