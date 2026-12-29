@@ -101,7 +101,7 @@ describe("the look folder", () => {
   });
 
   it("exports every part", () => {
-    for (const part of ["Avatar", "PersonRow", "GroupHeader", "PillButton", "RoundButton", "SearchField", "AskCard", "SideList", "PillTabs", "GroupCard"]) {
+    for (const part of ["Avatar", "PersonRow", "GroupHeader", "PillButton", "RoundButton", "SearchField", "AskCard", "SideList", "SideItem", "PillTabs", "GroupCard"]) {
       expect(look).toHaveProperty(part);
     }
   });

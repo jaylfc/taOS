@@ -7,6 +7,7 @@ import {
   previewTheme,
   revertPreview,
   keepTheme,
+  onThemeKept,
   builtinConfig,
   APP_TYPE_INDICATOR_OPTIONS,
 } from "@/stores/theme-store";
@@ -57,6 +58,9 @@ export function ThemesPanel() {
         setThemes([...BUILTIN_THEMES]);
       });
   }, []);
+
+  // a theme kept anywhere (the Store has its own Apply) ends this preview
+  useEffect(() => onThemeKept(() => setPreviewId(null)), []);
 
   const handleSelect = (theme: InstalledTheme) => {
     // Revert goes back to the theme in use, not to whatever was previewed last.

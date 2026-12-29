@@ -50,7 +50,7 @@ describe("desktop and mobile Store plugin install state", () => {
 
   it("shows Uninstall for an installed npm plugin", () => {
     renderCard(plugin({ install_method: "npm", installed: true }));
-    expect(screen.getByRole("button", { name: "Uninstall Cloudflare MCP" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove Cloudflare MCP" })).toBeTruthy();
   });
 
   it("shows Install for a remote plugin that is not installed", () => {
@@ -79,8 +79,8 @@ describe("desktop and mobile Store plugin install state", () => {
         onInstall={() => {}}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
-    expect(screen.getByRole("button", { name: "Get Cloudflare MCP" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Plugins" }));
+    expect(screen.getByRole("button", { name: "Install Cloudflare MCP" })).toBeTruthy();
     expect(screen.getByRole("status", { name: "Hosted MCP installed" })).toBeTruthy();
   });
 });

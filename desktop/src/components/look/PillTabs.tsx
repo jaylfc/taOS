@@ -70,7 +70,7 @@ export function PillTabs({ id, label, tabs, active, onSelect, className }: PillT
             onClick={() => onSelect(t.id)}
             onKeyDown={(e) => move(e, i)}
             className={cn(
-              "h-[30px] shrink-0 whitespace-nowrap rounded-full px-3.5 text-[13px] font-semibold max-md:h-[38px]",
+              "h-[30px] shrink-0 whitespace-nowrap rounded-full px-3.5 text-[13px] font-semibold max-md:h-11",
               t.id === active ? "bg-shell-bg text-shell-text" : "text-shell-text/70 hover:text-shell-text",
               FOCUS_INSET, MOTION,
             )}

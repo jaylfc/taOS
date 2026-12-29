@@ -8,7 +8,7 @@
 - **Agents**: deploy or import agents (e.g. Hermes), configure, start, stop. Pick framework, model, and base images.
 - **Projects**: boards/docs; request access via auth-request.
 - **Files**: browse agent workspaces, user workspace, shared folders. Upload and download.
-- **Store**: one-click install of community apps, each in its own container on a safe port.
+- **Store**: one-click Get and Remove of community apps, each in a container on a safe port.
 - **Models**: see and pull local models; pin cloud models.
 - **Providers**: add cloud API keys (OpenAI, Anthropic, and compatible).
 - **Cluster**: pair other machines into the compute mesh with a six-digit code. Devices tab unpairs.
