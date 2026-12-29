@@ -7,3 +7,5 @@
 - The list tools work for a natively signed-in agent, and a configured agent name spelled like another agent's id reaches only its own list.
 - `request_decision` records a signed-in agent as the asker from its credential (its registry id); a `from_agent` argument from an agent is ignored. People keep naming the asker as before.
 - `taosctl lists order` sends the version each move is based on.
+
+- Questions an agent asks are recorded under its registry id, and every place that shows them (Decisions, the project page, the bell, the lock screen) shows its name. `GET /api/decisions`, one decision and its history carry `from_name` beside `from_agent`.

@@ -46,6 +46,15 @@ describe("ProjectDecisions", () => {
     vi.restoreAllMocks();
   });
 
+  it("shows the asker's name, not its registry id", async () => {
+    const asked = { ...pending, from_agent: "agent-7f3a", from_name: "mira" };
+    vi.stubGlobal("fetch", mockFetch({ "*": { ok: true, body: { items: [asked] } } }));
+    render(<ProjectDecisions projectId="p1" />);
+    await flush();
+    expect(screen.getByText("@mira")).toBeInTheDocument();
+    expect(screen.queryByText(/agent-7f3a/)).toBeNull();
+  });
+
   it("fetches decisions scoped to the project id", async () => {
     const fetchMock = mockFetch({
       "/api/decisions?project_id=prj-7": { ok: true, body: { items: [] } },
