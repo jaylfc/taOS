@@ -41,20 +41,27 @@ class SystemEventStore(BaseStore):
         )
         await self._db.commit()
 
-    async def list(self, limit: int = 100, kind: str | None = None) -> list[dict]:
+    async def list(
+        self, limit: int = 100, kind: str | None = None, target: str | None = None
+    ) -> list[dict]:
+        """Newest first. *target* keeps only events addressed to exactly that
+        target; the limit counts what is left after the filters."""
         limit = max(1, min(int(limit), 1000))
+        where: list[str] = []
+        params: list = []
         if kind is not None:
-            sql = (
-                "SELECT id, kind, source, targets, level, payload, ts, trace_id "
-                "FROM system_events WHERE kind = ? ORDER BY ts DESC LIMIT ?"
-            )
-            params = (kind, limit)
-        else:
-            sql = (
-                "SELECT id, kind, source, targets, level, payload, ts, trace_id "
-                "FROM system_events ORDER BY ts DESC LIMIT ?"
-            )
-            params = (limit,)
+            where.append("kind = ?")
+            params.append(kind)
+        if target is not None:
+            where.append("EXISTS (SELECT 1 FROM json_each(targets) WHERE value = ?)")
+            params.append(target)
+        sql = (
+            "SELECT id, kind, source, targets, level, payload, ts, trace_id "
+            "FROM system_events"
+            + (" WHERE " + " AND ".join(where) if where else "")
+            + " ORDER BY ts DESC LIMIT ?"
+        )
+        params.append(limit)
         async with self._db.execute(sql, params) as cursor:
             rows = await cursor.fetchall()
         return [
