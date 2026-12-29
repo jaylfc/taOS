@@ -2359,3 +2359,4 @@ Some routes act for the whole install or decide on a person's behalf.
 - `GET /api/preferences/taos_agent` never returns the model key; saving the namespace without it keeps it.
 - Chat canvas reads (`GET /api/canvas`, `GET /api/canvas/{id}/data`) carry no `edit_token`; the creator receives it from `generate`.
 - `GET /api/mcp/servers` lists environment variable names with values redacted; `GET /api/mcp/servers/{id}/config` does the same for everyone who is not an administrator.
+- `/api/archive/*`: administrator only (reads, record, tracking switch and compression). Export and daily dates are `YYYY-MM-DD`.

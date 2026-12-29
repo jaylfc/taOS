@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from datetime import date as calendar_date
+
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from tinyagentos.auth_context import require_admin
@@ -11,6 +13,16 @@ from tinyagentos.auth_context import require_admin
 # writing to it and its tracking switch are for administrators only. taOS
 # itself records through the store, not through these routes.
 router = APIRouter(dependencies=[Depends(require_admin)])
+
+
+def _require_date(value: str) -> None:
+    """400 unless *value* is YYYY-MM-DD; it names files in the archive."""
+    try:
+        valid = calendar_date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        valid = False
+    if not valid:
+        raise HTTPException(status_code=400, detail="date must be YYYY-MM-DD")
 
 
 class RecordEventRequest(BaseModel):
@@ -84,12 +96,15 @@ async def archive_stats(request: Request):
 
 @router.get("/api/archive/daily")
 async def daily_summary(request: Request, date: str | None = None):
+    if date is not None:
+        _require_date(date)
     store = request.app.state.archive
     return await store.daily_summary(date=date)
 
 
 @router.get("/api/archive/export/{date}")
 async def export_day(request: Request, date: str):
+    _require_date(date)
     store = request.app.state.archive
     events = await store.export_day(date)
     return {"date": date, "events": events, "count": len(events)}
