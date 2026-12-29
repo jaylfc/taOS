@@ -85,6 +85,7 @@ pub async fn run(c: &Client, op: &str, args: Value) -> Result<Value> {
         }
 
         // ----- auth --------------------------------------------------------
+        ch if ch.starts_with("channels.") => crate::channels::run(c, ch, args).await,
         "auth.login" => {
             let out = c
                 .login(

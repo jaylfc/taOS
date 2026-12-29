@@ -51,6 +51,11 @@ void BarManager::rebuild() {
     m_views.clear();
     m_trays.clear();
     for (QScreen *s : QGuiApplication::screens()) addScreen(s);
+    emit surfacesChanged();
+}
+
+bool BarManager::showsAppMenus() const {
+    return !m_views.isEmpty() && (!m_o.theme || m_o.theme->barStyle() != QLatin1String("strip"));
 }
 
 void BarManager::updateSurfaceBlur(QQuickView *v, const QString &surfaceKind, int radius) {
@@ -85,6 +90,7 @@ void BarManager::openMenu(const QString &kind, const QString &output, qreal anch
     const QString url = kind == QLatin1String("audio") ? m_o.audioMenuUrl
                       : kind == QLatin1String("display") ? m_o.displayMenuUrl
                       : kind == QLatin1String("system") ? m_o.systemMenuUrl
+                      : kind == QLatin1String("app") || kind == QLatin1String("status") ? m_o.appMenuUrl
                       : m_o.networkMenuUrl;
     if (url.isEmpty()) return;
     // The same icon again closes it: the menu window covers the bar, so that click already closed it; a second open is ignored.
@@ -105,11 +111,12 @@ void BarManager::openMenu(const QString &kind, const QString &output, qreal anch
     const bool leftAnchored = (kind == QLatin1String("system"));
     QVariantMap props{{QStringLiteral("barHeight"), trayMenu ? m_o.theme->taskbarHeight() : barHeight()},
                       {QStringLiteral("barEdge"), atBottom ? QStringLiteral("bottom") : QStringLiteral("top")}};
-    if (leftAnchored) {
+    if (kind == QLatin1String("status")) props.insert(QStringLiteral("anchorRight"), anchorRight);
+    else if (leftAnchored) {
         props.insert(QStringLiteral("anchorLeft"), true);
         props.insert(QStringLiteral("anchorX"), anchorRight);
     } else {
-        props.insert(QStringLiteral("anchorRight"), anchorRight);
+        if (kind != QLatin1String("app")) props.insert(QStringLiteral("anchorRight"), anchorRight);
     }
     v->setInitialProperties(props);
     v->resize(s->geometry().size());
@@ -343,6 +350,7 @@ void BarManager::addScreen(QScreen *s) {
     updateSurfaceBlur(v, m_o.theme ? m_o.theme->barSurface() : QStringLiteral("translucent"), 0);
     m_views.insert(s, v);
     fprintf(stderr, "taos-bar: bar added on output %s\n", qPrintable(s->name()));
+    emit surfacesChanged();
 }
 
 void BarManager::removeScreen(QScreen *s) {
@@ -354,4 +362,5 @@ void BarManager::removeScreen(QScreen *s) {
     delete m_blurs.take(v);
     v->destroy();
     delete v;
+    emit surfacesChanged();
 }

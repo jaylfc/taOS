@@ -123,7 +123,8 @@ var keys = [
     ["mic-mute", "taOS: microphone mute", "Microphone Mute"],
     ["lock", "taOS: lock screen", "Meta+L"],
     ["sign-out", "taOS: sign out", "Meta+Shift+E"],
-    ["toasts-focus", "taOS: focus the notifications", "Meta+Shift+N"]
+    ["toasts-focus", "taOS: focus the notifications", "Meta+Shift+N"],
+    ["bar-menu", "taOS: the current app's menu", "Meta+F10"]
 ];
 keys.forEach(function (k) {
     registerShortcut("taOS: " + k[0], k[1], k[2], function () { callDBus(SVC, PATH, IFACE, "Run", k[0]); });

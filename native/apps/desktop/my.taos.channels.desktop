@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Channels
+Comment=How people reach your agents from other apps
+Exec=taos-channels %U
+Icon=my.taos.channels
+Terminal=false
+Categories=Utility;
+StartupWMClass=my.taos.channels
+StartupNotify=true
+SingleMainWindow=true
+X-taOS-AppId=my.taos.channels

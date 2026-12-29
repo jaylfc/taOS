@@ -34,6 +34,7 @@ use taos_client::events::{Backoff, SseOptions};
 use taos_client::Client;
 
 mod calendar;
+mod channels;
 mod memory;
 mod ops;
 mod providers;

@@ -16,6 +16,7 @@ Item {
     readonly property bool active: window ? window.active : true
     readonly property bool compact: width < 220
     property alias control: control
+    property alias appMenu: appMenuLoader.item       // the window's menus (TaosAppMenu)
     readonly property int barHeight: 32
     height: barHeight
     implicitHeight: barHeight
@@ -58,6 +59,22 @@ Item {
         visible: bar.width - 2 * (buttons.width + 24) > 40
         horizontalAlignment: Text.AlignHCenter
         Accessible.ignored: true
+    }
+
+    // The app's menus: in the top bar, or behind this button when the bar does not show them. Loaded by name so
+    // that a program without the menu type keeps its title bar.
+    Loader {
+        id: appMenuLoader
+        anchors.verticalCenter: parent.verticalCenter
+        x: bar.buttonsRight ? 8 : bar.width - width - 8
+        active: !TaosStyle.onPhone                       // the phone has neither the bar's menus nor this button
+        source: "TaosAppMenu.qml"
+        onLoaded: {
+            item.window = Qt.binding(() => bar.window)
+            item.control = control
+            item.extra = Qt.binding(() => bar.window && bar.window.appMenus !== undefined ? bar.window.appMenus : [])
+            item.triggered.connect((id) => { if (bar.window && bar.window.menuTriggered !== undefined) bar.window.menuTriggered(id) })
+        }
     }
 
     Row {

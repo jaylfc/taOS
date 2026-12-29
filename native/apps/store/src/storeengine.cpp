@@ -497,8 +497,10 @@ void StoreEngine::refresh()
 
 void StoreEngine::fetchInstalled()
 {
-    client()->http(u"GET"_s, u"/api/store/installed-v2"_s)->then(this, [this](const Taos::Result &r) {
-        if (!r.ok())
+    // Asked again after every install and removal: an answer made before the last one must not undo it.
+    const int ask = ++m_installedAsk;
+    client()->http(u"GET"_s, u"/api/store/installed-v2"_s)->then(this, [this, ask](const Taos::Result &r) {
+        if (!r.ok() || ask != m_installedAsk)
             return;
         QSet<QString> ids;
         m_runtime.clear();

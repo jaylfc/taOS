@@ -6,6 +6,7 @@
 
 #include "aboutinfo.h"
 #include "audio.h"
+#include "barprefs.h"
 #include "bluezclient.h"
 #include "catalog.h"
 #include "displaypage.h"
@@ -32,6 +33,7 @@ namespace TaosSettings {
 struct Options {
     ThemeManager::Options theme;
     QString dockPath, desktopPath, powerPath;
+    QString barPath;                       // empty: ~/.config/taos/bar.json (the top bar's menus and status icons)
     QString notificationsPath;             // empty: ToastSettings::defaultPath() (taos-toasts' notifications.json)
     QString supplyRoot = QStringLiteral("/sys/class/power_supply");   // where a battery shows (Lock and screen)
     QStringList lockCommand = {QStringLiteral("loginctl"), QStringLiteral("lock-session")};   // run by Lock now; tests never lock
@@ -63,6 +65,7 @@ class SettingsContext : public QObject {
     Q_PROPERTY(QObject *notifications READ notificationsObject CONSTANT)
     Q_PROPERTY(bool toastsInstalled READ toastsInstalled CONSTANT)
     Q_PROPERTY(QObject *desktop READ desktopObject CONSTANT)
+    Q_PROPERTY(QObject *bar READ barObject CONSTANT)
     Q_PROPERTY(QObject *power READ powerObject CONSTANT)
     Q_PROPERTY(QObject *saver READ saverObject CONSTANT)
     Q_PROPERTY(QObject *display READ displayObject CONSTANT)
@@ -106,6 +109,7 @@ public:
     QObject *dockObject() { return &m_dock; }
     QObject *notificationsObject() { return &m_notifications; }
     QObject *desktopObject() { return &m_desktop; }
+    QObject *barObject() { return &m_bar; }
     QObject *powerObject() { return &m_power; }
     QObject *saverObject() { return &m_saver; }
     QObject *displayObject() { return m_display.get(); }
@@ -138,6 +142,7 @@ private:
     DockSettings m_dock;
     ToastSettings m_notifications;
     DesktopSettings m_desktop;
+    BarPrefs m_bar;
     PowerSettings m_power;
     SaverSettings m_saver;   // Lock and screen > Screensaver (its client is the app's default one)
     std::unique_ptr<SwayRunner> m_ownSway;
