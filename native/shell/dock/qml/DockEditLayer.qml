@@ -29,7 +29,9 @@ Item {
     }
     function offsetX(id) { return !dragging || id !== pressedId ? 0 : Dock.vertical ? (Dock.position === "left" ? lift : -lift) : shift }
     function offsetY(id) { return !dragging || id !== pressedId ? 0 : Dock.vertical ? shift : -lift }
-    function badgeRect(s) { return Qt.rect(s.x + s.width - badge * 0.7, s.y - badge * 0.4, badge, badge) }
+    // on the corner away from the screen edge, so that an attached dock never cuts it off
+    function badgeX(width) { return Dock.position === "right" ? -badge * 0.3 : width - badge * 0.7 }
+    function badgeRect(s) { return Qt.rect(s.x + badgeX(s.width), s.y - badge * 0.4, badge, badge) }
     function hit(p, r) { return p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height }
     // a neighbour's minus would be drawn over the section in the hand
     function covered(s) {
@@ -114,7 +116,7 @@ Item {
             Rectangle {
                 objectName: "dock-section-remove:" + mark.modelData.id
                 visible: mark.modelData.removable && !edit.covered(mark.modelData)
-                x: mark.width - edit.badge * 0.7
+                x: edit.badgeX(mark.width)
                 y: -edit.badge * 0.4
                 width: edit.badge; height: edit.badge; radius: edit.badge / 2
                 color: Theme.text

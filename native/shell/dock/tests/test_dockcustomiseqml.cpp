@@ -128,6 +128,32 @@ private slots:
         QTest::mouseClick(v.get(), Qt::LeftButton, {}, centre(minus));
         QVERIFY(!sections().contains(QStringLiteral("disk")));
     }
+    void noMinusIsCutOffByTheScreenEdge() {
+        for (const char *side : {"bottom", "left", "right"}) {
+            QVERIFY(dock->settings()->set(QStringLiteral("position"), QLatin1String(side)));
+            QVERIFY(dock->settings()->set(QStringLiteral("attached"), QStringLiteral("true")));
+            dock->beginEdit();
+            auto v = show("Dock.qml");
+            QQuickItem *minus = find(v->rootObject(), QStringLiteral("dock-section-remove:disk"));
+            QVERIFY(minus);
+            const QRectF r = minus->mapRectToScene(QRectF(0, 0, minus->width(), minus->height()));
+            QVERIFY2(r.left() >= 0 && r.top() >= 0 && r.right() <= v->width() && r.bottom() <= v->height(),
+                     qPrintable(QStringLiteral("%1: %2,%3 in %4x%5").arg(QLatin1String(side)).arg(r.x()).arg(r.y()).arg(v->width()).arg(v->height())));
+            dock->endEdit();
+            QTest::qWait(200);   // let the edit layer go before its window does
+        }
+    }
+    void openingAndClosingOverAndOverOnOneDock() {   // the edit layer is made and thrown away each time
+        auto v = show("Dock.qml");
+        for (int i = 0; i < 6; ++i) {
+            dock->beginEdit();
+            QTest::qWait(120);
+            QVERIFY(find(v->rootObject(), QStringLiteral("dock-section:cpu")));
+            dock->endEdit();
+            QTest::qWait(120);
+            QVERIFY(!find(v->rootObject(), QStringLiteral("dock-section:cpu")));
+        }
+    }
     void aClickOnAnIconStartsNothing() {
         dock->beginEdit();
         auto v = show("Dock.qml");

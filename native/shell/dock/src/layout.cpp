@@ -126,7 +126,7 @@ Layout compute(const LayoutInput &in) {
         l.padding = int(std::lround(14 * l.iconSize / 28.0));
         const int level = in.magnify ? in.magnifyLevel : 0;
         l.headroom = int(std::lround(l.iconSize * level / 100.0));
-        l.edge = std::max(l.iconSize * level / 110, sideShadow);   // half an icon at the level `true` means
+        l.edge = std::max({l.iconSize * level / 110, sideShadow, in.minBand / 2});   // half an icon at the level `true` means; minBand: room for the minus at the ends
         const int pillHead = l.pillExtraCross > 0 ? l.pillExtraCross + 12 : 0;
         l.band = std::max({l.headroom, hoverRoom, pillHead, in.minBand});
         l.zoneRects.clear(); l.itemSlots.clear(); l.dividers.clear(); l.pillRect = QRect();

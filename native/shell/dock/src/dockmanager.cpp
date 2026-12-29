@@ -42,12 +42,13 @@ QRect DockManager::taskbarRect(const QSize &out) const {
 }
 
 void DockManager::rebuild() {
+    m_c->endEdit();   // the screen it was opened on is made again: do not leave the dock in edit mode
     closeMenu();
     hideTip();
     for (QQuickView *v : std::as_const(m_views)) {
         delete m_blurs.take(v);
         v->destroy();
-        delete v;
+        v->deleteLater();   // ending an edit leaves items to be thrown away; not from under them
     }
     m_views.clear();
     for (QScreen *s : QGuiApplication::screens()) addScreen(s);
@@ -183,7 +184,7 @@ void DockManager::removeScreen(QScreen *s) {
     if (!v) return;
     delete m_blurs.take(v);
     v->destroy();
-    delete v;
+    v->deleteLater();
     fitScreens(s);
     syncPresence();
 }
