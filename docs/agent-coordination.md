@@ -1615,6 +1615,29 @@ forever while `get_status()` still reported it `running` — for a
 stdio-transport server stdout is the JSON-RPC channel, so that was the primary
 data path, not an edge case.
 
+## Store service app network exposure (`/api/apps/{id}/network`, admin-only)
+
+Route module `tinyagentos/routes/app_network.py`; logic in
+`tinyagentos/installers/port_exposure.py` and `exposure_migration.py`.
+
+- Store service apps publish their host port on **127.0.0.1** and are opened
+  through the signed-in proxy `/apps/{id}/`. A local LXC service app's incus
+  proxy device listens on `tcp:127.0.0.1:<port>`. An LXC app placed on another
+  cluster host still listens on every interface of that host, because the
+  controller reaches it over the network.
+- `GET /api/apps/{id}/network` -- `{"app_id", "lan", "bind"}`.
+- `PUT /api/apps/{id}/network` -- body `{"lan": true|false}`. Opens the app's
+  raw port to every interface, or closes it again. An open port is reachable
+  WITHOUT the taOS sign-in. The choice is stored in
+  `<apps_dir>/<id>/.taos-network.json` and is never taken from a manifest or
+  an install request. A running app is recreated (same port, volumes kept).
+  Docker-backed apps only; `404` for anything else.
+- Admin session or the host local token; a member gets `403`.
+- On every start the controller brings existing installs in line: compose
+  files are rewritten with the same host ports, running apps are recreated
+  once, stopped apps stay stopped, and local LXC proxy devices on
+  `tcp:0.0.0.0` move to loopback. Each change is logged per app.
+
 ## Config save and restore (`/api/config`, session-only)
 
 Route module `tinyagentos/routes/settings.py`. Owner routes behind the session

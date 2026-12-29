@@ -11,12 +11,18 @@ file the installer writes to disk is what is asserted on.
 """
 from __future__ import annotations
 
+import json
+import os
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import yaml
+from httpx import ASGITransport, AsyncClient
 
+from tinyagentos.installers import exposure_migration
 from tinyagentos.installers.lxc_installer import LXCInstaller
+from tinyagentos.installers.port_exposure import set_lan_exposed
 
 
 def _service_manifest(app_id: str) -> MagicMock:
@@ -121,3 +127,159 @@ async def test_local_lxc_service_proxy_listens_on_loopback():
     assert listen == "tcp:127.0.0.1:31500", listen
 
 
+# ---------------------------------------------------------------------------
+# Upgrade: installs made before the loopback default
+# ---------------------------------------------------------------------------
+
+def _old_install(apps_dir, app_id="searxng", ports=("36130:8080",)):
+    app_dir = apps_dir / app_id
+    app_dir.mkdir(parents=True)
+    path = app_dir / "docker-compose.yaml"
+    path.write_text(yaml.dump({"services": {
+        app_id: {"image": "searxng/searxng:latest", "ports": list(ports)},
+        "db": {"image": "postgres:16"},
+    }}))
+    os.chmod(path, 0o600)
+    return path
+
+
+def _docker_cli(running: bool):
+    calls: list[list[str]] = []
+
+    async def fake(cmd, cwd=None, **_):
+        calls.append(cmd)
+        if "ps" in cmd:
+            return 0, ("abc123\n" if running else "")
+        return 0, ""
+    return calls, fake
+
+
+@pytest.mark.asyncio
+async def test_upgrade_moves_running_old_install_to_loopback_same_port(tmp_path):
+    apps_dir = tmp_path / "apps"
+    path = _old_install(apps_dir)
+    calls, fake = _docker_cli(running=True)
+    state = SimpleNamespace(apps_dir=apps_dir, installed_apps=None)
+    with patch("tinyagentos.installers.docker_installer.run_cmd", new=fake), \
+         patch("tinyagentos.installers.exposure_migration.shutil.which", return_value="/usr/bin/x"):
+        report = await exposure_migration.run_port_exposure_migration(state)
+
+    compose = yaml.safe_load(path.read_text())
+    assert compose["services"]["searxng"]["ports"] == ["127.0.0.1:36130:8080"]
+    assert "ports" not in compose["services"]["db"]
+    assert oct(path.stat().st_mode & 0o777) == "0o600"
+    assert any(c[-2:] == ["up", "-d"] for c in calls), calls
+    assert report["docker"][0]["recreated"] is True
+
+    # Second start: nothing left to change, nothing recreated.
+    calls.clear()
+    with patch("tinyagentos.installers.docker_installer.run_cmd", new=fake), \
+         patch("tinyagentos.installers.exposure_migration.shutil.which", return_value="/usr/bin/x"):
+        report = await exposure_migration.run_port_exposure_migration(state)
+    assert calls == []
+    assert report["docker"][0]["changed"] is False
+
+
+@pytest.mark.asyncio
+async def test_upgrade_leaves_a_stopped_app_stopped(tmp_path):
+    apps_dir = tmp_path / "apps"
+    path = _old_install(apps_dir)
+    calls, fake = _docker_cli(running=False)
+    with patch("tinyagentos.installers.docker_installer.run_cmd", new=fake), \
+         patch("tinyagentos.installers.exposure_migration.shutil.which", return_value="/usr/bin/x"):
+        await exposure_migration.narrow_docker_apps(apps_dir)
+    assert yaml.safe_load(path.read_text())["services"]["searxng"]["ports"] == ["127.0.0.1:36130:8080"]
+    assert not any("up" in c for c in calls), calls
+
+
+@pytest.mark.asyncio
+async def test_upgrade_keeps_an_app_the_owner_opened(tmp_path):
+    apps_dir = tmp_path / "apps"
+    path = _old_install(apps_dir, app_id="jellyfin", ports=("31000:8096",))
+    set_lan_exposed(apps_dir / "jellyfin", True)
+    calls, fake = _docker_cli(running=True)
+    with patch("tinyagentos.installers.docker_installer.run_cmd", new=fake), \
+         patch("tinyagentos.installers.exposure_migration.shutil.which", return_value="/usr/bin/x"):
+        await exposure_migration.narrow_docker_apps(apps_dir)
+    assert yaml.safe_load(path.read_text())["services"]["jellyfin"]["ports"] == ["31000:8096"]
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_upgrade_narrows_only_local_lxc_service_proxies():
+    listing = [
+        {"name": "taos-svc-gitea", "project": "default", "devices": {
+            "gitea-http": {"type": "proxy", "listen": "tcp:0.0.0.0:31500",
+                           "connect": "tcp:127.0.0.1:3000"},
+            "root": {"type": "disk", "path": "/"},
+        }},
+        {"name": "taos-svc-other", "project": "default", "devices": {
+            "other-http": {"type": "proxy", "listen": "tcp:0.0.0.0:31600",
+                           "connect": "tcp:127.0.0.1:80"},
+        }},
+        {"name": "taos-agent-helper", "project": "default", "devices": {
+            "taos-proxy-litellm": {"type": "proxy", "listen": "tcp:0.0.0.0:4000",
+                                   "connect": "tcp:127.0.0.1:7900", "bind": "instance"},
+        }},
+    ]
+    cmds: list[list[str]] = []
+
+    async def fake_run(cmd, timeout=120):
+        cmds.append(cmd)
+        if cmd[:2] == ["incus", "list"]:
+            return 0, json.dumps(listing)
+        return 0, ""
+
+    with patch("tinyagentos.installers.exposure_migration.containers._run", new=fake_run), \
+         patch("tinyagentos.installers.exposure_migration.shutil.which", return_value="/usr/bin/incus"):
+        results = await exposure_migration.narrow_local_lxc_apps({"gitea"})
+    sets = [c for c in cmds if c[:4] == ["incus", "config", "device", "set"]]
+    assert sets == [["incus", "config", "device", "set", "taos-svc-gitea", "gitea-http",
+                     "listen=tcp:127.0.0.1:31500", "--project", "default"]]
+    assert results[0]["success"] is True
+
+
+# ---------------------------------------------------------------------------
+# Owner opt-in route
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_owner_can_open_and_close_an_app(client, tmp_path):
+    app = client._transport.app
+    apps_dir = tmp_path / "apps"
+    app.state.apps_dir = apps_dir
+    path = _old_install(apps_dir, ports=("127.0.0.1:36130:8080",))
+    _calls, fake = _docker_cli(running=True)
+
+    with patch("tinyagentos.installers.docker_installer.run_cmd", new=fake):
+        r = await client.get("/api/apps/searxng/network")
+        assert r.status_code == 200 and r.json()["lan"] is False
+        r = await client.put("/api/apps/searxng/network", json={"lan": True})
+        assert r.status_code == 200, r.text
+        assert yaml.safe_load(path.read_text())["services"]["searxng"]["ports"] == ["0.0.0.0:36130:8080"]
+        r = await client.put("/api/apps/searxng/network", json={"lan": False})
+        assert r.status_code == 200, r.text
+    assert yaml.safe_load(path.read_text())["services"]["searxng"]["ports"] == ["127.0.0.1:36130:8080"]
+
+    r = await client.put("/api/apps/searxng/network", json={"lan": "yes"})
+    assert r.status_code == 400
+    r = await client.get("/api/apps/..%2Fetc/network")
+    assert r.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_member_cannot_open_an_app(client, tmp_path):
+    app = client._transport.app
+    apps_dir = tmp_path / "apps"
+    app.state.apps_dir = apps_dir
+    _old_install(apps_dir, ports=("127.0.0.1:36130:8080",))
+    auth_mgr = app.state.auth
+    code = auth_mgr.add_user_invite("member", "admin")
+    auth_mgr.complete_invite("member", code, "Test Member", "", "memberpass123")
+    token = auth_mgr.create_session(user_id=auth_mgr.find_user("member")["id"], long_lived=True)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                           cookies={"taos_session": token}) as member:
+        r = await member.get("/api/apps/searxng/network")
+    assert r.status_code == 403
+    assert not (apps_dir / "searxng" / ".taos-network.json").exists()

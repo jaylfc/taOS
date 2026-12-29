@@ -1478,6 +1478,11 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         from tinyagentos.qmd_service import run_qmd_service_check
         _create_supervised_task(run_qmd_service_check(app.state), app.state._background_tasks)
 
+        # Existing Store service apps move onto loopback (unless the owner
+        # opened one to the network); same host ports, see exposure_migration.
+        from tinyagentos.installers.exposure_migration import run_port_exposure_migration
+        _create_supervised_task(run_port_exposure_migration(app.state), app.state._background_tasks)
+
         app.state._startup_complete = True
         logger.info("startup complete — accepting requests")
 

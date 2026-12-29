@@ -432,6 +432,9 @@ def register_all_routers(app):
     from tinyagentos.routes.app_permissions import router as app_permissions_router
     app.include_router(app_permissions_router, dependencies=_csrf)
 
+    from tinyagentos.routes.app_network import router as app_network_router
+    app.include_router(app_network_router, dependencies=_csrf)
+
     from tinyagentos.routes.user_shares import router as user_shares_router
     app.include_router(user_shares_router, dependencies=_csrf)
 
