@@ -1,3 +1,4 @@
+import { Toggle } from "@/components/look";
 import { useState, useEffect, useCallback } from "react";
 import {
   ChevronRight,
@@ -5,7 +6,7 @@ import {
   RefreshCw,
   HardDrive,
 } from "lucide-react";
-import { Button, Card } from "@/components/ui";
+import { Card } from "@/components/ui";
 import {
   parseBaseImagesResponse,
   formatBytes,
@@ -197,18 +198,12 @@ export function BaseImagesPanel({ page = false }: { page?: boolean } = {}) {
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <span className="text-xs text-shell-text-secondary">Prefetch on boot</span>
-            <Button
-              variant="outline"
-              size="sm"
-              role="switch"
-              aria-checked={view.prefetchEnabled}
-              aria-label="Prefetch base images on boot"
-              onClick={() => handlePrefetchToggle(!view.prefetchEnabled)}
+            <Toggle
+              label="Prefetch base images on boot"
+              checked={view.prefetchEnabled}
+              onChange={(on) => handlePrefetchToggle(on)}
               disabled={prefetchBusy}
-              className={view.prefetchEnabled ? "border-accent/40 text-accent max-md:h-11" : "max-md:h-11"}
-            >
-              {view.prefetchEnabled ? "On" : "Off"}
-            </Button>
+            />
           </div>
         </Card>
 

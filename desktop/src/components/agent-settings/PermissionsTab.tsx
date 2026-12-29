@@ -1,6 +1,7 @@
 import { useState } from "react";
 
-import { Button } from "@/components/ui";
+import { PillButton } from "@/components/look";
+import { AREA, FIELD, HEADING } from "@/apps/agents/look";
 import type { Agent, AgentPermissions } from "@/apps/agents/types";
 
 /**
@@ -98,20 +99,17 @@ export function PermissionsTab({ agent, onUpdated }: PermissionsTabProps) {
     }
   };
 
-  const selectCls =
-    "border border-shell-border rounded bg-shell-bg px-2 py-1 text-sm text-shell-text-secondary focus:outline-none focus:ring-1 focus:ring-accent disabled:opacity-50";
-
   const field = (
     label: string,
     key: "filesystem" | "network" | "clipboard" | "camera" | "audio",
     options: string[],
   ) => (
-    <section>
-      <div className="text-xs uppercase opacity-60 mb-1">{label}</div>
+    <section className="flex min-h-11 flex-wrap items-center justify-between gap-3">
+      <h3 className={HEADING}>{label}</h3>
       <select
         value={form[key]}
         onChange={(e) => setField(key, e.target.value as PermissionsForm[typeof key])}
-        className={selectCls}
+        className={`${FIELD} w-48`}
         aria-label={label}
         disabled={saving}
       >
@@ -125,7 +123,7 @@ export function PermissionsTab({ agent, onUpdated }: PermissionsTabProps) {
 
   return (
     <div className="flex flex-col gap-4 p-4 h-full overflow-auto">
-      <p className="text-xs opacity-60">
+      <p className="m-0 text-sm text-shell-text/70">
         Declared permissions are recorded for this agent. They are not enforced yet;
         enforcement is a later change with its own decision. Fields shown as
         "Not declared" were never granted by the owner.
@@ -138,7 +136,7 @@ export function PermissionsTab({ agent, onUpdated }: PermissionsTabProps) {
           <textarea
             value={form.network_allowlist ?? (declared.network_allowlist ?? []).join("\n")}
             onChange={(e) => setField("network_allowlist", e.target.value)}
-            className={`${selectCls} w-full`}
+            className={AREA}
             rows={4}
             placeholder={"One host per line\nexample.com"}
             aria-label="Network allowlist"
@@ -151,9 +149,9 @@ export function PermissionsTab({ agent, onUpdated }: PermissionsTabProps) {
       {field("Audio", "audio", YES_NO_OPTIONS)}
 
       <div className="flex items-center gap-3">
-        <Button variant="outline" size="sm" onClick={save} disabled={saving}>
+        <PillButton variant="primary" onClick={save} disabled={saving}>
           {saving ? "Saving…" : "Save permissions"}
-        </Button>
+        </PillButton>
         {saved && <span className="text-xs text-[var(--color-shell-hue-green)]">Saved</span>}
         {error && <span role="alert" className="text-xs text-[var(--color-shell-hue-red)]">{error}</span>}
       </div>

@@ -14,3 +14,4 @@
 - Entries of right-click and long-press menus are 44 px tall on phones in every app, and a long menu scrolls.
 - Plainer words: the agent page says Memories (and Not counted yet when there is no count), the registry history is History of changes to agents, and status words start with a capital.
 - Choosing a persona on a phone or in a narrow window shows the list across the full width and the preview as its own step. The persona picker, the Persona tab and Swap persona have the new look.
+- Permissions, Memory, Framework, the taOS agent pages and the Prefetch on boot switch use the new look.

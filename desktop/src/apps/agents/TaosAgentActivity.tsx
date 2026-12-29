@@ -81,32 +81,32 @@ export function TaosAgentActivity() {
   }, []);
 
   if (events === null) {
-    return <div className="text-sm opacity-60">Loading…</div>;
+    return <div className="text-sm text-shell-text/70">Loading…</div>;
   }
   if (events.length === 0) {
     return (
-      <p className="text-xs text-shell-text-tertiary">
+      <p className="text-sm text-shell-text/70">
         Nothing yet. Pull requests, issues and fixes the taOS Agent makes for you show up here.
       </p>
     );
   }
   return (
-    <ul aria-label="taOS Agent activity" className="flex flex-col divide-y divide-shell-border">
+    <ul aria-label="taOS Agent activity" className="m-0 flex list-none flex-col divide-y divide-shell-border rounded-[20px] bg-shell-surface px-[18px] py-0.5">
       {events.map((e) => {
         const url = str(e.payload.url);
         return (
-          <li key={e.id} className="flex items-center gap-3 py-2 text-xs">
+          <li key={e.id} className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 py-2 text-xs">
             <span className="w-32 shrink-0 text-shell-text-tertiary">
               {new Date(e.created_at * 1000).toLocaleString()}
             </span>
-            <span className="flex-1 min-w-0 truncate text-shell-text">{what(e)}</span>
+            <span className="min-w-0 flex-[1_1_10rem] text-shell-text [overflow-wrap:anywhere]">{what(e)}</span>
             <span className="shrink-0 truncate max-w-[10rem] text-shell-text-secondary">{where(e)}</span>
             {url.startsWith("https://") ? (
               <a
                 href={url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="shrink-0 inline-flex items-center gap-1 text-accent-strong hover:text-accent-strong"
+                className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-full px-3 font-semibold text-accent-strong outline-none focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11"
               >
                 Open <ExternalLink size={11} aria-hidden />
               </a>

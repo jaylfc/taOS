@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { PillButton, Toggle } from "@/components/look";
+import { FIELD, HEADING } from "@/apps/agents/look";
 
 interface MemoryTabProps {
   agent: { name: string; memory_plugin?: string };
@@ -66,12 +68,12 @@ export function MemoryTab({ agent, onUpdated }: MemoryTabProps) {
     <div className="flex flex-col gap-4 p-4 h-full overflow-auto">
       {/* Plugin selector */}
       <section>
-        <div className="text-xs uppercase opacity-60 mb-1">Memory plugin</div>
-        <div className="flex items-center gap-2">
+        <h3 className={`${HEADING} mb-2`}>Memory plugin</h3>
+        <div className="flex flex-wrap items-center gap-3">
           <select
             value={plugin}
             onChange={(e) => changePlugin(e.target.value)}
-            className="border border-shell-border rounded bg-shell-bg px-2 py-1 text-sm text-shell-text-secondary focus:outline-none focus:ring-1 focus:ring-accent"
+            className={`${FIELD} w-56`}
             aria-label="Memory plugin"
           >
             <option value="taosmd">taOSmd (built-in)</option>
@@ -79,13 +81,13 @@ export function MemoryTab({ agent, onUpdated }: MemoryTabProps) {
           </select>
           <a
             href="#store?category=memory"
-            className="text-accent-strong text-sm hover:text-accent-strong transition-colors"
+            className="inline-flex min-h-9 items-center rounded-full px-2 text-sm font-semibold text-accent-strong outline-none focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11"
           >
             Get more plugins →
           </a>
         </div>
         {plugin === "taosmd" && (
-          <p className="text-xs opacity-60 mt-2">
+          <p className="mt-2 text-sm text-shell-text/70">
             Persistent memory: knowledge graph, archive, crystal store. Usage
             contract injected at top of every conversation.
           </p>
@@ -102,9 +104,9 @@ export function MemoryTab({ agent, onUpdated }: MemoryTabProps) {
               { label: "Last write", value: stats?.lastWrite ?? "—" },
             ] as Array<{ label: string; value: string | number }>
           ).map((s) => (
-            <div key={s.label} className="bg-blue-950/30 rounded p-2">
+            <div key={s.label} className="rounded-[14px] bg-shell-surface p-3">
               <div className="text-lg font-semibold">{s.value}</div>
-              <div className="text-xs uppercase opacity-60">{s.label}</div>
+              <div className="text-xs text-shell-text/70">{s.label}</div>
             </div>
           ))}
         </section>
@@ -113,50 +115,35 @@ export function MemoryTab({ agent, onUpdated }: MemoryTabProps) {
       {/* Librarian controls */}
       {plugin === "taosmd" && librarian && (
         <section className="border-t border-shell-border pt-4 flex flex-col gap-3">
-          <div className="text-xs uppercase opacity-60">Librarian</div>
+          <h3 className={HEADING}>Librarian</h3>
 
-          <label className="flex items-center justify-between text-sm">
+          <label className="flex items-center justify-between text-sm min-h-11">
             <span>Enable Librarian</span>
-            <input
-              type="checkbox"
-              checked={!!librarian.enabled}
-              onChange={(e) => patchLib({ enabled: e.target.checked })}
-              aria-label="Enable Librarian"
-            />
+            <Toggle label="Enable Librarian" checked={!!librarian.enabled} onChange={(on) => patchLib({ enabled: on })} />
           </label>
 
-          <button
-            onClick={() => setAdvanced((a) => !a)}
-            className="self-start text-sm text-accent-strong hover:text-accent-strong transition-colors"
-          >
+          <PillButton className="self-start" aria-expanded={advanced} onClick={() => setAdvanced((a) => !a)}>
             {advanced ? "Hide advanced" : "Show advanced…"}
-          </button>
+          </PillButton>
 
           {advanced && (
             <div className="flex flex-col gap-2 pl-4 border-l border-shell-border">
               {Object.entries(librarian.tasks || {}).map(([task, enabled]) => (
                 <label
                   key={task}
-                  className="flex items-center justify-between text-sm"
+                  className="flex min-h-11 items-center justify-between gap-3 text-sm"
                 >
                   <span>{task}</span>
-                  <input
-                    type="checkbox"
-                    checked={!!enabled}
-                    onChange={(e) =>
-                      patchLib({ tasks: { [task]: e.target.checked } })
-                    }
-                    aria-label={`Task: ${task}`}
-                  />
+                  <Toggle label={`Task: ${task}`} checked={!!enabled} onChange={(on) => patchLib({ tasks: { [task]: on } })} />
                 </label>
               ))}
 
-              <label className="flex items-center justify-between text-sm">
+              <label className="flex min-h-11 items-center justify-between gap-3 text-sm">
                 <span>Fanout</span>
                 <select
                   value={librarian.fanout?.default || "low"}
                   onChange={(e) => patchLib({ fanout: e.target.value })}
-                  className="border border-shell-border rounded bg-shell-bg px-2 py-1 text-sm text-shell-text-secondary focus:outline-none focus:ring-1 focus:ring-accent"
+                  className={`${FIELD} w-32`}
                   aria-label="Librarian fanout level"
                 >
                   {["off", "low", "med", "high"].map((l) => (
@@ -167,16 +154,9 @@ export function MemoryTab({ agent, onUpdated }: MemoryTabProps) {
                 </select>
               </label>
 
-              <label className="flex items-center justify-between text-sm">
+              <label className="flex min-h-11 items-center justify-between gap-3 text-sm">
                 <span>Auto-scale</span>
-                <input
-                  type="checkbox"
-                  checked={!!librarian.fanout?.auto_scale}
-                  onChange={(e) =>
-                    patchLib({ fanout_auto_scale: e.target.checked })
-                  }
-                  aria-label="Librarian auto-scale fanout"
-                />
+                <Toggle label="Librarian auto-scale fanout" checked={!!librarian.fanout?.auto_scale} onChange={(on) => patchLib({ fanout_auto_scale: on })} />
               </label>
             </div>
           )}
