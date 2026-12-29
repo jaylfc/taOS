@@ -4527,3 +4527,54 @@ Delete only marks. A calendar with live events is not deleted (409), and a calen
 Errors: 400 bad time, rule or occurrence use; 404 not yours, gone, or no such occurrence; 409 version, calendar not empty or deleted, `ical_uid` taken; 412 old `etag`; 422 unknown field or over a limit (title 500, calendar name 200, location 500, description 2000, notes 20000, 200 attendees).
 
 CLI: `taosctl calendar list|create|list-events|create-event|update-event|move|delete|restore|delete-calendar|restore-calendar|changes|seed-demo`. `create-event` and `update-event` take `--tzid`, `--rrule` and `--exdate`; `move`, `delete`, `restore` and `update-event` take `--occurrence`.
+
+## Agent lists (`/api/agents/{id}/list`, tsk-gs5qe4)
+
+One running to-do list per agent, kept for good. The agent list is its own
+store (`tinyagentos/todo/agent_list_store.py`, tables in the same `todo.db` as
+TodoStore); that store is the only master. The person's own To do and a
+project's own lists are untouched, and `ProjectsDBStore` gets no row, copy or
+reference.
+
+Identity is the agent's OWN sign-in, never a name in the arguments: a bound
+local token (or a deployed-agent registry JWT) resolves to the agent's
+registry canonical id through the agent registry. The path id is that
+canonical id. `tools/todo_tools.py`'s `agent_name`-argument pattern is
+deliberately NOT copied here.
+
+- `GET /api/agents/{id}/list?project_id=&state=` — read the list, filterable.
+- `POST /api/agents/{id}/list/items` — add one item (`text`, optional `asked`,
+  `project_id`, `card_id`, `question_id`).
+- `POST /api/agents/{id}/list/items/bulk` — several items in one request,
+  all or none.
+- `PATCH /api/agents/{id}/list/items/{item_id}` — change (`state`, `proof`,
+  `reason`, `position`, `project_id`, `card_id`, `question_id`,
+  `base_version`).
+- `PUT /api/agents/{id}/list/items/reorder` — set positions.
+- `GET /api/projects/{project_id}/agent-lists` — only that project's items,
+  after the project's membership check; no hint of the others (no count,
+  title or order).
+
+Item fields: `text`; `asked` (the person's own words, written once at creation,
+never changed after); `state` (`open`, `working`, `asks`, `done`, `dropped`);
+`proof` (required to enter `done`, 1..4000 chars); `reason` (required to enter
+`dropped`, 1..4000); `project_id` (or none); `order`; `who added it`; `card_id`;
+`question_id`; `version`.
+
+Rules the routes enforce:
+
+- The agent by its own token changes its own list and reads no other: agent B
+  reading or changing agent A's list gets 404 (existence hiding), agent A works.
+- A person sees the lists of their own agents; in a project, only that
+  project's items of agents that belong to it. Everybody else gets 404.
+- `done` without proof, `dropped` without a reason: 422.
+- Changes carry the version they are based on; a stale one gets 409 with the
+  present item.
+- The person's words (`asked`) cannot be changed by the agent: 403.
+- Every change is an event on the person's stream (`agent.list.changed`) and a
+  best-effort line to taOSmd; neither raises into the request after the change
+  is committed.
+- No route deletes, and the store has no delete method. Every change also
+  writes one row to `agent_list_history` (item, version, who, when, what
+  changed), so nothing is lost by a change either; going back to `open` keeps
+  the old proof in the history.

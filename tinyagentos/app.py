@@ -584,8 +584,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     execution_policy_store = ExecutionPolicyStore(data_dir / "execution_policies.db")
     from tinyagentos.notes.shared_docs_store import SharedDocsStore
     shared_docs_store = SharedDocsStore(data_dir / "shared_docs.db")
-    from tinyagentos.todo.todo_store import TodoStore
-    todo_store = TodoStore(data_dir / "todo.db")
+    from tinyagentos.todo.wiring import build_todo_stores, register_agent_list_routes
+    todo_store, agent_list_store = build_todo_stores(data_dir)
     from tinyagentos.coding_sessions.launcher import CodingSessionLauncher
     from tinyagentos.coding_sessions.store import CodingSessionStore
     coding_session_store = CodingSessionStore(data_dir / "coding_sessions.db")
@@ -2350,7 +2350,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.decision_store = decision_store
     app.state.execution_policies = execution_policy_store
     app.state.shared_docs_store = shared_docs_store
-    app.state.todo_store = todo_store
+    register_agent_list_routes(app, todo_store, agent_list_store)
     app.state.coding_session_store = coding_session_store
     app.state.coding_live_store = coding_live_store
     app.state.container_request_store = container_request_store

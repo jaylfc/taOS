@@ -1,0 +1,3 @@
+### Added
+
+- **Agent lists (tsk-gs5qe4)** — one running to-do list per agent, kept for good. An agent adds, changes and reorders items on its own list (`/api/agents/{id}/list`); a person sees the lists of their own agents; a project shows only that project's items (`/api/projects/{id}/agent-lists`) with no hint of the others. The person's words are written once and never changed; `done` needs proof and `dropped` needs a reason (422 otherwise); changes carry the version they are based on (a stale one gets 409); nothing is deleted, and every change is written to a history table and emitted as an event on the person's stream. Identity is the agent's own sign-in (registry id), never a name in the arguments.
