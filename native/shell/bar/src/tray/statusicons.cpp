@@ -190,6 +190,7 @@ QVariantList StatusIcons::items() const {
                                {QStringLiteral("name"), e->item->name()},
                                {QStringLiteral("description"), e->item->description()},
                                {QStringLiteral("icon"), icon},
+                               {QStringLiteral("symbolic"), e->item->symbolic()},
                                {QStringLiteral("attention"), e->item->attention()},
                                {QStringLiteral("hasMenu"), !e->item->menuPath().isEmpty()},
                                {QStringLiteral("itemIsMenu"), e->item->itemIsMenu()}});

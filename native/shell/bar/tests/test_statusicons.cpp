@@ -9,6 +9,7 @@
 #include "fakedbusmenu.h"
 #include "tray/sniitem.h"
 #include "tray/statusicons.h"
+#include "tray/statusimages.h"
 
 struct Pix { int w, h; QByteArray data; };
 Q_DECLARE_METATYPE(Pix)
@@ -110,6 +111,39 @@ private slots:
         quit(*a);
         quit(*b);
         QTRY_COMPARE(icons->items().size(), 0);
+    }
+    // A "-symbolic" icon is a shape: it takes the bar's text colour, light or dark. A coloured one stays.
+    void symbolicIconsTakeTheTextColour() {
+        QTemporaryDir folder;
+        QImage red(8, 8, QImage::Format_ARGB32);
+        red.fill(Qt::transparent);
+        red.setPixelColor(4, 4, Qt::red);
+        QVERIFY(red.save(folder.filePath("sync-symbolic.png")));
+        QVERIFY(red.save(folder.filePath("logo.png")));
+        QVariantMap p = props("shape", {});
+        p["IconName"] = "sync-symbolic";
+        p["IconThemePath"] = folder.path();
+        auto a = program(p);
+        QTRY_COMPARE(icons->items().size(), 1);
+        QVERIFY(first().value("symbolic").toBool());
+        StatusImages images(icons.get());
+        QSize size;
+        const auto at = [&](const QString &url) {
+            const QImage image = images.requestImage(url, &size, {});
+            const QPoint mid(image.width() / 2, image.height() / 2);
+            return std::pair(image.pixelColor(mid), image.pixelColor(0, 0).alpha());
+        };
+        QCOMPARE(at("1/shape").first, QColor(Qt::red));
+        QCOMPARE(at("tint-ff0000ff/1/shape").first, QColor(Qt::blue));
+        QCOMPARE(at("tint-ff0000ff/1/shape").second, 0);
+        quit(*a);
+        p = props("colour", {});
+        p["IconName"] = "logo";
+        p["IconThemePath"] = folder.path();
+        auto b = program(p);
+        QTRY_COMPARE(first().value("id").toString(), QStringLiteral("colour"));
+        QVERIFY(!first().value("symbolic").toBool());
+        quit(*b);
     }
     void hostileDataIsCut() {
         QVariantMap p = props("<b>x</b>" + QString(4000, 'y'),

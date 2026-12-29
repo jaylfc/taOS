@@ -80,12 +80,15 @@ void SniItem::apply(const QVariantMap &p) {
 
     const QString prefix = attention() ? QStringLiteral("Attention") : QString();
     const QString theme = p.value(QStringLiteral("IconThemePath")).toString();
-    m_image = themed(p.value(prefix + QStringLiteral("IconName")).toString(), theme);
-    if (m_image.isNull()) m_image = pixmap(p.value(prefix + QStringLiteral("IconPixmap")));
-    if (m_image.isNull() && attention()) {
-        m_image = themed(p.value(QStringLiteral("IconName")).toString(), theme);
-        if (m_image.isNull()) m_image = pixmap(p.value(QStringLiteral("IconPixmap")));
-    }
+    // The named icon, else the pictures sent; only a named one can be a "-symbolic" shape.
+    const auto load = [&](const QString &which) {
+        const QString name = p.value(which + QStringLiteral("IconName")).toString();
+        m_image = themed(name, theme);
+        m_symbolic = !m_image.isNull() && name.endsWith(QLatin1String("-symbolic"));
+        if (m_image.isNull()) m_image = pixmap(p.value(which + QStringLiteral("IconPixmap")));
+    };
+    load(prefix);
+    if (m_image.isNull() && attention()) load(QString());
     m_loaded = true;
     emit changed();
 }

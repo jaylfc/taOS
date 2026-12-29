@@ -5,7 +5,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QQuickImageProvider>
 #include <QtQml>
 
 #include "appmenu/appmenucontroller.h"
@@ -14,22 +13,9 @@
 #include "lockwatch.h"
 #include "menuhost.h"
 #include "tray/statusicons.h"
+#include "tray/statusimages.h"
 
 namespace {
-// image://statusicons/<revision>/<id>
-class StatusImages : public QQuickImageProvider {
-public:
-    explicit StatusImages(const StatusIcons *icons) : QQuickImageProvider(QQuickImageProvider::Image), m_icons(icons) {}
-    QImage requestImage(const QString &id, QSize *size, const QSize &) override {
-        const QImage image = m_icons->icon(id.section(QLatin1Char('/'), 1));
-        if (size) *size = image.size();
-        return image;
-    }
-
-private:
-    const StatusIcons *m_icons;
-};
-
 QString json(const QVariant &v) {
     return QStringLiteral("ok ") + QString::fromUtf8(QJsonDocument::fromVariant(v).toJson(QJsonDocument::Compact));
 }

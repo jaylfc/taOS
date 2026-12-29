@@ -23,6 +23,7 @@ public:
     bool itemIsMenu() const { return m_itemIsMenu; }
     bool attention() const { return m_status == QLatin1String("NeedsAttention"); }
     bool passive() const { return m_status == QLatin1String("Passive"); }
+    bool symbolic() const { return m_symbolic; }
     QImage icon() const { return m_image; }
     // "Activate", "SecondaryActivate" or "ContextMenu" at a point of the screen.
     void call(const QString &method, int x, int y);
@@ -42,6 +43,7 @@ private:
     QDBusConnection m_bus;
     QString m_service, m_path, m_id, m_name, m_description, m_status, m_menu;
     QImage m_image;
+    bool m_symbolic = false;
     QTimer m_pause;
     bool m_itemIsMenu = false;
     bool m_loaded = false;

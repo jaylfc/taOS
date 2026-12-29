@@ -59,7 +59,10 @@ Row {
                 sourceSize: Qt.size(32, 32)
                 fillMode: Image.PreserveAspectFit
                 cache: false
-                source: icon.modelData.icon
+                // A "-symbolic" icon takes the bar's text colour.
+                source: icon.modelData.symbolic
+                    ? icon.modelData.icon.replace("statusicons/", "statusicons/tint-" + String(Theme.text).slice(1) + "/")
+                    : icon.modelData.icon
             }
             // No picture: the first letter of the name.
             Text {
