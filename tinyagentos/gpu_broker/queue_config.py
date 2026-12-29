@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass, fields
 from tinyagentos.gpu_broker.engine_kinds import runs_images
 
 INT_KEYS = ("aging_after_s", "aging_after_maintenance_s", "max_wait_s", "bundle_max_jobs", "bundle_max_s",
-            "baseline_margin_mb")
+            "baseline_margin_mb", "render_turn_s", "render_max_scene_mb")
 
 
 class ConfigRejected(ValueError):
@@ -27,6 +27,8 @@ class QueueConfig:
     bundle_max_jobs: int = 5
     bundle_max_s: int = 60
     baseline_margin_mb: int = 256
+    render_turn_s: int = 1200         # a long render gives the card back after this much, if somebody waits
+    render_max_scene_mb: int = 2048   # the largest scene file taken
     gpu_image_engine: str = ""
 
 
@@ -46,7 +48,8 @@ def validate(broker, changes: dict) -> dict:
         if key in INT_KEYS:
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ConfigRejected(f"{key} must be a whole number, 0 or more")
-            if key in ("aging_after_s", "aging_after_maintenance_s", "bundle_max_jobs") and value < 1:
+            if key in ("aging_after_s", "aging_after_maintenance_s", "bundle_max_jobs", "render_turn_s",
+                       "render_max_scene_mb") and value < 1:
                 raise ConfigRejected(f"{key} must be at least 1")
         elif key == "gpu_image_engine" and value not in image_engines(broker):
             raise ConfigRejected(f"{value!r} is not an image engine here; choose one of {image_engines(broker)}")
