@@ -140,6 +140,10 @@ asks the account service and calls `Session::useBearerToken()`. No app changes.
 [taos-client-ffi](../taos-client-ffi/README.md). Keys are write only; an app clears its field and its string as soon as
 `Secrets::create` or `replace` has returned the Reply.
 
+## Channels
+
+`Taos::Channels` (`taosqt/api.h`) wraps the `channels.*` ops of the C ABI. A token is only ever sent.
+
 ## Not covered here
 
 Typed C++ structs for the rows (apps get JSON; `JsonListModel` exposes the

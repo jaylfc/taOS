@@ -126,6 +126,9 @@ int taos_client_free(TaosClient *c);
  *   providers.patch {name, patch: {enabled?, auto_manage?, keep_alive_minutes?, url?, api_key_secret?}}
  *   providers.remove {name} | .start {name} | .stop {name, force?}
  *   secrets.create {name, value, description?} | .replace {name, value} | .delete {name}
+ *   channels.list | .kinds | .live | .secret_names
+ *   channels.secret_create {name, value, agent} | .secret_delete {name}
+ *   channels.add {agent, type, config} -> {id} | .set_enabled {id, enabled} | .remove {agent, type}
  *     (`value` is a key: it is sent and never comes back, and a refusal of these two
  *     calls carries no text from the controller)
  *   chat.channels {archived?, project_id?} | chat.unread | chat.messages {channel_id, limit?, before?}

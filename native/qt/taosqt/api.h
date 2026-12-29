@@ -78,6 +78,26 @@ private:
     Client *m_c;
 };
 
+/// `/api/channels`, with the secret store for tokens (admin only). A token goes
+/// in and is never read back.
+class Channels
+{
+public:
+    explicit Channels(Client *client) : m_c(client) {}
+    Reply *list() const;
+    Reply *kinds() const;
+    Reply *live() const;
+    Reply *secretNames() const;
+    Reply *createSecret(const QString &name, const QString &value, const QString &agent) const;
+    Reply *deleteSecret(const QString &name) const;
+    Reply *add(const QString &agent, const QString &type, const QJsonObject &config) const;
+    Reply *setEnabled(qint64 id, bool enabled) const;
+    Reply *remove(const QString &agent, const QString &type) const;
+
+private:
+    Client *m_c;
+};
+
 /// `/api/providers`. Everything but `types` and `list` is admin only. Rows are
 /// {name, type, url, enabled, status, category, models, api_key_secret (a NAME), ...};
 /// a field the controller did not send is null. `list` can take well over ten seconds.
