@@ -39,3 +39,7 @@ ctest --test-dir $HOME/lane-build/apps -R 'apps_registration' --output-on-failur
 ```
 
 `check.sh` runs tests whose names match `^(apps_|tst_apps)`.
+
+## Shared pieces for pages and sheets
+
+In `common/`: `FormSheet` (a sheet that asks for something), `CardGroup` and `CardRow` (one fact or setting per row on a rounded card), `NoteCard` (a state said in words, with one button) and `TaosSwitch`. Use these before drawing your own.
