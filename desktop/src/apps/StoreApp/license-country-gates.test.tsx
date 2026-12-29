@@ -73,7 +73,7 @@ describe("desktop Store: country then licence", () => {
     const calls: Call[] = [];
     global.fetch = gateFetch(calls, [GATED_APP]) as unknown as typeof fetch;
     render(<StoreApp windowId="test" />);
-    fireEvent.click(await screen.findByRole("button", { name: /^services$/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^apps$/i }));
     fireEvent.click(await screen.findByRole("button", { name: /install hunyuan video/i }));
 
     await screen.findByRole("dialog", { name: /hunyuan video country/i });
@@ -95,7 +95,7 @@ describe("desktop Store: country then licence", () => {
     const calls: Call[] = [];
     global.fetch = gateFetch(calls, [GATED_APP]) as unknown as typeof fetch;
     render(<StoreApp windowId="test" />);
-    fireEvent.click(await screen.findByRole("button", { name: /^services$/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^apps$/i }));
     fireEvent.click(await screen.findByRole("button", { name: /install hunyuan video/i }));
     await screen.findByRole("dialog", { name: /country/i });
     fireEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
@@ -133,7 +133,7 @@ describe("phone Store (MobileStore): country then licence", () => {
 
     await screen.findByRole("dialog", { name: /hunyuan video country/i });
     // A 412 is a step for the person, not a failed install.
-    expect(screen.queryByText("Retry")).not.toBeInTheDocument();
+    expect(screen.queryByText("Try again")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Your country"), { target: { value: "GB" } });
     fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
 
@@ -146,7 +146,7 @@ describe("phone Store (MobileStore): country then licence", () => {
     expect(calls[calls.length - 1].accepted).toBe(true);
   });
 
-  it("declining the licence dialog installs nothing and does not show Retry", async () => {
+  it("declining the licence dialog installs nothing and does not show Try again", async () => {
     const calls: Call[] = [];
     global.fetch = vi.fn(async (u: string, init?: RequestInit) => {
       // the phone Store also asks which computer this is: not an install request
@@ -163,15 +163,15 @@ describe("phone Store (MobileStore): country then licence", () => {
     await screen.findByRole("dialog", { name: /weights license/i });
     fireEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.queryByText("Retry")).not.toBeInTheDocument();
+    expect(screen.queryByText("Try again")).not.toBeInTheDocument();
     expect(onInstall).not.toHaveBeenCalled();
     expect(calls).toHaveLength(1);
   });
 
-  it("a real failure still shows Retry", async () => {
+  it("a real failure still shows Try again", async () => {
     global.fetch = vi.fn(async () => new Response(null, { status: 500 })) as unknown as typeof fetch;
     renderMobile();
     fireEvent.click(screen.getAllByText("Get")[0]);
-    await waitFor(() => expect(screen.getAllByText("Retry").length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText("Try again").length).toBeGreaterThan(0));
   });
 });

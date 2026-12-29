@@ -190,6 +190,13 @@ export async function restoreActiveTheme(): Promise<void> {
   }
 }
 
+const _kept = new Set<() => void>();
+/** Told whenever a theme is chosen, so a preview left open elsewhere can end. */
+export function onThemeKept(listener: () => void): () => void {
+  _kept.add(listener);
+  return () => { _kept.delete(listener); };
+}
+
 /** Makes a theme the person's choice. A colour set is applied here; it keeps the
  *  wallpaper of the set before it, or brings back its own when it follows another
  *  theme. Any other theme has already been previewed on the page.
@@ -200,6 +207,7 @@ export function keepTheme(themeId: string, cfg = builtinConfig(themeId)!): Promi
   _undoKeep = undo;
   _priorConfig = null;
   _previewing = false;
+  _kept.forEach((listener) => listener());
   watchSystemScheme();
   const leaving = useThemeStore.getState().activeThemeId;
   rememberColourWallpaper(leaving);

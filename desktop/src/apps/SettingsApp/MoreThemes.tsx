@@ -1,10 +1,10 @@
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Eye, Sparkles } from "lucide-react";
 import { PillButton, useMenu } from "@/components/look";
 import type { ThemeConfig } from "@/theme/theme-config";
 import { BUILTIN_THEMES } from "@/theme/builtin-themes";
 import { COLOUR_SETS, parseColourThemeId } from "@/theme/colour-sets";
-import { useThemeStore, previewTheme, revertPreview, builtinConfig } from "@/stores/theme-store";
+import { useThemeStore, previewTheme, revertPreview, onThemeKept, builtinConfig } from "@/stores/theme-store";
 import { useTaosAgentStore } from "@/stores/taos-agent-store";
 import { Nothing, Problem, Spot } from "./parts";
 import { useRead } from "./use-read";
@@ -53,6 +53,14 @@ export function MoreThemes({ saving, previewId, onPreview }: { saving: ThemeSave
   const activeThemeId = useThemeStore((s) => s.activeThemeId);
   const openPanel = useTaosAgentStore((s) => s.openPanel);
 
+  // A theme kept elsewhere (the Store has its own Apply) ends this preview. The
+  // one kept here goes on until it is saved.
+  const keepingHere = useRef(false);
+  const { clear } = saving;
+  const kept = useRef(() => {});
+  kept.current = () => { if (!keepingHere.current) { clear(); onPreview(null); } };
+  useEffect(() => onThemeKept(() => kept.current()), []);
+
   // the colour sets are the circles above, not here
   const themes = [...(BUILTIN_THEMES as InstalledTheme[]), ...(data ?? []).filter((t) => !BUILTIN_IDS.has(t.theme_id))]
     .filter((t) => !parseColourThemeId(t.theme_id));
@@ -69,7 +77,10 @@ export function MoreThemes({ saving, previewId, onPreview }: { saving: ThemeSave
     const theme = themes.find((t) => t.theme_id === previewId);
     if (!theme) return;
     setAsking(theme.theme_id);
-    const saved = await saving.save("more", theme.theme_id, theme.config);
+    keepingHere.current = true;
+    const answer = saving.save("more", theme.theme_id, theme.config);
+    keepingHere.current = false;
+    const saved = await answer;
     setAsking((id) => (id === theme.theme_id ? null : id));
     // another theme may be on show by now: its bar stays
     if (saved) onPreview((shown) => (shown === theme.theme_id ? null : shown));
