@@ -133,6 +133,10 @@ int taos_client_free(TaosClient *c);
  *   memory.index {date} or {start_date, end_date} | .rebuild -> [day results]; both can take minutes
  *   memory.set_settings {changes} | .set_model {model} or {clear: true} | .set_endpoint {url}
  *   memory.agent_config {name} | .set_agent_config {name, config} (the whole object is replaced)
+ *   routines.list | .presets   (admin only, reads included)
+ *   routines.create {name, schedule, command, agent_name?, description?} -> {id}
+ *   routines.update {id, patch: {name?, schedule?, command?, description?, enabled?}}
+ *   routines.delete {id} | .apply_preset {id, agent_name} -> {tasks_created}
  *   chat.channels {archived?, project_id?} | chat.unread | chat.messages {channel_id, limit?, before?}
  *   chat.send {channel_id, content, thread_id?} | chat.mark_read {channel_id, message_id?}
  *   chat.agents | chat.archived_agents | chat.typing {channel_id} | chat.join {channel_ids}

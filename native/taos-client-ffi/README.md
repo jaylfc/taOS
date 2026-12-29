@@ -34,6 +34,18 @@ Qt: `Taos::Providers` and `Taos::Secrets`.
 
 Writes put `version` in the body; a stale one answers 409 (`conflict`). Qt: `Taos::Calendar`.
 
+## Routines
+
+| Op | Arguments | Answer |
+|---|---|---|
+| `routines.list` / `.presets` | none | `[routine]` / `[{id, name, description, tasks}]` |
+| `routines.create` | `name`, `schedule`, `command`, `agent_name?`, `description?` | `{id}` |
+| `routines.update` | `id`, `patch` (`name?`, `schedule?`, `command?`, `description?`, `enabled?`) | `null` |
+| `routines.delete` | `id` | `null` |
+| `routines.apply_preset` | `id`, `agent_name` | `{tasks_created}` |
+
+All admin only, reads included. Qt: `Taos::Routines`.
+
 ## File bytes
 
 | Op | Arguments | Answer |
