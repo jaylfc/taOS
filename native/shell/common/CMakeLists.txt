@@ -40,6 +40,7 @@ add_library(taos_common STATIC
     wallpaperindex.cpp wallpaperindex.h
     desktopview.cpp desktopview.h
     lockwatch.cpp lockwatch.h
+    barprefs.cpp barprefs.h
     cli/themecli.cpp cli/themecli.h cli/lockpicturecli.cpp cli/lockpicturecli.h)
 target_include_directories(taos_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/cli)
 target_link_libraries(taos_common PUBLIC Qt6::Core Qt6::Gui Qt6::DBus ${TAOS_GLASS_PROTO_LIBS})

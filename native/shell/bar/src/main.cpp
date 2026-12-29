@@ -13,12 +13,14 @@
 #include <QTimer>
 #include <QtQml>
 #include <csignal>
+#include <memory>
 #include <cstdio>
 #include <unistd.h>
 
 #include "desktopview.h"
 #include "dockpresence.h"
 #include "barmanager.h"
+#include "barshell.h"
 #include "audio.h"
 #include "baripc.h"
 #include "soundengine.h"
@@ -33,6 +35,7 @@
 #include "pluginfaces.h"
 #include "dialoghost.h"
 #include "focuskey.h"
+#include "glassregion.h"
 #include "lockwatch.h"
 #include "pairingcontroller.h"
 #include "launcher.h"
@@ -55,12 +58,14 @@ int main(int argc, char **argv) {
     QStringList args;
     for (int i = 0; i < argc; ++i) args << QString::fromLocal8Bit(argv[i]);
 
-    // `taos-bar volume up|down|mute|mic-mute` (also `taos-bar mic-mute`): hand the key to the running bar and leave.
-    if (args.size() >= 2 && (args.at(1) == QLatin1String("volume") || args.at(1) == QLatin1String("sound") || args.at(1) == QLatin1String("mic-mute"))) {
+    // `taos-bar volume up|down|mute|mic-mute` (also `taos-bar mic-mute`, `sound`, `menu`, `status`, `prefs`): hand it
+    // to the running bar, print the answer and leave.
+    if (args.size() >= 2 && QStringList{"volume", "sound", "mic-mute", "menu", "status", "prefs"}.contains(args.at(1))) {
         QCoreApplication cli(argc, argv);
         QString msg;
         const int rc = BarIpc::send(args.mid(1), QString(), &msg);
         if (rc != 0) fprintf(stderr, "taos-bar: %s\n", qPrintable(msg));
+        else if (msg.size() > 3) printf("%s\n", qPrintable(msg.mid(3)));
         return rc;
     }
 
@@ -212,6 +217,14 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Launcher", &launcher);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "SystemMenu", &systemMenu);
 
+    // The focused window's app and menus in the bar. The phone shows none of it.
+    std::unique_ptr<BarShell> shell;
+    if (!GlassRegion::isPhoneProfile()) {
+        shell = std::make_unique<BarShell>(&lockWatch, &menuHost);
+        shell->registerQml();
+        ipc.setMenuCommands([&shell](const QStringList &words) { return shell->command(words); });
+    }
+
     BarManager::Options o;
     o.height = height;
     o.heightPinned = p.isSet(optHeight);
@@ -224,6 +237,7 @@ int main(int argc, char **argv) {
     o.displayMenuUrl = QStringLiteral("qrc:/taos/bar/qml/DisplayMenu.qml");
     o.systemMenuUrl = QStringLiteral("qrc:/taos/bar/qml/SystemMenu.qml");
     o.osdUrl = QStringLiteral("qrc:/taos/bar/qml/Osd.qml");
+    o.appMenuUrl = QStringLiteral("qrc:/taos/bar/qml/AppMenuPopup.qml");
     o.host = &menuHost;
     o.dockPresence = &dockPresence;
     BarManager mgr(o);
@@ -233,6 +247,7 @@ int main(int argc, char **argv) {
             qPrintable(theme.source()), height, int(theme.reduceMotion()));
     QObject::connect(&audio, &Audio::flash, &mgr, &BarManager::showOsd);
     mgr.start();
+    if (shell) shell->attach(&mgr);
     if (haveSway) {
         // Session start and every monitor event: native mode, saved or recommended scale. A mode change that
         // nobody has confirmed yet (first run of a monitor) goes through the Keep this setting? dialog.

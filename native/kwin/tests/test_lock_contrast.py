@@ -68,8 +68,8 @@ def check_builtin() -> None:
 
 # (left, top, right, bottom) as fractions of the screen: where each lock screen writes straight on the picture.
 TEXT_BANDS = {
-    "3840x2160": ((0.38, 0.15, 0.62, 0.31), (0.40, 0.81, 0.60, 0.88)),
-    "3840x1200": ((0.42, 0.15, 0.58, 0.31), (0.44, 0.81, 0.56, 0.88)),
+    "3840x2160": ((0.38, 0.15, 0.62, 0.31), (0.40, 0.78, 0.60, 0.90)),
+    "3840x1200": ((0.42, 0.15, 0.58, 0.31), (0.44, 0.78, 0.56, 0.90)),
     # phone: status row, clock, date, weather, tabs and the words of an empty tab down to 0.40; the hint at the bottom
     "1080x2400": ((0.02, 0.01, 0.98, 0.40), (0.25, 0.93, 0.75, 0.99)),
 }

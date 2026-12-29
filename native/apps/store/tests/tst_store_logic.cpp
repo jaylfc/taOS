@@ -612,6 +612,24 @@ private Q_SLOTS:
         QVERIFY(m_e->installState(u"gitea"_s)[u"error"_s].toString().contains(u"not installed"_s));
     }
 
+    // The list asked for after the install was made before the removal and arrives after it.
+    void a_late_list_does_not_bring_back_a_removed_app()
+    {
+        start(true);
+        loaded();
+        m_fake->config({{u"installed_late"_s, QJsonObject{{u"app"_s, u"gitea"_s}, {u"ms"_s, 1500}}}});
+        m_e->install(u"gitea"_s);
+        QVERIFY(waitFor([&] { return stateOf(u"gitea"_s) == u"installed"_s; }));
+        QVERIFY(waitFor([&] { return m_fake->get("/__fake/late-answer").contains("waiting"); }));
+        m_e->dismiss(u"gitea"_s);
+        m_e->remove(u"gitea"_s);
+        QVERIFY(waitFor([&] { return stateOf(u"gitea"_s) == u"idle"_s; }));
+        QVERIFY(waitFor([&] { return m_fake->get("/__fake/late-answer").contains("sent"); }));
+        QTest::qWait(300);
+        QVERIFY(!m_e->app(u"gitea"_s)[u"installed"_s].toBool());
+        QVERIFY(!ids(m_e->list(u"installed"_s)).contains(u"gitea"_s));
+    }
+
     void a_docker_app_asks_before_anything_is_pulled()
     {
         start(true);

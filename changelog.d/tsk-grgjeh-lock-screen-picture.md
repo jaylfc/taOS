@@ -16,4 +16,4 @@
 
 ### Upgrade notes
 
-- Nothing to do. Settings files without the new key behave as before. The running desktop uses the new wallpaper program after the desktop pieces are restarted or at the next sign-in; until then the lock screen shows the desktop picture.
+- Nothing to do. Without a choice of your own, the lock screen now shows exactly the desktop picture, so with the taOS name when the desktop has it (before, the lock screen always left the name out). The running desktop uses the new wallpaper program after the desktop pieces are restarted or at the next sign-in; until then the lock screen shows the desktop picture.

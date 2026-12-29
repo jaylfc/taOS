@@ -78,6 +78,31 @@ Reply *Models::deleteModel(const QString &modelId) const
     return m_c->call(u"models.delete"_s, {{u"model_id"_s, modelId}});
 }
 
+Reply *Channels::list() const { return m_c->call(u"channels.list"_s); }
+Reply *Channels::kinds() const { return m_c->call(u"channels.kinds"_s); }
+Reply *Channels::live() const { return m_c->call(u"channels.live"_s); }
+Reply *Channels::secretNames() const { return m_c->call(u"channels.secret_names"_s); }
+Reply *Channels::createSecret(const QString &name, const QString &value) const
+{
+    return m_c->call(u"channels.secret_create"_s, {{u"name"_s, name}, {u"value"_s, value}});
+}
+Reply *Channels::deleteSecret(const QString &name) const
+{
+    return m_c->call(u"channels.secret_delete"_s, {{u"name"_s, name}});
+}
+Reply *Channels::add(const QString &agent, const QString &type, const QJsonObject &config) const
+{
+    return m_c->call(u"channels.add"_s, {{u"agent"_s, agent}, {u"type"_s, type}, {u"config"_s, config}});
+}
+Reply *Channels::setEnabled(qint64 id, bool enabled) const
+{
+    return m_c->call(u"channels.set_enabled"_s, {{u"id"_s, id}, {u"enabled"_s, enabled}});
+}
+Reply *Channels::remove(const QString &agent, const QString &type) const
+{
+    return m_c->call(u"channels.remove"_s, {{u"agent"_s, agent}, {u"type"_s, type}});
+}
+
 Reply *Memory::capabilities() const { return m_c->call(u"memory.capabilities"_s); }
 Reply *Memory::stats() const { return m_c->call(u"memory.stats"_s); }
 Reply *Memory::catalogStats() const { return m_c->call(u"memory.catalog_stats"_s); }

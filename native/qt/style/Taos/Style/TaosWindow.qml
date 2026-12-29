@@ -11,6 +11,9 @@ ApplicationWindow {
     id: root
     property string connectionText: ""
     property bool titleBar: true
+    // An app's own menus, between Edit and View: [{id, text, items: [{id, text, shortcut, enabled, reason}]}].
+    property var appMenus: []
+    signal menuTriggered(string id)
     color: TaosStyle.ground
     visible: true
     flags: titleBar ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window

@@ -25,7 +25,7 @@ public:
         QString trayUrl;
         QString onlyOutput;  // empty: every output
         QString qmlUrl;
-        QString networkMenuUrl, audioMenuUrl, displayMenuUrl, systemMenuUrl, osdUrl;
+        QString networkMenuUrl, audioMenuUrl, displayMenuUrl, systemMenuUrl, osdUrl, appMenuUrl;
         QString pilldBusName;   // empty: session bus; private bus connection name in tests
         MenuHost *host = nullptr;
         DockPresenceClient *dockPresence = nullptr;
@@ -38,6 +38,9 @@ public:
     int barHeight() const;
     QString describeOutputs() const;
     bool menuOpen() const { return m_menu != nullptr; }
+    QString openKind() const { return m_menu ? m_menuKind : QString(); }
+    // A bar that draws app menus is up: a top bar of the panel kind.
+    bool showsAppMenus() const;
     bool osdVisible() const;
 
 public slots:
@@ -45,6 +48,9 @@ public slots:
     // The on-screen level flash for the volume keys (kind: "volume" or "mic"; percent -1: no device).
     void showOsd(const QString &kind, int percent, bool muted);
     void closeMenu();
+
+signals:
+    void surfacesChanged();
 
 private:
     void rebuild();      // the layout changed: create, move or destroy the bar and tray surfaces

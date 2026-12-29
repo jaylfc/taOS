@@ -78,4 +78,6 @@ private:
     uint m_revision = 0;
 
     static Item parseItem(const MenuLayoutItem &node);
+    void dropBelow(int parentId);
+    void store(int parentId, const QList<MenuLayoutItem> &children, int depth, int *total);
 };

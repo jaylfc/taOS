@@ -20,23 +20,31 @@ add_library(taosbar_core STATIC
     src/launcher.cpp src/launcher.h
     src/systemmenu.cpp src/systemmenu.h src/systemdeps.cpp src/systemdeps.h src/systemrecent.cpp
     src/systempower.cpp src/systemupdates.cpp src/systemforcequit.cpp
-    src/workspaces.cpp src/workspaces.h)
+    src/workspaces.cpp src/workspaces.h
+    src/appmenu/windowtracker.cpp src/appmenu/windowtracker.h src/appmenu/appinfo.cpp src/appmenu/appinfo.h
+    src/appmenu/appmenucontroller.cpp src/appmenu/appmenucontroller.h
+    src/appmenu/menuregistrar.cpp src/appmenu/menuregistrar.h src/appmenu/menupairing.cpp src/appmenu/menupairing.h src/appmenu/menurows.cpp src/appmenu/menurows.h
+    src/tray/statusicons.cpp src/tray/statusicons.h src/tray/statusimages.h src/tray/sniitem.cpp src/tray/sniitem.h)
 target_include_directories(taosbar_core PUBLIC src)
-target_link_libraries(taosbar_core PUBLIC taos_common taosdisplay_core Qt6::Core Qt6::Gui Qt6::DBus Qt6::Network PkgConfig::PULSE)
+target_link_libraries(taosbar_core PUBLIC taos_common taos_menu_core taosdisplay_core Qt6::Core Qt6::Gui Qt6::DBus Qt6::Network PkgConfig::PULSE)
 target_compile_definitions(taosbar_core PUBLIC TAOS_BAR_VERSION="${PROJECT_VERSION}")
 
-qt_add_executable(taos-bar src/main.cpp src/barmanager.cpp src/barmanager.h src/menuhost.cpp src/menuhost.h)
+qt_add_executable(taos-bar src/main.cpp src/barshell.cpp src/barshell.h src/barmanager.cpp src/barmanager.h src/menuhost.cpp src/menuhost.h)
 qt_add_resources(taos-bar bar_resources
     PREFIX /taos/bar
     BASE ${CMAKE_CURRENT_SOURCE_DIR}
     FILES
         qml/Bar.qml
+        qml/StatusArea.qml
         qml/Surface.qml
         qml/TickMeter.qml
         qml/Scanlines.qml
         qml/StripBar.qml
         qml/Tray.qml
         qml/BarItem.qml
+        qml/BarMenus.qml
+        qml/AppMenuList.qml
+        qml/AppMenuPopup.qml
         qml/LauncherGlyph.qml
         qml/SystemMenu.qml
         qml/SystemConfirmCard.qml
@@ -145,6 +153,11 @@ foreach(t test_nmclient test_bluezclient test_systempower)
 endforeach()
 target_compile_definitions(test_theme PRIVATE TAOS_BAR_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" TAOS_COMMON_DIR="${TAOS_COMMON_DIR}" TAOS_DISPLAY_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/../display/tests/fixtures")
 
+taos_bar_test(test_appmenu)
+target_link_libraries(test_appmenu PRIVATE Qt6::DBus)
+target_include_directories(test_appmenu PRIVATE ${TAOS_COMMON_DIR}/menu/tests ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_compile_definitions(test_appmenu PRIVATE TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}")
+
 # The real SystemMenu.qml over faked system calls.
 qt_add_executable(test_systemmenu_qml tests/test_systemmenu_qml.cpp tests/fakeaudio.h src/menuhost.cpp src/menuhost.h)
 target_link_libraries(test_systemmenu_qml PRIVATE taosbar_core taosplugins_core Qt6::Quick Qt6::Qml Qt6::Test Qt6::DBus)
@@ -166,6 +179,28 @@ target_include_directories(test_panels PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../di
 target_compile_definitions(test_panels PRIVATE TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_DISPLAY_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/../display/tests/fixtures")
 add_test(NAME test_panels COMMAND test_panels)
 set_tests_properties(test_panels PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
+
+taos_bar_test(test_statusicons)
+target_link_libraries(test_statusicons PRIVATE Qt6::DBus Qt6::Quick)
+target_include_directories(test_statusicons PRIVATE ${TAOS_COMMON_DIR}/menu/tests ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_compile_definitions(test_statusicons PRIVATE TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}")
+
+# The bar's titles and the menu overlay, real QML over the fake bridge and fake apps.
+qt_add_executable(test_barmenus tests/test_barmenus.cpp tests/fakeaudio.h src/menuhost.cpp src/menuhost.h)
+target_link_libraries(test_barmenus PRIVATE taosbar_core taosplugins_core Qt6::Quick Qt6::Qml Qt6::Test Qt6::DBus)
+target_include_directories(test_barmenus PRIVATE ${TAOS_COMMON_DIR}/menu/tests ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_compile_definitions(test_barmenus PRIVATE TAOS_STYLE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../qt/style/Taos/Style" TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}" TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+add_test(NAME test_barmenus COMMAND test_barmenus)
+set_tests_properties(test_barmenus PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
+
+# `taos-bar menu|status|prefs` over a private bus.
+qt_add_executable(test_barcommand tests/test_barcommand.cpp tests/fakeaudio.h src/barshell.cpp src/barshell.h
+    src/barmanager.cpp src/barmanager.h src/menuhost.cpp src/menuhost.h)
+target_link_libraries(test_barcommand PRIVATE taosbar_core taospairing taostoasts_core taosplugins_core Qt6::Quick Qt6::Qml Qt6::Test Qt6::DBus LayerShellQt::Interface)
+target_include_directories(test_barcommand PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_compile_definitions(test_barcommand PRIVATE TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}")
+add_test(NAME test_barcommand COMMAND test_barcommand)
+set_tests_properties(test_barcommand PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
 
 # Real QML offscreen blur-panel tests for Osd.qml and MenuFrame.qml, plus BarManager::showOsd -> taos-pilld.
 qt_add_executable(test_bar_glass tests/test_bar_glass.cpp src/barmanager.cpp src/barmanager.h src/menuhost.cpp src/menuhost.h)
