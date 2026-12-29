@@ -111,6 +111,19 @@ if docker container inspect "$IMAGE_EDIT_CONTAINER" >/dev/null 2>&1; then
     # stop it so a same-port replacement can bind. The restore path
     # starts it again.
     docker stop "$IMAGE_EDIT_PREVIOUS" >/dev/null 2>&1 || true
+else
+    # inspect failed: that alone does not prove the container is absent.
+    # If it does exist, nothing is set aside, `docker run` would fail on
+    # the taken name, and the rollback (with _replacement_started set)
+    # would then remove the working container. Check the listing first,
+    # the same check the uninstaller makes: only a name that is not
+    # listed is free, so only then may the install go on.
+    if ! _existing_names="$(docker ps -a --format '{{.Names}}' 2>/dev/null)"; then
+        die "could not list containers to check whether $IMAGE_EDIT_CONTAINER exists — nothing changed"
+    fi
+    if printf '%s\n' "$_existing_names" | grep -qxF -- "$IMAGE_EDIT_CONTAINER"; then
+        die "$IMAGE_EDIT_CONTAINER exists but could not be read, nothing changed"
+    fi
 fi
 
 log "starting container $IMAGE_EDIT_CONTAINER on $IMAGE_EDIT_BIND:$IMAGE_EDIT_PORT (loopback only)"

@@ -97,6 +97,9 @@ case "$1" in
       [ "${FAKE_LS_FAIL:-0}" = "1" ] && exit 1
       [ -n "${FAKE_LS_NAMES:-}" ] && echo "$FAKE_LS_NAMES"
     fi ;;
+  ps)
+    [ "${FAKE_LS_FAIL:-0}" = "1" ] && exit 1
+    [ -n "${FAKE_LS_NAMES:-}" ] && echo "$FAKE_LS_NAMES" ;;
   run)
     [ "${FAKE_RUN_FAIL:-0}" = "1" ] && exit "${FAKE_RUN_EXIT:-1}" ;;
   rm)
@@ -282,6 +285,7 @@ def test_installer_removes_a_container_whose_first_run_fails(tmp_path):
     aside, the failure message must not claim one was restored."""
     proc, log = _run_script(tmp_path, "install-image-edit.sh",
                             {"FAKE_CONTAINER": "absent", "FAKE_INSPECT_FAIL": "1",
+                             "FAKE_LS_NAMES": "some-other-container",
                              "FAKE_RUN_FAIL": "1", "FAKE_RUN_EXIT": "125"})
     assert proc.returncode != 0
     lines = log.splitlines()
@@ -321,3 +325,34 @@ def test_uninstaller_still_fails_for_the_exact_dotted_name(tmp_path):
                              {"TAOS_IMAGE_EDIT_CONTAINER": "a.b",
                               "FAKE_CONTAINER": "absent", "FAKE_LS_NAMES": "a.b"})
     assert proc.returncode != 0
+
+
+def test_installer_stops_when_inspect_fails_but_the_container_is_listed(tmp_path):
+    """`docker container inspect` fails transiently while the container
+    still exists (it is in the `docker ps -a` listing): nothing was set
+    aside, so proceeding would make `docker run` fail on the taken name
+    and the rollback would then remove the working container. The
+    install must stop instead, changing nothing: no removal of the
+    existing container and no `docker run`."""
+    proc, log = _run_script(tmp_path, "install-image-edit.sh",
+                            {"TAOS_IMAGE_EDIT_PORT": "30911", "FAKE_CONTAINER": "absent",
+                             "FAKE_LS_NAMES": "taos-image-edit"})
+    assert proc.returncode != 0
+    assert "exists but could not be read" in proc.stderr
+    assert "nothing changed" in proc.stderr
+    assert "rm -f taos-image-edit" not in log.splitlines()
+    assert not any(line.startswith("run -d") for line in log.splitlines())
+    assert "run -d" not in log
+
+
+def test_installer_stops_when_the_container_listing_itself_fails(tmp_path):
+    """`docker container inspect` fails and the `docker ps -a` listing
+    fails too: the installer cannot tell whether the container exists,
+    so it must stop and change nothing, for the same reason as above."""
+    proc, log = _run_script(tmp_path, "install-image-edit.sh",
+                            {"TAOS_IMAGE_EDIT_PORT": "30911", "FAKE_CONTAINER": "absent", "FAKE_LS_FAIL": "1"})
+    assert proc.returncode != 0
+    assert "nothing changed" in proc.stderr
+    assert "rm -f taos-image-edit" not in log.splitlines()
+    assert not any(line.startswith("run -d") for line in log.splitlines())
+    assert "run -d" not in log
