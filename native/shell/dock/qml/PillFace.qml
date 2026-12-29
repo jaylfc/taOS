@@ -187,31 +187,8 @@ Item {
         // the zone pads the sides already
         clip: true
 
-        // 1. Rest state: "Nothing needs you"
-        Text {
-            objectName: "pillRestLabel"
-            visible: !pf.cardShown && (pf.kind === "rest" || (pf.locked && pf.kind !== "volume" && pf.kind !== "media"))
-            anchors.centerIn: parent
-            width: Math.min(implicitWidth, parent.width)
-            text: qsTr("Nothing needs you")
-            textFormat: Text.PlainText
-            elide: Text.ElideRight
-            horizontalAlignment: Text.AlignHCenter
-            font.family: Theme.fontStack
-            font.pixelSize: pf.labelPx
-            font.weight: Font.Normal
-            color: pf.mutedInk
-            Accessible.role: pf.locked ? Accessible.StaticText : Accessible.Button
-            Accessible.name: text
-            Accessible.description: pf.locked ? "" : qsTr("Opens the timer")
-            Accessible.onPressAction: if (!pf.locked) pf.openCard()
-            MouseArea {  // press the resting pill to start a timer
-                anchors.fill: parent
-                enabled: !pf.locked && !pf.vertical
-                cursorShape: Qt.PointingHandCursor
-                onClicked: pf.openCard()
-            }
-        }
+        // 1. Rest state: PillRest.qml
+        PillRest { face: pf }
 
         // 2. Volume / Brightness state (1.5 s from taos-pilld)
         RowLayout {

@@ -111,6 +111,7 @@ qt_add_resources(taos-dock dock_resources
         qml/ClockFace.qml
         qml/StatusFace.qml
         qml/PillFace.qml
+        qml/PillRest.qml
         qml/PillGlyph.qml
         qml/PillKey.qml
         qml/PillCover.qml
@@ -241,7 +242,7 @@ qt_add_resources(test_quicksettings quicksettings_dock_resources PREFIX /taos/do
     qml/Dock.qml qml/Taskbar.qml qml/TaskbarButton.qml qml/DockItem.qml qml/DockMenu.qml qml/DockCustomise.qml qml/DockEditLayer.qml
     qml/DockAddList.qml qml/DockLook.qml qml/DockSegments.qml qml/DockButton.qml qml/DockSectionGlyph.qml qml/DockSliderRow.qml
     qml/Tip.qml qml/MenuGlyph.qml qml/MenuPanel.qml qml/DockGlass.qml qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml
-    qml/StatusFace.qml qml/PillFace.qml qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml
+    qml/StatusFace.qml qml/PillFace.qml qml/PillRest.qml qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml
     qml/PillTransport.qml qml/PillTimerText.qml qml/PillTimerStatus.qml qml/PillCard.qml qml/PillSeek.qml qml/PillCode.qml
     qml/MetricFace.qml qml/RingGauge.qml qml/LimitsPanel.qml qml/LimitsCard.qml qml/QuickSettings.qml qml/QsTile.qml qml/QsAction.qml qml/QsGlyph.qml qml/QsFoot.qml qml/QsMain.qml)
 qt_add_resources(test_quicksettings quicksettings_bar_resources
@@ -260,7 +261,7 @@ qt_add_resources(test_dockpill dockpill_dock_resources
     BASE ${CMAKE_CURRENT_SOURCE_DIR}
     FILES qml/Dock.qml qml/Taskbar.qml qml/TaskbarButton.qml qml/DockItem.qml qml/DockMenu.qml
         qml/DockCustomise.qml qml/DockEditLayer.qml qml/DockAddList.qml qml/DockLook.qml qml/DockSegments.qml qml/DockButton.qml qml/DockSectionGlyph.qml qml/DockSliderRow.qml qml/Tip.qml qml/MenuGlyph.qml qml/MenuPanel.qml qml/DockGlass.qml
-        qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml qml/StatusFace.qml qml/PillFace.qml
+        qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml qml/StatusFace.qml qml/PillFace.qml qml/PillRest.qml
         qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml qml/PillTransport.qml
         qml/PillTimerText.qml qml/PillTimerStatus.qml qml/PillCard.qml qml/PillSeek.qml qml/PillCode.qml
         qml/MetricFace.qml qml/RingGauge.qml qml/LimitsPanel.qml qml/LimitsCard.qml qml/QuickSettings.qml
@@ -292,7 +293,7 @@ qt_add_resources(test_dockcard dockcard_resources
     BASE ${CMAKE_CURRENT_SOURCE_DIR}
     FILES qml/Dock.qml qml/Taskbar.qml qml/TaskbarButton.qml qml/DockItem.qml qml/DockMenu.qml
         qml/DockCustomise.qml qml/DockEditLayer.qml qml/DockAddList.qml qml/DockLook.qml qml/DockSegments.qml qml/DockButton.qml qml/DockSectionGlyph.qml qml/DockSliderRow.qml qml/Tip.qml qml/MenuGlyph.qml qml/MenuPanel.qml qml/DockGlass.qml
-        qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml qml/StatusFace.qml qml/PillFace.qml
+        qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml qml/StatusFace.qml qml/PillFace.qml qml/PillRest.qml
         qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml qml/PillTransport.qml
         qml/PillTimerText.qml qml/PillTimerStatus.qml qml/PillCard.qml qml/PillSeek.qml qml/PillCode.qml
         qml/MetricFace.qml qml/RingGauge.qml qml/LimitsPanel.qml qml/LimitsCard.qml qml/QuickSettings.qml
@@ -338,7 +339,7 @@ foreach(_t test_dockagents test_dockailimitspanel)
         qml/Dock.qml qml/Taskbar.qml qml/TaskbarButton.qml qml/DockItem.qml qml/DockMenu.qml qml/DockCustomise.qml qml/DockEditLayer.qml
         qml/DockAddList.qml qml/DockLook.qml qml/DockSegments.qml qml/DockButton.qml qml/DockSectionGlyph.qml qml/DockSliderRow.qml
         qml/Tip.qml qml/MenuGlyph.qml qml/MenuPanel.qml qml/DockGlass.qml qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml
-        qml/StatusFace.qml qml/PillFace.qml qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml
+        qml/StatusFace.qml qml/PillFace.qml qml/PillRest.qml qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml
         qml/PillTransport.qml qml/PillTimerText.qml qml/PillTimerStatus.qml qml/PillCard.qml qml/PillSeek.qml qml/PillCode.qml
         qml/MetricFace.qml qml/RingGauge.qml qml/LimitsPanel.qml qml/LimitsCard.qml qml/AgentsPanel.qml qml/AgentLine.qml qml/AgentsMenu.qml qml/AgentButton.qml)
     target_link_libraries(${_t} PRIVATE taosdock_core taosbar_core taostoasts_core taosplugins_core LayerShellQt::Interface Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)
