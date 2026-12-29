@@ -52,6 +52,10 @@ Item {
             if (engine.selectedListId === "")
                 root.phoneOpen = false
         }
+        function onMoveAnnouncementChanged() {
+            if (root.active && engine.moveAnnouncement !== "")
+                root.Accessible.announce(engine.moveAnnouncement)
+        }
     }
     function listById(id) {
         for (let i = 0; i < engine.lists.length; ++i)
@@ -123,7 +127,7 @@ Item {
     Shortcut { sequence: "Ctrl+N"; enabled: root.active && engine.selectedListId !== ""; onActivated: root.focusQuickAdd() }
     Shortcut {
         sequence: "Escape"
-        enabled: root.active && !root.overlayOpen && (root.confirmListId !== "" || root.confirmEntryId !== "" || root.creating || root.phoneDetail)
+        enabled: root.active && !root.overlayOpen && entryList.draggingId === "" && (root.confirmListId !== "" || root.confirmEntryId !== "" || root.creating || root.phoneDetail)
         onActivated: {
             if (root.confirmListId !== "") root.confirmListId = ""
             else if (root.confirmEntryId !== "") root.confirmEntryId = ""
@@ -427,6 +431,54 @@ Item {
                             onClicked: { root.submitEntry(); quickAdd.forceActiveFocus() }
                         }
                     }
+                    Flow {
+                        objectName: "listsFilterRow"
+                        Layout.fillWidth: true
+                        spacing: Look.space2
+                        readonly property var statusChoices: [{ value: "all", text: qsTr("All") }].concat(entryList.statusOptions())
+                        TaosText {
+                            height: statusFilter.implicitHeight
+                            text: qsTr("Show:")
+                            font.pixelSize: Look.small
+                            color: Look.textSecondary
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        TaosCombo {
+                            id: statusFilter
+                            objectName: "statusFilterCombo"
+                            width: root.narrow ? Math.min(140, parent.width - 56) : 150
+                            implicitHeight: root.narrow ? Look.minHit : 34
+                            readonly property var choices: parent.statusChoices
+                            model: choices.map(function(o) { return o.text })
+                            currentIndex: {
+                                for (let i = 0; i < choices.length; ++i)
+                                    if (choices[i].value === engine.filterStatus)
+                                        return i
+                                return 0
+                            }
+                            onActivated: function(index) {
+                                const choice = choices[index]
+                                if (choice) {
+                                    engine.setFilterStatus(choice.value)
+                                    Accessible.announce(qsTr("Showing entries with status %1").arg(choice.text))
+                                }
+                            }
+                        }
+                        TaosCheck {
+                            id: hideDoneCheck; objectName: "hideDoneCheck"
+                            height: root.narrow ? Look.minHit : statusFilter.implicitHeight
+                            checked: engine.hideDone; text: qsTr("Hide done"); accessibleName: qsTr("Hide done entries")
+                            onToggled: {
+                                engine.setHideDone(checked)
+                                Accessible.announce(checked ? qsTr("Done entries hidden") : qsTr("Done entries shown"))
+                            }
+                        }
+                        TaosText {
+                            objectName: "listsFilterNote"; height: statusFilter.implicitHeight
+                            visible: engine.filterNote !== ""; text: engine.filterNote
+                            font.pixelSize: Look.small; color: Look.textSecondary; verticalAlignment: Text.AlignVCenter
+                        }
+                    }
                     ConfirmBar {
                         id: removeEntryConfirm
                         objectName: "removeEntryConfirm"
@@ -483,10 +535,33 @@ Item {
                             title: qsTr("No entries yet")
                             detail: qsTr("Type above and press Enter to add one.")
                         }
+                        ColumnLayout {
+                            objectName: "listsFilterEmpty"
+                            anchors.centerIn: parent
+                            width: Math.min(parent.width - 2 * Look.space4, 320)
+                            spacing: Look.space3
+                            visible: engine.entriesState === "ready" && engine.entries.length > 0 && engine.visibleEntries.length === 0
+                            EmptyState {
+                                Layout.fillWidth: true
+                                glyph: "filter"
+                                title: qsTr("No entries match")
+                                detail: qsTr("Change or clear the filter to see all entries.")
+                            }
+                            TaosButton {
+                                objectName: "showAllEntriesButton"
+                                Layout.alignment: Qt.AlignHCenter
+                                text: qsTr("Show all")
+                                Layout.minimumHeight: root.narrow ? Look.minHit : 0
+                                onClicked: {
+                                    engine.setFilterStatus("all")
+                                    engine.setHideDone(false)
+                                }
+                            }
+                        }
                         EntriesView {
                             id: entryList
                             anchors.fill: parent
-                            visible: engine.entries.length > 0
+                            visible: engine.visibleEntries.length > 0
                             engine: engine
                             narrow: root.narrow
                             onRemoveAsked: (entryId) => root.askRemoveEntry(entryId)
