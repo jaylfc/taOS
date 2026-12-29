@@ -83,6 +83,9 @@ export function ProjectWorkspace({ project, onChanged, initialTab, filePath, dec
   const shownProject = useRef(project.id);
   shownProject.current = project.id;
 
+  const nameOf = (id: string) => (id === currentUserId ? "You" : memberLabel(id));
+  const isPerson = (id: string) => id === currentUserId || members.some((m) => m.member_id === id && m.member_kind === "human");
+
   const openTask = (id: string) => { setTaskParam(id); setOpenTaskId(id); };
   const closeTask = () => { setTaskParam(null); setOpenTaskId(null); };
 
@@ -163,7 +166,8 @@ export function ProjectWorkspace({ project, onChanged, initialTab, filePath, dec
             <Overview
               project={project}
               decisions={decisions}
-              nameOf={memberLabel}
+              nameOf={nameOf}
+              isPerson={isPerson}
               onOpenCard={(id) => { openTask(id); setTab("board"); }}
               onOpenFiles={() => setTab("files")}
             />
@@ -194,6 +198,7 @@ export function ProjectWorkspace({ project, onChanged, initialTab, filePath, dec
                 isLead={isLead}
                 elementId={scopedElementId}
                 nameOf={memberLabel}
+                isPerson={isPerson}
                 openTaskId={openTaskId}
                 onOpenTask={openTask}
                 onTaskEvent={() => setTaskRev((n) => n + 1)}

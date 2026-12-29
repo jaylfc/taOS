@@ -1,5 +1,5 @@
 .frame { display: flex; flex-direction: column; gap: 8px; flex: 1; height: 100%; min-height: 0; }
-.cols { display: grid; flex: 1; grid-auto-flow: column; grid-auto-columns: minmax(210px, 1fr); gap: 10px; min-height: 0; overflow-x: auto; }
+.cols { display: grid; flex: 1; grid-auto-flow: column; grid-auto-columns: minmax(196px, 1fr); gap: 10px; min-height: 0; overflow-x: auto; }
 .lanes { flex: 1; min-height: 0; overflow: auto; }
 .colsHeader { display: grid; gap: 10px; position: sticky; top: 0; z-index: 1; padding: 6px 0; background: var(--color-shell-bg); font-size: 13px; font-weight: 600; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

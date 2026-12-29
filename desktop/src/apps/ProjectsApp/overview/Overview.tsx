@@ -25,10 +25,11 @@ function Section({ title, children, className }: { title: string; children: Reac
   );
 }
 
-export function Overview({ project, decisions, nameOf, onOpenCard, onOpenFiles }: {
+export function Overview({ project, decisions, nameOf, isPerson, onOpenCard, onOpenFiles }: {
   project: Project;
   decisions: PendingDecision[] | null;
   nameOf: (id: string) => string;
+  isPerson?: (id: string) => boolean;
   onOpenCard: (id: string) => void;
   onOpenFiles: () => void;
 }) {
@@ -94,7 +95,7 @@ export function Overview({ project, decisions, nameOf, onOpenCard, onOpenFiles }
                     return (
                       <li key={t.id}>
                         <button type="button" onClick={() => onOpenCard(t.id)} className="flex min-h-14 w-full items-center gap-3.5 py-2 text-left outline-none hover:bg-shell-surface-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent">
-                          <Avatar id={t.claimed_by ?? t.id} size={38} />
+                          <Avatar id={t.claimed_by ?? t.id} person={!!t.claimed_by && isPerson?.(t.claimed_by)} size={38} />
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-sm font-semibold">{t.title}</span>
                             <span className="block truncate text-[13px] text-shell-text/70">{[who, note || (isWaiting(t) ? "to check" : "")].filter(Boolean).join(", ")}</span>

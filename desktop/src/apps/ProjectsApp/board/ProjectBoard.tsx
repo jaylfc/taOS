@@ -30,12 +30,13 @@ export interface ProjectBoardProps {
   /** A holder's name for an agent or person id. */
   nameOf?: (id: string) => string;
   openTaskId?: string | null;
+  isPerson?: (id: string) => boolean;
   /** When set, the board is scoped to this element and the element filter bar
    *  is hidden (the element is the active filter). Used by element drill-in. */
   elementId?: string | null;
 }
 
-export function ProjectBoard({ projectId, currentUserId, onOpenTask, onTaskEvent, isLead, elementId, nameOf, openTaskId }: ProjectBoardProps) {
+export function ProjectBoard({ projectId, currentUserId, onOpenTask, onTaskEvent, isLead, elementId, nameOf, openTaskId, isPerson }: ProjectBoardProps) {
   const [viewMode, setViewMode] = useState<ViewMode>("kanban");
   const [groupBy, setGroupBy] = useState<GroupBy>("assignee");
   const [filters, setFilters] = useState<Filters>({ ...EMPTY_FILTERS, elementId: elementId ?? null });
@@ -141,7 +142,7 @@ export function ProjectBoard({ projectId, currentUserId, onOpenTask, onTaskEvent
         onOpen={(id) => onOpenTask?.(id)}
         moves={movesFor(t)}
         holderName={t.claimed_by ? (t.claimed_by === currentUserId ? "You" : nameOf?.(t.claimed_by) ?? t.claimed_by) : null}
-        person={t.claimed_by === currentUserId}
+        person={!!t.claimed_by && (t.claimed_by === currentUserId || !!isPerson?.(t.claimed_by))}
         selected={openTaskId === t.id}
         justClaimed={justClaimed === t.id}
         draggable={movable}
