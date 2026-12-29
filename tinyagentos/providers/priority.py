@@ -1,4 +1,4 @@
-"""Apply a changed provider priority to everything that orders backends."""
+"""Keep everything that orders backends in step with the configuration."""
 from __future__ import annotations
 
 
@@ -16,3 +16,26 @@ def apply_priority(app_state, backend: dict, priority: int) -> None:
     catalog = getattr(app_state, "backend_catalog", None)
     if catalog is not None:
         catalog.set_priority(backend["name"], priority)
+
+
+def adopt_backends(app_state, backends: list[dict]) -> None:
+    """Point the fallback and the catalog at the entries of a replaced config.
+
+    Both took the list at start-up. Left alone they keep the old dictionaries,
+    so a later change to the live ones never reaches them.
+    """
+    fallback = getattr(app_state, "fallback", None)
+    if fallback is not None:
+        fallback.backends = list(backends)
+        fallback.resort()
+    catalog = getattr(app_state, "backend_catalog", None)
+    if catalog is not None:
+        catalog._backends_config = list(backends)
+        configured = {b["name"]: b for b in backends if b.get("name")}
+        for entry in catalog.backends():
+            backend = configured.get(entry.name)
+            if backend is None:
+                catalog._entries.pop(entry.name, None)
+            else:
+                entry.priority = backend.get("priority", 99)
+                entry.enabled = backend.get("enabled", True)

@@ -13,3 +13,4 @@
 - Fixed: when adding a service or saving a new key goes wrong, the app asks the controller whether the key is in use before removing it. A key that is, or may be, in use is kept and the message says so, with the name it is saved under. If the key was replaced but the service could not be updated, the message says exactly that.
 - Fixed: if a service is removed and its saved API key cannot be deleted, Models now says so and offers to delete it again.
 - Fixed: two downloads of one model each keep their own progress row. Running downloads are still shown when the model catalogue cannot be read, and if the first question about them fails it is asked again.
+- Fixed: after the whole configuration is saved or restored, a priority change still reorders the fallback and the live backend list without a restart.

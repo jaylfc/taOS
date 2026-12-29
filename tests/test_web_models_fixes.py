@@ -1,7 +1,10 @@
 """Priority changes and the running-download list, through the real routes."""
 import asyncio
+import io
+import tarfile
 
 import pytest
+import yaml
 from unittest.mock import AsyncMock, patch
 
 from tinyagentos.config import load_config
@@ -74,6 +77,69 @@ class TestProviderPriority:
         resp = await client.patch("/api/providers/first", json={"priority": bad})
         assert resp.status_code == 422
         assert _saved_priority(app, "first") == 10
+
+
+async def _replace_by_saving(client, app):
+    text = (await client.get("/api/config")).json()["yaml"]
+    resp = await client.put("/api/config", json={"yaml": text})
+    assert resp.status_code == 200, resp.text
+
+
+async def _replace_by_restoring(client, app):
+    data = app.state.config_path.read_bytes()
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        member = tarfile.TarInfo("backup/config.yaml")
+        member.size = len(data)
+        tar.addfile(member, io.BytesIO(data))
+    resp = await client.post("/api/restore", files={"file": ("b.tar.gz", buf.getvalue())})
+    assert resp.status_code == 200, resp.text
+
+
+async def _started_with_two(client, app):
+    """Two providers, with the fallback and catalog holding them as after a start-up."""
+    await _add(client, "first", 30001, 10)
+    await _add(client, "second", 30002, 20)
+    app.state.fallback.backends = sorted(app.state.config.backends, key=lambda b: b["priority"])
+    catalog = BackendCatalog(
+        app.state.config.backends, probe_fn=AsyncMock(return_value={"status": "ok", "models": []})
+    )
+    app.state.backend_catalog = catalog
+    await catalog.refresh()
+    return catalog
+
+
+def _order(app, catalog):
+    ours = ("first", "second")
+    fallback = [b["name"] for b in app.state.fallback.backends if b["name"] in ours]
+    listed = [e.name for e in catalog.backends_with_capability("llm-chat") if e.name in ours]
+    return fallback, listed
+
+
+@pytest.mark.asyncio
+class TestConfigReplaced:
+    @pytest.mark.parametrize("replace", [_replace_by_saving, _replace_by_restoring])
+    async def test_priority_still_reorders_after_the_config_is_replaced(self, client, app, replace):
+        catalog = await _started_with_two(client, app)
+        before = app.state.config
+        await replace(client, app)
+        assert app.state.config is not before
+
+        resp = await client.patch("/api/providers/second", json={"priority": 1})
+        assert resp.status_code == 200
+        # The next probe reads the priority again: it must not bring the old one back.
+        await catalog.refresh()
+
+        assert _order(app, catalog) == (["second", "first"], ["second", "first"])
+
+    async def test_a_saved_config_reaches_fallback_and_catalog_at_once(self, client, app):
+        catalog = await _started_with_two(client, app)
+        data = yaml.safe_load((await client.get("/api/config")).json()["yaml"])
+        data["backends"] = [b for b in data["backends"] if b["name"] != "first"]
+        resp = await client.put("/api/config", json={"yaml": yaml.safe_dump(data)})
+        assert resp.status_code == 200, resp.text
+
+        assert _order(app, catalog) == (["second"], ["second"])
 
 
 @pytest.mark.asyncio
