@@ -1,10 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Settings > Desktop > Top bar: the two switches and the order of the status icons, written to bar.json.
+#include <QQmlApplicationEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QtQml/qqml.h>
 #include <QtTest>
+
+#include "apphost.h"
 
 #include "rig.h"
 
 using namespace TaosSettings;
+
+static bool titled(QQuickItem *at, const QString &title) {
+    if (at->property("title").toString() == title) return true;
+    for (QQuickItem *c : at->childItems())
+        if (titled(c, title)) return true;
+    return false;
+}
 
 class TestBarSettings : public QObject {
     Q_OBJECT
@@ -37,6 +50,24 @@ private slots:
         QCOMPARE(bar->property("foreignMenus").toBool(), true);
         QVERIFY(QMetaObject::invokeMethod(bar, "remember", Q_ARG(QVariantMap, QVariantMap({{"chat", "Messages"}}))));
         QCOMPARE(bar->property("statusNames").toMap().value("chat").toString(), QStringLiteral("Messages"));
+
+        // The page itself: a row of the order is titled with the program's name, or its id where none is known.
+        QQmlApplicationEngine engine;
+        qmlRegisterSingletonInstance("Taos.Settings", 1, 0, "Settings", r.ctx);
+        engine.addImportPath(QStringLiteral("qrc:/taos/qml"));
+        Taos::Session session{Taos::ClientOptions()};
+        Taos::registerQmlTypes();
+        Taos::AppContext context(&session, QStringLiteral("my.taos.settings"));
+        context.setStyle(r.ctx->style());
+        context.setEngine(&engine);
+        qmlRegisterSingletonInstance("Taos", 1, 0, "Taos", &context);
+        engine.load(QUrl(QStringLiteral("qrc:/my.taos.settings/Main.qml")));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        w->show();
+        QVERIFY(r.ctx->nav()->navigate(QStringLiteral("desktop")));
+        QTRY_VERIFY(titled(w->contentItem(), QStringLiteral("Messages")));
+        QVERIFY(titled(w->contentItem(), QStringLiteral("sync")));
     }
 };
 

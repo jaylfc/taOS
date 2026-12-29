@@ -243,7 +243,9 @@ bool AppMenuController::press(int serial, const QString &id) {
     if (id.startsWith(QLatin1String("app."))) return menurows::pressable(appRows(), id) && pressAppRow(id);
     if (id.startsWith(QLatin1Char('o'))) {
         const int colon = id.indexOf(QLatin1Char(':'));
-        const int k = colon > 1 ? id.mid(1, colon - 1).toInt() : -1;
+        bool number = false;
+        const int k = colon > 1 ? id.mid(1, colon - 1).toInt(&number) : -1;
+        if (!number) return false;
         if (k < 0 || k >= int(m_others.size()) || !menurows::pressable(appRows(), id)) return false;
         m_windows->verb(QStringLiteral("focus"), m_uuid);
         m_others.at(k)->sendEvent(id.mid(colon + 1).toInt(), QStringLiteral("clicked"));
