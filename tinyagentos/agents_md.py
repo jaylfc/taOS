@@ -66,9 +66,14 @@ async def write_agents_md(framework: str, container_name: str, agent_name: str, 
     memory block is then neither added nor touched. The list rule always goes in.
     """
     try:
-        # Treat any read error as an absent file.
-        code, existing = await run(container_name, ["cat", target_path])
-        content = existing if code == 0 else ""
+        # Only a file that is not there counts as empty: after a failed read,
+        # writing would replace text a person put in it.
+        code, content = await run(container_name, [
+            "sh", "-c", 'if [ -e "$1" ] || [ -L "$1" ]; then cat -- "$1"; fi', "sh", target_path])
+        if code != 0:
+            logger.warning("%s: could not read AGENTS.md (rc=%s), left as it is: %s",
+                           framework, code, content[-200:])
+            return
         rules = _memory_rules(framework, agent_name) if with_memory else ""
         if rules:
             content = _splice_taosmd_block(content, rules)
