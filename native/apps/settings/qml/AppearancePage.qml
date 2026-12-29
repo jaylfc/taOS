@@ -66,13 +66,30 @@ PageFrame {
                     model: page.themes.wallpapers
                     delegate: WallpaperTile {
                         required property var modelData
-                        objectName: "wallpaper-tile-" + modelData.id
+                        objectName: "wallpaper-tile-" + modelData.picture
                         width: wpFlow.tileWidth; height: wpFlow.tileHeight
                         title: modelData.title
                         picture: modelData.preview
                         chosen: modelData.current
                         onChose: page.setWallpaper(modelData.id, modelData.title)
                     }
+                }
+            }
+        }
+    }
+
+    SettingGroup {
+        visible: page.themes.wallpaperNameChoice
+        SettingRow {
+            settingId: "appearance.wallpaperName"
+            Choice {
+                objectName: "wallpaper-name"
+                label: qsTr("taOS name on the wallpaper")
+                options: [{ value: "with", label: qsTr("With") }, { value: "without", label: qsTr("Without") }]
+                current: page.themes.wallpaperNamed ? "with" : "without"
+                onPicked: (v) => {
+                    if (page.themes.setWallpaperNamed(v === "with"))
+                        Settings.announce(page, v === "with" ? qsTr("Wallpaper with the taOS name") : qsTr("Wallpaper without the taOS name"))
                 }
             }
         }

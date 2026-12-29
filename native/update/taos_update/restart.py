@@ -15,10 +15,12 @@ from .config import VERSIONED, Config
 from .session import AUTOMATIC as ONESHOT   # a clean exit is final for these, so none of them is restarted here
 
 SETTLE, STAY, STEP = 45, 15, 0.5
-# Pieces whose program is a script the system Python runs, not an executable image under /opt/taos.
-# taos-power is `/usr/bin/python3 -I /opt/taos/kwin/session-bin/taos-power daemon`. No other piece is taken this way.
-_PYTHON = ("taos-power",)
-_SYSTEM_PYTHON = re.compile(r"/usr/bin/python3(?:\.\d+)?\Z")
+# Some pieces are scripts: their executable is the system's Python or sh, and what is ours is the script it runs. No
+# piece is named here: a list of names is what let a wallpaper that became a script fail every update.
+_INTERPRETER = re.compile(r"/usr/bin/(?:python3(?:\.\d+)?|sh|dash|bash)\Z")
+# Options after which the next word still is the script. Not -c, -m or -s: with those, sh and Python run something
+# else, and a path that follows is only a word.
+_OPTION = re.compile(r"-[BEIOPeux]+\Z")
 
 
 def _state(cfg: Config, uid: int) -> Path:
@@ -34,37 +36,29 @@ def _read_pid(path: Path) -> int | None:
         return None
 
 
-def _python_piece(cfg: Config, pid: int, uid: int) -> str | None:
-    """An allowlisted piece whose pid file still holds `pid`."""
-    state = _state(cfg, uid)
-    for name in _PYTHON:
-        if _read_pid(state / f"{name}.pid") == pid:
-            return name
-    return None
-
-
 def _cmdline_script(proc: Path) -> str | None:
-    """The first command-line argument after the program that is not an option, when that argument is absolute.
+    """The script on an interpreter's command line, when it is named by an absolute path.
 
-    argv[0] is the interpreter (`/usr/bin/python3`), and `-I` is an option, so the script is the next one.
-    An empty or unreadable command line is not a script. It is not an error."""
+    argv[0] is the interpreter, then come its options (`-I`), then the script. An empty or unreadable command line
+    is not a script. It is not an error."""
     try:
         raw = (proc / "cmdline").read_bytes()
     except OSError:
         return None
-    args = [os.fsdecode(part) for part in raw.split(b"\0") if part]
-    for arg in args[1:]:
+    for arg in [os.fsdecode(part) for part in raw.split(b"\0") if part][1:]:
         if not arg.startswith("-"):
             return arg if arg.startswith("/") else None
+        if _OPTION.fullmatch(arg) is None:
+            return None
     return None
 
 
 def _trusted_script(cfg: Config, proc: Path, exe: str) -> str | None:
-    """The script behind a system Python, as a path under cfg.opt, when it is safe to treat as ours.
+    """The script behind a system Python or sh, as a path under cfg.opt, when it is safe to treat as ours.
 
     Links are resolved first. The file must be a regular file under cfg.opt, owned by root (cfg.owner, which is
     the user the tests stand in as), and not writable by others. Anything else is refused."""
-    if _SYSTEM_PYTHON.fullmatch(exe) is None:
+    if _INTERPRETER.fullmatch(exe) is None:
         return None
     script = _cmdline_script(proc)
     if script is None:
@@ -82,26 +76,8 @@ def _trusted_script(cfg: Config, proc: Path, exe: str) -> str | None:
     return str(cfg.opt.joinpath(rel))
 
 
-def _ours(cfg: Config, pid: int, uid: int, name: str | None = None) -> bool:
-    """A live process of that user that runs a program from /opt/taos, or taos-power's trusted script."""
-    proc = cfg.proc_dir / str(pid)
-    try:
-        status = (proc / "status").read_text()
-        owner = next(line.split()[1] for line in status.splitlines() if line.startswith("Uid:"))
-        exe = os.readlink(proc / "exe").removesuffix(" (deleted)")
-    except (OSError, StopIteration):
-        return False
-    if int(owner) != uid:
-        return False
-    if exe.startswith(f"{cfg.opt}/"):
-        return True
-    if name is None:
-        name = _python_piece(cfg, pid, uid)
-    return name in _PYTHON and _trusted_script(cfg, proc, exe) is not None
-
-
 def _program(cfg: Config, pid: int) -> str | None:
-    """What checkable looks up in the version being started: the executable, or taos-power's script."""
+    """The program of ours a process runs: its executable under /opt/taos, or the trusted script it interprets."""
     proc = cfg.proc_dir / str(pid)
     try:
         exe = os.readlink(proc / "exe").removesuffix(" (deleted)")
@@ -112,13 +88,23 @@ def _program(cfg: Config, pid: int) -> str | None:
     return _trusted_script(cfg, proc, exe)
 
 
+def _ours(cfg: Config, pid: int, uid: int) -> bool:
+    """A live process of that user that runs a program from /opt/taos."""
+    try:
+        status = (cfg.proc_dir / str(pid) / "status").read_text()
+        owner = next(line.split()[1] for line in status.splitlines() if line.startswith("Uid:"))
+    except (OSError, StopIteration):
+        return False
+    return int(owner) == uid and _program(cfg, pid) is not None
+
+
 def running(cfg: Config, uid: int) -> dict:
     out = {}
     for path in _state(cfg, uid).glob("*.pid"):
         if path.name.startswith("supervisor-"):
             continue
         pid = _read_pid(path)
-        if pid and _ours(cfg, pid, uid, path.stem):
+        if pid and _ours(cfg, pid, uid):
             out[path.stem] = pid
     return out
 
@@ -134,7 +120,7 @@ def checkable(cfg: Config, uid: int, version: Path | None = None) -> dict:
         program = _program(cfg, pid)
         if program is None:
             continue
-        parts = Path(program).relative_to(cfg.opt).parts   # under /opt/taos: the binary, or taos-power's script
+        parts = Path(program).relative_to(cfg.opt).parts   # under /opt/taos: the binary or the script
         if parts[0] == "versions":
             parts = parts[2:]
         base = version if version and parts[0] in VERSIONED else cfg.opt
