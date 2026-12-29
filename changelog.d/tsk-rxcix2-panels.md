@@ -18,5 +18,4 @@
 
 - There is no Night light switch: nothing in the desktop drives one yet.
 - Scale and refresh rate show only where the display controller can set them (sway), as before.
-
-No upgrade steps.
+- No upgrade steps.
