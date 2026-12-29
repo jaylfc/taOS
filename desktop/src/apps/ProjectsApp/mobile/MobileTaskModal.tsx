@@ -104,13 +104,13 @@ export function MobileTaskModal({
       aria-modal="true"
       aria-label="Task details"
       data-testid="mobile-task-modal"
-      className="fixed inset-0 z-50 flex flex-col bg-zinc-950 text-zinc-200"
+      className="fixed inset-0 z-50 flex flex-col bg-shell-bg text-shell-text"
       onTouchStart={onTouchStart}
       onTouchEnd={onTouchEnd}
     >
       {/* Top bar */}
       <div
-        className="flex items-center gap-2 border-b border-zinc-800 bg-zinc-900 px-3 py-2"
+        className="flex items-center gap-2 border-b border-shell-border bg-shell-bg-deep px-3 py-2"
         style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 0.5rem)" }}
       >
         <button
@@ -118,11 +118,11 @@ export function MobileTaskModal({
           aria-label="Previous task"
           onClick={onPrev}
           disabled={!hasPrev}
-          className="rounded-lg px-2 py-1 text-sm text-zinc-300 disabled:opacity-30"
+          className="size-11 shrink-0 rounded-full text-lg disabled:opacity-30"
         >
           ‹
         </button>
-        <div className="flex-1 truncate text-center text-sm font-medium text-zinc-200">
+        <div className="flex-1 truncate text-center text-sm font-semibold">
           {task.title}
         </div>
         <button
@@ -130,7 +130,7 @@ export function MobileTaskModal({
           aria-label="Next task"
           onClick={onNext}
           disabled={!hasNext}
-          className="rounded-lg px-2 py-1 text-sm text-zinc-300 disabled:opacity-30"
+          className="size-11 shrink-0 rounded-full text-lg disabled:opacity-30"
         >
           ›
         </button>
@@ -139,7 +139,7 @@ export function MobileTaskModal({
           type="button"
           aria-label="Close modal"
           onClick={onClose}
-          className="rounded-lg px-2 py-1 text-sm text-zinc-300"
+          className="size-11 shrink-0 rounded-full bg-shell-surface-active"
         >
           ✕
         </button>
@@ -147,7 +147,7 @@ export function MobileTaskModal({
 
       {task.status_note && (
         <div
-          className="break-words border-b border-zinc-800 px-4 py-2 text-center text-[13px] leading-[18px] text-zinc-400"
+          className="break-words border-b border-shell-border px-4 py-2 text-center text-[13px] leading-[18px] text-shell-text/70"
           data-testid="status-line"
         >
           {task.status_note}
@@ -157,23 +157,23 @@ export function MobileTaskModal({
       {checkSlot && <div className="px-4">{checkSlot}</div>}
 
       {/* Scrollable body */}
-      <div className="flex-1 overflow-y-auto">
+      <div className="board-sheet flex-1 overflow-y-auto pt-2">
         <Section label="Hero" defaultOpen>
           {heroSlot ?? (
             <div className="space-y-2">
-              <div className="text-base font-semibold text-zinc-200">
+              <div className="text-base font-semibold text-shell-text">
                 {task.title}
               </div>
               <div className="flex items-center gap-2 text-xs">
-                <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-zinc-200">
+                <span className="rounded-full bg-shell-surface-active px-2 py-0.5">
                   {task.status}
                 </span>
                 {task.priority != null && (
-                  <span className="text-zinc-500">P{task.priority}</span>
+                  <span className="text-shell-text/70">P{task.priority}</span>
                 )}
               </div>
               {task.description ? (
-                <p className="text-sm text-zinc-300">{task.description}</p>
+                <p className="text-sm text-shell-text">{task.description}</p>
               ) : (
                 <Empty>No description</Empty>
               )}
@@ -184,24 +184,24 @@ export function MobileTaskModal({
         <Section label="Metadata" defaultOpen>
           {metadataSlot ?? (
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-sm">
-              <dt className="text-zinc-500">Assignee</dt>
-              <dd className="text-zinc-300">
+              <dt className="text-shell-text/70">Assignee</dt>
+              <dd className="text-shell-text">
                 {task.assignee_id ?? <Empty>Unassigned</Empty>}
               </dd>
-              <dt className="text-zinc-500">Priority</dt>
-              <dd className="text-zinc-300">
+              <dt className="text-shell-text/70">Priority</dt>
+              <dd className="text-shell-text">
                 {task.priority != null ? `P${task.priority}` : <Empty>—</Empty>}
               </dd>
-              <dt className="text-zinc-500">Labels</dt>
-              <dd className="text-zinc-300">
+              <dt className="text-shell-text/70">Labels</dt>
+              <dd className="text-shell-text">
                 {task.labels && task.labels.length > 0 ? (
                   task.labels.join(", ")
                 ) : (
                   <Empty>None</Empty>
                 )}
               </dd>
-              <dt className="text-zinc-500">Parent</dt>
-              <dd className="text-zinc-300">
+              <dt className="text-shell-text/70">Parent</dt>
+              <dd className="text-shell-text">
                 {task.parent_task_id ?? <Empty>None</Empty>}
               </dd>
             </dl>
@@ -223,13 +223,13 @@ export function MobileTaskModal({
 
       {/* Sticky bottom action bar */}
       <div
-        className="border-t border-zinc-800 bg-zinc-900 px-3 py-2"
+        className="border-t border-shell-border bg-shell-bg-deep px-3 py-2"
         style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 0.5rem)" }}
       >
         <button
           type="button"
           onClick={() => onChangeStatus(action.next)}
-          className="w-full rounded-lg bg-blue-600 px-4 py-3 text-sm font-medium text-white"
+          className="min-h-11 w-full rounded-full bg-accent px-4 py-3 text-sm font-semibold text-on-accent"
         >
           {action.label}
         </button>
@@ -238,6 +238,11 @@ export function MobileTaskModal({
     document.body,
   );
 }
+
+// fields and buttons inside a section are big enough for a finger
+const SECTION_BODY = "px-3 pb-3 [&_button]:min-h-11 [&_button]:rounded-full [&_button]:bg-shell-surface-active [&_button]:px-4 [&_input]:min-h-11 [&_input]:rounded-xl [&_input]:bg-shell-surface-active [&_input]:px-3 [&_[role=button]]:flex [&_[role=button]]:min-h-11 [&_[role=button]]:items-center";
+
+const SECTION_WORDS: Record<string, string> = { Hero: "Picture", Metadata: "Details", SubTasks: "Sub-tasks" };
 
 function Section({
   label,
@@ -249,17 +254,17 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section aria-label={label} className="border-b border-zinc-800">
+    <section aria-label={label} className="mx-3 mb-2 rounded-[20px] bg-shell-surface [&:has(details>div:empty)]:hidden">
       <details open={defaultOpen}>
-        <summary className="cursor-pointer list-none px-3 py-3 text-sm font-medium text-zinc-300">
-          {label}
+        <summary className="min-h-11 cursor-pointer list-none px-3 py-3 text-sm font-semibold">
+          {SECTION_WORDS[label] ?? label}
         </summary>
-        <div className="px-3 pb-3">{children}</div>
+        <div className={SECTION_BODY}>{children}</div>
       </details>
     </section>
   );
 }
 
 function Empty({ children }: { children: ReactNode }) {
-  return <span className="text-zinc-500">{children}</span>;
+  return <span className="text-shell-text/70">{children}</span>;
 }

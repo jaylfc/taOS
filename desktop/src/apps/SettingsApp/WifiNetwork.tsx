@@ -54,12 +54,16 @@ export function WifiNetwork({ ap, wifi, index }: { ap: AccessPoint; wifi: WifiSt
         menu={() => [
           ap.active
             ? { label: "Disconnect", icon: <LogOut size={14} />, action: leave, disabled: connecting || disconnecting }
-            : { label: "Join", icon: <LogIn size={14} />, action: join, disabled: connecting },
+            : ap.key_mgmt === "enterprise"
+              ? undefined
+              : { label: "Join", icon: <LogIn size={14} />, action: join, disabled: connecting },
           { label: "Copy name", icon: <Copy size={14} />, action: () => void copyText(name) },
-        ]}
+        ].filter((item): item is NonNullable<typeof item> => item !== undefined)}
       >
         {ap.secured && <span role="img" aria-label="Secured" title="Secured" className="flex text-shell-text/70"><Lock size={16} aria-hidden="true" /></span>}
-        {ap.active ? (
+        {ap.key_mgmt === "enterprise" && !ap.active ? (
+          <span className="text-shell-text/70">Enterprise network, not supported yet</span>
+        ) : ap.active ? (
           <PillButton onClick={leave} disabled={connecting || disconnecting} accessibleName={`Disconnect from ${ap.ssid || "this network"}`}>Disconnect</PillButton>
         ) : (
           <PillButton

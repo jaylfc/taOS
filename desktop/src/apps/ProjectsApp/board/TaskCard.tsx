@@ -1,12 +1,19 @@
 import type { DragEvent, KeyboardEvent } from "react";
+import { Avatar, useMenu } from "@/components/look";
+import { avatarColor, hueVar } from "@/components/look/tone";
 import styles from "./TaskCard.module.css";
 import { TaskCardCover, inferCoverKind } from "./TaskCardCover";
 import type { Task } from "./types";
 
+export interface CardMove { label: string; run: () => void }
+
 export interface TaskCardProps {
   task: Task;
   onOpen: (id: string) => void;
-  onMove?: (id: string) => void;
+  moves?: CardMove[];
+  holderName?: string | null;
+  person?: boolean;
+  selected?: boolean;
   justClaimed?: boolean;
   draggable?: boolean;
   elementName?: string | null;
@@ -15,63 +22,59 @@ export interface TaskCardProps {
   onUnquarantine?: (id: string) => void;
 }
 
-export function TaskCard({ task, onOpen, onMove, justClaimed, draggable, elementName, onDragStart, isLead, onUnquarantine }: TaskCardProps) {
+const PRIORITY = ["Urgent", "High"];
+
+export function TaskCard({ task, onOpen, moves = [], holderName, person, selected, justClaimed, draggable, elementName, onDragStart, isLead, onUnquarantine }: TaskCardProps) {
   const cover = inferCoverKind(task);
-  const pri = task.priority === 0 ? "p0" : task.priority === 1 ? "p1" : "p2";
+  const menu = useMenu(() => [
+    { label: "Open", action: () => onOpen(task.id) },
+    ...moves.map((m) => ({ label: m.label, action: m.run })),
+    ...(isLead && onUnquarantine ? [{ label: "Release from quarantine", action: () => onUnquarantine(task.id) }] : []),
+    ...(navigator.clipboard ? [{ label: "Copy card number", action: () => void navigator.clipboard.writeText(task.id) }] : []),
+  ]);
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       onOpen(task.id);
-    } else if ((e.key === "m" || e.key === "M") && onMove) {
+    } else if ((e.key === "m" || e.key === "M") && moves.length > 0) {
       e.preventDefault();
-      onMove(task.id);
+      const box = e.currentTarget.getBoundingClientRect();
+      e.currentTarget.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: box.left + 16, clientY: box.top + 16 }));
     }
   };
   const quarantined = task.status === "quarantined";
+  const labels = task.labels.filter((l) => !l.startsWith("cover:"));
   return (
-    <div
-      data-testid="task-card"
-      role="button"
-      tabIndex={0}
-      className={`${styles.card} ${styles[pri as keyof typeof styles] ?? ""} ${justClaimed ? styles.justClaimed : ""} ${quarantined ? styles.quarantined : ""}`}
-      onClick={() => onOpen(task.id)}
-      onKeyDown={onKeyDown}
-      draggable={draggable}
-      onDragStart={(e) => onDragStart?.(e, task)}
-      aria-label={task.title}
-      aria-describedby={task.status_note ? `${task.id}-status-line` : undefined}
-    >
-      <span className={styles.priEdge} aria-hidden />
-      <TaskCardCover kind={cover} />
-      <div className={styles.body}>
-        <div className={styles.idRow}>
-          <span>{task.id}</span>
-          {task.parent_task_id && <span className={styles.parent}>↳</span>}
-        </div>
+    <>
+      <div
+        {...menu.bind}
+        data-testid="task-card"
+        data-task-id={task.id}
+        role="button"
+        tabIndex={0}
+        aria-current={selected ? "true" : undefined}
+        className={`${styles.card} ${selected ? styles.selected : ""} ${justClaimed ? styles.justClaimed : ""}`}
+        onClick={(e) => { menu.bind.onClickCapture(e); if (!e.defaultPrevented) onOpen(task.id); }}
+        onKeyDown={onKeyDown}
+        draggable={draggable}
+        onDragStart={(e) => onDragStart?.(e, task)}
+        aria-label={task.title}
+        aria-describedby={task.status_note ? `${task.id}-status-line` : undefined}
+      >
+        <TaskCardCover kind={cover} />
         <div className={styles.title}>{task.title}</div>
-        {task.status_note && <div id={`${task.id}-status-line`} className={styles.statusLine} data-testid="status-line">{task.status_note}</div>}
-        {elementName && <span className={styles.elBadge}>{elementName}</span>}
+        {task.status_note && <div id={`${task.id}-status-line`} className={styles.note} data-testid="status-line">{task.status_note}</div>}
         {quarantined && (
-          <div className={styles.quarantineBadge} role="status" aria-label={`Quarantined: ${task.strike_count ?? 0} strikes`}>
-            <span className={styles.quarantineIcon} aria-hidden>⚠</span>
-            <span className={styles.quarantineText}>
-              {task.strike_count ?? 0} strikes
-              {task.latest_strike?.step && <span className={styles.quarantineReason}> — {task.latest_strike.step}</span>}
-            </span>
+          <div className={styles.quarantine} role="status" aria-label={`Quarantined: ${task.strike_count ?? 0} strikes`}>
+            <span>{task.strike_count ?? 0} strikes{task.latest_strike?.step && `, ${task.latest_strike.step}`}</span>
             {isLead && onUnquarantine && (
               <button
                 type="button"
-                className={styles.unquarantineBtn}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onUnquarantine(task.id);
-                }}
+                className={styles.release}
+                onClick={(e) => { e.stopPropagation(); onUnquarantine(task.id); }}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.stopPropagation();
-                    e.preventDefault();
-                    onUnquarantine(task.id);
-                  }
+                  if (e.key === "Enter" || e.key === " ") { e.stopPropagation(); e.preventDefault(); onUnquarantine(task.id); }
                 }}
                 aria-label={`Unquarantine task ${task.id}`}
               >
@@ -80,30 +83,25 @@ export function TaskCard({ task, onOpen, onMove, justClaimed, draggable, element
             )}
           </div>
         )}
-        {task.labels.length > 0 && (
-          <div className={styles.labels}>
-            {task.labels.filter(l => !l.startsWith("cover:")).map(l => (
-              <span key={l} className={`${styles.lbl} ${(styles as Record<string, string | undefined>)[`lbl_${l}`] ?? ""}`}>{l}</span>
-            ))}
-          </div>
-        )}
         <div className={styles.foot}>
-          {task.claimed_by && <span>{task.claimed_by}</span>}
+          {PRIORITY[task.priority] && <span className={styles.priority}>{PRIORITY[task.priority]}</span>}
+          {elementName && <span className={styles.tag}>{elementName}</span>}
+          {labels.map((l) => (
+            <span key={l} className={styles.tag}>
+              <span aria-hidden="true" className={styles.dot} style={{ backgroundColor: hueVar(avatarColor(l)) }} />
+              {l}
+            </span>
+          ))}
           <span className={styles.grow} />
-          <span>{relativeTime(task.updated_at)}</span>
+          {task.claimed_by && (
+            <span title={holderName ?? task.claimed_by}>
+              <Avatar id={task.claimed_by} person={person} size={32} className={styles.holder} />
+              <span className="sr-only">Held by {holderName ?? task.claimed_by}</span>
+            </span>
+          )}
         </div>
       </div>
-    </div>
+      {menu.node}
+    </>
   );
-}
-
-function relativeTime(iso: string): string {
-  const d = new Date(iso).getTime();
-  const diff = Date.now() - d;
-  const min = Math.round(diff / 60_000);
-  if (min < 1) return "now";
-  if (min < 60) return `${min}m`;
-  const hrs = Math.round(min / 60);
-  if (hrs < 24) return `${hrs}h`;
-  return `${Math.round(hrs / 24)}d`;
 }
