@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 # callers have always used.
 from tinyagentos.agent_git import AGENTS_MD_PATHS
 from tinyagentos.list_rules import splice_list_rules_block
+from tinyagentos.agents_md import _splice_taosmd_block
 from tinyagentos.agent_image import (
     GENERIC_BASE_ALIAS,
     base_image_alias,
@@ -107,9 +108,6 @@ def _secret_env_name(name: str) -> str:
     return sanitized
 
 
-_TAOSMD_BEGIN = "<!-- taosmd:rules-begin -->"
-_TAOSMD_END = "<!-- taosmd:rules-end -->"
-
 # An SSH-key secret name becomes a filename under ~/.ssh on deploy, so it must
 # be a plain safe filename: no path separators, no "..", no traversal. Names
 # that do not match are skipped rather than written outside ~/.ssh.
@@ -117,30 +115,6 @@ _SAFE_SSH_KEY_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
 
 # Auto-committer pushed into every agent container (deploy step 4c).
 _COMMITTER_SCRIPT = Path(__file__).parent / "scripts" / "agent_committer.py"
-
-
-def _splice_taosmd_block(existing: str, new_rules: str) -> str:
-    """Insert or replace the taosmd-rules sentinel block in *existing*,
-    preserving any user content outside the sentinels.
-
-    Sentinels are HTML comments so they're invisible in rendered Markdown
-    but trivial to find in raw text.  The pattern follows tools like
-    pre-commit, direnv and nvm that manage a section inside user-editable
-    files without silently blowing away the rest.
-
-    Three cases:
-      1. Sentinels present  → replace only the content between them.
-      2. File empty/absent  → return only the sentinel-wrapped block.
-      3. File exists, no sentinels → append block with a blank separator.
-    """
-    block = f"{_TAOSMD_BEGIN}\n{new_rules.rstrip()}\n{_TAOSMD_END}"
-    if _TAOSMD_BEGIN in existing and _TAOSMD_END in existing:
-        before, _, rest = existing.partition(_TAOSMD_BEGIN)
-        _, _, after = rest.partition(_TAOSMD_END)
-        return f"{before}{block}{after}"
-    if not existing.strip():
-        return block + "\n"
-    return existing.rstrip() + "\n\n" + block + "\n"
 
 
 @dataclass
