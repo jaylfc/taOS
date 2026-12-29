@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { PersonRow } from "./PersonRow";
+import { LABEL_ON_CHOSEN } from "./styles";
 
 describe("PersonRow", () => {
   it("is a button named after the person, described by its status line", () => {
@@ -44,6 +45,17 @@ describe("PersonRow", () => {
       </>,
     );
     expect(screen.getByRole("button")).toHaveAccessibleDescription("Away on Fridays Writing tests");
+  });
+
+  it("writes a chosen row's labels in the stronger mix of their colour", () => {
+    const labels = [{ text: "leads", tone: "purple" as const }];
+    const { rerender } = render(<PersonRow id="a" name="B" labels={labels} />);
+    const label = () => screen.getByText("leads", { selector: ".whitespace-nowrap" });
+    expect(label()).toHaveClass("text-(--tone)");
+    expect(label().style.getPropertyValue("--tone")).toBe("var(--color-shell-hue-purple)");
+    rerender(<PersonRow id="a" name="B" labels={labels} selected />);
+    expect(label()).toHaveClass(LABEL_ON_CHOSEN);
+    expect(label()).not.toHaveClass("text-(--tone)");
   });
 
   it("says when it is selected, offline or disabled", () => {

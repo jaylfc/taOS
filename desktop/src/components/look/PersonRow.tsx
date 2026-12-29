@@ -1,8 +1,8 @@
-import { useId, type ButtonHTMLAttributes } from "react";
+import { useId, type ButtonHTMLAttributes, type CSSProperties } from "react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Avatar } from "./Avatar";
-import { FOCUS_INSET, MOTION } from "./styles";
+import { FOCUS_INSET, LABEL_ON_CHOSEN, MOTION } from "./styles";
 import { hueVar, type Tone } from "./tone";
 
 export interface RowLabel {
@@ -74,8 +74,10 @@ export function PersonRow({
             {/* holds the first line, so even the first label can wrap away */}
             <span className="h-4 w-0" />
             {labels.map((l) => (
-              <span key={l.text} className="flex items-center gap-[5px] whitespace-nowrap text-[11px] font-semibold leading-4"
-                style={{ color: hueVar(l.tone) }}>
+              <span key={l.text}
+                className={cn("flex items-center gap-[5px] whitespace-nowrap text-[11px] font-semibold leading-4",
+                  selected ? LABEL_ON_CHOSEN : "text-(--tone)")}
+                style={{ "--tone": hueVar(l.tone) } as CSSProperties}>
                 <span className="size-[7px] rounded-full bg-current" />
                 {l.text}
               </span>
