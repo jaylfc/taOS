@@ -588,7 +588,7 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
         onConfirm={() => {
           if (pendingDelete) void handleDelete(pendingDelete);
         }}
-        onCancel={() => setPendingDelete(null)}
+        onCancel={() => { setPendingDelete(null); setDeleteError(null); }}
       />
 
       {/* Add/Edit dialog */}

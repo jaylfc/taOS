@@ -283,6 +283,28 @@ describe("SecretsApp review fixes (PR 5182 CodeRabbit round)", () => {
     expect(delDialog()).toBeFalsy();
   });
 
+  it("a cancelled failed delete leaves no error in the next delete dialog", async () => {
+    const other = { ...exampleSecret, id: 2, name: "GITHUB_TOKEN" };
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((input: string, init?: RequestInit) => {
+      if (input === "/api/secrets") return Promise.resolve(okJson([exampleSecret, other]));
+      if ((init?.method ?? "GET").toUpperCase() === "DELETE") {
+        return Promise.resolve({ ...okJson({ error: "Admin access required" }), ok: false, status: 403 });
+      }
+      return Promise.resolve(okJson({}));
+    }));
+
+    render(<SecretsApp windowId="win-1" />);
+    await waitFor(() => expect(screen.getByText("OPENAI_API_KEY")).toBeTruthy());
+    fireEvent.click(screen.getByLabelText(/delete openai_api_key/i));
+    fireEvent.click(await screen.findByRole("button", { name: /^delete$/i }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/admin access required/i));
+    fireEvent.click(screen.getByRole("button", { name: /^cancel$/i }));
+
+    fireEvent.click(screen.getByLabelText(/delete github_token/i));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^delete$/i })).toBeTruthy());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("names . and .. are refused with a plain message and no request", async () => {
     const fetchMock = vi.fn().mockImplementation((input: string) => {
       if (input === "/api/secrets") {
