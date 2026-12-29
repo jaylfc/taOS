@@ -101,15 +101,25 @@ async def test_back_to_open_keeps_old_proof_in_history(store):
 @pytest.mark.asyncio
 async def test_done_without_proof_is_rejected(store):
     item = await store.add_item(agent_id="agent-a", text="x", asked="a", added_by="u1")
-    with pytest.raises(ValueError):
-        await store.change_item(item["id"], state="done", by="agent-a")
+    with pytest.raises(ValueError, match="requires proof"):
+        await store.change_item(item["id"], state="done", by="agent-a", base_version=1)
+    assert await store.get_item(item["id"]) == item
+    changed = await store.change_item(
+        item["id"], state="done", by="agent-a", base_version=1, proof="ok"
+    )
+    assert changed["state"] == "done"
 
 
 @pytest.mark.asyncio
 async def test_dropped_without_reason_is_rejected(store):
     item = await store.add_item(agent_id="agent-a", text="x", asked="a", added_by="u1")
-    with pytest.raises(ValueError):
-        await store.change_item(item["id"], state="dropped", by="agent-a")
+    with pytest.raises(ValueError, match="requires a reason"):
+        await store.change_item(item["id"], state="dropped", by="agent-a", base_version=1)
+    assert await store.get_item(item["id"]) == item
+    changed = await store.change_item(
+        item["id"], state="dropped", by="agent-a", base_version=1, reason="ok"
+    )
+    assert changed["state"] == "dropped"
 
 
 @pytest.mark.asyncio
@@ -157,8 +167,9 @@ async def test_stale_version_is_rejected(store):
 async def test_change_without_base_version_is_rejected(store):
     """P5: base_version is required; a change without it is refused."""
     item = await store.add_item(agent_id="agent-a", text="x", asked="a", added_by="u1")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="base_version is required"):
         await store.change_item(item["id"], state="working", by="agent-a")
+    assert await store.get_item(item["id"]) == item
 
 
 @pytest.mark.asyncio
@@ -272,8 +283,13 @@ async def test_change_item_text_writes_old_text_to_history(store):
 async def test_change_item_rejects_unknown_state(store):
     """P9/P10: state is one of the five; anything else is refused."""
     item = await store.add_item(agent_id="agent-a", text="x", asked="a", added_by="u1")
-    with pytest.raises(ValueError):
-        await store.change_item(item["id"], state="bogus", by="agent-a")
+    with pytest.raises(ValueError, match="unknown state"):
+        await store.change_item(item["id"], state="bogus", by="agent-a", base_version=1)
+    assert await store.get_item(item["id"]) == item
+    changed = await store.change_item(
+        item["id"], state="working", by="agent-a", base_version=1
+    )
+    assert changed["state"] == "working"
 
 
 @pytest.mark.asyncio

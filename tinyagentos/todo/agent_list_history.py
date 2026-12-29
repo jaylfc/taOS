@@ -4,8 +4,8 @@ Kept separate from :mod:`tinyagentos.todo.agent_list_store` so both files stay
 under the project's 300-line file rule. These are the write-half operations
 that every change funnels through: the one history row per change, and the
 multi-item reorder in a single transaction. They are mixed into
-:class:`AgentListStore` so ``self`` is the store (it owns ``_db``, ``get_item``
-and ``_immediate_write``).
+:class:`AgentListStore` so ``self`` is the store (it owns ``_db``, ``_read_item``,
+``_tx_lock`` and ``_immediate_write``).
 
 Nothing here deletes: the new kind has no delete at all, in the store or on a
 route; the old kinds keep theirs.
@@ -126,10 +126,9 @@ class AgentListHistoryMixin:
         if not entries:
             return []
         now = time.time()
-        updated_ids: list[str] = []
 
-        async def work():
-            updated_ids.clear()  # a locked database runs this again
+        async def work() -> list[dict]:
+            moved: list[dict] = []  # a locked database runs this again
             for item_id, position, by, base_version in entries:
                 cur = await self._db.execute(
                     "SELECT agent_id, version FROM agent_list_items WHERE id = ?",
@@ -139,7 +138,7 @@ class AgentListHistoryMixin:
                 if raw is None or raw[0] != agent_id:
                     raise KeyError(item_id)
                 if raw[1] != base_version:
-                    present = await self.get_item(item_id)
+                    present = await self._read_item(item_id)
                     raise ConflictError(present)
                 new_version = raw[1] + 1
                 await self._db.execute(
@@ -149,25 +148,26 @@ class AgentListHistoryMixin:
                 )
                 cur2 = await self._db.execute("SELECT changes()")
                 if not (await cur2.fetchone())[0]:
-                    present = await self.get_item(item_id)
+                    present = await self._read_item(item_id)
                     raise ConflictError(present)
-                updated_ids.append(item_id)
                 await self._write_history(
                     item_id=item_id, version=new_version, who=by, at=now,
                     changes={"position": position},
                 )
+                moved.append(await self._read_item(item_id))
+            return moved
 
-        await self._immediate_write(work, what="agent_list_store.reorder_items")
-        return [await self.get_item(i) for i in updated_ids]
+        return await self._immediate_write(work, what="agent_list_store.reorder_items")
 
     # ---------------------------------------------------------------- history
 
     async def history_for_item(self, item_id: str) -> list[dict]:
-        cur = await self._db.execute(
-            "SELECT * FROM agent_list_history WHERE item_id = ? ORDER BY version",
-            (item_id,),
-        )
-        rows = await cur.fetchall()
+        async with self._tx_lock:
+            cur = await self._db.execute(
+                "SELECT * FROM agent_list_history WHERE item_id = ? ORDER BY version",
+                (item_id,),
+            )
+            rows = await cur.fetchall()
         out = []
         for r in rows:
             entry = row(cur.description, r)

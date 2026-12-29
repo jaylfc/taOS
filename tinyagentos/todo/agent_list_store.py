@@ -15,7 +15,10 @@ Rules this store enforces (the card's words):
   a ConflictError carrying the present item. The version check is atomic: the
   read, the compare and the write happen inside one transaction, and the UPDATE
   carries ``WHERE id = ? AND version = ?`` so two changes from the same version
-  cannot both win.
+  cannot both win;
+- a public read waits for a write that is under way (one connection serves
+  both), so it never shows a half-done or later undone change; a write answers
+  with the rows as it left them, read inside its own transaction.
 
 State machine: open, working, asks, done, dropped.
 """
@@ -79,10 +82,9 @@ class AgentListStore(AgentListHistoryMixin, BaseStore):
             prepared.append((text, asked or "", added_by, project_id, card_id, question_id))
 
         now = time.time()
-        ids: list[str] = []
 
-        async def work():
-            ids.clear()  # a locked database runs this again
+        async def work() -> list[dict]:
+            created: list[dict] = []  # a locked database runs this again
             # Position continues after the current maximum for this agent.
             cur = await self._db.execute(
                 "SELECT COALESCE(MAX(position), -1) FROM agent_list_items WHERE agent_id = ?",
@@ -91,7 +93,6 @@ class AgentListStore(AgentListHistoryMixin, BaseStore):
             max_pos = (await cur.fetchone())[0]
             for offset, (text, asked, added_by, project_id, card_id, question_id) in enumerate(prepared):
                 item_id = new_id("ali")
-                ids.append(item_id)
                 await self._db.execute(
                     "INSERT INTO agent_list_items "
                     "(id, agent_id, text, asked, state, project_id, position, "
@@ -104,11 +105,17 @@ class AgentListStore(AgentListHistoryMixin, BaseStore):
                     item_id=item_id, version=1, who=added_by, at=now,
                     changes={"created": True, "state": "open", "text": text},
                 )
+                created.append(await self._read_item(item_id))
+            return created
 
-        await self._immediate_write(work, what="agent_list_store.add_items")
-        return [await self.get_item(i) for i in ids]
+        return await self._immediate_write(work, what="agent_list_store.add_items")
 
     async def get_item(self, item_id: str) -> dict | None:
+        async with self._tx_lock:
+            return await self._read_item(item_id)
+
+    async def _read_item(self, item_id: str) -> dict | None:
+        """``get_item`` for a caller that already holds the transaction."""
         cur = await self._db.execute(
             "SELECT * FROM agent_list_items WHERE id = ?", (item_id,)
         )
@@ -144,8 +151,9 @@ class AgentListStore(AgentListHistoryMixin, BaseStore):
         if where:
             q += " WHERE " + " AND ".join(where)
         q += " ORDER BY position"
-        cur = await self._db.execute(q, tuple(params))
-        rows = await cur.fetchall()
+        async with self._tx_lock:
+            cur = await self._db.execute(q, tuple(params))
+            rows = await cur.fetchall()
         return [row(cur.description, r) for r in rows]
 
     async def change_item(
@@ -177,55 +185,45 @@ class AgentListStore(AgentListHistoryMixin, BaseStore):
         if base_version is None:
             raise ValueError("base_version is required")
 
-        existing = await self.get_item(item_id)
-        if existing is None:
-            raise KeyError(item_id)
-        if existing["version"] != base_version:
-            raise ConflictError(existing)
+        async def work() -> dict:
+            existing = await self._read_item(item_id)
+            if existing is None:
+                raise KeyError(item_id)
+            if existing["version"] != base_version:
+                raise ConflictError(existing)
 
-        sets, params, changes = self._collect_change(
-            existing,
-            state=state, proof=proof, reason=reason, text=text,
-            position=position, project_id=project_id, card_id=card_id,
-            question_id=question_id,
-        )
+            sets, params, changes = self._collect_change(
+                existing,
+                state=state, proof=proof, reason=reason, text=text,
+                position=position, project_id=project_id, card_id=card_id,
+                question_id=question_id,
+            )
+            if not sets:
+                return existing
 
-        if not sets:
-            return existing
-
-        new_version = existing["version"] + 1
-        now = time.time()
-
-        async def work():
-            # The compare is in the WHERE: a row whose version moved since the
-            # read matches no row, so the second of two same-version changes
-            # writes nothing and is refused (point 5).
+            new_version = existing["version"] + 1
+            now = time.time()
+            # The compare is in the WHERE too: a row whose version moved
+            # matches no row, writes nothing and is refused (point 5).
             await self._db.execute(
                 f"UPDATE agent_list_items SET {', '.join(sets + ['version = ?', 'updated_at = ?'])} "
                 "WHERE id = ? AND version = ?",
                 tuple(params + [new_version, now, item_id, base_version]),
             )
-            cur = await self._db.execute(
-                "SELECT changes()",
-            )
-            changed = (await cur.fetchone())[0]
-            if not changed:
-                present = await self.get_item(item_id)
-                raise ConflictError(present)
+            cur = await self._db.execute("SELECT changes()")
+            if not (await cur.fetchone())[0]:
+                raise ConflictError(await self._read_item(item_id))
             await self._write_history(
                 item_id=item_id, version=new_version, who=by, at=now,
                 changes=changes,
             )
+            return await self._read_item(item_id)
 
-        await self._immediate_write(work, what="agent_list_store.change_item")
-        return await self.get_item(item_id)
+        return await self._immediate_write(work, what="agent_list_store.change_item")
 
     async def current_version(self, item_id: str) -> int | None:
-        cur = await self._db.execute(
-            "SELECT version FROM agent_list_items WHERE id = ?", (item_id,)
-        )
-        raw = await cur.fetchone()
-        return raw[0] if raw is not None else None
+        item = await self.get_item(item_id)
+        return item["version"] if item is not None else None
 
     # NOTE: there is deliberately no delete_item or delete method. The new kind
     # has no delete at all, in the store or on a route; the old kinds keep theirs.
