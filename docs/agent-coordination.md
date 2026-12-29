@@ -4537,20 +4537,34 @@ project's own lists are untouched, and `ProjectsDBStore` gets no row, copy or
 reference.
 
 Identity is the agent's OWN sign-in, never a name in the arguments: a bound
-local token (or a deployed-agent registry JWT) resolves to the agent's
-registry canonical id through the agent registry. The path id is that
-canonical id. `tools/todo_tools.py`'s `agent_name`-argument pattern is
-deliberately NOT copied here.
+local token (or a registry JWT) resolves to the agent's registry canonical id
+through the shared `resolve_agent_record` helper (beside `resolve_agent_owner`
+in `auth_context.py`). A CONFIGURED agent is attributed through its
+`registry_canonical_id` and nothing else: its name is a config slug another
+agent may also hold as a registry slug or handle, so resolving the name by slug
+or handle would hand the list to somebody else's agent. An ambiguous slug
+attributes nobody. The path id is that canonical id. `tools/todo_tools.py`'s
+`agent_name`-argument pattern is deliberately NOT copied here.
+
+The four agent routes are allowlisted in `auth_middleware.py`
+(`tinyagentos/agent_list_allowlist.py`), so an agent with a registry JWT (all
+our own seats) can reach its own list: the route verifies the JWT identity ==
+the path canonical id, and the middleware enforces the same rotation cutoff as
+every other identity path, so a suspended or superseded token is refused.
 
 - `GET /api/agents/{id}/list?project_id=&state=` — read the list, filterable.
 - `POST /api/agents/{id}/list/items` — add one item (`text`, optional `asked`,
-  `project_id`, `card_id`, `question_id`).
-- `POST /api/agents/{id}/list/items/bulk` — several items in one request,
-  all or none.
+  `project_id`, `card_id`, `question_id`). An item may only land in a project
+  the agent is a member of (the project's own membership check), else 404.
+- `POST /api/agents/{id}/list/items/bulk` — several items in one request, all
+  or none: one transaction, every item validated before any write.
 - `PATCH /api/agents/{id}/list/items/{item_id}` — change (`state`, `proof`,
-  `reason`, `position`, `project_id`, `card_id`, `question_id`,
-  `base_version`).
-- `PUT /api/agents/{id}/list/items/reorder` — set positions.
+  `reason`, `text`, `position`, `project_id`, `card_id`, `question_id`,
+  `base_version`). `base_version` is required. `text` is correctable and the
+  previous text goes to the history row.
+- `PUT /api/agents/{id}/list/items/reorder` — set positions in one transaction;
+  each entry carries the version it is based on, an event is emitted per moved
+  item, and "who" is recorded for a person too.
 - `GET /api/projects/{project_id}/agent-lists` — only that project's items,
   after the project's membership check; no hint of the others (no count,
   title or order).
@@ -4569,10 +4583,14 @@ Rules the routes enforce:
   project's items of agents that belong to it. Everybody else gets 404.
 - `done` without proof, `dropped` without a reason: 422.
 - Changes carry the version they are based on; a stale one gets 409 with the
-  present item.
-- The person's words (`asked`) cannot be changed by the agent: 403.
-- Every change is an event on the person's stream (`agent.list.changed`) and a
-  best-effort line to taOSmd; neither raises into the request after the change
+  present item. The version check is atomic (read, compare and write in one
+  transaction; the UPDATE carries `WHERE id = ? AND version = ?`), so two
+  changes from the same version cannot both win.
+- The person's words (`asked`) are fixed for good, for persons too: a caller
+  that sends `asked` on a change is refused 403, not silently dropped.
+- Every change is an event on the OWNER's stream (`agent.list.changed`), taken
+  from the registry row for every caller, plus a best-effort line to taOSmd
+  handed to a background task; neither raises into the request after the change
   is committed.
 - No route deletes, and the store has no delete method. Every change also
   writes one row to `agent_list_history` (item, version, who, when, what

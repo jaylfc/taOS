@@ -144,24 +144,30 @@ def is_local_token_caller(request: Request) -> bool:
     return getattr(request.state, "via", None) in ("local_token", "agent_token")
 
 
-async def resolve_agent_owner(request: Request, agent_id: str, *, exact: bool = False) -> str | None:
-    """Return the ``user_id`` that owns *agent_id* per the agent registry, or ``None``.
+async def resolve_agent_record(
+    request: Request, agent_id: str, *, exact: bool = False
+) -> dict | None:
+    """Return the registry RECORD that *agent_id* resolves to, or ``None``.
+
+    The shared, safe identity resolver the agent-list routes use (the record
+    ``resolve_agent_owner`` already computes, returned whole so a caller can read
+    the owner ``user_id`` and the canonical id from one lookup).
 
     *agent_id* may be a configured agent's name, a canonical id
     (``slug-YYYYMMDD-HHMMSS``), a bare slug, or a handle -- the spellings routes
     accept for an agent. ``None`` means the registry cannot attribute the agent
-    to anyone (unknown id, registry not wired, or not initialised); callers must
-    treat that as NOT owned by the caller, never as free-for-all.
+    (unknown id, registry not wired, or not initialised); callers must treat that
+    as NOT the caller's, never as free-for-all.
 
-    Ownership is compared on UNIQUE keys only. A configured agent is attributed
+    Identity is compared on UNIQUE keys only. A configured agent is attributed
     through its ``registry_canonical_id`` and nothing else: its name is a slug
-    any user can also mint as a registry display name or handle, so resolving
-    the name by slug or handle would authorise that user against somebody
-    else's agent. A configured agent with no ``registry_canonical_id``, or whose
-    identity is not active, is nobody's.
-    A name that is not a configured agent resolves by canonical id, then by
-    handle (unique among active rows), then by slug only when exactly one
-    active row carries it; an ambiguous slug attributes nobody.
+    any user can also mint as a registry display name or handle, so resolving the
+    name by slug or handle would authorise that user against somebody else's
+    agent. A configured agent with no ``registry_canonical_id``, or whose
+    identity is not active, is nobody's. A name that is not a configured agent
+    resolves by canonical id, then by handle (unique among active rows), then by
+    slug only when exactly one active row carries it; an ambiguous slug
+    attributes nobody.
 
     With *exact*, *agent_id* is a canonical id and only the registry row with
     that id counts: no configured name, slug or handle may stand in for it
@@ -204,6 +210,19 @@ async def resolve_agent_owner(request: Request, agent_id: str, *, exact: bool = 
             record = await registry.get_by_slug(agent_id)
     except RuntimeError:  # store not initialised
         return None
+    return record
+
+
+async def resolve_agent_owner(request: Request, agent_id: str, *, exact: bool = False) -> str | None:
+    """Return the ``user_id`` that owns *agent_id* per the agent registry, or ``None``.
+
+    A thin wrapper over :func:`resolve_agent_record`: the safe identity rule
+    (a configured agent is attributed through its ``registry_canonical_id`` and
+    nothing else) lives there, in one place. ``None`` means the registry cannot
+    attribute the agent to anyone; callers must treat that as NOT owned by the
+    caller, never as free-for-all.
+    """
+    record = await resolve_agent_record(request, agent_id, exact=exact)
     if record is None:
         return None
     return record.get("user_id") or None

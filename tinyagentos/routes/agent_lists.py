@@ -28,13 +28,21 @@ from tinyagentos.routes.agent_list_support import (
     authorize,
     emit_change,
     get_store,
-    is_agent_caller,
     owner_of,
     session_user,
 )
 from tinyagentos.todo.agent_list_store import ConflictError
 
 router = APIRouter()
+
+
+def _added_by(request: Request) -> str:
+    """Who is making the change: the agent's bound name, else the session user."""
+    bound = agent_bound_name(request)
+    if bound:
+        return bound
+    user = session_user(request)
+    return user.user_id if user else ""
 
 
 # --------------------------------------------------------------- agent routes
@@ -47,9 +55,10 @@ async def read_list(
     state: str | None = None,
 ):
     store = get_store(request)
-    canonical = await authorize(request, agent_id)
-    if isinstance(canonical, JSONResponse):
-        return canonical
+    auth = await authorize(request, agent_id)
+    if isinstance(auth, JSONResponse):
+        return auth
+    canonical, _record = auth
     items = await store.list_items(
         agent_id=canonical, project_id=project_id, state=state
     )
@@ -59,11 +68,19 @@ async def read_list(
 @router.post("/api/agents/{agent_id}/list/items")
 async def add_item(agent_id: str, body: AddItemIn, request: Request):
     store = get_store(request)
-    canonical = await authorize(request, agent_id)
-    if isinstance(canonical, JSONResponse):
-        return canonical
-    user = session_user(request)
-    added_by = agent_bound_name(request) or (user.user_id if user else "")
+    auth = await authorize(request, agent_id)
+    if isinstance(auth, JSONResponse):
+        return auth
+    canonical, record = auth
+
+    # P7: an item may only land in a project the agent is a member of. The same
+    # membership check the project's lists use; a project it is not in is 404,
+    # existence-hiding, so it cannot confirm the project exists.
+    err = await _check_project_membership(request, canonical, body.project_id)
+    if err is not None:
+        return err
+
+    added_by = _added_by(request)
     try:
         item = await store.add_item(
             agent_id=canonical,
@@ -76,7 +93,7 @@ async def add_item(agent_id: str, body: AddItemIn, request: Request):
         )
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
-    owner = owner_of(request, canonical) or added_by
+    owner = owner_of(record) or added_by
     await emit_change(request, owner_id=owner, canonical=canonical,
                       item=item, what="added")
     return item
@@ -84,34 +101,29 @@ async def add_item(agent_id: str, body: AddItemIn, request: Request):
 
 @router.post("/api/agents/{agent_id}/list/items/bulk")
 async def add_items_bulk(agent_id: str, body: BulkAddIn, request: Request):
-    """Several items in one request, all or none."""
+    """Several items in one request, all or none (one transaction)."""
     store = get_store(request)
-    canonical = await authorize(request, agent_id)
-    if isinstance(canonical, JSONResponse):
-        return canonical
-    user = session_user(request)
-    added_by = agent_bound_name(request) or (user.user_id if user else "")
-    # Validate every item before any write: all or none.
+    auth = await authorize(request, agent_id)
+    if isinstance(auth, JSONResponse):
+        return auth
+    canonical, record = auth
+
+    added_by = _added_by(request)
+    entries = []
     for entry in body.items:
-        if not (entry.text or "").strip():
-            return JSONResponse(
-                {"error": "every item needs text"}, status_code=422
-            )
-    created = []
+        err = await _check_project_membership(request, canonical, entry.project_id)
+        if err is not None:
+            return err
+        entries.append((
+            entry.text, entry.asked, added_by, entry.project_id,
+            entry.card_id, entry.question_id,
+        ))
     try:
-        for entry in body.items:
-            created.append(await store.add_item(
-                agent_id=canonical,
-                text=entry.text,
-                asked=entry.asked,
-                added_by=added_by,
-                project_id=entry.project_id,
-                card_id=entry.card_id,
-                question_id=entry.question_id,
-            ))
+        # One transaction, everything validated up front: all or none.
+        created = await store.add_items(entries, agent_id=canonical)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
-    owner = owner_of(request, canonical) or added_by
+    owner = owner_of(record) or added_by
     for item in created:
         await emit_change(request, owner_id=owner, canonical=canonical,
                           item=item, what="added")
@@ -122,35 +134,40 @@ async def add_items_bulk(agent_id: str, body: BulkAddIn, request: Request):
 async def change_item(agent_id: str, item_id: str, body: ChangeItemIn,
                       request: Request):
     store = get_store(request)
-    canonical = await authorize(request, agent_id)
-    if isinstance(canonical, JSONResponse):
-        return canonical
+    auth = await authorize(request, agent_id)
+    if isinstance(auth, JSONResponse):
+        return auth
+    canonical, record = auth
 
     item = await store.get_item(item_id)
     if item is None or item["agent_id"] != canonical:
         return JSONResponse({"error": "not found"}, status_code=404)
 
-    # The person's words cannot be changed by the agent. ``asked`` is not a
-    # field on the model, so Pydantic drops it; the raw body is inspected so an
-    # agent that tries to rewrite it is refused (403), not silently ignored.
-    if is_agent_caller(request):
-        try:
-            raw = await request.json()
-        except Exception:  # noqa: BLE001
-            raw = {}
-        if isinstance(raw, dict) and "asked" in raw:
-            return JSONResponse({"error": "forbidden"}, status_code=403)
+    # ``asked`` is fixed for good, for persons too: a caller that sends it is
+    # refused (403), not silently dropped. The model drops undeclared keys, so
+    # the raw body is inspected.
+    try:
+        raw = await request.json()
+    except Exception:  # noqa: BLE001
+        raw = {}
+    if isinstance(raw, dict) and "asked" in raw:
+        return JSONResponse({"error": "forbidden"}, status_code=403)
 
-    user = session_user(request)
-    by = agent_bound_name(request) or (user.user_id if user else "")
+    # P7: moving an item into (or within) a project requires membership.
+    err = await _check_project_membership(request, canonical, body.project_id)
+    if err is not None:
+        return err
+
+    added_by = _added_by(request)
     try:
         updated = await store.change_item(
             item_id,
-            by=by,
+            by=added_by,
             base_version=body.base_version,
             state=body.state,
             proof=body.proof,
             reason=body.reason,
+            text=body.text,
             position=body.position,
             project_id=body.project_id,
             card_id=body.card_id,
@@ -165,7 +182,7 @@ async def change_item(agent_id: str, item_id: str, body: ChangeItemIn,
     except KeyError:
         return JSONResponse({"error": "not found"}, status_code=404)
 
-    owner = owner_of(request, canonical) or by
+    owner = owner_of(record) or added_by
     await emit_change(request, owner_id=owner, canonical=canonical,
                       item=updated, what="changed")
     return updated
@@ -173,20 +190,37 @@ async def change_item(agent_id: str, item_id: str, body: ChangeItemIn,
 
 @router.put("/api/agents/{agent_id}/list/items/reorder")
 async def reorder_items(agent_id: str, body: ReorderIn, request: Request):
+    """Move several items in ONE transaction (point 6).
+
+    Each entry carries the version it is based on; an old one gets 409 with the
+    present item, and one event is emitted per moved item.
+    """
     store = get_store(request)
-    canonical = await authorize(request, agent_id)
-    if isinstance(canonical, JSONResponse):
-        return canonical
+    auth = await authorize(request, agent_id)
+    if isinstance(auth, JSONResponse):
+        return auth
+    canonical, record = auth
+    added_by = _added_by(request)
+
+    entries = [
+        (e.id, e.position, added_by, e.base_version) for e in body.items
+    ]
     try:
-        for entry in body.items:
-            item = await store.get_item(entry.id)
-            if item is None or item["agent_id"] != canonical:
-                return JSONResponse({"error": "not found"}, status_code=404)
-            await store.change_item(entry.id, position=entry.position,
-                                    by=agent_bound_name(request) or "")
+        moved = await store.reorder_items(entries, agent_id=canonical)
+    except ConflictError as exc:
+        return JSONResponse(
+            {"error": "version conflict", "item": exc.item}, status_code=409
+        )
+    except KeyError:
+        return JSONResponse({"error": "not found"}, status_code=404)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
-    return {"ok": True}
+
+    owner = owner_of(record) or added_by
+    for item in moved:
+        await emit_change(request, owner_id=owner, canonical=canonical,
+                          item=item, what="reordered")
+    return {"items": moved}
 
 
 # ------------------------------------------------------------- project route
@@ -211,5 +245,28 @@ async def project_agent_lists(project_id: str, request: Request):
     if user is None or (not user.is_admin and user.user_id != project["user_id"]):
         return JSONResponse({"error": "not found"}, status_code=404)
 
+    # The view gives only this project's items; no hint of the others.
     items = await store.list_items(project_id=project_id)
     return {"items": items}
+
+
+# ------------------------------------------------------------------ membership
+
+async def _check_project_membership(request: Request, canonical: str,
+                                    project_id: str | None):
+    """Return a JSONResponse when the agent may NOT write into *project_id*.
+
+    An item may only land in a project the agent is a member of: the same
+    membership check the project's lists use today (``is_project_member``), not
+    a re-written owner check. A project the agent is not in is refused 404, so
+    it cannot confirm the project exists. ``None`` when the item stays out of a
+    project or the agent is a member.
+    """
+    if not project_id:
+        return None
+    pstore = getattr(request.app.state, "project_store", None)
+    if pstore is None:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    if not await pstore.is_project_member(project_id, canonical):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return None

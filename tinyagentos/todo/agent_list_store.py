@@ -12,22 +12,22 @@ Rules this store enforces (the card's words):
 - every change writes one row to the history table (item, version, who, when,
   what changed), so going back to open keeps the old proof in the history;
 - every change carries the version it is based on; a stale one is refused with
-  a ConflictError carrying the present item.
+  a ConflictError carrying the present item. The version check is atomic: the
+  read, the compare and the write happen inside one transaction, and the UPDATE
+  carries ``WHERE id = ? AND version = ?`` so two changes from the same version
+  cannot both win.
 
 State machine: open, working, asks, done, dropped.
 """
 
 from __future__ import annotations
 
-import json
 import time
 
 from tinyagentos.base_store import BaseStore
+from tinyagentos.todo.agent_list_history import AgentListHistoryMixin
 from tinyagentos.todo.agent_list_schema import (
     ASKED_MAX,
-    PROOF_MAX,
-    REASON_MAX,
-    STATES,
     AGENT_LIST_SCHEMA,
     ConflictError,
     new_id,
@@ -35,10 +35,50 @@ from tinyagentos.todo.agent_list_schema import (
 )
 
 
-class AgentListStore(BaseStore):
+class AgentListStore(AgentListHistoryMixin, BaseStore):
     """SQLite store for per-agent running to-do lists. Lives in todo.db."""
 
     SCHEMA = AGENT_LIST_SCHEMA
+
+    async def _post_init(self) -> None:
+        # An existing database from before the UNIQUE(item_id, version) constraint
+        # (point 5) is rebuilt to carry it; a fresh database already has it from
+        # SCHEMA and the rebuild keeps its rows. Guarded by a PRAGMA check so it
+        # runs at most once (the sanctioned retrofit pattern, not a migration).
+        await self._ensure_history_unique()
+
+    async def _ensure_history_unique(self) -> None:
+        cur = await self._db.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' "
+            "AND name='agent_list_history'"
+        )
+        raw = await cur.fetchone()
+        if raw is None:
+            return
+        ddl = raw[0] or ""
+        if "UNIQUE(item_id, version)" in ddl.replace(" ", ""):
+            return
+        await self._db.executescript(
+            """
+            CREATE TABLE agent_list_history_new (
+                id          TEXT PRIMARY KEY,
+                item_id     TEXT NOT NULL,
+                version     INTEGER NOT NULL,
+                who         TEXT NOT NULL DEFAULT '',
+                changed_at  REAL NOT NULL,
+                what        TEXT NOT NULL DEFAULT '{}',
+                UNIQUE(item_id, version)
+            );
+            INSERT OR IGNORE INTO agent_list_history_new
+                (id, item_id, version, who, changed_at, what)
+                SELECT id, item_id, version, who, changed_at, what FROM agent_list_history;
+            DROP TABLE agent_list_history;
+            ALTER TABLE agent_list_history_new RENAME TO agent_list_history;
+            CREATE INDEX IF NOT EXISTS idx_agent_list_history_item
+                ON agent_list_history(item_id, version);
+            """
+        )
+        await self._db.commit()
 
     # ------------------------------------------------------------------ items
 
@@ -54,35 +94,58 @@ class AgentListStore(BaseStore):
         question_id: str | None = None,
     ) -> dict:
         """Create one item. ``asked`` is written once and never changed after."""
-        text = (text or "").strip()
-        if not text:
-            raise ValueError("Item text cannot be empty or whitespace-only")
-        if len(asked or "") > ASKED_MAX:
-            raise ValueError("asked is longer than the allowed maximum")
+        created = await self.add_items([(
+            text, asked, added_by, project_id, card_id, question_id,
+        )], agent_id=agent_id)
+        return created[0]
 
-        item_id = new_id("ali")
+    async def add_items(self, entries: list[tuple], *, agent_id: str) -> list[dict]:
+        """Create several items in ONE transaction, all or none (point 6).
+
+        Every entry is validated before any write, so one bad item leaves the
+        whole request unwritten. Each entry is
+        ``(text, asked, added_by, project_id, card_id, question_id)``.
+        """
+        if not entries:
+            return []
+        # Validate everything first: all or none.
+        prepared = []
+        for text, asked, added_by, project_id, card_id, question_id in entries:
+            text = (text or "").strip()
+            if not text:
+                raise ValueError("Item text cannot be empty or whitespace-only")
+            if len(asked or "") > ASKED_MAX:
+                raise ValueError("asked is longer than the allowed maximum")
+            prepared.append((text, asked or "", added_by, project_id, card_id, question_id))
+
         now = time.time()
-        await self._db.execute("BEGIN IMMEDIATE")
-        try:
-            await self._db.execute(
-                "INSERT INTO agent_list_items "
-                "(id, agent_id, text, asked, state, project_id, position, "
-                " added_by, card_id, question_id, version, created_at, updated_at) "
-                "SELECT ?, ?, ?, ?, 'open', ?, "
-                " COALESCE(MAX(position), -1) + 1, ?, ?, ?, 1, ?, ? "
-                "FROM agent_list_items WHERE agent_id = ?",
-                (item_id, agent_id, text, asked or "", project_id, added_by,
-                 card_id, question_id, now, now, agent_id),
+        ids: list[str] = []
+
+        async def work():
+            # Position continues after the current maximum for this agent.
+            cur = await self._db.execute(
+                "SELECT COALESCE(MAX(position), -1) FROM agent_list_items WHERE agent_id = ?",
+                (agent_id,),
             )
-            await self._write_history(
-                item_id=item_id, version=1, who=added_by, at=now,
-                changes={"created": True, "state": "open", "text": text},
-            )
-            await self._db.commit()
-        except Exception:
-            await self._rollback_safe("agent_list_store.add_item")
-            raise
-        return await self.get_item(item_id)
+            max_pos = (await cur.fetchone())[0]
+            for offset, (text, asked, added_by, project_id, card_id, question_id) in enumerate(prepared):
+                item_id = new_id("ali")
+                ids.append(item_id)
+                await self._db.execute(
+                    "INSERT INTO agent_list_items "
+                    "(id, agent_id, text, asked, state, project_id, position, "
+                    " added_by, card_id, question_id, version, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, 1, ?, ?)",
+                    (item_id, agent_id, text, asked, project_id, max_pos + 1 + offset,
+                     added_by, card_id, question_id, now, now),
+                )
+                await self._write_history(
+                    item_id=item_id, version=1, who=added_by, at=now,
+                    changes={"created": True, "state": "open", "text": text},
+                )
+
+        await self._immediate_write(work, what="agent_list_store.add_items")
+        return [await self.get_item(i) for i in ids]
 
     async def get_item(self, item_id: str) -> dict | None:
         cur = await self._db.execute(
@@ -137,89 +200,61 @@ class AgentListStore(BaseStore):
         project_id: str | None = None,
         card_id: str | None = None,
         question_id: str | None = None,
+        text: str | None = None,
     ) -> dict:
         """Apply a change. ``asked`` is never accepted: the person's words are
-        written once and never changed after creation.
+        written once and never changed after creation. ``text`` is correctable;
+        the previous text goes to the history row (point 10).
 
         Entering ``done`` requires proof; entering ``dropped`` requires a
-        reason. When ``base_version`` is given and does not match the present
-        version, a ConflictError carrying the present item is raised.
+        reason. ``base_version`` is REQUIRED: the read, the compare and the
+        write happen inside one transaction and the UPDATE carries
+        ``WHERE id = ? AND version = ?``, so a stale change is refused with a
+        ConflictError carrying the present item and two changes from the same
+        version cannot both win (point 5).
         """
+        if base_version is None:
+            raise ValueError("base_version is required")
+
         existing = await self.get_item(item_id)
         if existing is None:
             raise KeyError(item_id)
 
-        if base_version is not None and existing["version"] != base_version:
-            raise ConflictError(existing)
-
-        if state is not None and state not in STATES:
-            raise ValueError(f"unknown state: {state!r}")
-
-        changes: dict = {}
-        sets: list[str] = []
-        params: list = []
-
-        if state is not None and state != existing["state"]:
-            if state == "done":
-                proof = (proof or "").strip()
-                if not proof or len(proof) > PROOF_MAX:
-                    raise ValueError("entering done requires proof (1..4000 chars)")
-                sets.append("proof = ?")
-                params.append(proof)
-                changes["proof"] = proof
-            elif state == "dropped":
-                reason = (reason or "").strip()
-                if not reason or len(reason) > REASON_MAX:
-                    raise ValueError("entering dropped requires a reason (1..4000 chars)")
-                sets.append("reason = ?")
-                params.append(reason)
-                changes["reason"] = reason
-            sets.append("state = ?")
-            params.append(state)
-            changes["state"] = state
-
-        if position is not None:
-            sets.append("position = ?")
-            params.append(position)
-            changes["position"] = position
-        if project_id is not None and project_id != existing["project_id"]:
-            sets.append("project_id = ?")
-            params.append(project_id)
-            changes["project_id"] = project_id
-        if card_id is not None and card_id != existing["card_id"]:
-            sets.append("card_id = ?")
-            params.append(card_id)
-            changes["card_id"] = card_id
-        if question_id is not None and question_id != existing["question_id"]:
-            sets.append("question_id = ?")
-            params.append(question_id)
-            changes["question_id"] = question_id
+        sets, params, changes = self._collect_change(
+            existing,
+            state=state, proof=proof, reason=reason, text=text,
+            position=position, project_id=project_id, card_id=card_id,
+            question_id=question_id,
+        )
 
         if not sets:
             return existing
 
         new_version = existing["version"] + 1
         now = time.time()
-        sets.append("version = ?")
-        params.append(new_version)
-        sets.append("updated_at = ?")
-        params.append(now)
-        params.append(item_id)
 
-        await self._db.execute("BEGIN IMMEDIATE")
-        try:
+        async def work():
+            # The compare is in the WHERE: a row whose version moved since the
+            # read matches no row, so the second of two same-version changes
+            # writes nothing and is refused (point 5).
             await self._db.execute(
-                f"UPDATE agent_list_items SET {', '.join(sets)} WHERE id = ?",
-                tuple(params),
+                f"UPDATE agent_list_items SET {', '.join(sets + ['version = ?', 'updated_at = ?'])} "
+                "WHERE id = ? AND version = ?",
+                tuple(params + [new_version, now, item_id, base_version]),
             )
+            cur = await self._db.execute(
+                "SELECT changes()",
+            )
+            changed = (await cur.fetchone())[0]
+            if not changed:
+                present = await self.get_item(item_id)
+                raise ConflictError(present)
             await self._write_history(
                 item_id=item_id, version=new_version, who=by, at=now,
                 changes=changes,
             )
-            await self._db.commit()
-        except Exception:
-            await self._rollback_safe("agent_list_store.change_item")
-            raise
+
+        await self._immediate_write(work, what="agent_list_store.change_item")
         return await self.get_item(item_id)
 
     async def current_version(self, item_id: str) -> int | None:
@@ -228,34 +263,6 @@ class AgentListStore(BaseStore):
         )
         raw = await cur.fetchone()
         return raw[0] if raw is not None else None
-
-    # ---------------------------------------------------------------- history
-
-    async def history_for_item(self, item_id: str) -> list[dict]:
-        cur = await self._db.execute(
-            "SELECT * FROM agent_list_history WHERE item_id = ? ORDER BY version",
-            (item_id,),
-        )
-        rows = await cur.fetchall()
-        out = []
-        for r in rows:
-            entry = row(cur.description, r)
-            try:
-                entry.update(json.loads(entry.get("what") or "{}"))
-            except (ValueError, TypeError):
-                pass
-            out.append(entry)
-        return out
-
-    async def _write_history(self, *, item_id: str, version: int, who: str,
-                             at: float, changes: dict) -> None:
-        await self._db.execute(
-            "INSERT INTO agent_list_history "
-            "(id, item_id, version, who, changed_at, what) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (new_id("alh"), item_id, version, who or "", at,
-             json.dumps(changes, sort_keys=True)),
-        )
 
     # NOTE: there is deliberately no delete_item or delete method. The new kind
     # has no delete at all, in the store or on a route; the old kinds keep theirs.

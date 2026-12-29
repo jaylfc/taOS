@@ -71,8 +71,8 @@ async def test_store_has_no_delete_method(store):
 @pytest.mark.asyncio
 async def test_every_change_writes_a_history_row(store):
     item = await store.add_item(agent_id="agent-a", text="x", asked="a", added_by="u1")
-    await store.change_item(item["id"], state="working", by="agent-a")
-    await store.change_item(item["id"], state="done", proof="tested ok", by="agent-a")
+    await store.change_item(item["id"], state="working", by="agent-a", base_version=1)
+    await store.change_item(item["id"], state="done", proof="tested ok", by="agent-a", base_version=2)
 
     history = await store.history_for_item(item["id"])
     # creation + two changes
@@ -87,8 +87,8 @@ async def test_every_change_writes_a_history_row(store):
 @pytest.mark.asyncio
 async def test_back_to_open_keeps_old_proof_in_history(store):
     item = await store.add_item(agent_id="agent-a", text="x", asked="a", added_by="u1")
-    await store.change_item(item["id"], state="done", proof="did it", by="agent-a")
-    await store.change_item(item["id"], state="open", by="agent-a")
+    await store.change_item(item["id"], state="done", proof="did it", by="agent-a", base_version=1)
+    await store.change_item(item["id"], state="open", by="agent-a", base_version=2)
 
     history = await store.history_for_item(item["id"])
     done_rows = [h for h in history if h.get("state") == "done"]
@@ -116,13 +116,15 @@ async def test_dropped_without_reason_is_rejected(store):
 async def test_done_with_proof_and_dropped_with_reason_succeed(store):
     item = await store.add_item(agent_id="agent-a", text="x", asked="a", added_by="u1")
     done = await store.change_item(
-        item["id"], state="done", proof="seen at https://example.com", by="agent-a"
+        item["id"], state="done", proof="seen at https://example.com", by="agent-a",
+        base_version=1,
     )
     assert done["state"] == "done"
     assert done["proof"] == "seen at https://example.com"
 
     dropped = await store.change_item(
-        item["id"], state="dropped", reason="not needed", by="agent-a"
+        item["id"], state="dropped", reason="not needed", by="agent-a",
+        base_version=2,
     )
     assert dropped["state"] == "dropped"
     assert dropped["reason"] == "not needed"
@@ -134,21 +136,29 @@ async def test_done_with_proof_and_dropped_with_reason_succeed(store):
 async def test_version_bumped_on_every_change(store):
     item = await store.add_item(agent_id="agent-a", text="x", asked="a", added_by="u1")
     assert item["version"] == 1
-    v2 = await store.change_item(item["id"], state="working", by="agent-a")
+    v2 = await store.change_item(item["id"], state="working", by="agent-a", base_version=1)
     assert v2["version"] == 2
-    v3 = await store.change_item(item["id"], state="done", proof="ok", by="agent-a")
+    v3 = await store.change_item(item["id"], state="done", proof="ok", by="agent-a", base_version=2)
     assert v3["version"] == 3
 
 
 @pytest.mark.asyncio
 async def test_stale_version_is_rejected(store):
     item = await store.add_item(agent_id="agent-a", text="x", asked="a", added_by="u1")
-    await store.change_item(item["id"], state="working", by="agent-a")
+    await store.change_item(item["id"], state="working", by="agent-a", base_version=1)
     # The caller still holds version 1; the item is now version 2.
     with pytest.raises(ConflictError):
         await store.change_item(
             item["id"], state="done", proof="ok", by="agent-a", base_version=1
         )
+
+
+@pytest.mark.asyncio
+async def test_change_without_base_version_is_rejected(store):
+    """P5: base_version is required; a change without it is refused."""
+    item = await store.add_item(agent_id="agent-a", text="x", asked="a", added_by="u1")
+    with pytest.raises(ValueError):
+        await store.change_item(item["id"], state="working", by="agent-a")
 
 
 @pytest.mark.asyncio
@@ -180,7 +190,7 @@ async def test_project_filter_returns_only_that_projects_items(store):
 @pytest.mark.asyncio
 async def test_list_items_filters_by_state(store):
     item = await store.add_item(agent_id="agent-a", text="x", asked="a", added_by="u1")
-    await store.change_item(item["id"], state="working", by="agent-a")
+    await store.change_item(item["id"], state="working", by="agent-a", base_version=1)
     working = await store.list_items(agent_id="agent-a", state="working")
     open_rows = await store.list_items(agent_id="agent-a", state="open")
     assert [r["id"] for r in working] == [item["id"]]
@@ -218,3 +228,95 @@ async def test_existing_database_gets_the_new_tables(tmp_path):
 # Import the conflict marker after the store so the test module loads even at
 # RED (the store does not exist yet -> ImportError is the first red).
 from tinyagentos.todo.agent_list_store import ConflictError  # noqa: E402
+
+
+# ============================================================ L1 fix round (P5/P10/P11)
+
+@pytest.mark.asyncio
+async def test_history_enforces_unique_item_version(store):
+    """P5: the history table carries UNIQUE(item_id, version), so two rows can
+    never claim the same version of one item."""
+    import sqlite3
+
+    item = await store.add_item(agent_id="agent-a", text="x", asked="a", added_by="u1")
+    # Version 1 is already taken by the creation row; insert a fresh version 2,
+    # then try to claim version 2 again: the second must be refused.
+    await store._db.execute(
+        "INSERT INTO agent_list_history (id, item_id, version, who, changed_at, what)"
+        " VALUES ('dup-1', ?, 2, 'u1', 0, '{}')",
+        (item["id"],),
+    )
+    await store._db.commit()
+    with pytest.raises(sqlite3.IntegrityError):
+        await store._db.execute(
+            "INSERT INTO agent_list_history (id, item_id, version, who, changed_at, what)"
+            " VALUES ('dup-2', ?, 2, 'u1', 0, '{}')",
+            (item["id"],),
+        )
+
+
+@pytest.mark.asyncio
+async def test_change_item_text_writes_old_text_to_history(store):
+    """P10: text is correctable; the old text goes to the history row."""
+    item = await store.add_item(agent_id="agent-a", text="old text", asked="a", added_by="u1")
+    updated = await store.change_item(
+        item["id"], text="new text", by="agent-a", base_version=1
+    )
+    assert updated["text"] == "new text"
+    history = await store.history_for_item(item["id"])
+    text_row = [h for h in history if h.get("old_text") == "old text"]
+    assert text_row, "the previous text must survive in history"
+
+
+@pytest.mark.asyncio
+async def test_change_item_rejects_unknown_state(store):
+    """P9/P10: state is one of the five; anything else is refused."""
+    item = await store.add_item(agent_id="agent-a", text="x", asked="a", added_by="u1")
+    with pytest.raises(ValueError):
+        await store.change_item(item["id"], state="bogus", by="agent-a")
+
+
+@pytest.mark.asyncio
+async def test_old_todo_db_from_today_keeps_rows_and_gets_tables_started_twice(tmp_path):
+    """P11: a todo.db made by the present dev version opens, keeps its rows and
+    gets the new tables, started twice."""
+    import aiosqlite
+
+    db = tmp_path / "todo.db"
+    async with aiosqlite.connect(str(db)) as conn:
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS todo_lists ("
+            "id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL)"
+        )
+        await conn.execute(
+            "INSERT INTO todo_lists (id, owner_user_id) VALUES ('legacy-1', 'u1')"
+        )
+        await conn.commit()
+
+    # First start: the new tables appear, the legacy row survives.
+    s1 = AgentListStore(db)
+    await s1.init()
+    async with aiosqlite.connect(str(db)) as conn:
+        cur = await conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )
+        names = {r[0] for r in await cur.fetchall()}
+        assert "agent_list_items" in names
+        assert "agent_list_history" in names
+        cur = await conn.execute("SELECT id FROM todo_lists WHERE id='legacy-1'")
+        assert (await cur.fetchone()) is not None, "the legacy row must survive"
+    await s1.close()
+
+    # Second start: idempotent, the legacy row still there, the new tables still
+    # there, and a row written on the first start survives.
+    s2 = AgentListStore(db)
+    await s2.init()
+    item = await s2.add_item(agent_id="agent-a", text="second start", asked="a", added_by="u1")
+    async with aiosqlite.connect(str(db)) as conn:
+        cur = await conn.execute("SELECT id FROM todo_lists WHERE id='legacy-1'")
+        assert (await cur.fetchone()) is not None
+        cur = await conn.execute(
+            "SELECT text FROM agent_list_items WHERE id=?", (item["id"],)
+        )
+        assert (await cur.fetchone()) is not None
+    await s2.close()

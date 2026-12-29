@@ -903,7 +903,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             project_element_store, routine_store, project_canvas_store,
             doc_review_store, project_notes_store, project_lists_store,
             project_list_entries_store, decision_store,
-            execution_policy_store, shared_docs_store, todo_store,
+            execution_policy_store, shared_docs_store, todo_store, agent_list_store,
             coding_session_store, coding_live_store, container_request_store, canvas_store,
             desktop_settings, taos_agent_actions, device_stores.device, device_stores.lock_feed,
             device_pair_requests_store, user_memory, installed_apps,

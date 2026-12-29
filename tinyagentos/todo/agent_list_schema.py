@@ -66,7 +66,8 @@ CREATE TABLE IF NOT EXISTS agent_list_history (
     version     INTEGER NOT NULL,
     who         TEXT NOT NULL DEFAULT '',
     changed_at  REAL NOT NULL,
-    what        TEXT NOT NULL DEFAULT '{}'
+    what        TEXT NOT NULL DEFAULT '{}',
+    UNIQUE(item_id, version)
 );
 CREATE INDEX IF NOT EXISTS idx_agent_list_history_item
     ON agent_list_history(item_id, version);
