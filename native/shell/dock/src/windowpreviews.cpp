@@ -154,22 +154,28 @@ void WindowPreviews::pictureRound(bool all) {
     nextPicture();
 }
 
+// KWin's id of a window that is there and may be pictured, else empty.
+QString WindowPreviews::captureHandle(int id) const {
+    for (const WindowInfo &w : m_dock->model()->windows())
+        if (w.id == id && !w.noCapture) return w.handle;
+    return {};
+}
+
 // One picture at a time: a window is megabytes and KWin draws it on the GPU the person is using.
 void WindowPreviews::nextPicture() {
     while (!m_busy && m_open && !m_refused && !m_lock.locked() && !m_queue.isEmpty()) {
         const int id = m_queue.takeFirst();
-        QString handle;
-        for (const WindowInfo &w : m_dock->model()->windows())
-            if (w.id == id && !w.noCapture) handle = w.handle;
+        const QString handle = captureHandle(id);
         if (handle.isEmpty()) continue;
         m_busy = true;
         const quint64 generation = m_generation;
         PreviewShot::take(m_bus, handle, this, [this, generation, id](const QImage &picture, bool refused) {
             m_busy = false;
+            // Asked again: the window may have closed, or begun to forbid capture, while its picture was coming.
             if (generation == m_generation && m_open && !m_lock.locked()) {
                 const QString key = QString::number(id);
                 if (refused) { m_refused = true; m_queue.clear(); }
-                else if (!picture.isNull()) {
+                else if (!picture.isNull() && !captureHandle(id).isEmpty()) {
                     const QString name = QStringLiteral("%1-%2-%3").arg(m_generation).arg(id).arg(++m_shot);
                     m_store->put(name, picture);
                     const QString old = m_pictures.value(key).toString();

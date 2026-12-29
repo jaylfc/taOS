@@ -63,6 +63,7 @@ private:
     void rebuild();               // the cards of m_key from the dock's model; closes when there is none left
     void pictureRound(bool all);  // queues every window, or only those not asked for yet in this opening
     void nextPicture();
+    QString captureHandle(int id) const;
     void graceStart();
     void setCurrent(int i);
 
