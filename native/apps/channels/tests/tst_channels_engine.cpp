@@ -219,6 +219,26 @@ private Q_SLOTS:
         QVERIFY(stored(u"scout"_s, u"webhook"_s).value(u"config"_s).toObject().value(u"url"_s).toString().contains(HOOKKEY));
     }
 
+    void a_member_changes_a_plain_field_and_the_saved_secret_stays()
+    {
+        openLoaded({{u"member"_s, true}});
+        QVERIFY(run([&] { m_engine->save(2, {{u"smtp_host"_s, u"mail.example.com"_s}, {u"smtp_port"_s, u"587"_s},
+                                              {u"imap_host"_s, u"imap.example.com"_s}}, {}); }));
+        const QJsonObject config = stored(u"mira"_s, u"email"_s).value(u"config"_s).toObject();
+        QCOMPARE(config.value(u"smtp_host"_s).toString(), u"mail.example.com"_s);
+        QCOMPARE(config.value(u"email_secret"_s).toString(), u"mail-mira"_s);
+    }
+
+    void a_value_under_a_key_the_kind_does_not_list_is_never_shown()
+    {
+        openLoaded({{u"channels"_s, QJsonArray{QJsonObject{
+            {u"id"_s, 9}, {u"agent_name"_s, u"mira"_s}, {u"type"_s, u"telegram"_s}, {u"enabled"_s, true},
+            {u"config"_s, QJsonObject{{u"bot_token"_s, TOKEN}}}}}}});
+        m_engine->select(9);
+        QCOMPARE(m_engine->current().value(u"fields"_s).toList().size(), 1);
+        QVERIFY(!window().contains(TOKEN));
+    }
+
     void the_switch_sets_a_state_and_remove_takes_that_one()
     {
         openLoaded();

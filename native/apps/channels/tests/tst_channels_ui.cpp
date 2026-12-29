@@ -217,6 +217,11 @@ private Q_SLOTS:
         open(1240, 800, {{u"channels"_s, QJsonArray()}});
         QVERIFY(shown(u"emptyChannels"_s));
         QVERIFY(shown(u"emptyAdd"_s));
+        // the empty words must not push the column's own buttons past its edge
+        QQuickItem *plus = visible(u"sideAction"_s);
+        QQuickItem *list = visible(u"channelList"_s);
+        QVERIFY(plus && list);
+        QVERIFY(waitFor([&] { return plus->mapToItem(list, QPointF(plus->width(), 0)).x() <= list->width(); }));
         open(1240, 800, {{u"fail"_s, QJsonObject{{u"path"_s, u"/api/channels"_s}, {u"status"_s, 500}, {u"times"_s, 99},
                                                  {u"message"_s, u"SERVER-WORDS"_s}}}});
         QVERIFY(shown(u"loadError"_s));

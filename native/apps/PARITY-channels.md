@@ -25,7 +25,7 @@ Web: `desktop/src/apps/ChannelsApp.tsx`. Routes: `tinyagentos/routes/channels.py
 | Failed read shows an empty list | | different | Says so, offers Try again, keeps the last list. |
 | Row: agent, kind, enabled or disabled | `GET /api/channels` | done | Grouped under the agent; kind by its name; state in words. |
 | Row: config values joined | | different | Not on the row: they can hold secrets. |
-| Detail: agent, kind, status, configuration | `GET /api/channels` | done | Page. Secret names only when the secret store knows them; addresses and unknown keys say "Set, not shown". |
+| Detail: agent, kind, status, configuration | `GET /api/channels` | done | Page. Secret names only when the secret store knows them; plain text and number fields the kind declares show their value; a webhook address and any key the kind does not declare say "Set, not shown". |
 | Delete with a browser confirm | `DELETE /api/channels/{agent}/{type}` | done | Remove, after a sheet that names it. |
 | Add form: agent | `GET /api/agents` | done | By display name. |
 | Add form: kind, Easy and Advanced groups | `GET /api/channels/types` | done | First step of the sheet, with each description. |

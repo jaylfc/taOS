@@ -211,6 +211,9 @@ The native Channels app (`apps/channels`, `taos-channels`) is where an agent's c
 
 Tests: `ctest -R channels`, against `apps/channels/tests/fake_channels_controller.py`; pictures: `apps/channels/tests/shots.sh <build> <out>`.
 
+A channel's page shows the values of the plain text and number fields its kind declares. A webhook
+address, a secret nobody may name and any key the kind does not declare are only said to be set.
+
 ## Agents: the window
 
 `native/apps/agents` is a face over the `AgentDirectory` engine (`src/agentdirectory.*`), built from the shared

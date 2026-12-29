@@ -15,3 +15,8 @@
   recorded and there is no test; only an administrator can save a token or set a secret field; a replaced token stays in Secrets.
   A kind that needs a new secret is therefore closed to a member; their page says
   "Only an administrator can set this".
+
+### Fixed
+
+- Native apps: a long line in an empty state no longer widens the side column and cuts its add button
+  and search box off at the edge.
