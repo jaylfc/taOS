@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { ProvidersApp } from "./ProvidersApp";
 
 vi.mock("@/stores/process-store", () => ({
@@ -49,6 +49,46 @@ function mockFetch() {
           ),
         );
       }
+      if (url === "/api/models") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ models: [], downloaded_files: [] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      if (url === "/api/models/downloads") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ downloads: [] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      if (url === "/api/cluster/workers" || url === "/api/agents") {
+        return Promise.resolve(
+          new Response(JSON.stringify([]), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      if (url === "/api/cluster/this-computer") {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ device_id: "d1", device_name: "Controller", is_controller: true }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      if (url === "/auth/me") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ user: { id: "u1", username: "admin", is_admin: true } }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
       return Promise.reject(new Error("unexpected fetch: " + url));
     }) as unknown as typeof fetch,
   );
@@ -63,17 +103,17 @@ describe("ProvidersApp", () => {
     mockFetch();
     render(<ProvidersApp windowId="providers" />);
 
-    // The single provider is auto-selected on desktop, so the detail pane
-    // (with its own "local-npu" heading) renders without an extra click.
+    // Local engines live on the "On your computers" page in unified Models.
+    fireEvent.click(screen.getByRole("tab", { name: /on your computers/i }));
+    const row = await screen.findByText("local-npu");
+    fireEvent.click(row);
+
     await waitFor(() =>
       expect(screen.getByRole("heading", { name: "local-npu" })).toBeInTheDocument(),
     );
 
-    // Given a healthy status payload, no Error badge anywhere in the dialog.
     expect(screen.queryByText("Error")).not.toBeInTheDocument();
-    // No lifecycle pill either -- lifecycle_state is absent (not "running"),
-    // so there is nothing to contradict the healthy status.
     expect(screen.queryByText("Running")).not.toBeInTheDocument();
-    expect(screen.getAllByText("Online").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Answered").length).toBeGreaterThan(0);
   });
 });

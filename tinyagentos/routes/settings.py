@@ -28,6 +28,7 @@ from tinyagentos.data_snapshot import snapshot_data_dir
 from tinyagentos.hardware import _detect_device_class
 from tinyagentos.launchd_migration import apply_launchd_migration
 from tinyagentos.middleware.upload_body_limit import register_upload_cap
+from tinyagentos.providers.priority import adopt_backends
 from tinyagentos.restart_orchestrator import write_pending_restart
 from tinyagentos.safe_archive import ArchiveError, extract_tar_safely, open_tar_gz
 from tinyagentos.update_runner import switch_to_branch
@@ -257,6 +258,7 @@ async def save_config_endpoint(request: Request, body: ConfigUpdate, validate_on
         return {"status": "valid", "message": "Config is valid"}
     await save_config_locked(new_config, request.app.state.config_path)
     request.app.state.config = new_config
+    await adopt_backends(request.app.state, new_config.backends)
     # Clear stale runtime override so _taosmd_base picks up the new config value
     if hasattr(request.app.state, "taosmd_url"):
         del request.app.state.taosmd_url
@@ -401,6 +403,7 @@ async def restore_backup(request: Request, file: UploadFile):
                 wallhaven_api_key=os.environ.get("WALLHAVEN_API_KEY") or None,
             )
             request.app.state.config = new_config
+            await adopt_backends(request.app.state, new_config.backends)
             if hasattr(request.app.state, "taosmd_url"):
                 del request.app.state.taosmd_url
         except Exception:

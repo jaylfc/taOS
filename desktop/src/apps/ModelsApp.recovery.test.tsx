@@ -5,16 +5,21 @@ import { BackendStatusProvider } from "@/contexts/BackendStatusContext";
 
 function baseResponses() {
   return {
-    "/api/models": { 
-      ok: true, 
-      body: { 
-        models: [], 
-        downloaded_files: [], 
-        hardware_profile_id: "p1" 
-      } 
+    "/api/models": {
+      ok: true,
+      body: {
+        models: [],
+        downloaded_files: [],
+        hardware_profile_id: "p1",
+      },
     },
+    "/api/models/downloads": { ok: true, body: { downloads: [] } },
     "/api/cluster/workers": { ok: true, body: [] },
+    "/api/cluster/this-computer": { ok: true, body: {} },
     "/api/providers": { ok: true, body: [] },
+    "/api/providers/types": { ok: true, body: { cloud: [], local: [] } },
+    "/api/agents": { ok: true, body: [] },
+    "/auth/me": { ok: true, body: { user: { is_admin: true } } },
   };
 }
 

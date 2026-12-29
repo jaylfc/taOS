@@ -52,7 +52,7 @@ describe("ModelsApp host badge (#760)", () => {
       "/api/providers": () => json([]),
     });
 
-    render(<ModelsApp />);
+    render(<ModelsApp windowId="models-1" />);
 
     expect(await screen.findByText("worker-model")).toBeTruthy();
     expect(screen.getByRole("img", { name: "Hosted on gpu-box" })).toBeTruthy();
