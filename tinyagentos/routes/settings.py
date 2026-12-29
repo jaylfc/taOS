@@ -306,8 +306,7 @@ async def test_backend_connection(request: Request):
 
 @router.post("/api/backup")
 async def create_backup(request: Request):
-    """Create a downloadable backup of configuration and app data."""
-    # Secret values in config.yaml are redacted (see backup_redaction).
+    """Create a downloadable backup of configuration and app data (secrets redacted)."""
     buf = build_backup_archive(request.app.state.config_path.parent)
     return StreamingResponse(
         buf,
