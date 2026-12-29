@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Segmented, Toggle, useMenu } from "@/components/look";
+import { usePending } from "@/hooks/use-overlap";
 import { Group, Input, Loading, Problem, Row, Spot } from "./parts";
 import { NOTIF_TYPES, STYLE_OPTIONS, isDndSettings, type DeliveryStyle, type DndSettings, type NotifPref } from "./notification-types";
 import { isObject, useRead } from "./use-read";
@@ -84,10 +85,10 @@ function Kind({ item, pref, saving, onSave }: {
 }) {
   const id = `notif-${item.type}`;
   const { bind, node } = useMenu(() => [
-    { label: pref.muted ? "Turn on" : "Turn off", action: () => onSave({ muted: !pref.muted }) },
+    { label: pref.muted ? "Turn on" : "Turn off", disabled: saving, action: () => onSave({ muted: !pref.muted }) },
     ...(pref.muted ? [] : [
-      ...STYLES.map((s) => ({ label: `Show as ${s.label.toLowerCase()}`, disabled: s.id === pref.style, action: () => onSave({ style: s.id }) })),
-      { label: pref.show_centre ? "Keep out of the Notification Centre" : "Show in the Notification Centre", action: () => onSave({ show_centre: !pref.show_centre }) },
+      ...STYLES.map((s) => ({ label: `Show as ${s.label.toLowerCase()}`, disabled: saving || s.id === pref.style, action: () => onSave({ style: s.id }) })),
+      { label: pref.show_centre ? "Keep out of the Notification Centre" : "Show in the Notification Centre", disabled: saving, action: () => onSave({ show_centre: !pref.show_centre }) },
     ]),
   ]);
   return (
@@ -111,16 +112,15 @@ function Kind({ item, pref, saving, onSave }: {
 
 export function NotificationsPanel() {
   const { data: prefs, failed, busy, reload, set } = useRead("/api/notifications/prefs", parsePrefs);
-  const [saving, setSaving] = useState<string | null>(null);
+  const saving = usePending();
   const [error, setError] = useState<string | null>(null);
 
   const prefOf = (type: string): NotifPref =>
     prefs?.find((p) => p.event_type === type) ?? { event_type: type, muted: false, style: "banner", show_centre: true };
 
-  const save = async (type: string, change: Partial<NotifPref>) => {
+  const save = (type: string, change: Partial<NotifPref>) => saving.run(type, async () => {
     const before = prefOf(type);
     const write = (value: NotifPref) => set((now) => [...(now ?? []).filter((p) => p.event_type !== type), value]);
-    setSaving(type);
     setError(null);
     write({ ...before, ...change });
     const problem = await put(`/api/notifications/prefs/${encodeURIComponent(type)}`, change);
@@ -128,8 +128,7 @@ export function NotificationsPanel() {
       write(before);
       setError(problem);
     }
-    setSaving(null);
-  };
+  });
 
   return (
     <section aria-label="Notification settings">
@@ -142,7 +141,7 @@ export function NotificationsPanel() {
           {error && <Problem>{error}</Problem>}
           <Group title="What may notify you" lead="Something that is off is not kept or sent anywhere, also not as web push.">
             {NOTIF_TYPES.map((item) => (
-              <Kind key={item.type} item={item} pref={prefOf(item.type)} saving={saving === item.type} onSave={(change) => void save(item.type, change)} />
+              <Kind key={item.type} item={item} pref={prefOf(item.type)} saving={saving.has(item.type)} onSave={(change) => void save(item.type, change)} />
             ))}
           </Group>
         </Spot>

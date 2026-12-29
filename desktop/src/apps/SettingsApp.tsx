@@ -112,9 +112,10 @@ export function SettingsApp({ windowId, section }: { windowId: string; section?:
   };
 
   const onPhonePage = compact && showPage;
-  // the row that was pressed is gone: the page's title takes over the focus
+  // the row that was pressed is gone: the page's title takes over the focus,
+  // unless a searched setting has already taken it (its effect runs first)
   useEffect(() => {
-    if (onPhonePage) heading.current?.focus({ preventScroll: true });
+    if (onPhonePage && !target?.taken) heading.current?.focus({ preventScroll: true });
   }, [onPhonePage]);
 
   const body = () => {

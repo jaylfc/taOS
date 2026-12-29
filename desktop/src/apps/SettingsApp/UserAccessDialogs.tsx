@@ -20,8 +20,13 @@ export function ResetPasswordModal({ username, onClose, onReset }: { username: s
       setError(answer.error);
       return;
     }
-    setCode(String(answer.data.invite_code ?? ""));
     onReset();
+    const invite = answer.data.invite_code;
+    if (typeof invite !== "string" || !invite) {
+      setError("The answer was unreadable, so there is no code to show. Reset again for a new one.");
+      return;
+    }
+    setCode(invite);
   };
 
   if (code !== null) {

@@ -1,23 +1,16 @@
-import { useRef, useState } from "react";
-import { keepTheme } from "@/stores/theme-store";
+import { dismissUnsavedTheme, keepTheme, useUnsavedTheme } from "@/stores/theme-store";
+import { parseColourThemeId } from "@/theme/colour-sets";
 
 export const NOT_SAVED =
   "Shown on this screen but not saved: only an administrator can save it, or the controller did not answer.";
 
-type Place = "colours" | "more";
 export type ThemeSave = ReturnType<typeof useThemeSave>;
 
-/** Saving a theme from Appearance. A colour choice and a kept theme take each
- *  other's place, so one warning serves both, and only the last save sets it. */
+/** Saving a theme from Appearance. What failed is the store's to remember, so it
+ *  is still said after the page was left; a colour set is warned about by the
+ *  colours, any other theme under More themes. */
 export function useThemeSave() {
-  const turn = useRef(0);
-  const [unsaved, setUnsaved] = useState<Place | null>(null);
-  const save = async (place: Place, ...theme: Parameters<typeof keepTheme>): Promise<boolean> => {
-    const mine = ++turn.current;
-    setUnsaved(null);
-    const saved = await keepTheme(...theme);
-    if (!saved && mine === turn.current) setUnsaved(place);
-    return saved;
-  };
-  return { unsaved, save, clear: () => setUnsaved(null) };
+  const failed = useUnsavedTheme((s) => s.unsaved);
+  const unsaved = failed ? (parseColourThemeId(failed.id) ? "colours" : "more") : null;
+  return { unsaved, failed, save: keepTheme, clear: dismissUnsavedTheme };
 }
