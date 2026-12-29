@@ -2353,3 +2353,4 @@ Some routes act for the whole install or decide on a person's behalf.
 - Userspace apps: install, permissions, enable, disable and delete are administrator only. A new app id is up to 64 of `a-z`, `0-9`, `.`, `_`, `-`; a package is checked before anything is written.
 - System agent: chat and attachment upload are administrator only.
 - Approving, denying and answering: an agent token is refused on `POST /api/decisions/{id}/answer` and on scope request approve and deny. Creating requests and decisions is unchanged, and so is `answer/agent`. A grant naming a project is approved only by that project's owner or an administrator. A `device_pairing` card is answered only from a signed-in owner or administrator session.
+- `/ws/chat`: every frame follows the same channel read rule as HTTP; a refused frame gets an `error` frame and the socket stays open. Only the author or an administrator deletes a message.

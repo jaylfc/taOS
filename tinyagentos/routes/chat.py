@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse, Response
 
 from tinyagentos.auth_context import CurrentUser
 from tinyagentos.chat.reactions import maybe_trigger_semantic
+from tinyagentos.chat.socket_access import frame_refusal, user_can_read_channel
 from tinyagentos.device_auth import current_user_or_device
 from tinyagentos.user_memory import capture_user_id
 from tinyagentos.ws_session import ws_session_user
@@ -139,6 +140,10 @@ async def chat_ws(websocket: WebSocket):
         while True:
             data = json.loads(await websocket.receive_text())
             msg_type = data.get("type")
+            refusal = await frame_refusal(websocket.app.state, user_id, data)
+            if refusal:
+                await websocket.send_text(json.dumps(refusal))
+                continue
 
             if msg_type == "join":
                 hub.join(websocket, data["channel_id"])
@@ -573,12 +578,7 @@ def caller_can_read_channel(request: Request, channel: dict) -> bool:
     uid = getattr(request.state, "user_id", None)
     if not uid:
         return False
-    if str(uid) in members:
-        return True
-    # An agent DM lists the literal "user" as a member; the agent's registry
-    # owner is recorded on the channel (migrations/agent_dm_owner.py).
-    owner = (channel.get("settings") or {}).get("owner_user_id")
-    return bool(owner) and "user" in members and str(owner) == str(uid)
+    return user_can_read_channel(channel, str(uid))
 
 
 def channel_read_denied(request: Request, channel: dict) -> JSONResponse | None:
