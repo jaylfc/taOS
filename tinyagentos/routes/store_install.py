@@ -443,24 +443,6 @@ async def _legacy_install(request: Request, body: dict, app_id: str | None, targ
         elif hasattr(install_block, "get"):
             backend = install_block.get("method", "docker")
 
-    # tsk-rb2dxa: docker and pip install on the CONTROLLER only today (the
-    # packaged installers below run DockerInstaller/PipInstaller and `compose
-    # up` here, with no regard to the requested target). A non-local target
-    # for those backends would install the app on the wrong host and then
-    # record that host as where it runs, so refuse it before any installer
-    # runs. Backends that already place remotely (lxc on a registered incus
-    # remote, rkllama via resolve_rkllama_url) are untouched.
-    if backend in ("docker", "pip"):
-        _raw_target = body.get("target_remote") or install_config.get("target_remote") or ""
-        if _raw_target and _raw_target != "local":
-            return JSONResponse(
-                {
-                    "reason": "target_not_supported",
-                    "error": f"{app_id} can only be installed on this controller for now",
-                },
-                status_code=409,
-            )
-
     meta = body.get("metadata") or {}
 
     # Agent frameworks whose install.sh runs inside a per-agent LXC container
@@ -488,6 +470,25 @@ async def _legacy_install(request: Request, body: dict, app_id: str | None, targ
             return JSONResponse(
                 {"error": f"backend override {meta_backend!r} contradicts manifest backend {backend!r}"},
                 status_code=400,
+            )
+
+    # tsk-rb2dxa: docker and pip install on the CONTROLLER only today (the
+    # packaged installers below run DockerInstaller/PipInstaller and `compose
+    # up` here, with no regard to the requested target). A non-local target
+    # for those backends would install the app on the wrong host and then
+    # record that host as where it runs, so refuse it before any installer
+    # runs. Backends that already place remotely (lxc on a registered incus
+    # remote, rkllama via resolve_rkllama_url) are untouched. Only here is the
+    # backend final: without a manifest it comes from the request's metadata.
+    if backend in ("docker", "pip"):
+        _raw_target = body.get("target_remote") or install_config.get("target_remote") or ""
+        if _raw_target and _raw_target != "local":
+            return JSONResponse(
+                {
+                    "reason": "target_not_supported",
+                    "error": f"{app_id} can only be installed on this controller for now",
+                },
+                status_code=409,
             )
 
     if backend == "rkllama":

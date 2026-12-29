@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tinyagentos.routes.store_install import _legacy_install
 from tests.test_routes_store_install import (
     _make_installed_apps,
     _make_registry,
@@ -159,3 +160,16 @@ async def test_lxc_with_registered_remote_is_still_accepted(client):
     mock_lxc.install.assert_awaited()
     # The remote target is honoured, not refused.
     assert mock_lxc.install.call_args.kwargs.get("target_remote") == "w1"
+
+
+@pytest.mark.parametrize("method, refused", [("docker", True), ("lxc", False)])
+async def test_without_a_manifest_the_requests_own_method_counts(client, method, refused):
+    """The backend of an app with no manifest is only known from its metadata."""
+    client._transport.app.state.registry = MagicMock(get=MagicMock(return_value=None))
+    client._transport.app.state.installed_apps = _make_installed_apps()
+    client._transport.app.state.cluster_manager = _fake_cluster("w1")
+    resp = await _legacy_install(
+        MagicMock(app=client._transport.app),
+        {"target_remote": "w1", "metadata": {"method": method}}, "svc-plain", "w1",
+    )
+    assert (b"target_not_supported" in resp.body) is refused, resp.body
