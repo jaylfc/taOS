@@ -2,7 +2,7 @@
 """taos-maint: a step that is checked again on every run (`TAOS-MAINT-STEP-RECHECK: always`)."""
 from __future__ import annotations
 
-from tests.test_maint_runner import REPO, env, keys, maint, pytestmark  # noqa: F401 - the same runner and key
+from test_maint_runner import REPO, env, keys, maint, pytestmark  # noqa: F401 - the same runner and key
 
 RECHECK = "# TAOS-MAINT-STEP-RECHECK: always\n"
 
