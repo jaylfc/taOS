@@ -57,7 +57,8 @@ QString glyphFor(const QString &name, bool dir)
 
 FilesEngine::FilesEngine(QObject *parent)
     : QObject(parent),
-      m_rows({u"name"_s, u"path"_s, u"isDir"_s, u"size"_s, u"modified"_s, u"sizeText"_s, u"dateText"_s, u"glyph"_s}, u"path"_s)
+      m_rows({u"name"_s, u"path"_s, u"isDir"_s, u"size"_s, u"modified"_s, u"sizeText"_s, u"dateText"_s, u"glyph"_s,
+              u"isLink"_s, u"hidden"_s}, u"path"_s)
 {
 }
 
@@ -294,7 +295,9 @@ void FilesEngine::apply(const QJsonArray &rows)
                                {u"modified"_s, modified},
                                {u"sizeText"_s, dir ? QString() : sizeText(size)},
                                {u"dateText"_s, dateText(modified)},
-                               {u"glyph"_s, glyphFor(name, dir)}});
+                               {u"glyph"_s, glyphFor(name, dir)},
+                               {u"isLink"_s, o.value(u"is_link"_s).toBool()},
+                               {u"hidden"_s, name.startsWith(u'.')}});
     }
     const bool changed = out != m_entries;
     m_entries = out;
