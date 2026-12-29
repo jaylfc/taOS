@@ -463,7 +463,7 @@ class TestArchiveChannelFlagAfterRevoke:
             raise RuntimeError("revoke boom")
 
         monkeypatch.setattr(
-            "tinyagentos.routes.agent_archive._revoke_gateway_keys",
+            "tinyagentos.routes.agent_remove._revoke_gateway_keys",
             failing_revoke,
         )
 
