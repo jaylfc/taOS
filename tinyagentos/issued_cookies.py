@@ -5,7 +5,7 @@ must never be relayed to an upstream by any proxy. They are collected here, in
 one importable set, because the alternative was tried and failed -- four proxies
 (``account_proxy``, ``service_proxy``, ``userspace_apps``, ``shortcut_proxy``)
 each carried a private hand-written list, and between them those lists named
-two of the five cookies below. The other three leaked.
+two of the cookies below. The others leaked.
 
 Why a DENY-list and not an allow-list: an allow-list is unimplementable here.
 Upstream's cookie names appear nowhere in this repo -- ``account_proxy`` relays
@@ -31,6 +31,8 @@ TAOS_ISSUED_COOKIES = frozenset({
     "csrf_token",
     # Shortcut-proxy session credential.
     "taos_shortcut",
+    # Says that the caller is the device's own shell (console_secret).
+    "taos_console",
     # Browser-proxy session id, httponly, bound to a user_id -- a credential.
     "taos_browser",
     # Colour-scheme UI hint. Carries no security value, but it is ours and has

@@ -22,6 +22,7 @@ from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES, strip_taos_cookies
 from tinyagentos.shortcuts.tickets import validate_ticket, _GLOBAL_JTI_TRACKER
 from tinyagentos.cluster.worker_registry import get_local_worker
 from tinyagentos.proxy_http_client import HOP_BY_HOP_HEADERS, as_received, new_proxy_client
+from tinyagentos.ws_session import opened_by_other_page
 
 logger = logging.getLogger(__name__)
 
@@ -390,6 +391,9 @@ async def shortcut_terminal_ws(
     via the active ContainerBackend, then pipes data in both directions until
     either end closes.
     """
+    if opened_by_other_page(websocket):
+        await websocket.close(code=1008, reason="opened by another page")
+        return
     shortcuts = _get_shortcuts_for_agent(websocket, agent_name)
     try:
         shortcut = _get_shortcut_from_cookie(websocket, agent_name, idx, shortcuts, expected_scope="terminal")
@@ -483,6 +487,9 @@ async def shortcut_dashboard_ws(
     Validates the taos_shortcut cookie, then upgrades and pipes both
     directions to the container's dashboard WebSocket endpoint.
     """
+    if opened_by_other_page(websocket):
+        await websocket.close(code=1008, reason="opened by another page")
+        return
     shortcuts = _get_shortcuts_for_agent(websocket, agent_name)
     try:
         shortcut = _get_shortcut_from_cookie(websocket, agent_name, idx, shortcuts, expected_scope="dashboard")

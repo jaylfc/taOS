@@ -13,6 +13,7 @@ from tinyagentos.auth_context import CurrentUser
 from tinyagentos.chat.reactions import maybe_trigger_semantic
 from tinyagentos.device_auth import current_user_or_device
 from tinyagentos.user_memory import capture_user_id
+from tinyagentos.ws_session import ws_session_user
 
 router = APIRouter()
 
@@ -126,15 +127,7 @@ async def get_chat_guide():
 
 @router.websocket("/ws/chat")
 async def chat_ws(websocket: WebSocket):
-    auth_mgr = websocket.app.state.auth
-    token = websocket.cookies.get("taos_session", "")
-    user_id = (
-        auth_mgr.validate_session(
-            token, user_agent=websocket.headers.get("user-agent", "")
-        )
-        if token
-        else None
-    )
+    user_id = ws_session_user(websocket)
     if user_id is None:
         await websocket.close(code=1008)
         return

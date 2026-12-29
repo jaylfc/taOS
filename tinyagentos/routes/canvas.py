@@ -3,6 +3,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
+from tinyagentos.ws_session import ws_session_user
+
 router = APIRouter()
 
 
@@ -77,15 +79,7 @@ async def list_canvases(request: Request, limit: int = 50):
 @router.websocket("/ws/canvas/{canvas_id}")
 async def canvas_ws(websocket: WebSocket, canvas_id: str):
     """WebSocket for live canvas updates."""
-    auth_mgr = websocket.app.state.auth
-    token = websocket.cookies.get("taos_session", "")
-    user_id = (
-        auth_mgr.validate_session(
-            token, user_agent=websocket.headers.get("user-agent", "")
-        )
-        if token
-        else None
-    )
+    user_id = ws_session_user(websocket)
     if user_id is None:
         await websocket.close(code=1008)
         return
