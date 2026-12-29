@@ -58,12 +58,14 @@ int main(int argc, char **argv) {
     QStringList args;
     for (int i = 0; i < argc; ++i) args << QString::fromLocal8Bit(argv[i]);
 
-    // `taos-bar volume up|down|mute|mic-mute` (also `taos-bar mic-mute`): hand the key to the running bar and leave.
-    if (args.size() >= 2 && (args.at(1) == QLatin1String("volume") || args.at(1) == QLatin1String("sound") || args.at(1) == QLatin1String("mic-mute"))) {
+    // `taos-bar volume up|down|mute|mic-mute` (also `taos-bar mic-mute`, `sound`, `menu`, `status`, `prefs`): hand it
+    // to the running bar, print the answer and leave.
+    if (args.size() >= 2 && QStringList{"volume", "sound", "mic-mute", "menu", "status", "prefs"}.contains(args.at(1))) {
         QCoreApplication cli(argc, argv);
         QString msg;
         const int rc = BarIpc::send(args.mid(1), QString(), &msg);
         if (rc != 0) fprintf(stderr, "taos-bar: %s\n", qPrintable(msg));
+        else if (msg.size() > 3) printf("%s\n", qPrintable(msg.mid(3)));
         return rc;
     }
 
@@ -220,6 +222,7 @@ int main(int argc, char **argv) {
     if (!GlassRegion::isPhoneProfile()) {
         shell = std::make_unique<BarShell>(&lockWatch, &menuHost);
         shell->registerQml();
+        ipc.setMenuCommands([&shell](const QStringList &words) { return shell->command(words); });
     }
 
     BarManager::Options o;

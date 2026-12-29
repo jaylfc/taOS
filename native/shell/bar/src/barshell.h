@@ -6,6 +6,8 @@
 #include <memory>
 
 class AppMenuController;
+class BarPrefs;
+class StatusIcons;
 class BarManager;
 class MenuHost;
 class MenuRegistrar;
@@ -20,13 +22,19 @@ public:
     // Before the bars load: the QML singletons. After: what follows the bars.
     void registerQml();
     void attach(BarManager *bars);
-    AppMenuController *appMenu() const { return m_menu.get(); }
+    // `menu list|press <serial> <id>|focus`, `status list|menu <id>|press <id> <row>|activate <id>|secondary <id>`,
+    // `prefs [set global-menu|status-icons on|off | set status-order a,b]`. One line: "ok ..." or "error: ...".
+    QString command(const QStringList &words);
 
 private:
     void apply();
+    void remember();
     MenuHost *m_host;
     BarManager *m_bars = nullptr;
     std::unique_ptr<WindowTracker> m_windows;
     std::unique_ptr<MenuRegistrar> m_registrar;
     std::unique_ptr<AppMenuController> m_menu;
+    std::unique_ptr<StatusIcons> m_status;
+    std::unique_ptr<BarPrefs> m_prefs;
+    Taos::Pairing::LockWatch *m_lock;
 };

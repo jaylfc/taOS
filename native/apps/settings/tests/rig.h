@@ -60,6 +60,7 @@ struct Rig {
         o.notificationsPath = path("config/taos/notifications.json");
         o.desktopPath = path("config/taos/desktop.json");
         o.powerPath = path("config/taos/power.json");
+        o.barPath = path("config/taos/bar.json");
         o.supplyRoot = path("power_supply");     // a laptop: the Sleep group shows battery and adapter rows
         o.lockCommand = {QStringLiteral("true")};  // Lock now never locks the machine the tests run on
         QDir().mkpath(path("power_supply/BAT0"));

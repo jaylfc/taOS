@@ -35,6 +35,7 @@ qt_add_resources(taos-bar bar_resources
     BASE ${CMAKE_CURRENT_SOURCE_DIR}
     FILES
         qml/Bar.qml
+        qml/StatusArea.qml
         qml/Surface.qml
         qml/TickMeter.qml
         qml/Scanlines.qml
@@ -191,6 +192,15 @@ target_include_directories(test_barmenus PRIVATE ${TAOS_COMMON_DIR}/menu/tests $
 target_compile_definitions(test_barmenus PRIVATE TAOS_STYLE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../qt/style/Taos/Style" TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}" TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
 add_test(NAME test_barmenus COMMAND test_barmenus)
 set_tests_properties(test_barmenus PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
+
+# `taos-bar menu|status|prefs` over a private bus.
+qt_add_executable(test_barcommand tests/test_barcommand.cpp tests/fakeaudio.h src/barshell.cpp src/barshell.h
+    src/barmanager.cpp src/barmanager.h src/menuhost.cpp src/menuhost.h)
+target_link_libraries(test_barcommand PRIVATE taosbar_core taospairing taostoasts_core taosplugins_core Qt6::Quick Qt6::Qml Qt6::Test Qt6::DBus LayerShellQt::Interface)
+target_include_directories(test_barcommand PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_compile_definitions(test_barcommand PRIVATE TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}")
+add_test(NAME test_barcommand COMMAND test_barcommand)
+set_tests_properties(test_barcommand PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
 
 # Real QML offscreen blur-panel tests for Osd.qml and MenuFrame.qml, plus BarManager::showOsd -> taos-pilld.
 qt_add_executable(test_bar_glass tests/test_bar_glass.cpp src/barmanager.cpp src/barmanager.h src/menuhost.cpp src/menuhost.h)

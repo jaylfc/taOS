@@ -164,6 +164,11 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
+        StatusArea {
+            objectName: "statusArea"
+            height: parent.height
+            outputName: root.outputName
+        }
         Loader { active: Theme.clockPlace === "right"; height: parent.height; sourceComponent: clockItem }
     }
 

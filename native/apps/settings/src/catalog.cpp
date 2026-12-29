@@ -248,6 +248,10 @@ Catalog *Catalog::withBuiltins(QObject *parent)
     set(u"desktop.mode", u"desktop", tr("Window style"), tr("Desktop: windows float. Tiling: windows fill the screen side by side."),
         {tr("tiling"), tr("floating"), tr("workspace"), tr("layout")});
     set(u"desktop.shortcuts", u"desktop", tr("Keyboard shortcuts"), tr("The keys that control taOS."), {tr("keys"), tr("hotkeys"), tr("bindings")});
+    set(u"desktop.barMenus", u"desktop", tr("App menus in the top bar"), tr("Off: every window keeps its own menus."),
+        {tr("menu bar"), tr("global menu"), tr("top bar")});
+    set(u"desktop.statusIcons", u"desktop", tr("Status icons in the top bar"), tr("The small icons of running programs, before the clock."),
+        {tr("tray"), tr("system tray"), tr("menu bar"), tr("top bar")});
     set(u"sound.output", u"sound", tr("Output"), tr("Where sound plays."), {tr("speaker"), tr("headphones"), tr("hdmi")});
     set(u"sound.volume", u"sound", tr("Volume"), tr("How loud the output is."), {tr("loud"), tr("quiet")});
     set(u"sound.mute", u"sound", tr("Mute"), tr("Silence the output."), {tr("silent")});

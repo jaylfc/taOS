@@ -119,7 +119,9 @@ void StatusIcons::add(const QString &sender, const QString &argument) {
                 // A stable id of the program's own, made unique.
                 const QString base = entry.item->id().isEmpty() ? QStringLiteral("item") : entry.item->id();
                 QString id = base;
-                for (int i = 2; this->entry(id); ++i) id = QStringLiteral("%1-%2").arg(base).arg(i);
+                id.replace(QLatin1Char(' '), QLatin1Char('_'));
+                const QString stem = id;
+                for (int i = 2; this->entry(id); ++i) id = QStringLiteral("%1-%2").arg(stem).arg(i);
                 entry.id = id;
             }
             ++entry.revision;

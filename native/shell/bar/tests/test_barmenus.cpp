@@ -12,6 +12,8 @@
 #include "fakeaudio.h"
 #include "menuexporter.h"
 #include "menuhost.h"
+#include "barprefs.h"
+#include "tray/statusicons.h"
 #include "nmclient.h"
 #include "theme.h"
 #include "thememanager.h"
@@ -182,6 +184,54 @@ private slots:
         QCOMPARE(popup->property("count").toInt(), 5);  // File, Edit, View, Window, Help
         r->registrar->setActive(true);
         QTRY_VERIFY(menu->property("shownInBar").toBool());
+    }
+    // A program with a status icon, over the same private bus.
+    void aStatusIconIsNamedAndOpensItsMenu() {
+        StatusIcons icons(r->bus.connect(QStringLiteral("bar-status")));
+        icons.setLockProbe([] { return false; });
+        icons.setActive(true);
+        qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "StatusIcons", &icons);
+        QDBusConnection c = r->bus.connect(QStringLiteral("status-program"));
+        r->connections << QStringLiteral("bar-status") << QStringLiteral("status-program");
+        FakeDBusMenuServer program(c);
+        program.objs["/StatusNotifierItem"]["org.kde.StatusNotifierItem"] =
+            {{"Id", "sync"}, {"Title", "Sync"}, {"Status", "NeedsAttention"},
+             {"Menu", QVariant::fromValue(QDBusObjectPath("/menu"))}};
+        program.addItem(0, 1, {{"label", "Sync now"}});
+        QDBusMessage m = QDBusMessage::createMethodCall("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
+                                                        "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem");
+        m.setArguments({QStringLiteral("/StatusNotifierItem")});
+        c.asyncCall(m);
+        load("StatusArea.qml", {{"outputName", "x"}, {"height", 40}});
+        QTRY_VERIFY(item("statusIcon_sync"));
+        QVERIFY(item("attentionDot"));
+        QTRY_COMPARE(QAccessible::queryAccessibleInterface(item("statusIcon_sync"))->text(QAccessible::Name),
+                     QStringLiteral("Sync, needs attention"));
+        QSignalSpy asked(host.get(), &MenuHost::openRequested);
+        item("statusIcon_sync")->forceActiveFocus();
+        QTest::keyClick(view.get(), Qt::Key_Menu);
+        QCOMPARE(asked.size(), 1);
+        QCOMPARE(host->menuKind(), QStringLiteral("status"));
+        view.reset();
+        load("AppMenuPopup.qml");
+        QTRY_VERIFY(item("menuRow_m:1") && item("menuRow_m:1")->hasActiveFocus());
+        QTest::keyClick(view.get(), Qt::Key_Return);
+        QTRY_COMPARE(program.eventCount(), 1);
+        view.reset();
+        icons.setActive(false);
+    }
+    void theSettingsFileTurnsThingsOffAndKeepsTheOrder() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("taos/bar.json"));
+        BarPrefs bar{path}, settings{path};
+        QVERIFY(bar.globalMenu() && bar.statusIcons());
+        QSignalSpy seen(&bar, &BarPrefs::changed);
+        settings.setGlobalMenu(false);
+        QTRY_VERIFY(!bar.globalMenu());
+        settings.move({"a", "b", "c"}, "c", -1);
+        QTRY_COMPARE(bar.statusOrder(), QStringList({"a", "c", "b"}));
+        settings.move({"a", "c", "b"}, "a", -1);  // already first
+        QCOMPARE(settings.statusOrder(), QStringList({"a", "c", "b"}));
     }
     void theMenuUnderTheNameHidesAndQuits() {
         openPopup(-1);
