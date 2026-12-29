@@ -185,7 +185,8 @@ private Q_SLOTS:
         QCOMPARE(textOf(u"name"_s), u"Morning brief"_s);
         QCOMPARE(textOf(u"time"_s), u"08:00"_s);
         QVERIFY(!visible(u"agent"_s));
-        QCOMPARE(textOf(u"agentFixed"_s), u"Mira"_s);
+        // the form can open before the agents are read: the name follows by itself
+        QVERIFY(waitFor([&] { return textOf(u"agentFixed"_s) == u"Mira"_s; }));
         type(u"name"_s, u"Early brief"_s);
         click(u"formSubmit"_s);
         QVERIFY(gone(u"formSubmit"_s));
