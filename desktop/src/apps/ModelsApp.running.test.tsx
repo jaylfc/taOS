@@ -116,4 +116,16 @@ describe("running downloads", { timeout: 20_000 }, () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
     await waitFor(() => expect(calls(server, "GET", "/api/models/downloads/gemma-q4").length).toBeGreaterThan(0));
   });
+
+  it("replaces the failed row when the card's Retry is refused again", async () => {
+    open([row("q4")], (url, init) => {
+      if (url === "/api/models/downloads/gemma-q4") return answer(200, { status: "error", error: "disk full" });
+      if (init?.method === "POST" && url === "/api/models/download") return answer(500, { error: "still full" });
+      return undefined;
+    });
+    await screen.findByText(/disk full/i);
+    fireEvent.click(await screen.findByRole("button", { name: "Retry download of Gemma" }));
+    await screen.findByText(/still full/i);
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+  });
 });

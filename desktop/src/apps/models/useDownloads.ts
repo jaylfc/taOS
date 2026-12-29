@@ -38,6 +38,10 @@ export function useDownloads(isAdmin: boolean) {
         settle(pending, { status: "error", error: "No downloadable variant" });
         return;
       }
+      // A new start replaces the model's failed rows.
+      setDownloading((prev) =>
+        Object.fromEntries(Object.entries(prev).filter(([, d]) => d.appId !== model.id || d.status !== "error")),
+      );
       settle(pending, { status: "starting" });
       try {
         const res = await fetch(
