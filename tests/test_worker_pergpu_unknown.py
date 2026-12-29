@@ -127,6 +127,6 @@ def test_an_expired_lease_does_not_count_against_the_card():
     )
     expired = GpuLease(lease_id="l_old", resource_id=f"{_NODE}:gpu-cuda-1", caller="x",
                        expires_at=now - 1, required_vram_mb=6000, granted_at=now - 3)
-    reason, device = vram_refusal(worker, "gpu-cuda-1", 6000, [expired], now=now)
+    reason, device, _swap = vram_refusal(worker, "gpu-cuda-1", 6000, [expired], now=now)
     assert reason is None, reason
     assert device["free_mb"] == 6000

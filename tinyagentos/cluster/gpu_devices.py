@@ -159,6 +159,34 @@ def _leasable(worker, name: str) -> bool:
     return name in resources if resources else name.startswith("gpu-")
 
 
+def swappable_engine_on_card(device: dict | None, engine_specs, worker_name: str):
+    """The resident engine the queue could unload to free a card, or None.
+
+    A card reads as nearly full when a resident engine holds its memory. That
+    memory is reclaimable only when an engine on the same card is one taOS can
+    unload: an ``exclusive`` or ``default`` gpu_engines entry with an engine-ctl
+    that can stop it (``restart_support`` True), on this worker. The engine's
+    ``gpu`` field names the card by index or uuid. Returns the EngineSpec or
+    None; the caller decides whether the freed memory covers the claim.
+    """
+    if not device or not engine_specs:
+        return None
+    from tinyagentos.gpu_broker.registry import restart_support
+    card_index = str(device.get("index", ""))
+    card_uuid = (device.get("uuid") or "").casefold()
+    for spec in engine_specs:
+        if spec.worker not in (None, "", worker_name):
+            continue
+        if not (spec.exclusive or spec.default):
+            continue
+        if restart_support(spec)[0] is not True:
+            continue
+        gpu = str(spec.gpu or "")
+        if gpu and (gpu == card_index or gpu.casefold() == card_uuid):
+            return spec
+    return None
+
+
 def pick_any(worker, required_mb: int, leased: set[str], now: float | None = None) -> str | None:
     """The card ``any`` resolves to: free, leasable, with the most room.
 
@@ -197,19 +225,26 @@ def resolve_resource(worker, name: str, required_mb: int, leased: set[str],
     return device["id"] if device is not None else name
 
 
-def vram_refusal(worker, resource: str, required_mb: int, leases, now: float | None = None):
-    """``(reason or None, device view or None)`` for a claim of *required_mb*.
+def vram_refusal(worker, resource: str, required_mb: int, leases, now: float | None = None,
+                 engine_specs=None):
+    """``(reason or None, device view or None, swap_engine or None)`` for a
+    claim of *required_mb*.
 
     *leases* are the worker's active leases. With per-card rows the claim is
     checked against the named card only; without them (older worker) against
     the worker's single figure, as before.
+
+    *engine_specs* are the controller's gpu_engines entries. When the named
+    card reads as too full but a resident engine taOS could unload holds its
+    memory (tsk-nu7htk), the claim is admitted "with swap" and the engine's
+    name is returned as the third element; the claim itself unloads nothing.
     """
     now = time.time() if now is None else now
     views = device_views(worker, now)
     if views is not None:
         device = find_device(views, resource)
         if device is None or device["free_mb"] is None or required_mb <= 0:
-            return None, device
+            return None, device, None
         sampled = worker.gpu_devices_sampled_at
         held = sum(
             lease.required_vram_mb for lease in leases
@@ -218,10 +253,19 @@ def vram_refusal(worker, resource: str, required_mb: int, leases, now: float | N
         )
         free = device["free_mb"] - held
         if required_mb > free:
-            return f"{resource} has {free} MiB free, needs {required_mb} MiB", device
-        return None, device
+            # tsk-nu7htk: the card may read full only because a resident
+            # engine holds its memory. If taOS could unload that engine, the
+            # freed memory covers the claim: admit "with swap".
+            swap = swappable_engine_on_card(device, engine_specs, worker.name)
+            if swap is not None:
+                total = device.get("total_mb")
+                reclaimable = (total - device["free_mb"]) if total is not None else None
+                if reclaimable is not None and required_mb <= free + reclaimable:
+                    return None, device, swap.display_label
+            return f"{resource} has {free} MiB free, needs {required_mb} MiB", device, None
+        return None, device, None
     if required_mb <= 0 or worker.free_vram_mb is None:
-        return None, None
+        return None, None, None
     # free_vram_mb is the latest heartbeat-reported free VRAM, so a leased
     # workload's allocation is already absent from it once sampled. Only count
     # leases granted after the sample time (receipt time for older workers):
@@ -233,5 +277,5 @@ def vram_refusal(worker, resource: str, required_mb: int, leases, now: float | N
     held = sum(lease.required_vram_mb for lease in leases if lease.granted_at > sample_time)
     free = worker.free_vram_mb - held
     if required_mb > free:
-        return f"{worker.name} has {free} MiB free, needs {required_mb} MiB", None
-    return None, None
+        return f"{worker.name} has {free} MiB free, needs {required_mb} MiB", None, None
+    return None, None, None

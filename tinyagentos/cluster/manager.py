@@ -104,6 +104,7 @@ class ClusterManager:
         # Maximum number of leases a single worker can hold (prevents DoS)
         self._max_leases_per_worker = max_leases_per_worker
         self._lease_seq = 0
+        self._engine_specs: list = []  # tsk-nu7htk: gpu_engines for swap admission
 
     def _spawn_background_task(self, coro: Coroutine) -> asyncio.Task:
         """Create a fire-and-forget task that survives garbage collection.
@@ -942,9 +943,9 @@ class ClusterManager:
                 )
                 return None
 
-            refusal, device = vram_refusal(
+            refusal, device, swap_engine = vram_refusal(
                 worker, resource_id.partition(":")[2], required_vram_mb,
-                self._active_worker_leases(worker.name),
+                self._active_worker_leases(worker.name), engine_specs=getattr(self, "_engine_specs", None),
             )
             if refusal is not None:
                 logger.debug("claim_lease: %s refused: %s", caller, refusal)
@@ -978,7 +979,7 @@ class ClusterManager:
                 granted_at=time.time(),
                 claim_channel=claim_channel,
                 epoch=epoch,
-                device=device,
+                device=device, swap_engine=swap_engine,
             )
             self._leases[lease_id] = lease
             logger.info(

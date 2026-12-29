@@ -805,6 +805,15 @@ expire, so the bus-side `[GPU RELEASE]` is the only thing that frees it. The
 endpoint reports a node it cannot measure as `vram_verified: false` rather than
 as free.
 
+Admission does not count a swappable resident engine's memory as used. A card
+whose memory is held by a resident engine taOS could unload (an `exclusive` or
+`default` `gpu_engines` entry with an engine-ctl) admits an honest VRAM claim
+"with swap" instead of refusing, so a holder never has to under-report VRAM to
+get a lease. The claim names the engine the queue would unload in `swap_engine`
+and the card it resolved to in `device`; the claim itself unloads nothing (the
+queue unloads on dispatch). A card held by another lease, or by an engine taOS
+cannot unload, is still refused.
+
 Rules that matter when you use it:
 
 - **CHECK before load, always.** It folds the channel's `[GPU CLAIM]`/`[GPU

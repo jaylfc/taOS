@@ -231,3 +231,7 @@ class GpuLease:
     # The card the lease was admitted against, as read at grant time
     # (tsk-3whzhd). None for a worker with no per-card report.
     device: dict | None = None
+    # tsk-nu7htk: the name of a resident engine the queue would unload to
+    # admit this claim ("with swap"), or None when the claim needed no swap.
+    # The claim itself unloads nothing; the queue does that on dispatch.
+    swap_engine: str | None = None
