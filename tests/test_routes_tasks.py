@@ -10,7 +10,7 @@ class TestTasksPage:
 
     async def test_create_task(self, client):
         resp = await client.post("/api/tasks", json={
-            "name": "Test Job", "schedule": "0 * * * *", "command": "echo hi",
+            "name": "Test Job", "schedule": "0 * * * *", "command": "create_backup",
             "agent_name": "test-agent", "description": "A test task",
         })
         assert resp.status_code == 200
@@ -20,7 +20,7 @@ class TestTasksPage:
 
     async def test_create_and_list_tasks(self, client):
         await client.post("/api/tasks", json={
-            "name": "Job 1", "schedule": "0 * * * *", "command": "cmd1",
+            "name": "Job 1", "schedule": "0 * * * *", "command": "create_backup",
         })
         resp = await client.get("/api/tasks")
         assert resp.status_code == 200
@@ -30,11 +30,11 @@ class TestTasksPage:
 
     async def test_filter_tasks_by_agent(self, client):
         await client.post("/api/tasks", json={
-            "name": "Agent Task", "schedule": "0 * * * *", "command": "cmd",
+            "name": "Agent Task", "schedule": "0 * * * *", "command": "create_backup",
             "agent_name": "test-agent",
         })
         await client.post("/api/tasks", json={
-            "name": "Global Task", "schedule": "0 * * * *", "command": "cmd",
+            "name": "Global Task", "schedule": "0 * * * *", "command": "create_backup",
         })
         resp = await client.get("/api/tasks?agent=test-agent")
         tasks = resp.json()
@@ -43,7 +43,7 @@ class TestTasksPage:
 
     async def test_update_task(self, client):
         resp = await client.post("/api/tasks", json={
-            "name": "Original", "schedule": "0 * * * *", "command": "old",
+            "name": "Original", "schedule": "0 * * * *", "command": "create_backup",
         })
         task_id = resp.json()["id"]
         resp = await client.put(f"/api/tasks/{task_id}", json={"name": "Updated"})
@@ -51,7 +51,7 @@ class TestTasksPage:
 
     async def test_get_task(self, client):
         resp = await client.post("/api/tasks", json={
-            "name": "Fetch Me", "schedule": "0 * * * *", "command": "echo",
+            "name": "Fetch Me", "schedule": "0 * * * *", "command": "create_backup",
         })
         task_id = resp.json()["id"]
         resp = await client.get(f"/api/tasks/{task_id}")
@@ -68,7 +68,7 @@ class TestTasksPage:
 
     async def test_delete_task(self, client):
         resp = await client.post("/api/tasks", json={
-            "name": "To Delete", "schedule": "0 * * * *", "command": "rm",
+            "name": "To Delete", "schedule": "0 * * * *", "command": "create_backup",
         })
         task_id = resp.json()["id"]
         resp = await client.delete(f"/api/tasks/{task_id}")
@@ -81,7 +81,7 @@ class TestTasksPage:
 
     async def test_toggle_task(self, client):
         resp = await client.post("/api/tasks", json={
-            "name": "Toggle Me", "schedule": "0 * * * *", "command": "cmd",
+            "name": "Toggle Me", "schedule": "0 * * * *", "command": "create_backup",
         })
         task_id = resp.json()["id"]
         resp = await client.post(f"/api/tasks/{task_id}/toggle")
