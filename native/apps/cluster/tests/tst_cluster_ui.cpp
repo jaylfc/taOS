@@ -535,13 +535,13 @@ private Q_SLOTS:
         QVERIFY(waitFor([this] { return byName(m_win, u"sideTitle"_s)->property("text").toString() == u"Machines"_s; }));
         QVERIFY(waitFor([this] { return machineUp(u"local"_s) && machineUp(u"gpu-box"_s) && machineUp(u"shed"_s) && machineUp(u"quiet"_s); }));
         auto *local = byName(m_win, u"machine_local"_s);
-        QCOMPARE(local->property("name").toString(), u"local"_s);
+        QCOMPARE(local->property("name").toString(), u"Controller"_s);
         QCOMPARE(local->property("status").toString(), u"Chat and embeddings"_s);
         QCOMPARE(local->property("time").toString(), u"On"_s);
         bool controller = false;
         for (const QVariant &v : local->property("labels").toList())
             controller = controller || v.toMap().value(u"text"_s).toString() == u"Controller"_s;
-        QVERIFY(controller);
+        QVERIFY(!controller); // the name already says it: said once
         QCOMPARE(byName(m_win, u"machine_shed"_s)->property("time").toString(), u"Away"_s);
         QCOMPARE(byName(m_win, u"machine_shed"_s)->property("status").toString(), u"Embeddings"_s);
         QVERIFY(byName(m_win, u"machine_shed"_s)->property("offline").toBool());
@@ -592,6 +592,58 @@ private Q_SLOTS:
         QVERIFY(!visibleByName(m_win, u"section_memory"_s));
     }
 
+    // the controller says which computer this is after the list is already up and a row is chosen
+    void a_heading_chosen_early_follows_the_late_name_data()
+    {
+        QTest::addColumn<int>("width");
+        QTest::addColumn<QString>("title");
+        QTest::newRow("desktop") << 1280 << u"machineTitle"_s;
+        QTest::newRow("phone") << 390 << u"detailTitleText"_s;
+    }
+    void a_heading_chosen_early_follows_the_late_name()
+    {
+        QFETCH(int, width);
+        QFETCH(QString, title);
+        const QString want = u"hearth, Controller, this computer"_s;
+        open(width, 420,
+             {{u"machines"_s, u"seed"_s}, {u"who_delay_ms"_s, 4000},
+              {u"sitting"_s, QJsonObject{{u"controller"_s, u"hearth"_s}, {u"here"_s, u""_s}}}});
+        auto *machinesSeg = segment(m_win, u"Machines"_s);
+        QVERIFY(machinesSeg);
+        click(machinesSeg);
+        QVERIFY(waitFor([this] { return machineUp(u"local"_s); }));
+        click(byName(m_win, u"machine_local"_s));
+        auto shown = [this, &title] {
+            auto *t = byName(m_win, title);
+            return t ? t->property("text").toString() : QString();
+        };
+        QVERIFY(waitFor([&shown] { return !shown().isEmpty(); }));
+        QVERIFY2(shown() != want, "the answer came before the row was chosen: nothing is tested");
+        // scrolled by the person: the late answer must not move it
+        QQuickItem *flick = byName(m_win, u"section_processor"_s);
+        while (flick && !flick->property("contentY").isValid())
+            flick = flick->parentItem();
+        QVERIFY(flick);
+        QVERIFY(waitFor([flick] { return flick->property("contentHeight").toReal() > flick->height() + 60; }));
+        flick->setProperty("contentY", 50.0);
+        QTRY_COMPARE_WITH_TIMEOUT(shown(), want, 10000);
+        QTest::qWait(200);
+        QCOMPARE(flick->property("contentY").toReal(), 50.0);
+        QCOMPARE(machines()->property("selectedId").toString(), u"local"_s);
+        m_fake->config({{u"who_delay_ms"_s, 0}, {u"sitting"_s, QJsonValue()}});
+    }
+
+    void a_renamed_device_shows_in_its_open_heading()
+    {
+        open(1280, 800);
+        QVERIFY(waitFor([this] { return rowUp(u"phone-1"_s); }));
+        click(byName(m_win, u"device_phone-1"_s));
+        QTRY_COMPARE(byName(m_win, u"detailName"_s)->property("text").toString(), u"Jay's iPhone"_s);
+        m_fake->config({{u"rename"_s, QJsonObject{{u"id"_s, u"phone-1"_s}, {u"display_name"_s, u"Pocket"_s}}}});
+        QVERIFY(QMetaObject::invokeMethod(engine(), "refresh"));
+        QTRY_COMPARE_WITH_TIMEOUT(byName(m_win, u"detailName"_s)->property("text").toString(), u"Pocket"_s, 10000);
+    }
+
     void a_narrow_window_shows_one_machine_pane()
     {
         open(390, 844);
@@ -602,7 +654,7 @@ private Q_SLOTS:
         QVERIFY(!visibleByName(m_win, u"backButton"_s));
         click(byName(m_win, u"machine_local"_s));
         QVERIFY(waitFor([this] { return visibleByName(m_win, u"backButton"_s) && !visibleByName(m_win, u"listPane"_s); }));
-        QCOMPARE(byName(m_win, u"detailTitleText"_s)->property("text").toString(), u"local"_s);
+        QCOMPARE(byName(m_win, u"detailTitleText"_s)->property("text").toString(), u"Controller"_s);
         QVERIFY(waitFor([this] { return visibleByName(m_win, u"processorName"_s) != nullptr; }));
         QTest::keyClick(m_win, Qt::Key_Escape);
         QVERIFY(waitFor([this] { return visibleByName(m_win, u"listPane"_s) && machineUp(u"local"_s); }));

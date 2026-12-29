@@ -45,7 +45,7 @@ class DockZonesTest : public QObject {
     static bool anyDockOption(const QVector<DockMenuRow> &rows) {
         for (const DockMenuRow &r : rows) {
             if (r.id == QLatin1String("settings") || r.id.startsWith(QLatin1String("dock-set:")) || r.id.startsWith(QLatin1String("zone-toggle:"))
-                || r.text.contains(QLatin1String("Dock settings")) || anyDockOption(r.children))
+                || r.text.contains(QLatin1String("Customise the dock")) || anyDockOption(r.children))
                 return true;
         }
         return false;
@@ -414,7 +414,7 @@ private slots:
         QVERIFY(DockStripMenu::apply(QStringLiteral("dock-set:zoneStyle:dividers"), &e));
         QCOMPARE(e.zoneStyle, QStringLiteral("dividers"));
         QVERIFY(DockStripMenu::apply(QStringLiteral("dock-set:magnify:true"), &e));
-        QVERIFY(e.magnify);
+        QCOMPARE(e.magnify, QStringLiteral("true"));
         QVERIFY(!DockStripMenu::apply(QStringLiteral("dock-set:size:huge"), &e));
     }
 

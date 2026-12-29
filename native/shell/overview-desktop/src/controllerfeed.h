@@ -47,7 +47,8 @@ public:
 
     // Pure shaping of the controller's answers (tested on fixtures).
     static QVariantList shapeAgents(const QVariant &json);
-    static QVariantList shapeWorkers(const QVariant &json, const QString &hostname, double now, QHash<QString, QString> *gpuNames);
+    static QVariantList shapeWorkers(const QVariant &json, const QString &hostname, double now, QHash<QString, QString> *gpuNames,
+                                     const QVariantMap &who = {});
     static QVariantList shapeDecisions(const QVariant &json);
     // Only unread notifications meant for the person (see forPerson); *unread counts those.
     static QVariantList shapeNotifications(const QVariant &json, int *unread);
@@ -61,7 +62,7 @@ public:
     static Refetch refetchFor(const QString &type);
     // Takes answers as the controller would send them (the offscreen renderer and tests use this).
     void adopt(const QVariant &agents, const QVariant &workers, const QVariant &decisions, const QVariant &notifications,
-               const QVariant &backup, double now);
+               const QVariant &backup, double now, const QVariantMap &who = {});
 public slots:
     void refreshAll();
     void refreshAttention();
@@ -74,11 +75,12 @@ signals:
     void backupChanged();
 private:
     using Handler = std::function<void(const QVariant &)>;
-    void get(const QString &path, Handler ok);
+    void get(const QString &path, Handler ok, bool optional = false);
     void openStream();
     void closeStream();
     void setState(State s, const QString &err = QString());
     QString m_runtimeDir, m_host;
+    QVariantMap m_who;   // GET /api/cluster/this-computer
     QNetworkAccessManager m_net;
     QTimer m_slow, m_backupTimer, m_nudge, m_nudgeAll, m_retry;
     QPointer<QNetworkReply> m_stream;

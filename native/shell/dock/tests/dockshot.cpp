@@ -1,20 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Dev tool: renders the dock (and its menu or settings popover) offscreen with fixture windows.
-//   dockshot out.png [--scene dock|menu|taskbar-menu|settings] [--position bottom|left|right] [--attached] [--size small|medium|large]
+//   dockshot out.png [--scene dock|menu|taskbar-menu|customise] [--position bottom|left|right] [--attached] [--size small|medium|large|20..64]
 //            [--light] [--theme id] [--magnify] [--size-px WxH]
 //            [--app key]            the menu of this dock item (default: Activity), found by key, not by position
 //            [--windows single|several]   Activity with one window or with two (default several)
 //            [--sub]                open the "Move to space" submenu beside its row
 //   taskbar-menu: the Workbench taskbar (use --theme workbench) and the menu of the Activity window button
 //   tip: the hover tooltip of the --app item, placed as the dock places it (Tip.qml above the strip)
+//   --limits answer.json  the body of GET /api/ai-limits, read as the dock reads it; --now <epoch s> fixes the clock,
+//                         --locale en_GB the words and order of its day and time
 //   --apps dir             an extra applications directory, searched before the fixtures (tests/fixtures/appgroup-applications)
+//   --scene customise      Customise the dock: the dock in edit mode under its panel; --drag <section> [--drag-by px]
 //   --zone-style pills|dividers|gaps   the dock.json zoneStyle (default: the theme's)
 //   --clock                the clock widget in the Custom zone too;  --notify N  the unread count;  --downloads N  the folder
 //   strip-menu             the dock's own menu (right click on empty dock space), --sub opens its Zones submenu
 #include <QGuiApplication>
+#include <QFile>
 #include <QFileInfo>
 #include <QIcon>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QUrl>
+#include <QLocale>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -68,6 +77,10 @@ static WindowInfo win(int id, const QString &app, const QString &title, bool foc
     return w;
 }
 
+using namespace Qt::StringLiterals;
+
+#include "customise_shots.inc"
+
 int main(int argc, char **argv) {
     qputenv("QT_QPA_PLATFORM", qgetenv("QT_QPA_PLATFORM").isEmpty() ? QByteArray("offscreen") : qgetenv("QT_QPA_PLATFORM"));
     if (qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND")) qputenv("QT_QUICK_BACKEND", "software");
@@ -100,7 +113,9 @@ int main(int argc, char **argv) {
     cfg.position = opt("--position", QStringLiteral("bottom"));
     cfg.attached = a.contains(QLatin1String("--attached"));
     cfg.size = opt("--size", QStringLiteral("small"));
-    cfg.magnify = a.contains(QLatin1String("--magnify"));
+    // --magnify alone is `true`; --magnify 0..100 the level.  --pointer 0..1 rests the pointer that far along the strip
+    cfg.magnify = !a.contains(QLatin1String("--magnify")) ? QStringLiteral("false")
+                  : DockValues::magnifyLevel(opt("--magnify", QString())) >= 0 ? opt("--magnify", QString()) : QStringLiteral("true");
     if (const QString zs = opt("--zone-style", QString()); !zs.isEmpty()) cfg.zoneStyle = zs;
     if (a.contains(QLatin1String("--clock"))) { DockZones::addItem(&cfg.zones, QStringLiteral("custom"), QStringLiteral("clock"), -1, nullptr); cfg.zonesSet = true; }
     DockConfigFile::write(tmp.path() + QStringLiteral("/dock.json"), cfg);
@@ -149,6 +164,13 @@ int main(int argc, char **argv) {
         shotMetrics.setTestDisk(true, QStringLiteral("1.2 TB"));
         dock.attachMetrics(&shotMetrics);
     }
+    if (const QString from = opt("--limits", QString()); !from.isEmpty()) {
+        QFile f(from);
+        if (!f.open(QIODevice::ReadOnly)) { fprintf(stderr, "cannot read %s\n", qPrintable(from)); return 1; }
+        if (const QString loc = opt("--locale", QString()); !loc.isEmpty()) QLocale::setDefault(QLocale(loc));
+        if (const qint64 at = opt("--now", QString()).toLongLong(); at > 0) shotMetrics.setClock([at] { return at; });
+        shotMetrics.applyLimitsAnswer(f.readAll());
+    }
     PillClient shotPill(QDBusConnection(QStringLiteral("dockshot-none")));
     dock.attachPill(&shotPill);
     const QString pillMode = opt("--pill", QStringLiteral("rest"));
@@ -162,7 +184,39 @@ int main(int argc, char **argv) {
         shotPill.applyItemsJson(QStringLiteral(R"([{"id":"q:1","kind":"question","priority":100,"notifyId":42,"appName":"Agents","title":"Mira asks","body":"May I delete the 14 old test files?","actions":[{"key":"no","label":"No"},{"key":"yes","label":"Yes, delete"}]}])"));
     } else if (pillMode == QLatin1String("code")) {
         shotPill.applyItemsJson(QStringLiteral(R"([{"id":"c:1","kind":"code","priority":90,"notifyId":9,"appName":"Messages","codeLength":6}])"));
+    } else if ((pillMode != QLatin1String("card-rest") && (pillMode.startsWith(QLatin1String("music")) || pillMode.startsWith(QLatin1String("card"))))) {
+        // music | music-paused | music-locked | card | card-timer | card-seek (keyboard on the position bar); --cover file.png is the track's picture
+        const bool paused = pillMode == QLatin1String("music-paused");
+        QJsonObject media{{u"id"_s, u"player:1"_s}, {u"kind"_s, u"media"_s}, {u"playing"_s, !paused},
+                          {u"canControl"_s, true}, {u"canPlayPause"_s, true}, {u"canNext"_s, true}, {u"canPrevious"_s, true}};
+        const bool locked = pillMode == QLatin1String("music-locked");
+        if (!locked) {
+            const QString cover = opt("--cover", QString());
+            media.insert(u"title"_s, u"Low Tide"_s);
+            media.insert(u"artist"_s, u"Harbour Lights"_s);
+            media.insert(u"artUrl"_s, cover.isEmpty() ? QString() : QUrl::fromLocalFile(QFileInfo(cover).absoluteFilePath()).toString());
+            media.insert(u"canSeek"_s, true);
+            media.insert(u"lengthMs"_s, 200000);
+            media.insert(u"positionMs"_s, 78000);
+        }
+        if (const QString icon = opt("--icon", QString()); !icon.isEmpty()) media.insert(u"icon"_s, icon);
+        QJsonArray items{media};
+        if (pillMode == QLatin1String("card-timer"))
+            items.append(QJsonObject{{u"id"_s, u"own-timer"_s}, {u"kind"_s, u"timer"_s}, {u"title"_s, u"Focus"_s},
+                                     {u"remainingMs"_s, 1472000}, {u"paused"_s, true}});
+        shotPill.setLockedState(locked);
+        shotPill.applyItemsJson(QString::fromUtf8(QJsonDocument(items).toJson()));
+        if (pillMode.startsWith(QLatin1String("card"))) shotPill.setOpen(true);
+    } else if (pillMode == QLatin1String("card-rest")) {
+        shotPill.applyItemsJson(QStringLiteral("[]"));
+        shotPill.setOpen(true);
+    } else if (pillMode == QLatin1String("timer") || pillMode == QLatin1String("timer-done")) {
+        const bool done = pillMode == QLatin1String("timer-done");
+        shotPill.applyItemsJson(QString::fromUtf8(QJsonDocument(QJsonArray{QJsonObject{
+            {u"id"_s, u"own-timer"_s}, {u"kind"_s, done ? u"timer_end"_s : u"timer"_s}, {u"title"_s, u"Timer"_s},
+            {u"ended"_s, done}, {u"remainingMs"_s, done ? 0 : 299000}, {u"paused"_s, !done}}}).toJson()));
     }
+    if (scene == QLatin1String("customise")) dock.beginEdit();
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", &dock);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "DockSettings", dock.settings());
@@ -194,6 +248,7 @@ int main(int argc, char **argv) {
         anchor = QPointF(l.strip.center().x(), l.strip.y());   // the strip's top edge; x follows the live item once laid out
         tipText = dock.model()->data(dock.model()->index(tipRow), DockModel::TooltipRole).toString();
         tipDetail = dock.model()->data(dock.model()->index(tipRow), DockModel::TooltipDetailRole).toString();
+        if (opt("--app", QString()) == QLatin1String("metrics:limits")) tipDetail = shotMetrics.limitsText();   // as DockItem.qml asks
     }
     if (scene == QLatin1String("menu")) {
         const int row = dock.model()->rowForKey(opt("--app", QStringLiteral("my.taos.dashboard")));
@@ -229,6 +284,8 @@ int main(int argc, char **argv) {
         return 1;
     }
     v.show();
+    if (const QString id = opt("--drag", QString()); !id.isEmpty())
+        QTimer::singleShot(500, [&, id] { shotDrag(&v, id, opt("--drag-by", QStringLiteral("-200")).toInt(), dock.vertical()); });
     if (tipRow >= 0) {   // centre the tip on the item's delegate, as DockItem.qml asks for it (slot.centre())
         QTimer::singleShot(400, [&] {
             std::function<QQuickItem *(QQuickItem *)> find = [&](QQuickItem *i) -> QQuickItem * {
@@ -240,6 +297,22 @@ int main(int argc, char **argv) {
                 v.rootObject()->setProperty("ax", it->mapToItem(v.rootObject(), QPointF(it->width() / 2, 0)).x());
         });
     }
+    if (pillMode == QLatin1String("card-seek")) QTimer::singleShot(500, [&] {
+        std::function<bool(QQuickItem *)> ring = [&](QQuickItem *i) {
+            if (i->objectName() == QLatin1String("pillMediaSeek")) return i->setProperty("focusedByKeys", true);
+            for (QQuickItem *c : i->childItems()) if (ring(c)) return true;
+            return false;
+        };
+        if (!ring(v.rootObject())) fprintf(stderr, "no position bar to focus\n");
+    });
+    if (const QString at = opt("--pointer", QString()); !at.isEmpty()) QTimer::singleShot(400, [&, at] {
+        std::function<QQuickItem *(QQuickItem *)> find = [&](QQuickItem *i) -> QQuickItem * {
+            if (i->objectName() == QLatin1String("dock")) return i;
+            for (QQuickItem *c : i->childItems()) if (QQuickItem *f = find(c)) return f;
+            return nullptr;
+        };
+        if (QQuickItem *d = find(v.rootObject())) d->setProperty("ptrMain", at.toDouble() * dock.layout().stripMain);
+    });
     QTimer::singleShot(900, [&] {
         const QImage img = v.grabWindow();
         if (!img.save(a.at(1))) { fprintf(stderr, "cannot save %s\n", qPrintable(a.at(1))); app.exit(1); return; }

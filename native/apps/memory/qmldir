@@ -1,0 +1,16 @@
+PageFrame 1.0 PageFrame.qml
+SectionTitle 1.0 SectionTitle.qml
+Disc 1.0 Disc.qml
+PickRow 1.0 PickRow.qml
+PageList 1.0 PageList.qml
+OverviewPage 1.0 OverviewPage.qml
+DateButton 1.0 DateButton.qml
+MonthGrid 1.0 MonthGrid.qml
+SessionsPage 1.0 SessionsPage.qml
+SessionReader 1.0 SessionReader.qml
+HowPage 1.0 HowPage.qml
+AgentsPage 1.0 AgentsPage.qml
+SettingField 1.0 SettingField.qml
+SettingsPage 1.0 SettingsPage.qml
+ModelSheet 1.0 ModelSheet.qml
+ServiceSheet 1.0 ServiceSheet.qml

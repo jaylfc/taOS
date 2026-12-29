@@ -11,19 +11,23 @@
 #include "audio.h"
 #include "battery.h"
 #include "bluezclient.h"
+#include "brightness.h"
 #include "displayconfig.h"
 #include "displaycontroller.h"
 #include "dockcontroller.h"
 #include "fakenm.h"
+#include "fakescreensaver.h"
 #include "glasspanels.h"
 #include "menuhost.h"
 #include "network.h"
 #include "nmclient.h"
 #include "pluginfaces.h"
 #include "pluginregistry.h"
+#include "quicktools.h"
 #include "swayrunner.h"
 #include "theme.h"
 #include "thememanager.h"
+#include "toastsettings.h"
 
 namespace {
 class FakeAudioBackend final : public AudioBackend {
@@ -129,6 +133,7 @@ private slots:
         QVERIFY(themes.start());
         DockController::Options opt;
         opt.engine = QStringLiteral("fake");
+        opt.configPath = tmp.path() + QStringLiteral("/dock.json");   // never the person's own file
         DockController dock(opt);
         QStringList launched;
         dock.setLauncherForTests([&](const QString &prog, const QStringList &args) {
@@ -147,8 +152,11 @@ private slots:
         fakeNm.addWifi(30);
         fakeNm.addAp(QStringLiteral("Office-5G"), 85, true);
         fakeNm.addAp(QStringLiteral("Guest"), 50, false);
+        fakeNm.addEthernet(100, true, 1000, QStringLiteral("enp6s0"));
+        fakeNm.addEthernet(20, false, 0, QStringLiteral("eno2"));
         QVERIFY(fakeSrvBus.registerService(NM));
         NmClient nm(fakeCliBus);
+        nm.setAddressReader([](const QString &) { return QStringLiteral("192.0.2.20"); });
         network.attachNm(&nm);
         nm.start();
         QTRY_COMPARE_WITH_TIMEOUT(nm.networks()->rowCount(), 2, 3000);
@@ -163,6 +171,20 @@ private slots:
         DisplayController display(&swayMsg, DisplayConfigFile(tmp.path() + QStringLiteral("/display.json")));
         display.setSettleMs(0);
         PluginFaces plugins(PluginRegistry::Paths::defaults(), QDBusConnection::sessionBus());
+        // Brightness with no screen to talk to, a session on the private bus and Do Not Disturb in a temporary file.
+        Brightness brightness([](const QString &, const QStringList &, const Brightness::Done &done) { done(false, {}); },
+                              tmp.path() + QStringLiteral("/nobacklight"));
+        FakeScreenSaver saver;
+        QDBusConnection lockBus = pbus.connect(QStringLiteral("dockstatus-lock"));
+        QVERIFY(lockBus.registerObject(QStringLiteral("/org/freedesktop/ScreenSaver"), &saver,
+                                       QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
+        QVERIFY(lockBus.registerService(QStringLiteral("org.freedesktop.ScreenSaver")));
+        QuickTools session(fakeCliBus, {}, [](const QString &) { return true; });
+        ToastSettings notify(tmp.path() + QStringLiteral("/notifications.json"));
+        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Brightness", &brightness);
+        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Session", &session);
+        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Notify", &notify);
+        QTRY_VERIFY(!session.locked());
 
         qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);
         qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Themes", &themes);
@@ -198,6 +220,16 @@ private slots:
             v.setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_DOCK_QML_DIR "/QuickSettings.qml")));
             QVERIFY2(v.errors().isEmpty(), qPrintable(v.errors().isEmpty() ? QString() : v.errors().first().toString()));
             QQuickItem *root = v.rootObject();
+            // Two cable ports share one tile that says how many; their own switches are on the network page.
+            const std::function<QQuickItem *(QQuickItem *, const QString &)> named = [&named](QQuickItem *i, const QString &n) -> QQuickItem * {
+                if (i->objectName() == n) return i;
+                for (QQuickItem *c : i->childItems())
+                    if (QQuickItem *hit = named(c, n)) return hit;
+                return nullptr;
+            };
+            QTRY_VERIFY(named(root, QStringLiteral("tile-ethernet-subtitle")));
+            QTRY_COMPARE(named(root, QStringLiteral("tile-ethernet-subtitle"))->property("text").toString(),
+                         QStringLiteral("1 of 2 ports"));
             QVERIFY(root != nullptr);
             v.show();
             QTest::qWait(60);
@@ -207,14 +239,14 @@ private slots:
 
             // Point 5: Switched-on tile (Sound is active because Audio hasOutput && !muted) icon colour must be Theme.accentText.
             QList<QQuickItem *> soundIcons;
-            collectItems(root, [](QQuickItem *i) { return i->property("level").isValid() && i->property("color").isValid(); }, soundIcons);
+            collectItems(root, [](QQuickItem *i) { return i->property("name").toString() == QStringLiteral("snd") && i->property("color").isValid(); }, soundIcons);
             QVERIFY(!soundIcons.isEmpty());
             QCOMPARE(soundIcons.first()->property("color").value<QColor>(), theme.accentText());
 
             // Point 7: With Display.outputs empty (KWin), clicking Display opens taos-settings --section display instead of empty subpage.
             QCOMPARE(display.outputs().size(), 0);
             QList<QQuickItem *> dispBtns;
-            collectItems(root, [](QQuickItem *i) { return i->property("glyphKind").toString() == QStringLiteral("display"); }, dispBtns);
+            collectItems(root, [](QQuickItem *i) { return i->objectName() == QStringLiteral("action-display"); }, dispBtns);
             QCOMPARE(dispBtns.size(), 1);
             QMetaObject::invokeMethod(dispBtns.first(), "clicked");
             QTest::qWait(40);
@@ -238,6 +270,10 @@ private slots:
             QQuickItem *loadedNet = qobject_cast<QQuickItem *>(loader->property("item").value<QObject *>());
             QVERIFY(loadedNet != nullptr);
             QVERIFY(loadedNet->objectName() == QStringLiteral("netMenuBody"));
+            for (const QString &iface : {QStringLiteral("enp6s0"), QStringLiteral("eno2")}) {
+                QQuickItem *sw = named(loadedNet, QStringLiteral("portSwitch-") + iface);
+                QVERIFY2(sw && sw->isEnabled(), qPrintable(iface));
+            }
 
             // Point 8: Wi-Fi rows in NetMenuBody inside QuickSettings must have full body width (not 0).
             QList<QQuickItem *> wifiRows;

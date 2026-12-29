@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "storeengine.h"
+#include <QLocale>
 
 #include <algorithm>
 #include <QSettings>
@@ -631,8 +632,11 @@ QVariantMap StoreEngine::app(const QString &id) const
         e[u"licenceAccepted"_s] = !i.value(u"licence_accepted"_s).toObject().isEmpty();
         e[u"needsLicenceAcceptance"_s] = e.value(u"licenceRequired"_s).toBool() && i.value(u"licence_accepted"_s).toObject().isEmpty();
         const QJsonObject acc = i.value(u"licence_accepted"_s).toObject();
-        if (!acc.isEmpty())
-            e[u"licenceAcceptedText"_s] = tr("Accepted %1").arg(QDateTime::fromString(acc.value(u"accepted_at"_s).toString(), Qt::ISODate).toLocalTime().toString(Qt::TextDate));
+        if (!acc.isEmpty()) {
+            const QDate day = QDateTime::fromString(acc.value(u"accepted_at"_s).toString(), Qt::ISODate).toLocalTime().date();
+            e[u"licenceAcceptedText"_s] = day.isValid() ? tr("Accepted %1").arg(QLocale(QLocale::English, QLocale::UnitedKingdom).toString(day, u"d MMMM yyyy"_s))
+                                                        : tr("Accepted");
+        }
     }
     return e;
 }
@@ -664,8 +668,8 @@ QVariantList StoreEngine::asks(const QString &id) const
     row(tr("Licence"), e.value(u"license"_s).toString());
     if (e.value(u"licenseClass"_s).toString() == u"non-commercial"_s)
         row(tr("Model weights"), tr("%1, for non-commercial use only. You are asked to agree before installing.").arg(e.value(u"weightsLicense"_s).toString()));
-    if (e.value(u"configCount"_s).toInt() > 0)
-        row(tr("Settings"), tr("%1 options to set after installing").arg(e.value(u"configCount"_s).toInt()));
+    if (const int n = e.value(u"configCount"_s).toInt(); n > 0)
+        row(tr("Settings"), n == 1 ? tr("1 option to set after installing") : tr("%1 options to set after installing").arg(n));
     return rows;
 }
 

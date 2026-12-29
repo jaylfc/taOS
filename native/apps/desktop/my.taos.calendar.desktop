@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Calendar
+Comment=Your days, weeks and months
+Exec=taos-calendar %U
+Icon=my.taos.calendar
+Terminal=false
+Categories=Office;Calendar;
+StartupWMClass=my.taos.calendar
+StartupNotify=true
+SingleMainWindow=true
+X-taOS-AppId=my.taos.calendar

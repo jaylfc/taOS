@@ -175,7 +175,7 @@ private Q_SLOTS:
         QVERIFY(waitFor([this] { return rowFor(m_win, u"builder"_s) != nullptr; }));
         QCOMPARE(rowFor(m_win, u"scribe"_s)->property("status").toString(), u"Paused on pixel"_s);
         QCOMPARE(rowFor(m_win, u"courier"_s)->property("status").toString(), u"Running on pixel"_s);
-        QCOMPARE(rowFor(m_win, u"researcher"_s)->property("status").toString(), u"Running on this device"_s);
+        QCOMPARE(rowFor(m_win, u"researcher"_s)->property("status").toString(), u"Running on Controller"_s);
         auto *off = rowFor(m_win, u"builder"_s);
         QVERIFY2(off->property("status").toString().startsWith(u"Stopped on ghost-box"_s), qPrintable(off->property("status").toString()));
         QVERIFY(off->property("offline").toBool());
@@ -190,7 +190,7 @@ private Q_SLOTS:
         // the built-in agent is a row like the others, first
         auto *taos = shown(m_win, u"taosAgentRow"_s);
         QVERIFY(taos);
-        QCOMPARE(taos->property("status").toString(), u"Running on this device"_s);
+        QCOMPARE(taos->property("status").toString(), u"Running on Controller"_s);
         QVERIFY(sceneY(taos) < sceneY(rowFor(m_win, u"researcher"_s)));
         QVERIFY(sceneY(taos) < sceneY(rowFor(m_win, u"analyst"_s)));
     }
@@ -203,8 +203,8 @@ private Q_SLOTS:
         QVERIFY(waitFor([this] { return groupFor(m_win, u"pixel"_s) != nullptr; }));
         QQuickItem *pixel = groupFor(m_win, u"pixel"_s);
         QCOMPARE(pixel->property("count").toInt(), 2);
-        QVERIFY(groupFor(m_win, u"This device"_s));
-        QCOMPARE(groupFor(m_win, u"This device"_s)->property("count").toInt(), 2);
+        QVERIFY(groupFor(m_win, u"Controller"_s));
+        QCOMPARE(groupFor(m_win, u"Controller"_s)->property("count").toInt(), 2);
         click(pixel);
         QVERIFY(waitFor([this] { return !rowFor(m_win, u"scribe"_s) && !rowFor(m_win, u"courier"_s); }));
         QVERIFY(rowFor(m_win, u"researcher"_s));

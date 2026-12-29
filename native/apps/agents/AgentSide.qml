@@ -47,7 +47,7 @@ SideList {
         agentName: "taos-agent"
         name: qsTr("taOS Agent")
         agentState: "running"
-        deviceName: qsTr("This device"); deviceKind: "controller"; deviceReach: "online"
+        deviceName: side.dir.controllerLabel; deviceKind: "controller"; deviceReach: "online"
         selected: side.selected === "taos-agent"
         onClicked: side.chosen("taos-agent")
     }
@@ -99,7 +99,7 @@ SideList {
                 Layout.fillWidth: true
                 glyph: "inbox"
                 title: qsTr("No agents of your own yet")
-                detail: qsTr("An agent is an AI worker that runs in its own container, on this device or another one in your cluster. Deploy one from the web app. Deploying from this window is coming.")
+                detail: qsTr("An agent is an AI worker that runs in its own container, on the controller or another machine in your cluster. Deploy one from the web app. Deploying from this window is coming.")
             }
             PillButton {
                 objectName: "openWizard"

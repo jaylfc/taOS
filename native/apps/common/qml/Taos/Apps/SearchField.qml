@@ -4,10 +4,12 @@ import QtQuick.Controls.Basic as C
 import Taos.Apps 1.0
 import Taos.Style 1.0
 
-// A search box, fully round: 38 px, 44 on a phone. Escape or the cross empties it.
+// A search box, fully round: 38 px, 44 on a phone. Escape or the cross empties it; `escaped` says Escape was pressed,
+// for an owner that also leaves the box then.
 C.TextField {
     id: root
     property string accessibleName: qsTr("Search")
+    signal escaped()
 
     TouchTarget {}
     implicitWidth: 240
@@ -25,7 +27,7 @@ C.TextField {
     verticalAlignment: TextInput.AlignVCenter
     Accessible.name: accessibleName
     Accessible.role: Accessible.EditableText
-    Keys.onEscapePressed: (e) => { if (text !== "") text = ""; else e.accepted = false }
+    Keys.onEscapePressed: (e) => { if (text !== "") text = ""; else e.accepted = false; escaped() }
     background: Rectangle {
         radius: height / 2
         color: Look.control

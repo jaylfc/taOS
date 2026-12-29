@@ -135,6 +135,7 @@ QVariantMap normalizeServerEntry(const QJsonObject &o)
     e[u"version"_s] = o.value(u"version"_s).toString();
     e[u"description"_s] = o.value(u"description"_s).toString();
     e[u"tagline"_s] = o.value(u"tagline"_s).toString();
+    e[u"summary"_s] = o.value(u"summary"_s).toString().simplified();   // one plain line, when the catalogue has one
     e[u"icon"_s] = o.value(u"icon"_s).toString();
     e[u"letter"_s] = letterOf(name);
     const QString state = o.value(u"state"_s).toString();
@@ -155,6 +156,7 @@ QVariantMap normalizeServerEntry(const QJsonObject &o)
     const QJsonObject req = o.value(u"requires"_s).toObject();
     e[u"ramMb"_s] = req.value(u"ram_mb"_s).toInt();
     e[u"diskMb"_s] = req.value(u"disk_mb"_s).toInt();
+    e[u"ramText"_s] = sizeText(req.value(u"ram_mb"_s).toInt());
     double sizeMb = req.value(u"disk_mb"_s).toDouble();
     QVariantList variants;
     for (const QJsonValue &v : o.value(u"variants"_s).toArray()) {
@@ -742,9 +744,9 @@ QVariantMap Catalog::discoverPage() const
             if ((k == u"app"_s || k == u"agent"_s) && !e.value(u"coverUrl"_s).toString().isEmpty())
                 popular << e;
         }
-        popular = byStars(popular);
     }
-    shelf(u"popular"_s, QObject::tr("Popular this week"), u"cards"_s, u"apps"_s, popular, 6);
+    popular = byStars(popular);   // the stars the catalogue has: taOS does not count what people install
+    shelf(u"popular"_s, QObject::tr("Popular"), u"cards"_s, u"apps"_s, popular, 6);
     QVariantList subs = byIds(picks.value(u"subscriptions"_s).toArray());
     shelf(u"subscriptions"_s, QObject::tr("Replace your subscriptions"), u"compact"_s, u"apps"_s, subs, 8, 3);
     QVariantList web = section(u"webapps"_s);

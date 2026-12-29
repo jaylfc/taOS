@@ -1,0 +1,11 @@
+module Taos.FileParts
+Breadcrumb 1.0 Breadcrumb.qml
+DocOutline 1.0 DocOutline.qml
+DocView 1.0 DocView.qml
+FileActions 1.0 FileActions.qml
+FileGrid 1.0 FileGrid.qml
+FileList 1.0 FileList.qml
+FileOpener 1.0 FileOpener.qml
+FileRow 1.0 FileRow.qml
+TransferBar 1.0 TransferBar.qml
+UploadArea 1.0 UploadArea.qml

@@ -131,12 +131,25 @@ int taos_client_free(TaosClient *c);
  *   channels.add {agent, type, config} -> {id} | .set_enabled {id, enabled} | .remove {agent, type}
  *     (`value` is a key: it is sent and never comes back, and a refusal of these two
  *     calls carries no text from the controller)
+ *   memory.capabilities | .stats | .catalog_stats | .settings | .settings_schema | .model | .endpoint
+ *   memory.sessions_on {date} | .search {query} | .session {id} -> {..., archive_lines}
+ *   memory.index {date} or {start_date, end_date} | .rebuild -> [day results]; both can take minutes
+ *   memory.set_settings {changes} | .set_model {model} or {clear: true} | .set_endpoint {url}
+ *   memory.agent_config {name} | .set_agent_config {name, config} (the whole object is replaced)
+ *   routines.list | .presets   (admin only, reads included)
+ *   routines.create {name, schedule, command, agent_name?, description?} -> {id}
+ *   routines.update {id, patch: {name?, schedule?, command?, description?, enabled?}}
+ *   routines.delete {id} | .apply_preset {id, agent_name} -> {tasks_created}
  *   chat.channels {archived?, project_id?} | chat.unread | chat.messages {channel_id, limit?, before?}
  *   chat.send {channel_id, content, thread_id?} | chat.mark_read {channel_id, message_id?}
  *   chat.agents | chat.archived_agents | chat.typing {channel_id} | chat.join {channel_ids}
  *   (stream path /ws/chat is the chat socket, not SSE; see taos-client chat.rs)
  *   models.start_download    {app_id, variant_id}
  *   models.download_progress {download_id}      models.delete {model_id}
+ *   calendar.calendars | .create_calendar {body} | .events {start, end} | .event {id}
+ *   calendar.create_event {body} | .update_event {id, body} | .move_event {id, body}
+ *   calendar.delete_event {id, occurrence?, version?} | .restore_event {id, occurrence?}
+ *     (the delete and restore answer is the event itself)
  * The result JSON is the serialised typed result of taos-client.
  */
 int taos_call(TaosClient *c, uint64_t id, const char *op, const char *args_json);

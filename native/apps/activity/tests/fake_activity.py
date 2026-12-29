@@ -64,7 +64,7 @@ def reset_act():
     A.update(
         admin=True, gpus=1, workers="fixture", restart_body=None, restart_status=200,
         fail_activity=False, history_delay_ms=0, omit=[], activity_status=200, activity_delay_ms=0, empty=False,
-        active=None, tick=0, restarts=0, history_calls=0, stream_open=0, stream_total=0,
+        active=None, extra_worker=None, tick=0, restarts=0, history_calls=0, stream_open=0, stream_total=0,
         activity_calls=0, tasks_limits=[], drop_epoch=0, queues=[], bearer_rejected=0,
         last_history_query={}, last_stream_query={}, seq=3,
         events=[
@@ -168,7 +168,8 @@ def control(self, verb, path):
         if b.get("reset"):
             reset_act()
         for k in ("admin", "gpus", "workers", "restart_body", "restart_status", "fail_activity", "history_delay_ms",
-                  "omit", "activity_status", "activity_delay_ms", "empty", "active"):
+                  "omit", "activity_status", "activity_delay_ms", "empty", "active",
+                  "extra_worker"):
             if k in b:
                 A[k] = b[k]
         if "add_event" in b:
@@ -203,9 +204,14 @@ def r_get(self, path, q):
                 doc.pop(key, None)
         if A["empty"]:
             doc["processes"] = []
+        doc.update(fc.ids(""))
         return self.send_json(doc)
     if path == "/api/models/loaded" and A["empty"]:
         return self.send_json({"loaded": []})
+    if path == "/api/models/loaded":
+        d = json.loads(fc.fx("loaded_models.json"))
+        d["loaded"] = [dict(m, **fc.ids("")) for m in d["loaded"]]
+        return self.send_json(d)
     if path == "/api/scheduler/tasks":
         lim = int(q.get("limit", 50))
         A["tasks_limits"].append(lim)
@@ -231,7 +237,10 @@ def r_get(self, path, q):
         w[0]["last_heartbeat"] = time.time() - 5
         w[0]["hardware"] = {"cpu": {"model": "AMD Ryzen 9 5950X @ 3.4GHz"}, "ram_mb": 65536,
                             "gpu": {"type": "nvidia", "model": "NVIDIA GeForce RTX 3090", "vram_mb": 24576}}
-        return self.send_json(w if A["workers"] != "empty" else [])
+        if A["extra_worker"]:
+            w.append({"name": A["extra_worker"], "status": "online", "kind": "worker", "backends": [],
+                      "tier_id": "x86-cuda-12gb"})
+        return self.send_json([dict(x, **fc.ids(x["name"])) for x in w] if A["workers"] != "empty" else [])
     if path == "/api/activity/models":
         if self.headers.get("Authorization", "").startswith("Bearer "):
             A["bearer_rejected"] += 1

@@ -60,6 +60,67 @@ private Q_SLOTS:
         m_eng = nullptr;
     }
 
+    // ---- which machine -------------------------------------------------------
+    QString shownName(const QString &id) const { return at(id).value(u"name"_s).toString(); }
+    void sitting(const QString &controller, const QVariant &here, const QString &sameName = QString())
+    {
+        QJsonObject extra{{u"sitting"_s, QJsonObject{{u"controller"_s, controller},
+                                                     {u"here"_s, QJsonValue::fromVariant(here)}}}};
+        if (!sameName.isEmpty())
+            extra.insert(u"same_name"_s, sameName);
+        start(extra);
+        ready();
+    }
+
+    void on_a_worker_the_controller_is_named_and_this_computer_is_only_this_one()
+    {
+        sitting(u"hearth"_s, u"gpu-box"_s);
+        QTRY_COMPARE(shownName(u"gpu-box"_s), u"gpu-box, this computer"_s);
+        QCOMPARE(shownName(u"local"_s), u"hearth, Controller"_s);
+    }
+
+    void on_the_controller_it_is_named_and_marked_this_computer()
+    {
+        sitting(u"hearth"_s, u""_s);
+        QTRY_COMPARE(shownName(u"local"_s), u"hearth, Controller, this computer"_s);
+        QCOMPARE(shownName(u"gpu-box"_s), u"gpu-box"_s);
+    }
+
+    void a_worker_named_like_the_controller_is_another_machine()
+    {
+        sitting(u"hearth"_s, u"hearth"_s, u"hearth"_s);
+        QTRY_COMPARE(shownName(u"hearth"_s), u"hearth, this computer"_s);
+        QCOMPARE(shownName(u"local"_s), u"hearth, Controller"_s);
+    }
+
+    void a_rename_shows_while_the_app_is_open()
+    {
+        sitting(u"hearth"_s, u"gpu-box"_s);
+        QTRY_COMPARE(shownName(u"local"_s), u"hearth, Controller"_s);
+        m_fake->config({{u"sitting"_s, QJsonObject{{u"controller"_s, u"loft"_s}, {u"here"_s, u"gpu-box"_s}}}});
+        m_eng->refresh();
+        QTRY_COMPARE(shownName(u"local"_s), u"loft, Controller"_s);
+    }
+
+    void an_unreachable_controller_keeps_the_names()
+    {
+        sitting(u"hearth"_s, u"gpu-box"_s);
+        QTRY_COMPARE(shownName(u"gpu-box"_s), u"gpu-box, this computer"_s);
+        m_fake->config({{u"machines_fail"_s, 500}});
+        m_eng->refresh();
+        QTRY_VERIFY(!m_eng->errorText().isEmpty());
+        QCOMPARE(shownName(u"local"_s), u"hearth, Controller"_s);
+        QCOMPARE(shownName(u"gpu-box"_s), u"gpu-box, this computer"_s);
+    }
+
+    void an_old_controller_gives_names_and_never_this_device()
+    {
+        start();
+        ready();
+        QCOMPARE(shownName(u"local"_s), u"Controller"_s);
+        QCOMPARE(shownName(u"gpu-box"_s), u"gpu-box"_s);
+    }
+
     void the_list_keeps_the_controllers_order_and_reads_the_workers_route()
     {
         const int before = workerGets();
@@ -74,7 +135,7 @@ private Q_SLOTS:
             here << m.value(u"presenceWords"_s).toString();
             hues << m.value(u"hue"_s).toString();
         }
-        QCOMPARE(names, (QStringList{u"local"_s, u"gpu-box"_s, u"shed"_s, u"quiet"_s}));
+        QCOMPARE(names, (QStringList{u"Controller"_s, u"gpu-box"_s, u"shed"_s, u"quiet"_s}));
         QCOMPARE(roles, (QStringList{u"Chat and embeddings"_s, u"Pictures and speech"_s, u"Embeddings"_s, u"Worker"_s}));
         QCOMPARE(here, (QStringList{u"On"_s, u"On"_s, u"Away"_s, u"On"_s}));
         QCOMPARE(hues, (QStringList{u"blue"_s, u"teal"_s, u"green"_s, u"orange"_s}));

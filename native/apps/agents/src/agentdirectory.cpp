@@ -66,11 +66,21 @@ QVariant AgentProxy::src(int sourceRow, const char *role) const
     return {};
 }
 
-QString AgentProxy::deviceLabel(const QVariantMap &d)
+void AgentProxy::setMachines(Taos::Machines *m)
 {
-    if (d.value(u"local"_s).toBool() || d.value(u"name"_s).toString().isEmpty())
-        return QObject::tr("This device");
-    return d.value(u"name"_s).toString();
+    m_machines = m;
+}
+
+QString AgentProxy::deviceLabel(const QVariantMap &d) const
+{
+    return m_machines ? m_machines->label(d) : d.value(u"name"_s).toString();
+}
+
+int AgentProxy::deviceRank(const QVariantMap &d) const
+{
+    if (!m_machines)
+        return 2;
+    return m_machines->isHere(d) ? 0 : m_machines->isController(d) ? 1 : 2;
 }
 
 QVariant AgentProxy::data(const QModelIndex &index, int role) const
@@ -154,9 +164,9 @@ bool AgentProxy::lessThan(const QModelIndex &l, const QModelIndex &r) const
 {
     if (m_group) {
         const QVariantMap dl = src(l.row(), "device").toMap(), dr = src(r.row(), "device").toMap();
-        const bool ll = dl.value(u"local"_s).toBool(), lr = dr.value(u"local"_s).toBool();
-        if (ll != lr)
-            return ll; // this device first
+        const int rl = deviceRank(dl), rr = deviceRank(dr);
+        if (rl != rr)
+            return rl < rr;
         const int c = dl.value(u"name"_s).toString().compare(dr.value(u"name"_s).toString(), Qt::CaseInsensitive);
         if (c != 0)
             return c < 0;
@@ -224,6 +234,10 @@ void AgentDirectory::ensureQuery()
         return;
     m_query = new Taos::LiveQuery(c, u"agents.list"_s, {{u"with_owners"_s, isAdmin()}},
                                   {u"agents.status.changed"_s}, kRoles, this, u"name"_s);
+    m_machines = Taos::Machines::of(c);
+    m_proxy->setMachines(m_machines);
+    connect(m_machines, &Taos::Machines::changed, this, &AgentDirectory::machinesChanged);
+    m_machines->refresh();
     m_proxy->setSourceModelChecked(m_query->model());
     connect(m_query, &Taos::LiveQuery::loaded, this, &AgentDirectory::onLoaded);
     connect(m_query, &Taos::LiveQuery::failed, this, &AgentDirectory::onFailed);
@@ -255,6 +269,8 @@ void AgentDirectory::setRunning(bool on)
 
 void AgentDirectory::refresh()
 {
+    if (m_machines)
+        m_machines->refresh();
     if (m_query)
         m_query->refresh();
     loadTaosAgent();
@@ -262,6 +278,8 @@ void AgentDirectory::refresh()
 
 void AgentDirectory::onLoaded()
 {
+    if (m_machines)
+        m_machines->refresh(); // a rename shows with the next list
     m_loaded = true;
     m_errorText.clear();
     m_errorKind.clear();
@@ -337,7 +355,7 @@ void AgentDirectory::setGroupByDevice(bool on)
 
 QVariantList AgentDirectory::devices() const
 {
-    // [{value, label, kind, reach, count}], this device first, then by name.
+    // [{value, label, kind, reach, count}], this computer, the controller, then by name.
     QMap<QString, QVariantMap> by;
     if (m_query) {
         auto *m = m_query->model();
@@ -347,7 +365,8 @@ QVariantList AgentDirectory::devices() const
             const QString key = local ? u"@local"_s : d.value(u"name"_s).toString();
             QVariantMap e = by.value(key);
             e.insert(u"value"_s, key);
-            e.insert(u"label"_s, AgentProxy::deviceLabel(d));
+            e.insert(u"label"_s, m_proxy->deviceLabel(d));
+            e.insert(u"rank"_s, m_proxy->deviceRank(d));
             e.insert(u"kind"_s, d.value(u"kind"_s));
             e.insert(u"reach"_s, d.value(u"reach"_s));
             e.insert(u"count"_s, e.value(u"count"_s).toInt() + 1);
@@ -355,10 +374,10 @@ QVariantList AgentDirectory::devices() const
         }
     }
     QVariantList out;
-    if (by.contains(u"@local"_s))
-        out << by.take(u"@local"_s);
-    for (auto it = by.cbegin(); it != by.cend(); ++it)
-        out << it.value();
+    for (int rank = 0; rank <= 2; ++rank)
+        for (auto it = by.cbegin(); it != by.cend(); ++it)
+            if (it.value().value(u"rank"_s).toInt() == rank)
+                out << it.value();
     return out;
 }
 
@@ -381,9 +400,32 @@ QVariantMap AgentDirectory::agent(const QString &name) const
         return {};
     auto *m = m_query->model();
     for (int i = 0; i < m->rowCount(); ++i)
-        if (m->row(i).value(u"name"_s).toString() == name)
-            return m->row(i).toVariantMap();
+        if (m->row(i).value(u"name"_s).toString() == name) {
+            QVariantMap row = m->row(i).toVariantMap();
+            QVariantMap d = row.value(u"device"_s).toMap();
+            if (m_machines) {
+                d.insert(u"label"_s, m_machines->label(d));
+                d.insert(u"isController"_s, m_machines->isController(d));
+                row.insert(u"device"_s, d);
+            }
+            return row;
+        }
     return {};
+}
+
+QString AgentDirectory::controllerLabel() const
+{
+    return m_machines ? m_machines->label(m_machines->controller()) : tr("Controller");
+}
+
+void AgentDirectory::machinesChanged()
+{
+    m_proxy->invalidate();
+    if (m_proxy->rowCount() > 0)
+        Q_EMIT m_proxy->dataChanged(m_proxy->index(0, 0), m_proxy->index(m_proxy->rowCount() - 1, 0));
+    ++m_revision;
+    Q_EMIT stateChanged();
+    Q_EMIT viewChanged();
 }
 
 QString AgentDirectory::progressLabel(const QString &action)

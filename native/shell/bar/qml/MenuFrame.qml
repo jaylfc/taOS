@@ -14,7 +14,7 @@ FocusScope {
     property real anchorRight: width - 16
     property string title: ""
     // A phone-width screen: the panel spans it, 8 px from each edge.
-    property int panelWidth: width > 0 && width < 480 ? width - 16 : 348
+    property int panelWidth: width > 0 && width < 480 ? width - 16 : 392
     property bool closing: false
     // false: Escape and a click outside do not close the menu; they emit dismissAttempt instead
     // (the display menu uses that to say "go back to the old mode" while it asks to keep a change).
@@ -59,7 +59,7 @@ FocusScope {
         x: Math.max(8, Math.min(root.width - width - 8, root.anchorRight - width))
         readonly property real restY: root.atBottom ? root.height - root.barHeight - 6 - height : root.barHeight + 6
         y: restY
-        height: Math.min(flick.contentHeight + 16, root.height - root.barHeight - 18)
+        height: Math.min(flick.contentHeight + 32, root.height - root.barHeight - 18)
         opacity: 0
         transformOrigin: root.atBottom ? Item.BottomRight : Item.TopRight
         Accessible.role: Accessible.Pane
@@ -79,16 +79,12 @@ FocusScope {
             NumberAnimation { target: panel; property: "scale"; to: 0.97; duration: 110; easing.type: Easing.InCubic }
             onFinished: MenuHost.finishClose()
         }
-        Flickable {
+        ScrollPanel {
             id: flick
             anchors.fill: parent
-            anchors.margins: 8
-            contentWidth: width
+            anchors.margins: 16
             contentHeight: col.implicitHeight
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            interactive: contentHeight > height
-            Column { id: col; width: flick.width; spacing: 2 }
+            Column { id: col; width: flick.width; spacing: 8 }
         }
     }
 }

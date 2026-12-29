@@ -16,7 +16,7 @@ CHECK = NATIVE / "ci" / "check-bundle-components.py"
 
 PIECES = (
     "taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd "
-    "taos-pilld taos-appgroups taos-desktop-icons taos-toasts taos-saver-host"
+    "taos-pilld taos-appgroups taos-desktop-icons taos-toasts taos-saver-host taos-piece-host"
 ).split()
 # One desktop file per app of ours; its Exec line names the program the apps build makes.
 APPS = sorted(
@@ -132,6 +132,13 @@ def test_a_granted_program_must_be_in_the_bundle(tmp_path):
     r = _check(_bundle(tmp_path, [p for p in PIECES if p != "taos-saver-host"] + ["taos-overview-desktop"]))
     assert r.returncode == 1, r.stdout + r.stderr
     assert "opt/taos/shell/bin/taos-saver-host (granted by my.taos.saver.desktop)" in r.stderr
+
+
+def test_bundle_without_the_program_the_wallpaper_runs_through_fails(tmp_path):
+    archive = _bundle(tmp_path, [p for p in PIECES if p != "taos-piece-host"] + ["taos-overview-desktop"])
+    r = _check(archive)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "opt/taos/shell/bin/taos-piece-host (taos-kwin-wallpaper runs through it)" in r.stderr
 
 
 def test_bundle_without_kwin_glassregion_qml_fails(tmp_path):

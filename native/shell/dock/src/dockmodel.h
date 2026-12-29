@@ -18,6 +18,7 @@ struct DockItem {
     enum Kind { App, Minimised, Apps, System, Widget };
     Kind kind = App;
     QString zone;             // system | pinned | open | custom
+    QString island;           // the piece of the dock it is drawn in (one per section once the person has an order)
     QString itemId;           // Apps, System, Widget: the item id ("search", "downloads", ...)
     int badge = -1;           // a count to show (notifications, downloads); -1 when unknown, never shown as 0
     QString detail;           // Widget/System: a second tip line (the newest download, "3 unread")
@@ -73,17 +74,24 @@ public:
     enum Role { KindRole = Qt::UserRole + 1, KeyRole, NameRole, IconRole, PinnedRole, RunningRole, FocusedRole, UrgentRole, LaunchingRole,
                 WindowCountRole, MinimisedCountRole, AccessibleRole, TooltipRole, WindowIdRole, TitleRole, LocationRole,
                 ShowLocationMarkRole, TooltipDetailRole,   // TooltipDetailRole: the tip's second line, the location
-                ZoneRole, ItemIdRole, BadgeRole, RowRole, ZoneLabelRole };
+                ZoneRole, ItemIdRole, BadgeRole, RowRole, ZoneLabelRole, IslandRole };
     struct ZoneRun { QString zone; int first = 0; int count = 0; };
     explicit DockModel(QObject *parent = nullptr);
 
     void setZones(const QVector<DockZone> &zones);
     void setVisibleMetrics(const QStringList &ids);
+    void setSections(const QStringList &order);             // empty: the zones' order (dockmodel_compose.cpp)
+    void setLayoutPlan(const QVector<DockZone> &zones, const QStringList &sections, const QStringList &metrics);
+    void setEditing(bool on);
+    bool editing() const { return m_editing; }
+    // The rows as they would be with these measuring islands, and the islands of a list of rows; nothing changes.
+    QVector<DockItem> compose(const QStringList &metrics) const;
+    static QVector<ZoneRun> runsOf(const QVector<DockItem> &items);
     QStringList visibleMetrics() const { return m_visibleMetrics; }
     void setNotificationCount(int n);                       // -1: unknown
     void setDecisionCount(int n);                           // -1: unknown
     void setDownloads(int count, const QString &newest);   // count -1: unknown
-    QVector<ZoneRun> zoneRuns() const;                     // the zones that have rows, in order
+    QVector<ZoneRun> zoneRuns() const { return runsOf(m_items); }   // the islands that have rows, in order
     int pinnedStart() const;                               // the first pinned row; -1 when none is shown
 
     void setIndex(const DesktopIndex *idx);
@@ -129,7 +137,12 @@ signals:
 
 private:
     void rebuild();
-    QVector<DockItem> byZone(QVector<DockItem> pinned, QVector<DockItem> open, QVector<DockItem> mins) const;
+    QVector<DockItem> byZone(QVector<DockItem> pinned, QVector<DockItem> open, QVector<DockItem> mins, const QStringList &metrics) const;
+    void apply(const QVector<DockItem> &out);
+    QVector<DockItem> m_pinnedRows, m_openRows, m_minRows;
+    QStringList m_sections;
+    bool m_editing = false, m_hasPending = false;
+    QVector<WindowInfo> m_pending;
     QVector<int> mruOf(const DockItem &it) const;
     QStringList m_pinned;
     const DesktopIndex *m_idx = nullptr;

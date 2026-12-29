@@ -4,6 +4,8 @@ Controls (POST /__fake/config):
   providers: [row, ...]  replace the list
   member: true           signed in, not an admin: reads work, every change and every secret route is 403
   models_source: "..."   add it to the add reply (newer controllers send it)
+  priority_ignored: true an older controller: PATCH answers "updated" and leaves the order as it was
+                         (a newer one takes 1 to 999 and answers 422 to anything else)
   echo_secret: shape     secret routes refuse and quote the request back; shape is one of ECHO
 GET /__fake/stats adds provider_calls, providers and secrets (names with a SHA-256 of each value, never a value).
 """
@@ -24,13 +26,14 @@ ECHO = {
     "detail_list": (422, lambda body: json.dumps({"detail": [{"loc": ["body"], "msg": body}]})),
     "conflict": (409, lambda body: json.dumps({"error": "Secret already exists", "sent": body})),
 }
-CONTROLS = ("providers", "member", "models_source", "echo_secret")
+CONTROLS = ("providers", "member", "models_source", "echo_secret", "priority_ignored")
 
 
 def reset(state):
     with open(FIXTURE, encoding="utf-8") as f:
         rows = json.load(f)
-    state.update(providers=rows, secrets={}, member=False, models_source=None, echo_secret=None, provider_calls=[])
+    state.update(providers=rows, secrets={}, member=False, models_source=None, echo_secret=None, provider_calls=[],
+                 priority_ignored=False)
 
 
 def control(state, b):
@@ -97,6 +100,11 @@ def _providers(h, state, verb, rest):
     if row is None:
         return h.send_json({"error": "Provider '%s' not found" % name}, 404)
     if len(rest) == 1 and verb == "PATCH":
+        if state["priority_ignored"]:
+            body = {k: v for k, v in body.items() if k != "priority"}
+        order = body.get("priority")
+        if order is not None and not (type(order) is int and 1 <= order <= 999):
+            return h.send_json({"detail": "priority must be between 1 and 999"}, 422)
         row.update({k: v for k, v in body.items() if v is not None})
         return h.send_json({"status": "updated", "name": name})
     if verb == "POST" and rest[1:] == ["start"]:

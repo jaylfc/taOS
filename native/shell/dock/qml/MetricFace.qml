@@ -11,7 +11,8 @@ Item {
     property bool vertical: false
 
     readonly property bool hasMetrics: typeof Metrics !== "undefined" && Metrics !== null
-    readonly property int labelPx: Math.max(11, Math.round(Theme.fontSize * 14 / 13))
+    readonly property int labelPx: Math.max(Dock.minText, 11, Math.round(Theme.fontSize * 14 / 13))
+    readonly property real sharp: Math.max(1, Dock.unit)   // pictures are made at the size they end up
     readonly property color ink: Theme.text
     readonly property color mutedInk: Theme.textSecondary
     readonly property color trackC: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, Theme.variant === "light" ? 0.14 : 0.18)
@@ -42,32 +43,46 @@ Item {
         }
     }
 
-    component RingGauge: Canvas {
+    // A Canvas is a bitmap: it is made at the size it ends up (`sharp` times its box) and scaled back into the box, so
+    // a large dock does not blur it.
+    component RingGauge: Item {
         id: rg
         property int percent: 0
         property color arcColor: Theme.accent
         property real strokeW: 2.6
-        antialiasing: true
-        onPercentChanged: requestPaint()
-        onArcColorChanged: requestPaint()
-        onWidthChanged: requestPaint()
-        onPaint: {
-            var ctx = getContext("2d");
-            ctx.clearRect(0, 0, width, height);
-            var cx = width / 2, cy = height / 2;
-            var r = Math.max(2, Math.min(width, height) / 2 - strokeW);
-            ctx.lineWidth = strokeW;
-            ctx.lineCap = "round";
-            ctx.beginPath();
-            ctx.arc(cx, cy, r, 0, Math.PI * 2);
-            ctx.strokeStyle = mf.trackC;
-            ctx.stroke();
-            var p = Math.max(0, Math.min(100, percent)) / 100.0;
-            if (p > 0) {
+        signal painted()
+        readonly property color trackColor: mf.trackC   // a theme change can leave the arc's colour and still change the track
+        onPercentChanged: pic.requestPaint()
+        onArcColorChanged: pic.requestPaint()
+        onTrackColorChanged: pic.requestPaint()
+        Canvas {
+            id: pic
+            width: rg.width * mf.sharp
+            height: rg.height * mf.sharp
+            scale: 1 / mf.sharp
+            transformOrigin: Item.TopLeft
+            antialiasing: true
+            onWidthChanged: requestPaint()
+            onPainted: rg.painted()
+            onPaint: {
+                var ctx = getContext("2d");
+                ctx.reset();
+                ctx.scale(mf.sharp, mf.sharp);
+                var cx = rg.width / 2, cy = rg.height / 2;
+                var r = Math.max(2, Math.min(rg.width, rg.height) / 2 - rg.strokeW);
+                ctx.lineWidth = rg.strokeW;
+                ctx.lineCap = "round";
                 ctx.beginPath();
-                ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p);
-                ctx.strokeStyle = arcColor;
+                ctx.arc(cx, cy, r, 0, Math.PI * 2);
+                ctx.strokeStyle = rg.trackColor;
                 ctx.stroke();
+                var p = Math.max(0, Math.min(100, rg.percent)) / 100.0;
+                if (p > 0) {
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p);
+                    ctx.strokeStyle = rg.arcColor;
+                    ctx.stroke();
+                }
             }
         }
     }
@@ -84,7 +99,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             width: 22; height: 22
             source: mf.metricId === "agents" ? ("image://dockicon/my.taos.agents?v=" + mf.iconVer) : ""
-            sourceSize: Qt.size(44, 44)
+            sourceSize: Qt.size(Math.round(44 * mf.sharp), Math.round(44 * mf.sharp))
             fillMode: Image.PreserveAspectFit
             smooth: true
         }
@@ -151,31 +166,42 @@ Item {
             font.weight: Font.DemiBold
             color: mf.ink
         }
-        Canvas {
+        Item {
+            id: spark
             objectName: "metricCpuSpark"
             visible: !mf.vertical
             anchors.verticalCenter: parent.verticalCenter
             width: 54; height: 18
-            antialiasing: true
             readonly property var pts: mf.hasMetrics ? Metrics.cpuHistory : []
-            onPtsChanged: requestPaint()
-            onPaint: {
-                var ctx = getContext("2d");
-                ctx.clearRect(0, 0, width, height);
-                if (!pts || pts.length < 2) return;
-                ctx.strokeStyle = Theme.accent;
-                ctx.lineWidth = 1.7;
-                ctx.lineCap = "round";
-                ctx.lineJoin = "round";
-                ctx.beginPath();
-                var n = pts.length;
-                for (var i = 0; i < n; ++i) {
-                    var x = 1 + (width - 2) * (i / (n - 1));
-                    var v = Math.max(0, Math.min(100, Number(pts[i])));
-                    var y = height - 2 - (height - 4) * (v / 100.0);
-                    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+            onPtsChanged: line.requestPaint()
+            Canvas {   // made at its final size, as the rings are
+                id: line
+                width: spark.width * mf.sharp
+                height: spark.height * mf.sharp
+                scale: 1 / mf.sharp
+                transformOrigin: Item.TopLeft
+                antialiasing: true
+                onWidthChanged: requestPaint()
+                onPaint: {
+                    var ctx = getContext("2d");
+                    ctx.reset();
+                    ctx.scale(mf.sharp, mf.sharp);
+                    var pts = spark.pts;
+                    if (!pts || pts.length < 2) return;
+                    ctx.strokeStyle = Theme.accent;
+                    ctx.lineWidth = 1.7;
+                    ctx.lineCap = "round";
+                    ctx.lineJoin = "round";
+                    ctx.beginPath();
+                    var n = pts.length;
+                    for (var i = 0; i < n; ++i) {
+                        var x = 1 + (spark.width - 2) * (i / (n - 1));
+                        var v = Math.max(0, Math.min(100, Number(pts[i])));
+                        var y = spark.height - 2 - (spark.height - 4) * (v / 100.0);
+                        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+                    }
+                    ctx.stroke();
                 }
-                ctx.stroke();
             }
         }
     }
@@ -188,6 +214,7 @@ Item {
         spacing: 8
 
         RingGauge {
+            objectName: "metricMemoryRing"
             anchors.verticalCenter: parent.verticalCenter
             width: 24; height: 24
             percent: mf.hasMetrics ? Metrics.memoryPercent : 0
@@ -225,12 +252,14 @@ Item {
         width: 26; height: 26
 
         RingGauge {
+            objectName: "metricLimitsOuter"
             anchors.fill: parent
             percent: mf.hasMetrics ? Metrics.limitsPrimaryPercent : 0
             arcColor: (mf.hasMetrics && Metrics.limitsPrimaryPercent < 45) ? Theme.attention : Theme.accent
             strokeW: 2.6
         }
         RingGauge {
+            objectName: "metricLimitsInner"
             visible: mf.hasMetrics && Metrics.limitsSecondaryPercent >= 0
             anchors.centerIn: parent
             width: 14; height: 14

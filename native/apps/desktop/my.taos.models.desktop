@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Models
+Comment=Local models, cloud AI services, and the offline model
+Exec=taos-models %U
+Icon=my.taos.models
+Terminal=false
+Categories=Utility;
+StartupWMClass=my.taos.models
+StartupNotify=true
+SingleMainWindow=true
+X-taOS-AppId=my.taos.models

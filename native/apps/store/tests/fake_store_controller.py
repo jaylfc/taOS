@@ -14,7 +14,9 @@ The shapes are those the real routes return (tinyagentos/routes/store.py at orig
   GET  /api/store/install-progress/by-app/<id>
   GET  /auth/me                           is_admin follows the `admin` control
 Controls (POST /__fake/config): {"store": "seed"}, {"admin": bool}, {"outcome": {"<app>": {"status":..,"body":..}}},
-{"install_delay_ms": N}, {"catalog_fail": 403}, {"hide_type": "mcp"}. GET /__fake/calls -> [{"path","body"}].
+{"install_delay_ms": N}, {"catalog_fail": 403}, {"hide_type": "mcp"},
+{"patch": {"<app>": {"summary": "..."}}} (fields laid over catalogue entries), {"catalog_file": "<path>"} (serve the
+entries of a snapshot.json, for pictures of the page), {"catalog_delay_ms": N}, {"profile": "<hardware profile id>"}. GET /__fake/calls -> [{"path","body"}].
 """
 import json
 import os
@@ -52,6 +54,10 @@ def seed():
     fc.state["hide_type"] = None
     fc.state["installed_late"] = None
     fc.state["late_answer"] = "none"
+    fc.state["patch"] = {}
+    fc.state["catalog_file"] = ""
+    fc.state["catalog_delay_ms"] = 0
+    fc.state["profile"] = "cpu-only"
     fc.state["progress"] = {}
     fc.state["installed_ids"] = {"uptime-kuma": "1.0.0", "smolagents": "1.0.0"}
     fc.state["accepted"] = set()
@@ -91,10 +97,15 @@ def seed():
 
 def listed():
     out = []
-    for e in fc.state["catalog"]:
+    entries = fc.state["catalog"]
+    if fc.state.get("catalog_file"):
+        with open(fc.state["catalog_file"]) as f:
+            entries = [dict(e, installed=False, state="not_installed") for e in json.load(f)["entries"]]
+    for e in entries:
         if e.get("type") == fc.state.get("hide_type"):
             continue
         e = dict(e)
+        e.update(fc.state.get("patch", {}).get(e["id"], {}))
         if e["id"] in fc.state["installed_ids"]:
             e["installed"] = True
             e["state"] = "installed"
@@ -113,6 +124,7 @@ class H(fc.H):
         if path == "/auth/me" and self.headers.get("Authorization", "") == "":
             return self.send_json({"user": {"id": "usr_1", "username": "alex", "is_admin": bool(st.get("admin"))}})
         if path == "/api/store/catalog":
+            time.sleep(st.get("catalog_delay_ms", 0) / 1000.0)
             if st.get("catalog_fail"):
                 return self.send_json({"detail": "forbidden"}, st["catalog_fail"])
             return self.send_json(listed())
@@ -129,18 +141,18 @@ class H(fc.H):
                 st["late_answer"] = "sent"
             return self.send_json({"installed": rows})
         if path == "/api/hardware":
-            return self.send_json({"profile_id": "cpu-only", "recommended_framework": "smolagents"})
+            return self.send_json({"profile_id": st["profile"], "recommended_framework": "smolagents"})
         if path == "/api/models":
             return self.send_json({"models": st["models"], "downloaded_files": [], "hardware_profile_id": "cpu-only"})
         parts = path.strip("/").split("/")
         if parts[:3] == ["api", "store", "app"] and len(parts) == 4:
-            e = next((x for x in st["catalog"] if x["id"] == parts[3]), None)
+            e = next((x for x in listed() if x["id"] == parts[3]), None)
             if e is None:
                 return self.send_json({"error": "App '%s' not found" % parts[3]}, 404)
-            return self.send_json(dict(id=e["id"], name=e["name"], type=e["type"], version=e["version"], description=e["description"],
-                                       homepage="https://example.org/" + e["id"], license=e["license"], requires=e["requires"],
-                                       install={"method": e["install_method"]}, hardware_tiers=e["hardware_tiers"],
-                                       config_schema=[{"name": "port"}] if e["id"] == "gitea" else [], variants=e["variants"],
+            return self.send_json(dict(id=e["id"], name=e["name"], type=e["type"], version=e.get("version", ""), description=e.get("description", ""),
+                                       homepage=e.get("homepage") or "https://example.org/" + e["id"], license=e.get("license", ""), requires=e.get("requires", {}),
+                                       install={"method": e.get("install_method", "")}, hardware_tiers=e.get("hardware_tiers", {}),
+                                       config_schema=e.get("config_schema", [{"name": "port"}] if e["id"] == "gitea" else []), variants=e.get("variants", []),
                                        capabilities=["search"] if e["id"] == "searxng" else [], installed=e["id"] in st["installed_ids"],
                                        state="installed" if e["id"] in st["installed_ids"] else "not_installed"))
         if parts[:4] == ["api", "store", "install-progress", "by-app"] and len(parts) == 5:
@@ -157,12 +169,12 @@ class H(fc.H):
             if not st.get("admin"):
                 return self.send_json({"detail": "Admin access required"}, 403)
             out = st["outcome"].get(app)
-            e = next((x for x in st["catalog"] if x["id"] == app), None)
+            e = next((x for x in listed() if x["id"] == app), None)
             if out:
                 return self.send_json(out.get("body", {}), out.get("status", 200))
             if e is None:
                 return self.send_json({"error": "app_id required"}, 400)
-            if e["license_class"] == "non-commercial" and not b.get("accepted") and app not in st["accepted"]:
+            if e.get("license_class") == "non-commercial" and not b.get("accepted") and app not in st["accepted"]:
                 return self.send_json({"needs_license_acceptance": True, "license_id": e["weights_license"], "weights_license": e["weights_license"],
                                        "name": e["name"], "text": "x"}, 412)
             if b.get("accepted"):
@@ -170,7 +182,7 @@ class H(fc.H):
             st["progress"][app] = dict(install_id="i1", app_id=app, state="downloading", percent=40.0, bytes_downloaded=400, bytes_total=1000,
                                        detail="downloading", error=None)
             time.sleep(st.get("install_delay_ms", 0) / 1000.0)
-            st["installed_ids"][app] = e["version"]
+            st["installed_ids"][app] = e.get("version", "")
             st["progress"][app] = dict(st["progress"][app], state="installed", percent=100.0)
             return self.send_json({"ok": True, "app_id": app, "status": "installed"})
         if path == "/api/store/uninstall":
@@ -197,7 +209,7 @@ def control(self, verb, path):
     with fc.lock:
         if body.get("store") == "seed":
             seed()
-        for k in ("admin", "outcome", "install_delay_ms", "catalog_fail", "hide_type", "installed_late"):
+        for k in ("admin", "outcome", "install_delay_ms", "catalog_fail", "hide_type", "installed_late", "patch", "catalog_file", "catalog_delay_ms", "profile"):
             if k in body:
                 fc.state[k] = body[k]
     return _orig_control(self, verb, path)

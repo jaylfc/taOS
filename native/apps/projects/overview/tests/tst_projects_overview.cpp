@@ -304,10 +304,17 @@ private Q_SLOTS:
             QQuickItem *tiles = visibleNamed(w, u"overviewTiles"_s).first();
             const qreal right = tiles->mapToScene(QPointF(tiles->width(), 0)).x();
             QVERIFY(right <= w->width() + 0.5);
-            // no empty column beside the tiles: the gap on the right is the one on the left
+            // On a wide window the side column is the people card, not an empty hole.
+            // The outer margin on that card matches the tiles' left margin. One column keeps the tiles full width.
             QQuickItem *page = shown(w, u"overviewTab"_s);
+            QQuickItem *edge = tiles;
+            if (grid->property("columns").toInt() == 2) {
+                QVERIFY2(waitFor([&] { return shown(w, u"peopleCard"_s) != nullptr; }, 5000),
+                         "the wide page has an empty column beside the tiles");
+                edge = shown(w, u"peopleCard"_s);
+            }
             const qreal left = tiles->mapToItem(page, QPointF(0, 0)).x();
-            const qreal gap = page->width() - tiles->mapToItem(page, QPointF(tiles->width(), 0)).x();
+            const qreal gap = page->width() - edge->mapToItem(page, QPointF(edge->width(), 0)).x();
             QVERIFY2(qAbs(gap - left) < 1.0, qPrintable(u"gap %1 on the left, %2 on the right"_s.arg(left).arg(gap)));
         }
     }
@@ -354,15 +361,15 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return o->property("state").toString() == u"ready"_s && o->property("waitingKnown").toBool(); }, 10000));
         QVERIFY(waitFor([&] { return shown(w, u"overviewTiles"_s) != nullptr; }, 10000));
         QVERIFY(shown(w, u"overviewStale"_s) == nullptr);
-        control({{u"fail_next"_s, QJsonObject{{u"status"_s, 500}, {u"error"_s, u"boom"_s}, {u"path"_s, u"/api/projects/prj-taos"_s}, {u"times"_s, 1}}}});
+        control({{u"fail_next"_s, QJsonObject{{u"status"_s, 500}, {u"error"_s, u"boom"_s}, {u"path"_s, u"/api/projects/prj-taos"_s}, {u"times"_s, 50}}}});
         QMetaObject::invokeMethod(o, "refresh");
-        QVERIFY(waitFor([&] { return o->property("state").toString() != u"loading"_s; }, 10000));
-        QTest::qWait(500);
+        // A loaded page never goes back to "loading", so wait for the line itself. The refusal stays on, because a
+        // request of another tab under the same path could use up a single one.
+        QVERIFY2(waitFor([&] { return shown(w, u"overviewStale"_s) != nullptr; }, 10000), "no Last updated line after a failed refresh");
         QVERIFY2(shown(w, u"overviewTiles"_s) != nullptr, "the tiles went away after a failed refresh");
         QVERIFY2(shown(w, u"overviewHeader"_s) != nullptr, "the header went away after a failed refresh");
         QCOMPARE(shown(w, u"overviewName"_s)->property("text").toString(), u"taOS"_s);
         QVERIFY2(shown(w, u"overviewError"_s) == nullptr, "the big error page shows over the loaded page");
-        QVERIFY2(shown(w, u"overviewStale"_s) != nullptr, "no Last updated line after a failed refresh");
         QVERIFY(shown(w, u"overviewStale"_s)->property("text").toString().startsWith(u"Last updated"_s));
     }
 

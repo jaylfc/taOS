@@ -9,15 +9,38 @@
 //   taos-display status          what each output has, offers and would get
 //   taos-display scale OUTPUT PERCENT
 //   taos-display watch           apply on every monitor event (when there is no bar)
+//   taos-display brightness [N]  read the screen's brightness in percent, or set it (5 to 100)
 #include <QCoreApplication>
 #include <QTextStream>
 
+#include "brightness.h"
 #include "displaycontroller.h"
 #include "outputwatcher.h"
 
 static int usage() {
-    fprintf(stderr, "usage: taos-display apply [--now] | status | scale OUTPUT PERCENT | watch\n");
+    fprintf(stderr, "usage: taos-display apply [--now] | status | scale OUTPUT PERCENT | watch | brightness [PERCENT]\n");
     return 2;
+}
+
+static int brightness(QCoreApplication &app, const QString &wanted) {
+    bool ok = true;
+    const int percent = wanted.isEmpty() ? -1 : wanted.toInt(&ok);
+    if (!ok || (!wanted.isEmpty() && (percent < Brightness::kMin || percent > 100))) return usage();
+    Brightness b;
+    bool set = false;
+    QObject::connect(&b, &Brightness::idle, &app, [&] {
+        if (percent >= 0 && b.available() && !set) { set = true; b.setPercent(percent); return; }
+        app.quit();
+    });
+    QObject::connect(&b, &Brightness::changed, &app, [&] {
+        if (set && !b.errorText().isEmpty() && !b.busy()) app.quit();
+    });
+    b.refresh();
+    app.exec();
+    if (!b.available()) { fprintf(stderr, "taos-display: this screen's brightness cannot be changed from here\n"); return 1; }
+    if (!b.errorText().isEmpty()) { fprintf(stderr, "taos-display: %s\n", qPrintable(b.errorText())); return 1; }
+    QTextStream(stdout) << b.output() << "  " << b.percent() << "%\n";
+    return 0;
 }
 
 static int printReport(const DisplayController::ApplyReport &r) {
@@ -36,6 +59,7 @@ int main(int argc, char **argv) {
     SwayMsg sway;
     DisplayController dc(&sway, DisplayConfigFile());
     const QString cmd = a.at(1);
+    if (cmd == QLatin1String("brightness") && a.size() <= 3) return brightness(app, a.value(2));
     if (cmd == QLatin1String("apply")) {
         DisplayController::ApplyOptions o;
         if (a.contains(QStringLiteral("--now"))) o.unsaved = DisplayController::ApplyOptions::Immediate;

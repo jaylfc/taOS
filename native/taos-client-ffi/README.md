@@ -36,6 +36,31 @@ The C ABI over `taos-client`, linked into `libtaosqt`. The contract, the list of
 
 Qt: `Taos::Providers` and `Taos::Secrets`.
 
+## Calendar
+
+| Op | Arguments | Answer |
+|---|---|---|
+| `calendar.calendars` / `.create_calendar` | none / `body` | `[calendar]` / calendar |
+| `calendar.events` | `start`, `end` (ISO with offset, end exclusive) | `[event]`, repeats as occurrences |
+| `calendar.event` | `id` | the record |
+| `calendar.create_event` / `.update_event` / `.move_event` | `body` / `id`, `body` | event |
+| `calendar.delete_event` | `id`, `occurrence?`, `version?` | event (the series when one occurrence) |
+| `calendar.restore_event` | `id`, `occurrence?` | event |
+
+Writes put `version` in the body; a stale one answers 409 (`conflict`). Qt: `Taos::Calendar`.
+
+## Routines
+
+| Op | Arguments | Answer |
+|---|---|---|
+| `routines.list` / `.presets` | none | `[routine]` / `[{id, name, description, tasks}]` |
+| `routines.create` | `name`, `schedule`, `command`, `agent_name?`, `description?` | `{id}` |
+| `routines.update` | `id`, `patch` (`name?`, `schedule?`, `command?`, `description?`, `enabled?`) | `null` |
+| `routines.delete` | `id` | `null` |
+| `routines.apply_preset` | `id`, `agent_name` | `{tasks_created}` |
+
+All admin only, reads included. Qt: `Taos::Routines`.
+
 ## File bytes
 
 | Op | Arguments | Answer |
@@ -59,3 +84,15 @@ Qt: `Taos::Providers` and `Taos::Secrets`.
 Qt: `Taos::Files` wraps these and the list, mkdir, trash, stats, trash list and restore routes. It has no purge.
 
 Tests: `cargo test --locked --manifest-path native/Cargo.toml -p taos-client -p taos-client-ffi`.
+
+## Memory
+
+| op | args | result |
+|---|---|---|
+| `memory.capabilities` / `.stats` / `.catalog_stats` | none | `{name, version, capabilities}` / `{kg, archive, vector, crystals}` (a store the controller lacks is `null`) / `{total_sessions, days_cataloged, last_split_date}` |
+| `memory.sessions_on` / `.search` / `.session` | `date` / `query` / `id` | sessions / sessions (at most 20) / a session with `archive_lines` (at most 100) |
+| `memory.index` / `.rebuild` | `date`, or `start_date` and `end_date` / none | a list of day results; can take minutes |
+| `memory.settings` / `.settings_schema` / `.set_settings` | none / none / `changes` | |
+| `memory.model` / `.set_model` | none / `model` or `clear: true` | `{model, supported}` / `null` |
+| `memory.endpoint` / `.set_endpoint` | none / `url` | `{url, is_local, reachable, tier}`; a user name and password are removed from `url` |
+| `memory.agent_config` / `.set_agent_config` | `name` / `name`, `config` (replaces the whole object) | the config |

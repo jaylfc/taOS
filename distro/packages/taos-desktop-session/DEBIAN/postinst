@@ -29,7 +29,8 @@ case "$1" in
                 /usr/sbin/taos-network setup >/dev/null 2>&1 || true
                 if command -v nmcli >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
                     if systemctl is-active --quiet NetworkManager 2>/dev/null; then
-                        nmcli general reload >/dev/null 2>&1 || true
+                        # "conf" only: a full reload rewrites resolv.conf, empty while another tool has the port
+                        nmcli general reload conf >/dev/null 2>&1 || true
                     fi
                 fi
             fi
@@ -38,6 +39,11 @@ case "$1" in
         # touches the greetd drop-in: 'taos-desktop enable' does that on purpose.
         if [ -z "$root" ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
             systemctl daemon-reload >/dev/null 2>&1 || true
+            # Move what can be moved without cutting anything (see "adopt --live"), after dpkg is done.
+            if command -v systemd-run >/dev/null 2>&1; then
+                systemd-run --collect --quiet --unit=taos-network-live --on-active=30s \
+                    /usr/sbin/taos-network adopt --live >/dev/null 2>&1 || true
+            fi
         fi
         ;;
 esac

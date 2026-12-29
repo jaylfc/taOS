@@ -48,6 +48,26 @@ private slots:
         QVERIFY(WallpaperProvider::pick(dir.path(), "dark", QSize(1920, 1080), "nope").isEmpty());
         QVERIFY(WallpaperProvider::pick(dir.path() + "/missing", "dark", QSize(1920, 1080)).isEmpty());
     }
+    void thePictureWithoutTheNameIsTaken() {
+        // The taOS name stands in the middle of the picture, right where the person and the password field are.
+        QTemporaryDir d2;
+        for (const char *id : {"neural", "neural-plain"}) {
+            QDir(d2.path()).mkpath(id);
+            QFile p(d2.path() + "/" + id + "/dark-3840x2160.jpg");
+            QVERIFY(p.open(QIODevice::WriteOnly));
+            p.write("x");
+        }
+        QFile f(d2.path() + "/index.json");
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(R"({"default":"neural","wallpapers":[
+ {"id":"neural","files":{"dark":{"3840x2160":"neural/dark-3840x2160.jpg"}}},
+ {"id":"neural-plain","plainOf":"neural","files":{"dark":{"3840x2160":"neural-plain/dark-3840x2160.jpg"}}}]})");
+        f.close();
+        const QString plain = d2.path() + "/neural-plain/dark-3840x2160.jpg";
+        QCOMPARE(WallpaperProvider::pick(d2.path(), "dark", QSize(1920, 1080)), plain);
+        QCOMPARE(WallpaperProvider::pick(d2.path(), "dark", QSize(1920, 1080), "neural"), plain);
+        QCOMPARE(WallpaperProvider::pick(d2.path(), "dark", QSize(1920, 1080), "neural-plain"), plain);
+    }
     void fileMissingOnDiskIsEmpty() {
         QFile::remove(dir.path() + "/neural/dark-1080x2400.jpg");
         QVERIFY(WallpaperProvider::pick(dir.path(), "dark", QSize(1080, 2400)).isEmpty());

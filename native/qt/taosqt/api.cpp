@@ -103,6 +103,34 @@ Reply *Channels::remove(const QString &agent, const QString &type) const
     return m_c->call(u"channels.remove"_s, {{u"agent"_s, agent}, {u"type"_s, type}});
 }
 
+Reply *Memory::capabilities() const { return m_c->call(u"memory.capabilities"_s); }
+Reply *Memory::stats() const { return m_c->call(u"memory.stats"_s); }
+Reply *Memory::catalogStats() const { return m_c->call(u"memory.catalog_stats"_s); }
+Reply *Memory::sessionsOn(const QString &date) const { return m_c->call(u"memory.sessions_on"_s, {{u"date"_s, date}}); }
+Reply *Memory::search(const QString &query) const { return m_c->call(u"memory.search"_s, {{u"query"_s, query}}); }
+Reply *Memory::session(int id) const { return m_c->call(u"memory.session"_s, {{u"id"_s, id}}); }
+Reply *Memory::index(const QJsonObject &what) const { return m_c->call(u"memory.index"_s, what); }
+Reply *Memory::rebuild() const { return m_c->call(u"memory.rebuild"_s); }
+Reply *Memory::settings() const { return m_c->call(u"memory.settings"_s); }
+Reply *Memory::settingsSchema() const { return m_c->call(u"memory.settings_schema"_s); }
+Reply *Memory::setSettings(const QJsonObject &changes) const
+{
+    return m_c->call(u"memory.set_settings"_s, {{u"changes"_s, changes}});
+}
+Reply *Memory::model() const { return m_c->call(u"memory.model"_s); }
+Reply *Memory::setModel(const QString &model) const
+{
+    return m_c->call(u"memory.set_model"_s,
+                     model.isEmpty() ? QJsonObject{{u"clear"_s, true}} : QJsonObject{{u"model"_s, model}});
+}
+Reply *Memory::endpoint() const { return m_c->call(u"memory.endpoint"_s); }
+Reply *Memory::setEndpoint(const QString &url) const { return m_c->call(u"memory.set_endpoint"_s, {{u"url"_s, url}}); }
+Reply *Memory::agentConfig(const QString &name) const { return m_c->call(u"memory.agent_config"_s, {{u"name"_s, name}}); }
+Reply *Memory::setAgentConfig(const QString &name, const QJsonObject &config) const
+{
+    return m_c->call(u"memory.set_agent_config"_s, {{u"name"_s, name}, {u"config"_s, config}});
+}
+
 Reply *Providers::types() const { return m_c->call(u"providers.types"_s); }
 Reply *Providers::list() const { return m_c->call(u"providers.list"_s); }
 Reply *Providers::test(const QString &type, const QString &url) const
@@ -134,6 +162,19 @@ Reply *Secrets::replace(const QString &name, const QString &value) const
     return m_c->call(u"secrets.replace"_s, {{u"name"_s, name}, {u"value"_s, value}});
 }
 Reply *Secrets::remove(const QString &name) const { return m_c->call(u"secrets.delete"_s, {{u"name"_s, name}}); }
+
+Reply *Routines::list() const { return m_c->call(u"routines.list"_s); }
+Reply *Routines::presets() const { return m_c->call(u"routines.presets"_s); }
+Reply *Routines::create(const QJsonObject &fields) const { return m_c->call(u"routines.create"_s, fields); }
+Reply *Routines::update(qint64 id, const QJsonObject &patch) const
+{
+    return m_c->call(u"routines.update"_s, {{u"id"_s, id}, {u"patch"_s, patch}});
+}
+Reply *Routines::remove(qint64 id) const { return m_c->call(u"routines.delete"_s, {{u"id"_s, id}}); }
+Reply *Routines::applyPreset(qint64 id, const QString &agent) const
+{
+    return m_c->call(u"routines.apply_preset"_s, {{u"id"_s, id}, {u"agent_name"_s, agent}});
+}
 
 Reply *Projects::task_(const char *op, const QString &p, const QString &t, QJsonObject extra) const
 {
@@ -274,6 +315,44 @@ Reply *Files::download(const QString &location, const QString &path, const QStri
 {
     return m_c->call(u"files.download"_s,
                      {{u"location"_s, location}, {u"path"_s, path}, {u"dest"_s, dest}, {u"overwrite"_s, overwrite}});
+}
+Reply *Calendar::calendars() const { return m_c->call(u"calendar.calendars"_s); }
+Reply *Calendar::createCalendar(const QJsonObject &body) const
+{
+    return m_c->call(u"calendar.create_calendar"_s, {{u"body"_s, body}});
+}
+Reply *Calendar::events(const QString &start, const QString &end) const
+{
+    return m_c->call(u"calendar.events"_s, {{u"start"_s, start}, {u"end"_s, end}});
+}
+Reply *Calendar::event(const QString &id) const { return m_c->call(u"calendar.event"_s, {{u"id"_s, id}}); }
+Reply *Calendar::createEvent(const QJsonObject &body) const
+{
+    return m_c->call(u"calendar.create_event"_s, {{u"body"_s, body}});
+}
+Reply *Calendar::updateEvent(const QString &id, const QJsonObject &body) const
+{
+    return m_c->call(u"calendar.update_event"_s, {{u"id"_s, id}, {u"body"_s, body}});
+}
+Reply *Calendar::moveEvent(const QString &id, const QJsonObject &body) const
+{
+    return m_c->call(u"calendar.move_event"_s, {{u"id"_s, id}, {u"body"_s, body}});
+}
+Reply *Calendar::deleteEvent(const QString &id, const QString &occurrence, qint64 version) const
+{
+    QJsonObject args{{u"id"_s, id}};
+    if (!occurrence.isEmpty())
+        args.insert(u"occurrence"_s, occurrence);
+    if (version > 0)
+        args.insert(u"version"_s, version);
+    return m_c->call(u"calendar.delete_event"_s, args);
+}
+Reply *Calendar::restoreEvent(const QString &id, const QString &occurrence) const
+{
+    QJsonObject args{{u"id"_s, id}};
+    if (!occurrence.isEmpty())
+        args.insert(u"occurrence"_s, occurrence);
+    return m_c->call(u"calendar.restore_event"_s, args);
 }
 Reply *Files::downloadPath(const QString &apiPath, const QString &dest, bool overwrite) const
 {

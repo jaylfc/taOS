@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "listsengine.h"
+#include "listorder.h"
 #include "listsrows.h"
 
 #include <QCoreApplication>
@@ -70,11 +71,19 @@ void ListsEngine::setProjectId(const QString &id)
     m_listsMissed = false;
     m_renamesOut = 0;
     m_ticksOut = 0;
+    m_reorderInFlight = false;
+    m_reorderQueued = false;
+    m_reorderRollback.clear();
+    m_reorderSent.clear();
     m_countStamp.clear();
     m_stale = true;
+    // the filter and the hide setting belong to this project, persisted in QSettings
+    m_filter.load(m_projectId);
     setActionError({});
     setRefreshError({});
+    clearMoveAnnouncement();
     Q_EMIT projectIdChanged();
+    Q_EMIT filterChanged();
     Q_EMIT listsChanged();
     Q_EMIT entriesChanged();
     Q_EMIT selectionChanged();
@@ -128,6 +137,14 @@ void ListsEngine::setActionError(const QString &e)
         return;
     m_actionError = e;
     Q_EMIT actionErrorChanged();
+}
+
+void ListsEngine::clearMoveAnnouncement()
+{
+    if (m_moveAnnouncement.isEmpty())
+        return;
+    m_moveAnnouncement.clear();
+    Q_EMIT moveAnnouncementChanged();
 }
 
 void ListsEngine::clearActionError() { setActionError({}); }
@@ -218,6 +235,7 @@ void ListsEngine::applyLists(const QJsonArray &rows)
     if (sel != m_selected) {
         m_selected = sel;
         m_entries.clear();
+        clearMoveAnnouncement();
         Q_EMIT entriesChanged();
         setEntriesState(sel.isEmpty() ? u"none"_s : u"loading"_s);
     }
@@ -277,7 +295,12 @@ void ListsEngine::selectList(const QString &listId)
         return;
     m_selected = listId;
     ++m_entriesGen;   // an answer for the list just left is dropped
+    m_reorderInFlight = false;
+    m_reorderQueued = false;
+    m_reorderRollback.clear();
+    m_reorderSent.clear();
     m_entries.clear();
+    clearMoveAnnouncement();
     Q_EMIT entriesChanged();
     Q_EMIT selectionChanged();
     setEntriesState(u"loading"_s);
@@ -319,6 +342,30 @@ void ListsEngine::fetchEntries(const QString &listId, int gen)
         applyEntries(r.value.toObject().value(u"items"_s).toArray());
         setEntriesState(u"ready"_s);
     });
+}
+
+QString ListsEngine::filterNote() const
+{
+    const int hidden = m_filter.hiddenCount(m_entries);
+    if (hidden == 0)
+        return QString();
+    return QCoreApplication::translate("ListsEngine", "%1 hidden").arg(hidden);
+}
+
+void ListsEngine::setFilterStatus(const QString &status)
+{
+    if (!ListOrder::setFilterStatus(m_filter, m_projectId, status))
+        return;
+    Q_EMIT filterChanged();
+    Q_EMIT entriesChanged();
+}
+
+void ListsEngine::setHideDone(bool hide)
+{
+    if (!ListOrder::setHideDone(m_filter, m_projectId, hide))
+        return;
+    Q_EMIT filterChanged();
+    Q_EMIT entriesChanged();
 }
 
 void ListsEngine::rebuildCategories()

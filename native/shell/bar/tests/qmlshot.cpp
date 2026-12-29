@@ -3,7 +3,8 @@
 // scripted NetworkManager and BlueZ on a private bus, a scripted sound server)
 // and saves a PNG. Used to check the QML loads and to make labelled
 // screenshots without any hardware.
-//   qmlshot <net|audio|display|bar|osd> out.png [--light] [--size 1920x1080] [--reduce-motion]
+//   qmlshot <net|bt|audio|display|bar|osd> out.png [--light] [--size 1920x1080] [--reduce-motion]
+//   [--mock]: the made-up house of the approved picture, with the back button quick settings shows (mockscene.h)
 //   net and audio: [--bt-error] (a Connect that fails for good, so the menu shows its error note)
 //   display only: [--fixture two.json] [--confirm] [--xwayland] [--set-scale 1.1]
 //   audio only: [--bt-output] [--pairing] [--ask] [--pkg <plugin package folder> --pkg-state <state.json>]
@@ -24,6 +25,7 @@
 #include <QJsonDocument>
 #include "pluginfaces.h"
 #include "battery.h"
+#include "brightness.h"
 #include "bluezclient.h"
 #include "clock.h"
 #include "desktopview.h"
@@ -36,6 +38,7 @@
 #include "fakenm.h"
 #include "launcher.h"
 #include "menuhost.h"
+#include "mockscene.h"
 #include "network.h"
 #include "nmclient.h"
 #include "theme.h"
@@ -113,21 +116,32 @@ int main(int argc, char **argv) {
     if (!bus.start()) { fprintf(stderr, "no dbus-daemon\n"); return 1; }
     auto fakeConn = bus.connect("fake"), clientConn = bus.connect("client");
     FakeNm nm(fakeConn);
-    nm.addWifi(100);
-    nm.addEthernet(100, true, 1000);
-    const QString home = nm.addAp("Home", 80, true);
-    nm.addAp("Neighbour", 55, true); nm.addAp("Cafe Open", 42, false); nm.addAp("Corner Shop", 20, true); nm.addAp("Guest", 71, false);
-    nm.objs[WIFIDEV][WL]["ActiveAccessPoint"] = opath(home);
-    nm.addSaved("Home");
+    const bool mock = a.contains("--mock");
+    if (mock) mockNetworks(nm);
+    // --ask-off: one cable is the only connection and is being switched off. --port-states: one port off, one run elsewhere.
+    const bool askOff = a.contains("--ask-off"), states = a.contains("--port-states");
+    if (!mock) {
+        nm.addWifi(askOff ? 30 : 100);
+        nm.addEthernet(states ? 30 : 100, true, 1000, QStringLiteral("enp6s0"));
+        if (!askOff) nm.addEthernet(states ? 10 : 20, states, states ? 1000 : 0, QStringLiteral("eno2"));
+        if (states) nm.addSavedEthernet(QStringLiteral("Wired"), QStringLiteral("enp6s0"), false);
+        const QString home = nm.addAp("Home", 80, true);
+        nm.addAp("Neighbour", 55, true); nm.addAp("Cafe Open", 42, false); nm.addAp("Corner Shop", 20, true); nm.addAp("Guest", 71, false);
+        if (!askOff) nm.objs[WIFIDEV][WL]["ActiveAccessPoint"] = opath(home);
+        nm.addSaved("Home");
+    }
     fakeConn.registerService("org.freedesktop.NetworkManager");
     auto fakeBzConn = bus.connect("fakebz");
     FakeBluez bz(fakeBzConn);
-    bz.addDevice("01", "Keyboard K380", true, true, -50, 90);
-    bz.addDevice("02", "Sony WH-1000XM4", true, false, -60, 70);
-    bz.addDevice("03", "Pixel 8", false, false, -48);
-    bz.addDevice("04", "JBL Flip 6", false, false, -66);
-    bz.setKind("02", "audio-headphones", {UUID_A2DP_SINK, UUID_HFP});
-    bz.setKind("04", "audio-card", {UUID_A2DP_SINK});
+    if (mock) mockBluetooth(bz);
+    else {
+        bz.addDevice("01", "Keyboard K380", true, true, -50, 90);
+        bz.addDevice("02", "Sony WH-1000XM4", true, false, -60, 70);
+        bz.addDevice("03", "Pixel 8", false, false, -48);
+        bz.addDevice("04", "JBL Flip 6", false, false, -66);
+        bz.setKind("02", "audio-headphones", {UUID_A2DP_SINK, UUID_HFP});
+        bz.setKind("04", "audio-card", {UUID_A2DP_SINK});
+    }
     // A plugin, installed into a temporary folder (never the person's), with a hand-fed engine state.
     QTemporaryDir pluginDir;
     PluginRegistry::Paths pluginPaths{pluginDir.path() + "/plugins", pluginDir.path() + "/plugin-data", pluginDir.path() + "/plugins.json"};
@@ -146,9 +160,10 @@ int main(int argc, char **argv) {
     }
     fakeBzConn.registerService("org.bluez");
     NmClient nmc(clientConn);
+    nmc.setAddressReader([](const QString &) { return QStringLiteral("192.0.2.20"); });  // an example address
     BluezClient bzc(clientConn);
     FakeAudioBackend ab;
-    fillAudio(ab);
+    if (mock) mockAudio(ab); else fillAudio(ab);
     Audio audio(&ab);
     MenuHost host(&nmc, &bzc, &audio);
     Clock clock; Battery battery; Launcher launcher; Network network;
@@ -195,15 +210,24 @@ int main(int argc, char **argv) {
         display.setRefresh(o.name, ratesAt(o, chooseNative(o).resolution).first());
     }
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Display", &display);
+    Brightness brightness(
+        [&brightness](const QString &, const QStringList &args, const Brightness::Done &done) {
+            const QByteArray out = args.value(0) == QStringLiteral("-o")
+                ? QByteArray("Output: 1 HDMI-A-1 uuid\n\tBrightness control: supported, set to 73% and dimming to 100%\n") : QByteArray();
+            QTimer::singleShot(0, &brightness, [done, out] { done(true, out); });
+        },
+        dispDir.path() + "/nobacklight");
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Brightness", &brightness);
 
     QQuickView v;
-    v.setColor(QColor("#2b3a55"));  // stand-in wallpaper: the real one sits behind the menu
+    // stand-in wallpaper: the real one sits behind the menu
+    v.setColor(QColor(!mock ? "#2b3a55" : light ? "#fbc4a4" : "#5c251d"));
     v.setResizeMode(QQuickView::SizeRootObjectToView);
-    const QString file = what == "net" ? "NetMenu.qml" : what == "audio" ? "AudioMenu.qml" : what == "display" ? "DisplayMenu.qml" : what == "osd" ? "Osd.qml" : "Bar.qml";
+    const QString file = what == "net" || what == "bt" ? "NetMenu.qml" : what == "audio" ? "AudioMenu.qml" : what == "display" ? "DisplayMenu.qml" : what == "osd" ? "Osd.qml" : "Bar.qml";
     if (what == "osd") size = QSize(260, 84);
     if (what == "bar") size.setHeight(40);
     v.resize(size);
-    if (what == "net" || what == "audio" || what == "display") v.setInitialProperties({{"barHeight", 40}, {"anchorRight", size.width() - 80.0}});
+    if (what == "net" || what == "bt" || what == "audio" || what == "display") v.setInitialProperties({{"barHeight", 40}, {"anchorRight", size.width() - 80.0}});
     else if (what == "bar") v.setInitialProperties({{"barHeight", 40}, {"outputName", "FAKE-1"}});
     v.setSource(QUrl::fromLocalFile(qmlDir + "/" + file));
     if (v.status() != QQuickView::Ready) {
@@ -215,6 +239,8 @@ int main(int argc, char **argv) {
         QTimer::singleShot(300, [&] { emit ab.meterLevel(0.55); });
         if (a.contains("--pairing")) v.rootObject()->setProperty("pairing", true);
     }
+    if (what == "net" && askOff)
+        QTimer::singleShot(400, &app, [&nmc] { nmc.setPortEnabled(QStringLiteral("enp6s0"), false); });
     if ((what == "audio" || what == "net") && a.contains("--ask"))
         QTimer::singleShot(200, [&] { emit bzc.agent()->requested(BluezAgent::Confirm, HCI + "/dev_04", QStringLiteral("482913")); });
     const bool btError = a.contains("--bt-error");
@@ -222,8 +248,13 @@ int main(int argc, char **argv) {
         bz.methods[DV + ".Connect"] = [&bz](const QDBusMessage &m) { bz.error(m, "org.bluez.Error.Failed"); };
         QTimer::singleShot(300, [&] { bzc.connectDevice(HCI + "/dev_02"); });
     }
-    if (what == "net") host.setOpen(true, "network");
+    if (what == "net" || what == "bt") host.setOpen(true, "network");
+    if (what == "bt")
+        if (auto *body = v.rootObject()->findChild<QQuickItem *>(QStringLiteral("netMenuBody"))) body->setProperty("page", QStringLiteral("bt"));
     if (what == "display") host.setOpen(true, "display");
+    if (mock)
+        for (const char *name : {"netMenuBody", "audioMenuBody", "displayMenuBody"})
+            if (auto *body = v.rootObject()->findChild<QQuickItem *>(QLatin1String(name))) body->setProperty("showBack", true);
     if (live) v.showFullScreen(); else v.show();
     if (what == "osd") QTimer::singleShot(100, [&] { QMetaObject::invokeMethod(static_cast<QObject *>(v.rootObject()), "flash", Q_ARG(QVariant, QString("volume")), Q_ARG(QVariant, 72), Q_ARG(QVariant, false)); });
     if (live) {

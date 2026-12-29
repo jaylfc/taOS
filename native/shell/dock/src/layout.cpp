@@ -6,12 +6,19 @@
 
 #include <QtGlobal>
 
+#include "dockvalues.h"
+
 namespace DockLayout {
 
 int iconFor(const QString &size) {
-    if (size == QLatin1String("medium")) return 36;
-    if (size == QLatin1String("large")) return 48;
-    return 28;
+    const int px = DockValues::sizePx(size);
+    return px < 0 ? DockValues::kDefaultSize : px;
+}
+
+QSize fitSize(const QVector<QSize> &screens) {
+    QSize s;
+    for (const QSize &o : screens) s = s.isValid() ? s.boundedTo(o) : o;
+    return s;
 }
 
 int resolveGap(int configured) {
@@ -28,9 +35,17 @@ static int layoutZones(const LayoutInput &in, Layout &l, int maxMain) {
     const bool pills = in.zoneStyle == QLatin1String("pills");
     const bool cells = in.zoneStyle == QLatin1String("cells");
     const int unit = cells ? Layout::cellsSlot : l.cell;
-    const int between = pills ? Layout::pillGap : cells ? Layout::cellsZoneGap : Layout::zoneSlot;
-    const int inner = pills ? Layout::pillPadding : 0;
+    // gaps and paddings grow and shrink with the icons (28 px is the drawing they are taken from)
+    const double k = l.iconSize / 28.0;
+    const auto scaled = [k](int px) { return int(std::lround(px * k)); };
+    const int between = pills ? scaled(Layout::pillGap) : cells ? Layout::cellsZoneGap : scaled(Layout::zoneSlot);
+    const int inner = pills ? scaled(Layout::pillPadding) : 0;
+    // above 28 px a long row gives up icon size before the card is so narrow that a short title is cut off
+    const int minPill = scaled(k > 1 ? 185 : 150);
     const int itemGap = pills ? int(std::lround(l.iconSize * double(Layout::pillItemGap) / 28.0)) : 0;
+
+    // A round island (one item, pills only): as long as the strip is thick, its slot the whole circle.
+    const auto round = [&](int z) { return pills && z == in.roundZoneIndex && in.zones[z].size() == 1; };
 
     // Pre-compute non-pill width so the pill can be clamped to fit on screen and never push the row off screen.
     int pillOuter = 0;
@@ -39,14 +54,15 @@ static int layoutZones(const LayoutInput &in, Layout &l, int maxMain) {
         if (in.zones.size() > 1) other += (in.zones.size() - 1) * between;
         for (int z = 0; z < in.zones.size(); ++z) {
             if (z == in.pillZoneIndex) continue;
+            if (round(z)) { other += l.stripCross; continue; }
             other += 2 * inner;
             for (int i = 0; i < in.zones[z].size(); ++i) {
                 if (i > 0) other += itemGap;
                 other += in.zones[z][i] * unit / 2;
             }
         }
-        const int maxPill = std::max(150, maxMain - other);
-        pillOuter = std::clamp(in.pillWidthPx, 150, maxPill);
+        const int maxPill = std::max(minPill, maxMain - other);
+        pillOuter = std::clamp(in.pillWidthPx, minPill, maxPill);
     }
 
     int pos = pills ? 0 : l.padding;
@@ -56,8 +72,12 @@ static int layoutZones(const LayoutInput &in, Layout &l, int maxMain) {
             pos += between;
         }
         const int start = pos;
-        pos += inner;
-        if (!l.vertical && z == in.pillZoneIndex && in.zones[z].size() == 1) {
+        const int pad = round(z) ? 0 : inner;
+        pos += pad;
+        if (round(z)) {
+            l.itemSlots << QPoint(pos, l.stripCross);
+            pos += l.stripCross;
+        } else if (!l.vertical && z == in.pillZoneIndex && in.zones[z].size() == 1) {
             const int len = std::max(0, pillOuter - 2 * inner);
             l.itemSlots << QPoint(pos, len);
             pos += len;
@@ -71,7 +91,7 @@ static int layoutZones(const LayoutInput &in, Layout &l, int maxMain) {
                 pos += len;
             }
         }
-        pos += inner;
+        pos += pad;
         QRect zr = l.vertical ? QRect(0, start, l.stripCross, pos - start) : QRect(start, 0, pos - start, l.stripCross);
         if (!l.vertical && z == in.pillZoneIndex && l.pillExtraCross > 0) {
             zr.setTop(zr.top() - l.pillExtraCross);
@@ -103,11 +123,12 @@ Layout compute(const LayoutInput &in) {
         l.radius = int(std::lround(l.iconSize * 20.0 / 28.0));
         l.stripCross = l.radius * 2;
         l.cell = int(std::lround(l.iconSize * 32.0 / 28.0));
-        l.padding = 14;
-        l.headroom = in.magnify ? int(std::lround(l.iconSize * 0.55)) : 0;
-        l.edge = std::max(in.magnify ? l.iconSize / 2 : 0, sideShadow);
+        l.padding = int(std::lround(14 * l.iconSize / 28.0));
+        const int level = in.magnify ? in.magnifyLevel : 0;
+        l.headroom = int(std::lround(l.iconSize * level / 100.0));
+        l.edge = std::max({l.iconSize * level / 110, sideShadow, in.minBand / 2});   // half an icon at the level `true` means; minBand: room for the minus at the ends
         const int pillHead = l.pillExtraCross > 0 ? l.pillExtraCross + 12 : 0;
-        l.band = std::max({l.headroom, hoverRoom, pillHead});
+        l.band = std::max({l.headroom, hoverRoom, pillHead, in.minBand});
         l.zoneRects.clear(); l.itemSlots.clear(); l.dividers.clear(); l.pillRect = QRect();
         l.stripMain = in.zones.isEmpty()
             ? 2 * l.padding + in.items * l.cell + in.separators * l.separatorWidth

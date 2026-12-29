@@ -18,6 +18,9 @@ native/qt/check.sh                 # cmake + ninja -j2 + ctest, offscreen
 cmake -S native/qt -B build -DTAOS_CARGO_OFFLINE=ON   # use the cached crates
 ```
 
+Every test here carries the label `foundation`; a build that pulls this folder in without building it
+runs `ctest -LE '^foundation$'`.
+
 The tests run against `native/testing/fake_controller.py`, a stdlib Python
 server that enforces the session cookie (or bearer token), the CSRF header on
 mutations and the constant `User-Agent`, and can delay, fail, expire sessions,
@@ -144,8 +147,28 @@ asks the account service and calls `Session::useBearerToken()`. No app changes.
 [taos-client-ffi](../taos-client-ffi/README.md). Keys are write only; an app clears its field and its string as soon as
 `Secrets::create` or `replace` has returned the Reply.
 
+## Routines
+
+`Taos::Routines` (`taosqt/api.h`) wraps the `routines.*` ops of
+[taos-client-ffi](../taos-client-ffi/README.md). Every route is admin only.
+
 ## Not covered here
 
 Typed C++ structs for the rows (apps get JSON; `JsonListModel` exposes the
 keys as roles), WebSocket chat, the file domain ops (`taos-client` has them;
 add ops to `taos-client-ffi/src/ops.rs` and the header).
+
+## Memory
+
+`Taos::Memory` (`taosqt/api.h`) wraps the `memory.*` ops of the C ABI: stats, the session catalog, sorting and
+rebuild, the service's settings, the memory model, the service address and each agent's memory settings.
+
+## Which machine a row is about
+
+Apps never compare `"local"`, `"controller"` or host names themselves. Rows carry
+`device_id`, `device_name` and `is_controller`; `Taos::Machines::of(client)` turns
+a row into words (`label(row)`, `isHere(row)`, `controller()`), from the
+controller's answer to `GET /api/cluster/this-computer`. The rules themselves are
+in `taosqt/machinewords.h`, header only, for shell parts that do not link
+`taosqt`. "this computer" is said only where the ids match; not known means names
+only.

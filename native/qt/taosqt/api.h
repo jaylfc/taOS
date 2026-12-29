@@ -119,6 +119,34 @@ private:
     Client *m_c;
 };
 
+/// Memory (`/api/memory/*`, taosmd). Stats and settings are admin only, the session
+/// catalog is not. A store the controller does not have is null, never zero.
+class TAOSQT_EXPORT Memory
+{
+public:
+    explicit Memory(Client *c) : m_c(c) {}
+    Reply *capabilities() const; ///< -> {name, version, capabilities}
+    Reply *stats() const;        ///< -> {kg, archive, vector, crystals}
+    Reply *catalogStats() const; ///< -> {total_sessions, days_cataloged, last_split_date}
+    Reply *sessionsOn(const QString &date) const;
+    Reply *search(const QString &query) const;
+    Reply *session(int id) const; ///< -> the session and its archive_lines
+    Reply *index(const QJsonObject &what) const; ///< {date} or {start_date, end_date}
+    Reply *rebuild() const;
+    Reply *settings() const;
+    Reply *settingsSchema() const;
+    Reply *setSettings(const QJsonObject &changes) const;
+    Reply *model() const; ///< -> {model, supported}
+    Reply *setModel(const QString &model) const; ///< empty: the built-in default
+    Reply *endpoint() const;                     ///< -> {url, is_local, reachable, tier}
+    Reply *setEndpoint(const QString &url) const;
+    Reply *agentConfig(const QString &name) const;
+    Reply *setAgentConfig(const QString &name, const QJsonObject &config) const;
+
+private:
+    Client *m_c;
+};
+
 /// The keys providers use (`/api/secrets`, admin only). Write only: there is no read.
 /// `value` is a key: clear the field and the string once the call returns its Reply.
 class TAOSQT_EXPORT Secrets
@@ -128,6 +156,23 @@ public:
     Reply *create(const QString &name, const QString &value, const QString &description = {}) const;
     Reply *replace(const QString &name, const QString &value) const;
     Reply *remove(const QString &name) const;
+private:
+    Client *m_c;
+};
+
+/// `/api/tasks`, the controller's routines. Admin only, reads included. Schedules are cron text in UTC.
+class TAOSQT_EXPORT Routines
+{
+public:
+    explicit Routines(Client *c) : m_c(c) {}
+    Reply *list() const;    ///< [{id, name, agent_name, schedule, command, description, enabled, last_run, next_run}]
+    Reply *presets() const; ///< [{id, name, description, tasks}]
+    /// `fields`: {name, schedule, command, agent_name?, description?} -> {id}
+    Reply *create(const QJsonObject &fields) const;
+    /// `patch`: {name?, schedule?, command?, description?, enabled?}. The agent cannot be changed.
+    Reply *update(qint64 id, const QJsonObject &patch) const;
+    Reply *remove(qint64 id) const;
+    Reply *applyPreset(qint64 id, const QString &agent) const; ///< -> {tasks_created}
 private:
     Client *m_c;
 };
@@ -176,6 +221,29 @@ public:
     Reply *activity(const QString &projectId, int limit = 0) const;
 private:
     Reply *task_(const char *op, const QString &p, const QString &t, QJsonObject extra = {}) const;
+    Client *m_c;
+};
+
+/// The person's calendar (`/api/calendar/...`). Rows are the controller's (calendar_models.py): events carry
+/// {id, calendar_id, title, start, end, all_day, tzid, location, notes, attendees, rrule, recurrence_id,
+/// parent_id, version}. Writes put `version` in the body; a stale one fails with a conflict.
+class TAOSQT_EXPORT Calendar
+{
+public:
+    explicit Calendar(Client *c) : m_c(c) {}
+    Reply *calendars() const;
+    Reply *createCalendar(const QJsonObject &body) const;
+    /// [start, end), both ISO with an offset. Repeating events come as occurrences.
+    Reply *events(const QString &start, const QString &end) const;
+    Reply *event(const QString &id) const;
+    Reply *createEvent(const QJsonObject &body) const;
+    Reply *updateEvent(const QString &id, const QJsonObject &body) const;
+    /// `body`: {start, end} or {shift_days}, with occurrence? and version?
+    Reply *moveEvent(const QString &id, const QJsonObject &body) const;
+    /// `occurrence` empty: the whole event. `version` 0: not checked.
+    Reply *deleteEvent(const QString &id, const QString &occurrence = {}, qint64 version = 0) const;
+    Reply *restoreEvent(const QString &id, const QString &occurrence = {}) const;
+private:
     Client *m_c;
 };
 

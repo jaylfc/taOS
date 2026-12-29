@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Real QML offscreen tests for GlassPanels::collect on Osd.qml and MenuFrame.qml:
 //   - OSD: 0 rects before flash, 1 inset pill rect (12, 12, 236, 60, r=30) while shown, 0 after fade ends.
-//   - Bar menu (MenuFrame.qml): final resting rect at full scale (width 348, y == restY) after openAnim finishes.
+//   - Bar menu (MenuFrame.qml): final resting rect at full scale (width 392, y == restY) after openAnim finishes.
 #include <QDBusConnection>
 #include <QFile>
 #include <QProcess>
@@ -109,9 +109,9 @@ private slots:
         QCOMPARE(latest.size(), 0);
 
         QVERIFY(QTest::qWaitForWindowExposed(&view));
-        QTRY_VERIFY_WITH_TIMEOUT(latest.size() == 1 && latest.first().w == 348 && latest.first().y == 46, 1500);
+        QTRY_VERIFY_WITH_TIMEOUT(latest.size() == 1 && latest.first().w == 392 && latest.first().y == 46, 1500);
         const GlassRect r = latest.first();
-        QCOMPARE(r.x, 1240 - 348);
+        QCOMPARE(r.x, 1240 - 392);
         QVERIFY(r.rTL >= 12);
     }
 

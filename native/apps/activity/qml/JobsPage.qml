@@ -25,7 +25,7 @@ PageScroll {
 
     TaosText {
         visible: !page.eng.hasScheduler
-        text: qsTr("This controller has no job scheduler.")
+        text: qsTr("%1 has no job scheduler.").arg(page.eng.controllerLabel)
         color: Look.textSecondary
     }
     Flow {
@@ -72,7 +72,7 @@ PageScroll {
             TaosText {
                 Layout.fillWidth: true; wrapMode: Text.Wrap
                 font.pixelSize: Look.small; color: Look.textTertiary
-                text: [qsTr("controller"), res.modelData.platform,
+                text: [page.eng.controllerLabel, res.modelData.platform,
                        [res.modelData.runtime, res.modelData.runtime_version].filter(function (s) { return !!s }).join(" ")]
                       .filter(function (s) { return !!s }).join(", ")
             }

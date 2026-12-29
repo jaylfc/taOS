@@ -3,7 +3,10 @@
 
 #include <QAbstractItemModel>
 #include <QAccessible>
+#include <QFont>
+#include <QGuiApplication>
 #include <QStandardPaths>
+#include <QUrl>
 
 #include "inputdevices.h"
 #include "shortcuts.h"
@@ -22,6 +25,10 @@ SettingsContext::SettingsContext(const Options &o, QObject *parent)
       m_power(o.powerPath.isEmpty() ? PowerSettings::defaultPath() : o.powerPath, o.watch, o.supplyRoot, o.lockCommand),
       m_bus(QDBusConnection::systemBus()), m_about(o.osRoot, o.storagePath), m_updates(o.updates), m_dbus(o.useDbus)
 {
+    // Inter is the taOS face: ask for it wherever a text names no family of its own (the title bar)
+    QFont font = QGuiApplication::font();
+    font.setFamilies({u"Inter"_s, u"Noto Sans"_s, u"DejaVu Sans"_s});
+    QGuiApplication::setFont(font);
     // Catalog: the first-party sections and settings.
     {
         std::unique_ptr<Catalog> built(Catalog::withBuiltins());
@@ -76,6 +83,23 @@ SettingsContext::SettingsContext(const Options &o, QObject *parent)
 SettingsContext::~SettingsContext() = default;
 
 QVariantList SettingsContext::shortcuts() const { return shellShortcuts(); }
+
+QVariantMap SettingsContext::modePreview(const QString &variant) const
+{
+    const ThemeDef *def = m_themes->catalog().find(m_themes->themeId());
+    if (!def || def->variants.isEmpty())
+        return {};
+    const ThemeDef shown = applyOptions(*def, m_themes->requested().options.value(def->id));
+    const QString v = shown.hasVariant(variant) ? variant : shown.variants.first();
+    const TokenSet colours = shown.colors.value(v);
+    const ResolvedWallpaper rw = resolveWallpaper(m_themes->requested(), shown, m_themes->wallpaperCatalog());
+    const QString file = !rw.file.isEmpty() ? rw.file : m_themes->wallpaperCatalog().previewFile(rw.id, v);
+    return {{u"ground"_s, colours[ThemeTokens::Ground]},
+            {u"surface"_s, colours[ThemeTokens::Surface]},
+            {u"accent"_s, colours[ThemeTokens::Accent]},
+            {u"text"_s, colours[ThemeTokens::Text]},
+            {u"wallpaper"_s, file.isEmpty() ? QString() : QUrl::fromLocalFile(file).toString()}};
+}
 
 void SettingsContext::setNetworkActive(bool on)
 {

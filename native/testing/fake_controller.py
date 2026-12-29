@@ -4,8 +4,8 @@
 Serves the routes the first native apps use, from the fixtures of
 native/taos-client/tests/fixtures: auth, notifications (list, read, read-all,
 archive, clear via archive), the OS event stream (SSE), decisions (list, get,
-answer), the dashboard reads, models reads, and providers and secrets
-(fake_providers.py).
+answer), the dashboard reads, models reads, providers and secrets
+(fake_providers.py), memory (fake_memory.py) and the calendar (fake_calendar.py).
 
 It enforces what the real controller enforces and the clients must get right:
   * a request needs the `taos_session` cookie or `Authorization: Bearer <token>`;
@@ -32,6 +32,7 @@ Test controls (no auth), all under /__fake/:
         snapshot_delay_ms: GET /api/notifications answers with its snapshot this late
         sse_delay_ms: the SSE connection is accepted this late
         providers, member, models_source, echo_secret: see fake_providers.py
+        memory: see fake_memory.py
 Run: fake_controller.py [--port 0]; prints `LISTENING <port>` on stdout.
 """
 import argparse
@@ -47,6 +48,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import fake_calendar  # noqa: E402
+import fake_memory  # noqa: E402
 import fake_providers  # noqa: E402
 import fake_transfers  # noqa: E402
 
@@ -82,14 +85,38 @@ def reset():
             sse_delay_ms=0,
             os_ids={},      # client id -> row id (POST /api/notifications/os is idempotent on it)
             os_posts=0,     # every POST that reached the handler, duplicates included
+            this_computer=None,  # the who-am-I answer; None is an older controller (404)
+            identity=None,       # set: rows carry identity fields, as a newer controller sends them
         )
         fake_transfers.reset(state)
         fake_providers.reset(state)
+        fake_calendar.reset(state)
+        fake_memory.reset(state)
 
 
 def fx(name):
     with open(os.path.join(FIX, name), encoding="utf-8") as f:
         return f.read()
+
+
+def ids(name):
+    """The identity fields a newer controller puts on a row about *name*; none from an older one."""
+    who = state.get("identity")
+    if not who:
+        return {}
+    if name in ("", "local", "controller"):
+        return dict(who)
+    return dict(device_id="worker:%s:aaaa" % name, device_name=name, is_controller=False)
+
+
+def set_sitting(body):
+    """{"controller": its name, "here": a worker's name, "" for the controller, or None}."""
+    state["identity"] = dict(device_id="dl-1111111111111111", device_name=body["controller"], is_controller=True)
+    here = body.get("here")
+    who = dict(device_id=None, device_name=None, is_controller=None)
+    if here is not None:
+        who = ids(here)
+    state["this_computer"] = dict(who, controller=state["identity"])
 
 
 class H(BaseHTTPRequestHandler):
@@ -187,6 +214,10 @@ class H(BaseHTTPRequestHandler):
             return
         if fake_providers.handle(self, state, path):
             return
+        if fake_calendar.handle(self, state, verb, path, query):
+            return
+        if fake_memory.handle(self, state, path, query):
+            return
         getattr(self, "r_" + verb)(path, q)
 
     def do_GET(self):
@@ -204,7 +235,7 @@ class H(BaseHTTPRequestHandler):
     def control(self, verb, path):
         if path == "/__fake/stats":
             with lock:
-                return self.send_json({**fake_transfers.stats(state), **fake_providers.stats(state), "sse_open": live["sse_open"], "sse_total": state["sse_total"], "requests": state["requests"],
+                return self.send_json({**fake_transfers.stats(state), **fake_providers.stats(state), **fake_calendar.stats(state), **fake_memory.stats(state), "sse_open": live["sse_open"], "sse_total": state["sse_total"], "requests": state["requests"],
                                        "os_posts": state["os_posts"],
                                        "os_rows": [r for r in state["notifications"] if str(r.get("source", "")).startswith("os:")]})
         b = self.body()
@@ -215,11 +246,14 @@ class H(BaseHTTPRequestHandler):
             reset()
         with lock:
             for k in ("delay_ms", "delay_path", "heartbeat_ms", "bearer", "me_cookie_only",
-                      "snapshot_delay_ms", "sse_delay_ms"):
+                      "snapshot_delay_ms", "sse_delay_ms", "this_computer"):
                 if k in b:
                     state[k] = b[k]
             fake_transfers.control(state, b)
             fake_providers.control(state, b)
+            fake_memory.control(state, b)
+            if "sitting" in b:
+                set_sitting(b["sitting"])
             if "fail" in b:
                 state["fail"] = [b["fail"]] if b["fail"] else []
             if b.get("expire"):
@@ -230,6 +264,7 @@ class H(BaseHTTPRequestHandler):
             if b.get("drop_sse"):
                 live["drop_epoch"] += 1
             qs = list(state["sse_queues"])
+            fake_calendar.control(state, b, qs)
         if "add_notification" in b:
             with lock:
                 row = dict(id=max([r["id"] for r in state["notifications"]] + [0]) + 1,
@@ -277,6 +312,8 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"user": {"id": "local", "username": "local", "is_admin": True, "via": "local_token"}})
         if path in simple:
             return self.send_json(fx(simple[path]))
+        if path == "/api/cluster/this-computer" and state["this_computer"] is not None:
+            return self.send_json(state["this_computer"])
         if path == "/api/notifications":
             rows = list(state["notifications"])
             if q.get("unread_only") == "true":

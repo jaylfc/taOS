@@ -42,7 +42,7 @@ QtObject {
     function deviceKindLabel(kind) {
         switch (kind) {
         case "phone": case "mobile": return qsTr("Phone")
-        case "controller": return qsTr("This device")
+        case "controller": return qsTr("Controller")
         case "": return qsTr("Device")
         default: return kind.charAt(0).toUpperCase() + kind.slice(1)
         }
