@@ -116,7 +116,7 @@ Popup {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 font.pixelSize: Look.small; color: Look.textTertiary
-                text: qsTr("Some services could not be restarted automatically. They may need permissions this device has not granted yet.")
+                text: qsTr("Some services could not be restarted automatically. They may need permissions %1 has not granted yet.").arg(dlg.eng ? dlg.eng.controllerLabel : qsTr("Controller"))
             }
             PillButton { big: true; text: qsTr("Close"); Layout.alignment: Qt.AlignRight; focus: true; onClicked: dlg.eng.dismissRestart() }
         }

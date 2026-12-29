@@ -15,6 +15,7 @@ namespace TaosSettings {
 struct SectionEntry {
     QString id, title, icon, component;
     QStringList keywords;
+    QString group;   // the quiet header it stands under in the sidebar ("" for a section a panel adds)
 };
 
 // A setting declares its title, keywords and section. The sidebar search and the deep links

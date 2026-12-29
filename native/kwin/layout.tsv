@@ -7,6 +7,7 @@ f	755	session/taos-kwin-display	bin/taos-kwin-display
 f	755	session/taos-home	bin/taos-home
 f	755	session/taos-display-wake	bin/taos-display-wake
 f	755	session/taos-display-attached	bin/taos-display-attached
+f	755	session/taos-screenshot	bin/taos-screenshot
 f	644	session/taos-kwin.desktop	taos-kwin.desktop
 f	755	power/taos-power	bin/taos-power
 f	644	power/taos_power/__init__.py	lib/taos_power/__init__.py
@@ -29,6 +30,7 @@ f	644	power/taos_power/still.py	lib/taos_power/still.py
 f	644	power/taos_power/supply.py	lib/taos_power/supply.py
 f	644	power/taos_power/wlidle.py	lib/taos_power/wlidle.py
 f	755	bridge/taos-kwin-bridge	bin/taos-kwin-bridge
+f	644	bridge/taos_window_location.py	lib/taos_window_location.py
 f	755	bridge/swaymsg-shim	bin/swaymsg-shim
 f	644	bridge/bridge.js	share/kwin-scripts/bridge.js
 f	644	bridge/window-fit.js	share/kwin-scripts/window-fit.js

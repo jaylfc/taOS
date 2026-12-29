@@ -15,14 +15,14 @@ PersonRow {
     property string deviceReach: ""
     property string ownerName: ""
 
-    readonly property string place: deviceKind === "controller" ? qsTr("this device") : deviceName
     readonly property string words: {
         const first = busyLabel !== "" ? busyLabel + "..." : Tone.stateLabel(agentState)
-        const line = qsTr("%1 on %2").arg(first).arg(place)
+        const line = qsTr("%1 on %2").arg(first).arg(deviceName)
         return deviceReach === "offline" ? qsTr("%1, offline").arg(line) : line
     }
 
     personKey: agentName
+    wrapWords: true
     status: errorText !== "" ? qsTr("Action failed. %1").arg(words) : words
     problem: agentState === "error" || errorText !== ""
     offline: deviceReach === "offline"

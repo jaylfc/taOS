@@ -45,8 +45,8 @@ class DockSettings : public QObject {
     Q_PROPERTY(QString position READ position NOTIFY changed)
     Q_PROPERTY(bool attached READ attached NOTIFY changed)
     Q_PROPERTY(bool autohide READ autohide NOTIFY changed)
-    Q_PROPERTY(QString size READ size NOTIFY changed)
-    Q_PROPERTY(bool magnify READ magnify NOTIFY changed)
+    Q_PROPERTY(int size READ size NOTIFY changed)          // pixels, 20..64
+    Q_PROPERTY(int magnify READ magnify NOTIFY changed)    // 0 (off) .. 100
     Q_PROPERTY(bool hideInTiling READ hideInTiling NOTIFY changed)
     Q_PROPERTY(bool dockInstalled READ dockInstalled CONSTANT)
     Q_PROPERTY(QString errorText READ errorText NOTIFY changed)
@@ -56,17 +56,23 @@ public:
     QString position() const;
     bool attached() const;
     bool autohide() const;
-    QString size() const;
-    bool magnify() const;
+    int size() const;
+    int magnify() const;
     bool hideInTiling() const;
     bool dockInstalled() const;
     QString errorText() const { return m_file.lastError(); }
     // key: position, attached, autohide, size, magnify, hideInTiling. False for a bad key or value, or a write error.
+    // size and magnify also take the words (small, true); the value already meant writes nothing.
     Q_INVOKABLE bool set(const QString &key, const QVariant &value);
+    // size or magnify while a slider moves: the running dock shows it, the file is not touched.
+    Q_INVOKABLE void preview(const QString &key, int value);
+    // Opens the dock's Customise screen. False when no dock is running.
+    Q_INVOKABLE bool customise() { return tellDock(QStringLiteral("customise")); }
     JsonFile *file() { return &m_file; }
 signals:
     void changed();
 private:
+    bool tellDock(const QString &line);
     JsonFile m_file;
 };
 

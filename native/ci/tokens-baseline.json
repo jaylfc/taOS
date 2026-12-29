@@ -1,7 +1,6 @@
 {
  "shell/bar/qml/MenuPanel.qml": 1,
  "shell/dock/qml/DockMenu.qml": 1,
- "shell/dock/qml/DockSettings.qml": 1,
  "shell/greeter/qml/Avatar.qml": 7,
  "shell/greeter/qml/ClockBlock.qml": 1,
  "shell/greeter/qml/GlassPanel.qml": 2,

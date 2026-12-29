@@ -338,6 +338,9 @@ pub struct Activity {
     /// Top processes by memory.
     #[serde(default, deserialize_with = "lenient_vec")]
     pub processes: Vec<Process>,
+    /// Which machine this is about.
+    #[serde(flatten)]
+    pub ids: crate::identity::Identity,
 }
 
 /// A model resident in memory (`GET /api/models/loaded`).
@@ -367,6 +370,9 @@ pub struct LoadedModel {
     /// Host label when the server sets one (the web UI shows `controller` otherwise).
     #[serde(default)]
     pub host: Option<String>,
+    /// Which machine this is about.
+    #[serde(flatten)]
+    pub ids: crate::identity::Identity,
 }
 
 /// A scheduler resource.
@@ -399,6 +405,9 @@ pub struct SchedulerResource {
     /// Latent capabilities.
     #[serde(default, deserialize_with = "lenient_vec")]
     pub potential_capabilities: Vec<String>,
+    /// Which machine this is about.
+    #[serde(flatten)]
+    pub ids: crate::identity::Identity,
 }
 
 /// `GET /api/scheduler/stats`. The route answers 503 until the scheduler is
@@ -515,6 +524,9 @@ pub struct ModelActivityEvent {
     /// Extra data.
     #[serde(default)]
     pub detail: Value,
+    /// Which machine this is about.
+    #[serde(flatten)]
+    pub ids: crate::identity::Identity,
 }
 
 /// `GET /api/activity/models`.

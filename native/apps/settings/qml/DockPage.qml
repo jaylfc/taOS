@@ -1,65 +1,59 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
+import Taos.Apps 1.0
 import Taos.Settings 1.0
-import Taos.Style 1.0
 
-PageBase {
+PageFrame {
     id: page
     sectionId: "dock"
     readonly property var dock: Settings.dock
 
-    Txt {
-        width: parent.width
-        visible: !page.dock.dockInstalled
-        text: qsTr("The dock is not installed on this device. Your choices are saved and apply when it is.")
-        color: TaosStyle.textSecondary
-        font.pixelSize: 12
+    Note { text: page.dock.dockInstalled ? "" : qsTr("The dock is not installed on this device. Your choices are saved and apply when it is.") }
+    Note { tone: "danger"; text: page.dock.errorText }
+    SettingGroup {
+        heading: qsTr("Sections")
+        SettingRow {
+            id: sections
+            property bool silent: false      // the last press reached no dock
+            settingId: "dock.sections"
+            note: silent ? qsTr("The dock is not running.") : ""
+            noteTone: silent ? "danger" : "neutral"
+            PillButton { text: qsTr("Customise"); onClicked: sections.silent = !page.dock.customise() }
+        }
     }
-    Txt {
-        width: parent.width
-        visible: page.dock.errorText.length > 0
-        text: page.dock.errorText
-        color: TaosStyle.danger
-        Accessible.role: Accessible.AlertMessage
-    }
-    Group {
+    SettingGroup {
         heading: qsTr("Placement")
-        SRow {
+        SettingRow {
             settingId: "dock.position"
-            Segmented {
+            Choice {
                 label: qsTr("Position on screen")
                 options: [{ value: "bottom", label: qsTr("Bottom") }, { value: "left", label: qsTr("Left") }, { value: "right", label: qsTr("Right") }]
                 current: page.dock.position
                 onPicked: (v) => page.dock.set("position", v)
             }
         }
-        SRow {
+        SettingRow {
             settingId: "dock.attached"
-            Toggle { label: qsTr("Attached to the edge"); checked: page.dock.attached; onFlipped: (on) => page.dock.set("attached", on) }
+            TaosSwitch { label: qsTr("Attached to the edge"); checked: page.dock.attached; onFlipped: (on) => page.dock.set("attached", on) }
         }
-        SRow {
+        SettingRow {
             settingId: "dock.autohide"
-            Toggle { label: qsTr("Hide automatically"); checked: page.dock.autohide; onFlipped: (on) => page.dock.set("autohide", on) }
+            TaosSwitch { label: qsTr("Hide automatically"); checked: page.dock.autohide; onFlipped: (on) => page.dock.set("autohide", on) }
         }
-        SRow {
+        SettingRow {
             settingId: "dock.hideInTiling"
-            Toggle { label: qsTr("Hide in tiling mode"); checked: page.dock.hideInTiling; onFlipped: (on) => page.dock.set("hideInTiling", on) }
+            TaosSwitch { label: qsTr("Hide in tiling mode"); checked: page.dock.hideInTiling; onFlipped: (on) => page.dock.set("hideInTiling", on) }
         }
     }
-    Group {
+    SettingGroup {
         heading: qsTr("Icons")
-        SRow {
+        SettingRow {
             settingId: "dock.size"
-            Segmented {
-                label: qsTr("Icon size")
-                options: [{ value: "small", label: qsTr("Small") }, { value: "medium", label: qsTr("Medium") }, { value: "large", label: qsTr("Large") }]
-                current: page.dock.size
-                onPicked: (v) => page.dock.set("size", v)
-            }
+            DockSlider { key: "size"; label: qsTr("Icon size"); from: 20; to: 64; value: page.dock.size; lowText: qsTr("Small"); highText: qsTr("Large") }
         }
-        SRow {
+        SettingRow {
             settingId: "dock.magnify"
-            Toggle { label: qsTr("Magnification"); checked: page.dock.magnify; onFlipped: (on) => page.dock.set("magnify", on) }
+            DockSlider { key: "magnify"; label: qsTr("Magnification"); value: page.dock.magnify; lowText: qsTr("Off"); highText: qsTr("Large") }
         }
     }
 }

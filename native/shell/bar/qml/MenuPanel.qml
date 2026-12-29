@@ -10,7 +10,7 @@ import Taos.Bar
 Item {
     id: gp
     objectName: "glassPanel"
-    property real radius: Math.round((14) * Theme.radiusScale)
+    property real radius: Math.round(28 * Theme.radiusScale)
     readonly property bool blurred: Theme.compositorBlur && Theme.barSurface === "translucent"
     property real tintAlpha: Theme.variant === "light" ? 0.90 : 0.86
     readonly property bool dark: Theme.variant !== "light"

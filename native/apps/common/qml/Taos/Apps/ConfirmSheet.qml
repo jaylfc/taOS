@@ -17,6 +17,7 @@ C.Popup {
     property bool destructive: false // cannot be undone: the focus starts on Cancel
     property bool busy: false
     property string errorText: ""
+    property alias extras: more.data // a second choice, under the words
     signal accepted()
     signal rejected()
 
@@ -136,6 +137,13 @@ C.Popup {
                             Accessible.ignored: false
                             Accessible.role: Accessible.StaticText
                             Accessible.name: text
+                        }
+                        ColumnLayout {
+                            id: more
+                            Layout.fillWidth: true
+                            Layout.topMargin: Look.space2
+                            enabled: !root.busy
+                            visible: children.length > 0
                         }
                     }
                 }

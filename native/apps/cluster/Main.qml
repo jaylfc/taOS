@@ -57,6 +57,27 @@ TaosWindow {
         }
         return ""
     }
+    function sheetArg(args) {
+        for (let i = 0; i < args.length; i++) {
+            if (args[i] === "--sheet" && i + 1 < args.length)
+                return args[i + 1]
+            if (args[i].indexOf("--sheet=") === 0)
+                return args[i].substring(8)
+        }
+        return ""
+    }
+    function applyArgs(args) {
+        const sh = sheetArg(args)
+        const pg = pageArg(args)
+        if (sh === "add") {
+            page = "machines"
+            Qt.callLater(function() { addWorkerSheet.ask() })
+            return
+        }
+        if (pg === "machines" || pg === "devices")
+            page = pg
+        openDevice(deviceArg(args))
+    }
     function openDevice(id) {
         if (!id)
             return
@@ -116,11 +137,11 @@ TaosWindow {
             mac.select("")
         chooseInitial()
     }
-    Component.onCompleted: openDevice(deviceArg(Taos.arguments))
+    Component.onCompleted: applyArgs(Taos.arguments)
     Connections {
         target: Taos
         function onActivated(args) {
-            win.openDevice(win.deviceArg(args))
+            win.applyArgs(args)
             win.raise()
             win.requestActivate()
         }
@@ -144,8 +165,11 @@ TaosWindow {
         anchors.fill: parent
         visible: win.signedIn
         detailOpen: (win.page === "machines" ? mac.selectedId : dev.selectedId) !== ""
-        detailTitle: win.page === "machines" ? (mac.machine(mac.selectedId).name || "")
-                                         : (dev.device(dev.selectedId).name || "")
+        detailTitle: {
+            mac.machines; dev.devices // follow each refresh, as the panes do
+            return win.page === "machines" ? (mac.machine(mac.selectedId).name || "")
+                                           : (dev.device(dev.selectedId).name || "")
+        }
         onBackRequested: (win.page === "machines" ? mac : dev).select("")
         list: win.page === "machines" ? machineList : deviceList
         detail: win.page === "machines" ? machineDetail : deviceDetail
@@ -154,7 +178,8 @@ TaosWindow {
     Component {
         id: machineList
         MachineList { machines: mac; page: win.page;
-                      onPageChosen: function(id) { win.page = id } }
+                      onPageChosen: function(id) { win.page = id }
+                      onAddAsked: addWorkerSheet.ask() }
     }
     Component {
         id: deviceList
@@ -168,5 +193,10 @@ TaosWindow {
     Component {
         id: deviceDetail
         DeviceDetail { devices: dev }
+    }
+
+    AddWorkerSheet {
+        id: addWorkerSheet
+        machines: mac
     }
 }

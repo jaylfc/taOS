@@ -19,7 +19,8 @@ INDEX = WALLS / "index.json"
 SETUP = REPO / "distro" / "setup.sh"
 SHELLS = ["sh"] + (["/bin/dash"] if Path("/bin/dash").exists() else [])
 SIZES = {"3840x2160", "3840x2400", "3440x1440", "3840x1200", "5120x1440", "1080x2400"}
-IDS = ["neural", "flow", "mesh", "terrain", "fjord", "dune"]
+PICTURES = ["neural", "flow", "mesh", "terrain", "fjord", "dune"]
+IDS = [i for p in PICTURES for i in (p, f"{p}-plain")]   # with the taOS name, and the same picture without it
 
 
 def jpeg_size(path: Path) -> tuple[int, int]:
@@ -69,9 +70,35 @@ def test_index_valid_and_files_exist():
     assert (WALLS / idx["wallpapers"][0]["files"]["dark"]["3840x2160"]).is_file()
 
 
+def test_every_picture_has_a_version_without_the_name():
+    idx = {w["id"]: w for w in json.loads(INDEX.read_text())["wallpapers"]}
+    for p in PICTURES:
+        assert "plainOf" not in idx[p]
+        assert idx[f"{p}-plain"]["plainOf"] == p
+        assert idx[f"{p}-plain"]["title"] != idx[p]["title"]
+
+
+def test_the_name_is_in_the_middle_and_only_there():
+    """The two versions are the same picture: they differ in the middle, where the name is, and nowhere near an edge."""
+    pil = pytest.importorskip("PIL.Image")
+    from PIL import ImageChops, ImageStat
+    for p in PICTURES:
+        for variant in ("dark", "light"):
+            for size in sorted(SIZES):
+                a, b = (pil.open(WALLS / i / f"{variant}-{size}.jpg") for i in (p, f"{p}-plain"))
+                for im in (a, b):
+                    im.draft("L", (400, 400))   # a small decode is enough here
+                diff = ImageChops.difference(a.convert("L"), b.convert("L"))
+                w, h = diff.size
+                middle = ImageStat.Stat(diff.crop((int(w * .3), int(h * .4), int(w * .7), int(h * .6)))).mean[0]
+                edges = [diff.crop(box) for box in ((0, 0, w, h // 5), (0, h * 4 // 5, w, h), (0, 0, w // 12, h), (w * 11 // 12, 0, w, h))]
+                edge = max(ImageStat.Stat(e).mean[0] for e in edges)
+                assert middle > 4 and edge < 2.5, (p, variant, size, middle, edge)
+
+
 def test_package_size_reasonable():
     total = sum(p.stat().st_size for p in PKG.rglob("*") if p.is_file())
-    assert total < 40 * 1024 * 1024
+    assert total < 90 * 1024 * 1024
 
 
 def test_images_are_not_blank():
@@ -130,7 +157,7 @@ def test_scripts_pass_sh_n_and_dash():
 
 def test_control_and_tree():
     ctl = (PKG / "DEBIAN/control").read_text().splitlines()
-    for line in ("Package: taos-wallpapers", "Version: 0.2.0", "Architecture: all",
+    for line in ("Package: taos-wallpapers", "Version: 0.3.0", "Architecture: all",
                  "Maintainer: jaylfc <jaylfc25@gmail.com>"):
         assert line in ctl
     assert {p.name for p in (PKG / "DEBIAN").iterdir()} == {"control"}
@@ -148,7 +175,8 @@ def test_package_builds(tmp_path: Path):
               "./usr/share/taos/wallpapers/neural/dark-3840x2160.jpg",
               "./usr/share/taos/wallpapers/terrain/light-1080x2400.jpg",
               "./usr/share/taos/wallpapers/fjord/dark-3440x1440.jpg",
-              "./usr/share/taos/wallpapers/dune/light-5120x1440.jpg"):
+              "./usr/share/taos/wallpapers/dune/light-5120x1440.jpg",
+              "./usr/share/taos/wallpapers/dune-plain/dark-3840x1200.jpg"):
         assert f in listing
 
 

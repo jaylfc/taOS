@@ -11,6 +11,8 @@ Item {
     StableModel { id: mineStable; source: page.mine }
     property var engine
     property string query: ""
+    readonly property real side: width < Look.storeHeroSplit ? Look.storeGutterPhone : Look.storeGutter
+    readonly property real headTop: Window.width < Look.storeNarrow ? Look.space2 : Look.storeTop
     property string selected: ""
     signal openDetail(string id)
     signal addWebsite()
@@ -36,7 +38,7 @@ Item {
 
             RowLayout {
                 Layout.fillWidth: true
-                Layout.margins: 24; Layout.bottomMargin: 6
+                Layout.margins: page.side; Layout.topMargin: page.headTop; Layout.bottomMargin: 6
                 spacing: 12
                 ColumnLayout {
                     spacing: 2
@@ -64,7 +66,7 @@ Item {
                 visible: !page.web.browserAvailable
                 objectName: "noBrowserBanner"
                 Layout.fillWidth: true
-                Layout.leftMargin: 24; Layout.rightMargin: 24; Layout.topMargin: 8
+                Layout.leftMargin: page.side; Layout.rightMargin: page.side; Layout.topMargin: 8
                 implicitHeight: bannerText.implicitHeight + 20
                 radius: Look.radiusControl
                 color: Look.tint(Look.warning, 0.12)
@@ -83,17 +85,16 @@ Item {
             // ---- yours
             TaosText {
                 visible: page.mine.length > 0
-                Layout.leftMargin: 24; Layout.topMargin: 18; Layout.bottomMargin: 6
-                text: qsTr("Yours"); font.pixelSize: Look.small; font.weight: Font.DemiBold
-                color: Look.textSecondary; font.capitalization: Font.AllUppercase; font.letterSpacing: 0.6
+                Layout.leftMargin: page.side; Layout.topMargin: 18; Layout.bottomMargin: 6
+                text: qsTr("Yours"); font.pixelSize: Look.title; font.weight: Font.DemiBold
                 Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text
             }
             Rectangle {
                 visible: page.mine.length > 0
                 Layout.fillWidth: true
-                Layout.leftMargin: 24; Layout.rightMargin: 24
+                Layout.leftMargin: page.side; Layout.rightMargin: page.side
                 implicitHeight: instCol.implicitHeight
-                radius: Look.radiusCard; color: Look.surface; clip: true
+                radius: Look.radiusAsk - Look.space1; color: Look.surface; clip: true
                 ColumnLayout {
                     id: instCol
                     width: parent.width
@@ -124,7 +125,7 @@ Item {
                                 }
                                 contentItem: RowLayout {
                                     spacing: 12
-                                    AppTile { Layout.leftMargin: 12; size: 40; letter: inst.modelData.letter; iconUrl: inst.modelData.iconUrl; name: inst.modelData.name ? inst.modelData.name : "" }
+                                    AppTile { Layout.leftMargin: 12; size: 40; plate: true; letter: inst.modelData.letter; iconUrl: inst.modelData.iconUrl; name: inst.modelData.name ? inst.modelData.name : "" }
                                     ColumnLayout {
                                         Layout.fillWidth: true; spacing: 1
                                         TaosText { text: inst.modelData.name; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
@@ -208,26 +209,24 @@ Item {
                         }
                     }
                 }
-                Rectangle { anchors.fill: parent; radius: parent.radius; color: "transparent"; border.width: 1; border.color: Look.hairline }
             }
 
             // ---- the catalogue
             TaosText {
-                Layout.leftMargin: 24; Layout.topMargin: 22; Layout.bottomMargin: 6
-                text: page.mine.length > 0 ? qsTr("Add more") : qsTr("Available"); font.pixelSize: Look.small; font.weight: Font.DemiBold
-                color: Look.textSecondary; font.capitalization: Font.AllUppercase; font.letterSpacing: 0.6
+                Layout.leftMargin: page.side; Layout.topMargin: 22; Layout.bottomMargin: 6
+                text: page.mine.length > 0 ? qsTr("Add more") : qsTr("Available"); font.pixelSize: Look.title; font.weight: Font.DemiBold
                 Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text
             }
             CompactGrid {
                 visible: page.catalogue.length > 0
                 Layout.fillWidth: true; Layout.preferredHeight: visible ? implicitHeight : 0
-                Layout.leftMargin: 24; Layout.rightMargin: 24; Layout.bottomMargin: 24
+                Layout.leftMargin: page.side; Layout.rightMargin: page.side; Layout.bottomMargin: 24
                 engine: page.engine; items: page.catalogue; tag: "web"
                 onOpenDetail: (id) => page.openDetail(id)
             }
             TaosText {
                 visible: page.catalogue.length === 0
-                Layout.leftMargin: 24; Layout.bottomMargin: 24
+                Layout.leftMargin: page.side; Layout.bottomMargin: 24
                 text: page.query !== "" ? qsTr("No web app matches “%1”. Use Add website for any address.").arg(page.query) : qsTr("Nothing here yet. Use Add website to add any address.")
                 color: Look.textSecondary
             }

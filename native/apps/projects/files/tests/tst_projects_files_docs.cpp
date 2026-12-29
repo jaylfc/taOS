@@ -13,7 +13,7 @@
 
 #include <QClipboard>
 #include "../../tests/shellhelpers.h"
-#include "../src/docengine.h"
+#include "docengine.h"
 
 class Launcher : public QObject
 {
@@ -289,7 +289,7 @@ private Q_SLOTS:
 
     void a_hostile_name_is_only_ever_a_leaf()
     {
-        using Taos::ProjectsApp::DocEngine;
+        using Taos::FileParts::DocEngine;
         const QList<QPair<QString, QString>> names{
             {u".."_s, u"file"_s}, {u"."_s, u"file"_s}, {u""_s, u"file"_s}, {u"../../.escape"_s, u"escape"_s},
             {u"/etc/passwd"_s, u"passwd"_s}, {u"a/b/c.txt"_s, u"c.txt"_s}, {u"..\\..\\win.txt"_s, u"win.txt"_s},

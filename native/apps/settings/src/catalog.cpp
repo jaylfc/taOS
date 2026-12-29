@@ -24,7 +24,7 @@ QVariantList Catalog::sections() const
 {
     QVariantList out;
     for (const SectionEntry &s : m_sections)
-        out << QVariantMap{{u"id"_s, s.id}, {u"title"_s, s.title}, {u"icon"_s, s.icon}, {u"component"_s, s.component}};
+        out << QVariantMap{{u"id"_s, s.id}, {u"title"_s, s.title}, {u"icon"_s, s.icon}, {u"component"_s, s.component}, {u"groupTitle"_s, s.group}};
     return out;
 }
 
@@ -132,29 +132,34 @@ QVariantList Catalog::search(const QString &query) const
 Catalog *Catalog::withBuiltins(QObject *parent)
 {
     auto *c = new Catalog(parent);
+    QString group;
     const auto sec = [&](const char16_t *id, const QString &title, const char16_t *icon, const char16_t *comp, QStringList kw) {
-        c->addSection({QString::fromUtf16(id), title, QString::fromUtf16(icon), QString::fromUtf16(comp), kw});
+        c->addSection({QString::fromUtf16(id), title, QString::fromUtf16(icon), QString::fromUtf16(comp), kw, group});
     };
+    group = tr("This desktop");
     sec(u"appearance", tr("Appearance"), u"appearance", u"AppearancePage.qml",
         {tr("theme"), tr("dark"), tr("light"), tr("colour"), tr("color"), tr("motion"), tr("animation"), tr("wallpaper"), tr("background")});
     sec(u"display", tr("Displays"), u"display", u"DisplayPage.qml",
         {tr("screen"), tr("monitor"), tr("resolution"), tr("refresh"), tr("scale"), tr("size")});
-    sec(u"lock", tr("Lock and screen"), u"lock", u"LockPage.qml",
-        {tr("sleep"), tr("lock"), tr("password"), tr("screensaver"), tr("screen saver"), tr("idle"), tr("display off"), tr("suspend"), tr("power")});
     sec(u"dock", tr("Dock"), u"dock", u"DockPage.qml", {tr("launcher"), tr("taskbar"), tr("icons")});
-    sec(u"notifications", tr("Notifications"), u"notifications", u"NotificationsPage.qml",
-        {tr("toasts"), tr("pop-ups"), tr("popup"), tr("alerts"), tr("banners"), tr("do not disturb"), tr("focus")});
     sec(u"desktop", tr("Desktop and windows"), u"desktop", u"DesktopPage.qml",
         {tr("tiling"), tr("windows"), tr("workspace"), tr("keyboard"), tr("shortcuts"), tr("keys")});
+    sec(u"lock", tr("Lock and screen"), u"lock", u"LockPage.qml",
+        {tr("sleep"), tr("lock"), tr("password"), tr("screensaver"), tr("screen saver"), tr("idle"), tr("display off"), tr("suspend"), tr("power")});
+    group = tr("Alerts");
+    sec(u"notifications", tr("Notifications"), u"notifications", u"NotificationsPage.qml",
+        {tr("toasts"), tr("pop-ups"), tr("popup"), tr("alerts"), tr("banners"), tr("do not disturb"), tr("focus")});
     sec(u"sound", tr("Sound"), u"sound", u"SoundPage.qml",
         {tr("audio"), tr("volume"), tr("speaker"), tr("microphone"), tr("headphones"), tr("mute")});
+    group = tr("Connections");
     sec(u"network", tr("Network and Bluetooth"), u"network", u"NetworkPage.qml",
         {tr("wifi"), tr("wi-fi"), tr("internet"), tr("wireless"), tr("bluetooth"), tr("ethernet")});
     sec(u"controller", tr("Controller"), u"controller", u"ControllerPage.qml",
         {tr("main controller"), tr("server"), tr("switch"), tr("sign in"), tr("address"), tr("pi")});
+    group = tr("This computer");
     sec(u"apps", tr("Apps"), u"apps", u"AppsPage.qml",
         {tr("web apps"), tr("applications"), tr("programs"), tr("install"), tr("remove"), tr("storage"), tr("sign in"), tr("pwa")});
-    sec(u"gpu", tr("Graphics & memory"), u"gpu", u"GpuPage.qml",
+    sec(u"gpu", tr("Graphics and memory"), u"gpu", u"GpuPage.qml",
         {tr("gpu"), tr("graphics card"), tr("vram"), tr("ram"), tr("memory limit"), tr("engine"), tr("model"), tr("app group"), tr("placement")});
     sec(u"updates", tr("Software update"), u"updates", u"UpdatesPage.qml",
         {tr("update"), tr("upgrade"), tr("new version"), tr("release"), tr("go back"), tr("roll back")});
@@ -170,6 +175,8 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("graphite"), tr("colours"), tr("palette"), tr("accent")});
     set(u"appearance.wallpaper", u"appearance", tr("Wallpaper"), tr("The picture behind your windows and on the lock screen."),
         {tr("background"), tr("picture"), tr("desktop"), tr("lock screen")});
+    set(u"appearance.wallpaperName", u"appearance", tr("taOS name on the wallpaper"), tr("Show the picture with or without the taOS name."),
+        {tr("wallpaper"), tr("name"), tr("wordmark"), tr("logo"), tr("text"), tr("branding"), tr("plain")});
     set(u"appearance.windowButtons", u"appearance", tr("Window buttons"), tr("Which side the close, minimise and full size buttons are on."),
         {tr("close"), tr("minimise"), tr("title bar"), tr("left"), tr("right")});
     set(u"appearance.reduceMotion", u"appearance", tr("Reduce motion"), tr("Fewer animations."),
@@ -222,8 +229,9 @@ Catalog *Catalog::withBuiltins(QObject *parent)
     set(u"dock.position", u"dock", tr("Position on screen"), tr("Bottom, left or right edge."), {tr("edge"), tr("side"), tr("bottom")});
     set(u"dock.attached", u"dock", tr("Attached to the edge"), tr("Off: the dock floats a little away from the edge."), {tr("floating"), tr("margin")});
     set(u"dock.autohide", u"dock", tr("Hide automatically"), tr("The dock slides away until you move to the edge."), {tr("auto-hide"), tr("autohide"), tr("hidden")});
-    set(u"dock.size", u"dock", tr("Icon size"), tr("Small, medium or large."), {tr("big"), tr("small"), tr("large")});
+    set(u"dock.size", u"dock", tr("Icon size"), tr("The size of the dock and everything in it."), {tr("big"), tr("small"), tr("large")});
     set(u"dock.magnify", u"dock", tr("Magnification"), tr("Icons grow as the pointer moves over them."), {tr("zoom"), tr("hover")});
+    set(u"dock.sections", u"dock", tr("Customise the dock"), tr("Add, remove and move its sections, on the dock itself."), {tr("sections"), tr("islands"), tr("zones"), tr("widgets")});
     set(u"dock.hideInTiling", u"dock", tr("Hide in tiling mode"), tr("The dock stays out of the way on tiling workspaces."), {tr("tiling")});
     set(u"notifications.dnd", u"notifications", tr("Do Not Disturb"), tr("Nothing pops up except critical alerts. Notifications are still kept."),
         {tr("dnd"), tr("quiet"), tr("silence"), tr("focus"), tr("do not disturb")});

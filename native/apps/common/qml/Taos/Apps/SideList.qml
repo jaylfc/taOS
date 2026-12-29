@@ -19,6 +19,7 @@ Rectangle {
     property alias query: search.text
     property alias searchName: search.accessibleName
     property alias searchObjectName: search.objectName
+    property alias searchPlaceholder: search.placeholderText
     readonly property Item searchItem: search
     property bool filterActive: false
     readonly property Item filterItem: filterLoader.item

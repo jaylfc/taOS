@@ -151,7 +151,7 @@ private Q_SLOTS:
         QCOMPARE(prop(u"side_programs"_s, "status"), QString());
         m_fake->act({{u"activity_delay_ms"_s, 0}});
         loaded();
-        QCOMPARE(prop(u"side_now"_s, "status"), u"Everything on this controller"_s);
+        QCOMPARE(prop(u"side_now"_s, "status"), u"Everything on Controller"_s);
         QTRY_VERIFY(prop(u"side_models"_s, "status").startsWith(u"%1 in memory"_s.arg(m_activity->loadedModels().size())));
         QTRY_COMPARE(prop(u"side_jobs"_s, "status"), u"3 running"_s);
         QCOMPARE(prop(u"side_devices"_s, "status"), u"1 online, 1 unknown"_s);
@@ -327,6 +327,24 @@ private Q_SLOTS:
         m_session->signOut();
         QTest::qWait(400);
         QVERIFY2(g_warnings.isEmpty(), qPrintable(g_warnings.join(u'\n')));
+    }
+
+    // "this computer" is never the part that is cut off
+    void a_long_computer_name_is_shown_whole_on_a_phone()
+    {
+        m_fake->base({{u"sitting"_s, QJsonObject{{u"controller"_s, u"hearth"_s}, {u"here"_s, u"longdeskname"_s}}}});
+        m_fake->act({{u"extra_worker"_s, u"longdeskname"_s}});
+        signIn();
+        for (const int width : {360, 390}) {
+            open(width, 844);
+            loaded();
+            QTRY_VERIFY(item(u"row_devices"_s));
+            press(u"row_devices"_s);
+            QTRY_VERIFY(item(u"deviceName_longdeskname"_s));
+            QTRY_COMPARE(prop(u"deviceName_longdeskname"_s, "text"), u"longdeskname, this computer"_s);
+            QTest::qWait(300);
+            QVERIFY2(!item(u"deviceName_longdeskname"_s)->property("truncated").toBool(), qPrintable(QString::number(width)));
+        }
     }
 };
 

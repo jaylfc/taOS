@@ -4,3 +4,4 @@ DeviceDetail 1.0 DeviceDetail.qml
 MachineList 1.0 MachineList.qml
 MachineDetail 1.0 MachineDetail.qml
 HardwareCard 1.0 HardwareCard.qml
+AddWorkerSheet 1.0 AddWorkerSheet.qml

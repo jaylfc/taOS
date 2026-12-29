@@ -11,6 +11,7 @@ Item {
     property real radius: Look.radiusCard
     property color backdrop: Look.surface
     property bool roundBottom: false
+    property bool fromTop: false       // a screenshot is cut from the bottom, so its own header stays
     readonly property bool ready: img.status === Image.Ready
     clip: true
     Accessible.ignored: true
@@ -29,6 +30,7 @@ Item {
         source: root.source
         sourceSize.width: Math.min(2400, Math.max(1, Math.ceil(root.width)) * 2)   // width only: the picture keeps its shape and is cropped to fill
         fillMode: Image.PreserveAspectCrop
+        verticalAlignment: root.fromTop ? Image.AlignTop : Image.AlignVCenter
         asynchronous: true
         smooth: true
         opacity: status === Image.Ready ? 1 : 0

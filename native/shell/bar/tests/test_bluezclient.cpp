@@ -82,6 +82,7 @@ private slots:
         QCOMPARE(client->paired()->index(1, 0).data(BtModel::BatteryRole).toInt(), -1);
         QCOMPARE(client->paired()->index(0, 0).data(BtModel::DescriptionRole).toString(),
                  QStringLiteral("Headphones, connected, battery 80 percent"));
+        QCOMPARE(client->paired()->index(0, 0).data(BtModel::DetailRole).toString(), QStringLiteral("Connected, battery 80 %"));
         QVERIFY(client->message().isEmpty());
         QCOMPARE(client->pairedCount(), 2);
     }

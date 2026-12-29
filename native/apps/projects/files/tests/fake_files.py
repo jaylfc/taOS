@@ -27,6 +27,7 @@ lk = threading.RLock()
 S = {}
 live = {"watch_open": 0, "epoch": 0}
 BASE = 1766000000.0
+WORKSPACE = "@workspace"   # no project slug can be this
 
 
 def png(w=320, h=200):
@@ -77,7 +78,9 @@ def seed():
             files["logs/run-%03d.log" % i] = "run %d\n" % i
         files = {k: v if isinstance(v, bytes) else v.encode() for k, v in files.items()}
         S.clear()
-        S.update(projects={"taos": files, "site": {}, "scratch": {}},
+        # the person's workspace: a second place with files of its own, under /api/workspace
+        workspace = {"desk.txt": b"desk\n", "inbox/mail.md": b"# Mail\n"}
+        S.update(projects={"taos": files, "site": {}, "scratch": {}, WORKSPACE: workspace},
                  times={k: BASE - 3600 * i for i, k in enumerate(files)}, folders=set(), delay=None, refuse=False,
                  fail=None, cut=False, upload_fail=False, unknown_stats=False, reqs=[], uploads=[], trash=[],
                  watch_total=0, version=0, clock=BASE + 60)
@@ -211,6 +214,8 @@ def send_bytes(h, data, cut):
 
 def handle(h, verb, path, query, body):
     parts = path.strip("/").split("/")
+    if parts[:2] == ["api", "workspace"]:
+        parts = ["api", "projects", WORKSPACE] + parts[2:]
     if len(parts) < 4 or parts[:2] != ["api", "projects"] or parts[3] not in ("files", "stats", "mkdir", "trash"):
         return False
     area, rest = parts[3], [unquote(p) for p in parts[4:]]

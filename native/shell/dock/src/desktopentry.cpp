@@ -177,29 +177,36 @@ const DesktopEntry *DesktopIndex::byId(const QString &id) const {
 const DesktopEntry *DesktopIndex::matchWindow(const QString &appId) const {
     if (appId.isEmpty()) return nullptr;
     const QString lower = appId.toLower();
-    // An app group's app wins over a host launcher with the same program id (a host chromium.desktop): the running
-    // window of the group app folds into the group app's pinned icon instead of showing a second one.
+    // The place is not known: an app group's app wins over a host launcher with the same program id (a host
+    // chromium.desktop), so the running window of the group app folds into the group app's pinned icon instead of
+    // showing a second one.
     for (const DesktopEntry &e : m_entries)
         if (!e.containerApp.isEmpty() && (e.startupWMClass.toLower() == lower || e.taosAppId.toLower() == lower)) return &e;
-    if (const DesktopEntry *e = byId(appId)) return e;
+    return match(appId, [](const DesktopEntry &) { return true; });
+}
+
+const DesktopEntry *DesktopIndex::match(const QString &appId, const std::function<bool(const DesktopEntry &)> &here) const {
+    const QString lower = appId.toLower();
+    if (const DesktopEntry *e = byId(appId); e && here(*e)) return e;
     for (const DesktopEntry &e : m_entries)
-        if (e.id.toLower() == lower) return &e;
+        if (here(e) && e.id.toLower() == lower) return &e;
     for (const DesktopEntry &e : m_entries)
-        if (!e.startupWMClass.isEmpty() && e.startupWMClass.toLower() == lower) return &e;
+        if (here(e) && !e.startupWMClass.isEmpty() && e.startupWMClass.toLower() == lower) return &e;
     for (const DesktopEntry &e : m_entries)
-        if (!e.taosAppId.isEmpty() && e.taosAppId.toLower() == lower) return &e;
+        if (here(e) && !e.taosAppId.isEmpty() && e.taosAppId.toLower() == lower) return &e;
     // org.gnome.Nautilus: the window says "nautilus" or the file is org.gnome.Nautilus
     for (const DesktopEntry &e : m_entries) {
         const QString last = e.id.section(QLatin1Char('.'), -1).toLower();
-        if (e.id.contains(QLatin1Char('.')) && last == lower) return &e;
+        if (here(e) && e.id.contains(QLatin1Char('.')) && last == lower) return &e;
     }
     for (const DesktopEntry &e : m_entries)
-        if (e.execBase().toLower() == lower) return &e;
+        if (here(e) && e.execBase().toLower() == lower) return &e;
     // Last resorts, for windows whose app id is only the product name ("Claude" for com.anthropic.Claude):
     // the entry's own name, then the last segment of its StartupWMClass or X-taOS-AppId.
     for (const DesktopEntry &e : m_entries)
-        if (e.name.toLower() == lower) return &e;
+        if (here(e) && e.name.toLower() == lower) return &e;
     for (const DesktopEntry &e : m_entries) {
+        if (!here(e)) continue;
         if (e.startupWMClass.contains(QLatin1Char('.')) && e.startupWMClass.section(QLatin1Char('.'), -1).toLower() == lower) return &e;
         if (e.taosAppId.contains(QLatin1Char('.')) && e.taosAppId.section(QLatin1Char('.'), -1).toLower() == lower) return &e;
     }
@@ -208,13 +215,16 @@ const DesktopEntry *DesktopIndex::matchWindow(const QString &appId) const {
 
 const DesktopEntry *DesktopIndex::matchWindowWithSandbox(const QString &appId, const QString &location) const {
     if (appId.isEmpty()) return nullptr;
-    const QString lower = appId.toLower();
-    // Prefer the copy that lives in the reported location: a host window and an app-group window of the
-    // same program each resolve to their own entry instead of folding into one.
-    if (!location.isEmpty()) {
-        for (const DesktopEntry &e : m_entries)
-            if (e.effectiveLocation() == location && (e.startupWMClass.toLower() == lower || e.taosAppId.toLower() == lower || e.id.toLower() == lower))
-                return &e;
-    }
-    return matchWindow(appId);
+    if (location.isEmpty()) return matchWindow(appId);
+    // A known place takes only a launcher of that place: none there means no launcher, never another place's.
+    if (location != QLatin1String("host"))
+        return match(appId, [&](const DesktopEntry &e) { return e.effectiveLocation() == location; });
+    // A process of this computer: its own launchers and web apps (a browser window here) first, then what
+    // reaches another machine through a program running here.
+    const auto kind = [](const DesktopEntry &e) { return taos::locationFromRaw(e.effectiveLocation()).kind; };
+    if (const DesktopEntry *e = match(appId, [&](const DesktopEntry &e) {
+            return kind(e) == taos::LocationKind::Host || kind(e) == taos::LocationKind::Web; }))
+        return e;
+    return match(appId, [&](const DesktopEntry &e) {
+        return kind(e) == taos::LocationKind::VM || kind(e) == taos::LocationKind::Remote; });
 }

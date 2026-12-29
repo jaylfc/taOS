@@ -1,0 +1,86 @@
+#!/bin/sh
+# taOS (KWin): capture a screen or region with Spectacle, also while monitors sleep.
+# Wakes sleeping (DPMS) monitors first and afterwards puts back to sleep only those that slept.
+# Arguments: [--no-limit] and the full spectacle command line. --no-limit is for a person who
+# draws a region: no time limit, and the monitors stay on.
+set -u
+
+SELF_DIR=$(dirname "$(readlink -f "$0")")
+
+dpms() { QT_QPA_PLATFORM=wayland timeout 5 kscreen-doctor --dpms "$@" 2>/dev/null; }
+# The monitors in state $1 (on or off) of the answer $2, one name per line. An answer has one line
+# per monitor: "dpms mode for screen DP-1: off".
+in_state() { printf '%s\n' "$2" | sed -n "s/^dpms mode for screen \(.*\): $1\$/\1/p"; }
+
+region=0
+if [ "${1:-}" = "--no-limit" ]; then
+    region=1
+    shift
+fi
+
+# Captures that run at the same time. Full-screen ones wait for each other (one that hangs is stopped
+# after 20 s). A region capture holds "region" while it runs and adds a line to it at its start and
+# its end, so that an older full-screen capture sees that a person used the display meanwhile.
+locks="${XDG_RUNTIME_DIR:-}/taos-screenshot"
+drawn() { wc -l < "$locks/region" 2>/dev/null; }
+before=""
+if [ -n "${XDG_RUNTIME_DIR:-}" ] && mkdir -p "$locks" && exec 8>>"$locks/region" 9>>"$locks/full"; then
+    if [ $region -eq 1 ]; then
+        flock -w 10 -s 8
+        echo start >&8
+    else
+        flock -w 45 9
+        before=$(drawn)
+    fi
+else
+    locks=""
+fi
+
+# A remote attach holds the display: leave its power state alone.
+slept=""
+if ! "$SELF_DIR/taos-display-attached" >/dev/null 2>&1; then
+    show=$(dpms show) && slept=$(in_state off "$show")
+fi
+if [ -n "$slept" ]; then
+    dpms on >/dev/null
+    i=0
+    while [ $i -lt 10 ]; do
+        [ -n "$(in_state off "$(dpms show)")" ] || break
+        i=$((i + 1))
+        [ $i -eq 10 ] || sleep 0.5
+    done
+fi
+
+if [ $region -eq 1 ]; then "$@" 8>&- 9>&-; else timeout 20 "$@" 8>&- 9>&-; fi
+rc=$?
+
+if [ -n "$locks" ]; then
+    if [ $region -eq 1 ]; then
+        echo end >&8
+    elif ! flock -n 8 || [ "$(drawn)" != "$before" ]; then
+        slept=""   # a person draws a region, or did: the monitors stay on
+    fi
+fi
+
+# Back to sleep, also after a failed capture. kscreen-doctor takes the monitors to leave alone, and
+# switches ALL of them when none is left, so it is only asked while one that slept is still there.
+if [ -n "$slept" ] && [ $region -eq 0 ]; then
+    show=$(dpms show) || show=""
+    there=0
+    set -- off
+    while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        if printf '%s\n' "$slept" | grep -qxF -- "$name"; then
+            there=1
+        else
+            set -- "$@" --dpms-excluded "$name"
+        fi
+    done <<EOF
+$(in_state 'o[nf]*' "$show")
+EOF
+    [ $there -eq 0 ] || dpms "$@" >/dev/null
+fi
+
+# A failed or timed out capture is reported to the journal.
+[ $rc -eq 0 ] || logger -t taos-screenshot "screenshot capture failed (exit $rc)"
+exit $rc

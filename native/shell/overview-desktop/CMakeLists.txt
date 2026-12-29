@@ -17,6 +17,8 @@ add_library(taosovd_core STATIC
     src/wallpaper.cpp src/wallpaper.h
     src/services.cpp src/services.h)
 target_include_directories(taosovd_core PUBLIC src)
+# taosqt/machinewords.h: the machine-naming rules the apps use, header only
+target_include_directories(taosovd_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../qt)
 # taosdock_core: desktop entries and the taos-window client; taosnotifyd_core: the desktop session file
 # reader; taosgreeter_core: the login screen's weather cache reader.
 target_link_libraries(taosovd_core PUBLIC taos_common taos_applaunch taos_localstats taosdock_core taosnotifyd_core taosgreeter_core

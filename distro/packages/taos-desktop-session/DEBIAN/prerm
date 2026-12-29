@@ -5,4 +5,14 @@ set -e
 # (removing a terminal did) took the login screen with it. The drop-in is only ever changed by
 # 'taos-desktop enable' and 'taos-desktop disable', or cleared by purge when it points at nothing.
 # A running greeter or session is never stopped.
+# Network: a takeover that has proven itself stays (NetworkManager was marked as installed by hand, so
+# it is not removed with us). One that has not been checked yet is put back, files only, nothing live.
+root=${DPKG_ROOT:-${TAOS_ROOT:-}}
+case "$1" in
+    remove|deconfigure)
+        if [ -x "$root/usr/sbin/taos-network" ]; then
+            TAOS_ROOT="$root" "$root/usr/sbin/taos-network" adopt-release >/dev/null 2>&1 || true
+        fi
+        ;;
+esac
 exit 0

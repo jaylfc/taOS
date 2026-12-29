@@ -82,6 +82,8 @@ def reset():
             sse_delay_ms=0,
             os_ids={},      # client id -> row id (POST /api/notifications/os is idempotent on it)
             os_posts=0,     # every POST that reached the handler, duplicates included
+            this_computer=None,  # the who-am-I answer; None is an older controller (404)
+            identity=None,       # set: rows carry identity fields, as a newer controller sends them
         )
         fake_transfers.reset(state)
         fake_providers.reset(state)
@@ -90,6 +92,26 @@ def reset():
 def fx(name):
     with open(os.path.join(FIX, name), encoding="utf-8") as f:
         return f.read()
+
+
+def ids(name):
+    """The identity fields a newer controller puts on a row about *name*; none from an older one."""
+    who = state.get("identity")
+    if not who:
+        return {}
+    if name in ("", "local", "controller"):
+        return dict(who)
+    return dict(device_id="worker:%s:aaaa" % name, device_name=name, is_controller=False)
+
+
+def set_sitting(body):
+    """{"controller": its name, "here": a worker's name, "" for the controller, or None}."""
+    state["identity"] = dict(device_id="dl-1111111111111111", device_name=body["controller"], is_controller=True)
+    here = body.get("here")
+    who = dict(device_id=None, device_name=None, is_controller=None)
+    if here is not None:
+        who = ids(here)
+    state["this_computer"] = dict(who, controller=state["identity"])
 
 
 class H(BaseHTTPRequestHandler):
@@ -215,11 +237,13 @@ class H(BaseHTTPRequestHandler):
             reset()
         with lock:
             for k in ("delay_ms", "delay_path", "heartbeat_ms", "bearer", "me_cookie_only",
-                      "snapshot_delay_ms", "sse_delay_ms"):
+                      "snapshot_delay_ms", "sse_delay_ms", "this_computer"):
                 if k in b:
                     state[k] = b[k]
             fake_transfers.control(state, b)
             fake_providers.control(state, b)
+            if "sitting" in b:
+                set_sitting(b["sitting"])
             if "fail" in b:
                 state["fail"] = [b["fail"]] if b["fail"] else []
             if b.get("expire"):
@@ -277,6 +301,8 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"user": {"id": "local", "username": "local", "is_admin": True, "via": "local_token"}})
         if path in simple:
             return self.send_json(fx(simple[path]))
+        if path == "/api/cluster/this-computer" and state["this_computer"] is not None:
+            return self.send_json(state["this_computer"])
         if path == "/api/notifications":
             rows = list(state["notifications"])
             if q.get("unread_only") == "true":

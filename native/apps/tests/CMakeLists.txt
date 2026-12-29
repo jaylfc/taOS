@@ -18,7 +18,7 @@ function(taos_apps_test name)
   # the apps' own QML, at the same resource prefix the real executables use
   qt_add_resources(${name} "${name}_notifications" PREFIX "/my.taos.notifications" BASE ${APPS_DIR}/notifications
     FILES ${APPS_DIR}/notifications/Main.qml ${APPS_DIR}/notifications/NotificationRow.qml
-          ${APPS_DIR}/notifications/FilterMenu.qml)
+          ${APPS_DIR}/notifications/FilterMenu.qml ${APPS_DIR}/notifications/EarlierPage.qml)
   qt_add_resources(${name} "${name}_decisions" PREFIX "/my.taos.decisions" BASE ${APPS_DIR}/decisions
     FILES ${APPS_DIR}/decisions/Main.qml ${APPS_DIR}/decisions/OptionRow.qml ${APPS_DIR}/decisions/DecisionCard.qml
           ${APPS_DIR}/decisions/ArchiveCard.qml ${APPS_DIR}/decisions/RequestCards.qml ${APPS_DIR}/decisions/DecisionSide.qml)
@@ -49,6 +49,8 @@ target_link_libraries(taos-apps-seed-session PRIVATE taosqt)
 # install-apps.sh discovers apps from desktop files (adding an app = add its folder).
 add_test(NAME apps_registration COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test-app-registration.sh ${CMAKE_CURRENT_SOURCE_DIR}/../install-apps.sh ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
+# An upgrade over the separate Providers app: one launcher entry, nothing of the old app left once Models is there.
+add_test(NAME apps_install_providers_upgrade COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test-install-providers-upgrade.sh ${CMAKE_CURRENT_SOURCE_DIR}/../install-apps.sh)
 # install-apps.sh --runpath: an installed binary must not point into a build directory.
 add_test(NAME install-apps-runpath COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test-install-runpath.sh ${CMAKE_CURRENT_SOURCE_DIR}/../install-apps.sh)
 add_test(NAME set-runpath COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test-set-runpath.sh ${CMAKE_CURRENT_SOURCE_DIR}/../../set-runpath.cmake)

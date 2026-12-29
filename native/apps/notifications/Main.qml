@@ -27,6 +27,7 @@ TaosWindow {
     property bool toastIsError: false
     readonly property bool phone: Look.phoneRoom(width)
     property bool undoShown: false
+    property bool historyOpen: false
     readonly property bool clearPillOn: clearPill.item !== null && clearPill.item.enabled
     readonly property bool filtered: feed.levelFilter !== "" || feed.sourceFilter !== "" || feed.unreadOnly
     connectionText: Taos.client.connectionState === Client.Reconnecting ? qsTr("Can't reach the controller. Retrying.") : ""
@@ -91,6 +92,17 @@ TaosWindow {
     }
     Timer { id: toastTimer; interval: 4000; onTriggered: win.toastText = "" }
 
+    function openHistory(byKeys) {
+        historyOpen = true
+        historyPage.opened(byKeys)
+    }
+    function closeHistory(byKeys) {
+        historyOpen = false
+        historyButton.forceActiveFocus(byKeys ? Qt.TabFocusReason : Qt.PopupFocusReason)
+    }
+    // signed out: the next person must not see these
+    onSignedInChanged: if (!signedIn) { historyOpen = false; historyPage.forget() }
+
     Backdrop { anchors.fill: parent }
 
     SignInForm { anchors.fill: parent; visible: !win.signedIn; appName: qsTr("Notifications") }
@@ -98,70 +110,105 @@ TaosWindow {
     ColumnLayout {
         anchors.fill: parent
         anchors.topMargin: win.connectionText.length > 0 ? 32 : 0
-        visible: win.signedIn
+        visible: win.signedIn && !win.historyOpen
         spacing: 0
 
-        // ---- the head: one line on the page, as wide as the list ----------------------
+        // ---- the head: on the page, as wide as the list -------------------------------
+        // One line. When the title at its smallest size does not fit beside the buttons
+        // (a narrow window, a wide font, a long word), the buttons go to a line below.
         Item {
             Layout.fillWidth: true
             Layout.preferredHeight: head.height + 14
-            RowLayout {
+            // never shown: how wide the title is at the smallest size it may take
+            TaosText {
+                id: titleSmallest
+                visible: false
+                text: pageTitle.text
+                font.pixelSize: pageTitle.minimumPixelSize
+                font.weight: pageTitle.font.weight
+                Accessible.ignored: true
+            }
+            GridLayout {
                 id: head
                 objectName: "filterColumn"
+                readonly property real titleNeeds: pageTitle.Layout.leftMargin + Math.ceil(titleSmallest.implicitWidth) + 1
+                                                   + (pausedChip.visible ? pausedChip.implicitWidth + titleLine.spacing : 0)
+                readonly property bool twoLines: width < titleNeeds + columnSpacing + actions.implicitWidth
                 x: (parent.width - width) / 2
                 y: 8
                 width: Math.min(parent.width - 24, 680)
-                spacing: 8
-                TaosText {
-                    objectName: "pageTitle"
+                columns: twoLines ? 1 : 2
+                columnSpacing: 8
+                rowSpacing: 6
+                RowLayout {
+                    id: titleLine
                     Layout.fillWidth: true
-                    Layout.maximumWidth: implicitWidth
-                    Layout.leftMargin: win.phone ? 8 : 4
-                    text: qsTr("Notifications")
-                    font.pixelSize: win.phone ? Look.phoneTitle : 26
-                    font.weight: Font.Bold
-                    // a small window with the chip and both buttons: smaller, never cut
-                    fontSizeMode: Text.HorizontalFit
-                    minimumPixelSize: Look.heading
-                    Accessible.ignored: false
-                    Accessible.role: Accessible.Heading
-                    Accessible.name: text
-                    Accessible.description: feed.unreadCount > 0 ? qsTr("%1 unread").arg(feed.unreadCount) : ""
+                    spacing: 8
+                    TaosText {
+                        id: pageTitle
+                        objectName: "pageTitle"
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: implicitWidth
+                        Layout.leftMargin: win.phone ? 8 : 4
+                        text: qsTr("Notifications")
+                        font.pixelSize: win.phone ? Look.phoneTitle : 26
+                        font.weight: Font.Bold
+                        // beside the buttons in a small window: smaller, never cut (then two lines)
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: Look.cardTitle
+                        Accessible.ignored: false
+                        Accessible.role: Accessible.Heading
+                        Accessible.name: text
+                        Accessible.description: feed.unreadCount > 0 ? qsTr("%1 unread").arg(feed.unreadCount) : ""
+                    }
+                    Chip {
+                        id: pausedChip
+                        objectName: "pausedChip"
+                        visible: feed.running && feed.loaded && !feed.live
+                        text: qsTr("paused")
+                        tone: "warning"
+                        accessibleName: qsTr("live updates paused")
+                    }
+                    Item { Layout.fillWidth: true }
                 }
-                Chip {
-                    objectName: "pausedChip"
-                    visible: feed.running && feed.loaded && !feed.live
-                    text: qsTr("paused")
-                    tone: "warning"
-                    accessibleName: qsTr("live updates paused")
-                }
-                Item { Layout.fillWidth: true }
-                // on a phone this is a line of the menu
-                Loader {
-                    id: clearPill
-                    active: !win.phone
-                    visible: active
-                    sourceComponent: PillButton {
-                        objectName: "clearAll"
-                        big: true
-                        text: win.filtered ? qsTr("Clear these") : qsTr("Clear all")
-                        enabled: feed.clearableCount > 0
-                        // while the bar is shown, Undo is the next stop
-                        KeyNavigation.tab: win.undoShown ? undoButton : null
-                        onClicked: {
-                            const byKeys = visualFocus   // read first: the pill goes off and loses it
-                            feed.clearAll()
-                            if (byKeys && win.undoShown) undoButton.forceActiveFocus(Qt.TabFocusReason)
+                RowLayout {
+                    id: actions
+                    Layout.alignment: Qt.AlignRight
+                    spacing: 8
+                    // on a phone this is a line of the menu
+                    Loader {
+                        id: clearPill
+                        active: !win.phone
+                        visible: active
+                        sourceComponent: PillButton {
+                            objectName: "clearAll"
+                            big: true
+                            text: win.filtered ? qsTr("Clear these") : qsTr("Clear all")
+                            enabled: feed.clearableCount > 0
+                            // while the bar is shown, Undo is the next stop
+                            KeyNavigation.tab: win.undoShown ? undoButton : null
+                            onClicked: {
+                                const byKeys = visualFocus   // read first: the pill goes off and loses it
+                                feed.clearAll()
+                                if (byKeys && win.undoShown) undoButton.forceActiveFocus(Qt.TabFocusReason)
+                            }
                         }
                     }
-                }
-                RoundButton {
-                    id: filterButton
-                    objectName: "filterButton"
-                    glyph: "filter"
-                    primary: win.filtered
-                    accessibleName: win.filtered ? qsTr("Show only some, on") : qsTr("Show only some")
-                    onClicked: { filterMenu.byKeyboard = visualFocus; filterMenu.open() }
+                    RoundButton {
+                        id: historyButton
+                        objectName: "earlierButton"
+                        glyph: "clock"
+                        accessibleName: qsTr("History")
+                        onClicked: win.openHistory(visualFocus)
+                    }
+                    RoundButton {
+                        id: filterButton
+                        objectName: "filterButton"
+                        glyph: "filter"
+                        primary: win.filtered
+                        accessibleName: win.filtered ? qsTr("Show only some, on") : qsTr("Show only some")
+                        onClicked: { filterMenu.byKeyboard = visualFocus; filterMenu.open() }
+                    }
                 }
             }
         }
@@ -285,6 +332,16 @@ TaosWindow {
         }
     }
 
+    EarlierPage {
+        id: historyPage
+        anchors.fill: parent
+        anchors.topMargin: win.connectionText.length > 0 ? 32 : 0
+        visible: win.signedIn && win.historyOpen
+        store: feed
+        phone: win.phone
+        onBack: (byKeys) => win.closeHistory(byKeys)
+    }
+
     FilterMenu {
         id: filterMenu
         store: feed
@@ -297,7 +354,8 @@ TaosWindow {
     Rectangle {
         id: undoBar
         objectName: "undoBar"
-        visible: win.signedIn && win.undoShown
+        // it belongs to the list: not over the history
+        visible: win.signedIn && win.undoShown && !win.historyOpen
         anchors { bottom: parent.bottom; bottomMargin: 16; horizontalCenter: parent.horizontalCenter }
         width: undoRow.implicitWidth + 24
         height: undoRow.implicitHeight + 12
@@ -320,10 +378,10 @@ TaosWindow {
             PillButton {
                 id: undoButton
                 objectName: "undoClear"
-                // after Clear all, then on to the filter button; the pill leads here, so the
+                // after Clear all, then on along the head; the pill leads here, so the
                 // ordinary Tab round does not stop here a second time
                 focusPolicy: win.clearPillOn ? Qt.ClickFocus : Qt.StrongFocus
-                KeyNavigation.tab: win.clearPillOn ? filterButton : null
+                KeyNavigation.tab: win.clearPillOn ? historyButton : null
                 big: true
                 text: qsTr("Undo")
                 onClicked: feed.undoClear()

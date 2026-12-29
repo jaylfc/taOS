@@ -22,20 +22,29 @@ bool BtEntry::isAudio() const {
     return hasAudioUuid(uuids);
 }
 
+static QString stateWords(const BtEntry &e) {
+    if (e.busy) return QObject::tr("working");
+    if (e.paired) return e.connected ? QObject::tr("connected") : QObject::tr("not connected");
+    return QObject::tr("nearby, not paired");
+}
+
 QString BtModel::describe(const BtEntry &e) {
-    QStringList p;
-    p << e.name;
-    if (e.busy) p << QObject::tr("working");
-    else if (e.paired) p << (e.connected ? QObject::tr("connected") : QObject::tr("not connected"));
-    else p << QObject::tr("nearby, not paired");
+    QStringList p{e.name, stateWords(e)};
     if (e.battery >= 0) p << QObject::tr("battery %1 percent").arg(e.battery);
     return p.join(QStringLiteral(", "));
+}
+
+QString BtModel::detail(const BtEntry &e) {
+    QString s = stateWords(e);
+    if (!s.isEmpty()) s[0] = s.at(0).toUpper();
+    if (e.battery >= 0) s += QStringLiteral(", ") + QObject::tr("battery %1 %").arg(e.battery);
+    return s;
 }
 
 QHash<int, QByteArray> BtModel::roleNames() const {
     return {{PathRole, "path"}, {NameRole, "name"}, {PairedRole, "paired"}, {ConnectedRole, "connected"},
             {BatteryRole, "battery"}, {BusyRole, "busy"}, {RssiRole, "rssi"}, {DescriptionRole, "description"},
-            {IconRole, "icon"}, {AddressRole, "address"}, {AudioRole, "audio"}, {UuidsRole, "uuids"}, {ModaliasRole, "modalias"}};
+            {IconRole, "icon"}, {AddressRole, "address"}, {AudioRole, "audio"}, {UuidsRole, "uuids"}, {ModaliasRole, "modalias"}, {DetailRole, "detail"}};
 }
 
 QVariant BtModel::data(const QModelIndex &i, int role) const {
@@ -50,6 +59,7 @@ QVariant BtModel::data(const QModelIndex &i, int role) const {
     case BusyRole: return e.busy;
     case RssiRole: return e.rssi;
     case DescriptionRole: return describe(e);
+    case DetailRole: return detail(e);
     case IconRole: return e.icon;
     case AddressRole: return e.address;
     case AudioRole: return e.isAudio();

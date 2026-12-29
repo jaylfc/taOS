@@ -62,7 +62,6 @@ void ActivityEngine::setProjectId(const QString &id)
     m_gap.stop();
     m_entries.clear();
     m_names.clear();
-    m_alias.clear();
     m_askedNames.clear();
     m_limit = FirstLimit;
     m_filterPerson.clear();
@@ -211,7 +210,7 @@ void ActivityEngine::fetchNames()
         c->http(u"GET"_s, u"/api/agents/registry"_s)->then(this, [this, gen, members](const Taos::Result &reg) {
             if (gen != m_gen)
                 return;
-            applyNames(members, reg.ok() ? reg.value.toArray() : QJsonArray());
+            m_names.set(members, reg.ok() ? reg.value.toArray() : QJsonArray());
             m_namesInFlight = false;
             m_namesLoaded = true;
             rebuild();
@@ -221,40 +220,12 @@ void ActivityEngine::fetchNames()
     });
 }
 
-void ActivityEngine::applyNames(const QJsonArray &members, const QJsonArray &registry)
-{
-    m_names.clear();
-    m_alias.clear();
-    for (const QJsonValue &v : registry) {
-        const QJsonObject o = v.toObject();
-        const QString id = o.value(u"canonical_id"_s).toString();
-        const QString handle = o.value(u"handle"_s).toString();
-        const QString display = o.value(u"display_name"_s).toString();
-        if (id.isEmpty())
-            continue;
-        m_names.insert(id, !display.isEmpty() ? display : !handle.isEmpty() ? handle : tr("Unknown"));
-        if (!handle.isEmpty() && handle != id)
-            m_alias.insert(handle, id);
-    }
-    for (const QJsonValue &v : members) {
-        // no route gives the name of a member the registry does not know; an id is never shown
-        const QString id = v.toObject().value(u"member_id"_s).toString();
-        if (!id.isEmpty() && !m_names.contains(personKey(id)))
-            m_names.insert(id, tr("A project member"));
-    }
-}
-
-QString ActivityEngine::personKey(const QString &actorId) const { return m_alias.value(actorId, actorId); }
+QString ActivityEngine::personKey(const QString &actorId) const { return m_names.key(actorId); }
 
 QString ActivityEngine::personName(const QString &actorId) const
 {
-    const QString key = personKey(actorId);
-    if (!m_personId.isEmpty() && key == personKey(m_personId))
-        return tr("You");
-    const auto it = m_names.constFind(key);
-    if (it != m_names.constEnd())
-        return it.value();
-    return tr("Unknown");
+    const QString name = m_names.name(actorId, m_personId);
+    return name.isEmpty() ? tr("Unknown") : name;
 }
 
 void ActivityEngine::onReply(const QVariantMap &reply)
@@ -270,7 +241,7 @@ void ActivityEngine::onReply(const QVariantMap &reply)
         e.actorId = m.value(u"actor_id"_s).toString();
         e.kind = m.value(u"kind"_s).toString();
         e.cardId = m.value(u"payload"_s).toMap().value(u"task_id"_s).toString();
-        if (m_namesLoaded && !m_names.contains(personKey(e.actorId)) && !m_askedNames.contains(e.actorId)) {
+        if (m_namesLoaded && !m_names.knows(e.actorId) && !m_askedNames.contains(e.actorId)) {
             m_askedNames.insert(e.actorId);
             stranger = true;
         }

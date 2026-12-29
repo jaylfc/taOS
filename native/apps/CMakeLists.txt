@@ -28,6 +28,7 @@ add_compile_definitions(QT_DISABLE_DEPRECATED_BEFORE=0x060800 QT_NO_CAST_FROM_AS
 # common first (other apps link it), tests last, and activity/settings stay out
 # because CI builds them as separate projects.
 add_subdirectory(common)
+include(common/files/files.cmake)   # the file parts, for the apps that show files
 file(GLOB _app_cmake CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*/CMakeLists.txt")
 set(_apps "")
 foreach(_cm IN LISTS _app_cmake)

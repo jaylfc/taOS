@@ -26,7 +26,11 @@ an app should not require editing the shared installer or screenshot lists.
    finds with those two arguments. `projects` is run with a `quick` third
    argument in CI (its default is the full matrix); an app that needs different
    arguments keeps an explicit line in `native/ci/shots.sh`. Apps with no shot
-   script (for example `taostask`, `setup`) are skipped, not failed.
+   script (for example `taostask`, `setup`) are skipped, not failed. The Store
+   also has `store/tests/shots_states.sh <apps-build> <out-dir> [WxH ...]`
+   (build the `store_shots` target first), which draws every state of the page,
+   dark and light; its look is described in `PARITY-store.md`. The pictures are
+   drawn in Inter, taken from `STORE_SHOTS_FONT_DIR` (default `~/.fonts`).
 6. **Parity file**: add `native/apps/PARITY-<name>.md` describing what the
    native app matches and what is intentionally different.
 

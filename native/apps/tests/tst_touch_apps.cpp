@@ -85,6 +85,17 @@ private Q_SLOTS:
         QObject *menu = m_win->findChild<QObject *>(u"filterMenu"_s);
         QVERIFY(menu && waitFor([&] { return menu->property("opened").toBool(); }));
         TOUCH_SHEET_PAGE(m_win, "notifications", u"filter-menu"_s);
+        // the third page: the history
+        QMetaObject::invokeMethod(menu, "close");
+        QVERIFY(waitFor([&] { return !menu->property("visible").toBool(); }));
+        QQuickItem *clock = nullptr;
+        QVERIFY(waitFor([&] {
+            clock = findItem(m_win->contentItem(), [](QQuickItem *i) { return i->objectName() == u"earlierButton"_s && i->isVisible(); });
+            return clock != nullptr;
+        }));
+        QMetaObject::invokeMethod(clock, "clicked");
+        QVERIFY(waitFor([&] { return shows(u"historyList"_s); }));
+        TOUCH_PAGE(m_win, "notifications", u"history"_s);
     }
 
     void decisions_data()

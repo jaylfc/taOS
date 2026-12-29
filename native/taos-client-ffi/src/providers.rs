@@ -28,6 +28,7 @@ pub async fn run(c: &Client, op: &str, args: Value) -> Result<Value> {
                 kind: arg_str(&args, "type")?.to_string(),
                 url: opt_str(&args, "url"),
                 api_key_secret: opt_str(&args, "api_key_secret"),
+                priority: args.get("priority").and_then(Value::as_i64),
             };
             to_value(&p.add(&new).await?)
         }

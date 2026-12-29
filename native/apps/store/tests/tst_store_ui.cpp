@@ -556,6 +556,8 @@ private Q_SLOTS:
         for (const QSize &sz : sizes)
             for (const Page &p : pages) {
                 m_win->resize(sz);
+                // the offscreen pointer rests on the window's close button, whose tooltip would lie over the page's first line
+                QTest::mouseMove(m_win, QPoint(sz.width() / 2, sz.height() - 2));
                 m_win->setProperty("query", QString());
                 m_win->setProperty("section", p.section);
                 m_win->setProperty("detailId", p.detail);

@@ -12,7 +12,7 @@ namespace DockCli {
 
 bool isCommand(const QString &w) {
     return w == QLatin1String("get") || w == QLatin1String("set") || w == QLatin1String("pin") || w == QLatin1String("unpin") || w == QLatin1String("list")
-        || isZoneCommand(w);
+        || isZoneCommand(w) || isSectionCommand(w);
 }
 
 static QString normId(QString id) {
@@ -26,6 +26,7 @@ int run(const QStringList &a, const QString &configPath, QString *out, QString *
     DockConfigFile::read(path, &c);   // missing file: defaults
     const QString cmd = a.value(0);
     if (isZoneCommand(cmd)) return runZones(a, path, out, err);
+    if (isSectionCommand(cmd)) return runSections(a, path, out, err);
     auto fail = [&](const QString &m) { *err += m + QLatin1Char('\n'); return 1; };
     if (cmd == QLatin1String("get")) {
         if (a.size() >= 2) {
@@ -69,7 +70,7 @@ int run(const QStringList &a, const QString &configPath, QString *out, QString *
         }
         return 0;
     }
-    return fail(QStringLiteral("usage: taos-dock [run] | get [key] | set <key> <value> | pin <id> | unpin <id> | list | zones [--json] | zone <verb> ..."));
+    return fail(QStringLiteral("usage: taos-dock [run] | get [key] | set <key> <value> | pin <id> | unpin <id> | list | zones [--json] | zone <verb> ... | sections [--json] | section <verb> ..."));
 }
 
 }  // namespace DockCli

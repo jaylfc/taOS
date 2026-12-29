@@ -14,12 +14,13 @@
 
 #include "taosqt/client.h"
 #include "taosqt/livequery.h"
+#include "taosqt/machines.h"
 #include "taosqt/session.h"
 
 namespace Taos::Apps {
 
 /// The list the window shows: text search, state and device filters, optional
-/// grouping by device (this device first, then by device name), then by name.
+/// grouping by machine (this computer first, then the controller, then by name), then by name.
 /// Adds the virtual roles `title`, `deviceName`, `deviceKind`, `deviceReach`,
 /// `busy` (the action in flight, or ""), `actionError` and `ownerLabel`.
 class AgentProxy : public QSortFilterProxyModel
@@ -35,7 +36,11 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
     int roleOf(const char *name) const;
-    static QString deviceLabel(const QVariantMap &device);
+    /// The shared words for machines; the list follows when they change.
+    void setMachines(Taos::Machines *m);
+    QString deviceLabel(const QVariantMap &device) const;
+    /// Sorts before by name: this computer 0, the controller 1, every other 2.
+    int deviceRank(const QVariantMap &device) const;
 
 protected:
     bool lessThan(const QModelIndex &l, const QModelIndex &r) const override;
@@ -43,6 +48,7 @@ protected:
 
 private:
     QVariant src(int sourceRow, const char *role) const;
+    QPointer<Taos::Machines> m_machines;
     QString m_text, m_state, m_device;
     bool m_group = false;
     QHash<QString, QString> m_busy, m_errors;
@@ -68,13 +74,15 @@ class AgentDirectory : public QObject
     Q_PROPERTY(QString stateFilter READ stateFilter WRITE setStateFilter NOTIFY viewChanged)
     Q_PROPERTY(QString deviceFilter READ deviceFilter WRITE setDeviceFilter NOTIFY viewChanged)
     Q_PROPERTY(bool groupByDevice READ groupByDevice WRITE setGroupByDevice NOTIFY viewChanged)
-    /// Device names present in the list (empty string is this device), for the filter.
+    /// The machines present in the list ("@local" is the controller), for the filter.
     Q_PROPERTY(QVariantList devices READ devices NOTIFY stateChanged)
     Q_PROPERTY(QVariantMap stateCounts READ stateCounts NOTIFY stateChanged)
     /// Bumped whenever the rows change, so QML bindings that call agent() re-run.
     Q_PROPERTY(int revision READ revision NOTIFY stateChanged)
     Q_PROPERTY(QVariantMap taosAgent READ taosAgent NOTIFY taosAgentChanged)
     Q_PROPERTY(bool canMessage READ canMessage CONSTANT)
+    /// What the controller itself is called, "this computer" beside it when sat at.
+    Q_PROPERTY(QString controllerLabel READ controllerLabel NOTIFY stateChanged)
     Q_PROPERTY(QString controllerUrl READ controllerUrl CONSTANT)
     Q_PROPERTY(QVariantList activity READ activity NOTIFY activityChanged)
     Q_PROPERTY(QString activityState READ activityState NOTIFY activityChanged)
@@ -109,6 +117,7 @@ public:
     QVariantMap taosAgent() const { return m_taos; }
     bool canMessage() const;
     QString controllerUrl() const;
+    QString controllerLabel() const;
     QVariantList activity() const { return m_activity; }
     QString activityState() const { return m_activityState; }
 
@@ -145,6 +154,7 @@ Q_SIGNALS:
 private:
     Taos::Client *client() const;
     void ensureQuery();
+    void machinesChanged();
     void onFailed(const Taos::Error &e);
     void onLoaded();
     void loadTaosAgent();
@@ -152,6 +162,7 @@ private:
 
     QPointer<Taos::Client> m_client;
     QPointer<Taos::Session> m_session;
+    QPointer<Taos::Machines> m_machines;
     Taos::LiveQuery *m_query = nullptr;
     AgentProxy *m_proxy;
     QTimer m_poll;

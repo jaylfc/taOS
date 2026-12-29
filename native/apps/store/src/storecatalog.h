@@ -17,7 +17,7 @@ namespace Taos::Store {
 QStringList sectionIds();
 
 /// One controller entry as the Store shows it. Unknown fields are ignored; missing ones get defaults.
-/// Keys: id name kind section category type version description tagline icon letter installed state
+/// Keys: id name kind section category type version description tagline summary ramText icon letter installed state
 /// updateAvailable upstreamVersion installMethod runtime needsDocker runtimeText ramMb diskMb sizeText license
 /// weightsLicense licenseClass repo stars variants fit fitText url host webapp
 QVariantMap normalizeServerEntry(const QJsonObject &o);

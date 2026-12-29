@@ -5,7 +5,7 @@ import Taos.Apps 1.0
 
 // One person or agent in a list: avatar, name, one status line, the time, a new-count badge or a dot, and
 // optional labels [{text, tone}]. A long name or status ends in "..."; a label that does not fit is left out
-// whole, never cut. Return, Enter, Space and a click choose the row. `problem` writes the status in the danger
+// whole, never cut. With `wrapWords` the name and status take a second line first. Return, Enter, Space and a click choose the row. `problem` writes the status in the danger
 // colour and bold; an offline row stays quiet.
 C.ItemDelegate {
     id: root
@@ -24,13 +24,15 @@ C.ItemDelegate {
     property string glyph: ""
     property url picture: ""
     property bool person: false
+    property bool wrapWords: false        // for words that must not be cut off, such as which computer
     readonly property bool touch: Look.phoneRoom(Window.width)
     readonly property bool quiet: offline || !enabled
     readonly property string countText: newCount > 99 ? "99+" : String(newCount)
     readonly property string labelText: labels.map(function (l) { return l.text }).join(", ")
 
     implicitWidth: 312
-    implicitHeight: (touch ? 44 + 20 : 38 + 16)
+    // only a second line makes the row taller
+    implicitHeight: Math.max(touch ? 44 + 20 : 38 + 16, words.implicitHeight > 41 ? words.implicitHeight + 13 : 0)
     padding: 0
     topPadding: 0; bottomPadding: 0
     hoverEnabled: true
@@ -78,7 +80,7 @@ C.ItemDelegate {
             spacing: 1
             Item {
                 width: parent.width
-                height: 20
+                height: root.wrapWords ? Math.max(20, who.contentHeight) : 20
                 TaosText {
                     id: who
                     objectName: "personName"
@@ -86,7 +88,8 @@ C.ItemDelegate {
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.name
                     elide: Text.ElideRight
-                    maximumLineCount: 1
+                    wrapMode: root.wrapWords ? Text.Wrap : Text.NoWrap
+                    maximumLineCount: root.wrapWords ? 2 : 1
                     font.pixelSize: root.touch ? Look.bodyLarge : Look.body
                     font.weight: Font.DemiBold
                     color: root.quiet ? Look.textTertiary : Look.text
@@ -122,14 +125,16 @@ C.ItemDelegate {
             }
             Item {
                 width: parent.width
-                height: 20
+                height: root.wrapWords ? Math.max(20, line.contentHeight) : 20
                 TaosText {
+                    id: line
                     objectName: "personStatus"
                     width: parent.width - (mark.width > 0 ? mark.width + 8 : 0)
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.status.replace(/\s*\n\s*/g, " ")
                     elide: Text.ElideRight
-                    maximumLineCount: 1
+                    wrapMode: root.wrapWords ? Text.Wrap : Text.NoWrap
+                    maximumLineCount: root.wrapWords ? 2 : 1
                     font.pixelSize: Look.line
                     font.weight: root.problem || root.attention || root.newCount > 0 ? Font.DemiBold : Font.Normal
                     color: root.quiet ? Look.textTertiary : root.problem ? Look.danger : root.attention ? Look.accent

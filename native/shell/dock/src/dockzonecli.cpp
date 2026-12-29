@@ -7,6 +7,7 @@
 #include <QJsonObject>
 
 #include "dockconfig.h"
+#include "docksections.h"
 
 namespace DockCli {
 
@@ -44,6 +45,7 @@ int runZones(const QStringList &a, const QString &path, QString *out, QString *e
         bool num = false;
         const int to = a.at(3).toInt(&num);
         ok = num ? DockZones::move(&c.zones, zone, to, &e) : (e = QStringLiteral("a zone position is a number"), false);
+        if (ok) DockSections::followZones(&c);
     } else if (verb == QLatin1String("add") && (a.size() == 4 || a.size() == 5)) {
         bool num = true;
         const int at = a.size() == 5 ? a.at(4).toInt(&num) : -1;
