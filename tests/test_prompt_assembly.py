@@ -1,4 +1,3 @@
-import pytest
 from tinyagentos.prompt_assembly import assemble_system_prompt, STRICT_READ_DIRECTIVE
 
 class _Agent:
