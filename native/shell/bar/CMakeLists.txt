@@ -18,7 +18,7 @@ add_library(taosbar_core STATIC
     src/soundengine.cpp src/soundengine.h
     src/battery.cpp src/battery.h
     src/launcher.cpp src/launcher.h
-    src/systemmenu.cpp src/systemmenu.h
+    src/systemmenu.cpp src/systemmenu.h src/systemdeps.cpp src/systemrecent.cpp
     src/workspaces.cpp src/workspaces.h)
 target_include_directories(taosbar_core PUBLIC src)
 target_link_libraries(taosbar_core PUBLIC taos_common taosdisplay_core Qt6::Core Qt6::Gui Qt6::DBus Qt6::Network PkgConfig::PULSE)
