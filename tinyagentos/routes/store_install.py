@@ -472,6 +472,11 @@ async def _legacy_install(request: Request, body: dict, app_id: str | None, targ
                 status_code=400,
             )
 
+    # The manifest's default target counts only when the request leaves the key
+    # out: an empty or "local" target means this controller.
+    raw_target = body["target_remote"] if "target_remote" in body else install_config.get("target_remote")
+    chosen_remote: str | None = raw_target if raw_target and raw_target != "local" else None
+
     # tsk-rb2dxa: docker and pip install on the CONTROLLER only today (the
     # packaged installers below run DockerInstaller/PipInstaller and `compose
     # up` here, with no regard to the requested target). A non-local target
@@ -481,8 +486,7 @@ async def _legacy_install(request: Request, body: dict, app_id: str | None, targ
     # remote, rkllama via resolve_rkllama_url) are untouched. Only here is the
     # backend final: without a manifest it comes from the request's metadata.
     if backend in ("docker", "pip"):
-        _raw_target = body.get("target_remote") or install_config.get("target_remote") or ""
-        if _raw_target and _raw_target != "local":
+        if chosen_remote:
             return JSONResponse(
                 {
                     "reason": "target_not_supported",
@@ -496,9 +500,7 @@ async def _legacy_install(request: Request, body: dict, app_id: str | None, targ
             RkllamaInstaller,
             resolve_rkllama_url,
         )
-        raw_remote = body.get("target_remote") or install_config.get("target_remote") or ""
-        _target_remote: str | None = raw_remote if raw_remote and raw_remote != "local" else None
-        rkllama_url = resolve_rkllama_url(_target_remote)
+        rkllama_url = resolve_rkllama_url(chosen_remote)
         variant_id = body.get("variant_id")
         variants = list(getattr(manifest, "variants", []) or [])
         chosen_variant: dict | None = None
@@ -543,8 +545,7 @@ async def _legacy_install(request: Request, body: dict, app_id: str | None, targ
             return JSONResponse(
                 {"error": "admin_password is required for LXC installs"}, status_code=400
             )
-        raw_remote = body.get("target_remote") or install_config.get("target_remote") or ""
-        _target_remote = raw_remote if raw_remote and raw_remote != "local" else None
+        _target_remote = chosen_remote
         if _target_remote:
             try:
                 import tinyagentos.containers as containers
@@ -784,6 +785,30 @@ async def install_progress_by_id(request: Request, install_id: str):
     return JSONResponse(entry.to_dict())
 
 
+async def _legacy_install_tracked(
+    progress, install_id: str, request: Request, body: dict,
+    app_id: str | None, target_remote: str | None,
+) -> JSONResponse:
+    """``_legacy_install``, ending the progress entry the way the answer went."""
+    try:
+        response = await _legacy_install(request, body, app_id, target_remote)
+    except Exception:
+        progress.finish(install_id, success=False, error="install failed")
+        raise
+    # Best-effort read of the answer: JSONResponse defaults to 200 on success,
+    # and a refusal's own message goes into the entry (tsk-rb2dxa).
+    success = getattr(response, "status_code", 200) < 400
+    err_msg = None
+    if not success:
+        try:
+            payload = json.loads(getattr(response, "body", b"") or b"")
+            err_msg = payload.get("error") if isinstance(payload, dict) else None
+        except Exception:  # noqa: BLE001
+            err_msg = None
+    progress.finish(install_id, success=success, error=err_msg)
+    return response
+
+
 @router.post("/api/store/install-v2", dependencies=[Depends(require_admin)])
 async def install_app(request: Request):
     """Resolver-driven install. Chains backend → model in one user click.
@@ -862,8 +887,9 @@ async def install_app(request: Request):
     if manifest is None:
         # Fall through to legacy path if the registry doesn't know this ID —
         # allows callers that don't have a manifest to install via metadata.
-        progress.finish(install_id, success=False, error="manifest not found in registry")
-        return await _legacy_install(request, body, manifest_id, target_remote)
+        return await _legacy_install_tracked(
+            progress, install_id, request, body, manifest_id, target_remote,
+        )
 
     # Code-signing gate (#647): verify the catalog manifest's Ed25519
     # signature against the store signing public key.  Re-reads the
@@ -998,20 +1024,9 @@ async def install_app(request: Request):
     # Non-model manifests use the legacy method-driven path.
     if getattr(manifest, "type", "model") != "model":
         progress.update(install_id, state="unpacking", detail=f"installing {manifest.type}")
-        legacy_resp = await _legacy_install(request, body, manifest_id, target_remote)
-        # Best-effort: read status code on the response to mark final
-        # state. JSONResponse defaults to 200 on success. Carry the error
-        # message through so the progress entry shows the same reason (tsk-rb2dxa).
-        success = getattr(legacy_resp, "status_code", 200) < 400
-        err_msg = None
-        if not success:
-            try:
-                _payload = json.loads(getattr(legacy_resp, "body", b"") or b"")
-                err_msg = _payload.get("error") if isinstance(_payload, dict) else None
-            except Exception:  # noqa: BLE001
-                err_msg = None
-        progress.finish(install_id, success=success, error=err_msg)
-        return legacy_resp
+        return await _legacy_install_tracked(
+            progress, install_id, request, body, manifest_id, target_remote,
+        )
 
     device = await get_device_capability(request, target_remote)
     manifest_dict = {

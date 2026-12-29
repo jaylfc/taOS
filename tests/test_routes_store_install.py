@@ -196,8 +196,8 @@ class TestInstallProgressById:
 class TestInstallV2:
     @pytest.mark.asyncio
     async def test_manifest_not_found_progress_marked_failed(self, client):
-        """When registry.get returns None, progress store is marked failed
-        before falling through to the legacy path."""
+        """When registry.get returns None, the legacy path's own result ends
+        the progress entry."""
         mock_progress = MagicMock()
         mock_progress.start = MagicMock(return_value=MagicMock(
             install_id="test-123", app_id="unknown-app",
@@ -225,7 +225,7 @@ class TestInstallV2:
                 "manifest_id": "unknown-app",
             })
         mock_progress.finish.assert_called_once_with(
-            "test-123", success=False, error="manifest not found in registry",
+            "test-123", success=False, error="no image",
         )
 
     @pytest.mark.asyncio
