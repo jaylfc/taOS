@@ -25,13 +25,13 @@ async def shares_client(client, tmp_data_dir):
 
     Builds on the conftest client fixture (which handles auth + store init).
     """
-    from tinyagentos.user_shares_store import UserSharesStore
+    from tinyagentos.share_ownership import checked_shares_store
     import secrets
 
     app = client._transport.app
 
     # Init user_shares store (lifespan not running in tests).
-    store = UserSharesStore(tmp_data_dir / "user_shares.db")
+    store = checked_shares_store(tmp_data_dir / "user_shares.db", lambda: app)
     await store.init()
     app.state.user_shares = store
 

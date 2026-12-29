@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, model_validator
 from tinyagentos.auth_context import CurrentUser
 from tinyagentos.decisions.decision_store import DECISION_TYPES, PRIORITIES
 from tinyagentos.device_auth import current_user_or_device
+from tinyagentos.person_guards import refuse_agent_token
 from tinyagentos.events.bus import SystemEvent
 
 logger = logging.getLogger(__name__)
@@ -37,7 +38,10 @@ _ANSWER_THREAD = "decisions"
 # surface, not an approval channel), and the agent mirror path must refuse them
 # so an agent cannot self-approve a gate it created.  Keeping the list in one
 # place prevents drift between the two call sites and the applier functions.
-GATE_DECISION_KINDS = ("execution_gate", "delegation_gate", "app_grant")
+#: Kinds answered only from a signed-in owner or admin session, never a token
+#: and never a paired device key.
+SESSION_ONLY_KINDS = ("device_pairing",)
+GATE_DECISION_KINDS = ("execution_gate", "delegation_gate", "app_grant", "device_pairing")
 
 # Server-stamped provenance marker for gate decisions (tsk-mul5pa).  The
 # public create path strips this key so an API caller can never self-stamp a
@@ -554,7 +558,7 @@ async def decision_history(decision_id: str, request: Request, user: CurrentUser
     return {"items": chain}
 
 
-@router.post("/api/decisions/{decision_id}/answer")
+@router.post("/api/decisions/{decision_id}/answer", dependencies=[Depends(refuse_agent_token)])
 async def answer_decision(
     decision_id: str, body: AnswerIn, request: Request, user: CurrentUser = Depends(current_user_or_device)
 ):
@@ -566,10 +570,22 @@ async def answer_decision(
     """
     store = request.app.state.decision_store
     existing = await store.get(decision_id)
-    # Authorization check: humans can answer decisions they own or admins; agents are
-    # covered by the _AGENT_TOKEN_PATHS allowlist so they never reach this route.
+    # Authorization check: humans can answer decisions they own or admins;
+    # agent tokens are refused above, registry JWTs by the middleware allowlist.
     if existing is None or (not user.is_admin and existing["user_id"] != user.user_id):
         return JSONResponse({"error": "not found"}, status_code=404)
+
+    # A session-only card (device pairing): only a signed-in owner or admin
+    # session may answer it, never a token (the local token, an agent or
+    # service token, a device) that could also have asked.
+    session_only = (existing.get("metadata") or {}).get("kind") in SESSION_ONLY_KINDS
+    if session_only and not (
+        getattr(request.state, "via", None) == "session" and getattr(request.state, "is_admin", False)
+    ):
+        return JSONResponse(
+            {"error": "this card can only be answered from a signed-in owner or admin session"},
+            status_code=403,
+        )
 
     # Device bearers must not answer gate-kind decisions: the phone is a
     # notification surface, not an approval channel for privileged grants.
@@ -641,7 +657,7 @@ async def answer_decision(
             status_code=400,
         )
     source = "in_app"
-    answered_by = body.answered_by or user.user_id or "user"
+    answered_by = (None if session_only else body.answered_by) or user.user_id or "user"
     dtype = existing.get("type")
     if dtype == "single_select" and body.other_value is not None:
         stored_value = body.other_value.strip()

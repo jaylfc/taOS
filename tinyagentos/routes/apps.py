@@ -16,8 +16,11 @@ from fastapi.responses import JSONResponse
 from packaging.version import InvalidVersion, Version
 
 from tinyagentos.auth_context import require_admin
+from tinyagentos.routes.app_network import router as app_network_router
 
 router = APIRouter()
+# Owner-only network exposure for Store service apps (admin-gated router).
+router.include_router(app_network_router)
 
 _GENERIC_ICON = "/static/app-icons/generic-service.svg"
 

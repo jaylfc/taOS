@@ -84,11 +84,17 @@ async def save_widgets(request: Request):
 # ---------------------------------------------------------------------------
 
 
+# Server-held secrets that share a preference namespace: never sent to a client,
+# and kept when a client saves the namespace without them.
+_SERVER_ONLY_PREFERENCE_KEYS = {"taos_agent": ("llm_key",)}
+
+
 @router.get("/api/preferences/{namespace}")
 async def get_preference(request: Request, namespace: str):
     store = request.app.state.desktop_settings
     data = await store.get_preference("user", namespace)
-    return JSONResponse(data)
+    hidden = _SERVER_ONLY_PREFERENCE_KEYS.get(namespace, ())
+    return JSONResponse({k: v for k, v in data.items() if k not in hidden} if hidden else data)
 
 
 @router.put("/api/preferences/{namespace}", dependencies=[Depends(require_admin)])
@@ -100,6 +106,10 @@ async def save_preference(request: Request, namespace: str):
             {"error": "preference body must be a JSON object"},
             status_code=400,
         )
+    hidden = _SERVER_ONLY_PREFERENCE_KEYS.get(namespace, ())
+    if hidden:
+        stored = await store.get_preference("user", namespace)
+        body = {**{k: stored[k] for k in hidden if k in stored}, **body}
     await store.save_preference("user", namespace, body)
     return JSONResponse({"ok": True})
 

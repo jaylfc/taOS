@@ -1,6 +1,7 @@
 """Unit tests for the /apps/{app_id}/ reverse-proxy route."""
 from __future__ import annotations
 
+import httpx
 import pytest
 import pytest_asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -99,12 +100,12 @@ def _make_fake_upstream(captured: dict):
     """Return a mock httpx response for upstream calls."""
     mock_resp = MagicMock()
     mock_resp.status_code = 200
-    mock_resp.headers = {}
+    mock_resp.headers = httpx.Headers()
 
     async def _iter():
         yield b""
 
-    mock_resp.aiter_bytes = _iter
+    mock_resp.aiter_raw = _iter
     mock_resp.aclose = AsyncMock()
     return mock_resp
 
@@ -229,12 +230,12 @@ class TestLocationHeaderRewrite:
 
         mock_resp = MagicMock()
         mock_resp.status_code = 302
-        mock_resp.headers = {"location": "http://127.0.0.1:13003/new-path"}
+        mock_resp.headers = httpx.Headers({"location": "http://127.0.0.1:13003/new-path"})
 
         async def _iter():
             yield b""
 
-        mock_resp.aiter_bytes = _iter
+        mock_resp.aiter_raw = _iter
         mock_resp.aclose = AsyncMock()
         mock_client = _make_mock_client(return_value=mock_resp)
 
@@ -255,12 +256,12 @@ class TestLocationHeaderRewrite:
 
         mock_resp = MagicMock()
         mock_resp.status_code = 302
-        mock_resp.headers = {"location": "/user/login"}
+        mock_resp.headers = httpx.Headers({"location": "/user/login"})
 
         async def _iter():
             yield b""
 
-        mock_resp.aiter_bytes = _iter
+        mock_resp.aiter_raw = _iter
         mock_resp.aclose = AsyncMock()
         mock_client = _make_mock_client(return_value=mock_resp)
 
@@ -278,12 +279,12 @@ class TestLocationHeaderRewrite:
 
         mock_resp = MagicMock()
         mock_resp.status_code = 302
-        mock_resp.headers = {"location": "//cdn.example.com/asset.js"}
+        mock_resp.headers = httpx.Headers({"location": "//cdn.example.com/asset.js"})
 
         async def _iter():
             yield b""
 
-        mock_resp.aiter_bytes = _iter
+        mock_resp.aiter_raw = _iter
         mock_resp.aclose = AsyncMock()
         mock_client = _make_mock_client(return_value=mock_resp)
 

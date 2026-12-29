@@ -15,7 +15,7 @@ Access the kanban board for a project. Granting `project_tasks` also makes the a
 - `POST /api/projects/{pid}/tasks/{id}/claim` — claim a task (LEAD-only)
 - `POST /api/projects/{pid}/tasks/{id}/release` — release a claimed task
 - `POST /api/projects/{pid}/tasks/{id}/close` — close a task
-- `POST /api/projects/{pid}/tasks/{id}/reopen` — reopen a closed task
+- `POST /api/projects/{pid}/tasks/{id}/reopen` -- reopen a closed task (same rule as close: holder, author of an unclaimed card, project lead, owner or administrator)
 - `GET /api/projects/tasks/{id}/context` — get task context
 
 ### PATCH body semantics
@@ -241,9 +241,15 @@ When the override is a full URL (e.g. `http://192.168.1.5:6969`), the scheme and
 - Optional `?validate_only=true` to check without saving
 - Answers `400` with `details` when validation fails
 
+### POST /api/backup
+
+- Downloads a tar.gz of `config.yaml` (secrets replaced with `[REDACTED]`), `installed.json`, `hardware.json` and the app catalogue
+- Rules: `tinyagentos/secret_names.py` (key names) and `tinyagentos/secret_scrub.py` (inside text)
+
 ### POST /api/restore
 
 - Multipart `file`, restores a backup tarball into the data dir
+- A `[REDACTED]` value is filled from this machine only when the entry's name and address are unchanged; the rest is listed in `secrets_to_reenter` and `entries_to_check`, and `message` says it in words
 - **The path is `/api/restore`, NOT `/api/settings/restore`**, even though the handler sits in `routes/settings.py` beside the `/api/settings/*` routes
 - Upload capped at 64 MB, refused with `413` while the body is still arriving (`tinyagentos/middleware/upload_body_limit.py`, since FastAPI spools a multipart file before the handler runs); the tarball goes through `tinyagentos/safe_archive.py`, so over the shared bomb caps (256 MB declared uncompressed, 64 MB per member, 10000 members) or carrying a member the path-safe tar filter rejects, the restore answers `400` and writes nothing
 
@@ -344,6 +350,7 @@ When the override is a full URL (e.g. `http://192.168.1.5:6969`), the scheme and
 
 - Body: `{resource_type, resource_id, to_username, permission}`
 - Shares a resource with another user by username (resolved via AuthManager); self-share is `400`
+- Only the resource's owner or an administrator may share it, not an agent token (`403`); kinds: `agent`, `project` (`400` otherwise)
 - Duplicate shares (same owner, resource, target, permission) are idempotent
 
 ### GET /api/shares?direction=out|in
@@ -352,7 +359,7 @@ When the override is a full URL (e.g. `http://192.168.1.5:6969`), the scheme and
 
 ### POST /api/shares/{id}/accept
 
-- Accept a pending share (target user only); afterwards `user_can_access()` returns True for that resource
+- Accept a pending share (target user only); afterwards `user_can_access()` returns True for that resource while the sender still owns it or is an administrator; `403` when the sender may not share it
 
 ### POST /api/shares/{id}/deny
 
@@ -451,3 +458,18 @@ Publishes a `decision.note` event on the owner's `user:<id>` channel so open sur
 - Rate limit: 10 posts per 10 minutes per canonical_id. Exceeding returns 429 `{"error": "rate_limited", "retry_after": N}`.
 - Delivery through `store.add`: SSE and web-push fire.
 - Human path unchanged: `_require_admin` gate, any valid level, source from body.
+
+---
+
+## Shared folders
+
+A folder belongs to the person who made it. No rights on a folder answers `404`, like a folder that does not exist.
+
+- `GET /api/shared-folders?agent_name=` -- folders the caller has rights on
+- `POST /api/shared-folders` -- `{name, description?, agents?}`; needs control of each agent
+- `GET /api/shared-folders/{name}/files` -- owner, administrator, or an agent with access (and its person)
+- `POST /api/shared-folders/{name}/upload` -- the same, with `readwrite` access
+- `POST /api/shared-folders/{id}/access` -- `{agent_name, permission}`; needs control of the folder and the agent
+- `DELETE /api/shared-folders/{id}/access/{agent_name}` -- folder owner or administrator
+- `DELETE /api/shared-folders/{id}` -- folder owner or administrator
+- `PUT /api/shared-folders/{id}/owner` -- `{username}`; administrators only, for folders made before owners were recorded

@@ -4,7 +4,7 @@ import logging
 import secrets
 import shlex
 from tinyagentos.installers.base import AppInstaller
-from tinyagentos.installers.port_allocator import allocate_host_port
+from tinyagentos.installers.port_allocator import allocate_host_port, proxy_listen_host
 import tinyagentos.containers as containers
 
 logger = logging.getLogger(__name__)
@@ -301,7 +301,7 @@ class LXCInstaller(AppInstaller):
                 res = await containers.add_proxy_device(
                     incus_name,
                     device_name="gitea-http",
-                    listen=f"tcp:0.0.0.0:{host_port}",
+                    listen=f"tcp:{proxy_listen_host(target_remote)}:{host_port}",
                     connect="tcp:127.0.0.1:3000",
                 )
                 if res.get("success"):

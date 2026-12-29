@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from tinyagentos.data_permissions import create_private
 from tinyagentos.db_migrations import apply_wal_pragmas
 
 _SCHEMA = """
@@ -26,6 +27,7 @@ class UserPersonaStore:
     def __init__(self, db_path: Path):
         self._db = Path(db_path)
         self._db.parent.mkdir(parents=True, exist_ok=True)
+        create_private(self._db)
         with self._conn() as con:
             apply_wal_pragmas(con)
             con.executescript(_SCHEMA)

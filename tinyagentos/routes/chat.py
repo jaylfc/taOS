@@ -11,8 +11,10 @@ from fastapi.responses import JSONResponse, Response
 
 from tinyagentos.auth_context import CurrentUser
 from tinyagentos.chat.reactions import maybe_trigger_semantic
+from tinyagentos.chat.socket_access import frame_refusal, user_can_read_channel
 from tinyagentos.device_auth import current_user_or_device
 from tinyagentos.user_memory import capture_user_id
+from tinyagentos.ws_session import ws_session_user
 
 router = APIRouter()
 
@@ -126,15 +128,7 @@ async def get_chat_guide():
 
 @router.websocket("/ws/chat")
 async def chat_ws(websocket: WebSocket):
-    auth_mgr = websocket.app.state.auth
-    token = websocket.cookies.get("taos_session", "")
-    user_id = (
-        auth_mgr.validate_session(
-            token, user_agent=websocket.headers.get("user-agent", "")
-        )
-        if token
-        else None
-    )
+    user_id = ws_session_user(websocket)
     if user_id is None:
         await websocket.close(code=1008)
         return
@@ -146,6 +140,10 @@ async def chat_ws(websocket: WebSocket):
         while True:
             data = json.loads(await websocket.receive_text())
             msg_type = data.get("type")
+            refusal = await frame_refusal(websocket.app.state, user_id, data)
+            if refusal:
+                await websocket.send_text(json.dumps(refusal))
+                continue
 
             if msg_type == "join":
                 hub.join(websocket, data["channel_id"])
@@ -368,7 +366,13 @@ async def post_message(request: Request, user: CurrentUser = Depends(current_use
         # which compare against the session user's id, match the sender.
         body["author_id"] = str(user.user_id)
         body["author_type"] = "user"
-    
+        # Same channel rule as the chat socket.
+        if not user.is_admin:
+            channel = await request.app.state.chat_channels.get_channel(body.get("channel_id"))
+            if channel is None or not user_can_read_channel(channel, str(user.user_id)):
+                from fastapi import HTTPException
+                raise HTTPException(status_code=403, detail="Not a member of this channel")
+
     msg_store = request.app.state.chat_messages
     ch_store = request.app.state.chat_channels
     hub = request.app.state.chat_hub
@@ -580,12 +584,7 @@ def caller_can_read_channel(request: Request, channel: dict) -> bool:
     uid = getattr(request.state, "user_id", None)
     if not uid:
         return False
-    if str(uid) in members:
-        return True
-    # An agent DM lists the literal "user" as a member; the agent's registry
-    # owner is recorded on the channel (migrations/agent_dm_owner.py).
-    owner = (channel.get("settings") or {}).get("owner_user_id")
-    return bool(owner) and "user" in members and str(owner) == str(uid)
+    return user_can_read_channel(channel, str(uid))
 
 
 def channel_read_denied(request: Request, channel: dict) -> JSONResponse | None:

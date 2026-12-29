@@ -73,6 +73,15 @@ async def bob_client(shares_client):
         yield c
 
 
+async def _project_of(client, username: str, slug: str) -> str:
+    """A project owned by *username*: only an owner or an admin may share."""
+    state = client._transport.app.state
+    project = await state.project_store.create_project(
+        name=slug, slug=slug, created_by=username,
+        user_id=state.auth.find_user(username)["id"])
+    return project["id"]
+
+
 # ---------------------------------------------------------------------------
 # Route tests
 # ---------------------------------------------------------------------------
@@ -175,11 +184,12 @@ class TestShareRoutes:
 
         # Also create an incoming share (bob → admin) to verify direction
         # filtering excludes it from the outgoing list.
+        bobs = await _project_of(shares_client, "bob", "proj-list-in-from-bob")
         r_in = await bob_client.post(
             "/api/shares",
             json={
                 "resource_type": "project",
-                "resource_id": "proj-list-in-from-bob",
+                "resource_id": bobs,
                 "to_username": "admin",
                 "permission": "read",
             },
@@ -194,7 +204,7 @@ class TestShareRoutes:
         assert "proj-list-out-1" in out_ids
         assert "proj-list-out-2" in out_ids
         # Direction filtering must exclude incoming shares.
-        assert "proj-list-in-from-bob" not in out_ids
+        assert bobs not in out_ids
 
     async def test_list_incoming_shares(self, shares_client, bob_client):
         """GET /api/shares?direction=in lists ONLY received shares (not owned)."""
@@ -212,11 +222,12 @@ class TestShareRoutes:
 
         # Bob also creates an outgoing share to admin.
         # This must NOT appear in bob's incoming list.
+        bobs = await _project_of(shares_client, "bob", "proj-out-from-bob")
         r_out = await bob_client.post(
             "/api/shares",
             json={
                 "resource_type": "project",
-                "resource_id": "proj-out-from-bob",
+                "resource_id": bobs,
                 "to_username": "admin",
                 "permission": "read",
             },
@@ -232,7 +243,7 @@ class TestShareRoutes:
         in_ids = [s["resource_id"] for s in data if s["resource_type"] == "project"]
         assert "proj-list-in" in in_ids
         # Direction=in must exclude outgoing shares.
-        assert "proj-out-from-bob" not in in_ids
+        assert bobs not in in_ids
 
     # -- Revoke ----------------------------------------------------------
 

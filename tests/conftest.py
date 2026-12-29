@@ -730,6 +730,11 @@ async def client(app, tmp_data_dir):
         if user_shares._db is not None:
             await user_shares.close()
         await user_shares.init()
+    else:
+        from tinyagentos.share_ownership import checked_shares_store
+        user_shares = checked_shares_store(tmp_data_dir / "user_shares.db", lambda: app)
+        await user_shares.init()
+        app.state.user_shares = user_shares
     # BrowserApp v2 stores
     from tinyagentos.routes.desktop_browser.store import BrowserStore, BrowserCookieStore
     _browser_store = BrowserStore(tmp_data_dir / "browser.sqlite3")

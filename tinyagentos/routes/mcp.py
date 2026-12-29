@@ -7,8 +7,9 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, model_validator
 
-from tinyagentos.auth_context import require_admin
+from tinyagentos.auth_context import is_human_admin, require_admin
 from tinyagentos.mcp.proxy import call_tool
+from tinyagentos.mcp.redact import redact_config_env
 from tinyagentos.themes.schema import ThemeError, theme_vocabulary, validate_theme_config
 
 # MCP servers are a system-global integration surface. Every lifecycle /
@@ -58,6 +59,7 @@ async def list_servers(request: Request):
     supervisor = request.app.state.mcp_supervisor
     servers = await store.list_servers()
     for s in servers:
+        s["config"] = redact_config_env(s.get("config"))
         status = supervisor.get_status(s["id"])
         s.update(status)
     return JSONResponse({"servers": servers})
@@ -185,6 +187,10 @@ async def delete_permission(server_id: str, attachment_id: int, request: Request
 async def get_config(server_id: str, request: Request):
     store = request.app.state.mcp_store
     config = await store.get_config(server_id)
+    # An administrator edits this and saves it back, so only they get the
+    # environment values; everyone else gets the names.
+    if not is_human_admin(request):
+        config = redact_config_env(config)
     return JSONResponse({"server_id": server_id, "config": config})
 
 
