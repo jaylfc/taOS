@@ -105,21 +105,31 @@ def pictures(wallpaper: object, scheme: str) -> list[tuple[str | None, str]] | N
     return out
 
 
+#: Pictures with the taOS name in them, besides the "-taos" ones: the neural
+#: pictures and the earlier ones with a faint name.
+_ALSO_NAMED = ("graphite", "default", "flow", "mesh", "terrain")
+
+
 def style_for(settings: dict) -> str:
     """The lock screen's ``<style>`` for these settings; empty keeps it plain."""
     scheme = "light" if settings.get("wallpaperScheme") == "light" else "dark"
     own = pictures(settings.get("lockWallpaper"), scheme) if settings.get("lockOwn") else None
     # A missing own picture falls back to the desktop's.
-    chosen = own or pictures(settings.get("wallpaper"), scheme)
+    name = settings.get("lockWallpaper") if own else settings.get("wallpaper")
+    chosen = own or pictures(name, scheme)
     if not chosen:
         return ""
+    named = name.endswith("-taos") or name in _ALSO_NAMED
     rules = []
     for query, image in chosen:
         rule = f"body.lockscreen-on {{ --ls-picture: {image}; }}"
         rules.append(f"@media {query} {{ {rule} }}" if query else rule)
     # Gradients and the Classic picture are dark in both schemes.
     light = scheme == "light" and any("light" in image for _, image in chosen)
-    return "<style>\n" + "\n".join(rules) + _chrome(*(LIGHT if light else DARK)) + "</style>\n"
+    css = "\n".join(rules) + _chrome(*(LIGHT if light else DARK))
+    if named:
+        css += _LIST_ABOVE_NAME
+    return "<style>\n" + css + "</style>\n"
 
 
 def _chrome(veil: tuple[int, int, int], ink: tuple[int, int, int]) -> str:
@@ -196,6 +206,42 @@ body.lockscreen-on .lockscreen:not([data-sheet="passcode"]) .ls-foot {{ box-shad
   }}
   body.lockscreen-on .ls-foot .method-switch {{ flex-basis: 100%; order: 3; }}
 }}
+"""
+
+
+# The agent list ends above the name and scrolls inside itself. The name starts
+# at about 45% of a phone's height and 41% of a wide screen's; the 54px is what
+# stands above the head (padding, status bar, gap). The other tabs are not cut.
+_LIST_ABOVE_NAME = """
+@media (min-height: 561px) {
+  body.lockscreen-on .lockscreen .ls-head:has(> .ls-feed[data-view="agents"]) {
+    max-height: calc(40vh - 4vh - 54px);
+  }
+  body.lockscreen-on .ls-head > * { flex-shrink: 0; }
+  body.lockscreen-on .ls-head > .ls-feed { flex-shrink: 1; min-height: 62px; }
+  body.lockscreen-on .ls-time { font-size: min(clamp(56px, 17vw, 88px), 9vh); }
+  body.lockscreen-on .ls-feed .ls-islands { margin-top: 0; }
+  body.lockscreen-on .ls-feed[data-fade="bottom"],
+  body.lockscreen-on .ls-feed[data-fade="both"] {
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent 100%);
+  }
+}
+@media (min-height: 561px) and (max-height: 800px) and (orientation: landscape) {
+  body.lockscreen-on .lockscreen .ls-head { margin-top: 0; gap: 2px; }
+  body.lockscreen-on .lockscreen .ls-head:has(> .ls-feed[data-view="agents"]) {
+    max-height: calc(40vh - 54px);
+  }
+  body.lockscreen-on .ls-time { font-size: 7.5vh; }
+  body.lockscreen-on .ls-weather { margin-top: 2px; }
+  body.lockscreen-on .ls-views { margin-top: 4px; }
+}
+@media (min-height: 561px) and (orientation: portrait) {
+  body.lockscreen-on .lockscreen .ls-head { margin-top: 1vh; gap: 2px; }
+  body.lockscreen-on .lockscreen .ls-head:has(> .ls-feed[data-view="agents"]) {
+    max-height: calc(44vh - 1vh - 54px);
+  }
+}
 """
 
 

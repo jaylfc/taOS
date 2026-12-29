@@ -12,6 +12,7 @@ import {
   rememberWebPicture,
   shownWallpaper,
 } from "@/stores/theme-wallpaper";
+import { useSchemeKnown } from "@/hooks/use-scheme-sync";
 
 export { builtinConfig };
 
@@ -110,7 +111,10 @@ export async function restoreActiveTheme(): Promise<void> {
         cfg = themes.find((t) => t.theme_id === themeId)?.config;
       }
     }
-    if (!cfg || asked !== _choice) return;
+    if (!cfg) return;
+    // the page's scheme is the person's from here on
+    useSchemeKnown.setState({ themeKnown: true });
+    if (asked !== _choice) return;
 
     show(cfg);
     useThemeStore.setState({

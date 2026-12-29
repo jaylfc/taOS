@@ -46,8 +46,8 @@ standard) or "Own picture". Light or dark follows the theme.
 
 An agent does the same with an administrator session:
 `PUT /api/desktop/settings` with any of `wallpaper` (an id above),
-`wallpaperScheme` (`dark` or `light`; the web desktop sends it when the theme
-changes), `lockOwn` (true or false) and `lockWallpaper` (an id).
+`wallpaperScheme` (`dark` or `light`; the web desktop sends it at start and on
+a theme change, when the controller holds the other one), `lockOwn` (true or false) and `lockWallpaper` (an id).
 `GET /api/desktop/settings` reads them back. A running desktop takes a change the
 next time it loads.
 
@@ -57,6 +57,12 @@ next time it loads.
   and the password field (the top 31% and from 78% down) it carries a veil so text
   stays readable: black under white text on a dark picture, white under dark text
   on a light one. The band where the name stands is left alone.
+- When the shown picture carries the name (`*-taos`, Graphite, Classic and the
+  earlier Flow, Mesh and Terrain), the agent list ends above it and scrolls inside
+  itself. The other lock screen tabs are not cut. The PIN keypad covers part of
+  the name while it is open.
+- The settings are the controller's one set, whoever saves them. With a second
+  account there is no lock screen at all.
 - An own picture that is no longer there falls back to the desktop's.
 - Animated wallpapers and pictures from the web cannot be drawn on the lock
   screen; it keeps its plain background.
@@ -89,7 +95,8 @@ Settings, Appearance holds them (the section was called Themes).
 
 - Four builtin themes ship for the new look: Fjord, Fjord Light, Dune and Dune
   Light. Each carries the tokens of taOS Dark or taOS Light with only the accent
-  tokens changed, and sets its own wallpaper as the theme default.
+  tokens changed, and sets its own wallpaper, the one with the taOS name, as the
+  theme default. A wallpaper the person picked is kept.
 - Dark then light accent: Fjord `#4fd8b4` and `#0d7f68`; Dune `#ff9d66` and
   `#b8501c`. Where the accent is text or carries text it reads at 4.5:1 contrast or
   better on the theme's body colour.

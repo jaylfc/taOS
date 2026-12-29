@@ -69,6 +69,14 @@ OSK_STYLE = """
 .osk-key[aria-pressed="true"] { background: #3a3a44; border-color: #4c9aff; }
 .osk-key[data-accent="1"] { background: #3a3a44; }
 
+/* A phone is narrower than ten 44px keys (514px with the gaps), so a row was
+   cut off at both sides. The keys give up width there and keep their height. */
+@media (max-width: 519px) {
+  .osk { padding-left: 4px; padding-right: 4px; }
+  .osk-row { gap: 4px; }
+  .osk-key { min-width: 0; padding-left: 0; padding-right: 0; }
+}
+
 /* Numeric keypad: a 3-wide grid, centred, with larger targets than the
    full keyboard because a PIN is entered under time pressure at a wall. */
 .osk[data-layout="numeric"] { padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
