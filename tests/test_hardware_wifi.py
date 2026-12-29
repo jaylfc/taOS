@@ -106,8 +106,8 @@ async def test_lists_wifi_aps_sorted_and_marks_active(monkeypatch):
     assert resp["wifi_enabled"] is True
     assert resp["devices"] == [{"path": "/org/freedesktop/NetworkManager/Devices/2", "iface": "wlan0", "state": 100}]
     assert resp["access_points"] == [
-        {"ssid": "cafe", "strength": 80, "frequency": 2412, "secured": False, "active": False, "iface": "wlan0"},
-        {"ssid": "home", "strength": 40, "frequency": 5180, "secured": True, "active": True, "iface": "wlan0"},
+        {"ssid": "cafe", "strength": 80, "frequency": 2412, "secured": False, "key_mgmt": "open", "active": False, "iface": "wlan0"},
+        {"ssid": "home", "strength": 40, "frequency": 5180, "secured": True, "key_mgmt": "psk", "active": True, "iface": "wlan0"},
     ]
 
 
@@ -145,7 +145,7 @@ async def test_failed_ap_read_is_skipped(monkeypatch):
 
     monkeypatch.setattr(hw_routes, "busctl", fake)
     resp = await hw_routes.get_wifi()
-    assert resp["access_points"] == [{"ssid": "home", "strength": 40, "frequency": 5180, "secured": False, "active": True, "iface": "wlan0"}]
+    assert resp["access_points"] == [{"ssid": "home", "strength": 40, "frequency": 5180, "secured": False, "key_mgmt": "open", "active": True, "iface": "wlan0"}]
 
 
 @pytest.mark.asyncio
@@ -183,7 +183,7 @@ async def test_wifi_aps_carry_device_iface(monkeypatch):
     monkeypatch.setattr(hw_routes, "busctl", fake)
     resp = await hw_routes.get_wifi()
     assert resp["access_points"] == [
-        {"ssid": "home", "strength": 40, "frequency": 5180, "secured": True, "active": True, "iface": "wlan1"},
+        {"ssid": "home", "strength": 40, "frequency": 5180, "secured": True, "key_mgmt": "psk", "active": True, "iface": "wlan1"},
     ]
 
 

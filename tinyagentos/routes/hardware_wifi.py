@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from tinyagentos.auth_context import require_admin
 from tinyagentos.dbus_cli import busctl
+from tinyagentos.wifi_security import key_mgmt_from_flags
 
 logger = logging.getLogger(__name__)
 
@@ -258,7 +259,7 @@ async def get_wifi():
                     "ssid": ssid,
                     "strength": strength_i,
                     "frequency": frequency_i,
-                    "secured": secured,
+                    "secured": secured, "key_mgmt": key_mgmt_from_flags(wpa_flags_i, rsn_flags_i),
                     "active": active,
                     "iface": ap_iface,
                 }
