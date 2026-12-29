@@ -55,6 +55,14 @@ describe("Memory frame and overview", () => {
     }
   });
 
+  it("does not promise a member sessions the controller keeps to administrators", async () => {
+    await open({ "/auth/status": user({ is_admin: false }), "/api/memory/catalog/stats": 403 });
+    expect(screen.getByRole("heading", { level: 1, name: "Only an administrator sees the sessions" })).toBeTruthy();
+    expect(names()).toEqual(["Overview", "How it works", "Agents", "Settings"]);
+    expect(screen.queryByText("The sessions could not be counted")).toBeNull();
+    expect(screen.queryByText("Last sorted day")).toBeNull();
+  });
+
   it("tells a member in words and asks for nothing only an administrator may see", async () => {
     const s = await open({ "/auth/status": user({ is_admin: false }) });
     expect(screen.getByRole("heading", { level: 1, name: "You can read the sessions" })).toBeTruthy();

@@ -20,9 +20,13 @@ const UNKNOWN = "Not known";
 /** A number the controller did not send is not known, never 0. */
 const number = (v: unknown) => (typeof v === "number" ? count(v) : UNKNOWN);
 
+/** The controller keeps the sessions to administrators, and this is not one. */
+export const sessionsShut = (data: MemoryData, admin: boolean) => !admin && data.catalog.error === "refused";
+
 export function overview(data: MemoryData, admin: boolean) {
   const { stats, catalog, endpoint } = data;
   const s = stats.data, c = catalog.data;
+  const shut = sessionsShut(data, admin);
   const archive = s?.archive, kg = s?.kg;
   const now = today();
   const sorted = isDay(c?.last_split_date) ? c.last_split_date : null;
@@ -34,11 +38,13 @@ export function overview(data: MemoryData, admin: boolean) {
       note: typeof mb === "number" ? `${mb.toFixed(1)} MB on disk` : "Everything said and done", icon: Inbox, tone: "blue" });
   }
   const days = c?.days_cataloged;
-  figures.push({ id: "sessions", label: "Sessions", value: number(c?.total_sessions),
-    note: typeof days === "number" ? `from ${plural(days, "day", "days")}` : "Sorted conversations",
-    icon: Calendar, tone: "purple" });
-  figures.push({ id: "sorted", label: "Last sorted day", value: !c ? UNKNOWN : sorted ? dayName(sorted, now) : "Never",
-    note: "Days are counted in UTC", icon: History, tone: "teal" });
+  if (!shut) {
+    figures.push({ id: "sessions", label: "Sessions", value: number(c?.total_sessions),
+      note: typeof days === "number" ? `from ${plural(days, "day", "days")}` : "Sorted conversations",
+      icon: Calendar, tone: "purple" });
+    figures.push({ id: "sorted", label: "Last sorted day", value: !c ? UNKNOWN : sorted ? dayName(sorted, now) : "Never",
+      note: "Days are counted in UTC", icon: History, tone: "teal" });
+  }
   if (admin) {
     const things = kg?.entities;
     const present = (v: unknown) => (!s ? UNKNOWN : v ? "Present" : "Not reported");
@@ -67,7 +73,7 @@ export function overview(data: MemoryData, admin: boolean) {
         "overview");
     }
   }
-  if (catalog.error) add("catalog", "The sessions could not be counted", sayWhy(catalog.error), "sessions");
+  if (catalog.error && !shut) add("catalog", "The sessions could not be counted", sayWhy(catalog.error), "sessions");
   const newest = archive?.newest_event;
   const newestDay = newest && newest > 0 ? new Date(newest * 1000).toISOString().slice(0, 10) : "";
   if (admin && c && (archive?.total_events ?? 0) > 0) {
@@ -85,8 +91,8 @@ export function overview(data: MemoryData, admin: boolean) {
     headline = "Looking...";
   } else if (!admin) {
     verdict = "limited";
-    headline = "You can read the sessions";
-    line = "Only an administrator sees how the memory service is doing.";
+    headline = shut ? "Only an administrator sees the sessions" : "You can read the sessions";
+    line = shut ? "Agents shows what is kept for you." : "Only an administrator sees how the memory service is doing.";
   } else if (!s && !c) {
     verdict = "unknown";
     headline = "Memory could not be asked";

@@ -2,7 +2,7 @@ import type { KeyboardEvent } from "react";
 import { Bot, Calendar, ChevronRight, Repeat, SlidersHorizontal, Sparkles, type LucideIcon } from "lucide-react";
 import { PersonRow, SideList, useMenu, type Tone } from "@/components/look";
 import type { MemoryData } from "./use-memory-data";
-import { overview, serviceWhere } from "./overview";
+import { overview, sessionsShut, serviceWhere } from "./overview";
 import { useSorting } from "./sort-store";
 import type { Page } from "./types";
 import { plural } from "./words";
@@ -19,7 +19,7 @@ export function useSections(data: MemoryData, admin: boolean): Section[] {
   const e = data.endpoint.data;
   const all: (Section & { show: boolean })[] = [
     { page: "overview", name: "Overview", line: overview(data, admin).headline, icon: Sparkles, tone: "blue", show: true },
-    { page: "sessions", name: "Sessions", icon: Calendar, tone: "purple", show: data.has("catalog"),
+    { page: "sessions", name: "Sessions", icon: Calendar, tone: "purple", show: data.has("catalog") && !sessionsShut(data, admin),
       line: typeof total === "number" ? plural(total, "session", "sessions") : "Search and read by day" },
     { page: "how", name: "How it works", icon: Repeat, tone: "teal", show: data.has("pipeline"),
       line: sorting ? "Sorting now" : "Sorting into sessions" },
