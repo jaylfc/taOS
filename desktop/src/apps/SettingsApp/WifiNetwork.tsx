@@ -18,7 +18,7 @@ function PasswordLine({ ap, wifi, errorId }: { ap: AccessPoint; wifi: WifiState;
         onChange={wifi.handlePasswordChange}
         onKeyDown={(e) => wifi.handlePasswordKeyDown(e, ap.ssid)}
         placeholder="Password"
-        className="flex-[1_1_10rem]"
+        className="flex-[1_1_14rem]"
         aria-label={`Password for ${ap.ssid}`}
         aria-describedby={passwordError ? errorId : undefined}
         disabled={submitting}

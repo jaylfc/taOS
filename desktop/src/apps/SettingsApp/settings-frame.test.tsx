@@ -60,6 +60,28 @@ describe("the pages", () => {
     expect(rows()).not.toContain("Storage");
   });
 
+  it("are these and no others for somebody who is not an administrator", async () => {
+    openSettings({ admin: false });
+    await act(async () => {});
+    expect(rows()).toEqual([
+      "Appearance", "Dock", "Desktop and windows", "Lock and screen", "Keyboard shortcuts", "Accessibility",
+      "Notifications", "Account", "Users",
+    ]);
+  });
+
+  it("stay closed for others when a link asks for one of an administrator", async () => {
+    const closed = PAGES.filter((p) => p.admin);
+    expect(closed.map((p) => p.id)).toEqual([
+      "network", "controller", "storage", "performance", "offline_model", "updates", "about", "memory", "backup", "logs", "demo", "advanced",
+    ]);
+    for (const page of closed) {
+      const { calls, unmount } = openSettings({ section: page.id, admin: false });
+      expect(await screen.findByText(/only an administrator can open this page/i)).toBeInTheDocument();
+      expect(calls.map((c) => c.url).filter((u) => !/auth\/status|cluster\/workers/.test(u)), page.id).toEqual([]);
+      unmount();
+    }
+  });
+
   it("say when the rights could not be read, and offer another try", async () => {
     let broken = true;
     openSettings({ routes: { "/auth/status": () => (broken ? fail(500) : { authenticated: true, user: { username: "a", is_admin: true } }) } });

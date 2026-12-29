@@ -30,7 +30,7 @@ export function Segmented<T extends string>({ label, options, value, onPick, dis
           onClick={() => onPick(o.id)}
           className={cn(
             "h-[30px] shrink-0 whitespace-nowrap rounded-full px-3.5 text-[13px] font-semibold disabled:cursor-default disabled:opacity-60 max-md:h-[38px] max-md:px-2.5",
-            o.id === value ? "bg-shell-bg text-shell-text" : "text-shell-text/70 enabled:hover:text-shell-text",
+            o.id === value ? "bg-shell-bg text-shell-text ring-1 ring-shell-border-strong" : "text-shell-text/70 enabled:hover:text-shell-text",
             FOCUS_INSET, MOTION,
           )}
         >

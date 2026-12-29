@@ -161,3 +161,24 @@ describe("what needs a confirmation", () => {
     expect(screen.getByRole("dialog", { name: "Remove sam" })).toBeInTheDocument();
   });
 });
+
+describe("a change that carries the CSRF token", () => {
+  afterEach(() => { document.cookie = "csrf_token=; max-age=0"; });
+
+  it.each([
+    ["demo", "Demo mode", "/api/settings/demo-mode"],
+    ["account", "Turn off", "/auth/pin"],
+  ])("on %s still sends it", async (section, name, url) => {
+    document.cookie = "csrf_token=abc";
+    openSettings({
+      section,
+      routes: { "/auth/status": { authenticated: true, user: { username: "alex", is_admin: true, has_pin: true } } },
+    });
+    const role = section === "demo" ? "switch" : "button";
+    fireEvent.click(await screen.findByRole(role, { name }));
+    await waitFor(() => {
+      const sent = vi.mocked(fetch).mock.calls.find(([u, i]) => String(u) === url && i?.method && i.method !== "GET");
+      expect(new Headers(sent?.[1]?.headers).get("X-CSRF-Token")).toBe("abc");
+    });
+  });
+});

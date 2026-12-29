@@ -36,7 +36,7 @@ export function ThemesPanel() {
             className="flex gap-1 rounded-full bg-shell-surface-active p-[3px]"
             optionClass="rounded-full"
             render={(option, on) => (
-              <span className={`flex h-[30px] items-center rounded-full px-3.5 text-[13px] font-semibold max-md:h-[38px] ${on ? "bg-shell-bg" : "text-shell-text/70"}`}>{option.label}</span>
+              <span className={`flex h-[30px] items-center rounded-full px-3.5 text-[13px] font-semibold max-md:h-[38px] ${on ? "bg-shell-bg ring-1 ring-shell-border-strong" : "text-shell-text/70"}`}>{option.label}</span>
             )}
           />
         </Row>
