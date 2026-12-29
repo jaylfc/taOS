@@ -4091,8 +4091,9 @@ without a restart. `GET /api/models/downloads` names each download with
 `download_id` and, for catalog models, `app_id`.
 
 A provider that is added, changed or removed (`POST`, `PATCH`, `DELETE`) counts for the next request, without
-a restart. The answer does not wait for the provider: its models and its state appear in the backend catalog a
-moment later, after the first probe.
+a restart. The answer does not wait for the catalog probe: models and state appear in the backend catalog a
+moment later. A cloud provider's own model list is still read before the answer (`POST` without models, every
+`PATCH`). A change also ends the 30 second pause after a failure.
 
 It is deliberately NOT bare `/v1`: `/v1/models` and `/v1/chat/completions`
 are Agent-as-a-Model (consent-key auth, see `routes/agent_model_api.py`) and

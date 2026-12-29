@@ -184,3 +184,43 @@ async def test_a_save_does_not_wait_for_a_slow_backend(catalog_app, client):
     await under_way
     await _settled(catalog_app)
     assert "beside-slow" not in _catalog_names(catalog)
+
+
+async def test_a_corrected_address_is_tried_at_once(catalog_app, client):
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.host)
+        return httpx.Response(200 if request.url.host == "right.invalid" else 500, json={"ok": True})
+
+    fallback = catalog_app.state.fallback
+    fallback.backends = []
+    fallback.http_client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+    catalog_app.state.config.backends.clear()
+    resp = await client.post(
+        "/api/providers", json={"name": "moved", "type": "ollama", "url": "http://wrong.invalid:1", "priority": 1})
+    assert resp.status_code == 200, resp.text
+    assert await fallback.request("GET", "/x") == (None, None)
+    assert await fallback.request("GET", "/x") == (None, None)
+    assert asked == ["wrong.invalid"]  # the pause holds while nothing was changed
+
+    resp = await client.patch("/api/providers/moved", json={"url": "http://right.invalid:1"})
+    assert resp.status_code == 200, resp.text
+    assert await fallback.request("GET", "/x") == ({"ok": True}, "moved")
+    await _settled(catalog_app)
+
+
+async def test_a_late_failure_of_the_old_address_does_not_pause_the_new_one():
+    backend = {"name": "moved", "url": "http://wrong.invalid:1", "priority": 1}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "right.invalid":
+            return httpx.Response(200, json={"ok": True})
+        # the save lands while the old address is still being asked
+        backend["url"] = "http://right.invalid:1"
+        fallback.adopt([backend])
+        return httpx.Response(500)
+
+    fallback = BackendFallback([backend], httpx.AsyncClient(transport=httpx.MockTransport(answer)))
+    assert await fallback.request("GET", "/x") == (None, None)
+    assert await fallback.request("GET", "/x") == ({"ok": True}, "moved")

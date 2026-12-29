@@ -55,8 +55,7 @@ def adopt_live_backends(app_state) -> None:
     """
     fallback = getattr(app_state, "fallback", None)
     if fallback is not None:
-        fallback.backends = list(app_state.config.backends)
-        fallback.resort()
+        fallback.adopt(app_state.config.backends)
     catalog = getattr(app_state, "backend_catalog", None)
     if catalog is not None:
         _create_supervised_task(_follow(app_state, catalog), app_state._background_tasks)
