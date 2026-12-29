@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Routines
+Comment=What your agents and the controller do on a schedule
+Exec=taos-routines %U
+Icon=my.taos.routines
+Terminal=false
+Categories=Utility;
+StartupWMClass=my.taos.routines
+StartupNotify=true
+SingleMainWindow=true
+X-taOS-AppId=my.taos.routines

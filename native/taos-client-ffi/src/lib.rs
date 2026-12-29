@@ -37,6 +37,7 @@ mod calendar;
 mod memory;
 mod ops;
 mod providers;
+mod routines;
 mod transfer;
 
 // ---- constants (mirrored in the header) ----------------------------------
