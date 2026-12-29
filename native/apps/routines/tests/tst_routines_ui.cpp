@@ -101,6 +101,8 @@ class TstRoutinesUi : public QObject
     {
         open(w, h);
         QVERIFY(shown(u"routine_2"_s));
+        // the agents are a second answer: until it is here a row has the agent's id for a name
+        QVERIFY(waitFor([&] { return !engine()->property("agents").toList().isEmpty(); }));
     }
 
 private Q_SLOTS:
@@ -129,7 +131,7 @@ private Q_SLOTS:
     void a_narrow_window_starts_on_the_list_and_opens_a_page()
     {
         openList(390, 844);
-        QVERIFY(!visible(u"routineName"_s));
+        QVERIFY(gone(u"routineName"_s)); // the window was wide until it got this size
         click(u"routine_2"_s);
         QVERIFY(shown(u"routineName"_s));
         QCOMPARE(textOf(u"routineName"_s), u"Morning brief"_s);
@@ -185,8 +187,7 @@ private Q_SLOTS:
         QCOMPARE(textOf(u"name"_s), u"Morning brief"_s);
         QCOMPARE(textOf(u"time"_s), u"08:00"_s);
         QVERIFY(!visible(u"agent"_s));
-        // the form can open before the agents are read: the name follows by itself
-        QVERIFY(waitFor([&] { return textOf(u"agentFixed"_s) == u"Mira"_s; }));
+        QCOMPARE(textOf(u"agentFixed"_s), u"Mira"_s);
         type(u"name"_s, u"Early brief"_s);
         click(u"formSubmit"_s);
         QVERIFY(gone(u"formSubmit"_s));
