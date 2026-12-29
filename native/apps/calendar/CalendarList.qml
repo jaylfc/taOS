@@ -9,7 +9,7 @@ ColumnLayout {
     required property var engine
     property string prefix: "cal.calendar."
     readonly property int count: list.count
-    spacing: Look.space1
+    spacing: Look.isCompact(Window.width) ? Look.space4 : Look.space1   // two switches never share a finger's reach
     Repeater {
         id: list
         model: root.engine.calendars

@@ -26,6 +26,7 @@ struct App {
 const App kApps[] = {
     {"activity", "activity/tests/tst_activity_touch.cpp", ""},
     {"agents", "agents/tests/tst_agents_touch.cpp", ""},
+    {"calendar", "calendar/tests/tst_calendar_touch.cpp", ""},
     {"cluster", "cluster/tests/tst_cluster_touch.cpp", ""},
     {"common", "", "the shared kit, not an app: walked inside the apps that use it"},
     {"decisions", "tests/tst_touch_apps.cpp", ""},

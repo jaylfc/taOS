@@ -23,6 +23,6 @@ function(taos_calendar_test name)
   set_tests_properties(apps_${name} PROPERTIES TIMEOUT 300)
 endfunction()
 
-foreach(t tst_calendar_views tst_calendar_changes tst_calendar_states)
+foreach(t tst_calendar_views tst_calendar_changes tst_calendar_states tst_calendar_touch)
   taos_calendar_test(${t})
 endforeach()
