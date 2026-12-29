@@ -61,6 +61,21 @@ def system_stopping() -> bool:
     return done.stdout.strip() == "stopping"
 
 
+def revive_screen() -> None:
+    """greetd gets only so many restarts (five in 30 s): a login screen that died at once can use them up before the
+    way back is over, and then nothing shows one until the next start. Only a unit systemd gave up on is touched."""
+    def ctl(*args):
+        return subprocess.run(["/usr/bin/systemctl", *args, "greetd.service"], capture_output=True, timeout=30,
+                              check=False).returncode
+
+    try:
+        if ctl("is-failed", "--quiet") == 0:
+            ctl("reset-failed")
+            ctl("start", "--no-block")
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"the login screen could not be started again: {exc}", flush=True)
+
+
 def judge(cfg: Config, journal, boot_id: str, after: str | None) -> str:
     """The start that ended: "failed" (somebody signed in and nothing was confirmed), "quiet" (the login screen
     stood there and nobody tried) or "unknown" (counts, as any start in doubt). A login screen exit in a log is not
@@ -102,6 +117,7 @@ def _fail(cfg: Config) -> None:
         if state is None or not state.get("signed_out") or switch.journal_path(cfg).exists():
             return
         trial.restore(cfg, state, trial.WENT_BACK)
+    revive_screen()
 
 
 def watch(cfg: Config, records, clock=time.monotonic, stopping=system_stopping) -> None:

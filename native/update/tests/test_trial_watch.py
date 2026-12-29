@@ -1,5 +1,6 @@
 """When a signed-out update is judged: at the failed sign-in itself by the watcher, else at the next boot."""
 import json
+import subprocess
 
 import pytest
 
@@ -164,3 +165,25 @@ def test_the_boot_unit_says_it_once(cfg, updated, monkeypatch):
     monkeypatch.setattr(signins, "read_journal", journal(opened()))
     assert cli.main(["recover"], cfg) == 0
     assert results(cfg)[0] == WENT_BACK and not any("session package put back" in line for line in results(cfg))
+
+
+class Systemctl:
+    """Stands in for subprocess.run: remembers what was asked, `is-failed` answers as told."""
+
+    def __init__(self, failed):
+        self.failed, self.asked = failed, []
+
+    def __call__(self, command, **kwargs):
+        self.asked.append(command[1:])
+        return subprocess.CompletedProcess(command, 0 if command[1] != "is-failed" or self.failed else 1, "", "")
+
+
+@pytest.mark.parametrize("failed", [True, False])
+def test_a_login_screen_systemd_gave_up_on_is_started_again_after_going_back(cfg, updated, monkeypatch, failed):
+    """greetd may restart five times in 30 s; a screen that dies at once can use them up before the way back ends."""
+    systemctl = Systemctl(failed)
+    monkeypatch.setattr(unattended.subprocess, "run", systemctl)
+    watched(cfg, died(1), died(3), died(5))
+    assert version(cfg) == A[:7]
+    started = [["reset-failed", "greetd.service"], ["start", "--no-block", "greetd.service"]]
+    assert systemctl.asked == [["is-failed", "--quiet", "greetd.service"], *(started if failed else [])]

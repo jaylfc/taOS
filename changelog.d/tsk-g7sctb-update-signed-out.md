@@ -25,3 +25,4 @@
   before the download instead of after the update has been put in place and taken out again.
 - Two updates in a row with only the first bringing no new sign-in files, and nobody signing in between, now put the
   sign-in files of both back when they have to.
+- If the new login screen died so fast that the system stopped restarting it, it is started again after going back.

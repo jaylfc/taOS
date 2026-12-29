@@ -97,6 +97,9 @@ watch follows greetd's lines (`journalctl -f`, from the arming on) and runs only
 counts only a session it saw open. A signed-in update is not watched and keeps its three starts. A trial is not the
 restart check: pieces that start and crash later count as started.
 
+A login screen that dies at once can use up greetd's restarts (five in 30 s) before the way back is over. The
+watcher then clears that and starts greetd again, only if systemd had given up on it.
+
 ## Who may call
 
 `pkexec taos-desktop-update install <commit>` and `... back`: no password for a member of `sudo` whose session
