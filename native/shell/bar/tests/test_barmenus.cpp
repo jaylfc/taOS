@@ -143,6 +143,9 @@ private slots:
     }
     // The window's side: the shared app menu of every taOS app, over its own private bus.
     void aTaosWindowHidesItsMenuWhileTheBarShowsIt() {
+        app.reset();  // the window of this process is the taOS window under test
+        QDBusConnection::disconnectFromBus(r->connections.constFirst());
+        QTRY_COMPARE(r->menu->titles(), QStringList());
         engine.addImportPath(QStringLiteral(TAOS_STYLE_DIR "/../.."));
         QQmlComponent c(&engine, QUrl::fromLocalFile(QStringLiteral(TAOS_STYLE_DIR "/TaosAppMenu.qml")));
         std::unique_ptr<QObject> menu(c.createWithInitialProperties({{"height", 24}}));
@@ -184,6 +187,49 @@ private slots:
         QCOMPARE(popup->property("count").toInt(), 5);  // File, Edit, View, Window, Help
         r->registrar->setActive(true);
         QTRY_VERIFY(menu->property("shownInBar").toBool());
+    }
+    // The bar's menu, and the window's own, take the keyboard: the Edit rows still belong to the text field.
+    void editRowsKeepTheFieldWhileAMenuHasTheKeyboard() {
+        engine.addImportPath(QStringLiteral(TAOS_STYLE_DIR "/../.."));
+        QQuickView appWindow(&engine, nullptr);
+        QQmlComponent c(&engine);
+        c.setData("import QtQuick\nimport Taos.Style 1.0\nItem { property var host; width: 300; height: 200\n"
+                  "TextInput { objectName: 'field'; width: 200; height: 20; text: 'hello'; focus: true }\n"
+                  "TaosAppMenu { objectName: 'appMenu'; height: 24; y: 40; window: parent.host } }",
+                  QUrl::fromLocalFile(QStringLiteral(TAOS_STYLE_DIR "/inline.qml")));
+        std::unique_ptr<QObject> root(c.createWithInitialProperties({{"host", QVariant::fromValue<QObject *>(&appWindow)}}));
+        QVERIFY2(root, qPrintable(c.errorString()));
+        qobject_cast<QQuickItem *>(root.get())->setParentItem(appWindow.contentItem());
+        appWindow.resize(300, 200);
+        appWindow.show();
+        appWindow.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&appWindow));
+        auto *field = root->findChild<QQuickItem *>(QStringLiteral("field"));
+        QObject *menu = root->findChild<QObject *>(QStringLiteral("appMenu"));
+        field->forceActiveFocus();
+        const auto selectAll = [menu] {
+            for (const QVariant &m : menu->property("menus").toList())
+                for (const QVariant &row : m.toMap().value("items").toList())
+                    if (row.toMap().value("id") == QLatin1String("edit.all")) return row.toMap().value("enabled").toBool();
+            return false;
+        };
+        QTRY_VERIFY(selectAll());
+        QWindow overlay;
+        overlay.show();
+        overlay.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&overlay));
+        QVERIFY(selectAll());
+        QVERIFY(QMetaObject::invokeMethod(menu, "run", Q_ARG(QVariant, QStringLiteral("edit.all"))));
+        QCOMPARE(field->property("selectedText").toString(), QStringLiteral("hello"));
+        // And from the window's own menu, which takes the focus inside the window.
+        overlay.hide();
+        appWindow.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&appWindow));
+        QQuickItem other(appWindow.contentItem());
+        other.setFlag(QQuickItem::ItemIsFocusScope);
+        other.setObjectName(QStringLiteral("somethingElse"));
+        other.forceActiveFocus();
+        QTRY_VERIFY(!selectAll());  // the person left the field
     }
     // A program with a status icon, over the same private bus.
     void aStatusIconIsNamedAndOpensItsMenu() {

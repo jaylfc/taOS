@@ -16,12 +16,17 @@
 
 #ifdef TAOSQT_WITH_MENU
 #include <QDBusConnection>
+#include <QGuiApplication>
 #include "menuexporter.h"
 namespace {
-// The window's menus on the person's session bus.
+// The window's menus on the person's session bus. An offscreen window (tests, renders) has no bar: no bus at all.
+QDBusConnection menuBus() {
+    return QGuiApplication::platformName() == QLatin1String("offscreen") ? QDBusConnection(QStringLiteral("none"))
+                                                                        : QDBusConnection::sessionBus();
+}
 class SessionMenuExport : public MenuExporter {
 public:
-    explicit SessionMenuExport(QObject *parent = nullptr) : MenuExporter(QDBusConnection::sessionBus(), parent) {}
+    explicit SessionMenuExport(QObject *parent = nullptr) : MenuExporter(menuBus(), parent) {}
 };
 }  // namespace
 #endif

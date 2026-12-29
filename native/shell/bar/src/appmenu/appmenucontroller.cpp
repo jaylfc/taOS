@@ -60,7 +60,7 @@ void AppMenuController::update() {
     QString name, uuid, service, path;
     if (w && !w->isPrivate) {
         uuid = w->uuid;
-        if (m_registrar && w->location == QLatin1String("host")) {
+        if (m_registrar && m_registrar->active() && w->location == QLatin1String("host")) {
             const MenuRegistration reg = m_registrar->menuFor(uuid);
             service = reg.service;
             path = reg.path;

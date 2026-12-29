@@ -187,9 +187,11 @@ private slots:
             QVariantMap{{"id", "file.close"}, {"text", "Close Window"}, {"shortcut", "Ctrl+W"}},
             QVariantMap{{"separator", true}},
             QVariantMap{{"id", "file.print"}, {"text", "Print"}, {"enabled", false}, {"reason", "No printer"}}}}}});
-        QTRY_VERIFY(window.shownInBar());
+        QTest::qWait(300);
+        QVERIFY(!window.shownInBar());  // the bar has no window to draw it for yet
         r->show({win("a", "org.example.Writer", QCoreApplication::applicationPid(), true)});
         QTRY_COMPARE(r->menu->titles(), QStringList({"File"}));
+        QTRY_VERIFY(window.shownInBar());
         QTRY_COMPARE(r->menu->rows(0).size(), 3);
         const QVariantMap first = r->menu->rows(0).at(0).toMap();
         QCOMPARE(first.value("shortcut").toString(), QStringLiteral("Ctrl+W"));
@@ -211,6 +213,23 @@ private slots:
         r->registrar->setActive(true);
         QTRY_VERIFY(window.shownInBar());
         QTRY_COMPARE(r->menu->titles(), QStringList({"File"}));
+    }
+    void aWindowTheBarDoesNotDrawKeepsItsMenu() {
+        QDBusConnection c = r->bus.connect(QStringLiteral("rig-far"));
+        r->connections << QStringLiteral("rig-far");
+        MenuExporter window(c);
+        window.setMenus({QVariantMap{{"id", "file"}, {"text", "File"}}});
+        r->show({win("a", "org.example.Writer", QCoreApplication::applicationPid(), true, "container:box")});
+        QTest::qWait(2500);
+        QVERIFY(!window.shownInBar());
+        QCOMPARE(r->menu->titles(), QStringList());
+    }
+    void menusOffDrawsNoTitlesForAnyProgram() {
+        auto app = r->app({"File"}, 7);
+        r->show({win("a", "org.example.Writer", QCoreApplication::applicationPid(), true)});
+        QTRY_COMPARE(r->menu->titles(), QStringList({"File"}));
+        r->registrar->setActive(false);
+        QTRY_COMPARE(r->menu->titles(), QStringList());
     }
     void f10AndATappedAltAskForTheMenuAndAltCombinationsDoNot() {
         QDBusConnection c = r->bus.connect(QStringLiteral("rig-keys"));

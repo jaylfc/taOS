@@ -35,6 +35,8 @@ MenuExporter::MenuExporter(const QDBusConnection &bus, QObject *parent) : QDBusV
                 if (owner.isEmpty()) setShown(false);
                 else announce();
             });
+    m_bus.connect(kRegistrar, kRegistrarPath, kRegistrar, QStringLiteral("Shown"), this,
+                  SLOT(barShows(QDBusObjectPath,bool)));
     // Is the bar already there?
     QDBusMessage ask = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/"),
                                                       QStringLiteral("org.freedesktop.DBus"), QStringLiteral("GetNameOwner"));
@@ -62,12 +64,11 @@ void MenuExporter::announce() {
     if (m_barOwner.isEmpty() || m_menus.isEmpty()) return;
     QDBusMessage m = QDBusMessage::createMethodCall(kRegistrar, kRegistrarPath, kRegistrar, QStringLiteral("RegisterWindow"));
     m.setArguments({uint(0), QVariant::fromValue(QDBusObjectPath(m_path))});
-    auto *w = new QDBusPendingCallWatcher(m_bus.asyncCall(m, 3000), this);
-    connect(w, &QDBusPendingCallWatcher::finished, this, [this, w] {
-        w->deleteLater();
-        // Only a bar that took the menu may hide the window's own.
-        setShown(!w->isError() && !m_barOwner.isEmpty());
-    });
+    m_bus.asyncCall(m, 3000);  // the answer is barShows: taking the menu is not yet drawing it
+}
+
+void MenuExporter::barShows(const QDBusObjectPath &path, bool drawn) {
+    if (path.path() == m_path) setShown(drawn && !m_barOwner.isEmpty());
 }
 
 void MenuExporter::setShown(bool shown) {

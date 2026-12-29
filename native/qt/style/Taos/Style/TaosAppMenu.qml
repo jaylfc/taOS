@@ -19,8 +19,18 @@ Item {
     implicitWidth: shownInBar ? 0 : 28
     implicitHeight: 24
 
-    readonly property var field: window ? window.activeFocusItem : null
-    readonly property bool editing: !!field && typeof field.paste === "function" && typeof field.selectAll === "function"
+    // The last text field the person was in. A menu, in the bar or here, takes the keyboard while it is used, so
+    // the live focus item would grey every Edit row; only moving on inside the active window forgets the field.
+    property var field: null
+    readonly property var focusItem: window ? window.activeFocusItem : null
+    function isField(item) { return !!item && typeof item.paste === "function" && typeof item.selectAll === "function" }
+    function follow() {
+        if (isField(focusItem)) field = focusItem
+        else if (focusItem && window.active && !popup.visible && !about.visible) field = null
+    }
+    onFocusItemChanged: follow()
+    Component.onCompleted: follow()
+    readonly property bool editing: isField(field)
     readonly property bool writable: editing && !field.readOnly
     readonly property bool selected: editing && !!field.selectedText
     readonly property bool full: !!window && window.visibility === Window.FullScreen

@@ -26,6 +26,23 @@ MenuRegistrar::MenuRegistrar(const QDBusConnection &bus, const QString &stateFil
     m_watch->setConnection(bus);
     m_watch->setWatchMode(QDBusServiceWatcher::WatchForUnregistration);
     connect(m_watch, &QDBusServiceWatcher::serviceUnregistered, this, &MenuRegistrar::forget);
+    connect(this, &MenuRegistrar::changed, this, &MenuRegistrar::tell);
+}
+
+void MenuRegistrar::tell() {
+    if (!m_active) {
+        m_told.clear();  // the apps see the name go
+        return;
+    }
+    for (const MenuRegistration &r : std::as_const(m_regs)) {
+        if (r.windowId != 0) continue;
+        const bool drawn = !r.uuid.isEmpty();
+        if (m_told.value(r.service + r.path) == drawn) continue;
+        m_told.insert(r.service + r.path, drawn);
+        QDBusMessage s = QDBusMessage::createTargetedSignal(r.service, kPath, kName, QStringLiteral("Shown"));
+        s.setArguments({QVariant::fromValue(QDBusObjectPath(r.path)), drawn});
+        m_bus.send(s);
+    }
 }
 
 MenuRegistrar::~MenuRegistrar() {
@@ -65,6 +82,7 @@ void MenuRegistrar::RegisterWindow(uint windowId, const QDBusObjectPath &menuObj
     const qint64 pid = pidOf(service);  // from the bus, never from the caller
     if (pid <= 0 || path.isEmpty() || path.size() > 256) return;
     m_regs.removeIf([&](const MenuRegistration &r) { return r.service == service && r.path == path; });
+    m_told.remove(service + path);  // a new announcement starts from "not drawn"
     int mine = 0;
     for (const MenuRegistration &r : std::as_const(m_regs)) mine += r.pid == pid;
     if (m_regs.size() >= kMaxRegistrations || mine >= kMaxPerProcess) return;
@@ -115,14 +133,17 @@ void MenuRegistrar::setWindows(const QList<TrackedWindow> &windows) {
         seen.append({w.uuid, w.pid, since < 0 ? now : since});
     }
     m_seen = seen;
+    bool lost = false;
     // A menu whose window is gone waits for another one.
     for (MenuRegistration &r : m_regs) {
         if (r.uuid.isEmpty()) continue;
         bool there = false;
         for (const WindowSeen &w : std::as_const(m_seen)) there = there || (w.uuid == r.uuid && w.pid == r.pid);
         if (!there) r.uuid.clear();
+        lost = lost || !there;
     }
     match();
+    if (lost) emit changed();
     if (fresh) m_settle.start();
 }
 

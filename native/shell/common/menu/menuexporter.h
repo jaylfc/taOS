@@ -5,6 +5,7 @@
 // show menus, it turns false again by itself. Only the bar (the owner of the registrar name) can press a row.
 //
 // menus: [{id, text, items: [{id, text, shortcut, enabled, reason, check, checked, items}, {separator: true}]}]
+#include <QDBusObjectPath>
 #include <QDBusConnection>
 #include <QDBusVirtualObject>
 #include <QHash>
@@ -30,6 +31,10 @@ public:
 
     QString introspect(const QString &) const override;
     bool handleMessage(const QDBusMessage &m, const QDBusConnection &) override;
+
+private slots:
+    // The bar draws (or no longer draws) the menu at `path`.
+    void barShows(const QDBusObjectPath &path, bool drawn);
 
 signals:
     void menusChanged();

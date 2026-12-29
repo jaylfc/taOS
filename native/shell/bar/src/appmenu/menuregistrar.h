@@ -44,6 +44,8 @@ signals:
 private:
     qint64 pidOf(const QString &service) const;
     void forget(const QString &service);
+    // Tells each taOS app whether the bar draws its menu: only then does the window hide its own.
+    void tell();
     void match();
     void save() const;
     void load();
@@ -52,6 +54,7 @@ private:
     QString m_stateFile;
     QList<MenuRegistration> m_regs;
     QList<WindowSeen> m_seen;
+    QHash<QString, bool> m_told;  // service + path -> drawn
     QDBusServiceWatcher *m_watch = nullptr;
     QElapsedTimer m_clock;
     QTimer m_settle;
