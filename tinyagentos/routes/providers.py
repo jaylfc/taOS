@@ -7,7 +7,7 @@ import time
 import httpx
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from tinyagentos.auth_context import require_admin
 from tinyagentos.cluster import identity
@@ -15,6 +15,7 @@ from tinyagentos.backend_adapters import get_adapter
 from tinyagentos.config import VALID_BACKEND_TYPES, save_config_locked
 from tinyagentos.lifecycle_manager import LifecycleManager
 from tinyagentos.providers import CLOUD_TYPES, repoint
+from tinyagentos.providers.priority import apply_priority
 from tinyagentos.routes.provider_category import _categorise
 
 logger = logging.getLogger(__name__)
@@ -329,6 +330,7 @@ class ProviderPatch(BaseModel):
     enabled: bool | None = None
     auto_manage: bool | None = None
     keep_alive_minutes: int | None = None
+    priority: int | None = Field(default=None, strict=True, ge=1, le=999)
     # Routing-affecting fields — when any are set, PATCH re-probes the
     # provider's /models endpoint and reloads LiteLLM so the new URL / key
     # is live without needing a full app restart.
@@ -633,6 +635,8 @@ async def patch_provider(request: Request, name: str, body: ProviderPatch):
         backend["auto_manage"] = body.auto_manage
     if body.keep_alive_minutes is not None:
         backend["keep_alive_minutes"] = body.keep_alive_minutes
+    if body.priority is not None:
+        apply_priority(request.app.state, backend, body.priority)
     routing_changed = False
     if body.url is not None:
         repoint(backend, body.url)

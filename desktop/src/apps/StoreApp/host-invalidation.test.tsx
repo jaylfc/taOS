@@ -96,7 +96,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 async function goToServicesTab() {
-  const servicesBtn = await screen.findByRole("button", { name: /^services$/i });
+  const servicesBtn = await screen.findByRole("button", { name: /^apps$/i });
   fireEvent.click(servicesBtn);
 }
 
@@ -112,11 +112,11 @@ describe("StoreApp runtime-host invalidation (#760)", () => {
 
     refreshFails = true;
 
-    fireEvent.click(screen.getByRole("button", { name: /uninstall alpha service/i }));
+    fireEvent.click(screen.getByRole("button", { name: /remove alpha service/i }));
     await screen.findByRole("button", { name: /install alpha service/i });
 
     fireEvent.click(screen.getByRole("button", { name: /install alpha service/i }));
-    await screen.findByRole("button", { name: /uninstall alpha service/i });
+    await screen.findByRole("button", { name: /remove alpha service/i });
 
     // Alpha is installed again, but its recorded host was invalidated and
     // the refresh never succeeded — no badge may name the old machine.
@@ -134,7 +134,7 @@ describe("StoreApp runtime-host invalidation (#760)", () => {
 
     refreshFails = true;
     fireEvent.click(screen.getByRole("button", { name: /install gamma service/i }));
-    await screen.findByRole("button", { name: /uninstall gamma service/i });
+    await screen.findByRole("button", { name: /remove gamma service/i });
 
     // Gamma's only host record is the stale pre-install entry; with the
     // refresh failed it must not be shown as gamma's machine.

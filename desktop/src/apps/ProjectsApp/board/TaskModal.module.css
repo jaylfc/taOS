@@ -8,6 +8,7 @@
 .grow { flex: 1; }
 .body { padding: 22px 28px; overflow-y: auto; flex: 1; color: #d2d2d7; }
 .title { font: 700 22px -apple-system; letter-spacing: -.02em; margin: 0 0 14px; color: #f5f5f7; }
+.statusLine { font: 13px/18px -apple-system; color: var(--ink-2, #a1a1a6); margin: -8px 0 14px; overflow-wrap: anywhere; }
 .bodyText { font: 13.5px -apple-system; line-height: 1.6; margin: 0; }
 .loading { color: #86868b; font: 12px -apple-system; }
 .layout { display: grid; grid-template-columns: 1fr 260px; gap: 24px; align-items: start; }

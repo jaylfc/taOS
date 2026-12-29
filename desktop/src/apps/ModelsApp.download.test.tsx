@@ -155,18 +155,25 @@ describe("ModelsApp download wiring (#1548)", () => {
   }, 10000);
 
   it("shows a clear error instead of fake success when a model has no downloadable variant", async () => {
-    // Force the offline MOCK_AVAILABLE fallback (no variantId on any model)
-    // by making /api/models fail while a worker is reachable — this is the
-    // path that surfaces isFallback with real cards to click.
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string) => {
-        if (url.startsWith("/api/models")) {
-          return Promise.resolve(new Response("not json", { status: 500 }));
-        }
-        if (url.startsWith("/api/cluster/workers")) {
+        if (url === "/api/models") {
           return Promise.resolve(
-            json([{ name: "worker1", url: "http://worker1", models: ["some-model"] }]),
+            json({
+              models: [
+                {
+                  id: "no-var-model",
+                  name: "Llama 3 8B",
+                  description: "Model with no variants",
+                  compatibility: "green",
+                  capabilities: ["chat"],
+                  variants: [],
+                  has_downloaded_variant: false,
+                },
+              ],
+              downloaded_files: [],
+            }),
           );
         }
         return Promise.resolve(json([]));

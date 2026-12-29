@@ -4,6 +4,7 @@ import * as look from "./index";
 import { LABEL_ON_CHOSEN } from "./styles";
 import { lightValue, readColour, type Ink } from "./css-tokens.test.util";
 import { BUILTIN_THEMES } from "../../theme/builtin-themes";
+import { COLOUR_THEMES } from "../../theme/colour-sets";
 
 const dir = path.resolve(__dirname);
 const sources = readdirSync(dir).filter((f) => /\.tsx?$/.test(f) && !/\.test\./.test(f));
@@ -76,9 +77,10 @@ describe("the look folder", () => {
     const share = Number(LABEL_ON_CHOSEN.match(/_(\d+)%/)?.[1] ?? 100) / 100;
     const css = ["look-tokens.css", "tokens.css"].map((f) => readFileSync(path.resolve(dir, "../../theme", f), "utf8"));
     const weak: string[] = [];
-    for (const theme of BUILTIN_THEMES) {
+    for (const theme of [...BUILTIN_THEMES, ...COLOUR_THEMES]) {
       const own = theme.config.tokens;
-      const light = (own["--color-shell-bg"] ?? "#000").toLowerCase().startsWith("#f");
+      // the scheme rule of theme-store.ts: a bright body reads as light
+      const light = lum(readColour(own["--color-shell-bg"] ?? "#000000")) > 0.26;
       const token = (name: string) => {
         if (own[name]) return readColour(own[name]!);
         const value = (light ? (lightValue(css[0]!, name) ?? lightValue(css[1]!, name)) : undefined)
@@ -99,7 +101,7 @@ describe("the look folder", () => {
   });
 
   it("exports every part", () => {
-    for (const part of ["Avatar", "PersonRow", "GroupHeader", "PillButton", "RoundButton", "SearchField", "AskCard", "SideList", "PillTabs", "GroupCard"]) {
+    for (const part of ["Avatar", "PersonRow", "GroupHeader", "PillButton", "RoundButton", "SearchField", "AskCard", "SideList", "SideItem", "PillTabs", "GroupCard"]) {
       expect(look).toHaveProperty(part);
     }
   });

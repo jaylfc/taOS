@@ -7,10 +7,14 @@ import {
   previewTheme,
   revertPreview,
   keepTheme,
+  onThemeKept,
+  builtinConfig,
   APP_TYPE_INDICATOR_OPTIONS,
 } from "@/stores/theme-store";
 import { useTaosAgentStore } from "@/stores/taos-agent-store";
 import { BUILTIN_THEMES } from "@/theme/builtin-themes";
+import { parseColourThemeId } from "@/theme/colour-sets";
+import { AppearanceChoice } from "./AppearanceChoice";
 
 interface InstalledTheme {
   theme_id: string;
@@ -25,7 +29,6 @@ export function ThemesPanel() {
   const [themes, setThemes] = useState<InstalledTheme[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
-  const [priorConfig, setPriorConfig] = useState<ThemeConfig>(EMPTY_CONFIG);
 
   const activeThemeId = useThemeStore((s) => s.activeThemeId);
   const appTypeIndicator = useThemeStore((s) => s.appTypeIndicator);
@@ -47,7 +50,8 @@ export function ThemesPanel() {
           ...BUILTIN_THEMES,
           ...installed.filter((t) => !builtinIds.has(t.theme_id)),
         ];
-        setThemes(merged);
+        // the colour sets are the circles above, not cards here
+        setThemes(merged.filter((t) => !parseColourThemeId(t.theme_id)));
       })
       .catch(() => {
         setError("Could not load installed themes. Showing built-in themes.");
@@ -55,16 +59,22 @@ export function ThemesPanel() {
       });
   }, []);
 
+  // a theme kept anywhere (the Store has its own Apply) ends this preview
+  useEffect(() => onThemeKept(() => setPreviewId(null)), []);
+
   const handleSelect = (theme: InstalledTheme) => {
-    previewTheme(theme.config, priorConfig);
+    // Revert goes back to the theme in use, not to whatever was previewed last.
+    const inUse = builtinConfig(activeThemeId)
+      ?? themes.find((t) => t.theme_id === activeThemeId)?.config
+      ?? EMPTY_CONFIG;
+    previewTheme(theme.config, inUse);
     setPreviewId(theme.theme_id);
   };
 
   const handleKeep = () => {
     const theme = themes.find((t) => t.theme_id === previewId);
     if (theme) {
-      keepTheme(theme.theme_id, theme.config);
-      setPriorConfig(theme.config);
+      void keepTheme(theme.theme_id, theme.config);
     }
     setPreviewId(null);
   };
@@ -75,10 +85,12 @@ export function ThemesPanel() {
   };
 
   return (
-    <section aria-label="Themes">
+    <section aria-label="Appearance" className="mx-auto max-w-3xl">
+      <h2 className="text-lg font-semibold mb-5">Appearance</h2>
+      <AppearanceChoice onChoose={() => setPreviewId(null)} />
       <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-5 gap-3">
         <div>
-          <h2 className="text-lg font-semibold">Themes</h2>
+          <h3 className="text-sm font-semibold">More themes</h3>
           <p className="text-sm text-shell-text-tertiary mt-0.5">
             Select a theme to preview it live, then keep or revert.
           </p>
@@ -93,7 +105,7 @@ export function ThemesPanel() {
         </Button>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+      <div role="group" aria-label="More themes" className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         {error && (
           <p role="alert" className="text-xs text-amber-400 col-span-full">
             {error}

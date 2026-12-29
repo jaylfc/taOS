@@ -123,7 +123,7 @@ class Position:
             if type(hour) is not str or not _HOUR_RE.fullmatch(hour) or type(agent) is not str:
                 raise ValueError(hour)
             return cls(hour, key(below), agent, key(agent_below))
-        except (ValueError, TypeError, RecursionError) as exc:
+        except (ValueError, TypeError, OverflowError, RecursionError) as exc:
             raise BadSearch("cursor is not one this search gave out") from exc
 
 
@@ -270,21 +270,81 @@ def _open_text(path: Path):
 # -- one agent, one hour -------------------------------------------------------
 
 
+def _clean_strings(value):
+    """*value* with every string in it made safe to encode as UTF-8.
+
+    ``json.loads`` turns an escaped ``\\ud800`` in a stored line into a lone
+    surrogate, and one raises ``UnicodeEncodeError`` when an answer is
+    encoded -- so a single stored event would fail every page that reads
+    it. Cleaning here, where both readers build an event, covers the
+    whole event: its id (which is also looked up in SQLite), the
+    payload's keys and values, and every other string it carries.
+    """
+    if isinstance(value, str):
+        return value.encode("utf-8", "replace").decode("utf-8")
+    if not isinstance(value, (dict, list)):
+        return value
+    # Walk with a stack, not recursion: json.loads and json.dumps accept
+    # nesting far deeper than the call stack, and one such event must not
+    # cost the whole scan that reads it. Collect the containers top-down,
+    # then rebuild them bottom-up from the cleaned children.
+    order: list = []
+    stack = [value]
+    while stack:
+        node = stack.pop()
+        order.append(node)
+        if isinstance(node, dict):
+            stack.extend(node.keys())
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    cleaned: dict[int, object] = {}
+    for node in reversed(order):
+        if isinstance(node, str):
+            cleaned[id(node)] = node.encode("utf-8", "replace").decode("utf-8")
+        elif isinstance(node, dict):
+            cleaned[id(node)] = {cleaned[id(k)]: cleaned[id(v)] for k, v in node.items()}
+        elif isinstance(node, list):
+            cleaned[id(node)] = [cleaned[id(v)] for v in node]
+        else:
+            cleaned[id(node)] = node
+    return cleaned[id(value)]
+
+
 def _event(row: sqlite3.Row) -> dict:
     event = dict(row)
     try:
         event["payload"] = json.loads(event.get("payload") or "{}")
     except ValueError:
         event["payload"] = {}
+    return _clean_strings(event)
+
+
+def _parse_jsonl_event(line: str) -> dict:
+    """The event of one JSONL line, as stored: its id is NOT cleaned.
+
+    The readers dedupe on this raw id (see ``_Bucket._jsonl``): cleaning
+    first would merge different raw ids that clean to the same string
+    (``bad\\ud800`` and ``bad?``) into one repeat. :func:`_jsonl_event`
+    is the cleaned form an answer may carry.
+    """
+    event = json.loads(line)
+    try:
+        event["created_at"] = float(event["created_at"])
+    except OverflowError as exc:
+        # An integer with hundreds of digits is a valid JSON number but
+        # no time at all, and float() refuses it with OverflowError,
+        # which the readers do not catch. Raise the ValueError they do
+        # catch, so the line is counted as broken like any other
+        # non-event and the rest of the file is still read.
+        raise ValueError("not an event") from exc
+    if not (math.isfinite(event["created_at"]) and type(event["id"]) is type(event["kind"]) is str):
+        raise ValueError("not an event")
     return event
 
 
 def _jsonl_event(line: str) -> dict:
-    event = json.loads(line)
-    event["created_at"] = float(event["created_at"])
-    if not (math.isfinite(event["created_at"]) and type(event["id"]) is type(event["kind"]) is str):
-        raise ValueError("not an event")
-    return event
+    return _clean_strings(_parse_jsonl_event(line))
 
 
 class _Bucket:
@@ -295,6 +355,9 @@ class _Bucket:
         self.agent, self.hour, self.files, self.f = agent, hour, files, f
         self.matcher, self.clock, self.below, self.want = matcher, clock, below, want
         self.found = _Found()
+        self._db_ids: set[str] | None = None  # ids the database scan read, once it has read them
+        self._db_lookup_reported = False
+        self._db_broken = False  # the scan itself failed: reported, and counted nothing
 
     def read(self) -> _Found:
         hits: list[tuple[tuple, dict]] = []
@@ -308,6 +371,10 @@ class _Bucket:
                 except sqlite3.Error as exc:
                     self.clock.check()  # interrupted by the clock, not broken
                     self._report("db", _reason(exc))
+                    # Nothing was counted from this database, so its ids
+                    # must not suppress the JSONL copies of its events.
+                    self._db_ids = None
+                    self._db_broken = True
             seen: set[str] = set()
             for suffix in (".jsonl", ".late.jsonl"):
                 if suffix in self.files:
@@ -334,7 +401,15 @@ class _Bucket:
         indexed = db.execute("SELECT 1 FROM sqlite_master WHERE name = 'trace_events_fts'").fetchone()
         rows = db.execute(f"SELECT t.* FROM trace_events t WHERE {where}"
                           + (" AND t.kind = 'error'" if indexed else ""), params)
-        hits = self._matched(e for e in self._checked(map(_event, rows)) if self.f.wants(e))
+        scanned: set[str] = set()
+
+        def events() -> Iterator[dict]:
+            for event in map(_event, self._checked(rows)):
+                scanned.add(event["id"])
+                yield event
+
+        hits = self._matched(e for e in events() if self.f.wants(e))
+        self._db_ids = scanned
         return hits + self._indexed(db, where, params) if indexed else hits
 
     def _indexed(self, db: sqlite3.Connection, where: str, params: list) -> list[tuple[tuple, dict]]:
@@ -349,6 +424,8 @@ class _Bucket:
         for key, f_row, t_row in sorted((k for k in keys if k[0] < self.below), reverse=True):
             self.clock.check()
             event = _event(db.execute("SELECT * FROM trace_events WHERE rowid = ?", (t_row,)).fetchone())
+            if self._db_ids is not None:
+                self._db_ids.add(event["id"])
             if not self.f.wants(event):
                 continue
             snippet, = db.execute(f"SELECT {_snippet('trace_events_fts')} FROM trace_events_fts"
@@ -375,14 +452,15 @@ class _Bucket:
                     if not line.strip():
                         continue
                     try:
-                        event = _jsonl_event(line)
+                        raw = _parse_jsonl_event(line)
                     except (ValueError, TypeError, KeyError, RecursionError):
                         broken += 1
                         continue
-                    known = event["id"] in seen
-                    seen.add(event["id"])
+                    event = _clean_strings(raw)
+                    known = raw["id"] in seen
+                    seen.add(raw["id"])
                     # An event is written twice when a caller sends its id again: the first one counts.
-                    if not known and self.f.wants(event) and not self._in_db(db, event["id"]):
+                    if not known and self.f.wants(event) and not self._in_db(db, raw["id"]):
                         yield event
 
         try:
@@ -398,10 +476,28 @@ class _Bucket:
         if db is None:
             return False
         try:
+            event_id.encode("utf-8")
+        except UnicodeEncodeError:
+            # No database row can hold an id SQLite cannot encode, and
+            # looking up its cleaned form could match a different row.
+            return False
+        try:
             return db.execute("SELECT 1 FROM trace_events WHERE id = ?", (event_id,)).fetchone() is not None
-        except sqlite3.Error:
+        except sqlite3.Error as exc:
             self.clock.check()
-            return False  # a broken database, reported already
+            if self._db_broken:
+                return False  # reported already, and the scan counted nothing
+            # A failed lookup is not proof the event is absent: the scan of
+            # this database may already have counted its copy. Name the
+            # database unreadable (once) and trust the ids that scan read;
+            # without a completed scan, suppress the copy rather than
+            # count an event twice.
+            if not self._db_lookup_reported:
+                self._db_lookup_reported = True
+                self._report("db", _reason(exc))
+            if self._db_ids is not None:
+                return event_id in self._db_ids
+            return True
 
 
 # -- the walk ------------------------------------------------------------------

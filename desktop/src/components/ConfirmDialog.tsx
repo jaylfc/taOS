@@ -8,6 +8,10 @@ interface ConfirmDialogProps {
   cancelLabel?: string;
   /** Style the confirm button as destructive (red) when the action removes/deletes. */
   danger?: boolean;
+  /** Inline error shown inside the dialog (e.g. a failed delete). */
+  error?: string | null;
+  /** While the action is in flight: blocks Confirm, Cancel, Escape, backdrop. */
+  busy?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -25,6 +29,8 @@ export function ConfirmDialog({
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
   danger = false,
+  error = null,
+  busy = false,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -39,6 +45,7 @@ export function ConfirmDialog({
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (busy) return;
         onCancel();
         return;
       }
@@ -63,7 +70,7 @@ export function ConfirmDialog({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onCancel]);
+  }, [open, onCancel, busy]);
 
   if (!open) return null;
 
@@ -73,7 +80,9 @@ export function ConfirmDialog({
       aria-modal="true"
       aria-label={title}
       className="fixed inset-0 z-[10002] bg-black/50 flex items-center justify-center p-4"
-      onClick={onCancel}
+      onClick={() => {
+        if (!busy) onCancel();
+      }}
     >
       <div
         ref={panelRef}
@@ -82,11 +91,17 @@ export function ConfirmDialog({
       >
         <h3 className="text-lg font-semibold">{title}</h3>
         {message && <p className="text-sm text-zinc-400">{message}</p>}
+        {error && (
+          <p className="text-sm text-red-400" role="alert">
+            {error}
+          </p>
+        )}
         <div className="flex justify-end gap-2 pt-1">
           <button
             type="button"
             onClick={onCancel}
-            className="text-xs px-3 py-1.5 bg-zinc-800 rounded hover:bg-zinc-700"
+            disabled={busy}
+            className="text-xs px-3 py-1.5 bg-zinc-800 rounded hover:bg-zinc-700 disabled:opacity-50"
           >
             {cancelLabel}
           </button>
@@ -94,10 +109,11 @@ export function ConfirmDialog({
             ref={confirmRef}
             type="button"
             onClick={onConfirm}
+            disabled={busy}
             className={
               danger
-                ? "text-xs px-3 py-1.5 bg-red-600 rounded hover:bg-red-500 text-white"
-                : "text-xs px-3 py-1.5 bg-blue-600 rounded hover:bg-blue-500 text-white"
+                ? "text-xs px-3 py-1.5 bg-red-600 rounded hover:bg-red-500 text-white disabled:opacity-50"
+                : "text-xs px-3 py-1.5 bg-blue-600 rounded hover:bg-blue-500 text-white disabled:opacity-50"
             }
           >
             {confirmLabel}

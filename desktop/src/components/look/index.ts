@@ -7,5 +7,6 @@ export { PillButton, type PillButtonProps } from "./PillButton";
 export { PillTabs, type PillTabItem, type PillTabsProps } from "./PillTabs";
 export { RoundButton, type RoundButtonProps } from "./RoundButton";
 export { SearchField, type SearchFieldProps } from "./SearchField";
+export { SideItem, type SideItemProps } from "./SideItem";
 export { SideList, type SideListProps } from "./SideList";
 export { avatarColor, type Tone } from "./tone";

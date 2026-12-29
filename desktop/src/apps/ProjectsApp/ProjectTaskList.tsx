@@ -12,10 +12,11 @@ export function ProjectTaskList({ projectId }: { projectId: string }) {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/auth/me")
+    fetch("/auth/me", { credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
       .then((u) => {
-        if (!cancelled && u?.id) setCurrentUserId(u.id);
+        const id = u?.user?.id ?? u?.id;
+        if (!cancelled && id) setCurrentUserId(id);
       })
       .catch(() => {});
     return () => {

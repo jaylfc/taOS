@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import * as icons from "lucide-react";
-import { Check, Download, Loader2, Trash2 } from "lucide-react";
+import { PillButton, avatarColor } from "@/components/look";
 import { OPTIONAL_APPS, type OptionalAppMeta } from "@/registry/optional-apps";
 import { useInstalledOptionalApps } from "@/hooks/use-installed-optional-apps";
 import { emitAppEvent, APP_OPTIONAL_CHANGED } from "@/lib/app-event-bus";
@@ -15,25 +15,21 @@ export function TaosAppsSection() {
   const installed = useInstalledOptionalApps();
 
   return (
-    <section className="mb-7" aria-labelledby="taos-apps-heading">
-      <div className="mb-3">
-        <h3 id="taos-apps-heading" className="text-[15px] font-bold text-shell-text">
-          taOS Apps
-        </h3>
-        <p className="text-[12px] text-shell-text-tertiary mt-0.5">
-          Optional first-party apps. Install the ones you want; remove them any time.
-        </p>
+    <section className="mb-2 flex flex-col gap-2" aria-labelledby="taos-apps-heading">
+      <div>
+        <h3 id="taos-apps-heading" className="m-0 text-[17px] font-semibold text-shell-text">taOS Apps</h3>
+        <p className="m-0 text-[13px] text-shell-text/70">Optional first-party apps. Install the ones you want; remove them any time.</p>
       </div>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-4">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] gap-x-11">
         {OPTIONAL_APPS.map((meta) => (
-          <OptionalAppCard key={meta.id} meta={meta} installed={installed.has(meta.id)} />
+          <OptionalAppRow key={meta.id} meta={meta} installed={installed.has(meta.id)} />
         ))}
       </div>
     </section>
   );
 }
 
-function OptionalAppCard({ meta, installed }: { meta: OptionalAppMeta; installed: boolean }) {
+function OptionalAppRow({ meta, installed }: { meta: OptionalAppMeta; installed: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -63,46 +59,24 @@ function OptionalAppCard({ meta, installed }: { meta: OptionalAppMeta; installed
   }, [installed, meta.id]);
 
   return (
-    <div className="flex flex-col rounded-2xl border border-shell-border bg-shell-surface/60 overflow-hidden">
-      <div
-        className="h-20 relative shrink-0 flex items-center justify-center"
-        style={{ background: meta.cover }}
+    <div className="flex min-w-0 items-center gap-3.5 border-b border-shell-border py-[11px]">
+      <span aria-hidden className="flex size-[52px] shrink-0 items-center justify-center rounded-[13px] text-shell-fill-ink" style={{ background: `var(--color-shell-fill-${avatarColor(meta.id)})` }}>
+        <Glyph size={26} />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-[15px] font-semibold text-shell-text">{meta.name}</span>
+        <span className="truncate text-[13px] text-shell-text/70">{meta.tagline}</span>
+        {error && <span role="alert" className="text-xs text-shell-danger">{error}</span>}
+      </span>
+      <PillButton
+        danger={installed}
+        aria-disabled={busy}
+        accessibleName={installed ? `Remove ${meta.name}` : `Install ${meta.name}`}
+        className="h-[30px] max-md:h-11"
+        onClick={() => { if (!busy) void toggle(); }}
       >
-        <Glyph size={28} className="text-white/90" />
-        {installed && (
-          <span className="absolute top-2 right-2 flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-black/35 backdrop-blur-sm text-white/90">
-            <Check className="w-3 h-3" /> Installed
-          </span>
-        )}
-      </div>
-      <div className="flex flex-col gap-2 p-3 flex-1">
-        <span className="text-[13px] font-semibold text-shell-text leading-snug">{meta.name}</span>
-        <p className="text-[11.5px] text-shell-text-secondary leading-relaxed flex-1">{meta.tagline}</p>
-        {error && (
-          <div role="alert" className="text-[11px] text-red-300 bg-red-500/10 border border-red-500/20 rounded px-2 py-1">
-            {error}
-          </div>
-        )}
-        <button
-          type="button"
-          onClick={toggle}
-          disabled={busy}
-          className={[
-            "flex items-center justify-center gap-1.5 h-8 rounded-lg text-[12px] font-semibold transition-colors disabled:opacity-60",
-            installed
-              ? "border border-shell-border text-shell-text-secondary hover:text-shell-text hover:bg-white/[0.04]"
-              : "bg-accent text-white hover:bg-accent/90",
-          ].join(" ")}
-        >
-          {busy ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          ) : installed ? (
-            <><Trash2 className="w-3.5 h-3.5" /> Remove</>
-          ) : (
-            <><Download className="w-3.5 h-3.5" /> Install</>
-          )}
-        </button>
-      </div>
+        {busy ? "Working" : installed ? "Remove" : "Get"}
+      </PillButton>
     </div>
   );
 }

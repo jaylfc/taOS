@@ -74,6 +74,7 @@ describe("ModelsApp delete wiring (#1581)", () => {
 
     const deleteBtn = await screen.findByRole("button", { name: "Delete test-model-q4.gguf" });
     fireEvent.click(deleteBtn);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
 
     await waitFor(() => {
       const deleteCall = calls.find((c) => c.url === "/api/models/test-model" && c.init?.method === "DELETE");
@@ -98,6 +99,7 @@ describe("ModelsApp delete wiring (#1581)", () => {
 
     const deleteBtn = await screen.findByRole("button", { name: "Delete test-model-q4.gguf" });
     fireEvent.click(deleteBtn);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("permission denied");
@@ -183,6 +185,7 @@ describe("ModelsApp post-download refresh (#1548 remainder)", () => {
     // (fresh, fast) 3rd /api/models call, which resolves immediately.
     const deleteBtn = await screen.findByRole("button", { name: "Delete model-b-default.gguf" });
     fireEvent.click(deleteBtn);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
 
     await waitFor(() => {
       expect(modelsCallCount).toBeGreaterThanOrEqual(3);
@@ -406,14 +409,14 @@ describe("ModelsApp request sequencing", () => {
 
     render(<ModelsApp windowId="w1" />);
 
-    // Must show the fallback data (worker + cloud models) AND the error state
-    // with a Retry button — not silently succeed or hide the error.
+    // Must show the worker models AND the partial-catalog error banner with Retry,
+    // with zero sample data; cloud models live on the Cloud services tab.
     await waitFor(() => expect(screen.getByText("worker-model")).toBeInTheDocument());
-    await waitFor(() => expect(screen.getByText("gpt-4")).toBeInTheDocument());
     await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument());
-    expect(screen.getByText("Could not load models from the main catalog")).toBeInTheDocument();
-    expect(screen.getByText("network error")).toBeInTheDocument();
+    expect(screen.getByText(/Could not load the main model catalogue/i)).toBeInTheDocument();
     expect(screen.queryByText("Loading models...")).not.toBeInTheDocument();
-    expect(screen.getByText("Sample data")).toBeInTheDocument(); // isFallback badge
+    expect(screen.queryByText("Sample data")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /cloud services/i }));
+    await waitFor(() => expect(screen.getByText("gpt-4")).toBeInTheDocument());
   });
 });

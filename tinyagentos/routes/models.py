@@ -476,7 +476,7 @@ async def download_model(request: Request, body: DownloadRequest):
                 if vram_mgr is not None and reservation is not None:
                     vram_mgr.release(reservation.reservation_id)
 
-        dm.start_installer_task(download_id, _install_and_record)
+        dm.start_installer_task(download_id, _install_and_record).app_id = body.app_id
         return {
             "status": "started",
             "download_id": download_id,
@@ -497,7 +497,7 @@ async def download_model(request: Request, body: DownloadRequest):
                 body.app_id, {}, variant=variant, on_progress=on_progress
             )
 
-        dm.start_installer_task(download_id, _install_and_record)
+        dm.start_installer_task(download_id, _install_and_record).app_id = body.app_id
         return {
             "status": "started",
             "download_id": download_id,
@@ -523,7 +523,7 @@ async def download_model(request: Request, body: DownloadRequest):
         license_allows_redistribution=bool(
             variant.get("license_allows_redistribution", False)
         ),
-    )
+    ).app_id = body.app_id
 
     return {
         "status": "started",
@@ -559,6 +559,8 @@ def _task_to_dict(task) -> dict:
         pct = round(task.downloaded_bytes / task.total_bytes * 100, 1)
     return {
         "id": task.id,
+        "download_id": task.id,
+        "app_id": task.app_id,
         "url": task.url,
         "dest": str(task.dest),
         "total_bytes": task.total_bytes,

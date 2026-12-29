@@ -41,10 +41,10 @@ class StrataCtlAdapter:
         self._token, self._poll_s, self._timeout = token, poll_s, timeout
 
     async def _call(self, method: str, path: str, body: dict | None = None, ok=(200, 202)) -> httpx.Response:
+        headers = {"Authorization": f"Bearer {self._token}"} if self._token else {}
         try:
             async with make_http_client(timeout=self._timeout) as c:
-                r = await c.request(method, f"{self.spec.url}{path}", json=body,
-                                    headers={"Authorization": f"Bearer {self._token}"})
+                r = await c.request(method, f"{self.spec.url}{path}", json=body, headers=headers)
         except EngineError:
             raise  # WorkerUnreachable: keep the worker-named error for the broker
         except httpx.HTTPError as exc:
@@ -104,8 +104,11 @@ class ComfyUIAdapter:
         self.spec, self.name = spec, spec.name
         self._poll_s = poll_s
         self._memory_mib = spec.memory_mib if spec.memory_mib is not None else DEFAULT_COMFY_MEMORY_MIB
-        # comfy-ctl lifecycle: the server exists only inside the job's swap window
-        self.ctl = ComfyCtlClient(spec.ctl_url, ctl_token, poll_s=poll_s) if spec.ctl_url and ctl_token else None
+        # comfy-ctl lifecycle: the server exists only inside the job's swap window.
+        # Built when a controller-side token is provided OR ctl_url is a taos-worker://
+        # endpoint (where the worker gate injects the token on the device).
+        has_ctl_auth = ctl_token is not None or str(spec.ctl_url or "").startswith("taos-worker://")
+        self.ctl = ComfyCtlClient(spec.ctl_url, ctl_token, poll_s=poll_s) if (spec.ctl_url and has_ctl_auth) else None
         self.client = ComfyUIClient(spec.url, poll_interval=poll_s, poll_timeout=run_timeout_s)
 
     async def checkpoints(self) -> list[str]:
@@ -134,8 +137,8 @@ class ComfyUIAdapter:
     async def load(self, **_kw) -> None:
         return None  # ComfyUI loads its model on the first prompt
 
-    async def run(self, workflow: dict) -> ComfyUIResult | None:
-        return await self.client.generate(workflow)
+    async def run(self, workflow: dict, *, holder: str = "") -> ComfyUIResult | None:
+        return await self.client.generate(workflow, holder=holder)
 
     async def free(self, timeout_s: float = 30.0) -> FreeResult:
         return await self.client.free(timeout=timeout_s)

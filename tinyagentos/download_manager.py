@@ -92,6 +92,7 @@ class DownloadTask:
     error: str = ""
     started_at: float = 0
     completed_at: float = 0
+    app_id: str = ""  # catalog model this download is for, when it is for one
 
 
 class DownloadManager:

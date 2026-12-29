@@ -1,0 +1,294 @@
+import { useState } from "react";
+import { Check, Copy, Edit, RefreshCw, Trash2 } from "lucide-react";
+import { Button, Card, CardContent } from "@/components/ui";
+import { copyText } from "@/lib/clipboard";
+import {
+  agentsUsingProvider,
+  otherProvidersUsingSecret,
+  patchProvider,
+  runLifecycle,
+  testProvider,
+} from "./providerApi";
+import type { KeyLeft } from "./KeyLeftNotice";
+import { EditProviderDialog } from "./EditProviderDialog";
+import { ProviderKeyAndPriority } from "./ProviderKeyAndPriority";
+import { ProviderLifecycleCard } from "./ProviderLifecycleCard";
+import { ProviderModelsCard } from "./ProviderModelsCard";
+import { engineLabel, statusText } from "./providerStatus";
+import { RemoveProviderDialog } from "./RemoveProviderDialog";
+import type { AgentSummary, Provider, TestResult } from "./types";
+
+export function ProviderDetailPanel({
+  provider,
+  allProviders,
+  agents,
+  isAdmin,
+  isCloud,
+  onRefresh,
+  onRemoved,
+  onKeyLeft,
+}: {
+  provider: Provider;
+  allProviders: Provider[];
+  agents: AgentSummary[];
+  isAdmin: boolean;
+  isCloud: boolean;
+  onRefresh: () => void;
+  onRemoved: () => void;
+  onKeyLeft: (left: KeyLeft) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<TestResult>(null);
+  const [editMode, setEditMode] = useState<"address" | "key" | "priority" | null>(null);
+  const [showRemove, setShowRemove] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const isWorker = Boolean(provider.source?.startsWith("worker:"));
+  const editable = isAdmin && !isWorker;
+  const lifecycle = provider.lifecycle_state ?? "running";
+  const isTransitional = lifecycle === "starting" || lifecycle === "draining" || lifecycle === "stopping";
+  const usedBy = agentsUsingProvider(provider, agents);
+  const sharedWith = otherProvidersUsingSecret(allProviders, provider.api_key_secret, provider.name);
+  const st = statusText(provider);
+
+  async function handleCopy() {
+    if (await copyText(provider.url)) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1200);
+    }
+  }
+
+  async function handleCheck() {
+    setTesting(true);
+    setTestResult(null);
+    setActionError(null);
+    try {
+      setTestResult(await testProvider(provider.type, provider.url));
+    } catch (e) {
+      setTestResult({ reachable: false, error: e instanceof Error ? e.message : "Network error" });
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  async function handlePatch(patch: Record<string, unknown>) {
+    setBusy(true);
+    setActionError(null);
+    try {
+      await patchProvider(provider.name, patch);
+      onRefresh();
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "Could not save change.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleLifecycle(action: "start" | "stop", force = false) {
+    setBusy(true);
+    setActionError(null);
+    try {
+      await runLifecycle(provider.name, action, force);
+      onRefresh();
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : `Could not ${action} engine.`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function renderTestMessage(tr: NonNullable<TestResult>): string {
+    if (tr.reachable) {
+      return `Answered in ${tr.response_ms ?? 0} ms (probe carries no key).`;
+    }
+    if (lifecycle === "stopping" || lifecycle === "draining") {
+      return "Provider is shutting down. Wait for it to stop before testing.";
+    }
+    if (lifecycle === "starting" || (lifecycle === "stopped" && provider.auto_manage)) {
+      return "Starting service...";
+    }
+    if (lifecycle === "stopped") {
+      return "Service is stopped. Start it manually or enable Auto manage.";
+    }
+    return `Not answering: ${tr.error ?? "could not reach address"}`;
+  }
+
+  return (
+    <div className="flex flex-col h-full min-h-0 overflow-hidden relative">
+      <div className="flex items-start justify-between gap-2 px-4 py-3 border-b border-white/5 flex-wrap">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="text-sm font-semibold truncate">{engineLabel(provider)}</h2>
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-shell-text-secondary">
+              {provider.type}
+            </span>
+            <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${st.cls}`}>
+              {st.label}
+            </span>
+          </div>
+          {!isAdmin && (
+            <p className="text-[11px] text-shell-text-tertiary mt-0.5">
+              An administrator can change this.
+            </p>
+          )}
+        </div>
+
+        {editable && (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {!isCloud && provider.auto_manage && lifecycle === "stopped" && (
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => void handleLifecycle("start")}>
+                Start
+              </Button>
+            )}
+            {!isCloud && provider.auto_manage && lifecycle === "running" && (
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => void handleLifecycle("stop", false)}>
+                Stop
+              </Button>
+            )}
+            {!isCloud && provider.auto_manage && isTransitional && (
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => void handleLifecycle("stop", true)}>
+                Force stop
+              </Button>
+            )}
+            <Button size="sm" variant="outline" disabled={testing} onClick={() => void handleCheck()}>
+              <RefreshCw size={13} className={testing ? "animate-spin" : ""} />
+              {testing ? "Checking..." : "Check now"}
+            </Button>
+            {!isTransitional && (
+              <>
+                <Button size="sm" variant="outline" onClick={() => setEditMode("address")} aria-label="Change address">
+                  <Edit size={13} />
+                  Change address
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setShowRemove(true)}
+                  className="hover:bg-red-500/15 hover:text-red-300"
+                  aria-label={`Remove ${provider.name}`}
+                >
+                  <Trash2 size={13} />
+                  Remove
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        {actionError && (
+          <div role="alert" className="text-xs text-red-300 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">
+            {actionError}
+          </div>
+        )}
+
+        {testResult && (
+          <div
+            role="status"
+            className={`text-xs rounded-lg px-3 py-2 border ${
+              testResult.reachable
+                ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-300"
+                : "bg-red-500/10 border-red-500/20 text-red-300"
+            }`}
+          >
+            {renderTestMessage(testResult)}
+          </div>
+        )}
+
+        <Card className="p-3">
+          <CardContent className="p-0 flex items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-medium">Use this provider</span>
+              {provider.enabled === false && (
+                <p className="text-[11px] text-amber-400">Switched off: requests are blocked.</p>
+              )}
+            </div>
+            {editable ? (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={provider.enabled ?? true}
+                aria-label="Toggle provider enabled"
+                disabled={busy}
+                onClick={() => void handlePatch({ enabled: !(provider.enabled ?? true) })}
+                className={`w-8 h-4 rounded-full transition-colors relative ${
+                  (provider.enabled ?? true) ? "bg-emerald-500" : "bg-zinc-600"
+                }`}
+              >
+                <span
+                  className={`absolute left-0.5 top-0.5 w-3 h-3 rounded-full bg-white transition-transform ${
+                    (provider.enabled ?? true) ? "translate-x-4" : "translate-x-0.5"
+                  }`}
+                />
+              </button>
+            ) : (
+              <span className="text-xs text-shell-text-tertiary">
+                {(provider.enabled ?? true) ? "On" : "Off"}
+              </span>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="p-3">
+          <CardContent className="p-0 space-y-1">
+            <span className="text-[10px] uppercase tracking-wide text-shell-text-tertiary">Address</span>
+            <div className="flex items-center gap-2">
+              <code className="text-xs font-mono flex-1 truncate">{provider.url}</code>
+              <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => void handleCopy()} aria-label="Copy address">
+                {copied ? <Check size={12} /> : <Copy size={12} />}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        <ProviderKeyAndPriority provider={provider} isCloud={isCloud} editable={editable} onEdit={setEditMode} />
+
+        <Card className="p-3">
+          <CardContent className="p-0 space-y-1">
+            <span className="text-[10px] uppercase tracking-wide text-shell-text-tertiary">Used by</span>
+            <p className="text-xs text-shell-text-secondary">
+              {usedBy.length > 0 ? usedBy.join(", ") : "No agent"}
+            </p>
+          </CardContent>
+        </Card>
+
+        {!isCloud && !isWorker && provider.auto_manage !== undefined && (
+          <ProviderLifecycleCard provider={provider} editable={editable} busy={busy} onPatch={handlePatch} />
+        )}
+
+        <ProviderModelsCard models={provider.models ?? []} />
+      </div>
+
+      {editMode && (
+        <EditProviderDialog
+          provider={provider}
+          mode={editMode}
+          sharedKeyWith={sharedWith}
+          onSaved={() => {
+            setEditMode(null);
+            onRefresh();
+          }}
+          onChanged={onRefresh}
+          onClose={() => setEditMode(null)}
+        />
+      )}
+
+      {showRemove && (
+        <RemoveProviderDialog
+          provider={provider}
+          agentNames={usedBy}
+          sharedKeyWith={sharedWith}
+          onRemoved={() => {
+            setShowRemove(false);
+            onRemoved();
+          }}
+          onKeyLeft={onKeyLeft}
+          onClose={() => setShowRemove(false)}
+        />
+      )}
+    </div>
+  );
+}

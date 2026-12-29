@@ -15,6 +15,7 @@ from starlette.responses import HTMLResponse, RedirectResponse
 
 from tinyagentos import console_secret
 from tinyagentos.agent_db import find_agent
+from tinyagentos.agent_list_allowlist import is_agent_list_path
 from tinyagentos.agent_token_auth import (
     _enforce_rotation_cutoff,
     _get_grants_store,
@@ -299,7 +300,7 @@ _AGENT_TASK_ROUTES = (
     # listed here.
     ("GET", re.compile(rf"^/api/projects/{_SEG}/tasks/{_SEG}/checklist-items$")),
     ("POST", re.compile(rf"^/api/projects/{_SEG}/tasks/{_SEG}/checklist-items$")),
-    ("POST", re.compile(rf"^/api/projects/{_SEG}/tasks/{_SEG}/(claim|release|close|reopen)$")),
+    ("POST", re.compile(rf"^/api/projects/{_SEG}/tasks/{_SEG}/(claim|release|close|reopen|status-line|to-check|send-back)$")),
     # PATCH (free task-field mutation) was intentionally NOT here: it is broader
     # than the "read + lifecycle + comments" the project_tasks scope documents.
     # It is now reachable by a project_tasks_update-bound agent token, but the
@@ -1479,6 +1480,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         or _is_agent_scope_request_path(request.method, path)
                         or _is_agent_rotate_path(request.method, path)
                         or _is_agent_bio_path(request.method, path)
+                        or is_agent_list_path(request.method, path)
                         or _is_agent_secrets_self_path(request.method, path)
                         or _is_agent_auth_broker_path(request.method, path)
                         or (request.method, path) == ("POST", "/api/activity/reviews")  # verifies the agent itself

@@ -90,7 +90,7 @@ Old installs keep their old ports automatically. Users never need to change port
 - **Agents**: deploy or import agents (e.g. Hermes), configure, start, stop. Pick framework, model, and base images.
 - **Projects**: boards/docs; request access via auth-request.
 - **Files**: browse agent workspaces, user workspace, shared folders. Upload and download.
-- **Store**: one-click install of community apps, each in its own container on a safe port.
+- **Store**: one-click Get and Remove of community apps, each in a container on a safe port.
 - **Models**: see and pull local models; pin cloud models.
 - **Providers**: add cloud API keys (OpenAI, Anthropic, and compatible).
 - **Cluster**: pair other machines into the compute mesh with a six-digit code. Devices tab unpairs.
@@ -109,16 +109,16 @@ Old installs keep their old ports automatically. Users never need to change port
 
 ## Chat: how users talk to agents
 
-- `@name message` reaches one agent. `@all message` reaches every agent in the channel.
+- `@name message` reaches one agent, `@all message` every agent there.
 - Channels are **quiet** by default (agents only answer when mentioned). **Lively** channels let agents jump in. Change it via the gear icon in the channel header.
-- Task verbs in project channels: `/claim <task-id>`, `/release <task-id>`, `/close <task-id>`. They update the kanban board.
+- Task verbs in project channels: `/claim <task-id>`, `/release <task-id>`, `/close <task-id>` update the board. Claimed cards show a status line. Closing skips To check: mark `to-check` first.
 - `/help` lists commands. `/clear` hides history; agent memory stays.
 - Users may edit your last reply; you then see their edit.
 
 ## Chat: forking a conversation
 
 - Any message's overflow menu has **Fork conversation**: it copies the thread up to that message into a new, independent conversation (copy semantics). The fork starts as a copy; later messages in either conversation never touch the other.
-- The forked conversation records a source link (`forked_from`) back to the original.
+- Forks keep a `forked_from` link.
 
 ## Chat: compare and actions
 

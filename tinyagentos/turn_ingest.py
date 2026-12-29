@@ -399,3 +399,11 @@ def taosmd_base_url(app_state) -> str:
     if config and getattr(config, "memory_url", None):
         return config.memory_url
     return "http://localhost:7900"
+
+
+def start_turn_ingest(app_state, queue: TurnIngestQueue) -> None:
+    """Start the delivery worker for *queue* and keep it on ``app_state``."""
+    app_state.turn_ingest_worker = TurnIngestWorker(
+        queue, http_sender(lambda: app_state.http_client, lambda: taosmd_base_url(app_state))
+    )
+    app_state.turn_ingest_worker.start()

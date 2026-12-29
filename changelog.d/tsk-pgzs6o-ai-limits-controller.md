@@ -18,6 +18,5 @@
   - Upgrading needs nothing from you: two new tables are added to the coding sessions database at
     start. A collector from before this update keeps working unchanged, and the new field can never
     make taOS refuse a session list. Rolling back leaves the two tables unused.
-  - Not there yet: the collector does not read or send the numbers in this change, and there is no
-    switch in Settings or ring in the dock. Known limits: two accounts of one tool on one machine
+  - Not there yet: there is no switch in Settings and no ring in the dock. Known limits: two accounts of one tool on one machine
     show as one plan, and so do two accounts whose weeks reset within 5 minutes of each other.

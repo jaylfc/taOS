@@ -1,9 +1,12 @@
-import type { Task, ViewMode, GroupBy, TaskStatus } from "./types";
+import { isWaiting } from "./checkApi";
+import type { Task, ViewMode, GroupBy } from "./types";
 
 export type ApiCall =
   | { kind: "claim"; taskId: string; claimerId: string }
   | { kind: "release"; taskId: string; releaserId: string }
   | { kind: "close"; taskId: string; closedBy: string }
+  | { kind: "to_check"; taskId: string }
+  | { kind: "send_back"; taskId: string }
   | { kind: "update"; taskId: string; patch: Partial<Task> };
 
 export type DndResult = { calls: ApiCall[] } | { blocked: string };
@@ -11,7 +14,7 @@ export type DndResult = { calls: ApiCall[] } | { blocked: string };
 export interface DndInput {
   task: Task;
   target: {
-    columnStatus: "ready" | "claimed" | "closed";
+    columnStatus: "ready" | "claimed" | "check" | "closed";
     laneKey?: string;
     groupBy?: GroupBy;
   };
@@ -30,12 +33,17 @@ export function dndAction(input: DndInput): DndResult {
   }
 
   // 2) Column status change
-  const fromStatus = mapStatus(task.status);
+  const fromStatus = columnOf(task);
   if (fromStatus !== target.columnStatus) {
     if (fromStatus === "closed") {
       return { blocked: "Re-open by creating a follow-up task" };
     }
-    if (target.columnStatus === "claimed") {
+    if (target.columnStatus === "check") {
+      if (fromStatus !== "claimed") return { blocked: "Claim the card before marking it to check" };
+      calls.push({ kind: "to_check", taskId: task.id });
+    } else if (target.columnStatus === "claimed" && fromStatus === "check") {
+      calls.push({ kind: "send_back", taskId: task.id });
+    } else if (target.columnStatus === "claimed") {
       calls.push({ kind: "claim", taskId: task.id, claimerId: currentUserId });
     } else if (target.columnStatus === "ready") {
       calls.push({ kind: "release", taskId: task.id, releaserId: currentUserId });
@@ -47,8 +55,9 @@ export function dndAction(input: DndInput): DndResult {
   return { calls };
 }
 
-function mapStatus(s: TaskStatus): "ready" | "claimed" | "closed" {
-  return s === "open" ? "ready" : s === "claimed" ? "claimed" : "closed";
+function columnOf(task: Task): "ready" | "claimed" | "check" | "closed" {
+  if (isWaiting(task)) return "check";
+  return task.status === "open" ? "ready" : task.status === "claimed" ? "claimed" : "closed";
 }
 
 function sameMembers(a: string[], b: string[]): boolean {

@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
-import { Upload, Loader2 } from "lucide-react";
+import { Upload } from "lucide-react";
+import { PillButton } from "@/components/look";
 import {
   installUserspaceApp,
   fetchUserspaceAppRow,
@@ -62,20 +63,10 @@ export function ImportAppButton() {
           if (file) void handleFile(file);
         }}
       />
-      <button
-        type="button"
-        onClick={() => inputRef.current?.click()}
-        disabled={busy}
-        className="flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] font-semibold border border-shell-border text-shell-text-secondary hover:text-shell-text hover:bg-white/[0.04] transition-colors disabled:opacity-60"
-      >
-        {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-        Import app package
-      </button>
-      {error && (
-        <div role="alert" className="mt-2 text-[11px] text-red-300 bg-red-500/10 border border-red-500/20 rounded px-2 py-1">
-          {error}
-        </div>
-      )}
+      <PillButton icon={Upload} aria-disabled={busy} onClick={() => { if (!busy) inputRef.current?.click(); }}>
+        {busy ? "Importing…" : "Import app package"}
+      </PillButton>
+      {error && <p role="alert" className="m-0 mt-2 text-xs text-shell-danger">{error}</p>}
       {consent && (
         <PermissionConsent
           appId={consent.appId}

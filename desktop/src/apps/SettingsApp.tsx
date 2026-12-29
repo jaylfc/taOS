@@ -52,7 +52,10 @@ import { PerformancePanel } from "@/apps/SettingsApp/PerformancePanel";
 import { detectHwClass, type HwClass } from "@/lib/hw-detect";
 import { WifiPanel } from "@/apps/SettingsApp/WifiPanel";
 import { BluetoothPanel } from "@/apps/SettingsApp/BluetoothPanel";
-import { OfflineModelPanel } from "@/apps/SettingsApp/OfflineModelPanel";
+import { getApp } from "@/registry/app-registry";
+import { openAndShow } from "@/lib/open-and-show";
+import { isStandalone, openOfflineModelPage } from "./models/standalone";
+import { useProcessStore } from "@/stores/process-store";
 import { MemoryStorePanel } from "@/apps/SettingsApp/MemoryStorePanel";
 import { BackupSection } from "@/apps/SettingsApp/BackupPanel";
 import { copyText } from "@/lib/clipboard";
@@ -130,7 +133,7 @@ const SECTIONS: SectionDef[] = [
   { id: "accessibility", label: "Accessibility", icon: Accessibility },
   { id: "desktop", label: "Desktop & Dock", icon: Monitor },
   { id: "users", label: "Users", icon: Users },
-  { id: "themes", label: "Themes", icon: Palette },
+  { id: "themes", label: "Appearance", icon: Palette },
   { id: "logs", label: "Logs", icon: ScrollText },
   { id: "notifications", label: "Notifications", icon: Bell },
   { id: "lock", label: "Lock screen", icon: Lock },
@@ -1075,7 +1078,27 @@ export function SettingsApp({ windowId: _windowId, section: initialSection }: { 
     demo: <DemoModePanel />,
     wifi: <WifiPanel />,
     bluetooth: <BluetoothPanel />,
-    offline_model: <OfflineModelPanel />,
+    offline_model: (
+      <Card className="p-5 space-y-3">
+        <div className="flex items-center gap-2">
+          <Cpu size={16} className="text-accent" />
+          <h2 className="text-sm font-semibold">Offline model</h2>
+        </div>
+        <p className="text-xs text-shell-text-secondary">
+          Offline model controls now live in Models alongside downloaded models and cloud services.
+        </p>
+        <Button
+          size="sm"
+          onClick={() => {
+            const app = getApp("models");
+            if (isStandalone(_windowId)) openOfflineModelPage();
+            else if (app) openAndShow(useProcessStore.getState().openWindow, "models", app.defaultSize, { initialPage: "offline" });
+          }}
+        >
+          Open in Models
+        </Button>
+      </Card>
+    ),
     performance: <PerformancePanel />,
   };
 

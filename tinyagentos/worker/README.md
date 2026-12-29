@@ -293,6 +293,10 @@ login shell are ever forwarded.
 
 `tinyagentos/worker/link.py` (session and reconnect), `link_streams.py`
 (request streams), `link_pin.py` (controller pin), `link_ws.py` (the socket).
+Requests for a service on this machine pass `service_gate.py`: `service_manifest.py`
+reads the service files, `service_kinds.py` lists what each kind of service may be
+asked, and `service_drain.py` keeps the route of a removed service until the work
+already begun on it has ended.
 
 - The upgrade is signed with the pairing key (`GET` over the link path and a
   one-time `X-TAOS-Nonce`); the controller refuses a replayed nonce, a name

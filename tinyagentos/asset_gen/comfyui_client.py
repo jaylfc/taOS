@@ -94,6 +94,10 @@ _MIN_FREED_BYTES = 512 * 1024**2
 _IDLE_USED_BYTES = 1024**3
 
 
+# Names the job that a prompt belongs to; tinyagentos.worker.service_gate reads it.
+HOLDER_HEADER = "x-taos-holder"
+
+
 class ComfyUIClient:
     """Thin async client for a single ComfyUI server.
 
@@ -116,15 +120,17 @@ class ComfyUIClient:
         self._poll_timeout = poll_timeout
         self._poll_interval = poll_interval
 
-    async def generate(self, workflow: dict) -> Optional[ComfyUIResult]:
+    async def generate(self, workflow: dict, *, holder: str = "") -> Optional[ComfyUIResult]:
         """Submit *workflow*, wait for it to finish, and return its first output
-        image. Returns ``None`` on any failure (never raises)."""
+        image. Returns ``None`` on any failure (never raises). *holder* names the
+        job to a worker's service gate, which does not pass it on to the engine."""
         client_id = uuid4().hex
         try:
             async with make_http_client(timeout=self._timeout) as client:
                 submit = await client.post(
                     f"{self.base}/prompt",
                     json={"prompt": workflow, "client_id": client_id},
+                    headers={HOLDER_HEADER: holder} if holder else None,
                 )
                 submit.raise_for_status()
                 prompt_id = (submit.json() or {}).get("prompt_id")

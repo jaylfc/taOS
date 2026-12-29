@@ -1,6 +1,6 @@
-import { useCallback, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { useFocusTrap } from "@/hooks/use-focus-trap";
+import { useCallback, useState } from "react";
+import { PillButton } from "@/components/look";
+import { StoreDialog } from "./StoreDialog";
 import { grantUserspacePermissions } from "@/lib/userspace-apps";
 
 /**
@@ -58,8 +58,6 @@ export function PermissionConsent({
   onAllow,
   onDeny,
 }: Props) {
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useFocusTrap(dialogRef, true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -76,80 +74,36 @@ export function PermissionConsent({
     }
   }, [appId, alreadyGranted, requested, onAllow]);
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-      onClick={(e) => {
-        if (submitting) return;
-        if (e.target === e.currentTarget) onDeny();
-      }}
-      onKeyDown={(e) => {
-        if (submitting) return;
-        if (e.key === "Escape") onDeny();
-      }}
-    >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Permissions for ${appName}`}
-        className="bg-shell-surface border border-white/10 shadow-2xl rounded-2xl w-[26rem] max-w-[90vw] flex flex-col"
-      >
-        <div className="px-5 py-4 border-b border-white/5">
-          <h2 className="text-sm font-semibold text-shell-text">
-            {appName} wants permission to:
-          </h2>
-        </div>
-        <ul className="px-5 py-4 space-y-2.5">
-          {requested.map((cap) => {
-            const sensitive = GATED_CAPS.has(cap);
-            return (
-              <li key={cap} className="flex items-start gap-2 text-[13px]">
-                {sensitive && (
-                  <span aria-hidden className="text-amber-400 leading-tight">
-                    ⚠
-                  </span>
-                )}
-                <span
-                  className={
-                    sensitive
-                      ? "text-shell-text font-medium leading-tight"
-                      : "text-shell-text-secondary leading-tight"
-                  }
-                >
-                  {describeCapability(cap)}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-        {error && (
-          <div role="alert" className="mx-5 mb-3 text-[12px] text-red-300 bg-red-500/10 border border-red-500/20 rounded px-2 py-1">
-            {error}
-          </div>
-        )}
-        <div className="flex justify-end gap-2 px-5 py-4 border-t border-white/5">
-          <button
-            type="button"
-            onClick={onDeny}
-            disabled={submitting}
-            className="px-4 py-1.5 rounded-full text-[13px] font-semibold text-shell-text-secondary hover:text-shell-text hover:bg-white/[0.04] transition-colors disabled:opacity-60"
-          >
-            Deny
-          </button>
-          <button
-            type="button"
-            onClick={handleAllow}
-            disabled={submitting}
-            className="px-4 py-1.5 rounded-full text-[13px] font-bold text-white transition-colors disabled:opacity-60"
-            style={{ background: "var(--color-accent)" }}
-          >
+  return (
+    <StoreDialog
+      label={`Permissions for ${appName}`}
+      title={`${appName} wants permission to:`}
+      submitting={submitting}
+      error={error}
+      onDismiss={onDeny}
+      actions={
+        <>
+          <PillButton onClick={onDeny} disabled={submitting} className="h-11">Deny</PillButton>
+          <PillButton variant="primary" onClick={handleAllow} disabled={submitting} className="h-11">
             {submitting ? "Allowing…" : "Allow"}
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body,
+          </PillButton>
+        </>
+      }
+    >
+      <ul className="m-0 list-none divide-y divide-shell-border rounded-[20px] bg-shell-surface px-[18px]">
+        {requested.map((cap) => {
+          const sensitive = GATED_CAPS.has(cap);
+          return (
+            <li key={cap} className="flex items-start gap-2 py-2.5 text-[13px]">
+              {sensitive && <span aria-hidden className="leading-tight text-shell-hue-orange">⚠</span>}
+              <span className={sensitive ? "font-semibold leading-tight text-shell-text" : "leading-tight text-shell-text/70"}>
+                {describeCapability(cap)}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </StoreDialog>
   );
 }
 
