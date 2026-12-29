@@ -78,6 +78,15 @@ TaosWindow {
         }
     }
 
+    // a sheet can hold a token somebody typed: it does not outlive the sign-in or the window
+    function closeSheets() {
+        add.close()
+        editor.close()
+        removal.close()
+    }
+    onSignedInChanged: if (!signedIn) closeSheets()
+    onClosing: closeSheets()
+
     Connections {
         target: eng
         function onChanged() { win.choose() }
@@ -121,6 +130,7 @@ TaosWindow {
         detail: Component {
             ChannelPage {
                 engine: eng
+                onAddAsked: add.start("")
                 onEditAsked: editor.start(eng.current)
                 onRemoveAsked: removal.ask(eng.current)
             }

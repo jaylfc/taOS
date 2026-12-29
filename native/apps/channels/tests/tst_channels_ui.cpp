@@ -2,123 +2,46 @@
 // The Channels window against the fake controller: its states, changes made from
 // the real controls, and that no token reaches accessible text or stays in a
 // field. Checks that involve a token use QVERIFY, so a failure never prints it.
-#include <QAccessible>
-
-#include "apphost.h"
-
-using namespace Qt::StringLiterals;
+#include "channelsdriver.h"
 
 namespace {
 const QString TOKEN = u"tok-NOT-A-TOKEN-5e1b77"_s;
 const QString LEAKED = u"raw-NOT-A-TOKEN-91aa"_s;
 const QString HOOKKEY = u"hook-NOT-A-KEY-33"_s;
-
-QString spoken(QQuickItem *root)
-{
-    QString out;
-    findItem(root, [&](QQuickItem *i) {
-        if (QAccessibleInterface *a = QAccessible::queryAccessibleInterface(i)) {
-            out += a->text(QAccessible::Name) + u'\n' + a->text(QAccessible::Description) + u'\n';
-            out += a->text(QAccessible::Value) + u'\n';
-        }
-        // and what is drawn, fields included
-        if (i->isVisible() && i->property("echoMode").toInt() == 0)
-            out += i->property("text").toString() + u'\n';
-        return false;
-    });
-    return out;
-}
 } // namespace
 
 class TstChannelsUi : public QObject
 {
     Q_OBJECT
-    FakeHost *m_fake = nullptr;
-    AppHost *m_host = nullptr;
-    QQuickWindow *m_win = nullptr;
+    std::unique_ptr<ChannelsDriver> d;
 
-    QQuickItem *visible(const QString &name)
-    {
-        return findItem(m_win->contentItem(),
-                        [&](QQuickItem *i) { return i->objectName() == name && i->isVisible(); });
-    }
-    bool shown(const QString &name)
-    {
-        return waitFor([&] { auto *i = visible(name); return i && i->height() > 0; });
-    }
-    bool gone(const QString &name)
-    {
-        return waitFor([&] { return visible(name) == nullptr; });
-    }
-    void click(const QString &name)
-    {
-        QVERIFY2(shown(name), qPrintable(name));
-        QVERIFY2(waitFor([&] { return visible(name) && visible(name)->isEnabled(); }), qPrintable(name));
-        QMetaObject::invokeMethod(visible(name), "clicked");
-    }
+    QQuickItem *visible(const QString &name) { return d->visible(name); }
+    bool shown(const QString &name) { return d->shown(name); }
+    bool gone(const QString &name) { return d->gone(name); }
+    void click(const QString &name) { QVERIFY2(d->click(name), qPrintable(d->why)); }
     void type(const QString &name, const QString &text)
     {
-        QVERIFY2(shown(name), qPrintable(name));
-        visible(name)->setProperty("text", text);
+        QVERIFY2(d->shown(name), qPrintable(d->why));
+        d->visible(name)->setProperty("text", QString()); // what is there already is replaced
+        QVERIFY2(d->type(name, text), qPrintable(d->why));
     }
-    void choose(const QString &name, const QString &value)
-    {
-        QVERIFY2(shown(name), qPrintable(name));
-        auto *i = visible(name);
-        int index = -1;
-        QVERIFY2(waitFor([&] {
-            return QMetaObject::invokeMethod(i, "indexOfValue", Q_RETURN_ARG(int, index), Q_ARG(QVariant, value))
-                   && index >= 0;
-        }), qPrintable(value));
-        i->setProperty("currentIndex", index);
-    }
-    QString textOf(const QString &name)
-    {
-        auto *i = visible(name);
-        return i ? i->property("text").toString() : QString();
-    }
-    QString all() { return spoken(m_win->contentItem()); }
-    QJsonObject stored(const QString &agent, const QString &type)
-    {
-        for (const QJsonValue &v : QJsonDocument::fromJson(m_fake->get("/__fake/rows")).array()) {
-            const QJsonObject o = v.toObject();
-            if (o.value(u"agent_name"_s) == agent && o.value(u"type"_s) == type)
-                return o;
-        }
-        return {};
-    }
-    void open(int w, int h, const QJsonObject &config = {})
-    {
-        delete m_host;
-        m_host = nullptr;
-        m_fake->config({{u"reset"_s, true}});
-        m_fake->config({{u"member"_s, false}, {u"fail"_s, QJsonValue()}, {u"delay_ms"_s, 0}, {u"delay_path"_s, u"/"_s}});
-        if (!config.isEmpty())
-            m_fake->config(config);
-        m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.channels"_s);
-        QVERIFY(m_host->waitSignedIn());
-        m_win = m_host->load(u"qrc:/my.taos.channels/Main.qml"_s);
-        QVERIFY(m_win);
-        m_win->resize(w, h);
-        QVERIFY(waitFor([&] { return m_win->width() == w; }));
-    }
+    void choose(const QString &name, const QString &value) { QVERIFY2(d->choose(name, value), qPrintable(d->why)); }
+    QString textOf(const QString &name) { return d->textOf(name); }
+    QString all() { return d->spoken(); }
+    QJsonObject stored(const QString &agent, const QString &type) { return d->stored(agent, type); }
+    void open(int w, int h, const QJsonObject &config = {}) { QVERIFY2(d->open(w, h, config), qPrintable(d->why)); }
     void openList(int w = 1240, int h = 800, const QJsonObject &config = {})
     {
-        open(w, h, config);
-        QVERIFY(shown(u"channel_1"_s));
+        QVERIFY2(d->openList(w, h, config), qPrintable(d->why));
     }
 
 private Q_SLOTS:
     void initTestCase()
     {
-        m_fake = new FakeHost;
-        QVERIFY(m_fake->ok());
+        d = std::make_unique<ChannelsDriver>();
+        QVERIFY(d->fake.ok());
     }
-    void cleanupTestCase()
-    {
-        delete m_host;
-        delete m_fake;
-    }
+    void cleanupTestCase() { d.reset(); }
 
     void a_wide_window_shows_the_list_and_a_page()
     {

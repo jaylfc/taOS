@@ -2,6 +2,7 @@
 import QtQuick
 import QtQuick.Layouts
 import Taos.Apps 1.0
+import "kinds.js" as Kinds
 
 // Add a channel, in steps: its kind, then the agent and what the kind asks for.
 FormSheet {
@@ -104,9 +105,11 @@ FormSheet {
                         model: group.list
                         CardRow {
                             id: row
+                            objectName: "kindRow_" + modelData.id
                             required property var modelData
                             required property int index
                             first: index === 0
+                            glyph: Kinds.glyph(modelData.id)
                             title: modelData.name
                             detail: modelData.description
                             PillButton {

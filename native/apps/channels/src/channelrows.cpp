@@ -11,14 +11,26 @@ using namespace Qt::StringLiterals;
 namespace Taos::Apps {
 
 namespace {
+bool soundsSecret(const QString &name)
+{
+    static const QRegularExpression secretName(u"token|secret|password|passwd|key|auth"_s,
+                                               QRegularExpression::CaseInsensitiveOption);
+    return secretName.match(name).hasMatch();
+}
+
 /// Plain text and numbers under a name that does not sound like a secret. An
 /// address (`url`) can carry a key, and anything the kind does not list (the
 /// web form's old keys) is of unknown content: both stay hidden.
 bool shown(const QString &name, const QString &type)
 {
-    static const QRegularExpression secretName(u"token|secret|password|passwd|key|auth"_s,
-                                               QRegularExpression::CaseInsensitiveOption);
-    return (type == u"text"_s || type == u"number"_s) && !secretName.match(name).hasMatch();
+    return (type == u"text"_s || type == u"number"_s) && !soundsSecret(name);
+}
+
+/// Drawn as dots while it is typed. A webhook's address often has its key in it; the address of a server a
+/// person signs in to does not, and has to be read to be typed right.
+bool typedHidden(const QString &name, const QString &type)
+{
+    return !shown(name, type) && (type != u"url"_s || name == u"url"_s || soundsSecret(name));
 }
 
 QString text(const QJsonValue &v)
@@ -53,19 +65,33 @@ QString ChannelsEngine::agentTitle(const QString &name) const
     return name;
 }
 
-QString ChannelsEngine::stateOf(const QJsonObject &c) const
+// The controller lists the connectors it runs. It never says whether messages get through, so nothing here
+// says that a channel works.
+QVariantMap ChannelsEngine::stateOf(const QJsonObject &c) const
 {
-    if (!c.value(u"enabled"_s).toBool())
-        return tr("Switched off");
-    if (!m_liveKnown)
-        return tr("Saved");
-    const QString platform = c.value(u"type"_s).toString().remove(u'-'); // web-chat runs as webchat
+    const auto is = [](const QString &key, const QString &word, const QString &detail) {
+        return QVariantMap{{u"stateKey"_s, key}, {u"state"_s, word}, {u"stateDetail"_s, detail}};
+    };
+    const QString type = c.value(u"type"_s).toString();
+    const QString platform = QString(type).remove(u'-'); // web-chat runs as webchat
+    bool runs = false;
     for (const QJsonValue &v : m_live) {
         const QJsonObject l = v.toObject();
-        if (l.value(u"platform"_s).toString() == platform && l.value(u"agent"_s) == c.value(u"agent_name"_s))
-            return tr("Running");
+        runs = runs || (l.value(u"platform"_s).toString() == platform && l.value(u"agent"_s) == c.value(u"agent_name"_s));
     }
-    return tr("Saved, not running");
+    if (!c.value(u"enabled"_s).toBool())
+        return runs ? is(u"attention"_s, tr("Needs attention: still running"),
+                         tr("It is switched off, but the controller still runs it."))
+                    : is(u"off"_s, tr("Off"), tr("Kept, but not to be used."));
+    if (runs)
+        return is(u"on"_s, tr("On"), tr("The controller runs it. It does not say whether messages get through."));
+    if (!m_liveKnown)
+        return is(u"unknown"_s, tr("Not known"), tr("The controller has not said whether it runs."));
+    if (type == u"web-chat"_s || type == u"webhook"_s) // the controller makes these with the first message
+        return is(u"unknown"_s, tr("Not known"),
+                  tr("It starts with the first message. Until then the controller says nothing about it."));
+    return is(u"attention"_s, tr("Needs attention: not running"),
+              tr("It is switched on, but the controller is not running it."));
 }
 
 QVariantMap ChannelsEngine::row(int id) const
@@ -75,15 +101,14 @@ QVariantMap ChannelsEngine::row(int id) const
         return {};
     const QString type = c.value(u"type"_s).toString();
     const QString agent = c.value(u"agent_name"_s).toString();
-    const QString state = stateOf(c);
-    return {{u"id"_s, id},
+    QVariantMap out = stateOf(c);
+    out.insert({{u"id"_s, id},
             {u"type"_s, type},
             {u"kind"_s, kindName(type)},
             {u"agentName"_s, agent},
             {u"agent"_s, agentTitle(agent)},
-            {u"enabled"_s, c.value(u"enabled"_s).toBool()},
-            {u"running"_s, state == tr("Running")},
-            {u"state"_s, state}};
+            {u"enabled"_s, c.value(u"enabled"_s).toBool()}});
+    return out;
 }
 
 QVariantMap ChannelsEngine::current() const
@@ -139,6 +164,7 @@ QVariantList ChannelsEngine::form(const QString &kind, int id) const
             {u"type"_s, type},
             {u"required"_s, f.value(u"required"_s).toBool()},
             {u"value"_s, value},
+            {u"hidden"_s, typedHidden(name, type)},
             {u"saved"_s, !held.isEmpty()},
             // only a name the secret store knows: a token typed into this box is not one
             {u"savedName"_s, type == u"secret"_s && m_secrets.contains(held) ? held : QString()}};

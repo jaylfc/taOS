@@ -82,13 +82,15 @@ public:
     QVariantList agents() const;
     bool agentsFailed() const { return m_agentsFailed; }
 
-    /// One channel as the list shows it; empty for an unknown id.
+    /// One channel as the list shows it; empty for an unknown id. `stateKey` is on, off, attention or
+    /// unknown, `state` its word and `stateDetail` the sentence for the page.
     Q_INVOKABLE QVariantMap row(int id) const;
     Q_INVOKABLE void select(int id);
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void loadForm();
     Q_INVOKABLE void clearMessages();
-    /// What a kind asks for: [{name, label, type, required, value, saved, savedName}].
+    /// What a kind asks for: [{name, label, type, required, value, saved, savedName, hidden}];
+    /// `hidden`: it is or can hold a secret, so it is not to be read while it is typed.
     /// With the id of a channel, what it holds now; a hidden value only says `saved`.
     Q_INVOKABLE QVariantList form(const QString &kind, int id) const;
     /// The id of the channel this agent already has of this kind, or 0.
@@ -130,7 +132,8 @@ private:
     QJsonObject kindOf(const QString &id) const;
     QString kindName(const QString &id) const;
     QString agentTitle(const QString &name) const;
-    QString stateOf(const QJsonObject &channel) const;
+    /// {stateKey, state, stateDetail} of a channel.
+    QVariantMap stateOf(const QJsonObject &channel) const;
 
     QPointer<Taos::Session> m_session;
     bool m_running = false, m_windowActive = false;

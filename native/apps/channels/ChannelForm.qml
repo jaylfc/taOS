@@ -76,7 +76,8 @@ ColumnLayout {
                 Layout.fillWidth: true
                 label: entry.modelData.required ? entry.modelData.label : qsTr("%1 (optional)").arg(entry.modelData.label)
                 help: !entry.secret && entry.modelData.saved && entry.modelData.value === ""
-                        ? qsTr("Set, not shown. Leave empty to keep it.") : ""
+                        ? qsTr("Set, not shown. Leave empty to keep it.")
+                      : !entry.secret && entry.modelData.hidden ? qsTr("Hidden, because it can hold a key.") : ""
                 TaosCombo {
                     id: choice
                     objectName: "choice_" + entry.modelData.name
@@ -107,6 +108,8 @@ ColumnLayout {
                     visible: !entry.secret
                     accessibleName: entry.modelData.label
                     text: entry.modelData.value
+                    echoMode: entry.modelData.hidden ? TextInput.Password : TextInput.Normal
+                    inputMethodHints: entry.modelData.hidden ? Qt.ImhSensitiveData | Qt.ImhNoPredictiveText : Qt.ImhNone
                     onAccepted: root.submit()
                 }
                 TaosField {
@@ -115,7 +118,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     visible: entry.typing
                     // two 32 px controls need this much between them for a finger
-                    Layout.topMargin: Look.isCompact(Window.width) ? Look.space3 : 0
+                    Layout.topMargin: Look.isCompact(Window.width) ? Look.space3 : Look.space2
                     accessibleName: qsTr("New %1").arg(entry.modelData.label)
                     placeholderText: entry.modelData.name === "email_secret" ? qsTr("username:password, never shown again")
                                      : qsTr("Paste it here. It is never shown again.")

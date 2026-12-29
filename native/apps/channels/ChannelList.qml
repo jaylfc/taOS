@@ -11,6 +11,9 @@ SideList {
     objectName: "channelList"
     property var engine
     readonly property bool compact: Look.isCompact(Window.width)
+    /// Why the list has no rows.
+    readonly property string without: !engine.loaded ? (engine.errorText !== "" ? "error" : "loading")
+        : engine.count === 0 ? "empty" : engine.groups.length === 0 ? "none" : ""
     signal addAsked()
 
     title: qsTr("Channels")
@@ -45,59 +48,42 @@ SideList {
     ColumnLayout {
         objectName: "listSkeleton"
         Layout.fillWidth: true
-        visible: !root.engine.loaded && root.engine.errorText === ""
+        visible: !root.compact && root.without === "loading"
         spacing: Look.space2
-        Accessible.ignored: false
-        Accessible.role: Accessible.StaticText
-        Accessible.name: qsTr("Reading the channels")
         Repeater {
             model: 4
             Skeleton { Layout.fillWidth: true; Layout.preferredHeight: 64; radius: Look.radiusRow }
         }
     }
-    EmptyState {
-        objectName: "loadError"
+    // a wide window says the rest on the right, a narrow one here
+    Loader {
         Layout.fillWidth: true
-        visible: !root.engine.loaded && root.engine.errorText !== ""
-        tone: "danger"
-        glyph: "wifi-off"
-        title: qsTr("The list could not be read")
-        detail: root.engine.errorText
+        Layout.fillHeight: true
+        active: root.compact && root.without !== ""
+        visible: active
+        sourceComponent: NoChannel { inList: true; engine: root.engine; what: root.without; onAddAsked: root.addAsked() }
     }
-    PillButton {
-        objectName: "retry"
-        Layout.alignment: Qt.AlignHCenter
-        visible: !root.engine.loaded && root.engine.errorText !== ""
-        big: true
-        glyph: "refresh"
-        text: qsTr("Try again")
-        onClicked: root.engine.refresh()
-    }
-    EmptyState {
-        objectName: "emptyChannels"
+    TaosText {
+        objectName: "listShort"
         Layout.fillWidth: true
-        Layout.topMargin: Look.space5
-        visible: root.engine.loaded && root.engine.groups.length === 0
-        glyph: "message"
-        title: root.engine.count === 0 ? qsTr("No channel yet") : qsTr("Nothing found")
-        detail: root.engine.count === 0 ? qsTr("A channel lets people reach an agent from another app.") : ""
+        Layout.leftMargin: 10
+        visible: !root.compact && text !== ""
+        text: root.without === "error" ? qsTr("Could not be read") : root.without === "empty" ? qsTr("No channel yet")
+              : root.without === "none" ? qsTr("Nothing found") : ""
+        color: Look.textSecondary
+        font.pixelSize: Look.line
+        Accessible.ignored: false
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
     }
-    PillButton {
-        objectName: "emptyAdd"
-        Layout.alignment: Qt.AlignHCenter
-        visible: root.engine.loaded && root.engine.count === 0
-        big: true
-        variant: "primary"
-        glyph: "plus"
-        text: qsTr("Add channel")
-        onClicked: root.addAsked()
-    }
+    Item { visible: !root.compact && root.without !== ""; Layout.fillHeight: true }
 
     Flickable {
         id: scroll
         objectName: "channelScroll"
         Layout.fillWidth: true
         Layout.fillHeight: true
+        visible: root.without === ""
         contentHeight: rows.implicitHeight
         boundsBehavior: Flickable.StopAtBounds
         clip: true

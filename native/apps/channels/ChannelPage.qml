@@ -16,15 +16,21 @@ Rectangle {
     readonly property bool compact: Look.isCompact(Window.width)
     signal editAsked()
     signal removeAsked()
+    signal addAsked()
+    /// Why there is no channel here. One just added counts as being read until the list has it.
+    readonly property string without: open ? ""
+        : engine.errorText !== "" && (!engine.loaded || engine.selected !== 0) ? "error"
+        : !engine.loaded || (engine.selected !== 0 && engine.loading) ? "loading"
+        : engine.selected !== 0 ? "error"
+        : engine.count === 0 ? "empty" : engine.groups.length === 0 ? "none" : "choose"
 
     color: Look.ground
 
-    EmptyState {
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 2 * Look.space5, 320)
-        visible: !root.open && root.engine.loaded && root.engine.count > 0
-        glyph: "message"
-        title: qsTr("Choose a channel")
+    // only while this pane is the one being read: the narrow list has its own
+    Loader {
+        anchors.fill: parent
+        active: !root.open && (!root.compact || root.engine.selected !== 0)
+        sourceComponent: NoChannel { engine: root.engine; what: root.without; onAddAsked: root.addAsked() }
     }
 
     Flickable {
@@ -47,11 +53,9 @@ Rectangle {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Look.space4
-                Avatar {
+                KindTile {
                     size: 60
-                    filled: true
-                    name: root.c.kind || ""
-                    glyph: "message"
+                    kind: root.c.type || ""
                     offline: root.c.enabled !== true
                 }
                 ColumnLayout {
@@ -68,16 +72,21 @@ Rectangle {
                         Accessible.role: Accessible.Heading
                         Accessible.name: text
                     }
-                    TaosText {
-                        objectName: "statusLine"
+                    RowLayout {
                         Layout.fillWidth: true
-                        text: root.c.agent ? qsTr("%1 · %2").arg(root.c.agent).arg(root.c.state) : ""
-                        wrapMode: Text.Wrap
-                        font.pixelSize: Look.line
-                        color: Look.textSecondary
-                        Accessible.ignored: false
-                        Accessible.role: Accessible.StaticText
-                        Accessible.name: text
+                        spacing: 6
+                        StateGlyph { stateKey: root.c.stateKey || "unknown" }
+                        TaosText {
+                            objectName: "statusLine"
+                            Layout.fillWidth: true
+                            text: root.c.agent ? qsTr("%1 · %2").arg(root.c.agent).arg(root.c.state) : ""
+                            wrapMode: Text.Wrap
+                            font.pixelSize: Look.line
+                            color: Look.textSecondary
+                            Accessible.ignored: false
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: text
+                        }
                     }
                 }
                 PillButton {
@@ -117,12 +126,12 @@ Rectangle {
             CardGroup {
                 CardRow {
                     first: true
-                    title: qsTr("Switched on")
-                    detail: root.c.enabled === true ? qsTr("Kept in use") : qsTr("Kept, but not to be used")
+                    title: qsTr("Use this channel")
+                    detail: root.c.stateDetail || ""
                     TaosSwitch {
                         objectName: "onSwitch"
                         enabled: root.idle
-                        label: qsTr("Switched on")
+                        label: qsTr("Use this channel")
                         checked: root.c.enabled === true
                         onFlipped: function(on) {
                             root.engine.setEnabled(root.c.id, on)
@@ -172,7 +181,7 @@ Rectangle {
                     objectName: "limits"
                     Layout.fillWidth: true
                     Layout.leftMargin: Look.space1
-                    text: qsTr("Saving a channel does not start it: the controller reports what is running, and keeps no record of problems.")
+                    text: qsTr("Saving a channel does not start it, and the controller keeps no record of problems.")
                     wrapMode: Text.Wrap
                     font.pixelSize: Look.small
                     color: Look.textSecondary

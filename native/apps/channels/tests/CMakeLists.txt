@@ -18,6 +18,6 @@ function(taos_channels_test name)
   set_tests_properties(apps_${name} PROPERTIES TIMEOUT 300)
 endfunction()
 
-foreach(t tst_channels_engine tst_channels_ui tst_channels_touch)
+foreach(t tst_channels_engine tst_channels_ui tst_channels_states tst_channels_secrets tst_channels_touch)
   taos_channels_test(${t})
 endforeach()

@@ -115,9 +115,12 @@ private Q_SLOTS:
         QCOMPARE(g.at(0).toMap().value(u"title"_s).toString(), u"Mira"_s);
         QCOMPARE(g.at(1).toMap().value(u"title"_s).toString(), u"Scout"_s);
         QCOMPARE(m_engine->row(1).value(u"kind"_s).toString(), u"Telegram"_s);
-        QCOMPARE(m_engine->row(1).value(u"state"_s).toString(), u"Running"_s);
-        QCOMPARE(m_engine->row(2).value(u"state"_s).toString(), u"Switched off"_s);
-        QCOMPARE(m_engine->row(3).value(u"state"_s).toString(), u"Saved, not running"_s);
+        const QStringList want[] = {{u"on"_s, u"On"_s}, {u"off"_s, u"Off"_s},
+                                    {u"unknown"_s, u"Not known"_s}, // a webhook starts with its first message
+                                    {u"attention"_s, u"Needs attention: not running"_s}};
+        for (int id = 1; id <= 4; ++id)
+            QCOMPARE((QStringList{m_engine->row(id).value(u"stateKey"_s).toString(),
+                                  m_engine->row(id).value(u"state"_s).toString()}), want[id - 1]);
     }
 
     void a_page_shows_the_values_that_cannot_be_secrets()
@@ -131,10 +134,20 @@ private Q_SLOTS:
                                     u"Saved secret mail-mira"_s}));
     }
 
-    void unknown_connector_state_is_not_called_not_running()
+    void a_state_the_controller_does_not_give_is_not_known()
     {
         openLoaded({{u"live"_s, QJsonValue()}});
-        QCOMPARE(m_engine->row(1).value(u"state"_s).toString(), u"Saved"_s);
+        QCOMPARE(m_engine->row(1).value(u"stateKey"_s).toString(), u"unknown"_s);
+        QCOMPARE(m_engine->row(4).value(u"stateKey"_s).toString(), u"unknown"_s);
+        QCOMPARE(m_engine->row(2).value(u"stateKey"_s).toString(), u"off"_s);
+    }
+
+    void a_channel_switched_off_that_still_runs_needs_attention()
+    {
+        openLoaded({{u"live"_s, QJsonObject{{u"email:mira"_s, QJsonObject{{u"platform"_s, u"email"_s},
+                                                                          {u"agent"_s, u"mira"_s}}}}}});
+        QCOMPARE(m_engine->row(2).value(u"stateKey"_s).toString(), u"attention"_s);
+        QCOMPARE(m_engine->row(2).value(u"state"_s).toString(), u"Needs attention: still running"_s);
     }
 
     void no_token_or_key_reaches_the_window()

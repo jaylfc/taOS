@@ -191,9 +191,14 @@ void ChannelsEngine::putChannel(const std::shared_ptr<Change> &change)
            if (!change->keepOff)
                return finish(r, said);
            on(Taos::Channels(client()).setEnabled(id, false), [this, said](const Taos::Result &off) {
-               finish(off, said);
-               if (!off.ok())
-                   fail(tr("Saved, but it may be switched on now. Check the switch."));
+               if (off.ok())
+                   return finish(off, said);
+               // It is saved, token and all, so the form closes: a second press would save the token twice.
+               const QString op = std::exchange(m_busy, QString());
+               m_actionError = tr("Saved, but it may be switched on now. Check the switch.");
+               refresh();
+               Q_EMIT changed();
+               Q_EMIT done(op, true);
            });
        });
 }

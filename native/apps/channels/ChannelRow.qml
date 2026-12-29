@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import Taos.Apps 1.0
 import Taos.Style 1.0
 
-// One channel in the list: its kind, and its state in words.
+// One channel in the list: a picture of its kind, its name, and its state as a word and an icon.
 C.AbstractButton {
     id: root
     property var row: ({})
@@ -33,12 +33,10 @@ C.AbstractButton {
     }
     contentItem: RowLayout {
         spacing: Look.space3
-        Avatar {
+        KindTile {
             Layout.leftMargin: 10
             size: root.compact ? 42 : 34
-            filled: true
-            name: root.row.kind || ""
-            glyph: "message"
+            kind: root.row.type || ""
             offline: root.row.enabled === false
         }
         ColumnLayout {
@@ -52,13 +50,15 @@ C.AbstractButton {
                 font.weight: Font.DemiBold
             }
             TaosText {
+                objectName: "stateWord"
                 Layout.fillWidth: true
                 text: root.row.state
                 elide: Text.ElideRight
                 font.pixelSize: Look.small
-                color: Look.textSecondary
+                color: root.row.stateKey === "attention" ? Look.text : Look.textSecondary
             }
         }
+        StateGlyph { Layout.rightMargin: root.compact ? 0 : 10; stateKey: root.row.stateKey }
         Glyph { visible: root.compact; Layout.rightMargin: 10; name: "chevron-right"; size: 16; color: Look.textTertiary }
     }
     HoverHandler { cursorShape: Qt.PointingHandCursor }

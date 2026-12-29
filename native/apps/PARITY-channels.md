@@ -7,7 +7,14 @@ Web: `desktop/src/apps/ChannelsApp.tsx`. Routes: `tinyagentos/routes/channels.py
 
 - A saved channel is a row (`agent`, `kind`, `config`, `enabled`). Saving one does not start anything:
   connectors are started by `POST /api/channel-hub/connect`, which neither app calls. The native app
-  reads `GET /api/channel-hub/status` and says Running or "Saved, not running".
+  reads `GET /api/channel-hub/status` and shows one of four states, each with an icon and a word:
+
+  | State | When |
+  |---|---|
+  | On | Switched on, and the controller lists it as running. It never says whether messages get through, so the app does not say so either. |
+  | Off | Switched off and not running. |
+  | Needs attention | Switched on but not running, or switched off and still running (the switch does not stop a connector). |
+  | Not known | The controller gave no answer about what runs. Also a web chat or webhook that is not running yet: the controller starts those with the first message. |
 - No last problem is recorded anywhere, and there is no test route.
 - Adding an agent's kind again replaces the row, with a new id, switched on. The native app warns, and
   switches it off again after editing one that was off.
@@ -20,16 +27,16 @@ Web: `desktop/src/apps/ChannelsApp.tsx`. Routes: `tinyagentos/routes/channels.py
 | Web feature | Route | Native | Where / why |
 |---|---|---|---|
 | Title and count "n configured" | | different | Title; the groups carry the rows. |
-| Add Channel button, empty state "Connect your first channel" | | done | Side column plus and the empty state. |
-| "Loading channels..." | `GET /api/channels` | different | Rows shaped like the list. |
-| Failed read shows an empty list | | different | Says so, offers Try again, keeps the last list. |
-| Row: agent, kind, enabled or disabled | `GET /api/channels` | done | Grouped under the agent; kind by its name; state in words. |
+| Add Channel button, empty state "Connect your first channel" | | done | Side column plus; the right side (a narrow window: in place of the list) says what a channel is and offers Add channel. |
+| "Loading channels..." | `GET /api/channels` | different | Words and blocks in the shape of what is coming. |
+| Failed read shows an empty list | | different | Says so on the right side (a narrow window: in place of the list), offers Try again, keeps the last list. |
+| Row: agent, kind, enabled or disabled | `GET /api/channels` | done | Grouped under the agent; kind by its name and its own picture; state as an icon and a word. |
 | Row: config values joined | | different | Not on the row: they can hold secrets. |
-| Detail: agent, kind, status, configuration | `GET /api/channels` | done | Page. Secret names only when the secret store knows them; plain text and number fields the kind declares show their value; a webhook address and any key the kind does not declare say "Set, not shown". |
+| Detail: agent, kind, status, configuration | `GET /api/channels` | done | Page, with the state in a sentence. Secret names only when the secret store knows them; plain text and number fields the kind declares show their value; a webhook address and any key the kind does not declare say "Set, not shown". |
 | Delete with a browser confirm | `DELETE /api/channels/{agent}/{type}` | done | Remove, after a sheet that names it. |
 | Add form: agent | `GET /api/agents` | done | By display name. |
 | Add form: kind, Easy and Advanced groups | `GET /api/channels/types` | done | First step of the sheet, with each description. |
-| Add form: fields of the kind | | done | Required, numbers and defaults honoured. |
+| Add form: fields of the kind | | done | Required, numbers and defaults honoured. Anything that is or can hold a secret, a webhook address included, is a hidden field; the form is emptied when it is saved, closed, or the person signs out. |
 | Add form: built-in fallback kinds | | not built | Made-up data; a failed read says so with Try again. |
 | Add errors (server text) | `POST /api/channels` | different | Own words. |
 | Switch on and off | `POST /api/channels/{id}/toggle` | added | The web app has no control for it. |

@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Offscreen renders of the real taos-channels executable against the fake controller.
 #   shots.sh <build dir> <out dir> [theme ...]      (default themes: graphite)
-# Every state, dark and light, at 1920x1080 and 390x844; the list with a page and one
-# sheet also at 3840x1200. Uses private XDG and temporary directories, so it cannot
+# Every state, dark and light, at 1240x800 (the size the window opens at) and 390x844; the list with a page
+# and one sheet also at 3840x1200. ONLY="page error" makes just the states whose name starts with one of these. Uses private XDG and temporary directories, so it cannot
 # reach a running app; the fake controller is started and stopped here.
 set -euo pipefail
 B=$1; OUT=$2; shift 2
@@ -26,14 +26,15 @@ signin() { rm -f "$XDG_RUNTIME_DIR/taos/session"; "$B/tests/taos-apps-seed-sessi
 clean() { ctl '{"reset":true}'; ctl '{"member":false,"fail":null,"delay_ms":0,"delay_path":"/"}'; signin; }
 shot() { # name size args...
   local name=$1 size=$2; shift 2
+  [ -z "${ONLY:-}" ] || [[ " $ONLY " == *" ${name%%-*} "* ]] || return 0
   TAOS_SCREENSHOT="$OUT/$name.png" TAOS_SCREENSHOT_SIZE="$size" TAOS_SCREENSHOT_DELAY_MS="${DELAY:-2500}" \
     "$B/channels/taos-channels" "$@" >/dev/null 2>"$OUT/$name.log" || echo "shot $name failed ($?)"
 }
-for theme in $THEMES; do for variant in dark light; do
+for theme in $THEMES; do for variant in ${VARIANTS:-dark light}; do
   export TAOS_THEME=$theme TAOS_THEME_VARIANT=$variant
   p="$theme-$variant"
   clean
-  for size in 1920x1080 390x844; do
+  for size in 1240x800 390x844; do
     w=${size%x*}
     shot "page-$w-$p" "$size" --item 2
     shot "new-$w-$p" "$size" --page new
@@ -46,15 +47,15 @@ for theme in $THEMES; do for variant in dark light; do
   shot "page-3840-$p" 3840x1200 --item 4
   shot "new-3840-$p" 3840x1200 --page new
   ctl '{"member":true}'; signin
-  shot "member-1920-$p" 1920x1080; shot "member-390-$p" 390x844
-  shot "member-add-1920-$p" 1920x1080 --page new:telegram; shot "member-add-390-$p" 390x844 --page new:telegram
+  shot "member-1240-$p" 1240x800; shot "member-390-$p" 390x844
+  shot "member-add-1240-$p" 1240x800 --page new:telegram; shot "member-add-390-$p" 390x844 --page new:telegram
   clean; ctl '{"channels":[]}'
-  shot "empty-1920-$p" 1920x1080; shot "empty-390-$p" 390x844
+  shot "empty-1240-$p" 1240x800; shot "empty-390-$p" 390x844
   clean; ctl '{"delay_ms":20000,"delay_path":"/api/channels"}'
-  shot "loading-1920-$p" 1920x1080; shot "loading-390-$p" 390x844
+  shot "loading-1240-$p" 1240x800; shot "loading-390-$p" 390x844
   clean; ctl '{"fail":{"path":"/api/channels","status":500,"times":999}}'
-  shot "error-1920-$p" 1920x1080; shot "error-390-$p" 390x844
-  XDG_RUNTIME_DIR="$R/none" shot "signed-out-1920-$p" 1920x1080
+  shot "error-1240-$p" 1240x800; shot "error-390-$p" 390x844
+  XDG_RUNTIME_DIR="$R/none" shot "signed-out-1240-$p" 1240x800
   XDG_RUNTIME_DIR="$R/none" shot "signed-out-390-$p" 390x844
 done; done
 ls "$OUT"/*.png | wc -l
