@@ -20,6 +20,8 @@ SHIPPED = frozenset(" ".join(v.split()) for v in (
     f"{_HEAD} {_BR} taos-bar taos-overview-desktop taos-dock taos-launcher taos-power taos-desktop-icons {_WD}",
     f"{_HEAD} {_BR} taos-bar taos-overview-desktop taos-dock taos-launcher taos-power taos-desktop-icons "
     f"taos-notifyd taos-toasts {_WD}",
+    f"{_HEAD} {_BR} taos-bar taos-overview-desktop taos-dock taos-launcher taos-power taos-desktop-icons "
+    f"taos-notifyd taos-pilld taos-toasts {_WD}",
 ))
 
 

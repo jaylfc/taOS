@@ -13,7 +13,7 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 | `lock/` | the taOS lock screen, in the path kscreenlocker reads (it borrows a Plasma shell package name), plus its Qt Quick Test (`lock/tests/`, registered as the `lockscreen-unlock-order` ctest) that pins the Plasma 6 unlock order |
 | `grants/` | what KWin needs to find installed apps and their permissions: the minimal application menu, the Spectacle definitions and defaults, and `distribution-deps.list`: the programs the distribution provides that a grant may Exec while the bundle does not ship them (Spectacle, installed by the session package and the netinst first boot). `check-static.sh` accepts a grant whose program is in that list even when the install root does not have it; anything neither shipped nor declared still fails |
 | `power/` | `taos-power`: display sleep, lock and sleep. The idle service (a supervised shell component), the `taos-power get\|set\|plan\|status\|lock\|picture` command line and the inhibit service for playing video. See below |
-| `wallpaper/` | `taos-kwin-wallpaper`: per-monitor swaybg launcher on the "desktop" layer (always prepends `-o '*'` fallback for hotplugged monitors), watches `appearance.json` with inotify and reloads on SIGHUP (including `workspace.screensChanged` forwarded by `taos-kwin-bridge`), keeps the last surely-visible swaybg for 1.5 s overlap so reloads do not flash and keeps the previous wallpaper on reload failure, checks `auto` mode's `nextChange` in-process without polling, and maintains `$XDG_STATE_HOME/taos/current-wallpaper` pointing to the dark variant for the lock screens (which also apply a dark contrast scrim over bright theme-own pictures) |
+| `wallpaper/` | `taos-kwin-wallpaper`: per-monitor swaybg launcher on the "desktop" layer (always prepends `-o '*'` fallback for hotplugged monitors), watches `appearance.json` with inotify and reloads on SIGHUP (including `workspace.screensChanged` forwarded by `taos-kwin-bridge`), keeps the last surely-visible swaybg for 1.5 s overlap so reloads do not flash and keeps the previous wallpaper on reload failure, checks `auto` mode's `nextChange` in-process without polling, and maintains `$XDG_STATE_HOME/taos/current-wallpaper` pointing to the dark variant for the lock screens (which also apply a dark contrast scrim over bright theme-own pictures). It runs as the child of `taos-piece-host` (`native/shell/piecehost/`), so that the updaters already installed see it; the pid in `wallpaper.pid` is the script's own |
 | `swaybg/` | recipe, patch and licence of the wallpaper layer binary. The binary is never committed: `swaybg/build.sh` builds it |
 | `manifest/` | `host-listing.tsv`: the read-only listing (mode, sha256, link targets) of the hand-placed tree; `deliberate-differences.tsv`: every way the repo install differs, with the reason |
 | `layout.tsv`, `install.sh`, `check-static.sh` | repo path to install path; `install.sh --destdir DIR` installs into `DIR/opt/taos/kwin`; `check-static.sh` is the check `native/install-desktop.sh` runs before installing |
@@ -102,8 +102,9 @@ the desktop enforces it, for every app, with nothing set per app.
   stop the window list or the taOS keys.
 - **Install or remove on a running desktop** (no sign-out), from a checkout, in the desktop user's own session:
   `sudo native/kwin/install-window-fit.sh`, and `sudo native/kwin/install-window-fit.sh back` to undo. It changes
-  `bin/taos-kwin-bridge` and `share/kwin-scripts/window-fit.js` (keeping the old bridge beside it) and has the
-  session's supervisor restart the bridge. Windows already open are not changed.
+  `bin/taos-kwin-bridge` and `share/kwin-scripts/window-fit.js` (keeping the old bridge beside it), adds
+  `lib/taos_window_location.py` (`back` removes it again) and has the session's supervisor restart the bridge.
+  Windows already open are not changed.
 
 ## Display sleep, lock and sleep (`power/`)
 
