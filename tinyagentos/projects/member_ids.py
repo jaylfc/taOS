@@ -68,13 +68,17 @@ async def canonical_agent_id(
 
 
 async def _agent_rows(app_state, pstore, project_id: str) -> list[tuple[str, str | None]]:
-    """``(member_id, canonical id or None)`` of every member that is an agent."""
+    """``(member_id, canonical id or None)`` of every native member.
+
+    A human member is a contact, and the id of a clone is made up from its
+    source and the project; neither names an agent of its own.
+    """
     return [
         (m["member_id"], await canonical_agent_id(
             app_state, m["member_id"], added_at=m["added_at"]
         ))
         for m in await pstore.list_members(project_id)
-        if m["member_kind"] != "human"
+        if m["member_kind"] == "native"
     ]
 
 

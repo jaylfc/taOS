@@ -65,9 +65,11 @@ async def test_a_configured_name_is_not_the_agent_with_that_handle(collision_env
 
 
 @pytest.mark.asyncio
-async def test_a_human_member_is_no_agent_member(env):
+@pytest.mark.parametrize("kind", ["human", "clone"])
+async def test_only_a_native_member_stands_for_the_agent(env, kind):
+    """A contact, or the copy of another agent, that is spelled like agent A."""
     pid, pstore = env["project"]["id"], env["app"].state.project_store
-    await pstore.add_member(pid, "agent-a", "human")
+    await pstore.add_member(pid, "agent-a", kind)
     assert (await _add(env, env["a"], env["cid_a"])).status_code == 404
     await pstore.add_member(pid, env["cid_a"], "native")
     assert (await _add(env, env["a"], env["cid_a"])).status_code == 200
