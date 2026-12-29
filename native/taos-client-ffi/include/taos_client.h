@@ -134,6 +134,10 @@ int taos_client_free(TaosClient *c);
  *   (stream path /ws/chat is the chat socket, not SSE; see taos-client chat.rs)
  *   models.start_download    {app_id, variant_id}
  *   models.download_progress {download_id}      models.delete {model_id}
+ *   calendar.calendars | .create_calendar {body} | .events {start, end} | .event {id}
+ *   calendar.create_event {body} | .update_event {id, body} | .move_event {id, body}
+ *   calendar.delete_event {id, occurrence?, version?} | .restore_event {id, occurrence?}
+ *     (the delete and restore answer is the event itself)
  * The result JSON is the serialised typed result of taos-client.
  */
 int taos_call(TaosClient *c, uint64_t id, const char *op, const char *args_json);

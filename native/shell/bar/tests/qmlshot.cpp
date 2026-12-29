@@ -3,10 +3,11 @@
 // scripted NetworkManager and BlueZ on a private bus, a scripted sound server)
 // and saves a PNG. Used to check the QML loads and to make labelled
 // screenshots without any hardware.
-//   qmlshot <net|bt|audio|display|bar|osd> out.png [--light] [--size 1920x1080] [--reduce-motion]
+//   qmlshot <net|bt|audio|display|bar|osd|system> out.png [--light] [--size 1920x1080] [--reduce-motion]
 //   [--mock]: the made-up house of the approved picture, with the back button quick settings shows (mockscene.h)
 //   net and audio: [--bt-error] (a Connect that fails for good, so the menu shows its error note)
 //   display only: [--fixture two.json] [--confirm] [--xwayland] [--set-scale 1.1]
+//   system only: [--sys menu|confirm|forcequit|error]; bar only: [--dock]
 //   audio only: [--bt-output] [--pairing] [--ask] [--pkg <plugin package folder> --pkg-state <state.json>]
 //     --pkg (not --plugin, which Qt takes for itself) installs the package into a temporary plugins folder and feeds its section the state from
 //     the JSON file (no engine runs); the BlueZ device "05" then lists the plugin's first matcher UUID.
@@ -17,6 +18,7 @@
 #include <QQuickItem>
 #include <QQuickView>
 #include <QTimer>
+#include <QtTest>
 #include <QtQml>
 
 #include <QDir>
@@ -37,6 +39,8 @@
 #include "fakebluez.h"
 #include "fakenm.h"
 #include "launcher.h"
+#include "dockpresence.h"
+#include "systemfake.h"
 #include "menuhost.h"
 #include "mockscene.h"
 #include "network.h"
@@ -45,6 +49,25 @@
 #include "thememanager.h"
 
 using namespace Fx;
+
+static void fakeSystemForShot(FakeSystem &sys) {
+    sys.present = {"taos-settings", "taos-store", "taos-desktop-update", "taos-window", "taos-activity", "taos-dock",
+                   "xdg-open", "systemctl", "loginctl", "taos-kwin-session"};
+    sys.sessionNames = {"org.freedesktop.ScreenSaver"};
+    for (const char *m : {"CanSuspend", "CanReboot", "CanPowerOff"}) sys.login1[m] = FakeSystem::says("yes");
+    sys.login1["Suspend"] = FakeSystem::errs("org.freedesktop.DBus.Error.AccessDenied");
+    sys.outputs["taos-desktop-update check"] = {0, R"({"state":"available","message":"","offer":{"build":12}})"};
+    sys.outputs["taos-desktop-update status"] = {0, R"({"installed":"abcdef1","build":11})"};
+    sys.openWindow(3, kFakePid, "plan-january.md", "Projects");
+    sys.outputs["taos-window list --json"] = {0,
+        R"([{"id":3,"app_id":"Projects","title":"plan-january.md","pid":5000001},)"
+        R"({"id":4,"app_id":"Messages","title":"Messages","pid":5000002},)"
+        R"({"id":5,"app_id":"Files","title":"Downloads","pid":5000003}])"};
+    QFile xf(sys.deps().recentXbelPath);
+    if (xf.open(QIODevice::WriteOnly))
+        xf.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<xbel version=\"1.1\">"
+                 "<bookmark href=\"file:///home/taos/plan-january.md\" modified=\"2026-12-28T12:00:00Z\"/></xbel>\n");
+}
 
 static void fillAudio(FakeAudioBackend &b) {
     AudioState &s = b.st;
@@ -190,6 +213,20 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Audio", &audio);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Battery", &battery);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Launcher", &launcher);
+    // The system menu over fakes (systemfake.h): --sys menu|confirm|forcequit|error
+    FakeSystem sys;
+    const QString sysState = a.indexOf("--sys") > 0 ? a.value(a.indexOf("--sys") + 1) : QStringLiteral("menu");
+    fakeSystemForShot(sys);
+    SystemMenu systemMenu(sys.deps());
+    systemMenu.refresh();
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "SystemMenu", &systemMenu);
+    // --dock: a dock runs on the bar's output (FAKE-1), announced on the private bus as taos-dock does.
+    auto dockConn = bus.connect("dock"), barConn = bus.connect("barclient");
+    DockPresenceServer dockServer(dockConn);
+    DockPresenceClient dockPresence(barConn);
+    if (a.contains("--dock")) { dockServer.setActiveOutputs({QStringLiteral("FAKE-1")}); dockServer.start(); }
+    dockPresence.start();
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "DockPresence", &dockPresence);
 
     // Display: a scripted compositor (the owner's ultrawide by default) and a fake /sys/class/drm.
     QTemporaryDir dispDir;
@@ -223,12 +260,13 @@ int main(int argc, char **argv) {
     // stand-in wallpaper: the real one sits behind the menu
     v.setColor(QColor(!mock ? "#2b3a55" : light ? "#fbc4a4" : "#5c251d"));
     v.setResizeMode(QQuickView::SizeRootObjectToView);
-    const QString file = what == "net" || what == "bt" ? "NetMenu.qml" : what == "audio" ? "AudioMenu.qml" : what == "display" ? "DisplayMenu.qml" : what == "osd" ? "Osd.qml" : "Bar.qml";
+    const QString file = what == "net" || what == "bt" ? "NetMenu.qml" : what == "audio" ? "AudioMenu.qml" : what == "display" ? "DisplayMenu.qml" : what == "system" ? "SystemMenu.qml" : what == "osd" ? "Osd.qml" : "Bar.qml";
     if (what == "osd") size = QSize(260, 84);
-    if (what == "bar") size.setHeight(40);
+    if (what == "bar") size.setHeight(34);
     v.resize(size);
-    if (what == "net" || what == "bt" || what == "audio" || what == "display") v.setInitialProperties({{"barHeight", 40}, {"anchorRight", size.width() - 80.0}});
-    else if (what == "bar") v.setInitialProperties({{"barHeight", 40}, {"outputName", "FAKE-1"}});
+    if (what == "net" || what == "bt" || what == "audio" || what == "display") v.setInitialProperties({{"barHeight", 34}, {"anchorRight", size.width() - 80.0}});
+    else if (what == "system") v.setInitialProperties({{"barHeight", 34}, {"anchorLeft", true}, {"anchorX", 12.0}});
+    else if (what == "bar") v.setInitialProperties({{"barHeight", 34}, {"outputName", "FAKE-1"}});
     v.setSource(QUrl::fromLocalFile(qmlDir + "/" + file));
     if (v.status() != QQuickView::Ready) {
         for (const auto &e : v.errors()) fprintf(stderr, "qml: %s\n", qPrintable(e.toString()));
@@ -248,6 +286,16 @@ int main(int argc, char **argv) {
         bz.methods[DV + ".Connect"] = [&bz](const QDBusMessage &m) { bz.error(m, "org.bluez.Error.Failed"); };
         QTimer::singleShot(300, [&] { bzc.connectDevice(HCI + "/dev_02"); });
     }
+    if (what == "system")
+        QTimer::singleShot(500, &app, [&] {
+            if (sysState == "confirm") systemMenu.requestConfirm("restart");
+            if (sysState == "error") systemMenu.sleep();  // login1 refuses
+            if (sysState == "forcequit") {
+                v.rootObject()->setProperty("subview", "forcequit");
+                systemMenu.refreshWindows();
+                systemMenu.quitWindow(3);  // a fake window that stays open
+            }
+        });
     if (what == "net" || what == "bt") host.setOpen(true, "network");
     if (what == "bt")
         if (auto *body = v.rootObject()->findChild<QQuickItem *>(QStringLiteral("netMenuBody"))) body->setProperty("page", QStringLiteral("bt"));
@@ -256,6 +304,8 @@ int main(int argc, char **argv) {
         for (const char *name : {"netMenuBody", "audioMenuBody", "displayMenuBody"})
             if (auto *body = v.rootObject()->findChild<QQuickItem *>(QLatin1String(name))) body->setProperty("showBack", true);
     if (live) v.showFullScreen(); else v.show();
+    if (!live)  // the offscreen pointer starts near the top left: move it away, so nothing is drawn hovered
+        QTimer::singleShot(700, &app, [&] { QTest::mouseMove(&v, QPoint(size.width() / 2, size.height() - 1)); });
     if (what == "osd") QTimer::singleShot(100, [&] { QMetaObject::invokeMethod(static_cast<QObject *>(v.rootObject()), "flash", Q_ARG(QVariant, QString("volume")), Q_ARG(QVariant, 72), Q_ARG(QVariant, false)); });
     if (live) {
         QTimer::singleShot(12000, [&] { app.quit(); });  // long enough for grim; the caller captures

@@ -37,10 +37,11 @@ Item {
         spacing: Math.round((18) * Theme.spacingFactor)
         BarItem {
             id: mark
+            objectName: "taosButton"
             interactive: true
             hPad: 0
             accessibleName: qsTr("taOS menu")
-            onActivated: Launcher.launch()
+            onActivated: MenuHost.openSystem(strip.outputName, mark.mapToItem(null, 0, 0).x)
             Text {
                 text: "taOS"
                 color: Theme.accent
@@ -123,7 +124,11 @@ Item {
             TickMeter { anchors.verticalCenter: parent.verticalCenter; value: Audio.hasOutput ? Audio.percent / 100 : 0; dim: Audio.muted || !Audio.hasOutput }
         }
         BarItem {
+            objectName: "clockButton"
+            interactive: typeof SystemMenu !== "undefined" && SystemMenu !== null && SystemMenu.canOpenHomePanel
             accessibleName: qsTr("Date and time: %1 %2").arg(Clock.date).arg(Clock.time)
+            accessibleHint: qsTr("Opens the home panel")
+            onActivated: SystemMenu.openHomePanel(strip.outputName)
             Text {
                 text: Clock.time
                 color: Theme.text

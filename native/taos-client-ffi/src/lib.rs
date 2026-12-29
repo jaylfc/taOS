@@ -33,6 +33,7 @@ use serde_json::{json, Value};
 use taos_client::events::{Backoff, SseOptions};
 use taos_client::Client;
 
+mod calendar;
 mod ops;
 mod providers;
 mod transfer;

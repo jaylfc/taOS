@@ -53,6 +53,7 @@ FocusScope {
             delegate: C.AbstractButton {
                 id: seg
                 required property var modelData
+                objectName: modelData.objectName || ""
                 readonly property bool on: root.currentId === modelData.id
                 Layout.fillWidth: true
                 Layout.fillHeight: true

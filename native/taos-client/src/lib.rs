@@ -9,7 +9,7 @@
 //! * [`Error`] maps every HTTP failure; a 401 is always
 //!   [`Error::Unauthenticated`] so a UI can drop to the lock screen.
 //! * Typed domain modules: [`notifications`], [`decisions`], [`files`],
-//!   [`models`], [`providers`], [`dashboard`] and [`agents`].
+//!   [`models`], [`providers`], [`dashboard`], [`agents`] and [`calendar`].
 //! * [`events`] has a reconnecting SSE client and [`events::PollWhileVisible`].
 //!
 //! Streams and pollers spawn Tokio tasks, so create them inside a Tokio
@@ -34,6 +34,7 @@ mod util;
 
 pub mod agents;
 pub mod auth;
+pub mod calendar;
 pub mod chat;
 pub mod dashboard;
 pub mod decisions;

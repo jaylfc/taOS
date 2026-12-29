@@ -5,6 +5,7 @@ import Taos.Bar
 // One rounded tile of a panel: a round icon, a name and a state, and at the far end a tick when it is the chosen one.
 // An optional small action (Forget, Disconnect, Pair) shows on hover or focus. Enter or Space activates; Delete runs
 // the action. Children go into the round icon (give them `color: row.glyphColor`); `trailing` sits before the tick.
+// `plain` is the slim row of a menu (the taOS menu): one line or two, no tile, no icon and no tick.
 Item {
     id: row
     property string title: ""
@@ -20,6 +21,8 @@ Item {
     property bool actionAlways: false
     property bool interactive: true
     property bool focusable: interactive
+    property bool plain: false
+    readonly property real corner: Theme.radius(plain ? 8 : 16)
     default property alias leading: leadSlot.data
     property alias trailing: trailSlot.data
     readonly property color glyphColor: emphasized ? Theme.accentText : Theme.text
@@ -28,7 +31,7 @@ Item {
     signal actionTriggered()
 
     width: parent ? parent.width : 360
-    height: Math.max(subtitle.length > 0 ? 54 : 46, texts.implicitHeight + 16)
+    height: plain ? 36 : Math.max(subtitle.length > 0 ? 54 : 46, texts.implicitHeight + 16)
     activeFocusOnTab: focusable
 
     Accessible.role: interactive ? Accessible.Button : Accessible.StaticText
@@ -40,23 +43,24 @@ Item {
     HoverHandler { id: hover; enabled: row.interactive }
     Rectangle {
         anchors.fill: parent
-        radius: Theme.radius(16)
+        radius: row.corner
         color: Theme.track
+        visible: !row.plain
     }
     Rectangle {
         anchors.fill: parent
-        radius: Theme.radius(16)
-        color: row.emphasized ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.22) : "transparent"
+        radius: row.corner
+        color: row.emphasized && !row.plain ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.22) : "transparent"
     }
     Rectangle {
         anchors.fill: parent
-        radius: Theme.radius(16)
+        radius: row.corner
         color: !row.interactive ? "transparent" : tap.pressed ? Theme.pressed : (hover.hovered || row.activeFocus) ? Theme.hover : "transparent"
         Behavior on color { enabled: !Theme.reduceMotion; ColorAnimation { duration: 100 } }
     }
     Rectangle {
         anchors.fill: parent
-        radius: Theme.radius(16)
+        radius: row.corner
         color: "transparent"
         border.width: 2
         border.color: Theme.focusRing
@@ -71,6 +75,7 @@ Item {
     Rectangle {
         id: circle
         objectName: "rowIcon"
+        visible: !row.plain
         x: 12
         anchors.verticalCenter: parent.verticalCenter
         width: 34; height: 34; radius: 17
@@ -80,7 +85,7 @@ Item {
     Column {
         id: texts
         anchors.left: parent.left
-        anchors.leftMargin: 58
+        anchors.leftMargin: row.plain ? 12 : 58
         anchors.right: trailRow.left
         anchors.rightMargin: 8
         anchors.verticalCenter: parent.verticalCenter
@@ -92,8 +97,8 @@ Item {
             elide: Text.ElideRight
             color: Theme.text
             font.family: row.fontFamily
-            font.pixelSize: Theme.fontSize + 1
-            font.weight: row.subtitle.length > 0 ? Font.DemiBold : Font.Medium
+            font.pixelSize: Theme.fontSize + (row.plain ? 0 : 1)
+            font.weight: (row.plain ? row.emphasized : row.subtitle.length > 0) ? Font.DemiBold : Font.Medium
         }
         Text {
             visible: row.subtitle.length > 0
@@ -111,7 +116,7 @@ Item {
     Row {
         id: trailRow
         anchors.right: parent.right
-        anchors.rightMargin: 12
+        anchors.rightMargin: row.plain ? 10 : 12
         anchors.verticalCenter: parent.verticalCenter
         spacing: 8
         Rectangle {
@@ -149,7 +154,7 @@ Item {
         }
         CheckGlyph {
             objectName: "rowTick"
-            visible: row.emphasized && row.ticked
+            visible: row.emphasized && row.ticked && !row.plain
             anchors.verticalCenter: parent.verticalCenter
             color: Theme.accent
         }

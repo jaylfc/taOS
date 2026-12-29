@@ -42,7 +42,7 @@ Item {
         id: leftRow
         visible: Theme.barStyle !== "strip"
         anchors.left: parent.left
-        anchors.leftMargin: root.sidePadding
+        anchors.leftMargin: root.sidePadding - 4  // the mark sits 16 px in, as approved
         anchors.top: parent.top
         anchors.topMargin: surf.insetTop
         anchors.bottom: parent.bottom
@@ -51,32 +51,29 @@ Item {
 
         BarItem {
             id: taosButton
+            objectName: "taosButton"
             interactive: true
             accessibleName: qsTr("taOS menu")
-            onActivated: Launcher.launch()
-            // The wordmark in the text colour (white on dark, near-black on
-            // light) with a faint halo of the same colour, like the wallpaper's
-            // glowing wordmark, never the accent colour.
-            Text {
-                id: wordmark
-                text: "taOS"
-                color: Theme.text
-                font.family: root.fontFamily
-                font.pixelSize: Theme.fontSize
-                font.weight: Font.Bold
-                renderType: Text.QtRendering
+            accessibleHint: qsTr("Opens the taOS system menu")
+            onActivated: MenuHost.openSystem(root.outputName, taosButton.mapToItem(null, 0, 0).x)
+            Rectangle {
+                objectName: "taosMark"
+                width: 14
+                height: 14
+                radius: Math.round(5 * Theme.radiusScale)
+                color: Theme.accent
                 anchors.verticalCenter: parent.verticalCenter
-                layer.enabled: true
-                layer.effect: MultiEffect {
-                    shadowEnabled: true
-                    shadowColor: Theme.text
-                    shadowOpacity: Theme.variant === "light" ? 0.22 : 0.55
-                    shadowBlur: 0.45
-                    blurMax: 12
-                    shadowHorizontalOffset: 0
-                    shadowVerticalOffset: 0
-                }
             }
+        }
+        BarItem {
+            id: launcherButton
+            objectName: "launcherButton"
+            visible: !root.statusInDock  // the dock has its own; this one is for a screen without a dock
+            interactive: true
+            accessibleName: qsTr("Apps")
+            accessibleHint: qsTr("Opens the app launcher")
+            onActivated: Launcher.launch()
+            LauncherGlyph { anchors.verticalCenter: parent.verticalCenter }
         }
         Item {
             id: windowSlot
@@ -187,7 +184,11 @@ Item {
     Component {
         id: clockItem
         BarItem {
+            objectName: "clockButton"
+            interactive: typeof SystemMenu !== "undefined" && SystemMenu !== null && SystemMenu.canOpenHomePanel
             accessibleName: qsTr("Date and time: %1 %2").arg(Clock.date).arg(Clock.time)
+            accessibleHint: qsTr("Opens the home panel")
+            onActivated: SystemMenu.openHomePanel(root.outputName)
             spacing: 8
             Text {
                 text: Clock.date

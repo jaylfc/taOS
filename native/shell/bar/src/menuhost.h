@@ -23,6 +23,7 @@ public:
     Q_INVOKABLE void openNetwork(const QString &output, qreal anchorRight);
     Q_INVOKABLE void openAudio(const QString &output, qreal anchorRight);
     Q_INVOKABLE void openDisplay(const QString &output, qreal anchorRight);
+    Q_INVOKABLE void openSystem(const QString &output, qreal anchorLeft);
     // From the menu, after its closing animation.
     Q_INVOKABLE void finishClose();
     // Announce a state change to screen readers, politely.
