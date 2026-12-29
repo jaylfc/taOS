@@ -169,6 +169,12 @@ public:
     Q_INVOKABLE void openMenu(int row, qreal x, qreal y);
     // The dock's own menu (empty space, a zone gap, Ctrl+Menu, `taos-dock menu`): zones, zone style, position, size...
     Q_INVOKABLE void openStripMenu(qreal x, qreal y);
+    // The agents island: the panel on its own overlay (the surface owner opens it). (x, y) in surface coordinates.
+    Q_INVOKABLE void openAgents(qreal x, qreal y, const QString &outputName = QString()) { if (!m_editing) emit agentsRequested(x, y, outputName); }
+    void openAgentsApp();   // the Agents app's window, or start it
+    Q_INVOKABLE void openLimits(qreal x, qreal y) { if (!m_editing) emit limitsRequested(x, y); }   // the AI limits panel
+    void openActivityApp();
+    void overlayOpened() { m_menuBuild = nullptr; m_menuOpen = true; updateReveal(); }   // as an open menu: closeMenu() closes it, the dock stays
     // A System or Custom zone item: apps, search, overview, notifications, downloads (the clock has no action).
     void runSystemItem(const QString &id);
     // `taos-dock activate <key>`: what a click on that item does. False when no row has the key.
@@ -242,6 +248,8 @@ signals:
     void menuRowsChanged();
     void menuRequested(qreal x, qreal y, int row);   // the surface owner opens the menu overlay
     void quickSettingsRequested(qreal x, qreal y, const QString &outputName);
+    void agentsRequested(qreal x, qreal y, const QString &outputName);
+    void limitsRequested(qreal x, qreal y);
     void menuClosed();
     void settingsRequested();
 
@@ -263,6 +271,7 @@ private:
     QString m_editFocus, m_editDrag;
     DockConfig m_editBase;               // the setting when the drag began
     void syncMetricsFold();
+    QPointF anchorOf(const QString &key) const;
     void showMenu(std::function<QVector<DockMenuRow>()> build, qreal x, qreal y, int row);
     static QVariantList toVariant(const QVector<DockMenuRow> &rows);
     Options m_o;

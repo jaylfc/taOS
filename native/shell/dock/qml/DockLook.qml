@@ -63,6 +63,10 @@ Column {
         options: [{value: "theme", text: qsTr("Theme")}, {value: "pills", text: qsTr("Islands")}, {value: "dividers", text: qsTr("Lines")}, {value: "gaps", text: qsTr("Gaps")}]
     }
     Pick {
+        label: qsTr("AI limits"); name: "limits"; key: "limitsStyle"
+        options: [{value: "rings", text: qsTr("Rings")}, {value: "numbers", text: qsTr("Numbers")}, {value: "names", text: qsTr("Names")}]
+    }
+    Pick {
         label: qsTr("Edge"); name: "edge"; key: "attached"
         options: [{value: "false", text: qsTr("Floating")}, {value: "true", text: qsTr("Attached")}]
     }

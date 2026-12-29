@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <unistd.h>
 
+#include "agentspanel.h"
 #include "dockcli.h"
 #include "dockipc.h"
 #include "windowpreviews.h"
@@ -19,6 +20,8 @@
 #include "dockmanager.h"
 #include "dockmetrics.h"
 #include "iconprovider.h"
+#include "limitspanel.h"
+#include "limitswarn.h"
 #include "livesources.h"
 #include "pillclient.h"
 #include "decisioncount.h"
@@ -62,9 +65,10 @@ int main(int argc, char **argv) {
                "       taos-dock reveal | hide | toggle | focus | menu   (to the running dock; focus is for Super+D, menu opens the dock's own menu)\n"
                "       taos-dock preview size <px> | magnify <level> | end   show it on the running dock without writing it\n"
                "       taos-dock activate <key>                       click an item: system:search, custom:downloads, a desktop id, win:<id>\n"
+               "       taos-dock limits [--json]                      what is left of each AI plan, as the running dock has it\n"
                "keys: position (bottom|left|right) attached autohide size (20..64, small, medium, large)\n"
                "      magnify (true|false|0..100) hideInTiling outputs (primary|all)\n"
-               "      gap (0..24|default) zoneStyle (theme|pills|dividers|gaps)\n"
+               "      gap (0..24|default) zoneStyle (theme|pills|dividers|gaps) limitsStyle (rings|numbers|names)\n"
                "      previews (true|false) previewDelay (0..2000 ms)\n"
                "The setting is ~/.config/taos/dock.json; a running dock follows changes at once.\n");
         return 0;
@@ -79,8 +83,13 @@ int main(int argc, char **argv) {
     }
     if (args.size() >= 2 && DockIpc::isCommand(args.mid(1).join(QLatin1Char(' ')))) {   // reveal | hide | toggle | focus | menu | activate <key>
         QCoreApplication cli(argc, argv);
-        QString e;
-        if (!DockIpc::send(args.mid(1).join(QLatin1Char(' ')), &e)) { fprintf(stderr, "taos-dock: %s\n", qPrintable(e)); return 1; }
+        QString e, said;
+        const bool asks = args.at(1) == QLatin1String("limits");
+        if (!DockIpc::send(args.mid(1).join(QLatin1Char(' ')), &e, QString(), asks ? &said : nullptr)) {
+            fprintf(stderr, "taos-dock: %s\n", qPrintable(e));
+            return 1;
+        }
+        fputs(qPrintable(said), stdout);
         return 0;
     }
     if (args.size() >= 2 && args.at(1) != QLatin1String("run")) {
@@ -148,6 +157,7 @@ int main(int argc, char **argv) {
     pill.start();
     DockMetrics metrics(QDBusConnection::sessionBus());
     dock.attachMetrics(&metrics);
+    LimitsWarner limitsWarner(&metrics, QDBusConnection::sessionBus(), LimitsWarner::defaultPath());
 
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Themes", &themes);
@@ -175,10 +185,18 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Display", &display);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "MenuHost", &menuHost);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Plugins", &plugins);
+    AgentsPanel agents(&dock, &metrics, QDBusConnection::sessionBus());
     QQmlEngine engine;
     engine.addImageProvider(QStringLiteral("dockicon"), new DockIconProvider(&theme));
     DockManager mgr(&dock, &engine, &theme, &pill, &metrics);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Agents", &agents);
+    mgr.setAgentsPanel(&agents);
+    LimitsPanel limits(&dock, &metrics, QDBusConnection::sessionBus());
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Limits", &limits);
+    mgr.setLimitsPanel(&limits);
     WindowPreviews previews(&dock, QDBusConnection::sessionBus());
+    QObject::connect(&dock, &DockController::agentsRequested, &previews, &WindowPreviews::dismiss);
+    QObject::connect(&dock, &DockController::limitsRequested, &previews, &WindowPreviews::dismiss);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Previews", &previews);
     engine.addImageProvider(QStringLiteral("dockpreview"), new PreviewImages(previews.store()));
     PreviewSurface previewSurface(&previews, &dock, &engine, &theme);
@@ -191,6 +209,7 @@ int main(int argc, char **argv) {
     QObject::connect(&menuHost, &MenuHost::openRequested, &mgr,
                      [&](const QString &kind, const QString &output, qreal) { mgr.openQuickSettingsPage(kind, output); });
     DockIpc ipc;
+    ipc.setAnswer([&limits](const QString &line, bool *ok) { return limits.report(line.endsWith(QLatin1String("--json")), ok); });
     if (!ipc.listen()) fprintf(stderr, "taos-dock: cannot listen on %s: Super+D will not work\n", qPrintable(DockIpc::socketPath()));
     QObject::connect(&ipc, &DockIpc::command, &dock, &DockController::handleCommand);
     dock.start();

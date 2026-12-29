@@ -9,13 +9,13 @@ Item {
     id: mf
     property string metricId: ""
     property bool vertical: false
+    property bool onPill: false
 
     readonly property bool hasMetrics: typeof Metrics !== "undefined" && Metrics !== null
     readonly property int labelPx: Math.max(Dock.minText, 11, Math.round(Theme.fontSize * 14 / 13))
     readonly property real sharp: Math.max(1, Dock.unit)   // pictures are made at the size they end up
     readonly property color ink: Theme.text
     readonly property color mutedInk: Theme.textSecondary
-    readonly property color trackC: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, Theme.variant === "light" ? 0.14 : 0.18)
     readonly property string iconVer: (Theme.variant === "light" ? "light" : "dark") + "-" + Dock.iconRevision
 
     readonly property string cpuPath: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"
@@ -43,51 +43,22 @@ Item {
         }
     }
 
-    // A Canvas is a bitmap: it is made at the size it ends up (`sharp` times its box) and scaled back into the box, so
-    // a large dock does not blur it.
-    component RingGauge: Item {
-        id: rg
-        property int percent: 0
-        property color arcColor: Theme.accent
-        property real strokeW: 2.6
-        signal painted()
-        readonly property color trackColor: mf.trackC   // a theme change can leave the arc's colour and still change the track
-        onPercentChanged: pic.requestPaint()
-        onArcColorChanged: pic.requestPaint()
-        onTrackColorChanged: pic.requestPaint()
-        Canvas {
-            id: pic
-            width: rg.width * mf.sharp
-            height: rg.height * mf.sharp
-            scale: 1 / mf.sharp
-            transformOrigin: Item.TopLeft
-            antialiasing: true
-            onWidthChanged: requestPaint()
-            onPainted: rg.painted()
-            onPaint: {
-                var ctx = getContext("2d");
-                ctx.reset();
-                ctx.scale(mf.sharp, mf.sharp);
-                var cx = rg.width / 2, cy = rg.height / 2;
-                var r = Math.max(2, Math.min(rg.width, rg.height) / 2 - rg.strokeW);
-                ctx.lineWidth = rg.strokeW;
-                ctx.lineCap = "round";
-                ctx.beginPath();
-                ctx.arc(cx, cy, r, 0, Math.PI * 2);
-                ctx.strokeStyle = rg.trackColor;
-                ctx.stroke();
-                var p = Math.max(0, Math.min(100, rg.percent)) / 100.0;
-                if (p > 0) {
-                    ctx.beginPath();
-                    ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p);
-                    ctx.strokeStyle = rg.arcColor;
-                    ctx.stroke();
-                }
-            }
-        }
+    readonly property int waiting: hasMetrics ? Metrics.agentsWaiting : 0
+
+    // While an agent waits for an answer the agents island turns amber.
+    Rectangle {
+        objectName: "metricAgentsWaiting"
+        visible: mf.metricId === "agents" && mf.waiting > 0 && !mf.onPill   // on islands the whole island does (Dock.qml)
+        anchors.fill: parent
+        radius: height / 2
+        color: "transparent"
+        border.width: 2
+        border.color: Theme.attention
+        Rectangle { anchors.fill: parent; radius: parent.radius; color: Theme.attention; opacity: 0.2 }
     }
 
-    // 1. Agents island: robot icon, count, "working", and 9x9 radius-3 squares (full accent = busy, weaker = idle).
+    // 1. Agents island: robot icon, count, "working" (or "waiting"), and 9x9 radius-3 squares (full accent = busy,
+    // weaker = idle, amber = waiting).
     Row {
         objectName: "metricAgentsRow"
         visible: mf.metricId === "agents"
@@ -102,12 +73,38 @@ Item {
             sourceSize: Qt.size(Math.round(44 * mf.sharp), Math.round(44 * mf.sharp))
             fillMode: Image.PreserveAspectFit
             smooth: true
+
+            // Where the count has no room (side dock, folded island): a badge on the icon while somebody waits.
+            Rectangle {
+                objectName: "metricAgentsBadge"
+                visible: mf.waiting > 0 && (mf.vertical || Dock.agentsCompact)
+                anchors.right: parent.right   // a longer number grows inwards, clear of the amber ring
+                anchors.rightMargin: -4
+                anchors.top: parent.top
+                anchors.topMargin: -5
+                width: Math.max(height, badgeText.implicitWidth + 6)
+                height: badgeText.implicitHeight
+                radius: height / 2
+                color: Theme.attention
+                Text {
+                    id: badgeText
+                    objectName: "metricAgentsBadgeText"
+                    anchors.centerIn: parent
+                    text: mf.waiting > 9 ? "9+" : String(mf.waiting)
+                    textFormat: Text.PlainText
+                    color: Theme.attentionText
+                    font.family: Theme.fontStack
+                    font.pixelSize: Math.max(Dock.minText, 10)
+                    font.weight: Font.Bold
+                    Accessible.ignored: true   // the island's name says it
+                }
+            }
         }
         Text {
             objectName: "metricAgentsCount"
             visible: !mf.vertical && !Dock.agentsCompact
             anchors.verticalCenter: parent.verticalCenter
-            text: mf.hasMetrics ? String(Metrics.agentsWorking) : "0"
+            text: mf.hasMetrics ? String(mf.waiting > 0 ? mf.waiting : Metrics.agentsWorking) : "0"
             textFormat: Text.PlainText
             font.family: Theme.fontStack
             font.pixelSize: mf.labelPx
@@ -118,7 +115,7 @@ Item {
             objectName: "metricAgentsLabel"
             visible: !mf.vertical && !Dock.agentsCompact
             anchors.verticalCenter: parent.verticalCenter
-            text: qsTr("working")
+            text: mf.waiting > 0 ? qsTr("waiting") : qsTr("working")
             textFormat: Text.PlainText
             font.family: Theme.fontStack
             font.pixelSize: mf.labelPx
@@ -134,10 +131,14 @@ Item {
                 model: mf.hasMetrics ? Metrics.agentStates : []
                 delegate: Rectangle {
                     required property var modelData
+                    required property int index
+                    // the waiting ones are the first of those that are not working
+                    readonly property int quiet: index - Metrics.agentStates.filter(s => s).length
+                    readonly property bool waits: !modelData && quiet >= 0 && quiet < mf.waiting
                     width: 9; height: 9
                     radius: 3
-                    color: Theme.accent
-                    opacity: modelData ? 1.0 : 0.25
+                    color: waits ? Theme.attention : Theme.accent
+                    opacity: modelData || waits ? 1.0 : 0.25
                 }
             }
         }
@@ -244,10 +245,39 @@ Item {
         }
     }
 
-    // 4. AI limits island: ring(s) only, matching mock/src/page.html.
+    // Load colours of a plan (ailimits_pace.h): warn above 80 % used or running out before the reset, bad above 92 %,
+    // and an old figure greyed. The tip and the spoken name say the same in words.
+    function loadInk(i) {
+        var level = hasMetrics ? Metrics.limitsLevels[i] : "ok"
+        return level === "bad" ? Theme.danger : level === "warn" ? Theme.attention : level === "old" ? mutedInk : Theme.accent
+    }
+
+    // 4. AI limits island: ring(s), matching mock/src/page.html; or, chosen in Customise, the figures in words.
+    readonly property string limitsStyle: vertical ? "rings" : DockSettings.limitsStyle
+    Row {
+        objectName: "metricLimitsWords"
+        visible: mf.metricId === "limits" && mf.limitsStyle !== "rings"
+        anchors.centerIn: parent
+        spacing: 14
+        Repeater {
+            model: !mf.hasMetrics || mf.limitsStyle === "rings" ? []
+                 : mf.limitsStyle === "names" ? Metrics.limitsNameLabels : Metrics.limitsNumberLabels
+            delegate: Text {
+                required property string modelData
+                required property int index
+                objectName: "metricLimitsText:" + index
+                text: modelData
+                textFormat: Text.PlainText
+                font.family: Theme.fontStack
+                font.pixelSize: mf.labelPx
+                font.weight: Font.DemiBold
+                color: Metrics.limitsLevels[index] === "ok" ? mf.ink : mf.loadInk(index)
+            }
+        }
+    }
     Item {
         objectName: "metricLimitsItem"
-        visible: mf.metricId === "limits"
+        visible: mf.metricId === "limits" && mf.limitsStyle === "rings"
         anchors.centerIn: parent
         width: 26; height: 26
 
@@ -255,7 +285,7 @@ Item {
             objectName: "metricLimitsOuter"
             anchors.fill: parent
             percent: mf.hasMetrics ? Metrics.limitsPrimaryPercent : 0
-            arcColor: (mf.hasMetrics && Metrics.limitsPrimaryPercent < 45) ? Theme.attention : Theme.accent
+            arcColor: mf.loadInk(0)
             strokeW: 2.6
         }
         RingGauge {
@@ -264,7 +294,7 @@ Item {
             anchors.centerIn: parent
             width: 14; height: 14
             percent: mf.hasMetrics ? Metrics.limitsSecondaryPercent : 0
-            arcColor: (mf.hasMetrics && Metrics.limitsSecondaryPercent < 45) ? Theme.attention : Theme.accent
+            arcColor: mf.loadInk(1)
             strokeW: 2.2
         }
     }

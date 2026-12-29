@@ -9,6 +9,12 @@ from __future__ import annotations
 from urllib.parse import quote
 
 NOUN = "agents"
+_LIFECYCLE = {
+    "start": "Start a stopped agent",
+    "stop": "Stop an agent (interrupts what it is doing)",
+    "pause": "Pause (freeze) a running agent",
+    "resume": "Resume a paused agent",
+}
 
 
 def register(subparsers) -> None:
@@ -21,6 +27,12 @@ def register(subparsers) -> None:
     gp = verbs.add_parser("get", help="Get one agent by name")
     gp.add_argument("name", help="Agent name")
     gp.set_defaults(func=_get)
+
+    # Owner or admin, checked by the controller: the same routes the Agents app and the dock's agents panel use.
+    for verb, text in _LIFECYCLE.items():
+        lc = verbs.add_parser(verb, help=text)
+        lc.add_argument("name", help="Agent name")
+        lc.set_defaults(func=_lifecycle)
 
     ap = verbs.add_parser("archived", help="List archived agents")
     ap.set_defaults(func=_archived)
@@ -53,6 +65,10 @@ def _list(args, client):
 
 def _get(args, client):
     return client.get(f"/api/agents/{quote(args.name, safe='')}")
+
+
+def _lifecycle(args, client):
+    return client.post(f"/api/agents/{quote(args.name, safe='')}/{args.verb}")
 
 
 def _archived(args, client):

@@ -4,14 +4,14 @@
 Adds, on top of native/testing/fake_controller.py:
   GET  /api/agents, /api/agents/containers, /api/agents/registry,
        /api/agents/<name>/trace, /api/taos-agent/config, /api/cluster/workers,
-       /auth/me (is_admin follows the `admin` control);
+       /auth/me (is_admin follows the `admin` control), /api/agents/working (the dock's island; `moods` control);
   POST /api/agents/<name>/{start,stop,restart,pause,resume}: changes the
        container the way the controller does, records the call, and answers
        with a configured outcome when one is set (403, 409, 500, a stop that
        did not stop).
 Controls (POST /__fake/config): {"agents": "seed"|"empty"}, {"admin": bool},
 {"outcome": {"<name>/<action>": {"status": 403, "body": {...}}}},
-{"agent_delay_ms": N} (lifecycle answers this late).
+{"agent_delay_ms": N} (lifecycle answers this late), {"moods": {name: mood}} (/api/agents/working).
 GET /__fake/calls returns the recorded lifecycle POSTs: [{"path"}].
 """
 import os
@@ -38,6 +38,7 @@ def seed():
     fc.state["outcome"] = {}
     fc.state["agent_delay_ms"] = 0
     fc.state["list_fail"] = 0
+    fc.state["moods"] = {}
     fc.state["agent_rows"] = [
         agent("researcher", "Researcher", "openclaw", "qwen3-8b", vectors=1204),
         agent("scribe", "Scribe", "hermes", "gemma-3", paused=True, remote="pixel", owner="u-amy"),
@@ -73,6 +74,9 @@ class H(fc.H):
             return self.send_json(st.get("agents_calls", []))
         if path == "/auth/me" and self.headers.get("Authorization", "") == "":
             return self.send_json({"user": {"id": "usr_1", "username": "alex", "is_admin": bool(st.get("admin"))}})
+        if path == "/api/agents/working":
+            rows = [dict(name=n, mood=m) for n, m in st.get("moods", {}).items()]
+            return self.send_json(dict(agents=rows, working=sum(1 for r in rows if r["mood"] == "working")))
         if path == "/api/agents" and st.get("list_fail"):
             return self.send_json({"detail": "forbidden"}, st["list_fail"])
         if path == "/api/agents":
@@ -142,7 +146,7 @@ def control(self, verb, path):
             seed(); fc.state["identity"] = None; fc.state["this_computer"] = None; handled = True
         elif body.get("agents") == "empty":
             seed(); fc.state["agent_rows"] = []; fc.state["containers"] = {}; handled = True
-        for k in ("admin", "outcome", "agent_delay_ms", "list_fail", "trace"):
+        for k in ("admin", "outcome", "agent_delay_ms", "list_fail", "trace", "moods"):
             if k in body:
                 fc.state[k] = body[k]; handled = True
         if "sitting" in body:

@@ -65,10 +65,10 @@ QString accessibleName(const DockItem &it) {
     }
     if (id == QLatin1String("status")) return QObject::tr("Status and quick settings");
     if (id == QLatin1String("pill")) return QObject::tr("Pill, live activity and notifications");
-    if (id == QLatin1String("agents")) return QObject::tr("Agents, open Agents");
+    if (id == QLatin1String("agents")) return QObject::tr("Agents, show agents");
     if (id == QLatin1String("cpu")) return QObject::tr("Processor, open Activity");
     if (id == QLatin1String("memory")) return QObject::tr("Memory, open Activity");
-    if (id == QLatin1String("limits")) return QObject::tr("AI limits, open Activity");
+    if (id == QLatin1String("limits")) return QObject::tr("AI limits, open details");
     if (id == QLatin1String("disk")) return QObject::tr("Disk, open Activity");
     return it.name;   // the clock: the face adds the time
 }
@@ -80,7 +80,7 @@ QString actionText(const QString &id) {
     if (id == QLatin1String("notifications")) return QObject::tr("Open Notifications");
     if (id == QLatin1String("downloads")) return QObject::tr("Open Downloads");
     if (id == QLatin1String("status")) return QObject::tr("Open Quick settings");
-    if (id == QLatin1String("agents")) return QObject::tr("Open Agents");
+    if (id == QLatin1String("agents")) return QObject::tr("Show agents");
     if (id == QLatin1String("cpu") || id == QLatin1String("memory") || id == QLatin1String("limits") || id == QLatin1String("disk"))
         return QObject::tr("Open Activity");
     return {};   // the clock has no action of its own

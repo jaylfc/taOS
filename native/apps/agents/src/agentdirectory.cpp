@@ -483,8 +483,10 @@ void AgentDirectory::act(const QString &name, const QString &action)
             ++m_revision;
             Q_EMIT stateChanged();
             Q_EMIT actionFinished(name, action, ok, text);
-            // Refetch first so the controls come back already showing the new state.
-            refresh();
+            // Refetch first so the controls come back already showing the new state. Not when the list was
+            // stopped meanwhile (the dock's panel was closed or the screen locked): nothing is read then.
+            if (m_running)
+                refresh();
         });
 }
 
