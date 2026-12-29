@@ -1,0 +1,34 @@
+"""Guards for acts that only a person may take.
+
+A per-agent local token authenticates as that agent but carries its owner's
+``user_id``, so an ownership check alone lets the agent do as its owner. These
+guards close that for approvals and answers. The host local token and signed-in
+sessions are unaffected.
+"""
+from __future__ import annotations
+
+from fastapi import HTTPException, Request
+
+from tinyagentos.auth_context import CurrentUser, is_agent_token
+
+
+def refuse_agent_token(request: Request) -> None:
+    """403 for a per-agent local token. Use as a route dependency."""
+    if is_agent_token(request):
+        raise HTTPException(status_code=403, detail="forbidden")
+
+
+async def require_project_owner_or_admin(
+    request: Request, user: CurrentUser, project_id: str
+) -> None:
+    """403 unless *user* is an admin or owns *project_id*.
+
+    Fail closed: a project that does not exist, or a missing store, is
+    nobody's but an administrator's.
+    """
+    if user.is_admin:
+        return
+    store = getattr(request.app.state, "project_store", None)
+    project = await store.get_project(project_id) if store is not None else None
+    if project is None or project.get("user_id") != user.user_id:
+        raise HTTPException(status_code=403, detail="forbidden: not your project")
