@@ -12,6 +12,7 @@ from tinyagentos.session_collector.activity import Activities
 from tinyagentos.session_collector.answers import Answers
 from tinyagentos.session_collector.address import controller_address
 from tinyagentos.session_collector.credential import read_credential
+from tinyagentos.session_collector.limits_send import Limits
 from tinyagentos.session_collector.pinning import pinned_context, shows_pin
 from tinyagentos.session_collector.run import Collector
 from tinyagentos.session_collector.text import TextAnswers
@@ -94,7 +95,8 @@ async def _run(args) -> None:
     clients = [_client(credential, context)]  # a replaced one may still be sending
     instances = [None, *args.instance] if args.instance else [None]
     collector = Collector(clients[0], tuiui=args.tuiui, instances=instances,
-                          address=address, accepts=accepts if context else None)
+                          address=address, accepts=accepts if context else None,
+                          limits=Limits(Path.home()))
     run = asyncio.ensure_future(collector.run())
     wants_text = args.session_text or args.session_steps
     text = asyncio.ensure_future(TextAnswers(collector, steps=args.session_steps).run()) if wants_text else None
