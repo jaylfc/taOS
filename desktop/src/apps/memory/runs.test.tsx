@@ -33,7 +33,7 @@ describe("Memory sorting runs", () => {
   it("promises only that the sessions of a sorted day are not cut again", async () => {
     await open({ "POST /api/memory/catalog/index": { split: { skipped: true, sessions_created: 2 }, enrich: { model: "qwen3:4b" } } });
     await go("How it works");
-    expect(screen.getByText("A day already sorted keeps its sessions. Their titles may be written again.")).toBeTruthy();
+    expect(screen.getByText("A sorted day keeps its sessions; titles may change.")).toBeTruthy();
     await press(button("Sort yesterday"));
     expect(screen.getByText(/1 already sorted, not cut again/)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/left (alone|as they are)/);
