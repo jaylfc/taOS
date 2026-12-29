@@ -91,6 +91,7 @@ private:
         qint64 pid = 0;
         quint64 startTime = 0;
         bool stuck = false;
+        int press = 0;  // which Quit this is: an older timer says nothing about a newer one
     };
 
     bool allowed(Can c) const { return c == Can::Yes || (c == Can::NoLogin1 && m_hasSystemctl); }
@@ -107,7 +108,7 @@ private:
     void listWindows(std::function<void(bool, const QVariantList &)> then);
     void showWindows(bool known, const QVariantList &windows);
     void publishWindows();
-    void markStuck(int windowId);
+    void markStuck(int windowId, int press);
     void forceQuit(int windowId, const QString &title);
 
     Deps m_deps;
@@ -141,6 +142,7 @@ private:
     QVariantList m_runningWindows;  // as listed; publishWindows adds the closing state
     bool m_windowsKnown = true;
     QHash<int, Closing> m_closing;
+    int m_presses = 0;
     QString m_armedAction;
     QString m_errorText;
 };

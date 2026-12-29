@@ -80,6 +80,7 @@ struct FakeSystem {
         d.updateCachePath = dir.filePath(QStringLiteral("cache/update.json"));
         d.relistMs = 20;
         d.hungAfterMs = 120;
+        d.accountWaitMs = 100;
         return d;
     }
 

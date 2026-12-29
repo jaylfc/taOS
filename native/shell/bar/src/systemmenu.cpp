@@ -26,6 +26,7 @@ void SystemMenu::clearError() {
 
 void SystemMenu::refresh() {
     m_errorText.clear();
+    m_closing.clear();  // a menu opened again starts with Quit, never straight with Force quit
     m_hasSettings = has("taos-settings");
     m_hasStore = has("taos-store");
     m_hasWindowTool = has("taos-window");

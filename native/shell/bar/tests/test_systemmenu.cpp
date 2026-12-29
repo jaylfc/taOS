@@ -149,6 +149,22 @@ private slots:
         QVERIFY(fake.killed.isEmpty());
     }
 
+    void reopeningTheMenuStartsAgainWithQuit() {
+        FakeSystem fake;
+        fake.openWindow(3, kFakePid, QStringLiteral("Draft"));
+        SystemMenu menu(fake.deps());
+        menu.refresh();
+        menu.refreshWindows();
+        menu.quitWindow(3);
+        QTRY_VERIFY(stuck(menu));
+        menu.refresh();  // the menu is opened again, perhaps much later
+        menu.refreshWindows();
+        QVERIFY(!stuck(menu));
+        menu.quitWindow(3);
+        QVERIFY(fake.killed.isEmpty());
+        QCOMPARE(fake.count(QStringLiteral("taos-window close 3")), 2);
+    }
+
     void forceQuitRefuses_data() {
         QTest::addColumn<qint64>("pid");
         QTest::addColumn<quint64>("startAfter");

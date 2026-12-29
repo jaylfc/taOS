@@ -47,6 +47,7 @@ struct SystemDeps {
     QString updateCachePath;
     int relistMs = 600;                       // after a close: look at the windows again
     int hungAfterMs = 3000;                   // a window still there after this can be force quit
+    int accountWaitMs = 5000;                 // sign out goes on without the account answer after this
 };
 
 namespace SystemIo {

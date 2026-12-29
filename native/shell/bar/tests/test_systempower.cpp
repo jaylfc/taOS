@@ -56,6 +56,27 @@ private slots:
         QCOMPARE(done.size(), 1);
     }
 
+    void theAccountSignOutNeverHoldsUpTheSession_data() {
+        QTest::addColumn<bool>("answers");
+        QTest::newRow("it fails") << true;
+        QTest::newRow("it hangs") << false;
+    }
+    void theAccountSignOutNeverHoldsUpTheSession() {
+        QFETCH(bool, answers);
+        const QString account = QStringLiteral("taos-session logout");
+        FakeSystem fake;
+        fake.present = {QStringLiteral("taos-session"), QStringLiteral("taos-kwin-session")};
+        fake.outputs[kKwin] = {0, {}};
+        if (!answers) fake.slow = {account};
+        SystemMenu menu(fake.deps());
+        QSignalSpy done(&menu, &SystemMenu::done);
+        signOut(menu);
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 2000);
+        QCOMPARE(fake.commands, QStringList({account, kKwin}));
+        if (!answers) fake.held.take(account)();  // a late answer changes nothing
+        QCOMPARE(fake.commands.size(), 2);
+    }
+
     void signOutThatCannotBeDoneIsSaid() {
         FakeSystem fake;
         fake.present = {QStringLiteral("taos-kwin-session")};

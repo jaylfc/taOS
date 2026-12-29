@@ -94,25 +94,26 @@ void SystemMenu::quitWindow(int windowId) {
         return;  // still being asked to close
     }
     Closing c;
+    const int press = c.press = ++m_presses;
     c.pid = w.value(QStringLiteral("pid")).toLongLong();
     if (c.pid > 1 && m_deps.processInfo) c.startTime = m_deps.processInfo(c.pid).startTime;
     m_closing.insert(windowId, c);
     m_deps.runCommand(QStringLiteral("taos-window"), {QStringLiteral("close"), QString::number(windowId)},
-                      [this, windowId, title](int code, const QByteArray &) {
+                      [this, windowId, title, press](int code, const QByteArray &) {
         if (code != 0) {
             fail(tr("Could not ask %1 to close.").arg(title));
-            markStuck(windowId);
+            markStuck(windowId, press);
             return;
         }
         QTimer::singleShot(m_deps.relistMs, this, [this] { refreshWindows(); });
-        QTimer::singleShot(m_deps.hungAfterMs, this, [this, windowId] { markStuck(windowId); });
+        QTimer::singleShot(m_deps.hungAfterMs, this, [this, windowId, press] { markStuck(windowId, press); });
     });
 }
 
-void SystemMenu::markStuck(int windowId) {
-    listWindows([this, windowId](bool known, const QVariantList &windows) {
+void SystemMenu::markStuck(int windowId, int press) {
+    listWindows([this, windowId, press](bool known, const QVariantList &windows) {
         const auto it = m_closing.find(windowId);
-        if (it != m_closing.end() && (!known || !windowById(windows, windowId).isEmpty())) it->stuck = true;
+        if (it != m_closing.end() && it->press == press && (!known || !windowById(windows, windowId).isEmpty())) it->stuck = true;
         showWindows(known, known ? windows : m_runningWindows);
     });
 }

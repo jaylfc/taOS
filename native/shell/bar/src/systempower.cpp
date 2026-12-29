@@ -3,6 +3,9 @@
 // menu closes only on done(), and a failure says in plain words what did not work.
 #include "systemmenu.h"
 
+#include <QTimer>
+#include <memory>
+
 namespace {
 constexpr int kCanTimeoutMs = 5000;
 constexpr int kPowerTimeoutMs = 90000;  // polkit may be asking the person for a password
@@ -98,12 +101,21 @@ void SystemMenu::lockFallback(int step) {
 
 void SystemMenu::signOut() {
     m_busy = true;
-    // taos-session holds the taOS account sign-in (not this desktop session). Its answer does not change the rest.
-    if (has("taos-session") && m_deps.runCommand)
-        m_deps.runCommand(QStringLiteral("taos-session"), {QStringLiteral("logout")},
-                          [this](int, const QByteArray &) { endSession(0); });
-    else
+    if (!has("taos-session") || !m_deps.runCommand) {
         endSession(0);
+        return;
+    }
+    // taos-session holds the taOS account sign-in (not this desktop session). Its answer does not change the rest,
+    // and a controller that does not answer must not hold the desktop: go on after a few seconds, once.
+    const auto gone = std::make_shared<bool>(false);
+    const auto goOn = [this, gone] {
+        if (*gone) return;
+        *gone = true;
+        endSession(0);
+    };
+    QTimer::singleShot(m_deps.accountWaitMs, this, goOn);
+    m_deps.runCommand(QStringLiteral("taos-session"), {QStringLiteral("logout")},
+                      [goOn](int, const QByteArray &) { goOn(); });
 }
 
 // Our own session script first, then KDE, logind and sway: each only when the one before did not work.
