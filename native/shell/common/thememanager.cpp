@@ -288,16 +288,44 @@ QString ThemeManager::themeWallpaperTitle() const {
     return tr("Follow theme");
 }
 
+const WallpaperEntry *ThemeManager::shownWallpaper() const {
+    if (!m_haveGood) return nullptr;
+    const ResolvedWallpaper rw = resolveWallpaper(m_app, m_good, m_wallpapers);
+    return rw.file.isEmpty() ? m_wallpapers.find(rw.id) : nullptr;
+}
+
+bool ThemeManager::wallpaperNamed() const {
+    const WallpaperEntry *e = shownWallpaper();
+    return !e || e->plainOf.isEmpty();
+}
+
+bool ThemeManager::wallpaperNameChoice() const {
+    const WallpaperEntry *e = shownWallpaper();
+    return e && (m_wallpapers.hasId(e->plainOf) || m_wallpapers.plainFor(e->id));
+}
+
+bool ThemeManager::setWallpaperNamed(bool named) {
+    if (!wallpaperNameChoice()) return false;
+    if (named == wallpaperNamed()) return true;
+    const WallpaperEntry *e = shownWallpaper();
+    return setWallpaper(named ? e->plainOf : m_wallpapers.plainFor(e->id)->id);
+}
+
 QVariantList ThemeManager::wallpapers() const {
     QVariantList out;
     const QString choice = wallpaperChoice();
+    const bool named = wallpaperNamed();
     for (const WallpaperEntry &e : m_wallpapers.entries()) {
+        if (m_wallpapers.hasId(e.plainOf)) continue;   // shown as a version of its picture
+        const WallpaperEntry *plain = m_wallpapers.plainFor(e.id);
+        const QString id = plain && !named ? plain->id : e.id;
         QVariantMap m;
-        m.insert(QStringLiteral("id"), e.id);
+        m.insert(QStringLiteral("id"), id);
+        m.insert(QStringLiteral("picture"), e.id);
         m.insert(QStringLiteral("title"), e.title);
-        const QString file = m_wallpapers.previewFile(e.id, m_variant);
+        const QString file = m_wallpapers.previewFile(id, m_variant);
         m.insert(QStringLiteral("preview"), file.isEmpty() ? QString() : QUrl::fromLocalFile(file).toString());
-        m.insert(QStringLiteral("current"), choice == e.id);
+        m.insert(QStringLiteral("current"), choice == id);
         out << m;
     }
     return out;

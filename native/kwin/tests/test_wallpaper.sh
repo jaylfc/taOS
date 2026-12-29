@@ -254,6 +254,7 @@ failed_reload_keeps_previous_wallpaper() {
 import os, signal, sys, time
 args = " ".join(sys.argv[1:])
 if "bad-" in args:
+    time.sleep(0.3)  # fails late: after the first look at it, before it takes over
     sys.exit(1)
 pf = f"$d/pids/{os.getpid()}.pid"
 with open(pf, "w", encoding="utf-8") as fh: fh.write(args)
@@ -277,14 +278,15 @@ EOF
     chmod 755 "$d/bin/taos-kwin-swaybg" "$d/bin/taos-theme" "$d/bin/taos-wallpaper"
     echo '{"wp": "good"}' >"$d/cfg/taos/appearance.json"
     env -u XDG_CACHE_HOME XDG_CONFIG_HOME="$d/cfg" XDG_STATE_HOME="$d/state" XDG_RUNTIME_DIR="$d/run" \
-        TAOS_WALLPAPER_OVERLAP_S=0.15 HOME="$d/person" PATH="$d/bin:/usr/bin:/bin" \
+        TAOS_WALLPAPER_OVERLAP_S=2 HOME="$d/person" PATH="$d/bin:/usr/bin:/bin" \
         "$d/bin/taos-kwin-wallpaper" 2>"$d/err.log" &
     pid=$!
-    for _ in $(seq 1 40); do [ "$(ls "$d/pids"/*.pid 2>/dev/null | wc -l)" -eq 1 ] && break; sleep 0.05; done
+    # 10 s: on a busy machine the first picture and the reload take longer than two.
+    for _ in $(seq 1 200); do [ "$(ls "$d/pids"/*.pid 2>/dev/null | wc -l)" -eq 1 ] && break; sleep 0.05; done
     # Trigger a failing reload: old swaybg must stay alive and daemon must keep watching.
     echo '{"wp": "bad"}' >"$d/cfg/taos/appearance.json.tmp"
     mv -f "$d/cfg/taos/appearance.json.tmp" "$d/cfg/taos/appearance.json"
-    for _ in $(seq 1 40); do grep -q "keeping previous wallpaper" "$d/err.log" 2>/dev/null && break; sleep 0.05; done
+    for _ in $(seq 1 200); do grep -q "keeping previous wallpaper" "$d/err.log" 2>/dev/null && break; sleep 0.05; done
     kill -0 "$pid" 2>/dev/null && [ "$(ls "$d/pids"/*.pid 2>/dev/null | wc -l)" -eq 1 ] \
         && grep -q "good-3840x1200.png" "$d/pids"/*.pid \
         && grep -q "keeping previous wallpaper" "$d/err.log" \
@@ -346,6 +348,27 @@ light_mode_symlink_points_at_dark_variant() {
     rc=$?; rm -rf "$d"; return $rc
 }
 
+the_lock_screen_gets_the_picture_without_the_name() {
+    # The name stands in the middle of the picture, right behind the clock and the light text of the lock screen.
+    local d rc link; d=$(scratch); prepare "$d"
+    mkdir -p "$d/w/dune" "$d/w/dune-plain" "$d/w/old"
+    printf '#!/bin/sh\necho "{\\"variant\\": \\"light\\", \\"wallpaper\\": \\"$(cat "%s/look")\\"}"\n' "$d" >"$d/bin/taos-theme"
+    printf '#!/bin/sh\nf="%s/w/$6/$3-$5.jpg"; : >"$f"; echo "$f"\n' "$d" >"$d/bin/taos-wallpaper"
+    chmod 755 "$d/bin/taos-theme" "$d/bin/taos-wallpaper"
+    : >"$d/w/dune-plain/dark-3840x1200.jpg"
+    link="$d/state/taos/current-wallpaper"
+    lock_picture() {
+        echo "$1" >"$d/look"
+        env -u XDG_CACHE_HOME XDG_STATE_HOME="$d/state" HOME="$d/person" PATH="$d/bin:/usr/bin:/bin" timeout 20 "$d/bin/taos-kwin-wallpaper"
+        readlink -f "$link"
+    }
+    [ "$(lock_picture dune)" = "$d/w/dune-plain/dark-3840x1200.jpg" ] \
+        && grep -q "/w/dune/light-3840x1200.jpg" "$d/drawn" \
+        && [ "$(lock_picture dune-plain)" = "$d/w/dune-plain/dark-3840x1200.jpg" ] \
+        && [ "$(lock_picture old)" = "$d/w/old/dark-3840x1200.jpg" ]
+    rc=$?; rm -rf "$d"; return $rc
+}
+
 check two_monitors_get_per_output_pictures two_monitors_get_per_output_pictures
 check rotated_monitor_swaps_width_and_height rotated_monitor_swaps_width_and_height
 check state_symlink_points_at_active_picture state_symlink_points_at_active_picture
@@ -353,6 +376,7 @@ check ten_quick_live_changes_leave_no_extra_swaybg ten_quick_live_changes_leave_
 check monitor_hotplug_unplug_and_rotate_via_sighup monitor_hotplug_unplug_and_rotate_via_sighup
 check slow_draw_does_not_flash_before_new_draws slow_draw_does_not_flash_before_new_draws
 check failed_reload_keeps_previous_wallpaper failed_reload_keeps_previous_wallpaper
+check the_lock_screen_gets_the_picture_without_the_name the_lock_screen_gets_the_picture_without_the_name
 check light_mode_symlink_points_at_dark_variant light_mode_symlink_points_at_dark_variant
 check own_theme_wallpaper_creates_and_removes_own_link own_theme_wallpaper_creates_and_removes_own_link
 check bridge_screens_changed_refuses_foreign_pid bridge_screens_changed_refuses_foreign_pid

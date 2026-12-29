@@ -12,6 +12,7 @@ struct ThemeDef;
 struct WallpaperEntry {
     QString id;
     QString title;
+    QString plainOf;   // set on the version without the taOS name: the id of the picture with it
     bool isDefault = false;
     QStringList variants;
     // variant ("dark"|"light") -> size ("3840x2160") -> relative file path
@@ -27,6 +28,7 @@ public:
     const QVector<WallpaperEntry> &entries() const { return m_entries; }
     QString defaultId() const { return m_defaultId; }
     const WallpaperEntry *find(const QString &id) const;
+    const WallpaperEntry *plainFor(const QString &id) const;   // the same picture without the taOS name, or null
     bool hasId(const QString &id) const { return find(id) != nullptr; }
 
     // Best fitting absolute file path for (id, variant, targetSize). Empty if not found.

@@ -1,5 +1,5 @@
 Package: taos-wallpapers
-Version: 0.2.0
+Version: 0.3.0
 Architecture: all
 Maintainer: jaylfc <jaylfc25@gmail.com>
 Priority: optional
@@ -7,7 +7,8 @@ Section: x11
 Depends: coreutils
 Description: taOS desktop wallpapers
  The approved taOS wallpaper set (neural, flow, mesh, terrain, fjord, dune),
- each in dark and light, pre-rendered as JPEG at 3840x2160 (16:9), 3840x2400
+ each with the taOS name in the middle and without it (<id>-plain),
+ in dark and light, pre-rendered as JPEG at 3840x2160 (16:9), 3840x2400
  (16:10), 3440x1440 (21:9), 3840x1200 and 5120x1440 (32:10 and 32:9) and
  1080x2400 (phone), under /usr/share/taos/wallpapers/<id>/ with an index.json. The taos-wallpaper command prints the best matching file for a
  size so any compositor wallpaper tool can use it.
