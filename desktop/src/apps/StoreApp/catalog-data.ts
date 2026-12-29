@@ -11,7 +11,6 @@ export const HOMELAB_APPS: CatalogApp[] = [
     tagline: "Open-source home automation platform",
     installed: false, compat: "green",
     repo: "home-assistant/core", iconSlug: "home-assistant", stars: 72400,
-    cover: "radial-gradient(120% 120% at 30% 20%,#16607a,transparent 60%),linear-gradient(140deg,#0e2230,#0a1620)",
     coverImage: "/desktop/store-covers/home-assistant.webp",
     category: "home",
   },
@@ -21,7 +20,6 @@ export const HOMELAB_APPS: CatalogApp[] = [
     tagline: "Self-hosted photo and video library",
     installed: false, compat: "green",
     repo: "immich-app/immich", iconSlug: "immich", stars: 50100,
-    cover: "radial-gradient(120% 120% at 70% 30%,#5a2f7a,transparent 60%),linear-gradient(140deg,#21142b,#150d1a)",
     coverImage: "/desktop/store-covers/immich.webp",
     category: "home",
   },
@@ -31,7 +29,6 @@ export const HOMELAB_APPS: CatalogApp[] = [
     tagline: "Free and open source media server",
     installed: false, compat: "green",
     repo: "jellyfin/jellyfin", iconSlug: "jellyfin", stars: 35000,
-    cover: "radial-gradient(120% 120% at 40% 30%,#1f4d63,transparent 60%),linear-gradient(140deg,#10222a,#0b161b)",
     coverImage: "/desktop/store-covers/jellyfin.webp",
     category: "home",
   },
@@ -41,7 +38,6 @@ export const HOMELAB_APPS: CatalogApp[] = [
     tagline: "Unofficial Bitwarden-compatible server",
     installed: false, compat: "green",
     repo: "dani-garcia/vaultwarden", iconSlug: "vaultwarden", stars: 42000,
-    cover: "radial-gradient(120% 120% at 60% 25%,#1f5a3a,transparent 60%),linear-gradient(140deg,#12261b,#0c1712)",
     coverImage: "/desktop/store-covers/vaultwarden.webp",
     category: "home",
   },
@@ -154,7 +150,6 @@ export const MOCK_APPS: CatalogApp[] = [
     tagline: "Node-based Stable Diffusion workflow editor",
     installed: false, compat: "yellow",
     iconSlug: "comfyui",
-    cover: "radial-gradient(120% 140% at 12% 18%,#3a2d5e,transparent 55%),radial-gradient(120% 130% at 85% 80%,#1e4d63,transparent 55%),linear-gradient(120deg,#20202a,#14141a)",
     coverImage: "/desktop/store-covers/comfyui.webp",
   },
   { id: "fooocus", name: "Fooocus", type: "image-gen", version: "latest", description: "Simple Stable Diffusion with minimal setup", installed: false, compat: "yellow" },
@@ -170,14 +165,14 @@ export const MOCK_APPS: CatalogApp[] = [
   ...HOMELAB_APPS,
 ];
 
-/* Static cover art keyed by app id, so the designed gradient and the
-   real cover photo survive a live `/api/store/catalog` response that
+/* Static cover art keyed by app id, so the
+   real cover photo survives a live `/api/store/catalog` response that
    doesn't carry them. Derived from the curated catalog above. */
-export const COVER_BY_ID: Record<string, { cover?: string; coverImage?: string }> = {
+export const COVER_BY_ID: Record<string, { coverImage?: string }> = {
   ...Object.fromEntries(
     MOCK_APPS
-      .filter((a) => a.cover || a.coverImage)
-      .map((a) => [a.id, { cover: a.cover, coverImage: a.coverImage }]),
+      .filter((a) => a.coverImage)
+      .map((a) => [a.id, { coverImage: a.coverImage }]),
   ),
   // taOS agent frameworks: official banners (no dashboard-icons logo upstream),
   // keyed by id so they resolve for both the curated and the backend-sourced rows.

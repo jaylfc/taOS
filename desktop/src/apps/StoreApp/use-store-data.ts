@@ -11,6 +11,7 @@ import { HOMELAB_APPS, MOCK_APPS, COVER_BY_ID } from "./catalog-data";
 export function useStoreData() {
   const [apps, setApps] = useState<CatalogApp[]>([]);
   const [loading, setLoading] = useState(true);
+  const [offline, setOffline] = useState(false);
   const [latest, setLatest] = useState<Record<string, LatestVersion>>({});
   const [agentList, setAgentList] = useState<any[]>([]);
   const [installTargets, setInstallTargets] = useState<InstallTarget[]>([{ name: "local", label: "Controller", type: "local" }]);
@@ -56,7 +57,7 @@ export function useStoreData() {
             iconSlug: a.iconSlug ? String(a.iconSlug) : undefined,
             stars: typeof a.stars === "number" ? a.stars : undefined,
             tagline: a.tagline ? String(a.tagline) : undefined,
-            cover: a.cover ? String(a.cover) : COVER_BY_ID[String(a.id)]?.cover,
+            cover: a.cover ? String(a.cover) : undefined,
             coverImage: a.coverImage ? String(a.coverImage) : COVER_BY_ID[String(a.id)]?.coverImage,
             license: a.license ? String(a.license) : undefined,
             weights_license: a.weights_license ? String(a.weights_license) : undefined,
@@ -71,6 +72,7 @@ export function useStoreData() {
           const catalogIds = new Set(normalized.map((a) => a.id));
           const extra = HOMELAB_APPS.filter((a) => !catalogIds.has(a.id));
           setApps([...normalized, ...extra]);
+          setOffline(false);
           setLoading(false);
           return true;
         }
@@ -83,7 +85,8 @@ export function useStoreData() {
     let cancelled = false;
     (async () => {
       const ok = await fetchCatalog();
-      if (!ok && !cancelled) { setApps(MOCK_APPS); setLoading(false); }
+      // Nothing on the built-in list is known to be installed, so none of it says so.
+      if (!ok && !cancelled) { setApps(MOCK_APPS.map((a) => ({ ...a, installed: false }))); setOffline(true); setLoading(false); }
     })();
     return () => { cancelled = true; };
   }, [fetchCatalog]);
@@ -155,5 +158,6 @@ export function useStoreData() {
   return {
     apps, loading, latest, agentList, installTargets, runtimeHosts, selectedDevices, setSelectedDevices,
     selectedBackends, setSelectedBackends, compatMap, optionalCatalog, recommendedFramework, handleInstall, handleUninstall,
+    offline, retry: () => { void fetchCatalog(); refreshInstalled(); },
   };
 }

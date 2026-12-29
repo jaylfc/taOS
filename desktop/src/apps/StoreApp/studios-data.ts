@@ -22,7 +22,6 @@ export const STUDIOS: CatalogApp[] = [
     installed: true,
     compat: "green",
     studioState: "installed",
-    cover: "radial-gradient(120% 120% at 30% 20%,#3a3357,transparent 60%),linear-gradient(140deg,#211d30,#14121b)",
   },
   {
     id: "game-studio",
@@ -35,7 +34,6 @@ export const STUDIOS: CatalogApp[] = [
     installed: true,
     compat: "green",
     studioState: "installed",
-    cover: "radial-gradient(120% 120% at 70% 25%,#1f4a4f,transparent 60%),linear-gradient(140deg,#10242a,#0c181c)",
   },
   {
     id: "coding-studio",
@@ -48,7 +46,6 @@ export const STUDIOS: CatalogApp[] = [
     installed: false,
     compat: "green",
     studioState: "available",
-    cover: "radial-gradient(120% 120% at 35% 25%,#34384a,transparent 60%),linear-gradient(140deg,#1b1d27,#121319)",
   },
   {
     id: "design-studio",
@@ -61,7 +58,6 @@ export const STUDIOS: CatalogApp[] = [
     installed: false,
     compat: "green",
     studioState: "available",
-    cover: "radial-gradient(120% 120% at 65% 20%,#4a3a4f,transparent 60%),linear-gradient(140deg,#241a27,#16121a)",
   },
   {
     id: "music-studio",
@@ -74,7 +70,6 @@ export const STUDIOS: CatalogApp[] = [
     installed: false,
     compat: "green",
     studioState: "available",
-    cover: "radial-gradient(120% 120% at 30% 25%,#2f4a3a,transparent 60%),linear-gradient(140deg,#16271d,#101a14)",
   },
   {
     id: "app-studio",
@@ -87,7 +82,6 @@ export const STUDIOS: CatalogApp[] = [
     installed: false,
     compat: "green",
     studioState: "available",
-    cover: "radial-gradient(120% 120% at 70% 25%,#3a4150,transparent 60%),linear-gradient(140deg,#1c1f28,#13151b)",
   },
   {
     id: "office-studio",
@@ -100,7 +94,6 @@ export const STUDIOS: CatalogApp[] = [
     installed: false,
     compat: "green",
     studioState: "available",
-    cover: "radial-gradient(120% 120% at 35% 20%,#4a4632,transparent 60%),linear-gradient(140deg,#262216,#181610)",
   },
   {
     id: "web-studio",
@@ -113,7 +106,6 @@ export const STUDIOS: CatalogApp[] = [
     installed: false,
     compat: "green",
     studioState: "available",
-    cover: "radial-gradient(120% 120% at 65% 25%,#324a47,transparent 60%),linear-gradient(140deg,#152624,#0f1817)",
   },
   {
     id: "video-studio",
@@ -126,7 +118,6 @@ export const STUDIOS: CatalogApp[] = [
     installed: false,
     compat: "green",
     studioState: "available",
-    cover: "radial-gradient(120% 120% at 30% 20%,#4a2f3a,transparent 60%),linear-gradient(140deg,#271620,#1a0f16)",
   },
 ];
 
@@ -140,8 +131,6 @@ export interface CommunityStudio {
   badge: "Fork" | "Layout";
   parent: string;
   description: string;
-  stars: number;
-  cover: string;
 }
 
 export const COMMUNITY_STUDIOS: CommunityStudio[] = [
@@ -151,8 +140,6 @@ export const COMMUNITY_STUDIOS: CommunityStudio[] = [
     badge: "Fork",
     parent: "Images Studio fork",
     description: "Palette-locked, grid-snapped sprite workflow.",
-    stars: 1200,
-    cover: "radial-gradient(120% 120% at 30% 20%,#3f3357,transparent 60%),linear-gradient(140deg,#221c30,#15111b)",
   },
   {
     id: "lofi-beats-kit",
@@ -160,8 +147,6 @@ export const COMMUNITY_STUDIOS: CommunityStudio[] = [
     badge: "Layout",
     parent: "Music Studio layout",
     description: "Boom-bap drum rack, vinyl FX, swing presets.",
-    stars: 860,
-    cover: "radial-gradient(120% 120% at 70% 25%,#2f4a3a,transparent 60%),linear-gradient(140deg,#16271d,#101a14)",
   },
   {
     id: "api-forge",
@@ -169,8 +154,6 @@ export const COMMUNITY_STUDIOS: CommunityStudio[] = [
     badge: "Layout",
     parent: "Coding Studio layout",
     description: "FastAPI scaffold, request runner, schema view.",
-    stars: 2400,
-    cover: "radial-gradient(120% 120% at 35% 25%,#3a4150,transparent 60%),linear-gradient(140deg,#1c1f28,#13151b)",
   },
   {
     id: "retro-fps-kit",
@@ -178,8 +161,6 @@ export const COMMUNITY_STUDIOS: CommunityStudio[] = [
     badge: "Fork",
     parent: "Game Studio fork",
     description: "Doom-style raycaster templates and assets.",
-    stars: 970,
-    cover: "radial-gradient(120% 120% at 65% 20%,#4a3340,transparent 60%),linear-gradient(140deg,#271620,#180f14)",
   },
 ];
 
@@ -192,7 +173,6 @@ export interface LayoutChip {
   name: string;
   parent: string;
   author: string;
-  iconGradient: string;
 }
 
 export const LAYOUT_CHIPS: LayoutChip[] = [
@@ -201,25 +181,17 @@ export const LAYOUT_CHIPS: LayoutChip[] = [
     name: "Photo Retoucher",
     parent: "Images Studio",
     author: "@mara",
-    iconGradient: "linear-gradient(135deg,#6f7687,#474d5e)",
   },
   {
     id: "chiptune",
     name: "Chiptune",
     parent: "Music Studio",
     author: "@ben",
-    iconGradient: "linear-gradient(135deg,#5f8a6f,#456f54)",
   },
   {
     id: "static-site-kit",
     name: "Static Site Kit",
     parent: "Coding Studio",
     author: "@ivo",
-    iconGradient: "linear-gradient(135deg,#5d7a8a,#46606c)",
   },
 ];
-
-export function formatStars(n: number): string {
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
-  return String(n);
-}

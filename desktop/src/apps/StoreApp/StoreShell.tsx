@@ -1,0 +1,122 @@
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Download } from "lucide-react";
+import { PillTabs, RoundButton, SearchField } from "@/components/look";
+import type { LatestVersion } from "@/lib/framework-api";
+import type { CatalogApp, InstallTarget } from "./types";
+import type { ResolveResponse } from "./resolver-types";
+import { InstallProvider } from "./install-engine";
+import { StoreContext, type StoreInfo } from "./store-context";
+import { StoreSide } from "./StoreSide";
+import { StorePages } from "./StorePages";
+import { DeviceFilter } from "./DeviceSheet";
+import { DetailPage } from "./DetailPage";
+import { SECTIONS, type SectionId } from "./sections";
+import type { OptionalEntry } from "./ListPage";
+
+export interface StoreProps {
+  apps: CatalogApp[];
+  loading: boolean;
+  installTargets: InstallTarget[];
+  selectedDevices: string[];
+  onDevicesChange: (next: string[]) => void;
+  selectedBackends: string[];
+  onBackendsChange?: (next: string[]) => void;
+  compatMap: Map<string, ResolveResponse>;
+  onInstall: (id: string) => void;
+  onUninstall?: (id: string) => void;
+  runtimeHosts?: Record<string, string | null>;
+  latest?: Record<string, LatestVersion>;
+  agentList?: Array<{ framework?: string; framework_version_sha?: string }>;
+  optionalCatalog?: OptionalEntry[];
+  recommendedFramework?: string;
+  /** The catalogue did not answer: `apps` is the built-in list. */
+  offline?: boolean;
+  onRetry?: () => void;
+}
+
+/** The Store's frame, for a window and for a phone: sections, search, the page
+ *  of one section and the page of one app. */
+export function StoreShell(props: StoreProps & { phone?: boolean }) {
+  const {
+    apps, installTargets, onInstall, onUninstall = () => {}, runtimeHosts = {}, compatMap,
+    latest = {}, agentList = [], recommendedFramework = "", offline = false, phone = false,
+  } = props;
+  const [section, setSection] = useState<SectionId>("discover");
+  const [query, setQuery] = useState("");
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const detail = apps.find((a) => a.id === detailId);
+
+  const goto = (s: SectionId) => { setSection(s); setDetailId(null); setQuery(""); };
+  const search = (q: string) => { setQuery(q); if (q) setDetailId(null); };
+  useEffect(() => { if (scroller.current) scroller.current.scrollTop = 0; }, [section]);
+  // back from an app's page to the row that opened it
+  useEffect(() => { if (!detailId) opener.current?.focus(); }, [detailId]);
+
+  const info: StoreInfo = {
+    phone,
+    installTargets,
+    runtimeHosts,
+    compatMap,
+    recommendedFramework,
+    affected: (app) => {
+      const newest = latest[app.id];
+      if (app.type !== "agent-framework" || !newest) return 0;
+      return agentList.filter((a) => a.framework === app.id && a.framework_version_sha && newest.sha !== a.framework_version_sha).length;
+    },
+    openApp: (app) => { opener.current = document.activeElement as HTMLElement | null; setDetailId(app.id); },
+  };
+
+  // The first machine, as Discover has always done; lists take the one picked in the filter.
+  const first = installTargets[0]?.name ?? "local";
+  const listTarget = props.selectedDevices.length === 1 ? props.selectedDevices[0]! : "local";
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    // dialogs and menus sit outside this box and deal with their own Escape
+    if (e.key === "Escape" && detailId && !e.defaultPrevented && e.currentTarget.contains(e.target as Node)) {
+      e.preventDefault();
+      setDetailId(null);
+    }
+  };
+
+  const deviceFilter = phone && installTargets.length > 1 && (
+    <DeviceFilter installTargets={installTargets} selected={props.selectedDevices} onChange={props.onDevicesChange} />
+  );
+
+  return (
+    <InstallProvider onInstall={onInstall} onUninstall={onUninstall}>
+      <StoreContext.Provider value={info}>
+        <div onKeyDown={onKeyDown} className="@container relative flex h-full overflow-hidden bg-shell-bg text-shell-text">
+          {!phone && (
+            <StoreSide apps={apps} current={section} query={query} onQuery={search} onGoto={goto} controller={installTargets[0]} offline={offline} />
+          )}
+          <div className="flex min-w-0 flex-1 flex-col">
+            {phone && !detail && (
+              <header className="flex shrink-0 flex-col gap-3 px-4 pb-2 pt-3">
+                <div className="flex items-center gap-2">
+                  <h1 className="m-0 min-w-0 flex-1 truncate text-[30px] font-bold leading-[38px] tracking-tight">Store</h1>
+                  {deviceFilter}
+                  <RoundButton icon={Download} label="Installed" onClick={() => goto("installed")} />
+                </div>
+                <SearchField value={query} onChange={search} label="Search the Store" placeholder="Search the Store" />
+                <PillTabs label="Store sections" tabs={SECTIONS.map((s) => ({ id: s.id, label: s.label }))} active={section} onSelect={(id) => goto(id as SectionId)} />
+              </header>
+            )}
+            {/* kept while an app's page is open, so Back returns to the same place */}
+            <div ref={scroller} hidden={!!detail} className="min-h-0 flex-1 overflow-y-auto">
+              <StorePages {...props} section={section} query={query.trim()} phone={phone} target={first} listTarget={listTarget} onGoto={goto} />
+            </div>
+            {detail && (
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <div className="mx-auto w-full max-w-[1000px] px-9 py-6 max-md:px-4">
+                  <DetailPage app={detail} target={section === "discover" || phone ? first : listTarget} onBack={() => setDetailId(null)} />
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </StoreContext.Provider>
+    </InstallProvider>
+  );
+}

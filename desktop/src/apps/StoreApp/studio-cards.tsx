@@ -1,280 +1,106 @@
-import { useCallback, useState } from "react";
-import { Check, Loader2, Star } from "lucide-react";
+import { useCallback, useState, type ReactNode } from "react";
+import { PillButton, avatarColor } from "@/components/look";
 import type { CatalogApp } from "./types";
-import { studioAppId, formatStars, type CommunityStudio, type LayoutChip } from "./studios-data";
+import { studioAppId } from "./studios-data";
 
-/* ------------------------------------------------------------------
-   Hero card for the featured studio (Coding Studio)
-   ------------------------------------------------------------------ */
-
-export function StudioHero({
-  studio,
-  installed,
-  onOpen,
-  onInstall,
-}: {
-  studio: CatalogApp;
-  installed: Set<string>;
-  onOpen: (appId: string) => void;
-  onInstall: (appId: string) => Promise<void>;
-}) {
-  const appId = studioAppId(studio.id);
-  const isInstalled = installed.has(appId);
+function useStudioInstall(appId: string, onInstall: (appId: string) => Promise<void>) {
   const [busy, setBusy] = useState(false);
-  const handleGet = useCallback(async () => {
+  const [failed, setFailed] = useState(false);
+  const get = useCallback(async () => {
     setBusy(true);
+    setFailed(false);
     try {
       await onInstall(appId);
     } catch {
-      /* leave the button as Get so the user can retry */
+      setFailed(true);
     } finally {
       setBusy(false);
     }
   }, [appId, onInstall]);
+  return { busy, failed, get };
+}
 
+export function StudioIcon({ id, name, size = 52 }: { id: string; name: string; size?: number }) {
   return (
-    <div
-      className="relative rounded-2xl overflow-hidden border border-shell-border-strong flex items-end"
-      style={{ height: 228 }}
-    >
-      <div className="absolute inset-0" style={{ background: studio.cover }} />
-      <div
-        className="absolute inset-0"
-        style={{ background: "linear-gradient(90deg,rgba(10,10,12,0.80) 0%,rgba(10,10,12,0.40) 55%,transparent 100%)" }}
-      />
-      <div className="relative p-7" style={{ maxWidth: "62%" }}>
-        <div
-          className="text-[11px] font-bold tracking-widest uppercase mb-2"
-          style={{ color: "var(--color-accent)" }}
-        >
-          Featured -- New Studio
-        </div>
-        <h2 className="text-[28px] font-extrabold text-shell-text leading-tight tracking-tight">
-          {studio.name}
-        </h2>
-        <p className="text-[13.5px] text-shell-text-secondary mt-2 leading-relaxed">
-          {studio.description}
-        </p>
-        <div className="flex items-center gap-3 mt-4">
-          <div
-            className="w-12 h-12 rounded-2xl flex items-center justify-center text-white shrink-0"
-            style={{ background: "linear-gradient(135deg,#6f7687,#474d5e)", boxShadow: "0 8px 24px rgba(0,0,0,0.4)" }}
-            aria-hidden="true"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} width={26} height={26}>
-              <path d="m8 6-5 6 5 6M16 6l5 6-5 6" />
-            </svg>
-          </div>
-          <button
-            type="button"
-            onClick={isInstalled ? () => onOpen(appId) : handleGet}
-            disabled={busy}
-            className="px-5 py-2 rounded-full text-[13px] font-bold text-white transition-colors disabled:opacity-60 inline-flex items-center gap-2"
-            style={{ background: "var(--color-accent)" }}
-          >
-            {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : isInstalled ? "Open" : "Get"}
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpen(appId)}
-            className="px-5 py-2 rounded-full text-[13px] font-bold text-shell-text bg-shell-surface-active hover:bg-white/10 transition-colors"
-          >
-            Preview
-          </button>
-          <span className="text-[12px] text-shell-text-tertiary">{studio.category} -- runs on cluster</span>
-        </div>
-      </div>
-    </div>
+    <span aria-hidden className="flex shrink-0 items-center justify-center rounded-[13px] font-bold text-shell-fill-ink" style={{ width: size, height: size, fontSize: size * 0.4, background: `var(--color-shell-fill-${avatarColor(id)})` }}>
+      {name.charAt(0)}
+    </span>
   );
 }
 
-/* ------------------------------------------------------------------
-   Studio card (grid)
-   ------------------------------------------------------------------ */
-
-export function StudioCard({
-  studio,
-  installed,
-  onOpen,
-  onInstall,
-}: {
+interface StudioProps {
   studio: CatalogApp;
   installed: Set<string>;
   onOpen: (appId: string) => void;
   onInstall: (appId: string) => Promise<void>;
-}) {
+}
+
+/** Get or Open for one studio; a failed Get says so and can be tried again. */
+function StudioAction({ studio, installed, onOpen, onInstall, primary }: StudioProps & { primary?: boolean }) {
   const appId = studioAppId(studio.id);
-  const isSoon = studio.studioState === "soon";
-  // Bundled studios (Images, Game) ship with the OS; available ones become
-  // installed once they are in the optional-app set.
-  const isBundled = studio.studioState === "installed";
-  const isInstalled = isBundled || installed.has(appId);
-  const [busy, setBusy] = useState(false);
-  const handleGet = useCallback(async () => {
-    setBusy(true);
-    try {
-      await onInstall(appId);
-    } catch {
-      /* leave the button as Get so the user can retry */
-    } finally {
-      setBusy(false);
-    }
-  }, [appId, onInstall]);
-
+  // Bundled studios (Images, Game) ship with the OS; the others once installed.
+  const isInstalled = studio.studioState === "installed" || installed.has(appId);
+  const { busy, failed, get } = useStudioInstall(appId, onInstall);
+  const size = "h-[30px] max-md:h-11";
+  if (isInstalled) {
+    return <PillButton accessibleName={`Open ${studio.name}`} className={size} onClick={() => onOpen(appId)}>Open</PillButton>;
+  }
   return (
-    <div className="flex flex-col rounded-2xl border border-shell-border bg-shell-surface/60 overflow-hidden">
-      {/* Cover */}
-      <div className="relative flex items-center justify-center" style={{ height: 104, background: studio.cover }}>
-        <span className="absolute top-2 left-2 text-[10px] font-bold tracking-wide uppercase px-2 py-0.5 rounded-full bg-black/40 backdrop-blur-sm text-white/80">
-          {studio.category}
-        </span>
-        {isSoon && (
-          <span
-            className="absolute top-2 right-2 text-[10px] font-bold tracking-wide uppercase px-2 py-0.5 rounded-full text-white"
-            style={{ background: "rgba(255,255,255,0.14)" }}
-          >
-            Soon
-          </span>
-        )}
-      </div>
-      {/* Meta */}
-      <div className="flex flex-col gap-2 p-3.5 flex-1">
-        <div>
-          <div className="text-[14.5px] font-bold text-shell-text leading-snug">{studio.name}</div>
-          <div className="text-[11.5px] text-shell-text-tertiary mt-0.5">{studio.tagline}</div>
-        </div>
-        <p className="text-[12px] text-shell-text-secondary leading-relaxed flex-1">{studio.description}</p>
-        <div className="flex items-center justify-between mt-1">
-          {isInstalled ? (
-            <span className="flex items-center gap-1 text-[11.5px] text-emerald-400 font-semibold">
-              <Check className="w-3 h-3" /> Installed
-            </span>
-          ) : isSoon ? (
-            <span className="text-[11.5px] text-shell-text-tertiary">In design</span>
-          ) : (
-            <span className="text-[11.5px] text-shell-text-tertiary">New</span>
-          )}
-          {isInstalled ? (
-            <button
-              type="button"
-              onClick={() => onOpen(appId)}
-              className="px-4 py-1.5 rounded-full bg-shell-surface-active text-shell-text text-[12px] font-bold hover:bg-white/10 transition-colors"
-            >
-              Open
-            </button>
-          ) : isSoon ? (
-            <button
-              type="button"
-              disabled
-              className="px-4 py-1.5 rounded-full bg-shell-surface-active text-shell-text-tertiary text-[12px] font-bold cursor-default"
-            >
-              Notify me
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={handleGet}
-              disabled={busy}
-              className="px-4 py-1.5 rounded-full text-[12px] font-bold text-white transition-colors disabled:opacity-60 inline-flex items-center gap-1.5"
-              style={{ background: "var(--color-accent)" }}
-            >
-              {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Get"}
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------
-   Community studio card (horizontal scroll row)
-   ------------------------------------------------------------------ */
-
-export function CommunityStudioCard({ item }: { item: CommunityStudio }) {
-  return (
-    <div
-      className="flex flex-col rounded-2xl border border-shell-border bg-shell-surface/60 overflow-hidden shrink-0"
-      style={{ width: 268 }}
+    <PillButton
+      variant={primary ? "primary" : "tint"}
+      aria-disabled={busy}
+      accessibleName={failed ? `Retry installing ${studio.name}` : `Install ${studio.name}`}
+      className={`${size} ${failed ? "text-shell-danger" : ""}`}
+      onClick={() => { if (!busy) void get(); }}
     >
-      <div className="relative flex items-center justify-center" style={{ height: 104, background: item.cover }}>
-        <span className="absolute top-2 left-2 text-[10px] font-bold tracking-wide uppercase px-2 py-0.5 rounded-full bg-black/40 backdrop-blur-sm text-white/80">
-          {item.badge}
-        </span>
+      {busy ? "Working" : failed ? "Try again" : "Get"}
+    </PillButton>
+  );
+}
+
+export function StudioHero(props: StudioProps) {
+  const { studio } = props;
+  return (
+    <article aria-label={`Featured: ${studio.name}`} className="flex flex-col gap-4 rounded-3xl bg-shell-surface p-7 max-md:p-5">
+      <span className="text-[13px] font-semibold text-shell-text/70">Featured</span>
+      <StudioIcon id={studio.id} name={studio.name} size={64} />
+      <div>
+        <h2 className="m-0 text-[28px] font-bold leading-tight tracking-tight text-shell-text">{studio.name}</h2>
+        <p className="m-0 mt-1 text-[15px] text-shell-text/70">{studio.description}</p>
       </div>
-      <div className="flex flex-col gap-2 p-3.5 flex-1">
-        <div>
-          <div className="text-[14px] font-bold text-shell-text leading-snug">{item.name}</div>
-          <div className="text-[11.5px] text-shell-text-tertiary mt-0.5">{item.parent}</div>
-        </div>
-        <p className="text-[12px] text-shell-text-secondary leading-relaxed flex-1">{item.description}</p>
-        <div className="flex items-center justify-between mt-1">
-          <span className="flex items-center gap-1 text-[11.5px] text-shell-text-tertiary">
-            <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-            {formatStars(item.stars)}
-          </span>
-          <button
-            type="button"
-            className="px-4 py-1.5 rounded-full bg-shell-surface-active text-shell-text text-[12px] font-bold hover:bg-white/10 transition-colors"
-          >
-            Get
-          </button>
-        </div>
-      </div>
+      <div className="flex"><StudioAction {...props} primary /></div>
+    </article>
+  );
+}
+
+export function StudioRow(props: StudioProps) {
+  const { studio } = props;
+  return (
+    <StudioLine id={studio.id} name={studio.name} line={studio.description}>
+      <StudioAction {...props} />
+    </StudioLine>
+  );
+}
+
+export function StudioLine({ id, name, line, children }: { id: string; name: string; line: string; children?: ReactNode }) {
+  return (
+    <div className="flex min-w-0 items-center gap-3.5 border-b border-shell-border py-[11px]">
+      <StudioIcon id={id} name={name} />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-[15px] font-semibold text-shell-text">{name}</span>
+        <span className="truncate text-[13px] text-shell-text/70" title={line}>{line}</span>
+      </span>
+      {children}
     </div>
   );
 }
 
-/* ------------------------------------------------------------------
-   Layout chip
-   ------------------------------------------------------------------ */
-
-export function LayoutChipCard({ chip }: { chip: LayoutChip }) {
+export function StudioSection({ title, sub, children }: { title: string; sub: string; children: ReactNode }) {
   return (
-    <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-shell-surface border border-shell-border">
-      <div
-        className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-white"
-        style={{ background: chip.iconGradient }}
-        aria-hidden="true"
-      />
-      <div className="flex-1 min-w-0">
-        <div className="text-[13px] font-semibold text-shell-text leading-snug">{chip.name}</div>
-        <div className="text-[11px] text-shell-text-tertiary mt-0.5">{chip.parent} -- by {chip.author}</div>
-      </div>
-      <button
-        type="button"
-        className="ml-auto shrink-0 px-3.5 py-1.5 rounded-full bg-shell-surface-active text-shell-text text-[11.5px] font-bold hover:bg-white/10 transition-colors"
-      >
-        Get
-      </button>
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------
-   Section header
-   ------------------------------------------------------------------ */
-
-export function SectionHeader({
-  title,
-  sub,
-  action,
-}: {
-  title: string;
-  sub?: string;
-  action?: string;
-}) {
-  return (
-    <div className="flex items-baseline justify-between mb-3.5">
-      <div className="flex items-baseline gap-2.5">
-        <h2 className="text-[19px] font-bold text-shell-text tracking-tight">{title}</h2>
-        {sub && <span className="text-[12.5px] text-shell-text-tertiary">{sub}</span>}
-      </div>
-      {action && (
-        <button type="button" className="text-[13px] text-accent hover:text-shell-text-secondary transition-colors">
-          {action}
-        </button>
-      )}
-    </div>
+    <section aria-label={title} className="flex flex-col">
+      <h2 className="m-0 text-[17px] font-semibold tracking-tight text-shell-text">{title}</h2>
+      <p className="m-0 text-[13px] text-shell-text/70">{sub}</p>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] gap-x-11">{children}</div>
+    </section>
   );
 }

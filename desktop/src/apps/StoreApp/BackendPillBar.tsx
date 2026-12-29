@@ -34,7 +34,7 @@ export function BackendPillBar({
       role="group"
       aria-label="Filter by backend"
     >
-      <span className="text-[10px] uppercase tracking-wide text-shell-text-tertiary mr-1 shrink-0">
+      <span className="mr-1 shrink-0 text-xs font-semibold text-shell-text/70">
         Backend
       </span>
       {available.map((b) => {
@@ -46,10 +46,8 @@ export function BackendPillBar({
             type="button"
             aria-pressed={isOn}
             onClick={() => toggle(b)}
-            className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] whitespace-nowrap transition-colors ${
-              isOn
-                ? meta.classes
-                : "bg-transparent text-shell-text-secondary border-shell-border hover:bg-shell-border/40"
+            className={`inline-flex h-[30px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3 text-xs font-semibold outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent max-md:h-11 ${
+              isOn ? "bg-accent text-on-accent" : "bg-shell-surface-active text-shell-text"
             }`}
           >
             <span aria-hidden="true">{meta.icon}</span>

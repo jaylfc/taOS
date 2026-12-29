@@ -1,0 +1,22 @@
+### Added
+
+- Store (web): every app now has its own page with its picture, what it needs to run, version, licence, stars and description. Click a row's name, choose "Look closer" on the featured app, or press Enter on the row. The arrow or Escape goes back to the same row.
+- Store (web): right-click a row, press the menu key or Shift+F10 on it, or hold it on a touch screen, for Look closer, Get (or Try again, Deploy in Agents, Remove) and Open website.
+- Store (web): a "Themes" section lists the themes and applies one in place.
+- Store (web): when the controller cannot be reached, the Store says so, offers "Try again" and does not claim anything is installed.
+
+### Changed
+
+- Store (web): new look, matching the native Store. Sections are Discover, Apps, Agents, Models, MCP Servers, Plugins, Themes and Studios, then Installed and Updates under "Yours". The former Services and Dev Tools sections are now filters inside Apps.
+- Store (web): apps are listed as rows with one "Get" button instead of cover cards. "Uninstall" is now called "Remove"; as before it is one click and calls the same controller route. The licence and country questions before an install are unchanged.
+- Store (web): the machine filter is labelled "Show what runs on", and an app's page says whether it runs well on the chosen machine when the catalogue knows.
+- Store (web), phone: the bottom tab bar and its Search tab are replaced by a search field and a row of section pills above the list, and an app opens as a page with a way back. The Installed button sits at the top. Tap targets in the pill bar are 44 px high.
+- Store (web), desktop: the side column lists the sections with their counts and shows the controller at its foot; in a wide window the lists run in two or three columns.
+
+### Removed
+
+- Store (web): buttons that did nothing are gone (Preview and Notify me in Studios, the Studios header links, and Get on the example community studios and layouts, which are now labelled as not available yet).
+
+### Fixed
+
+- Store (web): an app without a picture shows its initials instead of an empty or broken image.

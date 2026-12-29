@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { CatalogApp } from "./types";
+import { avatarColor } from "@/components/look";
 
 /* ------------------------------------------------------------------
    AppIcon - one icon surface for the whole Store (desktop + mobile).
@@ -8,8 +9,7 @@ import type { CatalogApp } from "./types";
      1. An explicit dashboard-icons slug (app.iconSlug), or a known
         per-app icon URL (APP_ICONS), or a derived brand family.
      2. A slug derived from the app name, tried against the CDN.
-     3. A branded monogram tile: the app's initials on a deterministic
-        per-app gradient. Every app gets a clean, intentional icon -
+     3. A monogram tile: the app's initials on a steady per-app colour,
         including the taOS agent frameworks that have no upstream logo.
 
    The monogram is also the graceful onError target, so a missing or
@@ -77,36 +77,6 @@ function primaryIconUrl(app: CatalogApp): string | null {
   return familyIcon(app.id);
 }
 
-/* ------------------------------------------------------------------
-   Monogram palette - deterministic per-app gradient.
-
-   Tuned for the macOS-dark graphite shell: each pair is a deep, mid-
-   saturation duotone that sits behind a near-white glyph at >= 4.5:1.
-   Hues are spread across the wheel (slate, teal, green, amber, copper,
-   rose, blue, violet-grey) so neighbouring tiles read as distinct,
-   never an AI-purple default.
-   ------------------------------------------------------------------ */
-const MONOGRAM_GRADIENTS: Array<[string, string]> = [
-  ["#3b4a63", "#222b3d"], // slate blue
-  ["#1f5d63", "#103138"], // teal
-  ["#2f5e44", "#16301f"], // forest green
-  ["#6b4a2a", "#2f2113"], // copper
-  ["#6a3f4f", "#2e1a22"], // rose
-  ["#3a4d7a", "#1b2440"], // indigo grey
-  ["#5a5230", "#2a2615"], // olive amber
-  ["#4a3a63", "#241b33"], // muted violet
-  ["#2c4f6b", "#13283a"], // ocean
-  ["#623838", "#2c1717"], // brick
-];
-
-function hashName(name: string): number {
-  let h = 0;
-  for (let i = 0; i < name.length; i++) {
-    h = (h * 31 + name.charCodeAt(i)) | 0;
-  }
-  return Math.abs(h);
-}
-
 /* First 1-2 letters: initials of the first two words, or the first two
    characters of a single word. "Agent Zero" -> "AZ", "OpenClaw" -> "OP". */
 function monogramText(name: string): string {
@@ -118,105 +88,28 @@ function monogramText(name: string): string {
   return w.slice(0, 2).toUpperCase();
 }
 
-function Monogram({ app, size, radius }: { app: CatalogApp; size: number; radius: number }) {
-  const text = monogramText(app.name);
-  const [from, to] = MONOGRAM_GRADIENTS[hashName(app.name) % MONOGRAM_GRADIENTS.length]!;
-  return (
-    <div
-      aria-hidden
-      className="flex items-center justify-center w-full h-full"
-      style={{
-        borderRadius: radius,
-        background: `radial-gradient(120% 120% at 30% 22%, ${from}, ${to})`,
-      }}
-    >
-      <span
-        style={{
-          fontSize: Math.round(size * (text.length > 1 ? 0.4 : 0.5)),
-          fontWeight: 700,
-          letterSpacing: "-0.02em",
-          color: "rgba(255,255,255,0.94)",
-          textShadow: "0 1px 2px rgba(0,0,0,0.35)",
-          lineHeight: 1,
-          fontFamily:
-            "ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
-        }}
-      >
-        {text}
-      </span>
-    </div>
-  );
-}
+/* The stand-in of an app without a picture: its initials on a steady colour. */
+const fill = (app: CatalogApp) => `var(--color-shell-fill-${avatarColor(app.id)})`;
 
-/* ------------------------------------------------------------------
-   coverFor - the cover art behind a featured / carousel card.
-
-   Honours an explicit app.cover (the homelab entries set rich, layered
-   gradients). For everything else, derives a deterministic two-stop
-   radial-plus-linear wash from the SAME hue family as the app's
-   monogram, so the icon and its cover read as one identity. Keeps the
-   taOS frameworks (OpenClaw, Hermes, ...) on-brand instead of flat.
-   ------------------------------------------------------------------ */
-export function coverFor(app: CatalogApp): string {
-  if (app.cover) return app.cover;
-  const [from, to] = MONOGRAM_GRADIENTS[hashName(app.name) % MONOGRAM_GRADIENTS.length]!;
-  return (
-    `radial-gradient(120% 130% at 18% 16%, ${from}, transparent 58%),` +
-    `radial-gradient(120% 130% at 86% 82%, ${to}, transparent 60%),` +
-    `linear-gradient(140deg, #20202a, #14141a)`
-  );
-}
-
-/* ------------------------------------------------------------------
-   StoreCover - the cover surface behind a featured / carousel card.
-
-   With app.coverImage: the real photo fills the card (object-cover),
-   warmed by a faint top wash and a strong bottom-up dark scrim so the
-   icon, name and Get pill overlaid by the caller clear >= 4.5:1.
-   Without it (or if the image 404s / is offline): the designed
-   gradient from coverFor() shows instead, so a card is never blank.
-
-   The caller positions its own footer/badges absolutely over this; the
-   scrim here is purely the legibility layer for that overlaid text.
-   ------------------------------------------------------------------ */
-export function StoreCover({ app }: { app: CatalogApp }) {
+/* The picture behind a featured card. A missing or broken one leaves the app's
+   colour, never a broken image. */
+export function StoreCover({ app, className = "" }: { app: CatalogApp; className?: string }) {
   const [failed, setFailed] = useState(false);
-  // A reused instance must retry the new image: clear the failure flag
-  // whenever the cover URL changes, so a prior app's load error does not
-  // suppress the next app's cover.
+  // A reused instance must retry the new image.
   useEffect(() => { setFailed(false); }, [app.coverImage]);
-  const gradient = coverFor(app);
-  const showImage = !!app.coverImage && !failed;
 
   return (
-    <div className="absolute inset-0" aria-hidden style={{ background: gradient }}>
-      {showImage && (
+    <div className={`absolute inset-0 overflow-hidden ${className}`} aria-hidden style={{ background: fill(app) }}>
+      {app.coverImage && !failed && (
         <img
           src={app.coverImage}
           alt=""
-          className="absolute inset-0 w-full h-full object-cover"
+          className="absolute inset-0 h-full w-full object-cover object-left-top"
           loading="lazy"
           decoding="async"
           onError={() => setFailed(true)}
         />
       )}
-      {/* Top wash: takes the edge off bright screenshots behind a badge. */}
-      <div
-        className="absolute inset-x-0 top-0"
-        style={{
-          height: "42%",
-          background: "linear-gradient(180deg,rgba(0,0,0,0.34),transparent)",
-        }}
-      />
-      {/* Bottom-up scrim: the legibility layer for the overlaid footer. */}
-      <div
-        className="absolute inset-x-0 bottom-0"
-        style={{
-          height: "78%",
-          background:
-            "linear-gradient(180deg,transparent 0%,rgba(0,0,0,0.30) 42%,rgba(0,0,0,0.74) 100%)",
-        }}
-      />
     </div>
   );
 }
@@ -260,24 +153,19 @@ export function AppIcon({
 
   return (
     <div
-      className={`relative flex items-center justify-center shrink-0 overflow-hidden ${className}`}
-      style={{
-        width: size,
-        height: size,
-        borderRadius: radius,
-        background: showMonogram ? undefined : "rgba(255,255,255,0.06)",
-        boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.08)",
-      }}
+      aria-hidden
+      className={`relative flex shrink-0 items-center justify-center overflow-hidden ${showMonogram ? "text-shell-fill-ink" : "bg-shell-fill-ink ring-1 ring-inset ring-shell-border"} ${className}`}
+      style={{ width: size, height: size, borderRadius: radius, ...(showMonogram ? { background: fill(app) } : {}) }}
     >
       {showMonogram ? (
-        <Monogram app={app} size={size} radius={radius} />
+        <span className="font-bold leading-none" style={{ fontSize: Math.round(size * 0.4) }}>{monogramText(app.name)}</span>
       ) : (
         <img
           key={url}
           src={url}
           alt=""
-          className="w-full h-full object-contain"
-          style={{ padding: Math.round(size * 0.16) }}
+          className="h-full w-full object-contain"
+          style={{ padding: Math.round(size * 0.15) }}
           loading="lazy"
           onError={() => setStage((s) => s + 1)}
         />

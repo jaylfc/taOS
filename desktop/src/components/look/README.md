@@ -13,6 +13,7 @@ states follow the native parts (`Taos.Apps`). Import from `@/components/look`.
 | `SearchField` | `value`, `onChange` | `label`, `onEscape`, `placeholder`, input props |
 | `AskCard` | `question`, `onApprove`, `onReject`, `onOpen` | `detail`, `onReply`, `approveLabel`, `rejectLabel`, `className` |
 | `SideList` | `title` | `actionIcon` + `actionLabel` + `onAction`, `query` + `onQueryChange`, `searchLabel`, `searchPlaceholder`, `filterIcon` + `filterLabel` + `onFilter` + `filterActive`, `children`, `className` |
+| `SideItem` | `icon`, `label` | `count`, `selected`, button props |
 | `PillTabs` | `label`, `tabs` (`{id, label, panelId?}`), `active`, `onSelect` | `id` (tab ids become `<id>-tab-<tab id>`), `className` |
 | `GroupCard` | `children` (one per row) | `label`, `className` |
 
