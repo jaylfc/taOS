@@ -339,10 +339,7 @@ class TestSetEnv:
         with patch("tinyagentos.containers._run", side_effect=mock_run):
             result = await set_env("taos-agent-test", "TAOS_LOCAL_TOKEN", dash_token)
         assert result["success"] is True
-        # One write; before it the project of the container is looked up.
-        writes = [c for c in calls if c[1:3] == ["config", "set"]]
-        assert len(writes) == 1
-        cmd = writes[0]
+        (cmd,) = [c for c in calls if c[1:3] == ["config", "set"]]  # exactly one write
         # Value embedded in key=value arg — never a standalone arg that could be a flag
         assert f"environment.TAOS_LOCAL_TOKEN={dash_token}" in cmd
         # Confirm the token is NOT a separate final element
