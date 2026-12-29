@@ -3,10 +3,21 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { button, DAY, flush, go, later, line, open, press, SESSION } from "./test-app";
 import { shown } from "./words";
 
+// The first of a month, UTC, on every run: yesterday is then in the month before.
+// Set before anything is imported, as the table of answers reads the day then.
+vi.hoisted(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-03-01T12:00:00Z"));
+});
 afterEach(() => vi.unstubAllGlobals());
 
 const before = (n: number) => new Date(Date.parse(`${DAY}T12:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
 const dayButton = (day: string) => document.querySelector<HTMLButtonElement>(`[data-day="${day}"]`)!;
+/** The calendar shows one month; go back to the one that holds the day. */
+const pick = async (day: string) => {
+  if (!dayButton(day)) await press(button("Previous month"));
+  await press(dayButton(day));
+};
 const type = async (text: string) => {
   fireEvent.change(screen.getByRole("searchbox", { name: "Search sessions" }), { target: { value: text } });
   await flush();
@@ -59,7 +70,7 @@ describe("Memory sessions", () => {
     expect(document.activeElement).toBe(dayButton(DAY));
     fireEvent.keyDown(now, { key: "ArrowLeft" });
     await flush();
-    if (past.slice(0, 7) === DAY.slice(0, 7)) expect(document.activeElement).toBe(dayButton(past));
+    expect(document.activeElement).toBe(dayButton(past));
     await press(dayButton(past));
     expect(s.count(`/api/memory/catalog/date/${past}`)).toBe(1);
     expect(screen.getByRole("heading", { name: "Yesterday" })).toBeTruthy();
@@ -71,7 +82,7 @@ describe("Memory sessions", () => {
     const past = before(1);
     await open({ [`/api/memory/catalog/date/${DAY}`]: slow.promise, [`/api/memory/catalog/date/${past}`]: [] });
     await go("Sessions");
-    await press(dayButton(past));
+    await pick(past);
     slow.done([SESSION]);
     await flush();
     expect(screen.queryByText("Backup plan for the studio")).toBeNull();
