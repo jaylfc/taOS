@@ -24,7 +24,10 @@ made before this change carry real values and restore unchanged.
 """
 from __future__ import annotations
 
+import io
 import re
+import tarfile
+import time
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -160,3 +163,27 @@ def merge_restored_config(staged: Path, live: Path) -> list[str]:
     merged = _merge(backup, current, "", missing)
     staged.write_text(yaml.safe_dump(merged, sort_keys=False))
     return missing
+
+
+def build_backup_archive(data_dir: Path) -> io.BytesIO:
+    """The ``POST /api/backup`` tar.gz: config (redacted), app state, catalogue."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name in ["config.yaml", "installed.json", "hardware.json"]:
+            path = data_dir / name
+            if not path.exists():
+                continue
+            if name == "config.yaml":
+                raw = redacted_config_bytes(path)
+                info = tarfile.TarInfo(f"backup/{name}")
+                info.size = len(raw)
+                info.mode = 0o600
+                info.mtime = int(time.time())
+                tar.addfile(info, io.BytesIO(raw))
+            else:
+                tar.add(str(path), arcname=f"backup/{name}")
+        catalog_dir = data_dir.parent / "app-catalog"
+        if catalog_dir.exists():
+            tar.add(str(catalog_dir), arcname="backup/app-catalog")
+    buf.seek(0)
+    return buf
