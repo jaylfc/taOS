@@ -86,6 +86,9 @@ async def mark_unfinished(
     # Once the container is marked, a repeated Remove keeps to that archive.
     if kept_container:
         agent[PENDING]["kept_container"] = True
+    # This removal has the marks and the autostart now. The next start must not
+    # finish an earlier restore over it.
+    agent.pop(RESTORE_UNFINISHED, None)
     agent["status"] = "failed"
     agent["status_reason"] = UNFINISHED_REASON
     try:

@@ -25,6 +25,7 @@ from tinyagentos.agent_restore_kept import (
     check_kept_container,
     current_container,
     finish_kept,
+    lifecycle_lock,
 )
 from tinyagentos.config import release_agent_slug, reserve_agent_slug, save_config_locked
 from tinyagentos.routes.agent_remove import (  # noqa: F401 - re-exported for the routes
@@ -34,17 +35,8 @@ from tinyagentos.routes.agent_remove import (  # noqa: F401 - re-exported for th
 
 logger = logging.getLogger(__name__)
 
-# Serializes restores from the archive-entry lookup through the config
-# publication. Without it two restores (of one archive, or of two archives
-# wanting the same slug) both pass the lookup and unique_agent_slug, both mint
-# a local token for the same name (the second revoking the first) and both
-# append the agent. Purge takes it too: it must not destroy the container of an
-# agent that is just coming back. Per-process: it does not span controller workers.
-_restore_lock = asyncio.Lock()
-
-
 async def restore_archived(request: Request, archive_id: str):
-    async with _restore_lock:
+    async with lifecycle_lock:
         return await _restore_archived(request, archive_id)
 
 
@@ -52,7 +44,6 @@ async def _restore_archived(request: Request, archive_id: str):
     import json as _json
 
     from tinyagentos.containers import (
-        exec_in_container,
         rename_container,
         set_env,
         snapshot_restore,
@@ -200,6 +191,24 @@ async def _restore_archived(request: Request, archive_id: str):
             except Exception:
                 pass
 
+        # 5) Give the stopped container the new key. Before the save: from then
+        #    on nobody repeats this restore, and a container that still had the
+        #    revoked key would come back unable to answer. The value stays in
+        #    the container's config, so no file has to be mounted.
+        warnings = []
+        if new_key is not None:
+            try:
+                for variable in ("LITELLM_API_KEY", "OPENAI_API_KEY"):
+                    env_result = await set_env(target_container, variable, new_key)
+                    if not env_result.get("success"):
+                        raise RuntimeError(env_result.get("output") or env_result.get("note") or "unknown error")
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("restore: env key update failed for %s: %s", target_container, exc)
+                warnings.append(
+                    "The agent could not be given its new model key and may not "
+                    f"answer. Remove and restore it again: {exc}"
+                )
+
         # 8) Move config entry from archived_agents back to agents BEFORE
         #    starting the container. The restored agent's local token is bound
         #    to the canonical id, so the middleware looks up the CURRENT config
@@ -215,6 +224,7 @@ async def _restore_archived(request: Request, archive_id: str):
         if kept_container:
             restored[RESTORE_UNFINISHED] = {
                 "archive_id": archive_id,
+                "container_name": target_container,
                 "autostart_before": entry.get("autostart_before"),
             }
         if new_key is not None:
@@ -235,7 +245,8 @@ async def _restore_archived(request: Request, archive_id: str):
         #     autostart back. Interrupted before the save, it is still a
         #     complete archive and Restore can be run again; interrupted after
         #     it, the record on the agent is finished at the next start.
-        warning = await finish_kept(config, restored, target_container) if kept_container else None
+        if kept_container and (left := await finish_kept(config, restored, target_container)):
+            warnings.append(left)
 
         # 3) Start container.
         if not was_failed:
@@ -248,33 +259,6 @@ async def _restore_archived(request: Request, archive_id: str):
                     )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("restore: start_container failed for %s: %s", target_container, exc)
-
-        # 5) Update openclaw env in the restored container with the new key.
-        #    Uses incus config set environment.OPENAI_API_KEY=<new> so the
-        #    value persists in the container's config and does not require a
-        #    bind-mounted file. Also restart openclaw.service if present.
-        if new_key is not None:
-            try:
-                # LITELLM_API_KEY first: the framework units read that name.
-                await set_env(target_container, "LITELLM_API_KEY", new_key)
-                env_result = await set_env(target_container, "OPENAI_API_KEY", new_key)
-                if not env_result.get("success"):
-                    logger.warning(
-                        "restore: set_env OPENAI_API_KEY failed for %s: %s",
-                        target_container, env_result.get("output", ""),
-                    )
-                else:
-                    # Best-effort: restart openclaw.service if it is present.
-                    try:
-                        await exec_in_container(
-                            target_container,
-                            ["systemctl", "restart", "openclaw.service"],
-                            timeout=30,
-                        )
-                    except Exception:
-                        pass
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("restore: env key update failed for %s: %s", target_container, exc)
 
         # 6) Re-import chat-export.jsonl from the archive path if present.
         try:
@@ -328,8 +312,8 @@ async def _restore_archived(request: Request, archive_id: str):
             "container_renamed": rename_ok,
             "new_llm_key": new_key is not None,
         }
-        if warning:
-            result["warning"] = warning
+        if warnings:
+            result["warning"] = " ".join(warnings)
         return result
     finally:
         # Release the reservation once the entry is appended (or the restore
@@ -340,7 +324,7 @@ async def _restore_archived(request: Request, archive_id: str):
 
 
 async def purge_archived(request: Request, archive_id: str):
-    async with _restore_lock:
+    async with lifecycle_lock:
         return await _purge_archived(request, archive_id)
 
 

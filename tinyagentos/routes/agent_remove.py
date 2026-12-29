@@ -14,6 +14,7 @@ from fastapi import Request
 
 from tinyagentos.agent_db import find_agent
 from tinyagentos.agent_names import RESTORE_UNFINISHED, containers_of_others
+from tinyagentos.agent_restore_kept import lifecycle_lock
 from tinyagentos.config import save_config_locked
 from tinyagentos.containers import SNAPSHOT_TIMEOUT_S, kept
 from tinyagentos.routes.agent_remove_undo import (
@@ -81,6 +82,12 @@ def _actor(request: Request) -> str:
 
 
 async def archive_agent_fully(request: Request, name: str) -> dict:
+    """Remove an agent so that it can be restored (see ``_archive_agent``)."""
+    async with lifecycle_lock:
+        return await _archive_agent(request, name)
+
+
+async def _archive_agent(request: Request, name: str) -> dict:
     """Remove an agent so that it can be restored.
 
     The container is stopped and kept. It is archived by an incus snapshot
@@ -284,9 +291,11 @@ async def archive_agent_fully(request: Request, name: str) -> dict:
             )
 
         # 2) Snapshot. Refused by the project: keep the container itself.
-        #    A repeated Remove keeps to the kind of archive the first one made.
+        #    A repeated Remove keeps to the kind of archive the first one made,
+        #    and so does one after a restore that was cut off: only a kept
+        #    container carries its marks and its autostart on.
         try:
-            if pending and pending.get("kept_container"):
+            if (pending and pending.get("kept_container")) or agent.get(RESTORE_UNFINISHED):
                 snap = kept.FORBIDDEN
             else:
                 snap = await kept.snapshot_plain(container, found.project, snapshot_name)

@@ -35,3 +35,5 @@
 - Nothing to do on upgrade: existing archives load, restore and purge as
   before. To go back to an earlier version, restore or purge kept containers
   first: an earlier version cannot restore them.
+- A restore that is cut off, for example by a power cut, no longer brings an agent back that cannot answer: its container gets the new model key before the agent is listed again. When a key does not reach the container, the answer of the restore says so.
+- Removing, restoring and deleting for good now take turns, so two of them at the same moment cannot leave an archived agent running or without its marks. A start of taOS no longer finishes an old restore over a later removal, and it also finds containers that carry the agent's display name.

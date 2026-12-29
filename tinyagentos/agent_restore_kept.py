@@ -2,6 +2,7 @@
 that failed and one that was cut off."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 
@@ -12,6 +13,12 @@ from tinyagentos.config import save_config_locked
 from tinyagentos.containers import kept
 
 logger = logging.getLogger(__name__)
+
+# Remove, Restore and Purge take turns, each from its first look at the records
+# to its last step (the start of the container included). Otherwise two restores
+# take one name, a Purge destroys what is just coming back, or a Restore starts
+# what a Remove has just archived. Per process: it does not span workers.
+lifecycle_lock = asyncio.Lock()
 
 NO_ANSWER = "The container service does not answer. Nothing was changed."
 NEVER_HAD_A_CONTAINER = "This agent never had a container. Create it again."
@@ -121,8 +128,11 @@ async def finish_interrupted_restores(config) -> list[str]:
     """
     done = []
     for agent in [a for a in config.agents if a.get(RESTORE_UNFINISHED)]:
-        container = f"taos-agent-{agent['name']}"
-        found = await kept.lookup([container, f"taos-{agent['name']}"])
+        # The recorded name first: it can come from the agent's display name.
+        recorded = agent[RESTORE_UNFINISHED].get("container_name")
+        found = await kept.lookup(
+            [recorded] if recorded else [f"taos-agent-{agent['name']}", f"taos-{agent['name']}"]
+        )
         if not isinstance(found, kept.Found):
             continue
         mark = found.config.get(kept.ARCHIVE_ID)
