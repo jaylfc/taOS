@@ -63,8 +63,8 @@ export function Row({ id, icon, tone, color, title, detail, end, onPress, chosen
     <>
       {icon && <Avatar id={id ?? ""} icon={icon} color={color || tone} />}
       <span className="min-w-0 flex-1 basis-32">
-        <span className="block text-sm font-semibold [overflow-wrap:anywhere]">{title}</span>
-        {detail && <span className={cn("line-clamp-3 block text-[13px] [overflow-wrap:anywhere]", MUTED)}>{detail}</span>}
+        <span className="line-clamp-2 text-sm font-semibold [overflow-wrap:anywhere]">{title}</span>
+        {detail && <span className={cn("line-clamp-2 text-[13px] [overflow-wrap:anywhere]", MUTED)}>{detail}</span>}
       </span>
       {end}
       {onPress && opens && <ChevronRight aria-hidden="true" size={16} className={cn("shrink-0", MUTED)} />}

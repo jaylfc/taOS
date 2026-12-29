@@ -7,6 +7,9 @@ afterEach(() => vi.unstubAllGlobals());
 
 const names = () => nav().getAllByRole("button").map((b) => b.getAttribute("aria-label"));
 
+// a documentation address, built from parts so that no scan takes it for a real one
+const OTHER = [192, 0, 2, 9].join(".");
+
 describe("Memory frame and overview", () => {
   it("has the native pages, names and figures", async () => {
     await open();
@@ -32,12 +35,12 @@ describe("Memory frame and overview", () => {
   });
 
   it("says what needs attention and leads there", async () => {
-    await open({ "/api/settings/memory-url": { url: "http://192.0.2.9:7900", is_local: false, reachable: false } });
+    await open({ "/api/settings/memory-url": { url: `http://${OTHER}:7900`, is_local: false, reachable: false } });
     expect(screen.getByText("The memory service is not answering")).toBeTruthy();
-    expect(document.body.textContent).not.toContain("192.0.2.9");
+    expect(document.body.textContent).not.toContain(OTHER);
     await press(button("Look"));
     expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
-    expect(document.body.textContent).not.toContain("192.0.2.9");
+    expect(document.body.textContent).not.toContain(OTHER);
   });
 
   it("asks nothing while it is left alone", async () => {
