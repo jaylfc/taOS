@@ -6,6 +6,8 @@
 
 #include "brightness.h"
 
+using namespace Qt::StringLiterals;
+
 namespace {
 // Records every command; the test answers when it chooses, as a slow screen would.
 struct FakeRunner {
@@ -108,6 +110,15 @@ private slots:
         QVERIFY(!b.errorText().isEmpty());
         f.answer(true, outputs("supported, set to 50% and dimming to 100%", kNo));
         QCOMPARE(b.percent(), 50);
+    }
+    void childProgramsDoNotInheritTheShellsSurfaceSetting() {
+        qputenv("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell");
+        QObject owner;
+        QByteArray seen;
+        Brightness::processRunner(&owner)(u"sh"_s, {u"-c"_s, u"echo ${QT_WAYLAND_SHELL_INTEGRATION:-clean}"_s},
+                                          [&](bool, const QByteArray &out) { seen = out.trimmed(); });
+        QTRY_COMPARE(seen, QByteArray("clean"));
+        qunsetenv("QT_WAYLAND_SHELL_INTEGRATION");
     }
     void backlightWhenTheCompositorHasNone() {
         QTemporaryDir sys;

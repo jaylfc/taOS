@@ -11,7 +11,9 @@ Column {
     property bool open: false      // the power choices are showing
     property string armed: ""      // "reboot" or "poweroff" waiting for its second press
 
+    readonly property bool locked: Session.locked   // nothing to change or power off at the lock screen
     onOpenChanged: armed = ""
+    onLockedChanged: if (locked) open = false
     function run(program, args) { Dock.closeMenu(); Dock.runCommand(program, args) }
     function power(verb) {
         if (verb !== "suspend" && foot.armed !== verb) { foot.armed = verb; disarm.restart(); return }
@@ -42,6 +44,7 @@ Column {
             // A canvas clips to a circle in every renderer.
             Canvas {
                 id: face
+                objectName: "foot-face"
                 anchors.fill: parent
                 readonly property string source: Session.userPicture.toString()
                 visible: source !== ""
@@ -78,7 +81,7 @@ Column {
 
             FootKey {
                 objectName: "foot-settings"
-                visible: Session.hasSettings
+                visible: Session.hasSettings && !foot.locked
                 glyph: "cog"; label: qsTr("Settings")
                 onClicked: foot.run("taos-settings", [])
             }
@@ -89,6 +92,7 @@ Column {
             }
             FootKey {
                 objectName: "foot-power"
+                visible: !foot.locked
                 glyph: "pow"; label: qsTr("Power menu")
                 lit: foot.open
                 onClicked: foot.open = !foot.open
@@ -130,7 +134,7 @@ Column {
         Keys.onSpacePressed: key.clicked()
         Rectangle {
             anchors.fill: parent; radius: 15
-            color: key.lit || keyArea.containsMouse ? Theme.hover : "transparent"
+            color: keyArea.pressed ? Theme.pressed : key.lit || keyArea.containsMouse ? Theme.hover : "transparent"
             border.width: key.activeFocus ? 2 : 0
             border.color: Theme.focusRing
         }

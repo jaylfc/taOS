@@ -29,6 +29,11 @@ Item {
     Rectangle { anchors.fill: parent; radius: tile.corner; color: Theme.selection; visible: tile.active }
     Rectangle {
         anchors.fill: parent; radius: tile.corner
+        color: toggleMouse.pressed || openMouse.pressed ? Theme.pressed : Theme.hover
+        visible: toggleMouse.containsMouse || openMouse.containsMouse
+    }
+    Rectangle {
+        anchors.fill: parent; radius: tile.corner
         color: "transparent"
         border.width: 2; border.color: Theme.focusRing
         visible: toggleArea.activeFocus || openArea.activeFocus
@@ -50,7 +55,7 @@ Item {
         Keys.onReturnPressed: tile.press()
         Keys.onEnterPressed: tile.press()
         Keys.onSpacePressed: tile.press()
-        MouseArea { anchors.fill: parent; onClicked: tile.press() }
+        MouseArea { id: toggleMouse; anchors.fill: parent; hoverEnabled: true; onClicked: tile.press() }
     }
 
     Rectangle {
@@ -98,6 +103,6 @@ Item {
         Keys.onSpacePressed: tile.opened()
 
         QsGlyph { x: 8; anchors.verticalCenter: parent.verticalCenter; name: "car"; size: 14; color: Theme.textSecondary }
-        MouseArea { anchors.fill: parent; onClicked: tile.opened() }
+        MouseArea { id: openMouse; anchors.fill: parent; hoverEnabled: true; onClicked: tile.opened() }
     }
 }

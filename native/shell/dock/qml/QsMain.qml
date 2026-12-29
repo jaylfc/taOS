@@ -206,7 +206,7 @@ Column {
         }
         QsAction {
             objectName: "action-screenshot"
-            visible: Session.hasScreenshot
+            visible: Session.hasScreenshot && !main.locked   // a screenshot hangs on a locked session
             label: qsTr("Screenshot"); glyph: "shot"
             onClicked: { Dock.closeMenu(); Dock.runCommand("spectacle", []) }
         }

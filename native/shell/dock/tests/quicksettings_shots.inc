@@ -31,9 +31,10 @@ void QuickSettingsTest::pictures() {
             s.device = s.sinkName = u"Studio Reference Headphones Mark Four"_s;
             s.gecos = u"Alexandria Montgomery-Featherstonehaugh"_s;
         }
+        if (n == u"picture"_s) s.face = true;
         return s;
     };
-    for (const char *name : {"default", "wifi-only", "two-ports", "no-bluetooth", "muted", "no-brightness", "long-names", "power", "locked", "confirm", "low", "full"}) {
+    for (const char *name : {"default", "wifi-only", "two-ports", "no-bluetooth", "muted", "no-brightness", "long-names", "power", "locked", "confirm", "low", "full", "picture"}) {
         for (const QString &mode : {u"dark"_s, u"light"_s}) {
             World w;
             Setup s = state(name);

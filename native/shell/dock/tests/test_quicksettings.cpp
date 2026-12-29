@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Quick settings as the person meets it: the real QuickSettings.qml over fake NetworkManager, BlueZ, sound, screen
 // and lock. Nothing here reaches the machine. TAOS_QS_SHOTS_DIR=<dir> also saves pictures of the states.
+#include <QAccessible>
 #include <QDBusConnection>
 #include <QDir>
 #include <QFile>
@@ -43,6 +44,7 @@ struct Setup {
     bool wifi = true;
     QStringList cables = {u"enp6s0"_s};   // the first one is connected
     bool bluetooth = true, headphones = true, muted = false, screen = true, screenshot = true;
+    bool face = false;
     QString ssid = u"Lighthouse"_s, device = u"Headphones"_s, sinkName = u"Headphones"_s, gecos = u"Ada"_s;
 };
 
@@ -155,6 +157,11 @@ struct World {
             },
             tmp.path() + u"/nobacklight"_s);
         const bool shot = s.screenshot;
+        if (s.face) {
+            QImage picture(64, 64, QImage::Format_RGB32);
+            picture.fill(Qt::red);
+            if (!picture.save(tmp.path() + u"/.face"_s, "PNG")) return false;
+        }
         tools = std::make_unique<QuickTools>(cli, QuickTools::Person{u"ada"_s, s.gecos, tmp.path(), tmp.path()},
                                              [shot](const QString &p) { return shot || p != u"spectacle"_s; });
         notify = std::make_unique<ToastSettings>(tmp.path() + u"/notifications.json"_s);
@@ -353,6 +360,41 @@ private slots:
         for (const QString &secret : {u"Ada"_s, u"Lighthouse"_s, u"Headphones"_s, u"192.0.2"_s})
             QVERIFY2(!seen.contains(secret), qPrintable(seen));
         QVERIFY(!w.shows(u"tile-wifi-open"_s));
+        // No screenshot (it hangs on a locked session), settings or power choices at the lock screen.
+        for (const QString &n : {u"action-screenshot"_s, u"foot-settings"_s, u"foot-power"_s, u"power-reboot"_s})
+            QVERIFY2(!w.shows(n), qPrintable(n));
+    }
+    void everyKeyboardStopHasAName() {
+        World w;
+        QVERIFY(w.start({}));
+        QVERIFY(w.press(u"foot-power"_s));
+        QSet<QQuickItem *> seen;
+        QStringList names;
+        w.root->forceActiveFocus(Qt::TabFocusReason);
+        for (int i = 0; i < 60; ++i) {
+            QTest::keyClick(w.view.get(), Qt::Key_Tab);
+            QQuickItem *f = w.view->activeFocusItem();
+            QVERIFY(f);
+            if (seen.contains(f)) break;
+            seen.insert(f);
+            QAccessibleInterface *a = QAccessible::queryAccessibleInterface(f);
+            QVERIFY2(a && !a->text(QAccessible::Name).isEmpty(), qPrintable(u"no name: "_s + f->objectName()));
+            names << a->text(QAccessible::Name);
+        }
+        // 4 tiles and their arrows, 2 sliders, 4 buttons, 3 foot keys, 3 power choices
+        QVERIFY2(names.size() >= 20, qPrintable(names.join(u" | "_s)));
+        QVERIFY2(names.contains(u"Brightness"_s) && names.contains(u"Power menu"_s), qPrintable(names.join(u" | "_s)));
+    }
+    void thePersonsPictureIsDrawn() {
+        World w;
+        Setup s;
+        s.face = true;
+        QVERIFY(w.start(s));
+        QTRY_VERIFY(w.shows(u"foot-face"_s));
+        QTest::qWait(150);
+        QQuickItem *face = w.item(u"foot-face"_s);
+        const QColor middle = w.view->grabWindow().pixelColor(face->mapToScene(QPointF(15, 15)).toPoint());
+        QCOMPARE(middle, QColor(Qt::red));
     }
     void longNamesStayInside() {
         World w;

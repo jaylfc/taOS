@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "brightness.h"
 
+#include "applaunch.h"
+
 #include <QDir>
 #include <QProcess>
 #include <QProcessEnvironment>
@@ -46,7 +48,8 @@ Brightness::Run Brightness::processRunner(QObject *context) {
         QObject::connect(p, &QProcess::errorOccurred, p, [answer](QProcess::ProcessError e) {
             if (e == QProcess::FailedToStart) answer(false);
         });
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        // Without what only a shell part may have (the layer-shell surface setting): kscreen-doctor is a Qt program.
+        QProcessEnvironment env = taos::cleanAppEnvironment(QProcessEnvironment::systemEnvironment());
         env.insert(u"LC_ALL"_s, u"C"_s);
         p->setProcessEnvironment(env);
         limit->start(kTimeoutMs);

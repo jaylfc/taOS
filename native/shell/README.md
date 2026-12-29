@@ -991,7 +991,7 @@ volume and battery and opens the blurred `QuickSettings.qml` panel (radius 28, `
   (the last two take a second press).
 
 While the screen is locked, or before the lock has answered (`common/lockwatch`, fails closed), the panel names no
-person, network or device, and the pages cannot be opened.
+person, network or device, the pages cannot be opened, and Screenshot, Settings and the power choices are hidden.
 
 **Brightness** (`display/src/brightness.*`): read and written only through child processes, so nothing waits on the
 screen. First the compositor's control (`kscreen-doctor -o`, then `output.<name>.brightness.<n>`; KWin, Plasma 6.3),

@@ -14,10 +14,8 @@
   its switch are on the network page. With one port the tile switches it, and still asks before turning off your only
   connection.
 - Hardware your computer does not have no longer gets a tile, and Screenshot only shows when a screenshot tool is there.
-- On a locked screen the panel names no person, network or device.
-
-### Known limitations
-
+- On a locked screen the panel names no person, network or device, and offers no Screenshot, Settings or power
+  choices.
 - Brightness has not yet been checked on a real screen. Many desktop monitors offer no brightness control, and then
   there is no slider. After the screen dims when idle it returns to 100 %, not to the level you chose.
 - Night light, colour picker, cast and accessibility buttons will come with their own changes.

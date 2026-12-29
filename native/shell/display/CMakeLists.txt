@@ -10,7 +10,7 @@ add_library(taosdisplay_core STATIC
     src/outputwatcher.cpp src/outputwatcher.h
     src/brightness.cpp src/brightness.h)
 target_include_directories(taosdisplay_core PUBLIC src)
-target_link_libraries(taosdisplay_core PUBLIC Qt6::Core)
+target_link_libraries(taosdisplay_core PUBLIC Qt6::Core taos_applaunch)
 
 qt_add_executable(taos-display src/main.cpp)
 target_link_libraries(taos-display PRIVATE taosdisplay_core)

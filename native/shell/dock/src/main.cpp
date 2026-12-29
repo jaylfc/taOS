@@ -132,6 +132,7 @@ int main(int argc, char **argv) {
     PluginFaces plugins(PluginRegistry::Paths::defaults(), QDBusConnection::sessionBus());
     // Quick settings: the screen's brightness, the session (lock, person, programs) and Do Not Disturb.
     Brightness brightness;
+    brightness.refresh();   // known before the panel first opens, so it does not jump
     QuickTools session(QDBusConnection::sessionBus());
     ToastSettings notifySettings;
     PillClient pill(QDBusConnection::sessionBus());

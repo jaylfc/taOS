@@ -32,6 +32,7 @@ Item {
         color: act.on ? Theme.accent : (area.containsMouse ? Theme.hover : Theme.track)
         Behavior on color { enabled: !Theme.reduceMotion; ColorAnimation { duration: 150 } }
     }
+    Rectangle { anchors.fill: parent; radius: Theme.radius(16); color: Theme.pressed; visible: area.pressed }
     Rectangle {
         anchors.fill: parent; anchors.margins: act.on ? -3 : 0
         radius: Theme.radius(act.on ? 19 : 16)
