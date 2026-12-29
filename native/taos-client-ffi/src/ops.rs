@@ -224,6 +224,8 @@ pub async fn run(c: &Client, op: &str, args: Value) -> Result<Value> {
             crate::providers::run(c, prov, args).await
         }
 
+        cal if cal.starts_with("calendar.") => crate::calendar::run(c, cal, args).await,
+
         chat if chat.starts_with("chat.") => c.chat().run(chat, args).await,
         prj if prj.starts_with("projects.")
             || prj.starts_with("tasks.")

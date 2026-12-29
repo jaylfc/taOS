@@ -21,6 +21,19 @@ The C ABI over `taos-client`, linked into `libtaosqt`. The contract, the list of
 
 Qt: `Taos::Providers` and `Taos::Secrets`.
 
+## Calendar
+
+| Op | Arguments | Answer |
+|---|---|---|
+| `calendar.calendars` / `.create_calendar` | none / `body` | `[calendar]` / calendar |
+| `calendar.events` | `start`, `end` (ISO with offset, end exclusive) | `[event]`, repeats as occurrences |
+| `calendar.event` | `id` | the record |
+| `calendar.create_event` / `.update_event` / `.move_event` | `body` / `id`, `body` | event |
+| `calendar.delete_event` | `id`, `occurrence?`, `version?` | event (the series when one occurrence) |
+| `calendar.restore_event` | `id`, `occurrence?` | event |
+
+Writes put `version` in the body; a stale one answers 409 (`conflict`). Qt: `Taos::Calendar`.
+
 ## File bytes
 
 | Op | Arguments | Answer |
