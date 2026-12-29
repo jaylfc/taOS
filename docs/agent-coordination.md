@@ -2351,3 +2351,4 @@ Some routes act for the whole install or decide on a person's behalf.
 
 - `POST /api/channel-hub/connect` and `/disconnect`: the agent's owner or an administrator.
 - Userspace apps: install, permissions, enable, disable and delete are administrator only. A new app id is up to 64 of `a-z`, `0-9`, `.`, `_`, `-`; a package is checked before anything is written.
+- System agent: chat and attachment upload are administrator only.
