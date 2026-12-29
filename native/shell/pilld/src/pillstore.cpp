@@ -159,11 +159,12 @@ void PillStore::ingestNotification(quint32 notifyId, const QString &appName, con
     it.title = code.isEmpty() ? title : redactLoginCode(title, code, matchedRaw);
     it.body = code.isEmpty() ? body : redactLoginCode(body, code, matchedRaw);
     for (const QString &entry : actions) {
-        const int tab = entry.indexOf(QLatin1Char('\t'));
-        const QString key = tab >= 0 ? entry.left(tab) : entry;
-        const QString label = tab >= 0 ? entry.mid(tab + 1) : entry;
+        const QStringList parts = entry.split(QLatin1Char('\t'));   // key, label, role
+        const QString key = parts.first();
+        const QString label = parts.value(1, key);
+        const QString role = parts.value(2) == u"primary"_s || parts.value(2) == u"danger"_s ? parts.value(2) : QString();
         if (key.isEmpty() || key == u"default"_s || key == u"inline-reply"_s) continue;
-        it.actions.append(PillAction{key, label});
+        it.actions.append(PillAction{key, label, role});
     }
     upsert(std::move(it));
 

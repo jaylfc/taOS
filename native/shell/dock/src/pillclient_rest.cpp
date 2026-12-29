@@ -21,7 +21,7 @@ bool PillClient::decisionsWaiting() const { return m_lockKnown && !m_locked && m
 QString PillClient::restText() const {
     if (m_locked) return tr("Locked");
     // Not being told is not "nothing": unknown is said as unknown.
-    if (!m_lockKnown || m_waiting < 0) return tr("Decisions unknown");
+    if (!m_lockKnown || m_waiting < 0) return tr("Not connected");
     if (m_waiting == 0) return tr("Nothing needs you");
     return m_waiting == 1 ? tr("1 decision waiting") : tr("%1 decisions waiting").arg(m_waiting);
 }

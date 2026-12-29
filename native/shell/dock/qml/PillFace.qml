@@ -48,10 +48,15 @@ Item {
     readonly property real questionTextProbeW: Math.max(40, content.width - 38 - 12 - actionsReserveW)
     readonly property bool questionReadable: pf.actions.length > 0 && !qTitleProbe.truncated && !qBodyProbe.truncated
 
-    // Reset focused action index to primary (last) button whenever a new question arrives.
-    onActionsChanged: {
-        if (!cardShown) focusedActionIndex = actions.length > 0 ? actions.length - 1 : 0  // the card keeps its place
+    // A stray Enter must never approve: a new question starts on the refusing answer, else on the first. -1 (nothing
+    // but an approval) makes Enter open the question. The open card keeps its own place until it goes.
+    readonly property string actionsKey: actions.map(a => a.notifyId + ":" + a.key + ":" + a.role).join("|")
+    function safeStop() {
+        const no = actions.findIndex(a => a.role === "danger")
+        return no >= 0 ? no : actions.findIndex(a => a.role !== "primary")
     }
+    onActionsKeyChanged: if (!cardShown) focusedActionIndex = safeStop()
+    onCardShownChanged: if (!cardShown) focusedActionIndex = safeStop()
 
     function outputName() {
         return (typeof Screen !== "undefined" && Screen && Screen.name) ? Screen.name : ""
@@ -81,9 +86,8 @@ Item {
         } else if (kind === "media" || kind === "timer" || kind === "timer_end") {
             openCard()
         } else if (kind === "question") {
-            if (questionReadable) {
-                var idx = Math.max(0, Math.min(focusedActionIndex, actions.length - 1))
-                Pill.invokeAction(Pill.notifyId, actions[idx].key)
+            if (questionReadable && focusedActionIndex >= 0 && focusedActionIndex < actions.length) {
+                Pill.invokeAction(Pill.notifyId, actions[focusedActionIndex].key)
             } else {
                 Pill.openCard(Pill.notifyId, outputName())
             }
@@ -203,8 +207,8 @@ Item {
         id: content
         visible: !pf.vertical
         anchors.fill: parent
-        anchors.topMargin: pf.cardShown ? 8 : (pf.expanded ? 10 : 0)
-        anchors.bottomMargin: pf.cardShown ? 8 : (pf.expanded ? 10 : 0)
+        anchors.topMargin: pf.cardShown ? 8 : (pf.expanded ? 6 : 0)
+        anchors.bottomMargin: pf.cardShown ? 8 : (pf.expanded ? 6 : 0)
         // the zone pads the sides already
         clip: true
 
@@ -433,7 +437,7 @@ Item {
                         // The question these buttons were made for, from the model and not from the pill's present
                         // item, so a swap under the pointer can never send an answer for the newly arrived question.
                         readonly property int boundNotifyId: modelData.notifyId
-                        readonly property bool isPrimary: index === pf.actions.length - 1
+                        readonly property bool isPrimary: modelData.role === "primary" && index === pf.actions.length - 1
                         readonly property bool isKbdFocus: pf.keyboardFocused && pf.focusedActionIndex === index
                         objectName: "pillAction:" + modelData.key
                         height: 34

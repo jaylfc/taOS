@@ -41,7 +41,13 @@ void PresenterHub::pushToPilld(quint32 id, const Live &l)
         const QString key = ao[u"key"_s].toString();
         const QString label = ao[u"label"_s].toString();
         if (!key.isEmpty() && key != kDefault && key != kReply) {
-            encodedActions << (key + QLatin1Char('\t') + (label.isEmpty() ? key : label));
+            // key, label and, for the controller's answers, the role (controllerfeed.cpp). The tab separates them, so
+            // none may carry one: an app's label must not pass itself off as the approving answer.
+            QStringList parts{key, label.isEmpty() ? key : label};
+            for (QString &p : parts) p.replace(QLatin1Char('\t'), QLatin1Char(' '));
+            const QString role = ao[u"style"_s].toString();
+            if (!role.isEmpty()) parts << role;
+            encodedActions << parts.join(QLatin1Char('\t'));
         }
     }
     const bool isQuestion = l.json[u"question"_s].toBool() || (l.external && (!encodedActions.isEmpty() || l.inlineReply)) || l.inlineReply;

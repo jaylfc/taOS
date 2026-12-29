@@ -22,7 +22,7 @@
 
 ## The resting pill in the native dock
 
-It says how many decisions wait; "Decisions unknown" means unknown, never none. Read them with
+It says how many decisions wait; "Not connected" means the number is unknown, never that there are none. Read them with
 `GET /api/decisions?status=pending`.
 
 ## Window previews in the native dock

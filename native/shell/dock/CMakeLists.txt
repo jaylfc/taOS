@@ -286,6 +286,13 @@ target_compile_definitions(test_dockpillwaiting PRIVATE TAOS_DOCK_FIXTURES="${CM
     TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_DBUS_DAEMON="dbus-daemon")
 add_test(NAME test_dockpillwaiting COMMAND test_dockpillwaiting)
 set_tests_properties(test_dockpillwaiting PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C;QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1" TIMEOUT 120)
+# The answers of a question in the pill: which is painted, in what order, and where Enter lands.
+qt_add_executable(test_dockpillanswers tests/test_dockpillanswers.cpp)
+target_link_libraries(test_dockpillanswers PRIVATE taosdock_core taosbar_core taospilld_core Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)
+target_include_directories(test_dockpillanswers PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../bar/tests)
+target_compile_definitions(test_dockpillanswers PRIVATE TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_DBUS_DAEMON="dbus-daemon")
+add_test(NAME test_dockpillanswers COMMAND test_dockpillanswers)
+set_tests_properties(test_dockpillanswers PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C.UTF-8" TIMEOUT 120)
 set_tests_properties(test_dockpill PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
 
 qt_add_executable(test_dockmedia tests/test_dockmedia.cpp ../pilld/tests/fakeplayer.h)
