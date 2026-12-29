@@ -29,6 +29,7 @@ from tinyagentos.userspace.package import (
     APP_FILES_DIR,
     PackageError,
     build_package,
+    check_new_app_id,
     open_package,
     parse_manifest,
     unpack_package,
@@ -219,6 +220,11 @@ async def install_app(
             status_code=409,
         )
     existing = await store.get(app_id)
+    if not existing:
+        try:
+            check_new_app_id(app_id)
+        except PackageError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
     new_perms = [
         p for p in manifest["permissions"]
         if existing and p not in existing["permissions_granted"]
