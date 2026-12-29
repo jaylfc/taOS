@@ -10,6 +10,14 @@ takes the same ones. `src/filesengine.*` holds the folder, the rows, the watch, 
 `FilesEngine.placeName` (default "this folder"; the Projects tab says "this project") is what the person reads for it:
 "3 files in this folder", "Folder size unknown".
 
+`src/filerows.*` makes a listing into rows and sorts them; it is safe to call off the GUI thread. A row also carries
+`isLink` and `hidden` (a dot name).
+
+**Another place.** A subclass of `FilesEngine` may replace how a folder is read, watched and counted (`load`, `list`,
+`watch`, `unwatch`, `fetchStats`, `setState`) and hand in rows with `apply` or `adopt`; rows, order, selection,
+breadcrumb and the dropping of late answers stay here. The Files app does this for this computer, Pictures and shared
+folders ([files](../../files/README.md)).
+
 **Using them.** In the app's or test's CMake, after `taos_apps_use_common`:
 
     taos_apps_use_file_parts(<target>)
