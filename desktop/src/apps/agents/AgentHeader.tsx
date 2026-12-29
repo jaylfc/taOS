@@ -83,7 +83,7 @@ export function AgentHeader({
             Message
           </PillButton>
         )}
-        {state === "stopped" && (
+        {(state === "stopped" || state === "error") && (
           <PillButton variant="primary" icon={Play} accessibleName={`Start ${n}`} title="Start agent" disabled={busy} onClick={() => onStart(n)}>
             Start
           </PillButton>
@@ -92,6 +92,16 @@ export function AgentHeader({
           <PillButton icon={Play} accessibleName={`Resume ${n}`} title="Resume agent" disabled={busy} onClick={() => onResume(n)}>
             Resume
           </PillButton>
+        )}
+        {state === "error" && (
+          <>
+            <PillButton icon={RotateCw} accessibleName={`Restart ${n}`} title="Restart agent" disabled={busy} onClick={() => onRestart(n)}>
+              Restart
+            </PillButton>
+            <PillButton icon={Square} danger accessibleName={`Stop ${n}`} title="Stop agent" disabled={busy} onClick={() => onStop(n)}>
+              Stop
+            </PillButton>
+          </>
         )}
         {live && (
           <>

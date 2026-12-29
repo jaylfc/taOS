@@ -21,13 +21,18 @@ export function agentMenu(agent: Agent, on: AgentActions, busy: boolean): MenuIt
   const life = (label: string, action: () => void) => items.push({ label, action, disabled: busy });
   if (state === "stopped") life("Start", () => on.run(n, "start"));
   if (state === "paused") life("Resume", () => on.run(n, "resume"));
+  if (state === "error") {
+    life("Start", () => on.run(n, "start"));
+    life("Restart", () => on.ask(n, "restart"));
+    life("Stop", () => on.ask(n, "stop"));
+  }
   if (live) {
     life("Pause", () => on.run(n, "pause"));
     life("Restart", () => on.ask(n, "restart"));
     life("Stop", () => on.ask(n, "stop"));
   }
+  if (running || state === "error") items.push({ label: "View logs", action: () => on.open(n, "logs") });
   if (running) {
-    items.push({ label: "View logs", action: () => on.open(n, "logs") });
     items.push({ label: "Manage skills", action: () => on.open(n, "skills") });
     items.push({ label: "Messages", action: () => on.open(n, "messages") });
   }

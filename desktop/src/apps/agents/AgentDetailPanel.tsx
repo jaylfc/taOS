@@ -11,6 +11,8 @@ import { FrameworkTab } from "@/components/agent-settings/FrameworkTab";
 import { PermissionsTab } from "@/components/agent-settings/PermissionsTab";
 import { MigrationBanner } from "@/components/MigrationBanner";
 import { type Agent } from "./types";
+import { agentState } from "./agent-state";
+import { AgentTrouble } from "./AgentTrouble";
 import { type AgentShortcut } from "@/hooks/use-agent-shortcuts";
 import { COLUMN, QUIET_TEXT } from "./look";
 
@@ -53,7 +55,10 @@ export function AgentDetailPanel({
   const [wasRunning, setWasRunning] = useState(running);
   if (running && !wasRunning) setWasRunning(true);
   const all = running || wasRunning;
-  const current: DetailTab = all ? tab : "overview";
+  const state = agentState(agent);
+  // An agent in error keeps its logs: they are where the reason shows.
+  const open = state === "error" ? TABS.slice(0, 2) : [TABS[0]];
+  const current: DetailTab = all || open.some((t) => t.id === tab) ? tab : "overview";
 
   const dismissMigrationBanner = async () => {
     try {
@@ -73,17 +78,22 @@ export function AgentDetailPanel({
     <div className="flex h-full min-h-0 flex-col overflow-auto px-6 py-5 max-md:px-4">
       <div className={`${COLUMN} flex min-h-full flex-col gap-4`}>
         {header}
+        <AgentTrouble agent={agent} />
         <MigrationBanner agent={agent} onDismiss={dismissMigrationBanner} onAddPersona={addPersonaClick} />
         <PillTabs
           id="agent"
           label="Agent detail tabs"
           className="md:rounded-[20px] md:[&_[role=tablist]]:flex-wrap"
-          tabs={all ? TABS.map((t) => ({ ...t, panelId: "agent-panel" })) : [TABS[0]]}
+          tabs={all ? TABS.map((t) => ({ ...t, panelId: "agent-panel" })) : open.map((t) => ({ ...t, panelId: "agent-panel" }))}
           active={current}
           onSelect={(id) => onTab(id as DetailTab)}
         />
         {!all && (
-          <p className={`m-0 text-sm ${QUIET_TEXT}`}>Logs, skills, messages and settings are available while the agent runs.</p>
+          <p className={`m-0 text-sm ${QUIET_TEXT}`}>
+            {state === "stopped" && "Logs cannot be read while the agent is stopped. Start it to see them. "}
+            {state === "deploying" && "Logs appear once the agent has been set up. "}
+            Skills, messages and settings are available while the agent runs.
+          </p>
         )}
         <div
           id="agent-panel"
@@ -92,7 +102,7 @@ export function AgentDetailPanel({
           className={current === "overview" ? "shrink-0" : "min-h-[24rem] flex-1 basis-0 overflow-hidden rounded-[20px] bg-shell-bg-deep"}
         >
           {current === "overview" && overview}
-          {current === "logs" && <AgentLogsPanel agentName={name} />}
+          {current === "logs" && <AgentLogsPanel agentName={name} state={state} />}
           {current === "traces" && <AgentTracesPanel agentName={name} />}
           {current === "persona" && <PersonaTab agent={agent} onUpdated={onAgentUpdated} />}
           {current === "memory" && <MemoryTab agent={agent} onUpdated={onAgentUpdated} />}

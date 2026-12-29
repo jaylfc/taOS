@@ -16,6 +16,8 @@ export const STATE_WORD: Record<AgentState, string> = {
 export function agentState(agent: Agent): AgentState {
   if (agent.status === "stopped") return "stopped";
   if (agent.paused || agent.frozen) return "paused";
+  // A deploy that did not finish is stored as "failed".
+  if ((agent.status as string) === "failed") return "error";
   return agent.status in STATE_WORD ? (agent.status as AgentState) : "stopped";
 }
 
