@@ -113,8 +113,15 @@ export function useAgentActions(data: AgentsData, onDeleted: (name: string) => v
         try {
           const res = await fetch(`/api/agents/archived/${id}/restore`, { method: "POST" });
           if (!res.ok) return `Restore failed: ${(await said(res)) ?? res.status}`;
+          const { warning } = await res.json().catch(() => ({}));
           await fetchAgents();
           await fetchArchived();
+          // Restored, but the server has something the person should know.
+          if (warning) {
+            useNotificationStore.getState().addNotification({
+              source: name, title: `${name} restored, with a warning`, body: String(warning), level: "warning",
+            });
+          }
           return null;
         } catch (e) {
           return `Network error: ${String(e)}`;

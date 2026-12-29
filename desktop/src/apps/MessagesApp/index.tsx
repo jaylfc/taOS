@@ -2406,14 +2406,12 @@ export function MessagesApp({
         if (!window.confirm(`Restore agent "${agentEntry.original?.display_name || agentEntry.original?.name || agentEntry.archived_slug}"?`)) return;
         try {
           const res = await fetch(`/api/agents/archived/${archivedAgent}/restore`, { method: "POST" });
-          if (!res.ok) {
-            const err = await res.json().catch(() => ({}));
-            window.alert(`Restore failed: ${(err as { error?: string }).error ?? res.status}`);
-            return;
-          }
+          const body: { error?: string; warning?: string } = await res.json().catch(() => ({}));
+          if (!res.ok) return window.alert(`Restore failed: ${body.error ?? res.status}`);
           await fetchChannels();
           await fetchArchivedChannels();
           await fetchAgentLists();
+          if (body.warning) window.alert(body.warning);
         } catch (e) {
           window.alert(`Network error: ${String(e)}`);
         }
