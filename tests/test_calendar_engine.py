@@ -414,6 +414,7 @@ async def test_the_real_start_makes_the_database_in_a_folder_without_one(app):
     async with app.router.lifespan_context(app):
         assert await app.state.calendar_store.list_calendars("u") == []
     assert path.exists()
+    assert app.state.calendar_store._db is None  # the shutdown closed it
 
 
 @pytest.mark.asyncio
