@@ -298,6 +298,10 @@ time, so patching the module attribute AFTER `create_app` does nothing.
 - Every test in `native/qt/tests` gets the label `foundation` by itself. The standalone Activity
   and Settings builds list those tests without building them, so their run leaves the label out
   (`build-activity:foundation` in the workflow). A new shared test needs nothing in the workflow.
+- The KWin tests in `native/kwin/tests` are started with `bash`, never `sh`. The menu tests in
+  `native/kwin/tests/bar-menus` need test programs built with the Qt of Debian 13 (6.8): one built with
+  Qt 6.10 or newer shows its menu another way, and every check then says "registrations 0". They run a
+  KWin each, so run them one after another (`test_bar_menus_kwin.py`, `test_window_menu_kwin.py`).
 - The `apps` job runs those tests in two halves side by side (`native/ci/ctest-halves.sh`), so a
   native test must not depend on another test, use a fixed port or a fixed path in `/tmp`. The
   script gives each half its own runtime, config, cache, data and temp folders and fails unless
