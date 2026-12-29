@@ -100,6 +100,29 @@ async def test_a_name_spelled_like_anothers_id_never_reaches_that_list(env):
     assert [i["text"] for i in await store.list_items(agent_id=cid_b)] == ["b task"]
     assert (await store.get_item(theirs["id"]))["state"] == "open"
     assert [i["text"] for i in await store.list_items(agent_id=cid_x)] == ["x task"]
+    # B's own token still reaches B's list and nothing of the other agent's.
+    await _assign(app, "agent-b")
+    async with _jwt_client(app, cid_b) as other:
+        assert [i["text"] for i in (await _call(other, "list_show", {}))["items"]] == ["b task"]
+
+
+@pytest.mark.asyncio
+async def test_the_mcp_route_reaches_the_keys_own_list(env):
+    """An agent's key over /mcp/agent is a bound name like any other."""
+    from tinyagentos.llm_gateway.auth import mint_gateway_key
+
+    app = env["app"]
+    await _assign(app, "agent-a")
+    key = mint_gateway_key(bound_to="agent-a", kind="agent", allowed_models=["m"],
+                           data_dir=app.state.data_dir)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as bare:
+        r = await bare.post(
+            "/mcp/agent", headers={"Authorization": f"Bearer {key}"},
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                  "params": {"name": "list_add", "arguments": {"text": "over mcp"}}})
+    assert r.status_code == 200, r.text
+    assert r.json()["result"]["isError"] is False, r.text
+    assert [i["text"] for i in await env["store"].list_items(agent_id=env["cid_a"])] == ["over mcp"]
 
 
 # -- point 11: request_decision records who is signed in -----------------------

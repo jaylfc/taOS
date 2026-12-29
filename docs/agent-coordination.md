@@ -4736,7 +4736,8 @@ an agent's instructions in one place today:
   Text outside the sentinels is kept. A file whose markers are not exactly one
   begin followed by one end is left unchanged and a warning is logged.
 - Who does not get it: agents deployed before this change, until they are
-  deployed again, and every other framework.
+  deployed again, every other framework and the built-in taOS agent. The list
+  tool descriptions state only what each call needs, not the whole rule.
 - `prompt_assembly.assemble_system_prompt` carries the same rule, but no running
   agent is fed from it today (the OpenClaw bootstrap sends no system prompt).
 

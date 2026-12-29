@@ -316,7 +316,8 @@ The user talks to agents through chat:
   resolve yourself. Types: `single_select` / `multi_select` (need `options`),
   `approve_deny` (yes/no), `free_text` (open answer). Returns a `decision_id`; the
   answer arrives later -- poll or move on. Use `priority="blocking"` only when you
-  genuinely cannot proceed without the answer.
+  genuinely cannot proceed without the answer. A signed-in agent is recorded as the
+  asker from its sign-in; `from_agent` is then ignored.
 - `notify_user(message, title?, level?)` -- send a brief notification to the user's
   bell for an async heads-up (a finished long task, a blocker you paused on). No
   answer needed. For a question that needs an answer, use `request_decision` instead.

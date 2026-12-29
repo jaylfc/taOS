@@ -452,7 +452,7 @@ class SkillStore(BaseStore):
                             "options": {"type": "array", "items": {"type": "string"}, "description": "Choices (required for select types)."},
                             "context": {"type": "string", "description": "Optional background to help the user decide."},
                             "priority": {"type": "string", "enum": ["normal", "blocking"], "description": "'blocking' only if you cannot proceed without it."},
-                            "from_agent": {"type": "string", "description": "Your agent name, shown as the asker."},
+                            "from_agent": {"type": "string", "description": "Your name, shown as the asker. Ignored for a signed-in agent: its sign-in says who asks."},
                         },
                         "required": ["question", "type"],
                     },

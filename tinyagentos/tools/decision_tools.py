@@ -48,7 +48,7 @@ REQUEST_DECISION_TOOL = {
                 "enum": list(PRIORITIES),
                 "description": "'normal' (default) or 'blocking' (you cannot proceed without it).",
             },
-            "from_agent": {"type": "string", "description": "Your agent name, shown as the asker."},
+            "from_agent": {"type": "string", "description": "Your name, shown as the asker. Ignored for a signed-in agent: its sign-in says who asks."},
         },
         "required": ["question", "type"],
     },

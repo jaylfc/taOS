@@ -1,7 +1,6 @@
 """The list-rule block spliced into AGENTS.md at deploy (tsk-2g3oow care 2).
 
-Kept out of ``deployer.py`` so that baselined file does not grow: the deployer
-imports ``splice_list_rules_block`` and calls it where it already splices the
+``agents_md.write_agents_md`` calls ``splice_list_rules_block`` beside the
 taosmd rules. The block has its own sentinels, so it never collides with the
 taosmd block or a person's template, and a second deploy replaces only the
 content between them (idempotent: exactly once after a second start). The
