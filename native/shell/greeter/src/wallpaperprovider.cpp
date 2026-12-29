@@ -58,4 +58,9 @@ QString pick(const QString &dir, const QString &variant, const QSize &size, cons
     return QFileInfo::exists(path) ? path : QString();
 }
 
+QString pickFor(const QString &dir, const QString &variant, const QSize &size, const QString &personId) {
+    const QString theirs = personId.isEmpty() ? QString() : pick(dir, variant, size, personId);
+    return theirs.isEmpty() ? pick(dir, variant, size) : theirs;
+}
+
 }  // namespace WallpaperProvider

@@ -5,7 +5,8 @@
 #include <QString>
 
 // The per person appearance setting: ~/.config/taos/appearance.json
-//   {"theme": "graphite", "mode": "dark" | "light" | "auto", "windowButtons": "left" | "right"}   (windowButtons optional)
+//   {"theme": "graphite", "mode": "dark" | "light" | "auto", "windowButtons": "left" | "right", "lockWallpaper": "fjord"}
+//   (windowButtons and lockWallpaper optional)
 struct Appearance {
     QString theme = QStringLiteral("graphite");
     QString mode = QStringLiteral("dark");
@@ -14,9 +15,11 @@ struct Appearance {
     QMap<QString, QMap<QString, QString>> options;
     // The person's wallpaper pick per theme: theme id -> wallpaper id.
     QMap<QString, QString> wallpaper;
+    // The lock screen's own picture, a wallpaper id. "" = the same as the desktop. One for all themes.
+    QString lockWallpaper;
     bool operator==(const Appearance &o) const {
         return theme == o.theme && mode == o.mode && windowButtons == o.windowButtons
-            && options == o.options && wallpaper == o.wallpaper;
+            && options == o.options && wallpaper == o.wallpaper && lockWallpaper == o.lockWallpaper;
     }
     bool operator!=(const Appearance &o) const { return !(*this == o); }
 };
@@ -29,6 +32,9 @@ bool validMode(const QString &m);
 // Reads and sanitises: a bad theme id or mode becomes the default. False when the file is
 // missing or unreadable or not a JSON object (the Appearance is then the default).
 bool read(const QString &path, Appearance *out, QString *error = nullptr);
+// The greeter's read of a person's public copy. Only a plain file that `owner` owns is read: never a link, a pipe or
+// somebody else's file, so the sign-in screen follows nothing a person can point elsewhere.
+bool readPublic(const QString &path, int owner, Appearance *out);
 // Written atomically (temp file in the same directory, then rename); creates the directory.
 bool write(const QString &path, const Appearance &a, QString *error = nullptr, bool worldReadable = false);
 

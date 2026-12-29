@@ -157,7 +157,9 @@ inside the `cage` kiosk compositor as the greeter user.
 
 **Composition.** The wallpaper is drawn by the greeter (the same pick as the
 session: default id of `index.json`, the dark or light variant, the file whose
-orientation and aspect fit the output best), so the glass can blur it. Every
+orientation and aspect fit the output best), so the glass can blur it. When the
+selected person's public appearance copy exists, their lock screen picture is
+drawn instead of the default (see `common/THEMES.md`). Every
 shipped wallpaper has the "taOS" wordmark rendered into the image at the exact
 centre; the layout composes around it and never covers it (`LayoutMath` in
 `greeter/src/layoutplan.cpp` holds the measured wordmark box per aspect ratio;

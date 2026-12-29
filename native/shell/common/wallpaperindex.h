@@ -48,6 +48,10 @@ struct ResolvedWallpaper {
     QString warning;    // non-empty if a configured id was not installed and fell through
 };
 
+// The person's own lock screen picture when it is installed and its file can be read; "" otherwise (the lock screen
+// then shows the desktop's picture).
+QString ownLockWallpaper(const Appearance &a, const WallpaperCatalog &catalog);
+
 // Resolution order:
 // 1. person's pick for this theme in appearance.json ("wallpaper": {themeId: wpId})
 // 2. theme's own skin.wallpaper file, or skin.wallpaperId from the wallpaper index

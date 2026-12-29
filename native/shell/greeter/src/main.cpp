@@ -164,11 +164,11 @@ int main(int argc, char **argv) {
     ctl.setWallpaper(wallFile.isEmpty() ? QUrl() : QUrl::fromLocalFile(wallFile));
     ctl.setDemo(demo);
     ctl.setClock24(!p.isSet(opt12h));
-    // Selecting a person shows their theme (their world-readable copy, else the system default).
+    // Selecting a person shows their theme and lock screen picture (their world-readable copy, else the system default).
     QObject::connect(&ctl, &GreeterController::selectedUserChanged, &app, [&] {
         const int row = users.indexOfUser(ctl.selectedUser());
         themes.previewUser(row >= 0 ? int(users.uidAt(row)) : -1);
-        wallFile = WallpaperProvider::pick(WallpaperProvider::defaultDir(), theme.variant(), pixels);
+        wallFile = WallpaperProvider::pickFor(WallpaperProvider::defaultDir(), theme.variant(), pixels, themes.signInWallpaperId());
         ctl.setWallpaper(wallFile.isEmpty() ? QUrl() : QUrl::fromLocalFile(wallFile));
     });
 
