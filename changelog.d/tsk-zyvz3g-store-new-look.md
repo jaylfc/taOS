@@ -30,3 +30,4 @@
 - Store (web): the chosen device and backend filters are remembered again after a reload (they were overwritten on start), a queued licence or country question is no longer shown as saving, typing in search keeps the focus, "Try again" also reloads the updates of taOS apps, and keyboard focus is visible on a chosen filter.
 - Store (web): remembered filters are read and saved only once the controller has answered with its machines and catalogue, and browsing a section without the chosen backend no longer forgets it.
 - Store (web): "See all" under Popular shows everything the shelf showed (the shelf now lists apps only), and going back from a page opened with "Look closer" returns the focus to that row.
+- Store (web): an app you just installed or removed keeps its new state when a list asked for earlier arrives late, and an older list no longer replaces a newer one.

@@ -36,13 +36,22 @@ export function useStoreData() {
     void fetchRuntimeHosts().then((hosts) => { if (hosts) setRuntimeHosts(hosts); });
   }, []);
 
+  // One count for catalogue requests and for finished installs, so an answer
+  // knows what happened after it was asked for.
+  const clock = useRef(0);
+  const shownRequest = useRef(0);
+  const changed = useRef(new Map<string, { at: number; installed: boolean }>());
+
   const fetchCatalog = useCallback(async () => {
+    const asked = ++clock.current;
     try {
       const res = await fetch("/api/store/catalog", { headers: { Accept: "application/json" } });
       const ct = res.headers.get("content-type") ?? "";
       if (res.ok && ct.includes("application/json")) {
         const data = await res.json();
         if (Array.isArray(data)) {
+          if (asked < shownRequest.current) return true; // a newer answer is already shown
+          shownRequest.current = asked;
           const normalized: CatalogApp[] = data.map((a: Record<string, unknown>) => ({
             id: String(a.id),
             name: String(a.name ?? a.id),
@@ -73,7 +82,10 @@ export function useStoreData() {
           // Merge homelab apps: only add those not already in the catalog
           const catalogIds = new Set(normalized.map((a) => a.id));
           const extra = HOMELAB_APPS.filter((a) => !catalogIds.has(a.id));
-          setApps([...normalized, ...extra]);
+          setApps([...normalized, ...extra].map((a) => {
+            const change = changed.current.get(a.id);
+            return change && change.at > asked ? { ...a, installed: change.installed } : a;
+          }));
           setOffline(false);
           setLoading(false);
           return true;
@@ -137,12 +149,14 @@ export function useStoreData() {
   useEffect(() => { if (hydrated.current) saveFilter(userId, profileId, { devices: selectedDevices, backends: selectedBackends }); }, [selectedDevices, selectedBackends, userId, profileId]);
 
   const handleInstall = useCallback((id: string) => {
+    changed.current.set(id, { at: ++clock.current, installed: true });
     setApps((prev) => prev.map((a) => a.id === id ? { ...a, installed: true } : a));
     refreshInstalled(id);
     emitAppEvent(APP_INSTALLED, id);
   }, [refreshInstalled]);
 
   const handleUninstall = useCallback((id: string) => {
+    changed.current.set(id, { at: ++clock.current, installed: false });
     setApps((prev) => prev.map((a) => a.id === id ? { ...a, installed: false } : a));
     refreshInstalled(id);
   }, [refreshInstalled]);
