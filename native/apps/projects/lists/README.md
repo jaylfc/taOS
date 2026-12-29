@@ -53,6 +53,8 @@ and the entries of the chosen list in their stored order, each with a done box.
   `tests/tst_projects_lists_edit.cpp` (partial writes, the one editor, a refused edit or rename, and the phone),
   and `tests/tst_projects_lists_order.cpp` (dragging, phone Move menu and filter, QSettings persistence, pending
   rows, hidden middle neighbour, list switch during reorder, and rapid queued moves).
+  `tests/test_fake_lists.py` checks the fake itself: a write it still holds when the next test reseeds is
+  answered 410 and changes nothing.
 
 ## Routes
 

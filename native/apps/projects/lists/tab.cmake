@@ -8,3 +8,5 @@ taos_projects_tab_test(lists tests/tst_projects_lists.cpp)
 taos_projects_tab_test(lists_late tests/tst_projects_lists_late.cpp)
 taos_projects_tab_test(lists_edit tests/tst_projects_lists_edit.cpp)
 taos_projects_tab_test(lists_order tests/tst_projects_lists_order.cpp)
+# The fake controller itself: a write it still holds must not reach the next test's data.
+add_test(NAME apps_tst_projects_lists_fake COMMAND python3 -B ${CMAKE_CURRENT_LIST_DIR}/tests/test_fake_lists.py)
