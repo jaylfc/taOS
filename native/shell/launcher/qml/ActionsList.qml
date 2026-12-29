@@ -82,10 +82,9 @@ Item {
             }
             Text { id: chev; anchors.right: parent.right; anchors.rightMargin: Style.space(16); anchors.verticalCenter: parent.verticalCenter
                    text: ad.isGroup ? "\u203A" : ""; color: Style.textTertiary; font.family: Style.fontStack; font.pixelSize: Style.fontSize + 6 }
-            MouseArea {
+            HoverArea {
                 anchors.fill: parent
-                hoverEnabled: true
-                onEntered: Launcher.menu.setActionIndex(ad.index)
+                onPointAt: Launcher.menu.setActionIndex(ad.index)
                 onClicked: { Launcher.menu.setActionIndex(ad.index); Launcher.menuEnter() }
                 Accessible.ignored: true
             }

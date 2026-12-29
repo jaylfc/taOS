@@ -33,6 +33,16 @@ QString Fmt::rate(double bps)
     return trimmedNumber(bps / (1024.0 * 1024 * 1024), 2) + u" GB/s"_s;
 }
 
+QString Fmt::netRate(double bytesPerSecond)
+{
+    const double bits = std::max(0.0, bytesPerSecond) * 8;
+    if (bits < 1e5)
+        return QString::number(qRound64(bits / 1e3)) + u" kbit/s"_s;
+    if (bits < 1e9)
+        return trimmedNumber(bits / 1e6, 1) + u" Mbit/s"_s;
+    return trimmedNumber(bits / 1e9, 2) + u" Gbit/s"_s;
+}
+
 QString Fmt::mb(double v)
 {
     if (v < 0 || std::isnan(v))
@@ -312,6 +322,9 @@ QVariantList Fmt::mergeLoaded(const QVariantList &local, const QVariantList &wor
                 QVariantMap row;
                 row[u"backend"_s] = backend;
                 row[u"host"_s] = str(w, u"name"_s);
+                for (const QString &k : {u"device_id"_s, u"device_name"_s, u"is_controller"_s, u"platform"_s})
+                    if (w.contains(k))
+                        row[k] = w.value(k);
                 if (mv.typeId() == QMetaType::QString) {
                     row[u"name"_s] = mv.toString();
                     row[u"purpose"_s] = QString();

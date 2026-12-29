@@ -715,4 +715,35 @@ TestCase {
         compare(acceptsInputMethod(l.Window.activeFocusItem), true)
         verify(l.Window.activeFocusItem.objectName !== "focus-sink")
     }
+    function test_scrim_keeps_contrast_over_pure_white_wallpaper() {
+        var l = make({})
+        var wp = one(l, "lock-wallpaper")
+        var scrim = one(l, "lock-wallpaper-scrim")
+        var wpIdx = -1, scrimIdx = -1
+        for (var i = 0; i < l.children.length; i++) {
+            if (l.children[i] === wp) wpIdx = i
+            if (l.children[i] === scrim) scrimIdx = i
+        }
+        verify(scrimIdx > wpIdx, "scrim is drawn above lock-wallpaper")
+
+        // Built-in wallpaper: 25% #0B0B0C layer.
+        l.hasOwnWallpaper = false
+        compare(scrim.color, Qt.color("#400B0B0C"), "built-in uses 25% scrim")
+
+        // Theme's own picture: strong layer (#AD0B0B0C), >= 4.5 over pure white with solid #EDEDEE ink.
+        l.hasOwnWallpaper = true
+        compare(scrim.color, Qt.color("#AD0B0B0C"), "theme-own uses strong scrim")
+        function lin(x) { return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4) }
+        var base = 20.0 / 255.0
+        var afterWp = base * 0.45 + 1.0 * 0.55
+        var a = scrim.color.a
+        var bg = afterWp * (1.0 - a) + scrim.color.r * a
+        var bgLum = lin(bg)
+        var inkLum = lin(0xED / 255.0)
+        verify((inkLum + 0.05) / (bgLum + 0.05) >= 4.5, "lock ink contrast >= 4.5 over pure white")
+
+        // Switching back to built-in restores 25% scrim.
+        l.hasOwnWallpaper = false
+        compare(scrim.color, Qt.color("#400B0B0C"), "switching back restores 25% scrim")
+    }
 }

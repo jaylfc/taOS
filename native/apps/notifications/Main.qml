@@ -13,17 +13,23 @@ import Taos.Apps 1.0
 // kept current by the shared event stream.
 TaosWindow {
     id: win
-    width: 480
-    height: 720
+    width: 1000
+    height: 800
     minimumWidth: 360
     minimumHeight: 460
     title: qsTr("Notifications")
     objectName: "notificationsWindow"
 
     readonly property bool signedIn: Taos.session.state === Session.SignedIn
+    property bool closingForClear: false
     property alias feed: feed
     property string toastText: ""
     property bool toastIsError: false
+    readonly property bool phone: Look.phoneRoom(width)
+    property bool undoShown: false
+    property bool historyOpen: false
+    readonly property bool clearPillOn: clearPill.item !== null && clearPill.item.enabled
+    readonly property bool filtered: feed.levelFilter !== "" || feed.sourceFilter !== "" || feed.unreadOnly
     connectionText: Taos.client.connectionState === Client.Reconnecting ? qsTr("Can't reach the controller. Retrying.") : ""
 
     NotificationFeed {
@@ -34,12 +40,68 @@ TaosWindow {
         onOpenAppRequested: (appId, props) => win.showToast(qsTr("Opening %1").arg(appId.replace("my.taos.", "")), false)
     }
 
+    Timer {
+        id: closeForClearTimer
+        interval: 3000
+        repeat: false
+        running: false
+        onTriggered: finishClose()
+    }
+    Connections {
+        target: feed
+        // The bar is shown and hidden here, so that the focus can be read before Undo goes:
+        // it moves on to the filter button, never to nowhere.
+        function onClearPendingChanged() {
+            const show = feed.clearPending > 0
+            const had = undoButton.activeFocus
+            const reason = undoButton.visualFocus ? Qt.TabFocusReason : Qt.PopupFocusReason
+            win.undoShown = show
+            if (!show && had) filterButton.forceActiveFocus(reason)
+        }
+        function onClearFinished() {
+            if (closingForClear) {
+                finishClose()
+            }
+        }
+    }
+
+    // The window is already hidden here, and closing a hidden window does not end the program.
+    function finishClose() {
+        closingForClear = false
+        closeForClearTimer.stop()
+        win.close()
+        Qt.quit()
+    }
+
+    onClosing: (close) => {
+        if (closingForClear) {
+            close.accepted = false
+        } else if (feed.clearPending > 0) {
+            close.accepted = false
+            closingForClear = true
+            visible = false
+            closeForClearTimer.restart()
+            feed.flushClear()
+        }
+    }
+
     function showToast(text, isError) {
         toastText = text
         toastIsError = isError
         toastTimer.restart()
     }
     Timer { id: toastTimer; interval: 4000; onTriggered: win.toastText = "" }
+
+    function openHistory(byKeys) {
+        historyOpen = true
+        historyPage.opened(byKeys)
+    }
+    function closeHistory(byKeys) {
+        historyOpen = false
+        historyButton.forceActiveFocus(byKeys ? Qt.TabFocusReason : Qt.PopupFocusReason)
+    }
+    // signed out: the next person must not see these
+    onSignedInChanged: if (!signedIn) { historyOpen = false; historyPage.forget() }
 
     Backdrop { anchors.fill: parent }
 
@@ -48,112 +110,105 @@ TaosWindow {
     ColumnLayout {
         anchors.fill: parent
         anchors.topMargin: win.connectionText.length > 0 ? 32 : 0
-        visible: win.signedIn
+        visible: win.signedIn && !win.historyOpen
         spacing: 0
 
-        // ---- header ----------------------------------------------------------------
-        GlassPanel {
+        // ---- the head: on the page, as wide as the list -------------------------------
+        // One line. When the title at its smallest size does not fit beside the buttons
+        // (a narrow window, a wide font, a long word), the buttons go to a line below.
+        Item {
             Layout.fillWidth: true
-            Layout.preferredHeight: header.implicitHeight + 24
-            strong: true
-            radius: 0
-            edgeTop: false
-            border.width: 0
-            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Look.hairline }
-            ColumnLayout {
-                id: header
-                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 16 }
-                spacing: 10
+            Layout.preferredHeight: head.height + 14
+            // never shown: how wide the title is at the smallest size it may take
+            TaosText {
+                id: titleSmallest
+                visible: false
+                text: pageTitle.text
+                font.pixelSize: pageTitle.minimumPixelSize
+                font.weight: pageTitle.font.weight
+                Accessible.ignored: true
+            }
+            GridLayout {
+                id: head
+                objectName: "filterColumn"
+                readonly property real titleNeeds: pageTitle.Layout.leftMargin + Math.ceil(titleSmallest.implicitWidth) + 1
+                                                   + (pausedChip.visible ? pausedChip.implicitWidth + titleLine.spacing : 0)
+                readonly property bool twoLines: width < titleNeeds + columnSpacing + actions.implicitWidth
+                x: (parent.width - width) / 2
+                y: 8
+                width: Math.min(parent.width - 24, 680)
+                columns: twoLines ? 1 : 2
+                columnSpacing: 8
+                rowSpacing: 6
                 RowLayout {
+                    id: titleLine
                     Layout.fillWidth: true
                     spacing: 8
-                    Glyph { name: "bell"; size: 18; color: Look.textSecondary }
                     TaosText {
+                        id: pageTitle
+                        objectName: "pageTitle"
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: implicitWidth
+                        Layout.leftMargin: win.phone ? 8 : 4
                         text: qsTr("Notifications")
-                        font.pixelSize: Look.heading - 2
-                        font.weight: Font.DemiBold
+                        font.pixelSize: win.phone ? Look.phoneTitle : 26
+                        font.weight: Font.Bold
+                        // beside the buttons in a small window: smaller, never cut (then two lines)
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: Look.cardTitle
                         Accessible.ignored: false
                         Accessible.role: Accessible.Heading
                         Accessible.name: text
+                        Accessible.description: feed.unreadCount > 0 ? qsTr("%1 unread").arg(feed.unreadCount) : ""
                     }
-                    Rectangle {
-                        visible: feed.unreadCount > 0
-                        implicitWidth: Math.max(20, countText.implicitWidth + 12)
-                        height: 20; radius: 10
-                        color: Look.raised
-                        border.width: 1; border.color: Look.hairline
-                        Accessible.role: Accessible.StaticText
-                        Accessible.name: qsTr("%1 unread").arg(feed.unreadCount)
-                        TaosText { id: countText; anchors.centerIn: parent; text: feed.unreadCount
-                                   font.pixelSize: Look.caption; font.weight: Font.DemiBold; color: Look.text }
-                    }
-                    Item { Layout.fillWidth: true }
                     Chip {
+                        id: pausedChip
                         objectName: "pausedChip"
                         visible: feed.running && feed.loaded && !feed.live
                         text: qsTr("paused")
                         tone: "warning"
                         accessibleName: qsTr("live updates paused")
                     }
+                    Item { Layout.fillWidth: true }
                 }
-                // filters
-                Flow {
-                    id: filters
-                    Layout.fillWidth: true
-                    spacing: 6
-                    visible: feed.totalCount > 0 || feed.levelFilter !== "" || feed.sourceFilter !== "" || feed.unreadOnly
-                    component Pill: C.AbstractButton {
-                        id: pill
-                        property string tone: "neutral"
-                        implicitHeight: 24
-                        implicitWidth: pillLabel.implicitWidth + 20
-                        hoverEnabled: true
-                        focusPolicy: Qt.StrongFocus
-                        Accessible.role: Accessible.CheckBox
-                        Accessible.name: text
-                        Accessible.checked: checked
-                        background: Rectangle {
-                            radius: 12
-                            color: pill.checked ? pill.tone === "neutral" ? Look.selection : Look.tint(Look.tone(pill.tone), 0.18)
-                                 : pill.hovered ? Look.hover : Look.field
-                            border.width: pill.visualFocus ? 2 : 1
-                            border.color: pill.visualFocus ? Look.focusRing
-                                        : pill.checked ? (pill.tone === "neutral" ? Look.accent : Look.tint(Look.tone(pill.tone), 0.5)) : Look.hairline
-                            Behavior on color { ColorAnimation { duration: Look.fast } }
-                        }
-                        contentItem: TaosText {
-                            id: pillLabel
-                            text: pill.text
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                            font.pixelSize: Look.small
-                            font.weight: Font.Medium
-                            color: pill.checked ? Look.text : Look.textSecondary
+                RowLayout {
+                    id: actions
+                    Layout.alignment: Qt.AlignRight
+                    spacing: 8
+                    // on a phone this is a line of the menu
+                    Loader {
+                        id: clearPill
+                        active: !win.phone
+                        visible: active
+                        sourceComponent: PillButton {
+                            objectName: "clearAll"
+                            big: true
+                            text: win.filtered ? qsTr("Clear these") : qsTr("Clear all")
+                            enabled: feed.clearableCount > 0
+                            // while the bar is shown, Undo is the next stop
+                            KeyNavigation.tab: win.undoShown ? undoButton : null
+                            onClicked: {
+                                const byKeys = visualFocus   // read first: the pill goes off and loses it
+                                feed.clearAll()
+                                if (byKeys && win.undoShown) undoButton.forceActiveFocus(Qt.TabFocusReason)
+                            }
                         }
                     }
-                    Pill { objectName: "filterAll"; text: qsTr("All"); checked: feed.levelFilter === ""
-                           onClicked: feed.levelFilter = "" }
-                    Pill { objectName: "filterInfo"; text: qsTr("Info"); tone: "info"; checked: feed.levelFilter === "info"
-                           onClicked: feed.levelFilter = feed.levelFilter === "info" ? "" : "info" }
-                    Pill { objectName: "filterSuccess"; text: qsTr("Success"); tone: "success"; checked: feed.levelFilter === "success"
-                           onClicked: feed.levelFilter = feed.levelFilter === "success" ? "" : "success" }
-                    Pill { objectName: "filterWarning"; text: qsTr("Warning"); tone: "warning"; checked: feed.levelFilter === "warning"
-                           onClicked: feed.levelFilter = feed.levelFilter === "warning" ? "" : "warning" }
-                    Pill { objectName: "filterError"; text: qsTr("Error"); tone: "error"; checked: feed.levelFilter === "error"
-                           onClicked: feed.levelFilter = feed.levelFilter === "error" ? "" : "error" }
-                    Pill { objectName: "filterUnread"; text: qsTr("Unread"); checked: feed.unreadOnly
-                           onClicked: feed.unreadOnly = !feed.unreadOnly }
-                }
-                TaosCombo {
-                    id: sourceCombo
-                    objectName: "sourceFilter"
-                    visible: filters.visible && feed.sources.length > 1
-                    Layout.fillWidth: true
-                    implicitHeight: 28
-                    accessibleName: qsTr("Filter by source")
-                    model: [qsTr("All sources")].concat(feed.sources)
-                    currentIndex: Math.max(0, model.indexOf(feed.sourceFilter))
-                    onActivated: (i) => feed.sourceFilter = i === 0 ? "" : model[i]
+                    RoundButton {
+                        id: historyButton
+                        objectName: "earlierButton"
+                        glyph: "clock"
+                        accessibleName: qsTr("History")
+                        onClicked: win.openHistory(visualFocus)
+                    }
+                    RoundButton {
+                        id: filterButton
+                        objectName: "filterButton"
+                        glyph: "filter"
+                        primary: win.filtered
+                        accessibleName: win.filtered ? qsTr("Show only some, on") : qsTr("Show only some")
+                        onClicked: { filterMenu.byKeyboard = visualFocus; filterMenu.open() }
+                    }
                 }
             }
         }
@@ -173,11 +228,12 @@ TaosWindow {
                 visible: count > 0
                 clip: true
                 contentWidth: width
-                contentHeight: stack.height + 20
+                contentHeight: stack.height + 20 + (undoBar.visible ? undoBar.height + 16 : 0)
                 boundsBehavior: Flickable.StopAtBounds
                 Accessible.role: Accessible.List
                 Accessible.name: qsTr("Notifications")
                 C.ScrollBar.vertical: C.ScrollBar {
+                    interactive: Look.phoneRoom(Window.width) ? false : undefined
                     active: true
                     policy: C.ScrollBar.AsNeeded
                     contentItem: Rectangle {
@@ -193,14 +249,30 @@ TaosWindow {
                 }
                 Column {
                     id: stack
+                    objectName: "notificationStack"
                     y: 10
-                    width: list.width
+                    x: (list.width - width) / 2
+                    width: Math.min(Math.max(list.width - 24, 0), 680)
+                    spacing: 8
                     move: Transition { NumberAnimation { properties: "y"; duration: Look.base; easing.type: Easing.OutCubic } }
+                    function regroup() {
+                        let last = ""
+                        for (let i = 0; i < rowRepeater.count; i++) {
+                            const it = rowRepeater.itemAt(i)
+                            if (!it) continue
+                            it.heading = it.group !== last ? it.group : ""
+                            last = it.group
+                        }
+                    }
                     Repeater {
                         id: rowRepeater
                         model: feed.model
+                        onItemAdded: Qt.callLater(stack.regroup)
+                        onItemRemoved: Qt.callLater(stack.regroup)
                         delegate: NotificationRow {
                             store: feed
+                            onIndexChanged: Qt.callLater(stack.regroup)
+                            onGroupChanged: Qt.callLater(stack.regroup)
                             onFocusNeighbour: (delta) => {
                                 const it = rowRepeater.itemAt(index + delta)
                                 if (!it) return
@@ -218,29 +290,33 @@ TaosWindow {
                 text: qsTr("Loading...")
                 color: Look.textTertiary
             }
-            EmptyState {
+            TaosText {
                 objectName: "emptyState"
                 anchors.centerIn: parent
                 visible: list.count === 0 && feed.loaded && feed.totalCount === 0 && feed.errorText === ""
-                glyph: "bell"
-                title: qsTr("No notifications")
-                detail: qsTr("Agent requests, updates and alerts show up here.")
+                text: qsTr("No new notifications")
+                font.pixelSize: Look.body
+                color: Look.textSecondary
             }
-            ColumnLayout {
+            RowLayout {
                 anchors.centerIn: parent
                 spacing: 12
                 visible: list.count === 0 && feed.loaded && feed.totalCount > 0
-                EmptyState { glyph: "filter"; title: qsTr("Nothing matches"); detail: qsTr("No notification fits these filters.")
-                             Layout.alignment: Qt.AlignHCenter }
-                TaosButton { Layout.alignment: Qt.AlignHCenter; text: qsTr("Clear filters")
-                             onClicked: { feed.levelFilter = ""; feed.sourceFilter = ""; feed.unreadOnly = false } }
+                TaosText { text: qsTr("Nothing here with this filter"); color: Look.textSecondary }
+                PillButton {
+                    objectName: "showEverything"
+                    big: true
+                    text: qsTr("Show everything")
+                    onClicked: { feed.levelFilter = ""; feed.sourceFilter = ""; feed.unreadOnly = false }
+                }
             }
             ColumnLayout {
                 objectName: "errorState"
                 anchors.centerIn: parent
                 spacing: 12
                 visible: list.count === 0 && feed.errorText !== ""
-                EmptyState { glyph: "alert"; tone: "error"; title: qsTr("Can't load notifications"); detail: feed.errorText
+                EmptyState { glyph: "alert"; tone: "error"; title: qsTr("Can't load notifications")
+                             detail: qsTr("Check that your home server is on and connected, then try again.")
                              Layout.alignment: Qt.AlignHCenter }
                 TaosButton { Layout.alignment: Qt.AlignHCenter; text: qsTr("Try again"); glyph: "history"; onClicked: feed.refresh() }
             }
@@ -254,37 +330,61 @@ TaosWindow {
                            font.pixelSize: Look.caption; color: Look.warning }
             }
         }
+    }
 
-        // ---- footer ----------------------------------------------------------------
-        GlassPanel {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 52
-            strong: true
-            radius: 0
-            border.width: 0
-            Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: Look.hairline }
-            RowLayout {
-                anchors { fill: parent; leftMargin: 12; rightMargin: 12 }
-                spacing: 8
-                TaosButton {
-                    objectName: "markAllRead"
-                    visible: feed.totalCount > 0
-                    glyph: "checks"; text: qsTr("Mark all read")
-                    enabled: feed.unreadCount > 0
-                    onClicked: feed.markAllRead()
-                }
-                TaosButton {
-                    objectName: "clearAll"
-                    visible: feed.totalCount > 0
-                    glyph: "trash"; text: qsTr("Clear all")
-                    onClicked: feed.clearAll()
-                }
-                Item { Layout.fillWidth: true }
-                TaosButton {
-                    objectName: "viewHistory"
-                    glyph: "history"; text: qsTr("View history"); variant: "primary"
-                    onClicked: feed.requestOpen("my.taos.notification-history")
-                }
+    EarlierPage {
+        id: historyPage
+        anchors.fill: parent
+        anchors.topMargin: win.connectionText.length > 0 ? 32 : 0
+        visible: win.signedIn && win.historyOpen
+        store: feed
+        phone: win.phone
+        onBack: (byKeys) => win.closeHistory(byKeys)
+    }
+
+    FilterMenu {
+        id: filterMenu
+        store: feed
+        button: filterButton
+        undo: undoButton
+        sheet: win.phone
+    }
+
+    // what was just cleared can be taken back until it is sent
+    Rectangle {
+        id: undoBar
+        objectName: "undoBar"
+        // it belongs to the list: not over the history
+        visible: win.signedIn && win.undoShown && !win.historyOpen
+        anchors { bottom: parent.bottom; bottomMargin: 16; horizontalCenter: parent.horizontalCenter }
+        width: undoRow.implicitWidth + 24
+        height: undoRow.implicitHeight + 12
+        radius: height / 2
+        color: Look.raised
+        border.width: 1
+        border.color: Look.glassStroke
+        RowLayout {
+            id: undoRow
+            anchors.centerIn: parent
+            spacing: 16
+            TaosText {
+                objectName: "undoText"
+                Layout.leftMargin: 8
+                text: feed.clearPending === 1 ? qsTr("1 cleared") : qsTr("%1 cleared").arg(feed.clearPending)
+                Accessible.ignored: false
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
+            }
+            PillButton {
+                id: undoButton
+                objectName: "undoClear"
+                // after Clear all, then on along the head; the pill leads here, so the
+                // ordinary Tab round does not stop here a second time
+                focusPolicy: win.clearPillOn ? Qt.ClickFocus : Qt.StrongFocus
+                KeyNavigation.tab: win.clearPillOn ? historyButton : null
+                big: true
+                text: qsTr("Undo")
+                onClicked: feed.undoClear()
             }
         }
     }
@@ -295,7 +395,7 @@ TaosWindow {
         visible: opacity > 0
         opacity: win.toastText !== "" ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Look.base } }
-        anchors { bottom: parent.bottom; bottomMargin: 66; horizontalCenter: parent.horizontalCenter }
+        anchors { bottom: parent.bottom; bottomMargin: undoBar.visible ? undoBar.height + 24 : 16; horizontalCenter: parent.horizontalCenter }
         width: Math.min(parent.width - 32, toastLabel.implicitWidth + 28)
         height: 34; radius: 17
         color: Look.raised

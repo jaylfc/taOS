@@ -8,6 +8,8 @@
 //   taos-session sso                 the desktop session service: acquire at login, renew, release on stop
 //
 // Exit status: 0 signed in (or done), 1 signed out / refused, 2 controller unreachable, 3 bad usage.
+// `sso` stopped by SIGTERM or SIGINT releases the session and then ends BY that signal: exit 0 means "nothing to
+// serve here" to its supervisor, which would not start it again.
 // The session lives in $XDG_RUNTIME_DIR/taos/session (directory 0700, file 0600). The token is never
 // printed, never taken from argv or the environment, and never logged.
 #include <QCoreApplication>
@@ -33,8 +35,8 @@ QTextStream &out()
     return s;
 }
 constexpr int kTimeoutMs = 15000;
-std::atomic<bool> g_stop{false};
-void onSignal(int) { g_stop = true; }
+std::atomic<int> g_stop{0};          // the signal that asked us to stop
+void onSignal(int sig) { g_stop = sig; }
 // exit() before the event loop runs does nothing, and the token source may answer inside start().
 void finish(int code) { QMetaObject::invokeMethod(QCoreApplication::instance(), [code] { QCoreApplication::exit(code); }, Qt::QueuedConnection); }
 } // namespace
@@ -106,6 +108,10 @@ int main(int argc, char **argv)
         sso.run();
         const int rc = app.exec();
         sso.stop();
+        if (const int sig = g_stop) {
+            std::signal(sig, SIG_DFL);
+            std::raise(sig);
+        }
         return rc != 0 ? rc : code;
     }
 

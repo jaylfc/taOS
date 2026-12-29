@@ -58,12 +58,16 @@ void GpuPage::runJson(const QStringList &args, int gen, const std::function<void
 void GpuPage::loadAppGroups(int gen)
 {
     m_groupNames.clear();
+    m_groupMemory.clear();
     m_localCards.clear();
     m_groupPlacements = {};
     m_placementVerb = false;
     runJson({u"groups"_s, u"--json"_s}, gen, [this](const QJsonObject &o) {
-        for (const QJsonValue &v : o.value(u"groups"_s).toArray())
-            m_groupNames.insert(v.toObject().value(u"name"_s).toString(), v.toObject().value(u"display_name"_s).toString());
+        for (const QJsonValue &v : o.value(u"groups"_s).toArray()) {
+            const QJsonObject g = v.toObject();
+            m_groupNames.insert(g.value(u"name"_s).toString(), g.value(u"display_name"_s).toString());
+            m_groupMemory.insert(g.value(u"name"_s).toString(), g.value(u"default_memory"_s).toString());
+        }
     });
     runJson({u"list"_s, u"--json"_s}, gen, [this](const QJsonObject &o) {
         for (const QJsonValue &v : o.value(u"apps"_s).toArray()) {
@@ -72,6 +76,7 @@ void GpuPage::loadAppGroups(int gen)
             if (Subject *s = find(GP::kGroupApp, a.value(u"id"_s).toString())) {
                 s->group = a.value(u"group"_s).toString();
                 s->asksCompute = a.value(u"grants"_s).toObject().value(u"gpu_compute"_s).toBool();
+                s->manifestLimit = a.value(u"memory_limit"_s).toString();
             }
         }
     });
@@ -86,8 +91,10 @@ void GpuPage::takeGroupApps()
 {
     // Run once every answer is in: the stored settings name cards by PCI address, the page by uuid.
     for (Subject &s : m_subjects)
-        if (s.kind == GP::kGroupApp)
+        if (s.kind == GP::kGroupApp) {
             s.choice = GP::parseGroupAppPlacement(m_groupPlacements.value(s.id).toObject(), m_localCards);
+            s.defaultRamMib = GP::defaultRamMib(s.manifestLimit, m_groupMemory.value(s.group));
+        }
 }
 
 QString GpuPage::labelOf(const Subject &s) const
@@ -125,6 +132,8 @@ QString GpuPage::groupAppSentence(const Subject &s, const GP::Choice &c, int rem
     QString out = !s.asksCompute ? GP::memoryOnlyEffect(s.name, c.ramLimitMib)
                 : m_localCards.isEmpty() ? GP::unknownCardEffect(s.name, c.ramLimitMib)
                                          : GP::effectSentence(s.name, s.kind, c, m_devices);
+    if (s.asksCompute && c.ramLimitMib <= 0 && s.defaultRamMib > 0)
+        out += u' ' + tr("Its app group has no memory limit.");
     if (removedLimitMib > 0)
         out += u' ' + tr("Its memory limit of %1 is removed.").arg(GP::sizeGb(removedLimitMib));
     return out;
@@ -164,14 +173,23 @@ void GpuPage::applyGroupApp(const GP::Choice &c)
         return;
     }
     const Subject *s = find(GP::kGroupApp, m_openId);
+    // The page speaks of the limit that holds. One that is the default is no setting of the app's own, and a setting
+    // that is left as it was stays.
+    GP::Choice own = c;
+    if (s && c.ramLimitMib == s->ramMib())
+        own.ramLimitMib = s->choice.ramLimitMib;
+    else if (s && c.ramLimitMib == s->defaultRamMib)
+        own.ramLimitMib = -1;
+    else if (c.ramLimitMib <= 0)
+        own.ramLimitMib = GP::kNoLimit;
     QStringList missing;
-    const QStringList args = GP::groupAppArgs(m_openId, c, s && s->asksCompute, m_localCards, &missing);
+    const QStringList args = GP::groupAppArgs(m_openId, own, s && s->asksCompute, m_localCards, &missing);
     if (!missing.isEmpty()) {
         setApplyResult(false, tr("A chosen card is not available to apps on this computer: taOS can only hand a card to an "
                                  "app group when this computer's graphics driver names it. Nothing was changed."));
         return;
     }
-    runAppGroups(args, c);
+    runAppGroups(args, own);
 }
 
 void GpuPage::storedNotApplied(const GP::Choice &c, const QString &why)

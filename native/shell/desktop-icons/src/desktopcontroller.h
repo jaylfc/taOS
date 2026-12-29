@@ -12,6 +12,7 @@
 #include "desktopitems.h"
 #include "desktopview.h"
 #include "grid.h"
+#include "iconwatch.h"
 #include "iconsettings.h"
 
 class DesktopModel;
@@ -20,6 +21,7 @@ class DesktopModel;
 // process; each output's DesktopModel lays the same items out on its own grid. QML reaches it as `Desk`.
 class DesktopController : public QObject {
     Q_OBJECT
+    Q_PROPERTY(int iconRevision READ iconRevision NOTIFY iconsChanged)
     Q_PROPERTY(bool enabled READ enabled NOTIFY settingsChanged)
     // The icons layer is mapped: enabled in its own settings AND the shared desktop view is "icons" (not "overview").
     Q_PROPERTY(bool active READ active NOTIFY settingsChanged)
@@ -76,10 +78,13 @@ public:
     // The running desktop's agent verbs (local socket): select, menu, rename, properties, reload.
     bool handleCommand(const QString &line, QString *reply);
 
+    int iconRevision() const { return taos::IconWatch::revision(); }
+
 public slots:
     void refresh();
 
 signals:
+    void iconsChanged();
     void itemsChanged();
     void settingsChanged();
     void menuRequested(const QString &output, qreal x, qreal y, const QStringList &keys);

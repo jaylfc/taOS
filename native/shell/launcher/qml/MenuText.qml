@@ -61,11 +61,10 @@ Item {
                         font.capitalization: Style.upperTitles ? Font.AllUppercase : Font.MixedCase
                         Behavior on color { ColorAnimation { duration: Style.reduceMotion ? 0 : 120 } }
                     }
-                    MouseArea {
+                    HoverArea {
                         anchors.fill: parent
-                        hoverEnabled: true
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
-                        onEntered: Launcher.menu.hover("pinned", fav.index)
+                        onPointAt: Launcher.menu.hover("pinned", fav.index)
                         onClicked: (e) => { if (e.button === Qt.RightButton) Launcher.menu.openContextFor("pinned", fav.index); else Launcher.menu.activate("pinned", fav.index) }
                         onPressAndHold: Launcher.menu.openContextFor("pinned", fav.index)
                         Accessible.ignored: true

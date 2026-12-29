@@ -25,5 +25,5 @@ taos-client = { path = "../taos-client" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 serde = "1"
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "io-util"] }
 

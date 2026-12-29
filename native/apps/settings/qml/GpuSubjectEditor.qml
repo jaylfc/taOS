@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
-import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
+import Taos.Apps 1.0
 import Taos.Settings 1.0
-import Taos.Style 1.0
 
 // Where one app, engine, model or app in an app group runs: any card (the default) or the cards chosen, a memory limit under
 // Advanced, and the sentence that says what the choice does. Apply asks first (GpuConfirm) and never restarts.
@@ -27,11 +26,13 @@ Column {
     property bool limitOn: false
     property string ramGb: ""
     property string localError: ""
+    // The field shows GB with one decimal, the limit itself is in MiB: 12345 MiB is shown as 12.1.
+    function gbText(mib) { return String(Math.round(mib / 1024 * 10) / 10) }
     function load() {
         draftAny = subj.anyCard !== false
         draftGpus = (subj.gpus || []).slice()
         limitOn = (subj.ramLimitMib || -1) > 0
-        ramGb = limitOn ? String(Math.round(subj.ramLimitMib / 1024 * 10) / 10) : ""
+        ramGb = limitOn ? gbText(subj.ramLimitMib) : ""
         localError = ""
     }
     onSubjChanged: load()
@@ -39,6 +40,9 @@ Column {
 
     readonly property int ramMib: {
         if (!limitOn || !subj.ramCapApplies) return -1
+        // still the limit that holds, or the default, as shown: that exact one, not the rounded number
+        const shown = [subj.ramLimitMib, subj.ramDefaultMib].find(m => m > 0 && gbText(m) === ramGb.trim())
+        if (shown !== undefined) return shown
         const v = Number(ramGb.trim())
         return isFinite(v) && v > 0 ? Math.round(v * 1024) : 0   // 0: not a valid number yet
     }
@@ -73,18 +77,16 @@ Column {
     width: parent ? parent.width : 400
     spacing: 24
 
-    Group {
-        SRow {
+    SettingGroup {
+        SettingRow {
             settingId: "gpu.runsOn"
             unavailable: !ed.hasCards || !ed.cardsChoosable
             note: !ed.cardsChoosable ? (ed.subj.cardsNote || "")
                 : !ed.gpu.probeAvailable ? qsTr("taOS could not read the cards just now.")
                 : ed.cards.length === 0 ? qsTr("There is no graphics card to choose.") : ""
-            Segmented {
+            Choice {
                 objectName: "gpuMode"
                 label: qsTr("Runs on")
-                fill: ed.compact
-                width: ed.compact ? 220 : implicitWidth
                 options: [{ value: "any", label: qsTr("Any card") }, { value: "pick", label: qsTr("Choose cards") }]
                 current: ed.draftAny ? "any" : "pick"
                 onPicked: (v) => {
@@ -100,8 +102,8 @@ Column {
             implicitHeight: tiles.implicitHeight + 32
             Flow {
                 id: tiles
-                x: 16; y: 16
-                width: parent.width - 32
+                x: 18; y: 16
+                width: parent.width - 36
                 spacing: 12
                 Repeater {
                     model: ed.cards
@@ -123,16 +125,14 @@ Column {
     Rectangle {
         width: parent.width
         height: effectRow.implicitHeight + 28
-        radius: 10
-        color: TaosStyle.raised
-        border.width: 1
-        border.color: TaosStyle.hairline
+        radius: Look.radiusGroup
+        color: Look.card
         RowLayout {
             id: effectRow
-            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 14 }
+            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 18 }
             spacing: 10
-            Icon { name: "about"; size: 18; color: TaosStyle.accent; Layout.alignment: Qt.AlignTop }
-            Txt {
+            Glyph { name: "info"; size: 18; stroke: 2; color: Look.accent; Layout.alignment: Qt.AlignTop }
+            BodyText {
                 objectName: "gpuEffect"
                 Layout.fillWidth: true
                 text: ed.effectText
@@ -142,11 +142,11 @@ Column {
         }
     }
 
-    Group {
-        SRow {
+    SettingGroup {
+        SettingRow {
             title: qsTr("Advanced")
             description: qsTr("Memory limit, graphics memory budget, combining cards.")
-            Btn {
+            PillButton { big: true;
                 objectName: "gpuAdvanced"
                 function toggle() { ed.advancedOpen = !ed.advancedOpen }
                 text: ed.advancedOpen ? qsTr("Hide") : qsTr("Show")
@@ -155,19 +155,25 @@ Column {
             }
         }
     }
-    Group {
+    SettingGroup {
         visible: ed.advancedOpen
-        footnote: qsTr("None is the default: no limit beyond what the computer has.")
-        SRow {
+        footnote: ed.subj.ramDefaultMib > 0
+            ? qsTr("%1 GB is the default. Switch the limit off to let the app group use all the memory the computer has.").arg(ed.gbText(ed.subj.ramDefaultMib))
+            : qsTr("None is the default: no limit beyond what the computer has.")
+        SettingRow {
             settingId: "gpu.memory"
             unavailable: !ed.subj.ramCapApplies
             note: ed.subj.ramCapApplies ? (ed.subj.kind === "groupapp" ? qsTr("Applies to the whole app group: it holds the largest limit any of its apps asks for.") : "")
                 : ed.subj.kind === "groupapp" ? (ed.subj.cardsNote || "")
                 : qsTr("Coming later for engines and apps: only models and apps in app groups can be limited today.")
-            Toggle {
+            TaosSwitch {
                 label: qsTr("Limit memory")
                 checked: ed.limitOn
-                onFlipped: (on) => { ed.limitOn = on; ed.localError = "" }
+                onFlipped: (on) => {
+                    ed.limitOn = on
+                    ed.localError = ""
+                    if (on && ed.ramGb === "" && ed.subj.ramDefaultMib > 0) ed.ramGb = ed.gbText(ed.subj.ramDefaultMib)
+                }
             }
             GpuField {
                 visible: ed.limitOn
@@ -177,41 +183,41 @@ Column {
                 onEdited: (t) => { ed.ramGb = t; ed.localError = "" }
             }
         }
-        SRow {
+        SettingRow {
             title: qsTr("Graphics memory budget")
             note: qsTr("Coming later: reserve part of a card's memory for this.")
             unavailable: true
             GpuField { objectName: "vramBudget"; enabled: false; placeholderText: qsTr("None"); label: qsTr("Graphics memory budget") }
         }
-        SRow {
+        SettingRow {
             title: qsTr("Combine memory")
             note: qsTr("Coming later: let one model spread across the chosen cards as if they were one.")
             unavailable: true
-            Toggle { objectName: "combineMemory"; enabled: false; label: qsTr("Combine memory") }
+            TaosSwitch { objectName: "combineMemory"; enabled: false; label: qsTr("Combine memory") }
         }
     }
 
-    Txt {
+    BodyText {
         width: parent.width
         visible: text.length > 0
         text: ed.localError.length ? ed.localError : (ed.gpu.applyError.length ? ed.gpu.applyError : ed.gpu.applyNotice)
-        color: ed.localError.length || ed.gpu.applyError.length ? TaosStyle.danger : TaosStyle.ok
+        color: ed.localError.length || ed.gpu.applyError.length ? Look.danger : Look.success
         Accessible.role: Accessible.AlertMessage
         Accessible.name: text
     }
     Flow {
         width: parent.width
         spacing: 8
-        Btn {
+        PillButton { big: true;
             objectName: "gpuApply"
-            kind: "accent"
+            variant: "primary"
             text: ed.gpu.busy ? qsTr("Applying...") : qsTr("Apply...")
             enabled: ed.dirty && !ed.gpu.busy
             onClicked: ed.requestApply()
         }
-        Btn {
+        PillButton { big: true;
             text: qsTr("Reset to any card")
-            enabled: !ed.gpu.busy && (ed.subj.anyCard === false || (ed.subj.ramLimitMib || -1) > 0)
+            enabled: !ed.gpu.busy && (ed.subj.anyCard === false || ed.subj.ramIsSet === true)
             onClicked: ed.confirmRequested("reset", ed.gpu.resetEffect())
         }
     }

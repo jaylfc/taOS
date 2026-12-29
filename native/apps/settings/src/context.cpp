@@ -3,20 +3,32 @@
 
 #include <QAbstractItemModel>
 #include <QAccessible>
+#include <QFont>
+#include <QGuiApplication>
+#include <QStandardPaths>
+#include <QUrl>
 
+#include "inputdevices.h"
 #include "shortcuts.h"
 
 using namespace Qt::StringLiterals;
 
 namespace TaosSettings {
 
+bool SettingsContext::toastsInstalled() const { return !QStandardPaths::findExecutable(u"taos-toasts"_s).isEmpty(); }
+
 SettingsContext::SettingsContext(const Options &o, QObject *parent)
     : QObject(parent), m_catalog(), m_nav(&m_catalog), m_style(&m_theme),
       m_dock(o.dockPath.isEmpty() ? DockSettings::defaultPath() : o.dockPath, o.watch),
+      m_notifications(o.notificationsPath.isEmpty() ? ToastSettings::defaultPath() : o.notificationsPath, o.watch),
       m_desktop(o.desktopPath.isEmpty() ? DesktopSettings::defaultPath() : o.desktopPath, o.watch),
       m_power(o.powerPath.isEmpty() ? PowerSettings::defaultPath() : o.powerPath, o.watch, o.supplyRoot, o.lockCommand),
-      m_bus(QDBusConnection::systemBus()), m_about(o.osRoot, o.storagePath), m_dbus(o.useDbus)
+      m_bus(QDBusConnection::systemBus()), m_about(o.osRoot, o.storagePath), m_updates(o.updates), m_dbus(o.useDbus)
 {
+    // Inter is the taOS face: ask for it wherever a text names no family of its own (the title bar)
+    QFont font = QGuiApplication::font();
+    font.setFamilies({u"Inter"_s, u"Noto Sans"_s, u"DejaVu Sans"_s});
+    QGuiApplication::setFont(font);
     // Catalog: the first-party sections and settings.
     {
         std::unique_ptr<Catalog> built(Catalog::withBuiltins());
@@ -25,6 +37,7 @@ SettingsContext::SettingsContext(const Options &o, QObject *parent)
         for (const SettingEntry &s : built->settingList())
             m_catalog.addSetting(s);
     }
+    m_catalog.setShortcutsApply(keyboardShortcutsApply);
     m_nav.navigate(m_catalog.sectionList().first().id);
     connect(&m_nav, &Navigator::subjectRequested, &m_gpu, &GpuPage::selectToken);
 
@@ -47,6 +60,11 @@ SettingsContext::SettingsContext(const Options &o, QObject *parent)
         backend = m_ownAudio.get();
     }
     m_audio = std::make_unique<Audio>(backend);
+    // Sounds: the same engine the bar runs, so the slider here gives the same feedback as the keys do.
+    m_soundSettings = std::make_unique<SoundSettings>(o.soundSettingsPath);
+    m_soundCatalog = std::make_unique<SoundCatalog>(o.soundRoots, o.soundDataHome, o.soundCacheHome);
+    m_sounds = std::make_unique<SoundEngine>(backend, m_soundSettings.get(), m_soundCatalog.get());
+    connect(m_audio.get(), &Audio::personChangedVolume, m_sounds.get(), &SoundEngine::volumeChangedByPerson);
 
     if (!o.dbusAddress.isEmpty())
         m_bus = QDBusConnection::connectToBus(o.dbusAddress, u"taos-settings-net"_s);
@@ -65,6 +83,23 @@ SettingsContext::SettingsContext(const Options &o, QObject *parent)
 SettingsContext::~SettingsContext() = default;
 
 QVariantList SettingsContext::shortcuts() const { return shellShortcuts(); }
+
+QVariantMap SettingsContext::modePreview(const QString &variant) const
+{
+    const ThemeDef *def = m_themes->catalog().find(m_themes->themeId());
+    if (!def || def->variants.isEmpty())
+        return {};
+    const ThemeDef shown = applyOptions(*def, m_themes->requested().options.value(def->id));
+    const QString v = shown.hasVariant(variant) ? variant : shown.variants.first();
+    const TokenSet colours = shown.colors.value(v);
+    const ResolvedWallpaper rw = resolveWallpaper(m_themes->requested(), shown, m_themes->wallpaperCatalog());
+    const QString file = !rw.file.isEmpty() ? rw.file : m_themes->wallpaperCatalog().previewFile(rw.id, v);
+    return {{u"ground"_s, colours[ThemeTokens::Ground]},
+            {u"surface"_s, colours[ThemeTokens::Surface]},
+            {u"accent"_s, colours[ThemeTokens::Accent]},
+            {u"text"_s, colours[ThemeTokens::Text]},
+            {u"wallpaper"_s, file.isEmpty() ? QString() : QUrl::fromLocalFile(file).toString()}};
+}
 
 void SettingsContext::setNetworkActive(bool on)
 {

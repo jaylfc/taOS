@@ -7,6 +7,7 @@ import "../qml"
 Item {
     id: scene
     property string overlay: ""
+    property string wallpaper: ""
     property real sx: 0
     property real sy: 0
     property real sw: 100
@@ -18,14 +19,22 @@ Item {
     property string tipDetail: ""
     Rectangle {
         anchors.fill: parent
+        visible: scene.wallpaper === ""
         gradient: Gradient {
             GradientStop { position: 0.0; color: Theme.dark ? "#33425e" : "#9fb4d6" }
             GradientStop { position: 1.0; color: Theme.dark ? "#1b2233" : "#d8e2f2" }
         }
     }
-    // two stand-in windows
-    Rectangle { x: 120; y: 90; width: 560; height: 340; radius: 10; color: Theme.surface; border.width: 1; border.color: Theme.hairline }
-    Rectangle { x: 360; y: 200; width: 520; height: 320; radius: 10; color: Theme.raised; border.width: 1; border.color: Theme.hairline }
+    Image {
+        anchors.fill: parent
+        visible: scene.wallpaper !== ""
+        source: scene.wallpaper !== "" ? "file://" + scene.wallpaper : ""
+        fillMode: Image.PreserveAspectCrop
+        smooth: true
+    }
+    // two stand-in windows (only when no wallpaper is requested)
+    Rectangle { visible: scene.wallpaper === ""; x: 120; y: 90; width: 560; height: 340; radius: 10; color: Theme.surface; border.width: 1; border.color: Theme.hairline }
+    Rectangle { visible: scene.wallpaper === ""; x: 360; y: 200; width: 520; height: 320; radius: 10; color: Theme.raised; border.width: 1; border.color: Theme.hairline }
     Dock { visible: scene.overlay !== "taskbar-menu"; x: scene.sx; y: scene.sy; width: scene.sw; height: scene.sh }
     Taskbar { visible: scene.overlay === "taskbar-menu"; x: 0; y: scene.height - Theme.taskbarHeight; width: scene.width; height: Theme.taskbarHeight }
     Tip {   // the hover tooltip, where DockManager::showTip puts it: centred on the item, 6 px above the strip

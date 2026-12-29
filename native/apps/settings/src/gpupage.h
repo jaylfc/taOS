@@ -92,6 +92,10 @@ private:
         GpuPlacement::Choice choice;
         QString group;             // an app in an app group: its group
         bool asksCompute = false;  // ... and whether it asks for a CUDA card (the gpu-compute grant)
+        QString manifestLimit;     // ... the memory limit its manifest asks for ("none": no limit)
+        int defaultRamMib = -1;    // ... and the limit it gets with no setting of its own (-1: none)
+        // the limit that holds now: its own, or the default
+        int ramMib() const { return choice.ramLimitMib == -1 ? defaultRamMib : choice.ramLimitMib > 0 ? choice.ramLimitMib : -1; }
     };
     Taos::Client *client() const;
     void loadAppGroups(int gen);
@@ -118,6 +122,7 @@ private:
     QString m_appGroups;
     QHash<QString, QString> m_localCards;     // uuid -> PCI address of this computer's NVIDIA cards
     QHash<QString, QString> m_groupNames;     // group -> display name
+    QHash<QString, QString> m_groupMemory;    // group -> its default memory limit ("8GiB", empty: none)
     QJsonObject m_groupPlacements;            // taos-appgroups placement get: {app: {gpus, memory}}
     bool m_placementVerb = false;             // placement get answered: this taos-appgroups has the verb
     QString m_groupFilter;

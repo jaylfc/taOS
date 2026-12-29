@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import Taos.Style 1.0
+import Taos.Apps 1.0
 import Taos.Activity 1.0
 
 // The recovery action's dialog: confirm, running, done (per-unit results) and
@@ -20,14 +20,14 @@ Popup {
     closePolicy: phase === ActivityEngine.RestartRunning ? Popup.NoAutoClose : Popup.CloseOnEscape
     onPhaseChanged: { if (phase !== ActivityEngine.RestartIdle) open(); else close() }
     onClosed: if (eng && eng.restartPhase !== ActivityEngine.RestartIdle) eng.dismissRestart()
-    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Pal.dur(160) } }
-    exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Pal.dur(120) } }
-    Overlay.modal: Rectangle { color: TaosStyle.scrim }
+    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Look.base } }
+    exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Look.fast } }
+    Overlay.modal: Rectangle { color: Look.scrim }
     background: Rectangle {
-        radius: 16
-        color: TaosStyle.raised
+        radius: Look.radiusAsk
+        color: Look.raised
         border.width: 1
-        border.color: Pal.hairline
+        border.color: Look.glassStroke
     }
     function unitLabel(u) { return u.replace(/\.service$/, "") }
 
@@ -40,18 +40,18 @@ Popup {
             visible: dlg.phase === ActivityEngine.RestartConfirm
             spacing: 12
             Layout.fillWidth: true
-            Txt { text: qsTr("Restart AI services?"); font.pixelSize: 15; font.weight: Font.DemiBold; Accessible.role: Accessible.Heading }
-            Txt {
+            TaosText { text: qsTr("Restart AI services?"); font.pixelSize: Look.title; font.weight: Font.DemiBold; Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text }
+            TaosText {
                 Layout.fillWidth: true
                 text: dlg.eng ? dlg.eng.restartSummary() : ""
-                wrapMode: Text.WordWrap; elide: Text.ElideNone
-                color: TaosStyle.textSecondary
+                wrapMode: Text.WordWrap
+                color: Look.textSecondary
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 spacing: 8
-                GlassButton { text: qsTr("Cancel"); onClicked: dlg.eng.dismissRestart() }
-                GlassButton { text: qsTr("Restart"); prominent: true; danger: true; focus: true; onClicked: dlg.eng.confirmRestart() }
+                PillButton { big: true; text: qsTr("Cancel"); onClicked: dlg.eng.dismissRestart() }
+                PillButton { big: true; text: qsTr("Restart"); variant: "primary"; focus: true; onClicked: dlg.eng.confirmRestart() }
             }
         }
         // running
@@ -59,7 +59,7 @@ Popup {
             visible: dlg.phase === ActivityEngine.RestartRunning
             spacing: 12
             BusyIndicator { running: parent.visible; implicitWidth: 28; implicitHeight: 28 }
-            Txt { text: qsTr("Restarting AI services…"); color: TaosStyle.textSecondary }
+            TaosText { text: qsTr("Restarting AI services…"); color: Look.textSecondary }
             Accessible.role: Accessible.StaticText
             Accessible.name: qsTr("Restarting AI services")
         }
@@ -73,19 +73,19 @@ Popup {
             readonly property var results: res.results || []
             readonly property var failed: res.failed || []
             readonly property var restarted: res.restarted || []
-            Txt {
-                font.pixelSize: 15; font.weight: Font.DemiBold
-                Accessible.role: Accessible.Heading
+            TaosText {
+                font.pixelSize: Look.title; font.weight: Font.DemiBold
+                Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text
                 text: done.res.status === "noop" ? qsTr("Nothing to restart")
                     : done.failed.length === 0 ? qsTr("AI services restarted")
                     : done.restarted.length > 0 ? qsTr("Some AI services restarted") : qsTr("Could not restart AI services")
-                color: done.failed.length === 0 ? Pal.ok : Pal.warn
+                color: done.failed.length === 0 ? Look.success : Look.warning
             }
-            Txt {
+            TaosText {
                 visible: done.res.status === "noop"
                 Layout.fillWidth: true
-                wrapMode: Text.WordWrap; elide: Text.ElideNone
-                color: TaosStyle.textSecondary
+                wrapMode: Text.WordWrap
+                color: Look.textSecondary
                 text: done.res.detail || qsTr("No managed AI backends are installed on this node.")
             }
             ColumnLayout {
@@ -101,39 +101,39 @@ Popup {
                         spacing: 10
                         Accessible.role: Accessible.ListItem
                         Accessible.name: dlg.unitLabel(modelData.unit) + ", " + (modelData.ok ? qsTr("restarted") : (modelData.detail || qsTr("failed")))
-                        Txt { text: modelData.ok ? "✓" : "✗"; color: modelData.ok ? Pal.ok : Pal.crit; font.weight: Font.Bold }
-                        Txt { text: dlg.unitLabel(modelData.unit); Layout.fillWidth: true; color: TaosStyle.textSecondary }
-                        Txt {
+                        TaosText { text: modelData.ok ? "✓" : "✗"; color: modelData.ok ? Look.success : Look.danger; font.weight: Font.Bold }
+                        TaosText { text: dlg.unitLabel(modelData.unit); Layout.fillWidth: true; color: Look.textSecondary }
+                        TaosText {
                             text: modelData.ok ? qsTr("restarted") : (modelData.detail || qsTr("failed"))
-                            font.pixelSize: 11; color: modelData.ok ? Pal.ok : Pal.warn
+                            font.pixelSize: Look.caption; color: modelData.ok ? Look.success : Look.warning
                             Layout.maximumWidth: 220
                         }
                     }
                 }
             }
-            Txt {
+            TaosText {
                 visible: done.failed.length > 0
                 Layout.fillWidth: true
-                wrapMode: Text.WordWrap; elide: Text.ElideNone
-                font.pixelSize: 12; color: TaosStyle.textTertiary
-                text: qsTr("Some services could not be restarted automatically. They may need permissions this device has not granted yet.")
+                wrapMode: Text.WordWrap
+                font.pixelSize: Look.small; color: Look.textTertiary
+                text: qsTr("Some services could not be restarted automatically. They may need permissions %1 has not granted yet.").arg(dlg.eng ? dlg.eng.controllerLabel : qsTr("Controller"))
             }
-            GlassButton { text: qsTr("Close"); Layout.alignment: Qt.AlignRight; focus: true; onClicked: dlg.eng.dismissRestart() }
+            PillButton { big: true; text: qsTr("Close"); Layout.alignment: Qt.AlignRight; focus: true; onClicked: dlg.eng.dismissRestart() }
         }
         // error
         ColumnLayout {
             visible: dlg.phase === ActivityEngine.RestartError
             spacing: 12
             Layout.fillWidth: true
-            Txt { text: qsTr("Restart failed"); font.pixelSize: 15; font.weight: Font.DemiBold; color: Pal.crit; Accessible.role: Accessible.Heading }
-            Txt {
+            TaosText { text: qsTr("Restart failed"); font.pixelSize: Look.title; font.weight: Font.DemiBold; color: Look.danger; Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text }
+            TaosText {
                 Layout.fillWidth: true
                 text: dlg.eng ? dlg.eng.restartError : ""
-                wrapMode: Text.WordWrap; elide: Text.ElideNone
-                color: TaosStyle.textSecondary
-                Accessible.role: Accessible.AlertMessage
+                wrapMode: Text.WordWrap
+                color: Look.textSecondary
+                Accessible.ignored: false; Accessible.role: Accessible.AlertMessage; Accessible.name: text
             }
-            GlassButton { text: qsTr("Close"); Layout.alignment: Qt.AlignRight; focus: true; onClicked: dlg.eng.dismissRestart() }
+            PillButton { big: true; text: qsTr("Close"); Layout.alignment: Qt.AlignRight; focus: true; onClicked: dlg.eng.dismissRestart() }
         }
     }
 }

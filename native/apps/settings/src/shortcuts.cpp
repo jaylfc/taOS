@@ -20,6 +20,7 @@ QVariantList shellShortcuts()
         {"Super + Up", QT_TR_NOOP("Make the window full size")},
         {"Super + Shift + Up", QT_TR_NOOP("Make the window fullscreen")},
         {"Super + Shift + T", QT_TR_NOOP("Switch this workspace between desktop and tiling")},
+        {"Super + Shift + N", QT_TR_NOOP("Move the keyboard to the notifications")},
         {"Volume keys", QT_TR_NOOP("Louder, quieter and mute")},
         {"Microphone key", QT_TR_NOOP("Mute the microphone")},
     };

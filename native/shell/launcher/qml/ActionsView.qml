@@ -62,10 +62,9 @@ Item {
                 font.weight: Font.Medium
                 Accessible.ignored: true
             }
-            MouseArea {
+            HoverArea {
                 anchors.fill: parent
-                hoverEnabled: true
-                onPositionChanged: Launcher.setActionIndex(ai.index)
+                onPointAt: Launcher.setActionIndex(ai.index)
                 onClicked: Launcher.runActionAt(ai.index)
                 Accessible.ignored: true
             }

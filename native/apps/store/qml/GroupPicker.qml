@@ -16,6 +16,12 @@ ColumnLayout {
     property var suggested: ({})
     signal picked(string group)
     spacing: 6
+    // On a phone the 44 px reaches of a field or row and the small button under it must not overlap. `half` is how far
+    // an item's reach goes past its drawn edge; `room` what to add to the `between` px already there. A desktop gets 0.
+    function half(item) { return Math.max(0, (Look.minHit - item.height) / 2) }
+    function room(upper, lower, between) {
+        return Look.phoneRoom(Window.width) ? Math.max(0, Math.ceil(half(upper) + half(lower) - between)) : 0
+    }
     readonly property var existing: engine && engine.revision >= 0 ? engine.appGroups().filter(g => g.name !== root.exclude) : []
     // the suggested group is listed even before it exists ("new"): choosing it makes the install create it
     readonly property bool suggestedIsNew: !!suggested && !!suggested.name && existing.every(g => g.name !== suggested.name)
@@ -96,6 +102,8 @@ ColumnLayout {
         visible: !root.naming
         text: qsTr("New group…"); glyph: "plus"; variant: "ghost"; compact: true
         objectName: "newGroupButton"
+        // under the group rows, which are 44 px themselves: only the button's own reach needs room
+        Layout.topMargin: Look.phoneRoom(Window.width) ? Math.max(0, Math.ceil(root.half(this) - root.spacing)) : 0
         accessibleName: qsTr("Make a new app group")
         onClicked: { root.naming = true; nameField.text = ""; nameField.forceActiveFocus() }
     }
@@ -113,12 +121,14 @@ ColumnLayout {
             onAccepted: if (createButton.enabled) createButton.clicked()
         }
         TaosText {
+            id: creatingLine
             Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: Look.small; color: Look.textSecondary
             visible: root.work.state === "creating"
             text: root.work.text ? root.work.text : ""
             Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
         }
         TaosText {
+            id: failedLine
             Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: Look.small; color: Look.danger
             visible: root.work.state === "failed"
             text: root.work.text ? root.work.text : ""
@@ -126,6 +136,9 @@ ColumnLayout {
         }
         RowLayout {
             spacing: 8
+            // what already lies between the field and the buttons: the gap, and a status line when one shows
+            Layout.topMargin: root.room(nameField, createButton, 6 + (creatingLine.visible ? creatingLine.height + 6 : 0)
+                                                                  + (failedLine.visible ? failedLine.height + 6 : 0))
             TaosButton {
                 id: createButton
                 objectName: "createGroupButton"

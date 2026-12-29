@@ -92,6 +92,7 @@ C.Popup {
         TaosCheck {
             id: iconCheck
             objectName: "iconCheck"
+            Layout.topMargin: Look.phoneRoom(Window.width) ? 8 : 0
             Layout.leftMargin: 20; Layout.rightMargin: 20
             text: qsTr("Use the site's own icon when it can be fetched")
             checked: true

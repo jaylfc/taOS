@@ -65,6 +65,7 @@ Flickable {
         // Filter bar + search
         Flow {
             Layout.fillWidth: true
+            Layout.topMargin: Look.phoneRoom(Window.width) ? 6 : 0
             spacing: Look.space3
 
             Segmented {

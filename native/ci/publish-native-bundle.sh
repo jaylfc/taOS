@@ -73,5 +73,16 @@ cp "$archive" "$bundle/$dated_name"
 (cd "$bundle" && sha256sum "$dated_name" >"$dated_name.sha256")
 notes="Auto-built native desktop bundle from $sha. Relocatable /opt/taos runtime (Qt 6.12); the netinst first boot downloads native-latest, verifies the sha256 and unpacks it into /. The source archives of the GPL libraries the bundle carries are attached here (see opt/taos/apps/licenses/SOURCES.txt in the bundle)."
 publish "$rolling" "Native desktop bundle (rolling)" "$archive" "$archive.sha256" "$bundle/manifest.tsv"
+# the update manifest (update_manifest.py) and the session package it names, when this build has them
+extra=""
+for f in "$bundle/taos-desktop-session-$short.deb" "$bundle/update-manifest.json" "$bundle/update-manifest.sigstore.json"; do
+    [ ! -f "$f" ] || extra="$extra $f"
+done
 # the per-commit release keeps each build, and its sources, downloadable
-publish "$prefix$short" "Native desktop bundle $prefix$short" "$bundle/$dated_name" "$bundle/$dated_name.sha256"
+# shellcheck disable=SC2086
+publish "$prefix$short" "Native desktop bundle $prefix$short" "$bundle/$dated_name" "$bundle/$dated_name.sha256" $extra
+# desktops read the manifest from the rolling release, so it moves there LAST, once everything it names exists,
+# and only with an attestation: an unattested build leaves the last verified manifest where it is
+if [ -f "$bundle/update-manifest.sigstore.json" ]; then
+    release upload "$rolling" "$bundle/update-manifest.json" "$bundle/update-manifest.sigstore.json" --clobber
+fi

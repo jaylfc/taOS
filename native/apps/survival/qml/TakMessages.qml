@@ -18,6 +18,8 @@ ColumnLayout {
     Connections { target: root.tak; function onChanged() { root.askRadios() } }
     NetworkFilter { Layout.fillWidth: true; Layout.margins: Look.space3; Layout.bottomMargin: 0 }
     C.ScrollView {
+        C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+        C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
         Layout.fillWidth: true; Layout.fillHeight: true
         contentWidth: availableWidth
         clip: true

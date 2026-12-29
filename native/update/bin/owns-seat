@@ -1,0 +1,9 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""owns-seat USER: exit 0 only when USER alone owns the active session on seat0 (asked by the polkit rule)."""
+import sys
+
+sys.path.insert(0, "/usr/lib/taos/update")
+from taos_update.caller import owns_seat  # noqa: E402
+
+sys.exit(0 if len(sys.argv) == 2 and owns_seat(sys.argv[1]) else 1)

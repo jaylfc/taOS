@@ -17,7 +17,7 @@ Item {
     Image {
         id: glyph
         anchors.fill: parent
-        source: s.name === "" ? "" : "image://desktopicon/" + (s.full ? "" : "sym:") + encodeURIComponent(s.name)
+        source: s.name === "" ? "" : "image://desktopicon/" + (s.full ? "" : "sym:") + encodeURIComponent(s.name) + (Desk.iconRevision ? "?r=" + Desk.iconRevision : "")
         sourceSize: Qt.size(s.width * 2, s.height * 2)
         smooth: true
         visible: s.full

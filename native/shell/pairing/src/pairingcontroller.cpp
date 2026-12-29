@@ -264,10 +264,13 @@ void PairingController::answered(int status, QByteArray body)
     // inactive for it, as for any new request.
     if (m_view != Hidden && forUs && id != m_req.id && !m_approved) {
         const bool replaced = m_view == Open && !m_late;
+        const QString name = m_req.name, address = m_req.address;
         clear();
         show(o);
-        if (replaced) {
-            m_message = tr("A newer request replaced the previous one.");
+        m_guardUntil = QDateTime::currentMSecsSinceEpoch() + m_o.guardMs;
+        // The same device asking again just gets its new code: a sentence about it reads as "this is the old one".
+        if (replaced && (name != m_req.name || address != m_req.address)) {
+            m_message = tr("This is a new request. The earlier one has ended.");
             Q_EMIT changed();
         }
         return;
@@ -367,7 +370,7 @@ bool PairingController::expired() const
 
 void PairingController::approve()
 {
-    if (m_view == Open && m_req.scanned)
+    if (m_view == Open && m_req.scanned && QDateTime::currentMSecsSinceEpoch() >= m_guardUntil)
         decide(true);
 }
 
@@ -389,7 +392,7 @@ void PairingController::setShareTasks(bool on)
 
 void PairingController::deny()
 {
-    if (m_view == Open)
+    if (m_view == Open && QDateTime::currentMSecsSinceEpoch() >= m_guardUntil)
         decide(false);
 }
 

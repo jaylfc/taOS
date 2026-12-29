@@ -1,0 +1,121 @@
+# The native desktop updater (`taos-desktop-update`)
+
+What Settings > Software update drives. Python standard library only; installed in `/usr/lib/taos/update`
+by the `taos-update` package. It is the desktop provider of the planned updates engine.
+
+## What may be installed
+
+Only a build our CI attested: `update-manifest.json` with a GitHub build attestation of
+`.github/workflows/native.yml` at `refs/heads/native`, trigger `push`, checked with cosign against
+`trusted_root.json` (the public Sigstore roots; works offline). The predicate type and subject are checked by
+`verify.py` itself because cosign 2.5.0 does not enforce `--type`. A build number at or below the installed one
+is never offered or installed. There is no unsigned install.
+
+## Modules
+
+| File | Job |
+|---|---|
+| `config.py` | fixed origin and paths; no caller or environment variable changes them |
+| `manifest.py`, `verify.py`, `fetch.py` | what is offered, whether it is ours, downloading it |
+| `check.py`, `status.py` | the read-only verbs, `installed.json`, `state.json`, `history.jsonl` |
+| `apply.py`, `switch.py` | install and go back as one journalled transaction; `recover` at boot |
+| `layout.py`, `unpack.py` | version folders, adoption, local pieces; the safe unpacker |
+| `temperature.py` | pacing against the drive's own warning temperature |
+| `restart.py`, `prove.py` | restart only the shell pieces and check them; try local pieces and the login screen first |
+| `session.py`, `repair.py`, `components.py` | the session package (dpkg's `/opt/taos/kwin`) and the component list |
+| `signins.py` | which starts count as a failed sign-in: reading greetd's own log lines and the judgement on them |
+| `caller.py`, `cli.py`, `polkit/`, `systemd/` | who may call, the verbs, the recovery unit |
+
+## What is restarted
+
+The shell pieces with a supervisor, except the one-shot ones (`taos-session`, `taos-plugins`, `taos-setup`,
+`taos-polkit-agent`): a clean exit is final for those, so they are neither restarted nor waited for and change
+over at the next sign-in. `taos-session sso` stopped by a signal ends by that signal, so it is started again.
+
+## Disk and layout
+
+`/opt/taos/versions/<sha7>-<build>/{shell,apps,qt}`, `/opt/taos/current` points at one, `/opt/taos/{shell,apps,qt}` point
+into `current`. The first update moves a hand or package install into this shape; a file is shared (hard linked) only when root
+owns it and nobody else can write it, anything else is copied as root's own, so no user keeps a way into a verified
+version. Links outside the version folders are saved and put back as links; the
+original folders are kept in `/opt/taos/pre-update`. A first install that does not go through (failed check,
+full disk, pieces that do not start, power cut) puts those folders back under their own names. A saved copy beside a program (`taos-bar.before-pairing`) is carried and never run. Files a release never shipped (local pieces) are carried
+into the next version. A version folder that is current, previous or has a program running from it is never removed
+or written again (a second try takes `-2`); folders named by commit alone, from before, keep working. `/etc/taos`, home folders and anything dpkg lists are never written file by file.
+
+## The component list
+
+`installed.json` keeps the list each version shipped. A list of the person's own is kept at the next update and gets
+only pieces that are new since that list, so one they removed stays removed.
+
+## Before the switch
+
+The login screen (`/opt/taos/greeter`) is not part of a version but loads `/opt/taos/qt`. Its `--demo` is run
+offscreen against the new Qt, as `nobody` in a folder only `nobody` can write, for 5 seconds; if it ends or logs a Qt error nothing is changed.
+
+## Who may call
+
+`pkexec taos-desktop-update install <commit>` and `... back`: no password for a member of `sudo` whose session
+is the active one on seat0 (`polkit/49-taos-update.rules`, asking `owns-seat`); an administrator password for
+anyone else. There is no other verb that changes anything except `recover`, which the boot unit runs.
+
+## A desktop that does not have it yet
+
+The ISO and `distro/setup.sh` install the `taos-update` package. For a hand-installed desktop, once, as root:
+`sh first-install.sh taos-update_*_all.deb <commit>`, naming the build you mean to install (40 characters). It
+installs the package and runs the same verified `install` of that commit and no other; there is no second route.
+Both show apt's plan first, never remove a package, skip Recommends and wait for another apt. A failed first install
+takes `taos-update` out again, but the packages apt added for it stay installed. Over ssh there is no seat: the shell pieces to restart are found by the supervisors' pid
+files under `/run/user/*/taos-shell` (the only user running them, else the owner of the seat0 session).
+A "Set up updates" button for other machines is designed and not built.
+
+`taos-polkit-agent` starts the password window without the taOS Qt variables and, on Wayland, names the Wayland
+platform (ukui-polkit otherwise asks for X11). A first install refuses when it cannot read the new component list
+or cannot find the running desktop. `first-install.sh` refreshes the package lists before it installs.
+
+## Way back and limits
+
+A cut-off package step is finished with `dpkg --configure` of `taos-desktop-session` (and what it was waiting for)
+only, keeping changed config files and asking nothing; another broken package on the machine blocks nothing. If the
+session package itself cannot be configured, everything else is put back, the run fails and the history says so; the
+next update installs it anew (over a half set up copy of the same version with `dpkg -i`, which apt cannot do).
+
+Going back after a failure puts `current` back first, leaves alone what already matches, and tries every other step
+even when one fails (full disk, `dpkg` timing out). The journal stays until all are done; `recover` at the next start,
+or the next try, does the rest. Each finished switch keeps the last three undo folders and removes the older ones, so
+the folder a cut left half done still has what it needs and the rest do not pile up. "Go back" pressed again after a
+cut that already finished the go back says it is back on the earlier version, not that there is no earlier version.
+
+"Go back" goes one version. With nobody signed in (no shell piece that the earlier version has is running; one-shot
+pieces do not count) there is nothing to restart or check: it switches anyway, also over ssh as root, says "Nobody was
+signed in, so it starts at the next sign-in", and a cut in the middle is finished, not undone. A signed-out Go back
+starts no trial and ends a pending one. An update still needs a running desktop.
+A running piece that the version being started has no program for is left running and not waited for, in either
+direction; it ends at sign-out. An install refuses, before the switch, when such a piece is still in the new
+component list: the update would otherwise pass with a piece the person still expects to run and cannot restart. A
+new session package applies at the next sign-in; `taos-kwin-session` says when one
+started the desktop, and a package that lacks that line is refused. If nobody's desktop starts in the
+two boots after it, every file the old or new package lists (and all of `/opt/taos/kwin`) is put back. The boot
+guard puts the session files, the files outside the version folders, `/opt/taos/current` and the record from before
+the change back, newest txn first, and removes the guard last, so a cut is repeated at the next boot. Only the
+sign-in of the user whose desktop was updated counts (the file must be theirs). The trial starts before the change is
+committed, and a second change before anyone signs in keeps the copy from before the first. "Go back" goes on the
+same trial as an update, but only when the sign-in file then installed can report a sign-in; session files from before
+the updater cannot (nor can a missing or unreadable one), so nothing is put on trial and the history says so; after a boot has put the files back, "Go back" no longer offers the session files nobody
+could sign in with. The folder the sign-in writes into belongs to that user alone. Going back restores files, not dpkg's version number; the next update therefore installs the session package again even when the number matches.
+A start does not count as a failed sign-in when the system log of that start proves nobody tried: greetd's own
+lines (trusted fields only, `_UID=0` with `_COMM`/`_EXE` greetd, no unit filter so the session scopes' close
+lines are read) show no attempt by the trial's person, and one session greetd opened (the login screen's own,
+or another person's) stayed open ten minutes or more in one piece. A session that never closed, a login screen
+up when the power goes, ends at the last line of that boot; a close is paired with the open of the same
+person, and an open with no close of its own ends at the earliest later close of anybody, never at a longer
+reading. The judge reads the start that just ended (the boot id the guard holds), from the cursor of the
+install's own start on. If the boot id or the cursor could not be read while arming, the guard stores null,
+the log says so, and the start of the install counts; the starts after it are judged as usual. In doubt it
+counts, and at the tenth start the old files come back in any case.
+Windows open during an update keep their version (wrappers and `taos-shell-session` fix the Qt folder at start);
+ones opened before the first update were not pinned and should be reopened.
+
+Tests: `python3 -m pytest native/update/tests` (fake root, fake release server, fake cosign). Add
+`TAOS_UPDATE_PROCESS_TESTS=1` only in a throwaway container: those tests end processes. Run as root there to include
+the test with another user's files.

@@ -42,6 +42,96 @@ private Q_SLOTS:
         signIn();
     }
 
+    // ---- which machine -------------------------------------------------------
+    void sitting(const QString &controller, const QVariant &here)
+    {
+        fake->base({{u"sitting"_s, QJsonObject{{u"controller"_s, controller}, {u"here"_s, QJsonValue::fromVariant(here)}}}});
+    }
+    static QVariantMap named(const ActivityEngine &e, const QString &name)
+    {
+        for (const QVariant &v : e.workers())
+            if (m(v).value(u"name"_s).toString() == name)
+                return m(v);
+        return {};
+    }
+    static QStringList places(const ActivityEngine &e)
+    {
+        QStringList out;
+        for (const QVariant &v : e.loadedModels())
+            out << m(v).value(u"on"_s).toString();
+        out.removeDuplicates();
+        return out;
+    }
+    void start(ActivityEngine &e)
+    {
+        e.setClient(session->client());
+        e.setActive(true);
+        QTRY_COMPARE_WITH_TIMEOUT(e.phase(), int(ActivityEngine::Ready), 8000);
+        QTRY_VERIFY_WITH_TIMEOUT(!e.workers().isEmpty(), 8000);
+    }
+
+    void onAWorkerTheNumbersAreNamedAsTheControllers()
+    {
+        sitting(u"hearth"_s, u"pc"_s);
+        ActivityEngine e;
+        start(e);
+        QTRY_COMPARE(e.controllerLabel(), u"hearth, Controller"_s);
+        QTRY_COMPARE(named(e, u"pc"_s).value(u"label"_s).toString(), u"pc, this computer"_s);
+        QVERIFY(places(e).contains(u"hearth, Controller"_s));
+    }
+
+    void onTheControllerItIsThisComputer()
+    {
+        sitting(u"hearth"_s, u""_s);
+        ActivityEngine e;
+        start(e);
+        QTRY_COMPARE(e.controllerLabel(), u"hearth, Controller, this computer"_s);
+        QCOMPARE(named(e, u"pc"_s).value(u"label"_s).toString(), u"pc"_s);
+    }
+
+    void aWorkerNamedLikeTheControllerIsAnotherMachine()
+    {
+        sitting(u"hearth"_s, u"hearth"_s);
+        fake->act({{u"extra_worker"_s, u"hearth"_s}});
+        ActivityEngine e;
+        start(e);
+        QTRY_COMPARE(named(e, u"hearth"_s).value(u"label"_s).toString(), u"hearth, this computer"_s);
+        QCOMPARE(e.controllerLabel(), u"hearth, Controller"_s);
+    }
+
+    void aRenameShowsWhileTheAppIsOpen()
+    {
+        sitting(u"hearth"_s, u"pc"_s);
+        ActivityEngine e;
+        start(e);
+        QTRY_COMPARE(e.controllerLabel(), u"hearth, Controller"_s);
+        sitting(u"loft"_s, u"pc"_s);
+        e.refresh();
+        QTRY_COMPARE(e.controllerLabel(), u"loft, Controller"_s);
+    }
+
+    void anUnreachableControllerKeepsTheNames()
+    {
+        sitting(u"hearth"_s, u"pc"_s);
+        ActivityEngine e;
+        start(e);
+        QTRY_COMPARE(e.controllerLabel(), u"hearth, Controller"_s);
+        fake->base({{u"fail"_s, QJsonObject{{u"path"_s, u"/api/"_s}, {u"status"_s, 500}, {u"times"_s, 1000}}}});
+        e.refresh();
+        QTest::qWait(500);
+        QCOMPARE(e.controllerLabel(), u"hearth, Controller"_s);
+    }
+
+    void anOldControllerIsCalledController()
+    {
+        ActivityEngine e;
+        start(e);
+        QTest::qWait(300);
+        QCOMPARE(e.controllerLabel(), u"Controller"_s);
+        QCOMPARE(named(e, u"pc"_s).value(u"label"_s).toString(), u"pc"_s);
+        QVERIFY(places(e).contains(u"Controller"_s));
+    }
+
     void firstBatchLoadsEverything()
     {
         ActivityEngine e;
@@ -79,6 +169,36 @@ private Q_SLOTS:
         QVERIFY(found);
         // local rows default to "controller"
         QCOMPARE(m(e.loadedModels().at(0)).value(u"host"_s).toString(), u"controller"_s);
+    }
+
+    void sectionLinesAreEmptyUntilTheirDataArrived()
+    {
+        ActivityEngine e;
+        e.setClient(session->client());
+        for (const QString &k : {u"models"_s, u"jobs"_s, u"devices"_s, u"programs"_s})
+            QCOMPARE(e.lines().value(k).toString(), QString());
+        fake->act({{u"active"_s, 2}});
+        e.setActive(true);
+        QTRY_COMPARE_WITH_TIMEOUT(e.lines().value(u"devices"_s).toString(), u"1 online, 1 unknown"_s, 8000);
+        QTRY_COMPARE_WITH_TIMEOUT(e.lines().value(u"jobs"_s).toString(), u"2 running"_s, 8000);
+        QCOMPARE(e.lines().value(u"models"_s).toString(), u"%1 in memory"_s.arg(e.loadedModels().size()));
+        QCOMPARE(e.lines().value(u"programs"_s).toString(), u"rkllama uses the most memory"_s);
+    }
+
+    void modelStatesFollowRequestEventsAndAreUnknownWhenFiltered()
+    {
+        ModelActivityFeed f;
+        f.setClient(session->client());
+        QVERIFY(f.states().isEmpty());
+        f.setActive(true);
+        QTRY_VERIFY_WITH_TIMEOUT(f.live(), 8000);
+        QTRY_VERIFY_WITH_TIMEOUT(f.states().contains(u"qwen3:4b"_s), 8000);
+        QCOMPARE(m(f.states().value(u"qwen3:4b"_s)).value(u"open"_s).toInt(), 0);
+        QCOMPARE(m(f.states().value(u"qwen3:4b"_s)).value(u"rate"_s).toDouble(), 33.6);
+        fake->act({{u"add_event"_s, QJsonObject{{u"event"_s, u"request.start"_s}, {u"model"_s, u"qwen3:4b"_s}}}});
+        QTRY_COMPARE_WITH_TIMEOUT(m(f.states().value(u"qwen3:4b"_s)).value(u"open"_s).toInt(), 1, 8000);
+        f.setModelFilter(u"bge-m3"_s);
+        QVERIFY(f.states().isEmpty()); // a narrowed list cannot say what every model is doing
     }
 
     void reducedWorkersUseServerStatus()

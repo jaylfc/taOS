@@ -2,6 +2,9 @@
 // Unit tests of the pieces that decide nothing on the controller's behalf but must
 // match the web app exactly: the routing table, the store's ordering and cap and
 // filters, and the JS helpers of the consent component.
+#include <QTemporaryDir>
+
+#include "taosqt/app.h"
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QtTest>
@@ -41,6 +44,39 @@ class TstAppsLogic : public QObject
     }
 
 private Q_SLOTS:
+    // A pairing request and a decision are answered in Decisions: the click goes there, to that item.
+    void pairing_and_decision_rows_route_to_the_item_in_decisions()
+    {
+        const OpenTarget pair = routeFor(u"pair_requests"_s, {{u"platform"_s, u"embedded"_s}, {u"pair_ref"_s, u"ab12"_s}});
+        QCOMPARE(pair.app, u"my.taos.decisions"_s);
+        QCOMPARE(pair.props.value(u"kind"_s).toString(), u"device_pairing"_s);
+        const OpenTarget one = routeFor(u"decisions"_s, {{u"decision_id"_s, u"d-3"_s}});
+        QCOMPARE(one.app, u"my.taos.decisions"_s);
+        QCOMPARE(one.props.value(u"item"_s).toString(), u"d-3"_s);
+    }
+
+    // A second launch must bring the running window forward: asked of the window engine by this process's id.
+    void a_running_app_asks_the_window_engine_to_focus_its_own_window()
+    {
+        QTemporaryDir bin;
+        const QString record = bin.filePath(u"focused"_s);
+        QFile f(bin.filePath(u"taos-window"_s));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("#!/bin/sh\nif [ \"$1\" = list ]; then echo '[{\"id\":3,\"pid\":1},{\"id\":7,\"pid\":"
+                + QByteArray::number(QCoreApplication::applicationPid()) + "}]'; else echo \"$@\" >"
+                + QFile::encodeName(record) + "; fi\n");
+        f.close();
+        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        const QByteArray path = qgetenv("PATH");
+        qputenv("PATH", QFile::encodeName(bin.path()) + ':' + path);
+        Taos::App::focusOwnWindow(this);
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(record).size() > 0, 5000);
+        qputenv("PATH", path);
+        QFile r(record);
+        QVERIFY(r.open(QIODevice::ReadOnly));
+        QCOMPARE(r.readAll(), QByteArray("focus 7\n"));
+    }
+
     void routing_table()
     {
         QCOMPARE(routeFor(u"system.update"_s, {}).app, u"my.taos.settings"_s);
@@ -115,6 +151,46 @@ private Q_SLOTS:
         p.pruneSettled();
         QTRY_COMPARE(p.unreadCount(), 0);
         QCOMPARE(p.rowCount(), 1);
+    }
+
+    void proxy_filters_by_several_sources()
+    {
+        Taos::JsonListModel src(kRoles);
+        src.setRows({row(1, 100, u"auth_requests"_s), row(2, 200, u"decisions"_s), row(3, 300, u"app.installed"_s),
+                     row(4, 400, u"pair_requests"_s), row(5, 500, u"auth_broker"_s)});
+        NotificationProxy p;
+        p.setSourceModelChecked(&src);
+        QTRY_COMPARE(p.rowCount(), 5);
+        p.setFilters({}, u"auth_requests,decisions"_s, false);
+        QTRY_COMPARE(p.rowCount(), 2);
+        QList<int> got;
+        for (int r = 0; r < p.rowCount(); ++r)
+            got << p.index(r, 0).data(p.roleOf("id")).toInt();
+        std::sort(got.begin(), got.end());
+        QCOMPARE(got, (QList<int>{1, 2}));
+        p.setFilters({}, u""_s, false);
+        QTRY_COMPARE(p.rowCount(), 5);
+        p.setFilters({}, u"auth_requests"_s, false);
+        QTRY_COMPARE(p.rowCount(), 1);
+    }
+
+    void hidden_clear_rows_survive_the_refetch()
+    {
+        Taos::JsonListModel src(kRoles);
+        src.setRows({row(1, 100), row(2, 200), row(3, 300)});
+        NotificationProxy p;
+        p.setSourceModelChecked(&src);
+        QTRY_COMPARE(p.rowCount(), 3);
+        p.overlayHide(2, false);              // unsettled: hidden by a clear inside the delay
+        QTRY_COMPARE(p.rowCount(), 2);
+        src.setRows({row(1, 100), row(2, 200), row(3, 300), row(4, 400)});  // the refetch arrives
+        p.pruneSettled();                     // leaves the unsettled hide in place
+        QTRY_COMPARE(p.rowCount(), 3);        // 2 still hidden, 4 shown
+        QList<int> got;
+        for (int r = 0; r < p.rowCount(); ++r)
+            got << p.index(r, 0).data(p.roleOf("id")).toInt();
+        std::sort(got.begin(), got.end());
+        QCOMPARE(got, (QList<int>{1, 3, 4}));
     }
 
     void relative_time_matches_the_web_function()

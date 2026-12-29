@@ -51,6 +51,8 @@ Item {
     }
 
     C.ScrollView {
+        C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+        C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
         anchors.fill: parent
         visible: root.engine.state === "ready"
         contentWidth: availableWidth

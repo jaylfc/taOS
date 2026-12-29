@@ -40,7 +40,7 @@ add_library(taosoverview_core STATIC
     src/shortcuts.cpp src/shortcuts.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../dock/src/desktopentry.cpp)
 target_include_directories(taosoverview_core PUBLIC src ${CMAKE_CURRENT_SOURCE_DIR}/../dock/src)
-target_link_libraries(taosoverview_core PUBLIC taos_common taos_window_core Qt6::Core Qt6::Gui Qt6::Network)
+target_link_libraries(taosoverview_core PUBLIC taos_common taos_iconwatch taos_window_core Qt6::Core Qt6::Gui Qt6::Network)
 target_compile_definitions(taosoverview_core PUBLIC TAOS_OVERVIEW_VERSION="${PROJECT_VERSION}")
 
 qt_add_executable(taos-overview

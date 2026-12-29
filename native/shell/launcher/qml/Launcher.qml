@@ -37,6 +37,8 @@ FocusScope {
 
     Accessible.role: Accessible.Pane
     Accessible.name: qsTr("Launcher")
+    readonly property var win: Window.window
+    onWinChanged: Launcher.pointer.watch(win)
     Component.onCompleted: Launcher.setAccessibleTarget(root)
 
     function dur(ms) { return Style.reduceMotion ? 0 : ms; }

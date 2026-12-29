@@ -1,0 +1,86 @@
+{
+  "greeter_session_opened": {
+    "MESSAGE": "pam_unix(greetd-greeter:session): session opened for user _greetd(uid=103) by _greetd(uid=0)",
+    "_COMM": "greetd",
+    "_EXE": "/usr/sbin/greetd",
+    "_UID": "0",
+    "_SYSTEMD_UNIT": "greetd.service",
+    "_BOOT_ID": "c95494dcb5d14d869213cdff5c0c722f",
+    "__MONOTONIC_TIMESTAMP": "126600431",
+    "__REALTIME_TIMESTAMP": "1798088330981264",
+    "_AUDIT_LOGINUID": "103",
+    "_AUDIT_SESSION": "7"
+  },
+  "greeter_session_closed": {
+    "MESSAGE": "pam_unix(greetd-greeter:session): session closed for user _greetd",
+    "_COMM": "greetd",
+    "_EXE": "/usr/sbin/greetd",
+    "_UID": "0",
+    "_SYSTEMD_UNIT": "greetd.service",
+    "_BOOT_ID": "c95494dcb5d14d869213cdff5c0c722f",
+    "__MONOTONIC_TIMESTAMP": "264922666",
+    "__REALTIME_TIMESTAMP": "1798088469303500",
+    "_AUDIT_LOGINUID": "103",
+    "_AUDIT_SESSION": "17"
+  },
+  "user_session_opened": {
+    "MESSAGE": "pam_unix(greetd:session): session opened for user testuser(uid=1002) by testuser(uid=0)",
+    "_COMM": "greetd",
+    "_EXE": "/usr/sbin/greetd",
+    "_UID": "0",
+    "_SYSTEMD_UNIT": "greetd.service",
+    "_BOOT_ID": "c95494dcb5d14d869213cdff5c0c722f",
+    "__MONOTONIC_TIMESTAMP": "387438092",
+    "__REALTIME_TIMESTAMP": "1798088591818925",
+    "_AUDIT_LOGINUID": "1002",
+    "_AUDIT_SESSION": "52"
+  },
+  "user_session_closed": {
+    "MESSAGE": "pam_unix(greetd:session): session closed for user testuser",
+    "_COMM": "greetd",
+    "_EXE": "/usr/sbin/greetd",
+    "_UID": "0",
+    "_SYSTEMD_UNIT": "session-52.scope",
+    "_BOOT_ID": "c95494dcb5d14d869213cdff5c0c722f",
+    "__MONOTONIC_TIMESTAMP": "388529708",
+    "__REALTIME_TIMESTAMP": "1798088592910542",
+    "_AUDIT_LOGINUID": "1002",
+    "_AUDIT_SESSION": "52"
+  },
+  "auth_failure": {
+    "MESSAGE": "pam_unix(greetd:auth): authentication failure; logname= uid=0 euid=0 tty= ruser= rhost=  user=testuser",
+    "_COMM": "greetd",
+    "_EXE": "/usr/sbin/greetd",
+    "_UID": "0",
+    "_SYSTEMD_UNIT": "greetd.service",
+    "_BOOT_ID": "c95494dcb5d14d869213cdff5c0c722f",
+    "__MONOTONIC_TIMESTAMP": "317969106",
+    "__REALTIME_TIMESTAMP": "1798088522349940",
+    "_AUDIT_LOGINUID": "",
+    "_AUDIT_SESSION": ""
+  },
+  "auth_error": {
+    "MESSAGE": "error: authentication error: pam_authenticate: AUTH_ERR",
+    "_COMM": "greetd",
+    "_EXE": "/usr/sbin/greetd",
+    "_UID": "0",
+    "_SYSTEMD_UNIT": "greetd.service",
+    "_BOOT_ID": "c95494dcb5d14d869213cdff5c0c722f",
+    "__MONOTONIC_TIMESTAMP": "321896936",
+    "__REALTIME_TIMESTAMP": "1798088526277770",
+    "_AUDIT_LOGINUID": "",
+    "_AUDIT_SESSION": ""
+  },
+  "greeter_exited": {
+    "MESSAGE": "error: check_children: greeter exited without creating a session",
+    "_COMM": "greetd",
+    "_EXE": "",
+    "_UID": "0",
+    "_SYSTEMD_UNIT": "greetd.service",
+    "_BOOT_ID": "c95494dcb5d14d869213cdff5c0c722f",
+    "__MONOTONIC_TIMESTAMP": "264977491",
+    "__REALTIME_TIMESTAMP": "1798088469358326",
+    "_AUDIT_LOGINUID": "",
+    "_AUDIT_SESSION": ""
+  }
+}

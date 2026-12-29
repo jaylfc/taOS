@@ -1,86 +1,105 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
 import QtQuick.Layouts
+import Taos.Apps 1.0
 import Taos.Settings 1.0
-import Taos.Style 1.0
 
-PageBase {
+PageFrame {
     id: page
     sectionId: "appearance"
     readonly property var themes: Settings.themes
 
-    Group {
-        heading: qsTr("Colours")
-        SRow {
-            settingId: "appearance.mode"
-            Segmented {
-                label: qsTr("Appearance")
-                options: [{ value: "dark", label: qsTr("Dark") }, { value: "light", label: qsTr("Light") }, { value: "auto", label: qsTr("Auto") }]
-                current: page.themes.mode
-                onPicked: (v) => {
-                    if (page.themes.setMode(v)) Settings.announce(page, qsTr("Appearance: %1").arg(v))
+    function setMode(v, words) { if (themes.setMode(v)) Settings.announce(page, qsTr("Appearance: %1").arg(words)) }
+    function setWallpaper(id, words) { if (themes.setWallpaper(id)) Settings.announce(page, qsTr("Wallpaper: %1").arg(words)) }
+
+    SettingGroup {
+        settingId: "appearance.mode"
+        plain: true
+        Flow {
+            id: modes
+            width: parent.width
+            spacing: 14
+            // three side by side, down to a phone's width
+            readonly property int tileWidth: Math.min(212, Math.floor((width - 2 * spacing) / 3))
+            Repeater {
+                model: [{ value: "dark", label: qsTr("Dark") }, { value: "light", label: qsTr("Light") }, { value: "auto", label: qsTr("Follow the day") }]
+                delegate: ModePreview {
+                    required property var modelData
+                    width: modes.tileWidth
+                    mode: modelData.value
+                    text: modelData.label
+                    chosen: page.themes.mode === modelData.value
+                    onChose: page.setMode(modelData.value, modelData.label)
                 }
             }
         }
-        SBlock {
-            settingId: "appearance.theme"
+    }
+
+    SettingGroup {
+        settingId: "appearance.wallpaper"
+        heading: qsTr("Wallpaper")
+        plain: true
+        Item {
+            width: parent.width
+            implicitHeight: wpFlow.implicitHeight + 8
             Flow {
-                id: flow
+                id: wpFlow
+                objectName: "wallpaper-flow"
+                y: 4
                 width: parent.width
                 spacing: 12
+                // At phone width (< 420 px, covering 360 and 412), fit two tiles per row; on wider screens, 105 px tiles.
+                readonly property int tileWidth: width < 420 ? Math.max(100, Math.floor((width - spacing) / 2)) : 105
+                readonly property int tileHeight: Math.round(tileWidth * 66 / 105)
+
+                WallpaperTile {
+                    objectName: "wallpaper-tile-theme"
+                    width: wpFlow.tileWidth; height: wpFlow.tileHeight
+                    title: qsTr("Follow theme")
+                    badge: title
+                    detail: page.themes.themeWallpaperTitle
+                    picture: page.themes.themeWallpaperPreview
+                    chosen: page.themes.wallpaperChoice === "theme"
+                    onChose: page.setWallpaper("theme", qsTr("follow theme"))
+                }
                 Repeater {
-                    model: page.themes.themes
-                    delegate: FocusScope {
-                        id: card
+                    model: page.themes.wallpapers
+                    delegate: WallpaperTile {
                         required property var modelData
-                        width: 132; height: 108
-                        activeFocusOnTab: true
-                        Accessible.role: Accessible.RadioButton
-                        Accessible.name: modelData.name
-                        Accessible.description: modelData.description
-                        Accessible.checked: modelData.current
-                        Keys.onReturnPressed: pick()
-                        Keys.onSpacePressed: pick()
-                        function pick() {
-                            if (page.themes.setTheme(modelData.id)) Settings.announce(page, qsTr("Theme: %1").arg(modelData.name))
-                        }
-                        // The preview paints the theme's own swatches (ground, surface, accent), not the live tokens.
-                        Rectangle {
-                            id: preview
-                            width: parent.width; height: 72
-                            radius: 9
-                            color: modelData.swatches[0]
-                            border.width: modelData.current ? 2 : 1
-                            border.color: modelData.current ? TaosStyle.accent : TaosStyle.hairline
-                            Rectangle { x: 10; y: 10; width: 62; height: 52; radius: 6; color: modelData.swatches[1] }
-                            Rectangle { x: 80; y: 14; width: 40; height: 8; radius: 4; color: modelData.swatches[2] }
-                            Rectangle { x: 80; y: 28; width: 28; height: 6; radius: 3; color: modelData.swatches[1] }
-                            Rectangle {
-                                anchors.fill: parent; anchors.margins: -3
-                                radius: preview.radius + 3; color: "transparent"
-                                border.width: card.activeFocus ? 2 : 0; border.color: TaosStyle.focusRing
-                            }
-                            MouseArea { anchors.fill: parent; onClicked: { card.forceActiveFocus(); card.pick() } }
-                        }
-                        Txt {
-                            y: 80; width: parent.width
-                            text: modelData.name
-                            font.pixelSize: 12
-                            font.weight: modelData.current ? Font.DemiBold : Font.Normal
-                            horizontalAlignment: Text.AlignHCenter
-                            elide: Text.ElideRight; wrapMode: Text.NoWrap
-                        }
+                        objectName: "wallpaper-tile-" + modelData.id
+                        width: wpFlow.tileWidth; height: wpFlow.tileHeight
+                        title: modelData.title
+                        picture: modelData.preview
+                        chosen: modelData.current
+                        onChose: page.setWallpaper(modelData.id, modelData.title)
                     }
                 }
             }
         }
     }
 
-    Group {
-        heading: qsTr("Windows and motion")
-        SRow {
+    SettingGroup {
+        SettingRow {
+            settingId: "appearance.theme"
+            title: qsTr("Colours")
+            Flow {
+                id: discs
+                Layout.fillWidth: parent.stackedRow
+                Layout.preferredWidth: Math.min(page.themes.themes.length * 68, 320)
+                spacing: 4
+                Repeater {
+                    model: page.themes.themes
+                    delegate: ThemeDisc {
+                        required property var modelData
+                        theme: modelData
+                        onChose: if (page.themes.setTheme(modelData.id)) Settings.announce(page, qsTr("Theme: %1").arg(modelData.name))
+                    }
+                }
+            }
+        }
+        SettingRow {
             settingId: "appearance.windowButtons"
-            Segmented {
+            Choice {
                 label: qsTr("Window buttons")
                 options: [{ value: "left", label: qsTr("Left") }, { value: "right", label: qsTr("Right") }, { value: "theme", label: qsTr("Follow theme") }]
                 current: page.themes.windowButtonsChoice
@@ -89,11 +108,11 @@ PageBase {
                 }
             }
         }
-        SRow {
+        SettingRow {
             settingId: "appearance.reduceMotion"
             unavailable: true
             note: qsTr("Coming soon. It is not stored per person yet.")
-            Toggle { label: qsTr("Reduce motion") }
+            TaosSwitch { label: qsTr("Reduce motion") }
         }
     }
 }

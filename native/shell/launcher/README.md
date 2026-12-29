@@ -16,6 +16,8 @@ desktop entry parser, frecency, IPC) has no GUI in it; the launcher window and t
 
 ## Keys
 
+A pointer that stands still cannot take the selection: it is hidden when the launcher opens, after a key press and whenever a list changes under it (late results, a new app); move it (4 px) and it is back. Clicks, wheel and touch always work (`src/pointergate.h`, `qml/HoverArea.qml`: use it for anything that reacts to hover).
+
 Type to search. Up/Down (Ctrl+P/N) move. Enter runs. Tab or Right arrow (at end of text) shows the secondary
 actions; Tab, Left or Escape goes back. Ctrl+1..9 picks a row (numbers show while Ctrl is held). Escape clears
 the query, then closes. Power actions ask for a second Enter. Closes on focus loss or a click outside.
@@ -67,9 +69,20 @@ dock reads the same keys and gives a dock icon a corner letter only when it disa
 
 ## Providers shipped
 
-Apps (desktop entries, fuzzy, frecency in `~/.local/state/taos/launcher.json`), Open windows, Actions, Calculator,
+Apps (desktop entries, fuzzy, frecency in `~/.local/state/taos/launcher.json`), Open windows, Actions, Calculator (quick maths, and unit conversion: when the text is not maths it tries `<amount> <unit> in|to|as|= <unit>`, for example `5 km in mi`, `20 C in F` or `3 GiB in MB`, and compound amounts such as `5 ft 11 in cm`, `5'11" in cm` and `11 st 4 lb in kg`; the row shows the result and copies it on Enter, and a second row shows one more unit of the same kind; `src/units.cpp`, no currency),
 Files (name search; walker is bounded and cancellable, index cached in `~/.cache/taos/launcher-files.txt`),
 Settings (every entry is a marked stub until the Settings app exists), Agents (`@mentions`), Ask taOS.
+Web search (`WebProvider`, directly before Ask taOS): from 2 characters on, one row "Search the web" with the text in quotes as its
+subtitle, in its own section just above Ask taOS. It is the top hit only when nothing else matches; otherwise it sits below apps,
+windows, files, maths and the other results. When the first word is a short word and text follows, the row is
+`Search <name> for "<rest>"` instead and is the top hit, unless an installed app is named exactly like the whole text
+(compared without regard to case). Built in short words: `w` Wikipedia, `yt` YouTube, `gh` GitHub, `maps` OpenStreetMap.
+`~/.config/taos/launcher.json` can change this: `"webSearch": "https://duckduckgo.com/?q={query}"` (the default) and
+`"webWords": { "yt": { "name": "YouTube", "url": "https://...{query}" } }`, which adds short words or replaces built in ones.
+An address counts only when it starts with `https://` or `http://` and holds `{query}` exactly once; otherwise it is ignored and
+the default or built in one stays; a malformed `webWords` entry is ignored too (not an object, no name, wrong types). The text is
+percent-encoded into `{query}`, which is replaced once. Enter opens the address with `xdg-open` as one argument, never through a
+shell. Nothing is sent anywhere while typing: no suggestions and no icons from the internet.
 
 ## Ask taOS (stub)
 

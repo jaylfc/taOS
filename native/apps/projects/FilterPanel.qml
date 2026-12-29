@@ -16,8 +16,14 @@ ColumnLayout {
         property bool on: false
         property string label: ""
         property string note: ""
-        implicitHeight: 28
-        implicitWidth: row.implicitWidth + 20
+        readonly property bool compactWindow: Look.phoneRoom(Window.width)
+        readonly property real padX: compactWindow ? Math.max(0, (Look.minHit - (row.implicitWidth + 20)) / 2) : 0
+        readonly property real padY: compactWindow ? (Look.minHit - 28) / 2 : 0
+        topInset: padY; bottomInset: padY; leftInset: padX; rightInset: padX
+        // the text keeps clear of the chip's round ends
+        topPadding: padY; bottomPadding: padY; leftPadding: padX + 10; rightPadding: padX + 10
+        implicitHeight: 28 + 2 * padY
+        implicitWidth: row.implicitWidth + 20 + 2 * padX
         hoverEnabled: true
         focusPolicy: Qt.StrongFocus
         Accessible.role: Accessible.CheckBox
@@ -41,7 +47,7 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         TaosText { text: qsTr("Filters"); font.pixelSize: Look.bodyMedium; font.weight: Font.DemiBold; Layout.fillWidth: true }
-        TaosButton { text: qsTr("Clear"); variant: "ghost"; compact: true; enabled: root.engine.activeFilterCount > 0
+        TaosButton { objectName: "clearFilters"; text: qsTr("Clear"); variant: "ghost"; compact: true; enabled: root.engine.activeFilterCount > 0
                      onClicked: root.engine.clearFilters() }
     }
     TaosText { text: qsTr("Held by"); color: Look.textSecondary; font.pixelSize: Look.small; font.weight: Font.DemiBold
@@ -91,5 +97,11 @@ ColumnLayout {
                 onClicked: root.engine.toggleLabel(modelData.id)
             }
         }
+    }
+    Pick {
+        objectName: "hideFinished"
+        label: qsTr("Hide finished")
+        on: root.engine.hideFinished
+        onClicked: root.engine.toggleHideFinished()
     }
 }

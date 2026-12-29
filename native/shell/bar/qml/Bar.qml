@@ -7,9 +7,11 @@ import Taos.Bar
 // focused-window slot. Right: display, network, volume, battery, clock and date.
 Item {
     id: root
-    property int barHeight: 40
+    property int barHeight: 34
     property string barEdge: "top"          // top | bottom (layout.barEdge)
     property string outputName: ""
+    // Network, sound and battery move into the dock's status island only while the floating dock is shown on this screen.
+    readonly property bool statusInDock: root.outputName.length > 0 && typeof DockPresence !== "undefined" && DockPresence !== null && DockPresence.activeOutputs.indexOf(root.outputName) >= 0
     readonly property int sidePadding: Math.round((12) * Theme.spacingFactor)
     readonly property int itemSpacing: Math.round((4) * Theme.spacingFactor)
 
@@ -114,6 +116,15 @@ Item {
         spacing: root.itemSpacing
 
         BarItem {
+            id: desktopViewItem
+            // Icons or the overview board on the desktop (~/.config/taos/desktop.json, key "mode").
+            interactive: true
+            accessibleName: DesktopView.overview ? qsTr("Desktop view: overview") : qsTr("Desktop view: icons")
+            accessibleHint: qsTr("Switches the desktop between icons and the overview board. Shortcut: Meta+Alt+O")
+            onActivated: DesktopView.toggle()
+            DesktopViewGlyph { on: DesktopView.overview; anchors.verticalCenter: parent.verticalCenter }
+        }
+        BarItem {
             id: displayItem
             // Only where there is a compositor to ask: the menu is its front end.
             visible: Display.outputs.length > 0
@@ -125,6 +136,7 @@ Item {
         }
         BarItem {
             id: networkItem
+            visible: !root.statusInDock
             interactive: true
             accessibleName: Network.description
             accessibleHint: qsTr("Opens the Wi-Fi, Ethernet and Bluetooth menu")
@@ -133,21 +145,13 @@ Item {
         }
         BarItem {
             id: audioItem
+            visible: !root.statusInDock
             // Always there, like the network icon: with no sound server it shows the "none" glyph and the menu says why.
             interactive: true
             accessibleName: Audio.description
             accessibleHint: qsTr("Opens the sound menu")
             onActivated: MenuHost.openAudio(root.outputName, audioItem.mapToItem(null, audioItem.width, 0).x)
-            WheelHandler {
-                // No hoverEnabled here: WheelHandler has no such property in any Qt
-                // release (it is a plain wheel listener). Hover feedback for this
-                // item comes from the BarItem's own MouseArea (interactive: true).
-                onWheel: {
-                    if (wheel.angleDelta.x !== 0) return
-                    Audio.feedWheel(wheel.angleDelta.y, (wheel.modifiers & Qt.ShiftModifier) !== 0)
-                    wheel.accepted = true
-                }
-            }
+            VolumeWheel {}
             VolumeIcon { level: Audio.level; anchors.verticalCenter: parent.verticalCenter }
             Text {
                 visible: Audio.hasOutput
@@ -162,7 +166,7 @@ Item {
             }
         }
         BarItem {
-            visible: Battery.present
+            visible: Battery.present && !root.statusInDock
             accessibleName: Battery.description
             BatteryIcon { percent: Battery.percent; charging: Battery.charging; anchors.verticalCenter: parent.verticalCenter }
             Text {

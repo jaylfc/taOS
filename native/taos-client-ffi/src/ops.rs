@@ -79,6 +79,11 @@ pub async fn run(c: &Client, op: &str, args: Value) -> Result<Value> {
                 .await
         }
 
+        // ----- file bytes (transfer.rs) -------------------------------------
+        "files.upload" | "files.download" | "http.download" => {
+            crate::transfer::run(c, op, &args).await
+        }
+
         // ----- auth --------------------------------------------------------
         "auth.login" => {
             let out = c

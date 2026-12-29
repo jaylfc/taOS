@@ -60,6 +60,7 @@ export TAOS_SHELL_BIN_DIR="$T/bin"
 export TAOS_SHELL_COMPONENTS=stubc
 export TAOS_SHELL_SLEEP_CMD="$T/fakesleep"
 export TAOS_SHELL_ENV_FILE="$T/shell.env"
+export TAOS_SHELL_NO_AGENT=1   # the password agent has its own case below
 printf 'TAOS_TEST_MARK=from-env-file\n' >"$T/shell.env"
 STATE="$T/run/taos-shell"
 
@@ -276,6 +277,15 @@ check "no taos-setup supervisor without the app" sh -c '! ls "$0"/supervisor-tao
 rm -f "$TAOS_FIRST_RUN_MARKER"
 
 # 5. the script never signals by name
+# the password agent: supervised when installed, and left alone once it says there is nothing to start
+printf '#!/bin/sh\nexit 0\n' >"$T/bin/taos-polkit-agent"; chmod +x "$T/bin/taos-polkit-agent"
+echo run >"$T/mode"; "$SESSION" stop >/dev/null 2>&1; reset
+TAOS_SHELL_NO_AGENT= "$SESSION" start 2>"$T/err-agent"
+check "an installed password agent is started, and its clean exit is final" \
+    wait_for 10 grep -q "taos-polkit-agent exited cleanly; not restarting" "$T/err-agent"
+TAOS_SHELL_NO_AGENT= "$SESSION" stop >/dev/null 2>&1
+rm -f "$T/bin/taos-polkit-agent"
+
 check "no pkill or killall in the script" sh -c '! grep -E "(^|[^A-Za-z_-])(pkill|killall)([^A-Za-z_-]|$)" "$0"' "$SESSION"
 check "script is POSIX sh" sh -c 'head -n 1 "$0" | grep -q "^#!/bin/sh"' "$SESSION"
 

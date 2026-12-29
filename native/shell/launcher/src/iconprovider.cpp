@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "iconprovider.h"
+#include "iconwatch.h"
 
 #include <QFileInfo>
 #include <QHash>
@@ -52,7 +53,8 @@ bool hasIcon(const QString &name) {
 
 void clearIconCache() { QMutexLocker l(&g_mu); g_cache.clear(); }
 
-QPixmap IconProvider::requestPixmap(const QString &idIn, QSize *size, const QSize &requested) {
+QPixmap IconProvider::requestPixmap(const QString &rawId, QSize *size, const QSize &requested) {
+    const QString idIn = taos::IconWatch::plainId(rawId);
     // RowModel::iconUrl percent-encodes the name; accept both a decoded and a still encoded id
     const QString id = idIn.contains(QLatin1Char('%')) ? QUrl::fromPercentEncoding(idIn.toUtf8()) : idIn;
     const QIcon ic = resolveIcon(id);

@@ -277,6 +277,25 @@ private Q_SLOTS:
         QCOMPARE(ageText(1764000000 - 45 * 86400, now), u"6w"_s);
         QCOMPARE(ageText(0, now), QString()); // unknown is not "now"
     }
+    void hide_finished_drops_done_cards()
+    {
+        Card a = mk(u"a"_s, u"open"_s);
+        Card b = mk(u"b"_s, u"claimed"_s);
+        Card c = mk(u"c"_s, u"closed"_s);
+        Filters f;
+        QVERIFY(matches(a, f));
+        QVERIFY(matches(b, f));
+        QVERIFY(matches(c, f));
+        f.hideFinished = true;
+        QVERIFY(matches(a, f));
+        QVERIFY(matches(b, f));
+        QVERIFY(!matches(c, f)); // closed cards are hidden
+        QCOMPARE(f.activeCount(), 1);
+        f = {};
+        f.search = u"something"_s;
+        f.hideFinished = true;
+        QCOMPARE(f.activeCount(), 2);
+    }
 };
 
 QTEST_APPLESS_MAIN(TstProjectsLogic)

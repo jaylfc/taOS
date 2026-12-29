@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+[ "$1" = configure ] || exit 0
+mkdir -p "${DPKG_ROOT:-}/var/lib/taos-update"
+chmod 0755 "${DPKG_ROOT:-}/var/lib/taos-update"
+# the boot-time repair of an interrupted update
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl ${DPKG_ROOT:+--root="$DPKG_ROOT"} enable taos-update-recover.service >/dev/null 2>&1 || true
+fi
+exit 0

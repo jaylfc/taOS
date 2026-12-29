@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
+import Taos.Style 1.0
 
 // The right pane: header, transcript, typing and stall lines, composer.
 Item {
@@ -36,40 +37,60 @@ Item {
         spacing: 0
 
         // ---- header ---------------------------------------------------------------------------
-        Rectangle {
+        // No fill of its own and no line under it: the header is just its content, with the
+        // spacing the design gives it. On a phone every side is 12.
+        Item {
+            id: header
             Layout.fillWidth: true
-            implicitHeight: 48
-            color: Look.surface
-            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Look.hairline }
+            readonly property bool phone: Look.phoneRoom(Window.width)
+            readonly property real padTop: phone ? 12 : 24
+            readonly property real padRight: phone ? 12 : 28
+            readonly property real padLeft: phone ? 12 : 36
+            readonly property real padBottom: phone ? 12 : 14
+            readonly property bool topicOrGroup: root.engine.selectedType === "topic" || root.engine.selectedType === "group"
+            readonly property bool agentDm: !topicOrGroup && root.engine.selectedSection === "Agents-DMs"
+            implicitHeight: content.implicitHeight + padTop + padBottom
             RowLayout {
-                anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12
+                id: content
+                anchors.left: parent.left; anchors.right: parent.right
+                anchors.top: parent.top; anchors.bottom: parent.bottom
+                anchors.leftMargin: header.padLeft; anchors.rightMargin: header.padRight
+                anchors.topMargin: header.padTop; anchors.bottomMargin: header.padBottom
                 spacing: 10
-                C.AbstractButton {
+                RoundButton {
                     id: backBtn
+                    objectName: "backBtn"
+                    glyph: "chevron-left"
+                    accessibleName: qsTr("Back to conversations")
                     visible: root.narrow
-                    implicitWidth: 28; implicitHeight: 28
-                    focusPolicy: Qt.StrongFocus; hoverEnabled: true
-                    Accessible.role: Accessible.Button; Accessible.name: qsTr("Back to conversations")
                     onClicked: root.backRequested()
-                    background: Rectangle { radius: 6; color: backBtn.hovered ? Look.hover : "transparent"
-                        border.width: backBtn.visualFocus ? 2 : 0; border.color: Look.focusRing }
-                    contentItem: Glyph { anchors.centerIn: parent; name: "chevron-right"; size: 14; rotation: 180; color: Look.textSecondary }
+                }
+                Avatar {
+                    id: avatar
+                    objectName: "headerAvatar"
+                    size: 44
+                    filled: true
+                    key: root.engine.selectedId
+                    glyph: header.topicOrGroup ? "users" : (header.agentDm ? "bot" : "")
+                    person: !header.topicOrGroup && !header.agentDm
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 0
                     TaosText {
+                        id: title
                         Layout.fillWidth: true
                         text: root.engine.selectedName
-                        font.pixelSize: Look.title; font.weight: Font.DemiBold; elide: Text.ElideRight
+                        font.pixelSize: Look.title + 2; font.weight: Font.Bold; elide: Text.ElideRight
                         Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text
                         objectName: "conversationTitle"
                     }
                     TaosText {
+                        id: subtitle
                         Layout.fillWidth: true
-                        visible: text !== ""
+                        visible: root.engine.selectedTopic !== ""
                         text: root.engine.selectedTopic
-                        font.pixelSize: Look.small; color: Look.textTertiary; elide: Text.ElideRight
+                        font.pixelSize: Look.line; color: Look.textSecondary; elide: Text.ElideRight
                     }
                 }
                 Chip {
@@ -97,7 +118,7 @@ Item {
                 cacheBuffer: 600
                 Accessible.role: Accessible.List
                 Accessible.name: qsTr("Messages in %1").arg(root.engine.selectedName)
-                C.ScrollBar.vertical: C.ScrollBar { policy: C.ScrollBar.AsNeeded }
+                C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined; policy: C.ScrollBar.AsNeeded }
                 header: Item {
                     width: view.width; height: root.engine.hasOlder || root.engine.loadingOlder ? 36 : 12
                     TaosText { anchors.centerIn: parent; visible: root.engine.loadingOlder; text: qsTr("Loading earlier messages..."); color: Look.textTertiary; font.pixelSize: Look.small }
@@ -213,6 +234,7 @@ Item {
             // new messages while reading earlier ones
             C.AbstractButton {
                 id: jump
+                TouchTarget {}
                 visible: !root.atBottom && view.count > 0
                 objectName: "jumpToLatest"
                 anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 10 }
@@ -223,41 +245,56 @@ Item {
                 onClicked: { view.toEnd(); root.newCount = 0 }
                 background: Rectangle { radius: 14; color: Look.raised; border.width: jump.visualFocus ? 2 : 1
                     border.color: jump.visualFocus ? Look.focusRing : Look.hairline }
-                contentItem: TaosText { id: jt; anchors.centerIn: parent; font.weight: Font.Medium; font.pixelSize: Look.small
+                contentItem: TaosText { id: jt; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; font.weight: Font.Medium; font.pixelSize: Look.small
                     text: root.newCount > 0 ? qsTr("%n new", "", root.newCount) : qsTr("Latest") }
             }
         }
 
         // ---- typing, stall and send error -----------------------------------------------------
-        Item {
+        // A plain Column is the footer: it takes no room when it is empty. Its width comes
+        // from the pane, so the column's implicitHeight and the pane cannot feed each other.
+        Column {
+            id: footerCol
             Layout.fillWidth: true
-            implicitHeight: footerCol.implicitHeight
-            visible: footerCol.implicitHeight > 0
-            Column {
-                id: footerCol
-                x: 16; width: parent.width - 32
-                spacing: 2
+            // The column starts where the other people's bubbles start (36 + 32 + 10 on a
+            // desktop, 12 on a phone) and keeps the pane's right padding.
+            Layout.leftMargin: Look.phoneRoom(Window.width) ? 12 : 36 + 32 + 10
+            Layout.rightMargin: Look.phoneRoom(Window.width) ? 12 : 36
+            spacing: 2
+            RowLayout {
+                id: typingRow
+                visible: root.engine.typingText !== ""
+                width: parent.width
+                spacing: 8
+                Rectangle {
+                    id: typingDot
+                    Layout.preferredWidth: 8; Layout.preferredHeight: 8
+                    Layout.alignment: Qt.AlignVCenter
+                    radius: 4
+                    color: Look.success
+                }
                 TaosText {
                     id: typingLine
-                    visible: root.engine.typingText !== ""
-                    width: parent.width; text: root.engine.typingText; font.pixelSize: Look.small; color: Look.textTertiary
-                    font.italic: true; wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                    text: root.engine.typingText
+                    font.pixelSize: Look.line; font.weight: Font.Medium; color: Look.textSecondary
+                    font.italic: false; wrapMode: Text.Wrap
                     objectName: "typingLine"
                     Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
                 }
-                TaosText {
-                    visible: root.engine.stallText !== ""
-                    width: parent.width; text: root.engine.stallText; font.pixelSize: Look.small
-                    color: root.engine.stalled ? Look.warning : Look.textSecondary; wrapMode: Text.Wrap
-                    objectName: "stallLine"
-                    Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
-                }
-                TaosText {
-                    visible: root.engine.sendError !== ""
-                    width: parent.width; text: root.engine.sendError; font.pixelSize: Look.small; color: Look.danger; wrapMode: Text.Wrap
-                    objectName: "sendError"
-                    Accessible.ignored: false; Accessible.role: Accessible.AlertMessage; Accessible.name: text
-                }
+            }
+            TaosText {
+                visible: root.engine.stallText !== ""
+                width: parent.width; text: root.engine.stallText; font.pixelSize: Look.small
+                color: root.engine.stalled ? Look.warning : Look.textSecondary; wrapMode: Text.Wrap
+                objectName: "stallLine"
+                Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
+            }
+            TaosText {
+                visible: root.engine.sendError !== ""
+                width: parent.width; text: root.engine.sendError; font.pixelSize: Look.small; color: Look.danger; wrapMode: Text.Wrap
+                objectName: "sendError"
+                Accessible.ignored: false; Accessible.role: Accessible.AlertMessage; Accessible.name: text
             }
         }
 

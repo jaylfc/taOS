@@ -2,6 +2,7 @@
 // Renders every first-cut page offscreen, in graphite dark and light, against fake engines and temp folders.
 //   settings_shots <outdir> [<plugin package> <state.json>]   (the plugin's panel, fed the state by hand)
 #include <QDir>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
@@ -21,9 +22,13 @@
 
 int main(int argc, char *argv[])
 {
-    qputenv("QT_QPA_PLATFORM", "offscreen");
-    qputenv("QT_QUICK_BACKEND", "software");
+    // TAOS_SHOTS_RHI=1 draws with the graphics renderer on your own X or Wayland test server, never a live session
+    if (!qEnvironmentVariableIsSet("TAOS_SHOTS_RHI")) {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+        qputenv("QT_QUICK_BACKEND", "software");
+    }
     QGuiApplication app(argc, argv);
+    QFontDatabase::families();   // read the fonts now: the rig moves HOME, and a person's Inter goes with it
     const QString out = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QDir::currentPath();
     QDir().mkpath(out);
 
@@ -48,6 +53,9 @@ int main(int argc, char *argv[])
         QFile d(rig.path("config/taos/desktop.json"));
         d.open(QIODevice::WriteOnly);
         d.write("{\"default\":\"desktop\",\"workspaces\":{\"2\":\"tiling\"}}");
+        QFile n(rig.path("config/taos/notifications.json"));
+        n.open(QIODevice::WriteOnly);
+        n.write("{\"timeout\":8,\"muted\":[\"slack\"],\"apps\":{\"org.mozilla.thunderbird\":\"Thunderbird\",\"slack\":\"Slack\",\"decisions\":\"Decisions\"}}");
     }
     QTest::qWait(400);
 
@@ -87,7 +95,7 @@ int main(int argc, char *argv[])
         const QImage img = w->grabWindow();
         if (img.isNull() || !img.save(out + QLatin1Char('/') + name + QStringLiteral(".png"))) { qWarning("cannot save %s", qPrintable(name)); ++failures; }
     };
-    const QStringList sections = {QStringLiteral("appearance"), QStringLiteral("display"), QStringLiteral("lock"), QStringLiteral("dock"), QStringLiteral("desktop"),
+    const QStringList sections = {QStringLiteral("appearance"), QStringLiteral("display"), QStringLiteral("lock"), QStringLiteral("dock"), QStringLiteral("notifications"), QStringLiteral("desktop"),
                                   QStringLiteral("sound"), QStringLiteral("network"), QStringLiteral("controller"), QStringLiteral("apps"), QStringLiteral("about")};
     for (const QString &mode : {QStringLiteral("dark"), QStringLiteral("light")}) {
         rig.ctx->themes()->choose(QStringLiteral("graphite"), mode);
@@ -100,6 +108,8 @@ int main(int argc, char *argv[])
         // Lock and screen: the advanced group opens for a deep link, at narrow desktop width, and at phone width.
         rig.ctx->nav()->navigate(QStringLiteral("lock"), QStringLiteral("lock.keepOnMedia"));
         shot(QStringLiteral("lock-advanced-") + mode);
+        rig.ctx->nav()->navigate(QStringLiteral("lock"), QStringLiteral("lock.beamCpu"));
+        shot(QStringLiteral("lock-beams-") + mode);
         w->resize(640, 640);
         rig.ctx->nav()->navigate(QStringLiteral("appearance"));
         rig.ctx->nav()->navigate(QStringLiteral("lock"));
@@ -111,6 +121,8 @@ int main(int argc, char *argv[])
         rig.ctx->nav()->navigate(QStringLiteral("lock"));
         w->setProperty("inDetail", true);
         shot(QStringLiteral("lock-phone-") + mode);
+        rig.ctx->nav()->navigate(QStringLiteral("lock"), QStringLiteral("lock.beamCpu"));
+        shot(QStringLiteral("lock-beams-phone-") + mode);
         w->resize(900, 640);
         rig.ctx->nav()->setQuery(QStringLiteral("zoom"));
         shot(QStringLiteral("search-zoom-") + mode);

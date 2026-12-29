@@ -10,7 +10,7 @@ FocusScope {
     property real anchorX: 0
     property real anchorY: 0
     property string edge: "bottom"
-    readonly property string fontFamily: "Inter, Noto Sans, DejaVu Sans, sans-serif"
+    readonly property string fontFamily: Theme.fontStack
     readonly property bool dark: Theme.variant !== "light"
     focus: true
     Accessible.role: Accessible.Pane
@@ -84,23 +84,45 @@ FocusScope {
         MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
         NumberAnimation { id: openAnim; target: panel; property: "opacity"; from: 0; to: 1; duration: 140; easing.type: Easing.OutCubic }
 
-        Rectangle { id: shadowSource; anchors.fill: parent; radius: 14; color: Theme.ground; visible: false; layer.enabled: true }
+        // MultiEffect draws its source as well. With real blur that opaque copy would hide the glass, so the mask cuts the
+        // panel out and only the shadow around it stays. The source has its own margin: source and mask are the same picture.
+        Item {
+            id: shadowSource
+            anchors.fill: parent
+            anchors.margins: -48
+            visible: false
+            layer.enabled: true
+            Rectangle { anchors.fill: parent; anchors.margins: 48; radius: 14; color: Theme.ground }
+        }
         MultiEffect {
             anchors.fill: shadowSource
             source: shadowSource
-            autoPaddingEnabled: true
+            autoPaddingEnabled: false
             shadowEnabled: true
             shadowColor: "black"
             shadowOpacity: root.dark ? 0.45 : 0.28
             shadowBlur: 1.0
             shadowVerticalOffset: 8
+            maskEnabled: Theme.compositorBlur && Theme.dockSurface === "translucent"
+            maskSource: shadowSource
+            maskInverted: true
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1.0
         }
         Rectangle {
+            objectName: "glassPanel"
             anchors.fill: parent
             radius: 14
-            color: Qt.rgba(Theme.ground.r, Theme.ground.g, Theme.ground.b, root.dark ? 0.90 : 0.94)
+            color: (Theme.compositorBlur && Theme.dockSurface === "translucent") ? "transparent"
+                 : Qt.rgba(Theme.ground.r, Theme.ground.g, Theme.ground.b, root.dark ? 0.90 : 0.94)
+            gradient: (Theme.compositorBlur && Theme.dockSurface === "translucent") ? settingsBlurGrad : null
+            Gradient {
+                id: settingsBlurGrad
+                GradientStop { position: 0.0; color: Theme.glassBlurTop }
+                GradientStop { position: 1.0; color: Theme.glassBlurBottom }
+            }
             border.width: 1
-            border.color: Theme.glassStroke
+            border.color: (Theme.compositorBlur && Theme.dockSurface === "translucent") ? Theme.glassRimTop : Theme.glassStroke
         }
         Column {
             id: col
@@ -157,6 +179,61 @@ FocusScope {
                                 font.weight: parent.on ? Font.DemiBold : Font.Normal
                             }
                             MouseArea { id: zm; anchors.fill: parent; hoverEnabled: true; onClicked: DockSettings.setZoneShown(modelData.id, !parent.on) }
+                        }
+                    }
+                }
+            }
+            // Measuring islands: each can be switched on/off independently (persisted in dock.json).
+            // Islands without a live source (such as AI limits with no plan to show) are hidden here too.
+            Item {
+                id: metricsRow
+                width: parent.width
+                height: 52
+                readonly property bool showLimits: typeof Metrics !== "undefined" && Metrics !== null && Metrics.limitsAvailable
+                readonly property var metrics: {
+                    var list = [
+                        {id: "agents", text: qsTr("Agents")},
+                        {id: "cpu", text: qsTr("Processor")},
+                        {id: "memory", text: qsTr("Memory")}
+                    ]
+                    if (showLimits) list.push({id: "limits", text: qsTr("AI limits")})
+                    list.push({id: "disk", text: qsTr("Disk")})
+                    return list
+                }
+                Text { text: qsTr("Measuring islands"); color: Theme.textSecondary; font.family: root.fontFamily; font.pixelSize: 12; x: 4 }
+                Row {
+                    y: 20
+                    spacing: 4
+                    Repeater {
+                        model: metricsRow.metrics
+                        delegate: Rectangle {
+                            required property var modelData
+                            readonly property bool on: DockSettings.metricsShown[modelData.id] !== false
+                            width: (metricsRow.width - 4 * (metricsRow.metrics.length - 1)) / metricsRow.metrics.length
+                            height: 28
+                            radius: 8
+                            color: on ? Theme.selection : (mm.containsMouse ? Theme.hover : Theme.raised)
+                            border.width: activeFocus ? 2 : 1
+                            border.color: activeFocus ? Theme.focusRing : Theme.hairline
+                            activeFocusOnTab: true
+                            objectName: "dock-settings-metric:" + modelData.id
+                            Accessible.role: Accessible.CheckBox
+                            Accessible.name: qsTr("Show the %1 island").arg(modelData.text)
+                            Accessible.checkable: true
+                            Accessible.checked: on
+                            Accessible.onToggleAction: DockSettings.setMetricShown(modelData.id, !on)
+                            Accessible.onPressAction: DockSettings.setMetricShown(modelData.id, !on)
+                            Keys.onReturnPressed: DockSettings.setMetricShown(modelData.id, !on)
+                            Keys.onSpacePressed: DockSettings.setMetricShown(modelData.id, !on)
+                            Text {
+                                anchors.centerIn: parent
+                                text: modelData.text
+                                color: Theme.text
+                                font.family: root.fontFamily
+                                font.pixelSize: 12
+                                font.weight: parent.on ? Font.DemiBold : Font.Normal
+                            }
+                            MouseArea { id: mm; anchors.fill: parent; hoverEnabled: true; onClicked: DockSettings.setMetricShown(modelData.id, !parent.on) }
                         }
                     }
                 }

@@ -100,3 +100,20 @@ QVector<MimeApp> MimeApps::forExactType(const QString &mime, const QStringList &
     if (!out.isEmpty()) out[0].isDefault = true;
     return out;
 }
+
+QString MimeApps::fileManager(const QStringList &dataDirs, const QStringList &configDirs) {
+    const QVector<MimeApp> apps = forExactType(QStringLiteral("inode/directory"), dataDirs, configDirs);
+    QStringList dirs = dataDirs;
+    if (dirs.isEmpty()) {
+        QString home = qEnvironmentVariable("XDG_DATA_HOME");
+        if (home.isEmpty()) home = QDir::homePath() + QStringLiteral("/.local/share");
+        dirs = QStringList{home} + splitEnv("XDG_DATA_DIRS", QStringLiteral("/usr/local/share:/usr/share"));
+    }
+    QStringList appDirs;
+    for (const QString &d : std::as_const(dirs)) appDirs << d + QStringLiteral("/applications");
+    for (const MimeApp &a : apps) {
+        DesktopEntry e;
+        if (loadEntry(appDirs, a.id, &e) && e.categories.contains(QStringLiteral("FileManager"))) return a.id;
+    }
+    return QString();
+}

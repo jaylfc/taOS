@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
-import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos 1.0
+import Taos.Apps 1.0
 import Taos.Settings 1.0
-import Taos.Style 1.0
 
 // The Switch controller flow (tsk-edrlfa): shows the controller this device is
 // signed in to and signs in to another one. After a successful switch every
@@ -13,7 +12,7 @@ import Taos.Style 1.0
 // controller and it restores the stored session).
 // The page holds no password: it leaves the field as it is sent. Name and password are empty after a switch and
 // when the session ends, and a typed password goes when the page is put away.
-PageBase {
+PageFrame {
     id: page
     sectionId: "controller"
 
@@ -53,129 +52,85 @@ PageBase {
         }
     }
 
-    Group {
+    SettingGroup {
         heading: qsTr("Signed in to")
         footnote: qsTr("All native apps on this device share this sign-in.")
-        SRow {
+        SettingRow {
             settingId: "controller.current"
-            Txt {
+            BodyText {
                 text: page.current.length ? page.current : qsTr("Not signed in")
-                color: TaosStyle.textSecondary
-                wrapMode: Text.NoWrap
-                textFormat: Text.PlainText
+                color: Look.textSecondary
+                wrapMode: Text.WrapAnywhere
+                Layout.maximumWidth: 320
             }
         }
     }
 
-    Group {
+    SettingGroup {
+        settingId: "controller.switch"
         heading: qsTr("Switch controller")
-        // A form row, not an SRow: the slot of an SRow is a single line.
+        // A form, not a row: a row's control slot is a single line.
         Item {
             id: form
             width: parent ? parent.width : 400
             implicitHeight: formCol.implicitHeight + 24
             Accessible.role: Accessible.Grouping
             Accessible.name: qsTr("Switch controller")
-            Rectangle {
-                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 16 }
-                height: 1
-                color: TaosStyle.hairline
-            }
             ColumnLayout {
                 id: formCol
                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
-                anchors.leftMargin: 16
-                anchors.rightMargin: 16
-                spacing: 8
-                Txt {
-                    Layout.fillWidth: true
-                    text: Settings.catalog.title("controller.switch")
-                    textFormat: Text.PlainText
-                    Accessible.ignored: true
-                }
-                Txt {
+                anchors.leftMargin: 18
+                anchors.rightMargin: 18
+                // on a phone each field has its 44 px reach; how tall a field is depends on the font
+                spacing: Look.phoneRoom(Window.width) ? Math.max(12, Look.minHit - addr.implicitHeight) : 8
+                BodyText {
                     Layout.fillWidth: true
                     visible: text.length > 0
                     text: page.error.length ? page.error : Settings.catalog.description("controller.switch")
-                    textFormat: Text.PlainText
-                    font.pixelSize: 12
-                    color: page.error.length ? TaosStyle.danger : TaosStyle.textSecondary
-                    wrapMode: Text.WordWrap
-                    Accessible.ignored: true
+                    font.pixelSize: Look.line
+                    color: page.error.length ? Look.danger : Look.textSecondary
                 }
-                C.TextField {
+                TaosField {
                     id: addr
+                    pill: true
                     Layout.fillWidth: true
+                    Layout.preferredHeight: 36
                     placeholderText: qsTr("http://controller:6969")
-                    color: TaosStyle.text
-                    placeholderTextColor: TaosStyle.textTertiary
-                    selectionColor: TaosStyle.selection
-                    selectedTextColor: TaosStyle.text
-                    font.family: "Inter"
-                    font.pixelSize: TaosStyle.bodySize
-                    Accessible.name: qsTr("Controller address")
-                    Accessible.role: Accessible.EditableText
+                    accessibleName: qsTr("Controller address")
                     onTextChanged: page.address = text
-                    background: Rectangle {
-                        radius: 7
-                        color: TaosStyle.track
-                        border.width: addr.activeFocus ? 2 : 1
-                        border.color: addr.activeFocus ? TaosStyle.focusRing : TaosStyle.hairline
-                    }
                 }
-                C.TextField {
+                TaosField {
                     id: user
+                    pill: true
                     Layout.fillWidth: true
+                    Layout.preferredHeight: 36
                     placeholderText: qsTr("Username (optional)")
-                    color: TaosStyle.text
-                    placeholderTextColor: TaosStyle.textTertiary
-                    selectionColor: TaosStyle.selection
-                    selectedTextColor: TaosStyle.text
-                    font.family: "Inter"
-                    font.pixelSize: TaosStyle.bodySize
-                    Accessible.name: qsTr("Username")
-                    Accessible.role: Accessible.EditableText
+                    accessibleName: qsTr("Username")
                     onTextChanged: page.username = text
-                    background: Rectangle {
-                        radius: 7
-                        color: TaosStyle.track
-                        border.width: user.activeFocus ? 2 : 1
-                        border.color: user.activeFocus ? TaosStyle.focusRing : TaosStyle.hairline
-                    }
                 }
-                C.TextField {
+                TaosField {
                     id: pass
+                    pill: true
                     Layout.fillWidth: true
+                    Layout.preferredHeight: 36
                     echoMode: TextInput.Password
                     placeholderText: page.username.trim().length ? qsTr("Password") : qsTr("No account: leave blank")
-                    color: TaosStyle.text
-                    placeholderTextColor: TaosStyle.textTertiary
-                    selectionColor: TaosStyle.selection
-                    selectedTextColor: TaosStyle.text
-                    font.family: "Inter"
-                    font.pixelSize: TaosStyle.bodySize
-                    Accessible.name: qsTr("Password")
-                    Accessible.role: Accessible.EditableText
-                    background: Rectangle {
-                        radius: 7
-                        color: TaosStyle.track
-                        border.width: pass.activeFocus ? 2 : 1
-                        border.color: pass.activeFocus ? TaosStyle.focusRing : TaosStyle.hairline
-                    }
+                    accessibleName: qsTr("Password")
                 }
                 RowLayout {
+                    Layout.topMargin: Look.phoneRoom(Window.width) ? 1 : 0
                     spacing: 8
-                    Btn {
+                    PillButton { big: true;
                         text: qsTr("Switch")
-                        kind: "accent"
+                        variant: "primary"
                         enabled: page.canSwitch
                         onClicked: page.doSwitch()
                     }
-                    Txt {
+                    BodyText {
                         visible: page.busy
                         text: qsTr("Switching...")
-                        color: TaosStyle.textSecondary
-                        font.pixelSize: 12
+                        color: Look.textSecondary
+                        font.pixelSize: Look.line
                     }
                 }
             }

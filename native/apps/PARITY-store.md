@@ -35,7 +35,7 @@ Installed, Updates); Agents, Services, Dev Tools and MCP map into Apps (by categ
 | Screenshots | no catalogue field | | n/a | the catalogue has `cover` only in the web file `I` (a hand-written map), no screenshots; the detail page has none until a manifest field exists |
 | Type filter, category filter | `?type=` `S:225`, chips `I` | | first cut | category chips with counts per section |
 | Search | client side `filter.ts` | | first cut | all words must match; name, id, category, description; best match first |
-| Popularity / stars | `GET /api/store/popularity` `S:312` | any session | first cut (flag in list) | Discover orders "Popular apps" by `stars` |
+| Popularity / stars | `GET /api/store/popularity` `S:312` | any session | first cut (flag in list) | Discover orders "Popular" by `stars` |
 | Device and backend filters (pill bars) | `DevicePillBar.tsx`, `BackendPillBar.tsx`, `GET /api/cluster/install-targets` `I:1114` | any session | later | native installs always target `local` for now |
 | Incompatible toggle | `IncompatibleToggle.tsx` | | later | native marks fit on every row instead |
 | Studios view | `StudiosView.tsx`, `/api/apps/optional/{id}/install` `A:300` | admin | later | optional apps |
@@ -161,32 +161,26 @@ install:
 The native Store already reads `type: webapp` entries (with `url`, `categories`) and lets them replace the built-in
 entry of the same id. The web Store can ignore the type until it learns it.
 
-## Visual redesign against the web Store (design bar)
+## The new look (design bar)
 
-The first cut was a flat list. The Store now follows the web Store's layout and type scale, in the native toolkit,
-with every colour, radius, space and motion value taken from `Look` (so it follows a live theme switch, the three
-Graphite themes in dark and light, and reduced motion). New shared pieces live in `native/apps/common` (module
-`Taos.Apps`): `AppTile`, `CoverArt`, `CornerCaps`, `PillButton`, `SidebarItem`, `Skeleton`, `SectionHeader`, `ShelfCard`,
-`CompactRow`, `Hero`, `DetailHeader`; new `Look` tokens: `pageTitle` 24, `cardTitle` 16, `display` 34, `bodyMedium` 14,
-`space1..6`, `scrim`, `ease`, `veil(a)`, `tileFill(name)`.
+The Store follows the approved pictures of the five-app new look. Every colour, size, space and motion value comes from
+`Look` (the Store's own sizes are one block named `store...`), so a live theme switch and reduced motion work. Accent and
+ground are the person's theme, so a picture's blue and white appear as the theme's accent and ground.
 
-| Web Store | Native now | Status |
-|---|---|---|
-| Sidebar: search with icon, sections with icons, Library group, device card | same; a section the engine cannot fill is hidden (`StoreEngine::sections`, which notifies) | matches |
-| Sections Discover, Apps, Agents, Models, MCP Servers, Plugins, Installed, Updates | present; Agents and MCP Servers are lenses over the kinds (Apps still lists agents) | matches, with the overlap |
-| Services, Dev Tools, Community | no engine data (the catalogue has one `service` kind and no community feed) | not done |
-| Web apps, Themes sections | native additions, shown as shelves on Discover too | native only |
-| Featured hero, editor's choice | `Hero` with cover art; the pick is `catalog/curated.json` `featured` | matches |
-| "Popular this week" as banner cards | `ShelfCard` row, columns by width | matches |
-| "Replace your subscriptions" two-column rows | `CompactRow` grid; also used for web apps, models, plugins | matches |
-| Real icons and covers | bundled: 15 covers (webp converted to jpeg), 47 icons (dashboard-icons, Apache-2.0), 8 web app glyphs (Simple Icons, CC0). See `assets/NOTICE` | partly: only apps the web Store has art for; the rest get the styled letter tile |
-| Icon source order | bundled for the id, bundled for the id prefix (family), the controller's own `icon` when it is an address, else a tile tinted by a hash of the name inside the theme's neutral range (`Look.tileFill`) | matches (the web also tries a CDN; native never fetches icons) |
-| Stars | `stars` of the controller, else of the saved snapshot | partly: snapshot numbers are as of the snapshot |
-| Offline / signed out | the saved catalogue (`catalog/snapshot.json`, from `app-catalog/` by `tools/make_snapshot.py`) and one quiet status line with Try again | native addition |
-| Skeletons, empty and error states | Discover and list pages show skeletons shaped like the page; empty states say how to fill them; errors are one plain line | matches |
-| Detail page | art header, icon, facts, marks, Get/Open/Remove, "What it needs", web app copies | partly: no screenshots carousel (the catalogue has no screenshot field) |
-| Keyboard | Tab through everything, arrows between cards and rows, Enter opens a card, Return on a button acts | partly: arrows move between cards and rows by index; Get inside a card is a Tab stop; never run on a real keyboard here |
-| Reduce motion | `Look.reduceMotion` zeroes every duration, skeletons stop pulsing | matches |
+| Part | What it is now |
+|---|---|
+| Side column | the shared `SideList` ("Store", search), the engine's sections with counts (Discover has none), "Yours" over Installed and Updates, the controller at the foot with its state and Sign in when needed. A section the engine cannot fill is hidden |
+| Discover | one wide hero (the pick from `catalog/curated.json` `featured`: icon, name, line, Get, Look closer, cover at the right; cover on top when narrow), "Popular" (curated list, ordered by the catalogue's GitHub stars), Web apps as large icons, the other shelves as rows in as many columns as fit, Themes |
+| The line under a name | `summary` when the entry has one, else the curated tagline, else the description; one line with an ellipsis |
+| Section pages | the same rows (no banner cards), category pills, "Show more" |
+| App page | Back, icon, name, line, fit, chips, Get (or Open, Update, Remove, Try again) and the project's website, cover, one row of facts (memory, space, runs on, version, licence, stars; unknown ones are left out), About, then every block as before (version choice, consent and licence, taOS plugin facts, app group with Move and updates, failure, What it needs, web app copies) |
+| Get | one component, `GetButton`, in every place: Get, progress, Open, Update, Try again, Review, Add another, Installed |
+| Phone | title with a way to Installed, search, section pills, hero card, rows |
+| Keyboard | Tab reaches everything, arrows move between rows and icons, Enter opens, Esc goes back, Ctrl+F and `/` focus the search that is on screen |
+| Covers | bundled pictures; Immich and Nextcloud replaced (see `assets/NOTICE`); an app without art shows none |
+
+Not in the catalogue yet, so not on screen: install counts ("Popular this week"), a `summary` field from the controller,
+and a route to update an app the controller installed (only container apps show Update).
 
 Why the window said "Sign in to taOS to see the full catalogue" (read from the code, not observed on a real desktop):
 `GET /api/store/catalog` sits behind the session middleware. `Taos::runQmlApp` installs a

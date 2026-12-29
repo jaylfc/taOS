@@ -749,10 +749,55 @@ private Q_SLOTS:
         QCOMPARE(d.c->deviceName(), "Second");
         QVERIFY(!d.c->scanned());
         QVERIFY(!d.c->shareTasks());
-        QVERIFY(d.c->message().contains("newer request"));
+        QCOMPARE(d.c->message(), "This is a new request. The earlier one has ended.");
         d.c->approve();
         QTest::qWait(200);
         QVERIFY(d.server.decisions.isEmpty());
+    }
+    void theSameDeviceAskingAgainSwapsTheCodeWithoutAWord()
+    {
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr);
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        d.server.current = FakePairServer::make("r2", kQr); // same name, same address
+        d.server.event("ended", "r1");
+        QTRY_COMPARE(d.c->requestId(), "r2");
+        QCOMPARE(d.c->view(), PairingController::Open);
+        QVERIFY(d.c->hasQr());
+        QCOMPARE(d.c->message(), QString());
+    }
+    void aPressAimedAtThePreviousRequestIsIgnored_data()
+    {
+        QTest::addColumn<QByteArray>("button");
+        QTest::addColumn<bool>("sameDevice");
+        for (const bool same : {false, true})
+            for (const char *b : {"pairDeny", "pairApprove"})
+                QTest::addRow("%s-%s", b, same ? "same-device" : "other-device") << QByteArray(b) << same;
+    }
+    void aPressAimedAtThePreviousRequestIsIgnored()
+    {
+        QFETCH(QByteArray, button);
+        QFETCH(bool, sameDevice);
+        Desk d;
+        d.server.current = FakePairServer::make("r1", kQr, "scanned");
+        start(d);
+        QTRY_COMPARE(d.c->view(), PairingController::Open);
+        activate(d);
+        d.server.current = FakePairServer::make("r2", kQr, "scanned");
+        if (!sameDevice)
+            d.server.current["display_name"] = "Second";
+        d.server.event("ended", "r1");
+        QTRY_COMPARE(d.c->requestId(), "r2");
+        QTest::qWait(50); // the window has its new layout
+        click(d, button.constData()); // the press the person was about to make on the previous one
+        QTest::qWait(300);
+        QVERIFY(d.server.decisions.isEmpty());
+        QCOMPARE(d.c->view(), PairingController::Open);
+        QTest::qWait(900);
+        click(d, button.constData()); // and after that moment it answers as ever
+        QTRY_COMPARE(d.server.decisions.size(), 1);
+        QCOMPARE(d.server.decisions.first().value("id").toString(), "r2");
     }
     void whileHiddenItAsksAgainBecauseTheEndOfASilenceSendsNoEvent()
     {

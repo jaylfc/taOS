@@ -23,6 +23,7 @@ class DesktopModel : public QAbstractListModel {
     Q_PROPERTY(int selectedCount READ selectedCount NOTIFY selectionChanged)
     Q_PROPERTY(QStringList selectedKeys READ selectedKeys NOTIFY selectionChanged)
 public:
+    void refreshIcons();   // an icon was installed or updated: the tiles ask again
     enum Role { KeyRole = Qt::UserRole + 1, KindRole, NameRole, IconRole, ThumbRole, DescriptionRole, XRole, YRole, SelectedRole, PathRole };
     DesktopModel(DesktopController *c, const QString &output, bool primary, QObject *parent = nullptr);
     ~DesktopModel() override;

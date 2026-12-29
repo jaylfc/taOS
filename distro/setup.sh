@@ -120,7 +120,7 @@ fi
 taos-power status
 
 # Step 7: wallpapers (taos-wallpapers): the approved taOS wallpaper set, dark and
-# light, pre-rendered for desktop, ultrawide and phone. `taos-wallpaper path`
+# light, pre-rendered for standard, ultrawide and phone screens. `taos-wallpaper path`
 # prints the file for a size; the compositor session picks it up from there.
 apt-get install -y --reinstall "$here"/dist/taos-wallpapers_*_all.deb
 taos-wallpaper list
@@ -131,6 +131,13 @@ taos-wallpaper list
 # drop-in or activate the taOS login config. Never prompts: a machine whose session files were put
 # back by hand has modified conffiles, and what is there is kept.
 apt-get install -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold --reinstall "$here"/dist/taos-desktop-session_*_all.deb
+
+# NetworkManager takes over the installer's cable or Wi-Fi now, with a proof and a way back, so the first
+# login already has a switch for every port. Where it cannot, the old way stays and the switches still work.
+taos-network adopt --finish-install || echo "setup.sh: the network stays as it was" >&2
+
+# Step 8a: software update (taos-update): the root part behind Settings > Software update.
+apt-get install -y --reinstall "$here"/dist/taos-update_*_all.deb
 
 # Step 8b: the wallpaper layer of the KWin session (a patched swaybg, built here, never packaged and
 # never committed as a binary). Skipped when it is already built. A failed build leaves the desktop

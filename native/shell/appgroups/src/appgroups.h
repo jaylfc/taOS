@@ -41,6 +41,10 @@ constexpr const char *kDefaultGroup = "default";
 constexpr const char *kDefaultContainer = "user-apps";
 constexpr const char *kProfile = "user-apps";
 constexpr const char *kDefaultDisplayName = "My apps";
+// The memory cap a new group is made with, and the container setting that keeps a group's own cap while an app's ask
+// replaces it.
+constexpr const char *kDefaultMemory = "8GiB";
+constexpr const char *kDefaultMemoryKey = "user.taos.default_memory";
 
 struct InstallOptions {
     // The single-use nonce the Store minted when the person pressed "I agree" for this app's licence (action

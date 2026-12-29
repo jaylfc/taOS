@@ -41,6 +41,32 @@ private Q_SLOTS:
         QCOMPARE(compact->property("implicitHeight").toReal(), 26.0);
     }
 
+    // a button that cannot be pressed is a flat neutral one with its own text colour, not a faded accent
+    void aDisabledButtonIsNeutral_data()
+    {
+        QTest::addColumn<QString>("qml");
+        QTest::newRow("button") << u"TaosButton { text: \"Create\"; variant: \"primary\"; enabled: false }"_s;
+        QTest::newRow("pill") << u"PillButton { text: \"Get\"; variant: \"primary\"; enabled: false }"_s;
+    }
+    void aDisabledButtonIsNeutral()
+    {
+        QFETCH(QString, qml);
+        Taos::Session session;
+        Taos::AppContext ctx(&session, u"my.taos.button-probe"_s);
+        QQmlEngine engine;
+        engine.addImportPath(u"qrc:/taos/qml"_s);
+        qmlRegisterSingletonInstance("Taos", 1, 0, "Taos", &ctx);
+        auto button = make(engine, qml);
+        auto accent = make(engine, u"import QtQuick\nQtObject { property color c: Look.accent }"_s);
+        QVERIFY(button && accent);
+        auto *back = button->property("background").value<QObject *>();
+        QVERIFY(back);
+        QCOMPARE(back->property("opacity").toReal(), 1.0);
+        const QColor fill = back->property("color").value<QColor>();
+        const QColor a = accent->property("c").value<QColor>();
+        QVERIFY2(fill.rgb() != a.rgb(), qPrintable(fill.name(QColor::HexArgb)));
+    }
+
     void glassPanelNeverUsesGround()
     {
         Taos::Session session;

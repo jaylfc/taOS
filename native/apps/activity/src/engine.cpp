@@ -66,7 +66,7 @@ QString ActivityEngine::restartSummary()
     // desktop, agents and cluster workers are not touched.
     return tr("This restarts the managed AI backend services installed on the controller: qmd, and any "
               "other backend taOS manages for local models, such as rkllama. Running inference and "
-              "generation on this device is interrupted. The controller, the desktop and your agents "
+              "generation on the controller is interrupted. The controller, the desktop and your agents "
               "stay up, and cluster workers are not affected.");
 }
 
@@ -100,11 +100,12 @@ void ActivityEngine::setPhase(Phase p)
     Q_EMIT phaseChanged();
 }
 
-void ActivityEngine::setError(const QString &e)
+void ActivityEngine::setError(const QString &e, const QString &kind)
 {
-    if (m_error == e)
+    if (m_error == e && m_errorKind == kind)
         return;
     m_error = e;
+    m_errorKind = kind;
     Q_EMIT errorChanged();
 }
 
@@ -134,6 +135,7 @@ void ActivityEngine::fetchBatch()
                 finishBatch();
         });
     }
+    askMachines(c); // after the batch, so it never delays it
 }
 
 void ActivityEngine::pushHistory(const QString &key, double v)
@@ -196,10 +198,15 @@ void ActivityEngine::finishBatch()
         if (hot >= 0)
             pushHistory(u"temp"_s, hot);
     } else {
-        setError(m_pending.e[0].isError() ? m_pending.e[0].userMessage() : tr("The controller sent no activity data."));
+        const Error::Kind k = m_pending.e[0].kind();
+        setError(m_pending.e[0].isError() ? m_pending.e[0].userMessage() : tr("The controller sent no activity data."),
+                 k == Error::Forbidden || k == Error::Unauthenticated ? u"refused"_s
+                     : k == Error::Network ? u"offline"_s : u"other"_s);
         if (m_phase == Loading)
             setPhase(Unavailable);
     }
+    if (m_pending.ok[1] && m_pending.v[1].isObject())
+        m_loadedKnown = true;
     if (m_pending.ok[1] && m_pending.v[1].isObject())
         m_localLoaded = m_pending.v[1].toObject().value(u"loaded"_s).toArray().toVariantList();
     if (m_pending.ok[2] && m_pending.v[2].isObject()) {
@@ -208,7 +215,7 @@ void ActivityEngine::finishBatch()
     }
     if (m_pending.ok[3] && m_pending.v[3].isObject())
         m_tasks = m_pending.v[3].toObject().value(u"tasks"_s).toArray().toVariantList().mid(0, kTaskLimit);
-    m_loaded = Fmt::mergeLoaded(m_localLoaded, m_workersRaw);
+    merge();
     rebuildWorkers(); // heartbeat ages move with time
     Q_EMIT refreshingChanged();
     Q_EMIT dataChanged();
@@ -230,14 +237,56 @@ void ActivityEngine::refreshWorkers()
         m_workersInFlight = false;
         const bool ok = r.ok() && r.value.isArray(); // best effort: a failure keeps the last list
         if (ok) {
+            m_workersKnown = true;
             m_workersRaw = r.value.toArray().toVariantList();
-            m_loaded = Fmt::mergeLoaded(m_localLoaded, m_workersRaw);
+            merge();
             rebuildWorkers();
             Q_EMIT dataChanged();
         }
         Q_EMIT refreshingChanged();
         Q_EMIT workersFinished(ok);
     });
+}
+
+QString ActivityEngine::controllerLabel() const
+{
+    return m_machines ? m_machines->label(m_machines->controller()) : tr("Controller");
+}
+
+QString ActivityEngine::place(const QString &worker) const
+{
+    for (const QVariant &v : m_workersView)
+        if (v.toMap().value(u"name"_s).toString() == worker)
+            return v.toMap().value(u"label"_s).toString();
+    return m_machines ? m_machines->label({{u"name"_s, worker}}) : worker;
+}
+
+void ActivityEngine::askMachines(Client *c)
+{
+    if (!m_machines || m_machines->parent() != c) {
+        m_machines = Machines::of(c);
+        connect(m_machines, &Machines::changed, this, [this] {
+            merge();
+            rebuildWorkers();
+            Q_EMIT dataChanged();
+        });
+    }
+    m_machines->refresh();
+}
+
+/// The loaded models of the controller and the workers, each with where it is
+/// in words. A row whose machine the controller does not know says nothing.
+void ActivityEngine::merge()
+{
+    m_loaded = Fmt::mergeLoaded(m_localLoaded, m_workersRaw);
+    for (QVariant &v : m_loaded) {
+        QVariantMap row = v.toMap();
+        QVariantMap where = row;
+        where.insert(u"name"_s, row.value(u"host"_s));
+        const bool unknown = row.contains(u"is_controller"_s) && row.value(u"is_controller"_s).typeId() != QMetaType::Bool;
+        row.insert(u"on"_s, unknown || !m_machines ? QString() : m_machines->label(where));
+        v = row;
+    }
 }
 
 void ActivityEngine::rebuildWorkers()
@@ -280,6 +329,7 @@ void ActivityEngine::rebuildWorkers()
             backends << b;
         }
         w[u"backends"_s] = backends;
+        w[u"label"_s] = m_machines ? m_machines->label(w) : w.value(u"name"_s).toString();
         out << w;
     }
     m_workersView = out;

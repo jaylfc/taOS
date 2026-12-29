@@ -2,7 +2,9 @@
 
 The real native/kwin/session/taos-screenshot script is driven with a private
 PATH whose kscreen-doctor, spectacle, logger and sleep are stubs that record
-every call to a calls directory. timeout is the real command.
+every call to a calls directory. timeout is the real command. Each line of
+TAOS_TEST_SHOW_LINES is one answer of `kscreen-doctor --dpms show`, "|" stands
+between its monitors; the wording is that of libkscreen 6.3.4.
 """
 
 from __future__ import annotations
@@ -38,7 +40,7 @@ def stub_bin(tmp_path: Path) -> tuple[Path, Path]:
         '        idx=$(( $(cat "$idxf" 2>/dev/null || echo 0) + 1 ))\n'
         '        printf "%s\\n" "$idx" > "$idxf"\n'
         '        line=$(printf "%s\\n" "${TAOS_TEST_SHOW_LINES}" | sed -n "${idx}p")\n'
-        '        [ -n "$line" ] && printf "%s\\n" "$line"\n'
+        '        [ -n "$line" ] && printf "%s\\n" "$line" | tr "|" "\\n"\n'
         '        ;;\n'
         'esac\n'
         'exit "${TAOS_TEST_KSCREEN_EXIT:-0}"\n'
@@ -96,7 +98,7 @@ class TestTaosScreenshot:
         self, tmp_path: Path
     ) -> None:
         bindir, calls_dir = stub_bin(tmp_path)
-        env = {"TAOS_TEST_SHOW_LINES": "dpms mode for screen: eDP-1 is on"}
+        env = {"TAOS_TEST_SHOW_LINES": "dpms mode for screen eDP-1: on"}
         r = run_script(
             tmp_path,
             bindir,
@@ -119,7 +121,7 @@ class TestTaosScreenshot:
     ) -> None:
         bindir, calls_dir = stub_bin(tmp_path)
         env = {
-            "TAOS_TEST_SHOW_LINES": "dpms mode for screen: eDP-1 is off\ndpms mode for screen: eDP-1 is on"
+            "TAOS_TEST_SHOW_LINES": "dpms mode for screen eDP-1: off\ndpms mode for screen eDP-1: on\ndpms mode for screen eDP-1: on"
         }
         r = run_script(
             tmp_path,
@@ -133,6 +135,7 @@ class TestTaosScreenshot:
             "kscreen-doctor --dpms show",
             "kscreen-doctor --dpms on",
             "kscreen-doctor --dpms show",
+            "kscreen-doctor --dpms show",
             "kscreen-doctor --dpms off",
         ]
         assert calls(calls_dir, "spectacle") == [
@@ -145,7 +148,7 @@ class TestTaosScreenshot:
     ) -> None:
         bindir, calls_dir = stub_bin(tmp_path)
         env = {
-            "TAOS_TEST_SHOW_LINES": "dpms mode for screen: eDP-1 is off\ndpms mode for screen: eDP-1 is on",
+            "TAOS_TEST_SHOW_LINES": "dpms mode for screen eDP-1: off\ndpms mode for screen eDP-1: on\ndpms mode for screen eDP-1: on",
             "TAOS_TEST_SPECTACLE_EXIT": "3",
         }
         r = run_script(
@@ -181,7 +184,7 @@ class TestTaosScreenshot:
             "PATH": str(bindir) + os.pathsep + os.environ.get("PATH", ""),
             "XDG_RUNTIME_DIR": str(runtime),
             "TAOS_TEST_CALLS_DIR": str(calls_dir),
-            "TAOS_TEST_SHOW_LINES": "dpms mode for screen: eDP-1 is off",
+            "TAOS_TEST_SHOW_LINES": "dpms mode for screen eDP-1: off",
         }
         r = subprocess.run(
             ["sh", str(script_dir / "taos-screenshot"), "spectacle", "--fullscreen"],
@@ -216,36 +219,51 @@ class TestTaosScreenshot:
         ]
         assert calls(calls_dir, "logger") == []
 
-    def test_two_screens_one_off(self, tmp_path: Path) -> None:
+    def _capture(self, tmp_path: Path, answers: list[str], *args: str) -> list[str]:
         bindir, calls_dir = stub_bin(tmp_path)
-        env = {
-            "TAOS_TEST_SHOW_LINES": "\n".join(
-                [
-                    "dpms mode for screen: HDMI-A-1 is off",
-                    "dpms mode for screen: DP-1 is on",
-                    "dpms mode for screen: HDMI-A-1 is on",
-                    "dpms mode for screen: DP-1 is on",
-                ]
-            )
-        }
         r = run_script(
             tmp_path,
             bindir,
             calls_dir,
-            ["spectacle", "--background", "--nonotify", "--fullscreen"],
-            env,
+            [*args, "spectacle", "--fullscreen"],
+            {"TAOS_TEST_SHOW_LINES": "\n".join(answers)},
         )
         assert r.returncode == 0, r.stderr
-        kd = calls(calls_dir, "kscreen-doctor")
-        assert kd == [
-            "kscreen-doctor --dpms show",
-            "kscreen-doctor --dpms on",
-            "kscreen-doctor --dpms show",
-            "kscreen-doctor --dpms off",
-        ], kd
-        assert calls(calls_dir, "spectacle") == [
-            "spectacle --background --nonotify --fullscreen"
+        assert calls(calls_dir, "spectacle") == ["spectacle --fullscreen"]
+        return [c.removeprefix("kscreen-doctor ") for c in calls(calls_dir, "kscreen-doctor")]
+
+    def test_only_the_monitor_that_slept_goes_back_to_sleep(self, tmp_path: Path) -> None:
+        one = "dpms mode for screen HDMI-A-1: off|dpms mode for screen DP-1: on|dpms mode for screen DP-2: on"
+        on = one.replace("off", "on")
+        assert self._capture(tmp_path, [one, on, on]) == [
+            "--dpms show",
+            "--dpms on",
+            "--dpms show",
+            "--dpms show",
+            "--dpms off --dpms-excluded DP-1 --dpms-excluded DP-2",
         ]
+
+    def test_all_monitors_slept_all_go_back_to_sleep(self, tmp_path: Path) -> None:
+        off = "dpms mode for screen HDMI-A-1: off|dpms mode for screen DP-1: off"
+        on = off.replace("off", "on")
+        assert self._capture(tmp_path, [off, on, on])[-1] == "--dpms off"
+
+    def test_a_sleeper_unplugged_meanwhile_leaves_the_others_on(self, tmp_path: Path) -> None:
+        # kscreen-doctor with every monitor excluded switches ALL of them.
+        one = "dpms mode for screen HDMI-A-1: off|dpms mode for screen DP-1: on"
+        got = self._capture(tmp_path, [one, one.replace("off", "on"), "dpms mode for screen DP-1: on"])
+        assert not [c for c in got if c.startswith("--dpms off")], got
+
+    def test_no_answer_after_the_capture_switches_nothing_off(self, tmp_path: Path) -> None:
+        one = "dpms mode for screen HDMI-A-1: off|dpms mode for screen DP-1: on"
+        got = self._capture(tmp_path, [one, one.replace("off", "on")])
+        assert not [c for c in got if c.startswith("--dpms off")], got
+
+    def test_region_capture_leaves_the_monitors_on(self, tmp_path: Path) -> None:
+        # Somebody has just drawn on that monitor.
+        off = "dpms mode for screen DP-1: off"
+        got = self._capture(tmp_path, [off, off.replace("off", "on")] * 2, "--no-limit")
+        assert "--dpms on" in got and not [c for c in got if c.startswith("--dpms off")], got
 
     def test_display_never_comes_on_at_most_ten_further_queries_then_capture(
         self, tmp_path: Path
@@ -253,7 +271,7 @@ class TestTaosScreenshot:
         bindir, calls_dir = stub_bin(tmp_path)
         env = {
             "TAOS_TEST_SHOW_LINES": "\n".join(
-                ["dpms mode for screen: eDP-1 is off"] * 11
+                ["dpms mode for screen eDP-1: off"] * 12
             )
         }
         r = run_script(
@@ -265,7 +283,7 @@ class TestTaosScreenshot:
         )
         assert r.returncode == 0, r.stderr
         kd = calls(calls_dir, "kscreen-doctor")
-        assert kd.count("kscreen-doctor --dpms show") == 11, kd
+        assert kd.count("kscreen-doctor --dpms show") == 12, kd
         assert kd.count("kscreen-doctor --dpms on") == 1, kd
         assert kd.count("kscreen-doctor --dpms off") == 1, kd
         assert kd[-1] == "kscreen-doctor --dpms off", kd

@@ -3,12 +3,14 @@ import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
+import Taos.Style 1.0
 
 // A checkbox (or, with `radio`, a radio mark) with a label. `accessibleName`
 // defaults to the text.
 C.CheckBox {
     id: root
-    TouchTarget {}
+    TouchTarget { id: touch }
+    property alias reachUp: touch.upward
     property string accessibleName: text
     property bool mono: false
     hoverEnabled: true

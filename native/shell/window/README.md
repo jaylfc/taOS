@@ -98,7 +98,9 @@ The window style is per workspace and per person: `~/.config/taos/desktop.json`
 
     {"default": "desktop", "workspaces": {"2": "tiling"}}
 
-A person with no file gets desktop mode everywhere.
+A person with no file gets desktop mode everywhere. The same file also holds the desktop view
+(`"mode": "icons"` or `"overview"`, see [../overview-desktop/README.md](../overview-desktop/README.md)); the
+writer keeps every key it does not own.
 
 * desktop: tiled windows on the workspace float and keep their on-screen geometry; new windows open floating at 60 %
   by 70 % of the usable area, centred and cascaded by 32 px for each floating window already there.

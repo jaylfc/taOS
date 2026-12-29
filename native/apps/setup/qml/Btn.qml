@@ -9,6 +9,7 @@ import Taos.Style 1.0
 // so no page shows a flat light-grey block next to a different one.
 C.Button {
     id: btn
+    TouchTarget {}
     property string kind: "primary"
     implicitHeight: 40
     leftPadding: 18

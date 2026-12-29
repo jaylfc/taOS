@@ -6,6 +6,7 @@ import Taos.Style 1.0
 // A quiet glass button with hover, press and a visible keyboard focus ring.
 Button {
     id: b
+    TouchTarget {}
     property bool prominent: false
     property color tone: Pal.accent
     property bool danger: false

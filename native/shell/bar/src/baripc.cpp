@@ -5,6 +5,7 @@
 #include <QLocalSocket>
 
 #include "audio.h"
+#include "soundengine.h"
 
 QString BarIpc::defaultPath() {
     const QString env = qEnvironmentVariable("TAOS_BAR_SOCKET");
@@ -37,6 +38,13 @@ bool BarIpc::listen(const QString &path) {
 
 QString BarIpc::run(const QString &line) {
     const QStringList a = line.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    if (a.value(0) == QLatin1String("sound")) {
+        if (!m_sounds) return QStringLiteral("error: sounds are not running");
+        if (a.size() != 2) return QStringLiteral("error: use sound <event>");
+        const QString why = m_sounds->playEvent(a.at(1));
+        if (why == QLatin1String("unknown event")) return QStringLiteral("error: unknown event '%1'").arg(a.at(1));
+        return why.isEmpty() ? QStringLiteral("ok") : QStringLiteral("ok silent: ") + why;
+    }
     QString cmd = a.value(0) == QLatin1String("volume") ? a.value(1) : a.value(0);
     if (cmd == QLatin1String("up")) m_audio->stepVolume(Audio::kStep);
     else if (cmd == QLatin1String("down")) m_audio->stepVolume(-Audio::kStep);
@@ -61,5 +69,5 @@ int BarIpc::send(const QStringList &args, const QString &path, QString *message)
     }
     const QString reply = QString::fromUtf8(s.readLine()).trimmed();
     if (message) *message = reply;
-    return reply == QLatin1String("ok") ? 0 : 1;
+    return reply.startsWith(QLatin1String("ok")) ? 0 : 1;
 }

@@ -67,6 +67,103 @@ private Q_SLOTS:
         m_dir = nullptr;
     }
 
+    // ---- which machine -------------------------------------------------------
+    QString place(const QString &agent)
+    {
+        const auto names = m_dir->model()->roleNames();
+        const int title = names.key("title"), device = names.key("deviceName");
+        auto *m = m_dir->model();
+        for (int i = 0; i < m->rowCount(); ++i)
+            if (m->data(m->index(i, 0), title).toString() == agent)
+                return m->data(m->index(i, 0), device).toString();
+        return {};
+    }
+    QStringList filterLabels()
+    {
+        QStringList out;
+        for (const QVariant &d : m_dir->devices())
+            out << d.toMap().value(u"label"_s).toString();
+        return out;
+    }
+    void sitting(const QString &controller, const QVariant &here, const QString &sameName = QString())
+    {
+        start();
+        QJsonObject body{{u"sitting"_s, QJsonObject{{u"controller"_s, controller},
+                                                     {u"here"_s, QJsonValue::fromVariant(here)}}}};
+        if (!sameName.isEmpty())
+            body.insert(u"same_name"_s, sameName);
+        m_fake->config(body);
+        m_dir->refresh();
+        loaded();
+    }
+
+    void on_a_worker_the_controller_is_named_and_this_computer_is_only_this_one()
+    {
+        sitting(u"hearth"_s, u"pixel"_s);
+        QTRY_COMPARE(place(u"Courier"_s), u"pixel, this computer"_s);
+        QCOMPARE(place(u"Researcher"_s), u"hearth, Controller"_s);
+        QCOMPARE(filterLabels(), (QStringList{u"pixel, this computer"_s, u"hearth, Controller"_s, u"ghost-box"_s}));
+        m_dir->setGroupByDevice(true);
+        QCOMPARE(titles(m_dir->model()).first(), u"Courier"_s);
+        QCOMPARE(m_dir->controllerLabel(), u"hearth, Controller"_s);
+    }
+
+    void on_the_controller_it_is_named_and_marked_this_computer()
+    {
+        sitting(u"hearth"_s, u""_s);
+        QTRY_COMPARE(place(u"Researcher"_s), u"hearth, Controller, this computer"_s);
+        QCOMPARE(place(u"Courier"_s), u"pixel"_s);
+        QCOMPARE(m_dir->controllerLabel(), u"hearth, Controller, this computer"_s);
+    }
+
+    void a_worker_named_like_the_controller_is_another_machine()
+    {
+        sitting(u"hearth"_s, u"hearth"_s, u"hearth"_s);
+        QTRY_COMPARE(place(u"Twin"_s), u"hearth, this computer"_s);
+        QCOMPARE(place(u"Researcher"_s), u"hearth, Controller"_s);
+    }
+
+    // the typed client drops a null id: the row must still not borrow the controller's
+    void a_row_whose_id_is_not_known_is_never_this_computer()
+    {
+        sitting(u"hearth"_s, u""_s);
+        QTRY_COMPARE(place(u"Researcher"_s), u"hearth, Controller, this computer"_s);
+        m_fake->config({{u"untold"_s, true}});
+        m_dir->refresh();
+        QTRY_COMPARE(place(u"Researcher"_s), u"hearth, Controller"_s);
+    }
+
+    void a_rename_shows_while_the_app_is_open()
+    {
+        sitting(u"hearth"_s, u"pixel"_s);
+        QTRY_COMPARE(place(u"Researcher"_s), u"hearth, Controller"_s);
+        m_fake->config({{u"sitting"_s, QJsonObject{{u"controller"_s, u"loft"_s}, {u"here"_s, u"pixel"_s}}}});
+        m_dir->refresh();
+        QTRY_COMPARE(place(u"Researcher"_s), u"loft, Controller"_s);
+        QCOMPARE(m_dir->controllerLabel(), u"loft, Controller"_s);
+    }
+
+    void an_unreachable_controller_keeps_the_names()
+    {
+        sitting(u"hearth"_s, u"pixel"_s);
+        QTRY_COMPARE(place(u"Courier"_s), u"pixel, this computer"_s);
+        m_fake->config({{u"fail"_s, QJsonObject{{u"path"_s, u"/api/"_s}, {u"status"_s, 500}, {u"times"_s, 1000}}}});
+        m_dir->refresh();
+        QTest::qWait(500);
+        QCOMPARE(place(u"Researcher"_s), u"hearth, Controller"_s);
+        m_fake->config({{u"fail"_s, QJsonValue::Null}});
+    }
+
+    void an_old_controller_gives_names_and_never_this_device()
+    {
+        start();
+        loaded();
+        QCOMPARE(place(u"Researcher"_s), u"Controller"_s);
+        QCOMPARE(place(u"Courier"_s), u"pixel"_s);
+        QCOMPARE(filterLabels(), (QStringList{u"Controller"_s, u"ghost-box"_s, u"pixel"_s}));
+        QCOMPARE(m_dir->controllerLabel(), u"Controller"_s);
+    }
+
     void list_is_sorted_by_name_and_states_come_from_containers()
     {
         start();
@@ -98,7 +195,7 @@ private Q_SLOTS:
         QCOMPARE(row(u"builder"_s).value(u"device"_s).toMap().value(u"reach"_s).toString(), u"offline"_s);
         const QVariantList d = m_dir->devices();
         QCOMPARE(d.size(), 3);
-        QCOMPARE(d.at(0).toMap().value(u"value"_s).toString(), u"@local"_s); // this device first
+        QCOMPARE(d.at(0).toMap().value(u"value"_s).toString(), u"@local"_s); // the controller first
         QCOMPARE(d.at(0).toMap().value(u"count"_s).toInt(), 2);
     }
 
@@ -261,7 +358,7 @@ private Q_SLOTS:
         m_dir->loadActivity(u"researcher"_s);
         QVERIFY(waitFor([this] { return m_dir->activityState() == u"ready"_s; }));
         QCOMPARE(m_dir->activity().size(), 2);
-        QCOMPARE(m_dir->activity().first().toMap().value(u"kind"_s).toString(), u"chat.reply"_s);
+        QCOMPARE(m_dir->activity().first().toMap().value(u"kind"_s).toString(), u"llm_call"_s);
     }
 
     void message_button_fails_politely_without_the_messages_app()

@@ -2,16 +2,30 @@
 #include "dockmanager.h"
 
 #include <LayerShellQt/Window>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QQuickItem>
 #include <QQuickView>
 #include <QScreen>
 #include <cstdio>
 
+#include "dockmetrics.h"
+#include "dockpresence.h"
+#include "glasspanels.h"
+#include "glassregion.h"
+#include "pillclient.h"
 #include "theme.h"
 
-DockManager::DockManager(DockController *c, QQmlEngine *engine, Theme *theme, QObject *parent)
-    : QObject(parent), m_c(c), m_engine(engine), m_theme(theme) {}
+// The layer-shell scope. sway matches its effects on our own names. KWin reads the scope as the window type, and
+// only a "dock" is left out of window snapping: under any other name a window's edge snaps onto the dock itself,
+// over the gap the dock reserves.
+static QString scope(const char *onSway) {
+    // A socket that is there, not just the variable: a finished sway session can leave it in the user's environment.
+    return QFileInfo::exists(qEnvironmentVariable("SWAYSOCK")) ? QString::fromLatin1(onSway) : QStringLiteral("dock");
+}
+
+DockManager::DockManager(DockController *c, QQmlEngine *engine, Theme *theme, PillClient *pill, DockMetrics *metrics, QObject *parent)
+    : QObject(parent), m_c(c), m_engine(engine), m_theme(theme), m_pill(pill), m_metrics(metrics) {}
 
 bool DockManager::taskbar() const { return m_theme && m_theme->dockMode() == QLatin1String("taskbar"); }   // "cells" is the floating dock, drawn differently
 
@@ -26,15 +40,21 @@ QRect DockManager::taskbarRect(const QSize &out) const {
 void DockManager::rebuild() {
     closeMenu();
     hideTip();
-    for (QQuickView *v : std::as_const(m_views)) { v->destroy(); delete v; }
+    for (QQuickView *v : std::as_const(m_views)) {
+        delete m_blurs.take(v);
+        v->destroy();
+        delete v;
+    }
     m_views.clear();
     for (QScreen *s : QGuiApplication::screens()) addScreen(s);
+    syncPresence();
 }
 
 DockManager::~DockManager() {
-    if (m_menu) { m_menu->destroy(); delete m_menu; }
-    if (m_tip) { m_tip->destroy(); delete m_tip; }
-    for (QQuickView *v : std::as_const(m_views)) { v->destroy(); delete v; }
+    if (m_presence) m_presence->stop();
+    if (m_menu) { delete m_menuBlur; m_menuBlur = nullptr; m_menu->destroy(); delete m_menu; }
+    if (m_tip) { delete m_tipBlur; m_tipBlur = nullptr; m_tip->destroy(); delete m_tip; }
+    for (QQuickView *v : std::as_const(m_views)) { delete m_blurs.take(v); v->destroy(); delete v; }
 }
 
 bool DockManager::wanted(QScreen *s) const {
@@ -49,10 +69,28 @@ void DockManager::start() {
         sync();
         connect(m_theme, &Theme::layoutChanged, this, sync);
         connect(m_theme, &Theme::layoutChanged, this, &DockManager::rebuild);
+        connect(m_theme, &Theme::changed, this, &DockManager::apply);
+        connect(m_theme, &Theme::skinChanged, this, &DockManager::apply);
     }
     connect(m_c, &DockController::layoutChanged, this, &DockManager::apply);
+    connect(m_c, &DockController::hoveredZoneChanged, this, [this] {
+        for (QQuickView *v : std::as_const(m_views)) updateBlur(v);
+    });
+    connect(m_c, &DockController::layoutChanged, this, &DockManager::syncPresence);
+    connect(m_c->model(), &QAbstractItemModel::modelReset, this, &DockManager::syncPresence);
     connect(m_c, &DockController::revealedChanged, this, &DockManager::apply);
+    connect(m_c, &DockController::revealedChanged, this, &DockManager::syncPresence);
+    if (m_pill) connect(m_pill, &PillClient::changed, this, &DockManager::syncPresence);
     connect(m_c, &DockController::menuRequested, this, &DockManager::openMenu);
+    connect(m_c, &DockController::quickSettingsRequested, this, [this](qreal x, qreal y, const QString &outputName) {
+        QScreen *target = nullptr;
+        if (!outputName.isEmpty()) {
+            for (auto it = m_views.cbegin(); it != m_views.cend(); ++it) {
+                if (it.key() && it.key()->name() == outputName) { target = it.key(); break; }
+            }
+        }
+        openOverlay(QStringLiteral("QuickSettings.qml"), QPointF(x, y), target);
+    });
     connect(m_c, &DockController::shrunkChanged, this, &DockManager::apply);
     connect(m_c, &DockController::tipRequested, this, &DockManager::showTip);
     connect(m_c, &DockController::tipHidden, this, &DockManager::hideTip);
@@ -64,6 +102,7 @@ void DockManager::start() {
             if (wanted(s) && !m_views.contains(s)) addScreen(s);
             else if (!wanted(s) && m_views.contains(s)) removeScreen(s);
         }
+        syncPresence();
     });
     connect(qGuiApp, &QGuiApplication::screenAdded, this, &DockManager::addScreen);
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, &DockManager::removeScreen);
@@ -71,7 +110,40 @@ void DockManager::start() {
         for (QScreen *s : QGuiApplication::screens())
             if (wanted(s) && !m_views.contains(s)) addScreen(s);
     });
+    if (!m_presence) {
+        m_presence = new DockPresenceServer(m_presenceBus, this);
+        m_presence->start();
+    }
     for (QScreen *s : QGuiApplication::screens()) addScreen(s);
+    syncPresence();
+}
+
+bool DockManager::showsStatusIsland() const {
+    if (taskbar()) return false;
+    return m_c && m_c->model() && m_c->model()->rowForKey(QStringLiteral("system:status")) >= 0;
+}
+
+bool DockManager::showsPillIsland() const {
+    if (taskbar()) return false;
+    if (m_theme && m_theme->dockMode() == QLatin1String("cells")) return false;
+    if (!m_c || m_c->vertical()) return false;
+    if (m_c->autohide() && !m_c->revealed()) return false;
+    if (!m_pill || !m_pill->connected()) return false;
+    return m_c->model() && m_c->model()->rowForKey(QStringLiteral("system:pill")) >= 0;
+}
+
+void DockManager::syncPresence() {
+    if (m_metrics) {
+        const bool dockVisible = !taskbar() && !m_views.isEmpty() && !(m_c->autohide() && !m_c->revealed());
+        m_metrics->setVisible(dockVisible);
+    }
+    if (!m_presence) return;
+    QStringList outs;
+    for (auto it = m_views.cbegin(); it != m_views.cend(); ++it) {
+        if (it.key()) outs << DockPresence::outputKey(it.key()->name());
+    }
+    m_presence->setActiveOutputs(showsStatusIsland() ? outs : QStringList{});
+    m_presence->setPillOutputs(showsPillIsland() ? outs : QStringList{});
 }
 
 void DockManager::addScreen(QScreen *s) {
@@ -91,9 +163,11 @@ void DockManager::addScreen(QScreen *s) {
         return;
     }
     v->create();
+    m_blurs.insert(v, new GlassRegion(v, this));
     configure(v, s);
     v->show();
     m_views.insert(s, v);
+    syncPresence();
     fprintf(stderr, "taos-dock: dock added on output %s\n", qPrintable(s->name()));
 }
 
@@ -101,8 +175,10 @@ void DockManager::removeScreen(QScreen *s) {
     if (s == m_menuScreen) closeMenu();
     QQuickView *v = m_views.take(s);
     if (!v) return;
+    delete m_blurs.take(v);
     v->destroy();
     delete v;
+    syncPresence();
 }
 
 void DockManager::configure(QQuickView *v, QScreen *s) {
@@ -115,7 +191,7 @@ void DockManager::configure(QQuickView *v, QScreen *s) {
             w->setScreen(s);
 #endif
             w->setLayer(LayerShellQt::Window::LayerTop);
-            w->setScope(QStringLiteral("taos-taskbar"));   // its own scope: the dock's layer effects (corner radius, blur) do not touch it
+            w->setScope(scope("taos-taskbar"));   // on sway its own scope: the dock's layer effects (corner radius, blur) do not touch it
             w->setAnchors(LayerShellQt::Window::Anchors((bottom ? LayerShellQt::Window::AnchorBottom : LayerShellQt::Window::AnchorTop)
                                                         | LayerShellQt::Window::AnchorLeft | LayerShellQt::Window::AnchorRight));
             w->setMargins(QMargins(0, 0, tray, 0));
@@ -127,6 +203,8 @@ void DockManager::configure(QQuickView *v, QScreen *s) {
                                                               : LayerShellQt::Window::KeyboardInteractivityNone);
         }
         v->resize(r.size());
+        v->setMask(QRegion());
+        updateBlur(v);
         return;
     }
     const Layout &l = m_c->layout();
@@ -140,7 +218,7 @@ void DockManager::configure(QQuickView *v, QScreen *s) {
         w->setScreen(s);
 #endif
         w->setLayer(LayerShellQt::Window::LayerTop);
-        w->setScope(QStringLiteral("taos-dock"));
+        w->setScope(scope("taos-dock"));
         LayerShellQt::Window::Anchors a;
         if (l.anchorBottom) a |= LayerShellQt::Window::AnchorBottom;
         if (l.anchorLeft) a |= LayerShellQt::Window::AnchorLeft;
@@ -156,6 +234,84 @@ void DockManager::configure(QQuickView *v, QScreen *s) {
                                                           : LayerShellQt::Window::KeyboardInteractivityNone);
     }
     v->resize(size);
+    // Input mask: two separate rectangles (strip + expanded pill) so an expanded question never widens
+    // the hit area above the rest of the dock row.
+    v->setMask(hidden ? QRegion(0, 0, size.width(), size.height()) : l.inputRegion());
+    updateBlur(v);
+}
+
+void DockManager::updateBlur(QQuickView *v) {
+    GlassRegion *blur = m_blurs.value(v);
+    if (!blur) return;
+    const QString surfKind = m_theme ? m_theme->dockSurface() : QStringLiteral("translucent");
+    const bool allow = GlassRegion::shouldBlur(surfKind, GlassRegion::reduceTransparency(), GlassRegion::isPhoneProfile());
+    blur->setDark(!m_theme || m_theme->dark());
+    if (!allow) {
+        blur->setEnabled(false);
+        blur->clear();
+        return;
+    }
+    if (taskbar()) {
+        blur->setEnabled(true);
+        blur->setRects({GlassRect{0, 0, v->width(), v->height(), 0}});
+        return;
+    }
+    const bool hidden = m_c->autohide() && !m_c->revealed();
+    if (hidden) {
+        blur->setEnabled(false);
+        blur->clear();
+        return;
+    }
+    const Layout &l = m_c->layout();
+    const bool cells = m_theme && m_theme->dockMode() == QLatin1String("cells");
+    if (cells) {
+        // DockGlass is hidden in cells mode (cells draw their own shapes).
+        blur->setEnabled(false);
+        blur->clear();
+        return;
+    }
+    const bool pills = m_c->zoneStyle() == QLatin1String("pills");
+    const int rad = qRound(m_c->radius() * (m_theme ? m_theme->radiusScale() : 1.0));
+    const bool flatBottom = m_c->attached() && m_c->position() == QLatin1String("bottom");
+    const bool flatLeft = m_c->attached() && m_c->position() == QLatin1String("left");
+    const bool flatRight = m_c->attached() && m_c->position() == QLatin1String("right");
+    const int rTL = flatLeft ? 0 : rad;
+    const int rTR = flatRight ? 0 : rad;
+    const int rBL = (flatLeft || flatBottom) ? 0 : rad;
+    const int rBR = (flatRight || flatBottom) ? 0 : rad;
+    const bool liftEnabled = m_theme && !m_theme->reduceMotion() && !m_c->attached();
+    const QString hoveredZone = liftEnabled ? m_c->hoveredZone() : QString();
+    QVector<GlassRect> rects;
+    if (pills) {
+        const QVariantList zones = m_c->zoneRects();
+        for (const QVariant &zv : zones) {
+            const QVariantMap zm = zv.toMap();
+            const QString zName = zm.value(QStringLiteral("zone")).toString();
+            int zx = l.strip.x() + zm.value(QStringLiteral("x")).toInt();
+            int zy = l.strip.y() + zm.value(QStringLiteral("y")).toInt();
+            if (!hoveredZone.isEmpty() && zName == hoveredZone) {
+                if (l.anchorBottom) zy -= 2;
+                else if (l.anchorLeft) zx += 2;
+                else if (l.anchorRight) zx -= 2;
+            }
+            const int zw = zm.value(QStringLiteral("width")).toInt();
+            const int zh = zm.value(QStringLiteral("height")).toInt();
+            if (zw > 0 && zh > 0) {
+                if (zName == QLatin1String("pill") && m_c->pillExpanded()) {
+                    const int pr = qRound(24 * (m_theme ? m_theme->radiusScale() : 1.0));
+                    rects.append(GlassRect{zx, zy, zw, zh, flatLeft ? 0 : pr, flatRight ? 0 : pr,
+                                           (flatLeft || flatBottom) ? 0 : pr, (flatRight || flatBottom) ? 0 : pr});
+                } else {
+                    rects.append(GlassRect{zx, zy, zw, zh, rTL, rTR, rBL, rBR});
+                }
+            }
+        }
+    }
+    if (rects.isEmpty() && l.strip.width() > 0 && l.strip.height() > 0) {
+        rects.append(GlassRect{l.strip.x(), l.strip.y(), l.strip.width(), l.strip.height(), rTL, rTR, rBL, rBR});
+    }
+    blur->setEnabled(!rects.isEmpty());
+    blur->setRects(rects);
 }
 
 void DockManager::apply() {
@@ -169,9 +325,40 @@ void DockManager::openSettings() {
     openOverlay(QStringLiteral("DockSettings.qml"), QPointF(s.center()));
 }
 
-void DockManager::openOverlay(const QString &qml, const QPointF &p) {
+void DockManager::openQuickSettingsPage(const QString &kind, const QString &outputName) {
+    const QString sub = kind == QLatin1String("network") ? QStringLiteral("net")
+                      : kind == QLatin1String("audio") ? QStringLiteral("audio")
+                      : kind == QLatin1String("display") ? QStringLiteral("display")
+                      : QString();
+    if (m_menu && m_menu->rootObject() && m_menu->source().fileName() == QLatin1String("QuickSettings.qml")) {
+        m_menu->rootObject()->setProperty("subpage", sub);
+        return;
+    }
+    QScreen *target = nullptr;
+    if (!outputName.isEmpty()) {
+        for (auto it = m_views.cbegin(); it != m_views.cend(); ++it) {
+            if (it.key() && it.key()->name() == outputName) { target = it.key(); break; }
+        }
+    }
+    QPointF anchor = taskbar() ? QPointF(taskbarRect(QSize(1920, 1080)).translated(0, -taskbarRect(QSize(1920, 1080)).top()).center())
+                               : QPointF(m_c->layout().strip.center());
+    if (!taskbar()) {
+        const Layout &l = m_c->layout();
+        const int row = m_c->model()->rowForKey(QStringLiteral("system:status"));
+        if (row >= 0 && row < l.itemSlots.size()) {
+            const QPoint slot = l.itemSlots[row];
+            anchor = l.vertical ? QPointF(l.strip.center().x(), l.strip.y() + slot.x() + slot.y() / 2.0)
+                                : QPointF(l.strip.x() + slot.x() + slot.y() / 2.0, l.strip.center().y());
+        }
+    }
+    QVariantMap extra;
+    if (!sub.isEmpty()) extra.insert(QStringLiteral("subpage"), sub);
+    openOverlay(QStringLiteral("QuickSettings.qml"), anchor, target, extra);
+}
+
+void DockManager::openOverlay(const QString &qml, const QPointF &p, QScreen *targetScreen, const QVariantMap &extraProps) {
     closeMenu();
-    QScreen *s = m_views.isEmpty() ? QGuiApplication::primaryScreen() : m_views.constBegin().key();
+    QScreen *s = targetScreen ? targetScreen : (m_views.isEmpty() ? QGuiApplication::primaryScreen() : m_views.constBegin().key());
     if (!s) return;
     const Layout &l = m_c->layout();
     const QPoint origin = taskbar() ? taskbarRect(s->geometry().size()).topLeft() : l.surfacePos(s->geometry().size());
@@ -187,6 +374,7 @@ void DockManager::openOverlay(const QString &qml, const QPointF &p) {
         props[QStringLiteral("edge")] = m_theme->dockEdge();
         props[QStringLiteral("clearance")] = m_theme->taskbarHeight() / 2 + 6;
     }
+    for (auto it = extraProps.cbegin(); it != extraProps.cend(); ++it) props.insert(it.key(), it.value());
     v->setInitialProperties(props);
     v->resize(s->geometry().size());
     v->setSource(QUrl(QStringLiteral("qrc:/taos/dock/qml/") + qml));
@@ -211,10 +399,23 @@ void DockManager::openOverlay(const QString &qml, const QPointF &p) {
     v->show();
     m_menu = v;
     m_menuScreen = s;
+    m_menuBlur = new GlassRegion(v, this);
+    const QString surfKind = m_theme ? m_theme->dockSurface() : QStringLiteral("translucent");
+    const bool allow = GlassRegion::shouldBlur(surfKind, GlassRegion::reduceTransparency(), GlassRegion::isPhoneProfile());
+    m_menuBlur->setDark(!m_theme || m_theme->dark());
+    m_menuBlur->setEnabled(allow);
+    if (allow && v->rootObject()) {
+        new GlassPanels::Tracker(v->rootObject(), [this](const QVector<GlassRect> &rects) {
+            if (!m_menuBlur) return;
+            m_menuBlur->setEnabled(!rects.isEmpty());
+            m_menuBlur->setRects(rects);
+        }, QStringLiteral("glassPanel"), v);
+    }
 }
 
 void DockManager::closeMenu() {
     if (!m_menu) return;
+    if (m_menuBlur) { m_menuBlur->clear(); delete m_menuBlur; m_menuBlur = nullptr; }
     QQuickView *v = m_menu;
     m_menu = nullptr;
     m_menuScreen = nullptr;
@@ -272,10 +473,17 @@ void DockManager::showTip(const QString &text, qreal x, qreal y, const QString &
     }
     v->show();
     m_tip = v;
+    m_tipBlur = new GlassRegion(v, this);
+    const QString surfKind = m_theme ? m_theme->dockSurface() : QStringLiteral("translucent");
+    const bool allow = GlassRegion::shouldBlur(surfKind, GlassRegion::reduceTransparency(), GlassRegion::isPhoneProfile());
+    m_tipBlur->setDark(!m_theme || m_theme->dark());
+    m_tipBlur->setEnabled(allow);
+    if (allow) m_tipBlur->setRects({GlassRect{0, 0, ts.width(), ts.height(), 7}});
 }
 
 void DockManager::hideTip() {
     if (!m_tip) return;
+    if (m_tipBlur) { m_tipBlur->clear(); delete m_tipBlur; m_tipBlur = nullptr; }
     QQuickView *v = m_tip;
     m_tip = nullptr;
     v->hide();

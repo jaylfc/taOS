@@ -52,7 +52,7 @@ Item {
                 width: lab.implicitWidth + Style.space(20)
                 height: Style.space(32)
                 radius: Style.radius(10)
-                color: cur ? Style.raised : ma.containsMouse ? Style.surface : "transparent"
+                color: cur ? Style.raised : ma.lit ? Style.surface : "transparent"
                 border.width: cur ? Math.max(1, Style.borderWidth) : 0
                 border.color: Style.focusRing
                 Accessible.role: Accessible.Button
@@ -60,7 +60,7 @@ Item {
                 Accessible.onPressAction: Launcher.menu.runFooter(index)
                 Text { id: lab; anchors.centerIn: parent; text: btn.label; color: btn.modelData === "power" ? Style.text : Style.textSecondary
                        font.family: Style.fontStack; font.pixelSize: Style.fontSize; font.weight: Font.Medium; Accessible.ignored: true }
-                MouseArea { id: ma; anchors.fill: parent; hoverEnabled: true; onEntered: Launcher.menu.hover("footer", btn.index); onClicked: Launcher.menu.runFooter(btn.index); Accessible.ignored: true }
+                HoverArea { id: ma; anchors.fill: parent; onPointAt: Launcher.menu.hover("footer", btn.index); onClicked: Launcher.menu.runFooter(btn.index); Accessible.ignored: true }
             }
         }
     }
@@ -107,7 +107,7 @@ Item {
                     Text { anchors.left: parent.left; anchors.leftMargin: Style.space(12); anchors.verticalCenter: parent.verticalCenter
                            text: parent.asking ? qsTr("%1: confirm").arg(parent.title) : parent.title
                            color: parent.asking ? Style.danger : Style.text; font.family: Style.fontStack; font.pixelSize: Style.fontSize + 1; Accessible.ignored: true }
-                    MouseArea { anchors.fill: parent; hoverEnabled: true; onClicked: Launcher.menu.runPower(index); Accessible.ignored: true }
+                    HoverArea { anchors.fill: parent; onClicked: Launcher.menu.runPower(index); Accessible.ignored: true }
                 }
             }
         }

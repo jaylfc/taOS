@@ -5,12 +5,16 @@ Shapes come from tinyagentos/routes/chat.py: channels, messages (ascending, `bef
 unread, mark-read, typing, POST /api/chat/messages (broadcast to joined sockets), agents,
 and the websocket (cookie auth, join/leave, frames fan out to joined sockets only).
 Control: POST /__fake/chat {"seed": true} | {"frame": {...}, "channel_id": "x"} | {"drop": true}
-         | {"unread": {"id": n}} | {"fail_send": "text"}
+         | {"unread": {"id": n}} | {"fail_send": "text"} | {"add_message": {channel_id, author_id, content, ...}}
+         | {"levels": {channel_id: "all" | "mentions" | "muted"}}
          | {"missed": n, "channel_id": "x"} | {"delete": id, "channel_id": "x"}
          | {"tie": n, "channel_id": "x"} (the row before the newest n gets the time of the oldest of them)
+         | {"lonely_agent": "x"} (an agent with no conversation, for people search)
          | {"ws_down": bool} (refuse new sockets) | {"wipe": "x"} (empty a conversation)
          | {"arrive": id, "channel_id": "x", "text": t, "state": s} (stored, then told to joined sockets)
-         | {"hold_pages": bool} / {"hold_sends": bool} (the answer is read, then kept back until released)
+         | {"hold_pages": bool} / {"hold_sends": bool} / {"hold_lists": bool} (the answer is read, then kept back until released)
+         | {"users": {session_token: user}} (what /auth/me answers for that session)
+         ; a "frame" without channel_id goes to every socket (the hub's send_to_user, e.g. unread_tick)
          ; GET /__fake/chat -> posts, joins and how many pages and sends have been held.
 """
 import base64
@@ -46,13 +50,13 @@ def seed():
                  last_message_at=t - 4000, last_preview="green", last_preview_author="alpha", settings={}),
             dict(id="ch-alpha", name="alpha", type="dm", members=["user", "alpha"], created_at=T0,
                  last_message_at=t - 30, last_preview="Here is the plan", last_preview_author="alpha",
-                 settings={"taostalk_agent": "alpha"}),
+                 settings={"taostalk_agent": "alpha", "owner_user_id": "usr_1"}),
             dict(id="ch-beta", name="beta", type="dm", members=["user", "beta"], created_at=T0,
-                 last_message_at=t - 9000, last_preview="Paused until Monday", last_preview_author="beta", settings={}),
+                 last_message_at=t - 9000, last_preview="Paused until Monday", last_preview_author="beta", settings={"owner_user_id": "usr_1"}),
             dict(id="ch-jo", name="jo", type="dm", members=["user"], created_at=T0,
                  last_message_at=t - 20000, last_preview="see you", last_preview_author="jo", settings={}),
             dict(id="ch-a2a", name="a2a-alpha-beta", type="dm", members=["alpha", "beta"], created_at=T0,
-                 last_message_at=t - 500, last_preview="handoff", last_preview_author="alpha", settings={"kind": "a2a"}),
+                 last_message_at=t - 500, last_preview="handoff", last_preview_author="alpha", settings={"kind": "a2a", "owner_user_id": "usr_1"}),
         ],
         unread={"ch-general": 2, "ch-alpha": 1, "ch-build": 0},
         agents=[
@@ -66,8 +70,14 @@ def seed():
         ws_down=False,
         hold_pages=False,
         hold_sends=False,
+        hold_lists=False,
         held_pages=0,
         held_sends=0,
+        held_lists=0,
+        users={},      # session token -> what /auth/me answers for it (default: the fixture)
+        gets=[],       # chat GET paths, in order
+        ws_tokens=[],  # the session of each chat socket opened
+        sse_tokens=[], # the session of each event stream opened
         seq=100,
     )
 
@@ -169,12 +179,26 @@ class H(fc.H):
     protocol_version = "HTTP/1.1"
 
     def r_GET(self, path, q):
+        token = self.cookies().get("taos_session")
         if path == "/ws/chat":
             return self.ws()
+        if path == "/auth/me" and token in chat["users"]:
+            return self.send_json({"user": chat["users"][token]})
+        if path == "/api/events/stream":
+            with lk:
+                chat["sse_tokens"].append(token)
+        if path.startswith("/api/chat/channels"):
+            with lk:
+                chat["gets"].append(path)
         if path == "/api/chat/channels":
-            return self.send_json({"channels": chat["channels"]})
+            with lk:  # a copy, as for the messages below
+                rows = json.loads(json.dumps(chat["channels"]))
+            hold("list")
+            return self.send_json({"channels": rows})
         if path == "/api/chat/unread":
             return self.send_json({"unread": {k: v for k, v in chat["unread"].items() if v}})
+        if path.startswith("/api/chat/channels/") and path.endswith("/notification-level"):
+            return self.send_json({"level": chat.get("levels", {}).get(path.split("/")[4], "all")})
         if path.startswith("/api/chat/channels/") and path.endswith("/messages"):
             cid = path.split("/")[4]
             msgs = chat["messages"].get(cid)
@@ -227,6 +251,17 @@ class H(fc.H):
             with lk:
                 chat["posts"].append(dict(path=path, body=self.body()))
             return self.send_json({"ok": True})
+        if path == "/api/chat/channels":
+            body = self.body()
+            with lk:
+                chat["seq"] += 1
+                ch = dict(id="ch-%d" % chat["seq"], name=body.get("name", ""), type=body.get("type", "dm"),
+                          members=list(body.get("members", [])), description=body.get("description", ""),
+                          topic=body.get("topic", ""), created_at=time.time(), last_message_at=time.time(),
+                          last_preview="", last_preview_author="", settings={})
+                chat["channels"].append(ch)
+                chat["posts"].append(dict(body, path="/api/chat/channels"))
+            return self.send_json(ch)
         return fc.H.r_POST(self, path, q)
 
     def ws(self):
@@ -248,6 +283,7 @@ class H(fc.H):
         s = dict(wfile=self.wfile, joined=set(), alive=True)
         with lk:
             socks.append(s)
+            chat["ws_tokens"].append(ck)
         try:
             while s["alive"]:
                 op, data = read_frame(self.rfile)
@@ -278,11 +314,18 @@ class H(fc.H):
             if verb == "GET":
                 with lk:
                     return self.send_json(dict(posts=chat["posts"], joined=[sorted(s["joined"]) for s in socks],
-                                               held_pages=chat["held_pages"], held_sends=chat["held_sends"]))
+                                               held_pages=chat["held_pages"], held_sends=chat["held_sends"], held_lists=chat["held_lists"],
+                                               gets=chat["gets"], ws_tokens=chat["ws_tokens"], sse_tokens=chat["sse_tokens"]))
             b = self.body()
             if b.get("seed"):
                 with lk:
                     seed()
+            if b.get("extra_channels"):  # more conversations than a list shows at once
+                with lk:
+                    for i in range(b["extra_channels"]):
+                        chat["channels"].append(dict(id="ch-x%d" % i, name="extra-%d" % i, type="topic", description="",
+                                                     members=["user"], created_at=T0, last_message_at=T0 - i))
+                        chat["messages"]["ch-x%d" % i] = []
             if "frame" in b:
                 broadcast(b.get("channel_id"), b["frame"])
             if b.get("drop"):
@@ -298,6 +341,19 @@ class H(fc.H):
             if "unread" in b:
                 with lk:
                     chat["unread"] = b["unread"]
+            if "add_message" in b:  # a message in a channel (the newest), as an agent's reply lands
+                with lk:
+                    chat["seq"] += 1
+                    m = dict(id="m%d" % chat["seq"], author_type="agent", content_type="text", created_at=time.time())
+                    m.update(b["add_message"])
+                    chat["messages"].setdefault(m["channel_id"], []).append(m)
+            if "levels" in b:  # the person's notification level per channel: all | mentions | muted
+                with lk:
+                    chat["levels"] = b["levels"]
+            if "lonely_agent" in b:  # an agent with no conversation, for people search
+                with lk:
+                    chat["agents"].append(dict(name=b["lonely_agent"], display_name=b["lonely_agent"].capitalize(),
+                                               status="running"))
             if "missed" in b:  # messages that arrive while the client is not told
                 with lk:
                     rows = chat["messages"][b["channel_id"]]
@@ -319,9 +375,12 @@ class H(fc.H):
                     rows[-b["tie"] - 1]["created_at"] = rows[-b["tie"]]["created_at"]
             if "ws_down" in b:
                 chat["ws_down"] = b["ws_down"]
+            if "users" in b:
+                with lk:
+                    chat["users"].update(b["users"])
             if "fail_send" in b:
                 chat["fail_send"] = b["fail_send"]
-            for k in ("hold_pages", "hold_sends"):
+            for k in ("hold_pages", "hold_sends", "hold_lists"):
                 if k in b:
                     chat[k] = b[k]
             if "wipe" in b:

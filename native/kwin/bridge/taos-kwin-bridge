@@ -10,8 +10,10 @@ The daemon owns org.taos.KWinBridge on the session bus. A KWin script (bridge.js
 list to it on every change; verbs are carried out by loading a one-shot KWin script. Window ids in
 the taos-window contract are positive integers: the first 7 hex digits of KWin's window uuid, plus 1.
 """
+import importlib.util
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -25,6 +27,28 @@ SCRIPT_NAME = "taos-bridge"
 # The window rule (a new window fits the usable area) is its own script, so a session can leave it out.
 FIT_SCRIPT = os.path.join(PREFIX, "share/kwin-scripts/window-fit.js")
 FIT_SCRIPT_NAME = "taos-window-fit"
+# Windows stacked by quick tiling get equal heights.
+TILES_SCRIPT = os.path.join(PREFIX, "share/kwin-scripts/window-tiles.js")
+TILES_SCRIPT_NAME = "taos-window-tiles"
+# A resized edge stops at the gap beside the dock.
+EDGES_SCRIPT = os.path.join(PREFIX, "share/kwin-scripts/window-edges.js")
+EDGES_SCRIPT_NAME = "taos-window-edges"
+
+
+
+def window_location():
+    """The module that says where a window runs (beside this file in the tree, ../lib when installed), or
+    None: then every location is unknown and the bridge still runs."""
+    here = os.path.dirname(os.path.realpath(__file__))
+    for d in (here, os.path.join(here, "..", "lib")):
+        path = os.path.join(d, "taos_window_location.py")
+        if os.path.isfile(path):
+            spec = importlib.util.spec_from_file_location("taos_window_location", path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+    return None
+
 
 # Named commands a key can run (bridge.js names the key; nothing from the script is executed as text).
 COMMANDS = {
@@ -33,6 +57,7 @@ COMMANDS = {
     "shortcuts-help": [os.path.join(PREFIX, "bin/taos-kwin-shortcuts")],
     "display-wake": [os.path.join(PREFIX, "bin/taos-display-wake")],
     "dock-focus": ["taos-dock", "focus"],
+    "toasts-focus": ["taos-toasts", "focus"],
     "screenshot": [os.path.join(PREFIX, "bin/taos-screenshot"), "spectacle", "--background", "--nonotify", "--fullscreen"],
     "screenshot-region": [os.path.join(PREFIX, "bin/taos-screenshot"), "--no-limit", "spectacle", "--background", "--nonotify", "--region"],
     "volume-up": ["taos-bar", "volume", "up"],
@@ -84,6 +109,8 @@ def window_scripts():
     scripts = [(SCRIPT, SCRIPT_NAME)]
     if os.environ.get("TAOS_KWIN_PROFILE") != "mobile":
         scripts.append((FIT_SCRIPT, FIT_SCRIPT_NAME))
+        scripts.append((TILES_SCRIPT, TILES_SCRIPT_NAME))
+        scripts.append((EDGES_SCRIPT, EDGES_SCRIPT_NAME))
     return scripts
 
 
@@ -96,6 +123,25 @@ def log(msg):
     print("taos-kwin-bridge: " + msg, file=sys.stderr, flush=True)
 
 
+def signal_wallpaper_pid(pid_file):
+    """Send SIGHUP to the pid in *pid_file* ONLY if /proc/<pid>/cmdline names taos-kwin-wallpaper."""
+    try:
+        with open(pid_file, "r", encoding="utf-8") as fh:
+            pid = int(fh.read().strip())
+        if pid <= 1:
+            return False
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            cmdline = fh.read().decode("utf-8", errors="replace")
+        if "taos-kwin-wallpaper" not in cmdline:
+            log("ignoring stale wallpaper.pid %d (cmdline does not match taos-kwin-wallpaper)" % pid)
+            return False
+        os.kill(pid, signal.SIGHUP)
+        log("signalled wallpaper reload for screen change (pid %d)" % pid)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 # ---------------------------------------------------------------- daemon
 def daemon():
     import dbus
@@ -105,6 +151,10 @@ def daemon():
 
     DBusGMainLoop(set_as_default=True)
     bus = dbus.SessionBus()
+    location = window_location()
+    locator = location.Locator(os.environ.get("TAOS_KWIN_BRIDGE_PROC", "/proc")) if location else None
+    if not locator:
+        log("taos_window_location.py is not installed: no window says where it runs")
     rundir = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "taos-kwin")
     os.makedirs(rundir, mode=0o700, exist_ok=True)
 
@@ -134,6 +184,7 @@ def daemon():
         def __init__(self):
             super().__init__(dbus.service.BusName(SVC, bus, do_not_queue=True), OPATH)
             self.state = '{"windows":[],"spaces":[],"last_minimised":[]}'
+            self.pushed = None   # the script's last list, as it sent it
             self.seq = 0
             self.waiting = {}
             self.expect = {}   # app id -> deadline: a link was just opened in this app
@@ -142,9 +193,10 @@ def daemon():
         @dbus.service.method(IFACE, in_signature="s", out_signature="")
         def Update(self, payload):
             self.reported = True
-            if payload == self.state:
+            if payload == self.pushed:
                 return
-            self.state = str(payload)
+            self.pushed = str(payload)
+            self.state = location.annotate(self.pushed, locator) if locator else self.pushed
             tmp = os.path.join(rundir, ".windows.json.tmp")
             with open(tmp, "w") as f:
                 f.write(self.state)
@@ -197,6 +249,11 @@ def daemon():
         @dbus.service.signal(IFACE, signature="")
         def Changed(self):
             pass
+
+        @dbus.service.method(IFACE, in_signature="", out_signature="")
+        def ScreensChanged(self):
+            """Notify taos-kwin-wallpaper via SIGHUP when KWin reports a monitor change."""
+            signal_wallpaper_pid(os.path.join(rundir, "wallpaper.pid"))
 
         @dbus.service.method(IFACE, in_signature="s", out_signature="b")
         def Run(self, name):
@@ -385,7 +442,7 @@ def contract_list(state):
         ws = cur if w.get("all_desktops") or not desks else desks[0]
         out.append({
             "id": int_id(w["uuid"]), "app_id": w.get("res_class") or w.get("app_id", ""), "title": w.get("title", ""),
-            "pid": w.get("pid", 0), "workspace": ws, "focused": w.get("focused", False),
+            "pid": w.get("pid", 0), "location": w.get("location", ""), "workspace": ws, "focused": w.get("focused", False),
             "minimised": w.get("minimised", False), "floating": True, "fullscreen": w.get("fullscreen", False),
             "full_size": w.get("maximised", False), "output": w.get("output", ""),
             "geometry": {"x": w.get("x"), "y": w.get("y"), "width": w.get("width"), "height": w.get("height")},

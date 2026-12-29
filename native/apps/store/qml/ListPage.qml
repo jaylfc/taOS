@@ -4,8 +4,8 @@ import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
 
-// A section of the catalogue: a title, category chips and the entries as cards (apps, agents) or compact rows
-// (models, plugins, tool servers, updates, search results). "Show more" reveals the rest in steps.
+// A section of the catalogue: a title, category chips and the entries as rows in as many columns as fit. "Show more"
+// reveals the rest in steps.
 Item {
     id: page
     StableModel { id: chipsStable; source: page.chips }
@@ -15,33 +15,37 @@ Item {
     property string blurb: ""
     property string query: ""
     property string chip: "all"
-    property string layoutKind: section === "apps" || section === "agents" ? "cards" : "compact"
     property int step: 48
     property int limit: step
     signal openDetail(string id)
     readonly property var chips: visible && engine.revision >= 0 ? engine.chips(section) : []
     readonly property var rows: visible && engine.revision >= 0 ? engine.list(section, query, chip) : []
-    readonly property real gutter: width < 760 ? Look.space4 : Look.space5
+    readonly property bool phone: width < Look.storeHeroSplit
+    readonly property real gutter: phone ? Look.storeGutterPhone : Look.storeGutter
     onSectionChanged: { chip = "all"; limit = step }
     onChipChanged: limit = step
     onQueryChanged: limit = step
 
     C.ScrollView {
         id: scroll
+        C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+        C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
         anchors.fill: parent
         contentWidth: availableWidth
         clip: true
         ColumnLayout {
-            width: Math.min(scroll.availableWidth - page.gutter * 2, Look.contentMax)
+            width: Math.min(scroll.availableWidth - page.gutter * 2, Look.contentMax - 2 * Look.storeCellPad)
             x: Math.max(page.gutter, (scroll.availableWidth - width) / 2)
             spacing: Look.space4
 
             ColumnLayout {
-                Layout.fillWidth: true; Layout.topMargin: Look.space5
+                Layout.fillWidth: true; Layout.topMargin: Window.width < Look.storeNarrow ? Look.space2 : Look.storeTop
                 spacing: Look.space2
                 RowLayout {
                     spacing: Look.space2
+                    Layout.fillWidth: true
                     TaosText { text: page.title; font.pixelSize: Look.pageTitle; font.weight: Font.Bold
+                               Layout.maximumWidth: page.width - 2 * page.gutter - Look.storeCountRoom; elide: Text.ElideRight   // room for the count
                                Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text }
                     TaosText {
                         visible: page.rows.length > 0
@@ -71,16 +75,9 @@ Item {
                 }
             }
 
-            CardGrid {
-                visible: page.layoutKind === "cards" && page.rows.length > 0
-                objectName: "list-" + page.section
-                Layout.fillWidth: true; Layout.preferredHeight: visible ? implicitHeight : 0
-                engine: page.engine; items: visible ? page.rows : []; maxItems: page.limit; tag: "row"
-                onOpenDetail: (id) => page.openDetail(id)
-            }
             CompactGrid {
-                visible: page.layoutKind === "compact" && page.rows.length > 0
-                objectName: visible ? "list-" + page.section : ""
+                visible: page.rows.length > 0
+                objectName: "list-" + page.section
                 Layout.fillWidth: true; Layout.preferredHeight: visible ? implicitHeight : 0
                 engine: page.engine; items: visible ? page.rows : []; maxItems: page.limit; tag: "row"
                 onOpenDetail: (id) => page.openDetail(id)
@@ -89,20 +86,26 @@ Item {
                 visible: page.rows.length > page.limit
                 Layout.alignment: Qt.AlignHCenter
                 text: qsTr("Show %1 more").arg(Math.min(page.step, page.rows.length - page.limit))
-                variant: "outline"
+                big: true
                 onClicked: page.limit += page.step
             }
 
             // loading, in the shape of the page
-            GridLayout {
+            ColumnLayout {
                 visible: page.rows.length === 0 && page.engine.loading
                 Layout.fillWidth: true
-                columns: page.layoutKind === "cards" ? 3 : 2
-                columnSpacing: Look.space4; rowSpacing: Look.space4
+                spacing: Look.space5 - 2
                 Repeater {
-                    model: page.layoutKind === "cards" ? 6 : 8
-                    delegate: Skeleton { Layout.fillWidth: true; Layout.preferredWidth: 1
-                                         Layout.preferredHeight: page.layoutKind === "cards" ? 240 : 56; radius: Look.radiusCard }
+                    model: 6
+                    delegate: RowLayout {
+                        Layout.fillWidth: true; spacing: Look.storeIconGap
+                        Skeleton { Layout.preferredWidth: Look.storeRowIcon; Layout.preferredHeight: Look.storeRowIcon; radius: Look.radius12 }
+                        ColumnLayout {
+                            Layout.fillWidth: true; spacing: Look.space2
+                            Skeleton { Layout.preferredWidth: Look.storeSkelName; Layout.preferredHeight: Look.storeSkelNameHeight }
+                            Skeleton { Layout.preferredWidth: Look.storeSkelLine; Layout.preferredHeight: Look.storeSkelLineHeight }
+                        }
+                    }
                 }
             }
             EmptyState {

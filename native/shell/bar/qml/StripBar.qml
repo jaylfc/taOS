@@ -118,6 +118,7 @@ Item {
             accessibleName: Audio.description
             accessibleHint: qsTr("Opens the sound menu")
             onActivated: MenuHost.openAudio(strip.outputName, volItem.mapToItem(null, volItem.width, 0).x)
+            VolumeWheel {}
             Label { text: qsTr("Vol") }
             TickMeter { anchors.verticalCenter: parent.verticalCenter; value: Audio.hasOutput ? Audio.percent / 100 : 0; dim: Audio.muted || !Audio.hasOutput }
         }

@@ -7,14 +7,18 @@
 //            [--sub]                open the "Move to space" submenu beside its row
 //   taskbar-menu: the Workbench taskbar (use --theme workbench) and the menu of the Activity window button
 //   tip: the hover tooltip of the --app item, placed as the dock places it (Tip.qml above the strip)
+//   --limits answer.json  the body of GET /api/ai-limits, read as the dock reads it; --now <epoch s> fixes the clock,
+//                         --locale en_GB the words and order of its day and time
 //   --apps dir             an extra applications directory, searched before the fixtures (tests/fixtures/appgroup-applications)
 //   --zone-style pills|dividers|gaps   the dock.json zoneStyle (default: the theme's)
 //   --clock                the clock widget in the Custom zone too;  --notify N  the unread count;  --downloads N  the folder
 //   strip-menu             the dock's own menu (right click on empty dock space), --sub opens its Zones submenu
 #include <QGuiApplication>
+#include <QFile>
 #include <QFileInfo>
 #include <QIcon>
 #include <QImage>
+#include <QLocale>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -24,9 +28,42 @@
 #include <QtQml>
 
 #include "dockcontroller.h"
+#include "dockmetrics.h"
 #include "iconprovider.h"
+#include "pillclient.h"
 #include "theme.h"
 #include "thememanager.h"
+
+namespace {
+class ShotNet : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString kind READ kind CONSTANT)
+    Q_PROPERTY(int strength READ strength CONSTANT)
+public:
+    QString kind() const { return QStringLiteral("wired"); }
+    int strength() const { return 100; }
+};
+class ShotAudio : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool hasOutput READ hasOutput CONSTANT)
+    Q_PROPERTY(bool muted READ muted CONSTANT)
+    Q_PROPERTY(int percent READ percent CONSTANT)
+    Q_PROPERTY(qreal level READ level CONSTANT)
+public:
+    bool hasOutput() const { return true; }
+    bool muted() const { return false; }
+    int percent() const { return 63; }
+    qreal level() const { return 0.63; }
+};
+class ShotBt : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool available READ available CONSTANT)
+    Q_PROPERTY(bool powered READ powered CONSTANT)
+public:
+    bool available() const { return true; }
+    bool powered() const { return true; }
+};
+}  // namespace
 
 static WindowInfo win(int id, const QString &app, const QString &title, bool focused = false, bool min = false) {
     WindowInfo w;
@@ -66,7 +103,7 @@ int main(int argc, char **argv) {
     if (const QString from = opt("--pinned-from", QString()); !from.isEmpty()) DockConfigFile::read(from, &cfg);
     cfg.position = opt("--position", QStringLiteral("bottom"));
     cfg.attached = a.contains(QLatin1String("--attached"));
-    cfg.size = opt("--size", QStringLiteral("medium"));
+    cfg.size = opt("--size", QStringLiteral("small"));
     cfg.magnify = a.contains(QLatin1String("--magnify"));
     if (const QString zs = opt("--zone-style", QString()); !zs.isEmpty()) cfg.zoneStyle = zs;
     if (a.contains(QLatin1String("--clock"))) { DockZones::addItem(&cfg.zones, QStringLiteral("custom"), QStringLiteral("clock"), -1, nullptr); cfg.zonesSet = true; }
@@ -91,20 +128,63 @@ int main(int argc, char **argv) {
                               win(5, QStringLiteral("chromium"), QStringLiteral("taOS docs - Chromium"), false, true),
                               win(6, QStringLiteral("foot"), QStringLiteral("build log"), false, true),
                               win(7, QStringLiteral("unknown-app"), QStringLiteral("Unmatched window"))};
+    wins[3].urgent = true;
     if (!several) wins.removeAt(1);
     dock.model()->setWindows(wins);
     dock.taskbar()->setWindows(wins);
     dock.model()->setSpaces({{QStringLiteral("1"), true, true, 3}, {QStringLiteral("2"), false, false, 1}, {QStringLiteral("3"), false, false, 0}});
     dock.setOutputSize(size);
     dock.setThemeStyle(theme.dockZones(), theme.dockMode() == QLatin1String("cells"));
+    dock.setStatusIndicators(true, false);
     if (const QString n = opt("--notify", QString()); !n.isEmpty()) dock.model()->setNotificationCount(n.toInt());
+    if (const QString n = opt("--decisions", QString()); !n.isEmpty()) dock.model()->setDecisionCount(n.toInt());
     if (const QString n = opt("--downloads", QString()); !n.isEmpty()) dock.model()->setDownloads(n.toInt(), QStringLiteral("quarterly-report.pdf"));
 
+    ShotNet shotNet;
+    ShotAudio shotAudio;
+    ShotBt shotBt;
+    DockMetrics shotMetrics(QDBusConnection(QStringLiteral("dockshot-none")));
+    shotMetrics.setDisableControllerPoll(true);
+    if (a.contains(QLatin1String("--metrics"))) {
+        shotMetrics.setTestAgents(true, 3, {true, true, false, true, false, true, false});
+        shotMetrics.setTestCpu(true, 41, {32, 38, 30, 52, 29, 44, 38, 56, 40, 48, 41});
+        shotMetrics.setTestMemory(true, 62, QStringLiteral("19.8 GB"));
+        shotMetrics.setTestLimits(true, 71, 38);
+        shotMetrics.setTestDisk(true, QStringLiteral("1.2 TB"));
+        dock.attachMetrics(&shotMetrics);
+    }
+    if (const QString from = opt("--limits", QString()); !from.isEmpty()) {
+        QFile f(from);
+        if (!f.open(QIODevice::ReadOnly)) { fprintf(stderr, "cannot read %s\n", qPrintable(from)); return 1; }
+        if (const QString loc = opt("--locale", QString()); !loc.isEmpty()) QLocale::setDefault(QLocale(loc));
+        if (const qint64 at = opt("--now", QString()).toLongLong(); at > 0) shotMetrics.setClock([at] { return at; });
+        shotMetrics.applyLimitsAnswer(f.readAll());
+    }
+    PillClient shotPill(QDBusConnection(QStringLiteral("dockshot-none")));
+    dock.attachPill(&shotPill);
+    const QString pillMode = opt("--pill", QStringLiteral("rest"));
+    if (pillMode == QLatin1String("volume")) {
+        shotPill.applyItemsJson(QStringLiteral(R"([{"id":"vol:1","kind":"volume","priority":80,"percent":63,"muted":false}])"));
+    } else if (pillMode == QLatin1String("brightness")) {
+        shotPill.applyItemsJson(QStringLiteral(R"([{"id":"bri:1","kind":"brightness","priority":80,"percent":73}])"));
+    } else if (pillMode == QLatin1String("notification")) {
+        shotPill.applyItemsJson(QStringLiteral(R"([{"id":"n:1","kind":"notification","priority":60,"notifyId":11,"appName":"Messages","title":"Alex","body":"Are we still on for the release check at 16:45?","actions":[]}])"));
+    } else if (pillMode == QLatin1String("question")) {
+        shotPill.applyItemsJson(QStringLiteral(R"([{"id":"q:1","kind":"question","priority":100,"notifyId":42,"appName":"Agents","title":"Mira asks","body":"May I delete the 14 old test files?","actions":[{"key":"no","label":"No"},{"key":"yes","label":"Yes, delete"}]}])"));
+    } else if (pillMode == QLatin1String("code")) {
+        shotPill.applyItemsJson(QStringLiteral(R"([{"id":"c:1","kind":"code","priority":90,"notifyId":9,"appName":"Messages","codeLength":6}])"));
+    }
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", &dock);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "DockSettings", dock.settings());
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Pill", &shotPill);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Metrics", &shotMetrics);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Network", &shotNet);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Audio", &shotAudio);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Bluetooth", &shotBt);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", &theme);
     QQmlEngine engine;
-    engine.addImageProvider(QStringLiteral("dockicon"), new DockIconProvider);
+    engine.addImageProvider(QStringLiteral("dockicon"), new DockIconProvider(&theme));
     QQuickView v(&engine, nullptr);
     v.setColor(Qt::black);
     v.setResizeMode(QQuickView::SizeRootObjectToView);
@@ -125,6 +205,7 @@ int main(int argc, char **argv) {
         anchor = QPointF(l.strip.center().x(), l.strip.y());   // the strip's top edge; x follows the live item once laid out
         tipText = dock.model()->data(dock.model()->index(tipRow), DockModel::TooltipRole).toString();
         tipDetail = dock.model()->data(dock.model()->index(tipRow), DockModel::TooltipDetailRole).toString();
+        if (opt("--app", QString()) == QLatin1String("metrics:limits")) tipDetail = shotMetrics.limitsText();   // as DockItem.qml asks
     }
     if (scene == QLatin1String("menu")) {
         const int row = dock.model()->rowForKey(opt("--app", QStringLiteral("my.taos.dashboard")));
@@ -145,7 +226,9 @@ int main(int argc, char **argv) {
         dock.openStripMenu(anchor.x(), anchor.y());
         subRow = 0;   // Zones
     }
+    const QString wallPath = opt("--wallpaper", QString());
     v.setInitialProperties({{QStringLiteral("overlay"), scene == QLatin1String("dock") ? QString() : scene == QLatin1String("strip-menu") ? QStringLiteral("menu") : scene},
+                            {QStringLiteral("wallpaper"), wallPath.isEmpty() ? QString() : QFileInfo(wallPath).absoluteFilePath()},
                             {QStringLiteral("tipText"), tipText}, {QStringLiteral("tipDetail"), tipDetail},
                             {QStringLiteral("subRow"), a.contains(QLatin1String("--sub")) ? subRow : -1},
                             {QStringLiteral("sx"), pos.x()}, {QStringLiteral("sy"), pos.y()},
@@ -177,3 +260,4 @@ int main(int argc, char **argv) {
     });
     return app.exec();
 }
+#include "dockshot.moc"

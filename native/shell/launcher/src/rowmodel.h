@@ -17,6 +17,7 @@ public:
     QVariant data(const QModelIndex &i, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
     void setRows(const QList<taos::search::Row> &rows);
+    void refreshIcons();   // an icon was installed or updated: the rows ask again
     const taos::search::Row *at(int i) const { return i >= 0 && i < m_rows.size() ? &m_rows[i] : nullptr; }
     int indexOfId(const QString &id) const;
     int count() const { return m_rows.size(); }

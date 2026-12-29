@@ -7,6 +7,6 @@ QtObject {
     property string title: qsTr("Notes")
     property string glyph: "pencil"
     property int order: 60
-    property bool ready: false
+    property bool ready: true
     property url page: Qt.resolvedUrl("NotesTab.qml")
 }

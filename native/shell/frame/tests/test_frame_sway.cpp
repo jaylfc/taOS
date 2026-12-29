@@ -199,7 +199,9 @@ private slots:
         QVERIFY2(waitFor([&] { return swayWindow(QStringLiteral("Web app")).value(QLatin1String("deco_rect")).toObject().value(QLatin1String("height")).toInt() == 32; }, 12000),
                  qPrintable(QStringLiteral("title bar height is %1").arg(swayWindow(QStringLiteral("Web app")).value(QLatin1String("deco_rect")).toObject().value(QLatin1String("height")).toInt())));
         QCOMPARE(swayWindow(QStringLiteral("Web app")).value(QLatin1String("border")).toString(), QStringLiteral("normal"));
-        QCOMPARE(swayWindow(QStringLiteral("Plain terminal")).value(QLatin1String("border")).toString(), QStringLiteral("pixel"));
+        // waited for: foot is "none" for a moment after mapping, then "pixel" (see framecontroller.cpp)
+        QVERIFY2(waitFor([&] { return swayWindow(QStringLiteral("Plain terminal")).value(QLatin1String("border")).toString() == QLatin1String("pixel"); }),
+                 qPrintable(QStringLiteral("border is %1").arg(swayWindow(QStringLiteral("Plain terminal")).value(QLatin1String("border")).toString())));
         QVERIFY(waitFor([&] { return strip(id).value(QLatin1String("show")).toBool(); }));
         QVERIFY(strip(idOf(QStringLiteral("Plain terminal"))).isEmpty());
         QVERIFY2(waitFor([&] { return swayWindow(QStringLiteral("Terminal")).value(QLatin1String("border")).toString() == QLatin1String("normal"); }),

@@ -172,6 +172,8 @@ public:
         g_currentContext = m_ctx;
         m_engine = new QQmlEngine;
         m_ctx->setEngine(m_engine);
+        if (m_style)
+            m_ctx->setStyle(m_style);
         m_engine->addImportPath(QStringLiteral("qrc:/taos/qml"));
         QQmlComponent comp(m_engine, QUrl(url));
         m_root = comp.create();
@@ -199,6 +201,8 @@ public:
         g_currentContext = nullptr;
     }
     Taos::Session &session() { return m_session; }
+    /// The look for every load from now on (a Style, as an app has it); none is the kit's own dark.
+    void setStyle(QObject *style) { m_style = style; }
 
 private:
     Taos::Session m_session;
@@ -206,4 +210,5 @@ private:
     Taos::AppContext *m_ctx = nullptr;
     QQmlEngine *m_engine = nullptr;
     QObject *m_root = nullptr;
+    QObject *m_style = nullptr;
 };

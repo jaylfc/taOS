@@ -1,0 +1,11 @@
+[Sound Theme]
+Name=taOS
+Comment=Short, dry, synthesised system sounds
+Directories=stereo,alerts
+X-Taos-DefaultAlert=twin
+
+[stereo]
+OutputProfile=stereo
+
+[alerts]
+OutputProfile=stereo

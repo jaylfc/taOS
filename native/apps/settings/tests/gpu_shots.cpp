@@ -2,6 +2,7 @@
 // Renders Settings > Graphics cards & memory offscreen against the fake controller and fake taos-appgroups, on every
 // GPU fixture, dark and light, desktop and phone width:   gpu_shots <outdir>
 #include <QDir>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
@@ -28,6 +29,7 @@ int main(int argc, char *argv[])
     qputenv("QT_QPA_PLATFORM", "offscreen");
     qputenv("QT_QUICK_BACKEND", "software");
     QGuiApplication app(argc, argv);
+    QFontDatabase::families();   // read the fonts now: the rig moves HOME, and a person's Inter goes with it
     const QString out = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QDir::currentPath();
     QDir().mkpath(out);
 
@@ -117,6 +119,11 @@ int main(int argc, char *argv[])
             gpu->select(u"groupapp"_s, u"firefox"_s);
             QTest::qWait(200);
             shot(u"gpu-appgroup-memoryonly-%1-%2"_s.arg(size, mode));
+            // its group's default limit, shown as the limit that holds (Advanced is still open from the engine)
+            w->resize(w->width(), phone ? 1400 : 900);
+            QTest::qWait(200);
+            shot(u"gpu-appgroup-defaultlimit-%1-%2"_s.arg(size, mode));
+            w->resize(w->width(), phone ? 844 : 640);
             // this computer's driver names no card: not available, never a guess
             qputenv("FAKE_APPGROUPS_NO_CARDS", "1");
             load(u"two_mixed"_s, phone ? 390 : 900, phone ? 844 : 640);

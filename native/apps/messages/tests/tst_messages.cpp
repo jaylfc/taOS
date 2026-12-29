@@ -323,9 +323,9 @@ private Q_SLOTS:
         QStringList sections, names;
         for (const ChannelRow &r : e.channelModel()->rows())
             (r.header ? sections : names) << (r.header ? r.section : r.name);
-        QCOMPARE(sections, (QStringList{u"Channels"_s, u"Agents-DMs"_s, u"Direct Messages"_s}));
+        QCOMPARE(sections, (QStringList{u"Agents-DMs"_s, u"Channels"_s, u"Direct Messages"_s}));
         // within a section: newest activity first
-        QCOMPARE(names.mid(0, 2), (QStringList{u"general"_s, u"build-room"_s}));
+        QCOMPARE(names.mid(0, 2), (QStringList{u"Alpha"_s, u"Beta"_s}));
         // agent DMs use the agent's display name and carry presence
         const ChannelRow *alpha = nullptr, *beta = nullptr;
         for (const ChannelRow &r : e.channelModel()->rows()) {
@@ -470,7 +470,7 @@ private Q_SLOTS:
         // typing: a human (not me) and an agent thinking, the line clears when the agent ends
         push({{u"type"_s, u"typing"_s}, {u"kind"_s, u"human"_s}, {u"slug"_s, u"ruth"_s}});
         push({{u"type"_s, u"thinking"_s}, {u"slug"_s, u"alpha"_s}, {u"state"_s, u"start"_s}, {u"phase"_s, u"tool"_s}});
-        QVERIFY(waitFor([&] { return e.typingText().contains(u"ruth is typing"_s) && e.typingText().contains(u"@alpha is using a tool"_s); }));
+        QVERIFY(waitFor([&] { return e.typingText().contains(u"ruth is typing"_s) && e.typingText().contains(u"Alpha is using a tool"_s); }));
         const ChannelRow *alpha = nullptr;
         for (const ChannelRow &r : e.channelModel()->rows())
             if (r.id == u"ch-alpha"_s) alpha = &r;

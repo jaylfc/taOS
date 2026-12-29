@@ -27,6 +27,11 @@ DesktopController::DesktopController(const Options &o, QObject *parent)
         emit settingsChanged();
     });
     if (o.watch) {
+        auto *icons = new taos::IconWatch({}, this);
+        connect(icons, &taos::IconWatch::changed, this, [this] {
+            for (DesktopModel *m : std::as_const(m_models)) m->refreshIcons();
+            emit iconsChanged();
+        });
         connect(&m_watch, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
         connect(&m_watch, &QFileSystemWatcher::fileChanged, this, [this] { m_debounce.start(); });
     }
@@ -193,7 +198,7 @@ QVariantMap DesktopController::properties(const QString &key) const {
     return QVariantMap{{QStringLiteral("name"), it.name}, {QStringLiteral("kind"), it.description},
                        {QStringLiteral("size"), size}, {QStringLiteral("where"), QDir::toNativeSeparators(fi.absolutePath())},
                        {QStringLiteral("modified"), fi.exists() ? whenText(fi.lastModified(), loc) : QString()},
-                       {QStringLiteral("iconSource"), QStringLiteral("image://desktopicon/") + QString::fromLatin1(QUrl::toPercentEncoding(it.iconName))},
+                       {QStringLiteral("iconSource"), taos::IconWatch::url(QStringLiteral("image://desktopicon/") + QString::fromLatin1(QUrl::toPercentEncoding(it.iconName)))},
                        {QStringLiteral("thumbnail"), it.thumbnail.isEmpty() ? QString() : QUrl::fromLocalFile(it.thumbnail).toString()},
                        {QStringLiteral("key"), it.key}};
 }

@@ -238,7 +238,7 @@ private Q_SLOTS:
     }
 
     // ---- bindings: an app in an app group goes through taos-appgroups, in the form the real CLI takes -------------
-    // native/shell/appgroups/src/main.cpp: placement set <app-id> [--gpu <pci> ...|auto] [--memory <n>MiB|none] --json.
+    // native/shell/appgroups/src/main.cpp: placement set <app-id> [--gpu <pci> ...|auto] [--memory <n>MiB|none|default] --json.
     // The fake answers only those forms; anything else fails as the real CLI does (exit 2, no JSON line).
     void groupAppChoiceRunsTheRealPlacementForm()
     {
@@ -251,9 +251,9 @@ private Q_SLOTS:
         QVERIFY2(applyAndWait(p.get(), false, {kMixedNvidia}, 4096), qPrintable(p->applyError()));
         QCOMPARE(lastCall(), u"placement set comfy --gpu 0000:01:00.0 --memory 4096MiB --json"_s);
         QVERIFY(writes().isEmpty());   // nothing went to the controller
-        // any card is the CLI's automatic card; no limit is none
+        // any card is the CLI's automatic card; no limit is this group's default, so the app has no setting of its own
         QVERIFY(applyAndWait(p.get(), true, {}, -1));
-        QCOMPARE(lastCall(), u"placement set comfy --gpu auto --memory none --json"_s);
+        QCOMPARE(lastCall(), u"placement set comfy --gpu auto --memory default --json"_s);
         // several cards: --gpu once per card
         QStringList missing;
         const QHash<QString, QString> pci{{kMixedNvidia, u"0000:01:00.0"_s}, {kNvidia, u"0000:02:00.0"_s}};
@@ -283,6 +283,40 @@ private Q_SLOTS:
         QCOMPARE(p->subject().value(u"cardsChoosable"_s).toBool(), false);
         QVERIFY2(applyAndWait(p.get(), true, {}, 2048), qPrintable(p->applyError()));
         QCOMPARE(lastCall(), u"placement set firefox --memory 2048MiB --json"_s);
+    }
+    // firefox's group has a default limit of 8GiB, comfy's has none (the fake's `groups --json`)
+    void theGroupsDefaultLimitIsShownAndKept()
+    {
+        Taos::Client client(hostOptions(m_fake->url()));
+        client.setBearerToken(u"test-token"_s);
+        auto p = page(&client);
+        p->select(GP::kGroupApp, u"firefox"_s);
+        QCOMPARE(p->subject().value(u"ramLimitMib"_s).toInt(), 8192);
+        QCOMPARE(p->subject().value(u"ramDefaultMib"_s).toInt(), 8192);
+        QCOMPARE(p->subject().value(u"ramIsSet"_s).toBool(), false);
+        QVERIFY2(p->resetEffect().contains(u"8 GB"_s) && !p->resetEffect().contains(u"no memory limit"_s), qPrintable(p->resetEffect()));
+        // applying with the limit as it was shown must not take it off
+        QVERIFY2(applyAndWait(p.get(), true, {}, 8192), qPrintable(p->applyError()));
+        QCOMPARE(lastCall(), u"placement set firefox --memory default --json"_s);
+        // switching it off is a setting of its own, and says so first
+        QVERIFY2(p->effect(true, {}, -1).contains(u"no memory limit"_s), qPrintable(p->effect(true, {}, -1)));
+        QVERIFY2(applyAndWait(p.get(), true, {}, -1), qPrintable(p->applyError()));
+        QCOMPARE(lastCall(), u"placement set firefox --memory none --json"_s);
+        QCOMPARE(p->subject().value(u"ramLimitMib"_s).toInt(), -1);
+        QCOMPARE(p->subject().value(u"ramIsSet"_s).toBool(), true);
+        // unchanged, it stays off; back at the default, it is no setting any more
+        QVERIFY(applyAndWait(p.get(), true, {}, -1));
+        QCOMPARE(lastCall(), u"placement set firefox --memory none --json"_s);
+        QVERIFY(applyAndWait(p.get(), true, {}, 8192));
+        QCOMPARE(lastCall(), u"placement set firefox --memory default --json"_s);
+        QCOMPARE(p->subject().value(u"ramIsSet"_s).toBool(), false);
+    }
+    void whatAnAppGetsWithoutASetting()
+    {
+        QCOMPARE(GP::defaultRamMib(u"none"_s, u"8GiB"_s), -1);      // its manifest asks for no limit
+        QCOMPARE(GP::defaultRamMib(u"12GiB"_s, u"8GiB"_s), 12288);  // its manifest asks for a limit
+        QCOMPARE(GP::defaultRamMib(QString(), u"8GiB"_s), 8192);
+        QCOMPARE(GP::defaultRamMib(QString(), QString()), -1);
     }
     void resetClearsTheAppsPlacement()
     {
@@ -518,6 +552,52 @@ private Q_SLOTS:
         QCOMPARE(findItem(w->contentItem(), u"combineMemory"_s)->property("enabled").toBool(), false);
         QVERIFY(findItem(w->contentItem(), u"vramBudget"_s));
         QCOMPARE(findItem(w->contentItem(), u"vramBudget"_s)->property("enabled").toBool(), false);
+    }
+    // The field shows 12345 MiB as 12.1 GB. Leaving it alone while changing the card must keep 12345.
+    void aRoundedLimitIsNotChangedByAnotherChange()
+    {
+        qputenv("FAKE_APPGROUPS_COMFY_MEMORY", "12345MiB");
+        const auto unset = qScopeGuard([] { qunsetenv("FAKE_APPGROUPS_COMFY_MEMORY"); });
+        Rig rig;
+        Taos::Client client(hostOptions(m_fake->url()));
+        client.setBearerToken(u"test-token"_s);
+        TaosSettings::GpuPage *gpu = rig.ctx->gpu();
+        gpu->setClient(&client);
+        gpu->setAppGroupsProgram(QStringLiteral(FAKE_APPGROUPS));
+        QQmlApplicationEngine engine;
+        qmlRegisterSingletonInstance("Taos.Settings", 1, 0, "Settings", rig.ctx);
+        engine.addImportPath(u"qrc:/taos/qml"_s);
+        Taos::Session session{Taos::ClientOptions()};
+        Taos::registerQmlTypes();
+        Taos::AppContext context(&session, u"my.taos.settings"_s);
+        context.setStyle(rig.ctx->style());
+        context.setEngine(&engine);
+        qmlRegisterSingletonInstance("Taos", 1, 0, "Taos", &context);
+        engine.load(QUrl(u"qrc:/my.taos.settings/Main.qml"_s));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        w->show();
+        QVERIFY(rig.ctx->nav()->navigate(u"gpu"_s));
+        QTRY_COMPARE_WITH_TIMEOUT(gpu->phase(), u"ready"_s, 8000);
+        gpu->select(GP::kGroupApp, u"comfy"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(gpu->subject().value(u"ramLimitMib"_s).toInt(), 12345, 8000);
+        QTRY_VERIFY_WITH_TIMEOUT(findItem(w->contentItem(), u"gpuApply"_s), 4000);
+        QQuickItem *apply = findItem(w->contentItem(), u"gpuApply"_s);
+        QQuickItem *ed = apply;
+        while (ed && !ed->property("draftAny").isValid()) ed = ed->parentItem();
+        QVERIFY(ed);
+        QCOMPARE(ed->property("ramGb").toString(), u"12.1"_s);
+        QCOMPARE(ed->property("ramMib").toInt(), 12345);
+        QCOMPARE(apply->isEnabled(), false);   // nothing was changed yet
+
+        ed->setProperty("draftAny", true);
+        QCOMPARE(apply->isEnabled(), true);
+        QVERIFY2(applyAndWait(gpu, true, {}, ed->property("ramMib").toInt()), qPrintable(gpu->applyError()));
+        QCOMPARE(lastCall(), u"placement set comfy --gpu auto --memory 12345MiB --json"_s);
+
+        // another number is the number typed
+        ed->setProperty("ramGb", u"12"_s);
+        QCOMPARE(ed->property("ramMib").toInt(), 12288);
     }
 };
 

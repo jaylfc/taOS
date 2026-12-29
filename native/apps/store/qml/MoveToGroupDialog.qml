@@ -28,6 +28,8 @@ C.Popup {
     background: Rectangle { radius: Look.radiusCard; color: Look.raised; border.width: 1; border.color: Look.hairline }
     contentItem: C.ScrollView {
         id: sv
+        C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+        C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
         clip: true
         contentWidth: availableWidth
         implicitHeight: col.implicitHeight + 40

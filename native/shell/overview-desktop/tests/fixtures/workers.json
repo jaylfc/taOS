@@ -1,0 +1,11 @@
+[
+ {"name": "studio", "status": "online", "kind": "worker", "platform": "linux", "load": 0.41, "last_heartbeat": 1000000000,
+  "hardware": {"ram_mb": 79750, "gpus": [
+    {"type": "intel", "model": "Intel UHD Graphics 750", "vram_mb": 0, "pci_address": "0000:00:02.0"},
+    {"type": "nvidia", "model": "NVIDIA GeForce RTX 3090", "vram_mb": 24576, "pci_address": "0000:01:00.0"},
+    {"type": "nvidia", "model": "NVIDIA GeForce RTX 3060", "vram_mb": 12288, "pci_address": "0000:02:00.0"}]}},
+ {"name": "controller", "status": "online", "kind": "local", "platform": "local", "load": 0.07, "last_heartbeat": 999999990,
+  "hardware": {"ram_mb": 15958, "gpus": [{"type": "none", "model": "", "vram_mb": 0}]}},
+ {"name": "laptop", "status": "offline", "kind": "worker", "platform": "linux", "load": 0, "last_heartbeat": 999992800,
+  "hardware": {"ram_mb": 32000, "gpus": []}}
+]

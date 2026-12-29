@@ -6,7 +6,7 @@ launcher entry on the host and runs the app's window in the person's own desktop
 
     taos-appgroups ensure-default | groups | group create <name> [--display-name TEXT] | catalog | list [--available]
     taos-appgroups install <app-id> [--target group:<name>|host|worker:<name>] [--accept-host-warning]
-    taos-appgroups placement set <app-id> [--gpu <pci> ...|auto] [--memory <12GiB>|none] | get [<app-id>] | clear <app-id>
+    taos-appgroups placement set <app-id> [--gpu <pci> ...|auto] [--memory <12GiB>|none|default] | get [<app-id>] | clear <app-id>
     taos-appgroups move <app-id> --to group:<name>
     taos-appgroups update <app-id> [--check] | backups | backups delete <app-id> <stamp>
     taos-appgroups remove <app-id> [--purge-data] | run <app-id> [args] | status | launchers sync
@@ -24,7 +24,7 @@ fingerprint), `apt-install`, `download-tar` and `download-deb` (https, allowlist
 `etc-default` (writes `/etc/default/<name>`, plain tokens only: how a vendor package is told not to register its own
 source), `remove-apt-source` (deletes `/etc/apt/sources.list.d/<name>.sources` and `/etc/apt/apt.conf.d/52<name>-unattended-upgrades`, the two files a vendor deb writes in its postinst when `etc-default` cannot stop it), `suid-helper`. No shell. `grants` may name `network gpu gpu-compute audio documents downloads nesting camera microphone`; camera and
 microphone are refused today. `launch.argv` starts with an absolute path; `window.app_id` is what the dock and window
-buttons match. Optional: `limits.memory` (a cap for the group, `12GiB`; absent means none) and `default_group` (`{name, display_name}`: the group the Store preselects, made on first use). Unknown fields, ops or grants make the manifest invalid.
+buttons match. Optional: `limits.memory` (a cap for the group, `12GiB`, or `none` for no cap; absent means the group's default, 8GiB) and `default_group` (`{name, display_name}`: the group the Store preselects, made on first use). Unknown fields, ops or grants make the manifest invalid.
 
 ## Grants
 
@@ -59,9 +59,19 @@ the placement can only limit which cards the group can see, not separate two app
 for that). Settings live in `<data>/placement.json`; changing one re-applies the group at once (the device is hot-plugged,
 a stale device for a card nobody chose any more is removed).
 
-`--memory 12GiB` (or `limits.memory` in a manifest) sets Incus `limits.memory` on the group. There is no cap unless
-someone sets one; a group holds the largest cap of its apps, `--memory none` lifts the manifest's cap for one app, and a
-cap this program set is removed again when no app asks for it.
+A new group is made with a memory cap of 8GiB (Incus `limits.memory`). The cap a group has when no app asks for one is its
+default: those 8GiB, what was set by hand with `incus config set`, or none for a group made before there was a default.
+`--memory 12GiB` (or `limits.memory` in a manifest) asks for another cap, `none` asks for no cap (ComfyUI does, in its
+manifest), and `--memory default` withdraws the setting but keeps the cards. A setting wins over the manifest. The group gets the largest
+of what its apps ask for: an app that says nothing counts as the default, and no cap is the largest of all. In a group with no
+default an app that says nothing asks for nothing, so `4GiB` beside it gives the group 4GiB. Caps set by hand are compared in
+every form Incus takes (`16GB`, bytes, `50%`). While an ask replaces the default, the default is kept in
+`user.taos.default_memory` and comes back when nobody asks any more; `user.taos.limits_memory` holds the cap that replaced it.
+A cap set by hand during that time is the default from then on: the ask still wins while it lasts.
+`groups --json` gives each group's `default_memory` (empty: none), the same as `default_memory_mib`, and the cap in force as
+`memory_mib` (null: none, -1: it cannot be read). `placement set|clear --json` answers with the new `group_memory_mib`.
+An app that moves takes its ask along; a failed install or move takes it back. In `placement.json` files from before version
+2 a stored `none` is read as "nothing set": the Settings page of that time wrote it on every apply.
 
 ## Suggested group
 
@@ -99,7 +109,7 @@ entries of kind `containerapp`. The Store UI calls `StoreEngine::install/remove/
 
 ## Tests
 
-`tst_gpucompute` covers the gpu-compute device, placement, the memory cap, the suggested group and the ComfyUI manifest.
+`tst_gpucompute` covers the gpu-compute device, placement, the memory cap and its default, the suggested group and the ComfyUI manifest.
 `tst_appgroups` drives the real CLI against a fake `incus` (tests/fakeincus.sh): manifest rules, install, refusals
 (checksum, key fingerprint, bad manifest), remove keeps data, listings, targets, exit codes. No container is touched.
 
@@ -117,13 +127,16 @@ No flag, environment value or text on the command line can accept a licence. The
 licence, and when the person presses "I agree" it mints a single-use nonce scoped to that action and subject
 (`licence.accept` for the app id, `update.unverified` for `<id>@<version>#<sha256>`), valid for two minutes, never cached
 (one per press). It hands the nonce to the command in the environment variable `TAOS_OWNER_NONCE`. The engine asks the
-Store over a 0600 socket in a 0700 per-user directory (`$XDG_RUNTIME_DIR/taos/`) to use the nonce up; the Store checks the
-peer uid with SO_PEERCRED, the engine checks the Store's uid the same way, and the socket has no request that mints.
-`accepted_by` is the account the Store runs as, taken from that answer, never from text. Without a valid nonce the
-command exits 10 and prints what the person must accept. The same pattern as `native/firmware` (`owner_nonce`). Limit,
-as there: a process running as the same user can still reach the socket (or serve its own); keeping an agent away from it
-takes a separate uid or a sandbox that hides the directory. `--accept-licence` and `--accepted-by` are accepted on the
-command line only so old callers fail with the exit 10 sentence instead of a usage error; they do nothing.
+Store over a 0600 socket in `/run/user/<uid>/taos/` (mode 0700, this account's own runtime directory, taken from the
+system and never from the caller) to use the nonce up. A caller cannot point the command at some other directory and
+have that directory confirm the install. The Store checks the peer uid with SO_PEERCRED, the engine checks the Store's
+uid the same way, and the socket has no request that mints. `accepted_by` is the account the Store runs as, taken from
+that answer, never from text. Without a valid nonce the command exits 10 and prints what the person must accept. The
+same pattern as `native/firmware` (`owner_nonce`). Limit, as there: a program that already runs as the same person on
+this machine can still reach the socket, and can replace the socket file itself. This does not stop that. Keeping an
+agent away from it takes a separate uid or a sandbox that hides the directory. `--accept-licence` and `--accepted-by`
+are accepted on the command line only so old callers fail with the exit 10 sentence instead of a usage error; they do
+nothing.
 
 Optional fields: `package` (the apt package left installed; its version is recorded as `installed_version`), `data`
 (paths in the app's home that hold its state; absent means the whole home, which is what `move` copies), `update_feed`

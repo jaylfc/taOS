@@ -47,10 +47,16 @@ bool Service::start(const QDBusConnection &bus, QString *error)
         if (error) *error = u"cannot register %1"_s.arg(kPath);
         return false;
     }
+    if (!m_hub.attach(c)) { // the presenter interface taos-toasts talks to
+        c.unregisterObject(kPath);
+        if (error) *error = u"cannot register the presenter interface"_s;
+        return false;
+    }
     const auto reply = c.interface()->registerService(kName, QDBusConnectionInterface::DontQueueService,
                                                       QDBusConnectionInterface::DontAllowReplacement);
     if (!reply.isValid() || reply.value() != QDBusConnectionInterface::ServiceRegistered) {
         c.unregisterObject(kPath);
+        c.unregisterObject(u"/my/taos/Notifyd"_s);
         if (error) *error = u"%1 is owned by another notification server; not taking it over"_s.arg(kName);
         return false;
     }
@@ -118,10 +124,12 @@ quint32 Service::notify(const QString &appName, quint32 replacesId, const QStrin
         return fdId;
     }
     if (n.transient && !n.critical()) {
-        // Transient means "show, do not keep"; there is no popup to show it, and the controller does not store
-        // it. It is counted (never its content) so it does not vanish without trace. Critical ones are kept.
+        // Transient means "show, do not keep": the presenter shows it and the controller never stores it. It is
+        // counted (never its content) so it does not vanish without trace. Critical ones are kept.
         ++m_transient;
-        QTextStream(stderr) << "taos-notifyd: skipped a transient notification from " << appKey(n) << " (counted)\n";
+        QTextStream(stderr) << "taos-notifyd: a transient notification from " << appKey(n) << " is shown, not kept (counted)\n";
+        remember(fdId, replacing, sender, clientId);
+        m_hub.show(sender, n, hints);
         writeStatus(u"serving"_s);
         return fdId;
     }
@@ -135,15 +143,30 @@ quint32 Service::notify(const QString &appName, quint32 replacesId, const QStrin
     }
     if (r.dropped > 0)
         QTextStream(stderr) << "taos-notifyd: buffer full, dropped " << r.dropped << " oldest notifications after a warning record\n";
-    if (!replacing) {
-        m_fd.insert(fdId, {sender, clientId});
-        m_fdOrder.append(fdId);
-        while (m_fdOrder.size() > 4096)
-            m_fd.remove(m_fdOrder.takeFirst());
-    }
+    remember(fdId, replacing, sender, clientId);
     ++m_accepted;
+    m_hub.show(sender, n, hints); // on disk first, then on screen
     m_fwd->kick();
     return fdId;
+}
+
+void Service::remember(quint32 fdId, bool replacing, const QString &sender, const QString &clientId)
+{
+    if (replacing)
+        return;
+    m_fd.insert(fdId, {sender, clientId});
+    m_fdOrder.append(fdId);
+    while (m_fdOrder.size() > 4096)
+        m_fd.remove(m_fdOrder.takeFirst());
+}
+
+QStringList Service::capabilities() const
+{
+    // Only what is real: with a presenter (taos-toasts) running there are popups with buttons, icons and a reply
+    // field; without one there is nothing on screen, so nothing beyond the text is claimed.
+    if (!m_hub.hasPresenter())
+        return {u"body"_s};
+    return {u"actions"_s, u"body"_s, u"icon-static"_s, u"inline-reply"_s};
 }
 
 void Service::failCall(const QString &message)
@@ -153,6 +176,12 @@ void Service::failCall(const QString &message)
 
 void Service::close(quint32 id)
 {
+    // Only the app that raised it may close it: never another app's, nor a controller item (which has no app).
+    const QString caller = calledFromDBus() ? message().service() : QString();
+    if (!caller.isEmpty() && m_fd.contains(id) && m_fd.value(id).sender != caller)
+        return;
+    if (!m_hub.appClosed(caller, id))
+        return;
     Q_EMIT notificationClosed(id, 3); // closed by a call to CloseNotification
 }
 
@@ -176,8 +205,7 @@ void NotificationsAdaptor::CloseNotification(uint id) { m_svc->close(id); }
 
 QStringList NotificationsAdaptor::GetCapabilities()
 {
-    // Only what is real today: no popup (so no actions, icons, persistence or markup claims).
-    return {u"body"_s};
+    return m_svc->capabilities();
 }
 
 QString NotificationsAdaptor::GetServerInformation(QString &vendor, QString &version, QString &spec_version)

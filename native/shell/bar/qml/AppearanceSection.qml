@@ -9,7 +9,7 @@ Column {
     id: sec
     width: parent ? parent.width : 320
     spacing: 2
-    readonly property string fontFamily: "Inter, Noto Sans, DejaVu Sans, sans-serif"
+    readonly property string fontFamily: Theme.fontStack
 
     Rectangle { width: parent.width; height: 1; color: Theme.stroke; opacity: 0.8 }
     Text {

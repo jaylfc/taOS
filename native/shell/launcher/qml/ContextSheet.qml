@@ -52,7 +52,7 @@ Item {
                     Text { anchors.left: parent.left; anchors.leftMargin: Style.space(12); anchors.verticalCenter: parent.verticalCenter
                            text: parent.asking ? qsTr("%1: press Enter again").arg(parent.modelData) : parent.modelData
                            color: parent.danger ? Style.danger : Style.text; font.family: Style.fontStack; font.pixelSize: Style.fontSize + 1; Accessible.ignored: true }
-                    MouseArea { anchors.fill: parent; hoverEnabled: true; onEntered: Launcher.menu.setContextIndex(index); onClicked: Launcher.menu.runContext(index); Accessible.ignored: true }
+                    HoverArea { anchors.fill: parent; onPointAt: Launcher.menu.setContextIndex(index); onClicked: Launcher.menu.runContext(index); Accessible.ignored: true }
                 }
             }
         }

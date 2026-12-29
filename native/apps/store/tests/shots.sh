@@ -1,16 +1,24 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Offscreen renders of the real taos-store executable against the fake controller, with real web app instances made
-# by the real `taos-webapp` CLI (a fake browser, a temporary home: nothing of anyone's own data is touched).
+# Offscreen renders of taos-store-for-tests (the Store, built with the test lookup of the confirmation directory)
+# against the fake controller, with real web app instances made by the real `taos-webapp` CLI (a fake browser, a
+# temporary home: nothing of anyone's own data is touched).
 #   shots.sh <apps build dir> <out dir> [theme ...]      (default themes: graphite)
 # Each theme is rendered dark and light.
 set -euo pipefail
 B=$1; OUT=$2; shift 2
 THEMES=${*:-graphite}
 HERE=$(cd "$(dirname "$0")" && pwd)
+STORE="$B/store/taos-store-for-tests"
+if [ ! -x "$STORE" ]; then
+  echo "shots.sh: $STORE is not built (build the taos-store-for-tests target)" >&2
+  exit 1
+fi
 mkdir -p "$OUT"
 H=$(mktemp -d); export HOME=$H XDG_DATA_HOME=$H/data XDG_CONFIG_HOME=$H/config XDG_RUNTIME_DIR=$H/rt
 mkdir -p "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME"; chmod 700 "$XDG_RUNTIME_DIR"
+# the confirmation directory of this run, under the temporary runtime dir, never /run/user/<uid>/taos
+export TAOS_APPGROUPS_OWNER_DIR=$XDG_RUNTIME_DIR/taos
 # a person's own theme, greeter copy and themes are never read or written
 export TAOS_APPEARANCE_MIRROR_DIR=$H/mirror TAOS_SYSTEM_APPEARANCE=$H/etc-appearance.json TAOS_SYSTEM_THEME_DIR=$H/system-themes
 mkdir -p "$H/mirror"
@@ -34,9 +42,10 @@ cfg '{"store":"seed","admin":true}'
 "$CLI" add --url https://wiki.example.org --name "Team wiki" >/dev/null
 ID=$("$CLI" list --json | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
 "$CLI" launch "$ID" >/dev/null; sleep 0.6; touch "$H/stop"; sleep 0.6; rm -f "$H/stop"
+failed=0
 shot() { # name args...
   local name=$1; shift
-  TAOS_SCREENSHOT="$OUT/$name.png" TAOS_SCREENSHOT_SIZE=${SIZE:-1120x740} "$B/store/taos-store" "$@" >/dev/null 2>"$OUT/$name.log" || echo "shot $name failed ($?)"
+  TAOS_SCREENSHOT="$OUT/$name.png" TAOS_SCREENSHOT_SIZE=${SIZE:-1120x740} "$STORE" "$@" >/dev/null 2>"$OUT/$name.log" || { echo "shot $name failed ($?)"; failed=$((failed + 1)); }
 }
 for theme in $THEMES; do for variant in dark light; do
   export TAOS_THEME=$theme TAOS_THEME_VARIANT=$variant
@@ -55,3 +64,7 @@ for theme in $THEMES; do for variant in dark light; do
   SIZE=420x740 shot "narrow-webapps-$p" --section webapps
 done; done
 ls -la "$OUT" | awk '{print $5, $9}'
+if [ "$failed" -gt 0 ]; then
+  echo "shots.sh: $failed picture(s) failed" >&2
+  exit 1
+fi

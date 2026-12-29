@@ -18,6 +18,9 @@ qint64 toMs(double ts);
 
 /// "now", "Nm" under an hour, then the clock time (`relativeTime` of index.tsx).
 QString relativeTime(double ts, qint64 nowMs);
+/// "now" under a minute (also in the future), "N min" under an hour, "N h" under a
+/// day, "N d" under a week, then "12 Nov" ("" when ts is 0).
+QString whenText(double ts, qint64 nowMs);
 /// The clock time, "14:05".
 QString clockTime(double ts);
 /// "Today", "Yesterday", or "Wed 12 Nov" (`dayLabel` of index.tsx, local days).
@@ -47,6 +50,9 @@ Bucket bucketFor(const QString &channelName, const QStringList &members, const Q
 /// The sidebar section of a channel: "Channels", "Agents-DMs", "Direct Messages" or
 /// "Remote" (`SECTIONS` in index.tsx:2259).
 QString sectionFor(const QString &type, Bucket bucket);
+/// The label shown for a section: "Agents-DMs" -> "Agents", "Channels" -> "Groups",
+/// "Direct Messages" -> "People", anything else unchanged.
+QString sectionLabel(const QString &section);
 int sectionOrder(const QString &section);
 
 /// `computeAgentPresence`: "working", "live" or "idle".

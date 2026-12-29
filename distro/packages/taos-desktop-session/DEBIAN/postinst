@@ -21,10 +21,29 @@ case "$1" in
             done
             rmdir "$keep" 2>/dev/null || true
         fi
+        # Reconcile NetworkManager config without restarting any other network service.
+        if [ -x "$root/usr/sbin/taos-network" ]; then
+            if [ -n "$root" ]; then
+                TAOS_ROOT="$root" "$root/usr/sbin/taos-network" setup >/dev/null 2>&1 || true
+            else
+                /usr/sbin/taos-network setup >/dev/null 2>&1 || true
+                if command -v nmcli >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+                    if systemctl is-active --quiet NetworkManager 2>/dev/null; then
+                        # "conf" only: a full reload rewrites resolv.conf, empty while another tool has the port
+                        nmcli general reload conf >/dev/null 2>&1 || true
+                    fi
+                fi
+            fi
+        fi
         # Installing or upgrading never enables or starts greetd, never changes the default target and never
         # touches the greetd drop-in: 'taos-desktop enable' does that on purpose.
         if [ -z "$root" ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
             systemctl daemon-reload >/dev/null 2>&1 || true
+            # Move what can be moved without cutting anything (see "adopt --live"), after dpkg is done.
+            if command -v systemd-run >/dev/null 2>&1; then
+                systemd-run --collect --quiet --unit=taos-network-live --on-active=30s \
+                    /usr/sbin/taos-network adopt --live >/dev/null 2>&1 || true
+            fi
         fi
         ;;
 esac

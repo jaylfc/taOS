@@ -1,0 +1,11 @@
+Package: taos-update
+Version: 0.1.0
+Architecture: all
+Maintainer: jaylfc <jaylfc25@gmail.com>
+Priority: optional
+Section: admin
+Depends: python3, cosign, zstd, polkitd, pkexec, ukui-polkit | polkit-kde-agent-1, systemd
+Description: taOS desktop software update
+ The program behind Settings > Software update on the native taOS desktop. It installs only versions signed by
+ the taOS build (a GitHub build attestation, checked with cosign), beside the running one, and goes back by
+ itself when the new one does not start.

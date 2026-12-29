@@ -4,13 +4,17 @@
 // exact paths and bodies, sign-in code, decisions answer, note, history.
 #include "apphost.h"
 
+#include <QQmlProperty>
+#include <QTemporaryDir>
+
 using namespace Qt::StringLiterals;
 
 namespace {
-QQuickItem *byObjectName(QQuickWindow *w, const QString &name)
+QQuickItem *byObjectName(QQuickItem *root, const QString &name)
 {
-    return findItem(w->contentItem(), [&](QQuickItem *i) { return i->objectName() == name; });
+    return findItem(root, [&](QQuickItem *i) { return i->objectName() == name; });
 }
+QQuickItem *byObjectName(QQuickWindow *w, const QString &name) { return byObjectName(w->contentItem(), name); }
 QQuickItem *buttonNamed(QQuickItem *root, const QString &accessibleName)
 {
     return findItem(root, [&](QQuickItem *i) { return i->property("accessibleName").toString() == accessibleName && i->metaObject()->indexOfSignal("clicked()") >= 0; });
@@ -86,6 +90,24 @@ class TstAppsUi : public QObject
         QVERIFY(m_win);
     }
 
+    void choose(const QString &key)
+    {
+        m_win->setProperty("selectedKey", key);
+        QVERIFY(waitFor([&] {
+            QQuickItem *card = findItem(m_win->contentItem(), [&](QQuickItem *i) {
+                return i->objectName() == u"decision-"_s + key.mid(key.indexOf(u":"_s) + 1)
+                    && i->isVisible() && i->width() > 0;
+            });
+            if (card) return true;
+            QQuickItem *req = findItem(m_win->contentItem(), [&](QQuickItem *i) {
+                return i->property("requestId").toString() == key.mid(key.indexOf(u":"_s) + 1)
+                    && i->isVisible() && i->width() > 0 && i->property("kind").isValid();
+            });
+            return req != nullptr;
+        }));
+        QTest::qWait(100);
+    }
+
 private Q_SLOTS:
     void initTestCase()
     {
@@ -142,6 +164,12 @@ private Q_SLOTS:
         openApp(u"notifications"_s);
         QObject *feed = m_win->findChild<QObject *>(u"feed"_s);
         QVERIFY(waitFor([&] { return rows(feed) == 6; }));
+        // "Mark all as read" is the last line of the filter menu
+        QQuickItem *menuButton = byObjectName(m_win, u"filterButton"_s);
+        QVERIFY(menuButton);
+        QMetaObject::invokeMethod(menuButton, "clicked");
+        QObject *menu = m_win->findChild<QObject *>(u"filterMenu"_s);
+        QVERIFY(menu && waitFor([&] { return menu->property("opened").toBool(); }));
         QQuickItem *b = byObjectName(m_win, u"markAllRead"_s);
         QVERIFY(b);
         const QPoint at = b->mapToScene(QPointF(b->width() / 2, b->height() / 2)).toPoint();
@@ -152,7 +180,7 @@ private Q_SLOTS:
                  qPrintable(u"click at %1,%2 in %3x%4; button enabled=%5 visible=%6 size=%7x%8"_s.arg(at.x()).arg(at.y()).arg(m_win->width()).arg(m_win->height())
                             .arg(b->isEnabled()).arg(b->isVisible()).arg(b->width()).arg(b->height())));
         QMetaObject::invokeMethod(feed, "clearAll");
-        QVERIFY(waitFor([&] { return rows(feed) == 2; }));       // only the two pending consent rows stay
+        QVERIFY(waitFor([&] { return rows(feed) == 3; }));  // the two consent rows and the sign-in row stay
     }
 
     void notifications_filters_by_level_source_and_unread()
@@ -358,11 +386,72 @@ private Q_SLOTS:
         QCOMPARE(feed->property("totalCount").toInt(), 6);          // the filters hide, they do not delete
         feed->setProperty("unreadOnly", false);
         feed->setProperty("levelFilter", u""_s);
+        QVERIFY(waitFor([&] { return rows(feed) == 6; }));
         QMetaObject::invokeMethod(feed, "clearAll");
-        QVERIFY(waitFor([&] { return feed->property("totalCount").toInt() == 2; }));  // the two pending consent rows stay
+        QVERIFY(waitFor([&] { return feed->property("totalCount").toInt() == 3; }));  // the two consent rows and the sign-in row stay
+    }
+
+    // The click must START Decisions, not only say so: a stand-in on PATH records what it was run with.
+    void notifications_click_on_a_pairing_row_runs_decisions_at_the_pairing()
+    {
+        QTemporaryDir bin;
+        const QString record = bin.filePath(u"args"_s);
+        QFile f(bin.filePath(u"taos-decisions"_s));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("#!/bin/sh\nprintf '%s\\n' \"$@\" >" + QFile::encodeName(record) + "\n");
+        f.close();
+        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        const QByteArray path = qgetenv("PATH"), bus = qgetenv("DBUS_SESSION_BUS_ADDRESS");
+        qputenv("PATH", QFile::encodeName(bin.path()) + ':' + path);
+        qputenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/taos-apps-test"); // no scope on the real user manager
+        openApp(u"notifications"_s);
+        QObject *feed = m_win->findChild<QObject *>(u"feed"_s);
+        QVERIFY(waitFor([&] { return rows(feed) == 6 && feed->property("live").toBool(); }));
+        m_fake->config({{u"add_notification"_s, QJsonObject{{u"title"_s, u"Pair request"_s}, {u"source"_s, u"pair_requests"_s},
+            {u"data"_s, QJsonObject{{u"platform"_s, u"embedded"_s}, {u"pair_ref"_s, u"ab12"_s}}}}}});
+        QQuickItem *row = nullptr;
+        QVERIFY(waitFor([&] {
+            row = findItem(m_win->contentItem(), [](QQuickItem *i) {
+                return i->objectName() == u"rowHeader"_s && i->property("accessibleName").isValid() == false
+                    && QQmlProperty(i, u"Accessible.name"_s, qmlContext(i)).read().toString().startsWith(u"Pair request"_s);
+            });
+            return row != nullptr;
+        }));
+        row->forceActiveFocus(Qt::TabFocusReason); // Return on the row: what a click and a screen reader's press run too
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QVERIFY2(waitFor([&] { return QFile::exists(record) && QFileInfo(record).size() > 0; }, 5000), "Decisions was not started");
+        qputenv("PATH", path);
+        qputenv("DBUS_SESSION_BUS_ADDRESS", bus);
+        QFile r(record);
+        QVERIFY(r.open(QIODevice::ReadOnly));
+        QCOMPARE(r.readAll(), QByteArray("--kind=device_pairing\n"));
     }
 
     // ------------------------------------------------------------------- Decisions
+    // A second launch names the item (--item=, --kind=): the running window goes to it.
+    void decisions_goes_to_the_item_it_is_launched_for()
+    {
+        openApp(u"decisions"_s);
+        QObject *pq = m_win->findChild<QObject *>(u"pendingQuery"_s);
+        QVERIFY(waitFor([&] { return rows(pq) == 4 && pq->property("live").toBool(); }));
+        m_win->setProperty("tab", 1);
+        m_fake->config({{u"add_decision"_s, QJsonObject{{u"id"_s, u"d-pair"_s}, {u"from_agent"_s, u"@taOSc"_s}, {u"question"_s, u"Pair it?"_s},
+            {u"type"_s, u"approve_deny"_s}, {u"options"_s, QJsonArray{}}, {u"priority"_s, u"blocking"_s}, {u"status"_s, u"pending"_s},
+            {u"created_at"_s, double(QDateTime::currentSecsSinceEpoch())}, {u"notes"_s, QJsonArray{}},
+            {u"metadata"_s, QJsonObject{{u"kind"_s, u"device_pairing"_s}}}}}});
+        auto revealed = [&](const QString &id) {
+            return findItem(m_win->contentItem(), [&](QQuickItem *i) {
+                return i->property("revealed").toBool() && i->objectName() == u"decision-"_s + id;
+            }) != nullptr;
+        };
+        g_currentContext->announceActivation({u"--kind=device_pairing"_s});
+        QVERIFY(waitFor([&] { return revealed(u"d-pair"_s); }));
+        QCOMPARE(m_win->property("tab").toInt(), 0);
+        g_currentContext->announceActivation({u"--item=d-4"_s});
+        QVERIFY(waitFor([&] { return revealed(u"d-4"_s); }));
+        QVERIFY(!revealed(u"d-pair"_s));
+    }
+
     void decisions_lists_requests_and_pending_questions()
     {
         openApp(u"decisions"_s);
@@ -378,13 +467,14 @@ private Q_SLOTS:
     void decisions_single_select_answer_sends_value_and_source()
     {
         openApp(u"decisions"_s);
+        choose(u"decision:d-1"_s);
         QQuickItem *card = nullptr;
         QVERIFY(waitFor([&] { return (card = findItem(m_win->contentItem(), [](QQuickItem *i) {
             return i->property("selectedSingle").isValid() && i->property("model").isValid() && i->property("errorText").isValid()
-                && i->property("type").toString() == u"single_select"_s; })) != nullptr; }));
+                && i->property("type").toString() == u"single_select"_s && i->isVisible(); })) != nullptr; }));
         card->setProperty("selectedSingle", u"pg"_s);
         QQuickItem *submit = nullptr;
-        QVERIFY(waitFor([&] { return (submit = buttonWithText(card, u"Submit"_s)) != nullptr; }));
+        QVERIFY(waitFor([&] { return (submit = buttonWithText(card, u"Send answer"_s)) != nullptr; }));
         click(submit);
         const QString path = u"/api/decisions/d-1/answer"_s;
         QVERIFY(waitFor([&] { return !m_fake->callsTo(path).isEmpty(); }));
@@ -396,17 +486,22 @@ private Q_SLOTS:
     void decisions_other_answer_sends_an_empty_value_with_other_value()
     {
         openApp(u"decisions"_s);
+        choose(u"decision:d-1"_s);
         QQuickItem *card = nullptr;
         QVERIFY(waitFor([&] { return (card = findItem(m_win->contentItem(), [](QQuickItem *i) {
-            return i->property("selectedSingle").isValid() && i->property("type").toString() == u"single_select"_s; })) != nullptr; }));
+            return i->property("selectedSingle").isValid() && i->property("type").toString() == u"single_select"_s && i->isVisible(); })) != nullptr; }));
         card->setProperty("selectedSingle", u"__other__"_s);
         QQuickItem *area = findItem(card, [](QQuickItem *i) { return i->property("accessibleName").toString() == u"Other answer"_s; });
         QVERIFY(area);
-        QQuickItem *submit = buttonWithText(card, u"Submit"_s, false);
+        QQuickItem *submit = buttonWithText(card, u"Send answer"_s, false);
         QVERIFY(submit);
         QVERIFY(!submit->isEnabled());                       // Other is empty
         area->setProperty("text", u"  MySQL  "_s);
-        QQuickItem *note = findItem(card, [](QQuickItem *i) { return i->property("accessibleName").toString() == u"Answer note"_s; });
+        QQuickItem *addNote = byObjectName(card, u"addNote"_s);
+        QVERIFY(addNote);
+        click(addNote);
+        QQuickItem *note = nullptr;
+        QVERIFY(waitFor([&] { return (note = findItem(card, [](QQuickItem *i) { return i->property("accessibleName").toString() == u"Note"_s && i->objectName() == u"noteField"_s; })) != nullptr; }));
         note->setProperty("text", u"because"_s);
         QVERIFY(waitFor([&] { return submit->isEnabled(); }));
         click(submit);
@@ -421,29 +516,34 @@ private Q_SLOTS:
         auto cardOfType = [&](const QString &type) -> QQuickItem * {
             QQuickItem *c = nullptr;
             waitFor([&] { return (c = findItem(m_win->contentItem(), [&](QQuickItem *i) {
-                return i->property("errorText").isValid() && i->property("noteBusy").isValid() && i->property("type").toString() == type; })) != nullptr; });
+                return i->property("errorText").isValid() && i->property("noteBusy").isValid() && i->property("type").toString() == type && i->isVisible(); })) != nullptr; });
             return c;
         };
+        choose(u"decision:d-2"_s);
         QQuickItem *multi = cardOfType(u"multi_select"_s);
         QVERIFY(multi);
         multi->setProperty("picked", QVariantList{u"eu"_s, u"us"_s});
-        click(buttonWithText(multi, u"Submit"_s));
+        click(buttonWithText(multi, u"Send answer"_s));
         QVERIFY(waitFor([&] { return !m_fake->callsTo(u"/api/decisions/d-2/answer"_s).isEmpty(); }));
         QCOMPARE(lastCallBody(*m_fake, u"/api/decisions/d-2/answer"_s),
                  (QJsonObject{{u"value"_s, QJsonArray{u"eu"_s, u"us"_s}}, {u"source"_s, u"native"_s}}));
 
+        choose(u"decision:d-3"_s);
         QQuickItem *ad = cardOfType(u"approve_deny"_s);
         QVERIFY(ad);
         QVERIFY(ad->property("gate").isValid());
-        click(buttonWithText(ad, u"Approve"_s));
+        QQuickItem *approve = byObjectName(ad, u"approveButton"_s);
+        QVERIFY(approve);
+        click(approve);
         QVERIFY(waitFor([&] { return !m_fake->callsTo(u"/api/decisions/d-3/answer"_s).isEmpty(); }));
         QCOMPARE(lastCallBody(*m_fake, u"/api/decisions/d-3/answer"_s), (QJsonObject{{u"value"_s, u"approve"_s}, {u"source"_s, u"native"_s}}));
 
+        choose(u"decision:d-4"_s);
         QQuickItem *ft = cardOfType(u"free_text"_s);
         QVERIFY(ft);
         QQuickItem *area = findItem(ft, [](QQuickItem *i) { return i->property("accessibleName").toString() == u"Answer"_s; });
         QVERIFY(area);
-        QQuickItem *submit = buttonWithText(ft, u"Submit"_s, false);
+        QQuickItem *submit = buttonWithText(ft, u"Send answer"_s, false);
         QVERIFY(!submit->isEnabled());                       // blank
         area->setProperty("text", u"  roll out in waves  "_s);
         QVERIFY(waitFor([&] { return submit->isEnabled(); }));
@@ -455,9 +555,10 @@ private Q_SLOTS:
     void decisions_server_error_text_is_shown_verbatim()
     {
         openApp(u"decisions"_s);
+        choose(u"decision:d-1"_s);
         QPointer<QQuickItem> card;
         QVERIFY(waitFor([&] { return (card = findItem(m_win->contentItem(), [](QQuickItem *i) {
-            return i->property("selectedSingle").isValid() && i->property("type").toString() == u"single_select"_s; })) != nullptr; }));
+            return i->property("selectedSingle").isValid() && i->property("type").toString() == u"single_select"_s && i->isVisible(); })) != nullptr; }));
         // someone else answers first and no event reaches us: this card is stale
         m_fake->config({{u"mutate_decision"_s, QJsonObject{{u"id"_s, u"d-1"_s}, {u"status"_s, u"answered"_s}}}});
         PropRecorder rec;
@@ -466,7 +567,7 @@ private Q_SLOTS:
         QVERIFY(sig >= 0);
         QObject::connect(card.data(), card->metaObject()->method(sig), &rec, rec.metaObject()->method(rec.metaObject()->indexOfSlot("record()")));
         card->setProperty("selectedSingle", u"pg"_s);
-        QQuickItem *submit = buttonWithText(card, u"Submit"_s);
+        QQuickItem *submit = buttonWithText(card, u"Send answer"_s);
         QVERIFY(submit);
         click(submit);
         // the controller answered {"error": ...}, not {"detail": ...}: its sentence is shown as it came
@@ -477,11 +578,15 @@ private Q_SLOTS:
     void decisions_note_goes_to_the_note_route()
     {
         openApp(u"decisions"_s);
+        choose(u"decision:d-4"_s);
         QQuickItem *card = nullptr;
         QVERIFY(waitFor([&] { return (card = findItem(m_win->contentItem(), [](QQuickItem *i) {
-            return i->property("noteBusy").isValid() && i->property("type").toString() == u"free_text"_s; })) != nullptr; }));
-        QQuickItem *field = findItem(card, [](QQuickItem *i) { return i->property("accessibleName").toString() == u"Note text"_s; });
-        QVERIFY(field);
+            return i->property("noteBusy").isValid() && i->property("type").toString() == u"free_text"_s && i->isVisible(); })) != nullptr; }));
+        QQuickItem *addNote = byObjectName(card, u"addNote"_s);
+        QVERIFY(addNote);
+        click(addNote);
+        QQuickItem *field = nullptr;
+        QVERIFY(waitFor([&] { return (field = findItem(card, [](QQuickItem *i) { return i->property("accessibleName").toString() == u"Note"_s && i->objectName() == u"noteField"_s; })) != nullptr; }));
         field->setProperty("text", u"  checking in  "_s);
         click(buttonWithText(card, u"Add note"_s));
         QVERIFY(waitFor([&] { return !m_fake->callsTo(u"/api/decisions/d-4/note"_s).isEmpty(); }));
@@ -491,14 +596,12 @@ private Q_SLOTS:
     void decisions_archive_and_lazy_history()
     {
         openApp(u"decisions"_s);
-        QVERIFY(waitFor([&] { return byObjectName(m_win, u"tabBar"_s) != nullptr; }));
-        QQuickItem *tabs = byObjectName(m_win, u"tabBar"_s);
-        QVERIFY(tabs);
-        QQuickItem *archiveTab = byObjectName(m_win, u"tabArchive"_s);
-        QVERIFY(archiveTab);
-        QTest::mouseClick(m_win, Qt::LeftButton, {}, archiveTab->mapToScene(QPointF(archiveTab->width() / 2, archiveTab->height() / 2)).toPoint());
+        QQuickItem *side = byObjectName(m_win, u"sideAction"_s);
+        QVERIFY(waitFor([&] { side = byObjectName(m_win, u"sideAction"_s); return side != nullptr && side->isVisible(); }));
+        click(side);
         QObject *aq = m_win->findChild<QObject *>(u"answeredQuery"_s);
         QVERIFY(waitFor([&] { return rows(aq) == 1; }));
+        QVERIFY(waitFor([&] { return byObjectName(m_win, u"earlierSegmented"_s) != nullptr; }));
         QQuickItem *card = nullptr;
         QVERIFY(waitFor([&] { return (card = findItem(m_win->contentItem(), [](QQuickItem *i) {
             return i->property("historyOpen").isValid() && i->property("chain").isValid(); })) != nullptr; }));
@@ -516,8 +619,9 @@ private Q_SLOTS:
     void decisions_access_request_card_narrow_and_deny_reason()
     {
         openApp(u"decisions"_s);
+        choose(u"scope:sreq-1"_s);
         QQuickItem *c = nullptr;
-        QVERIFY(waitFor([&] { return (c = consentFor(m_win->contentItem(), u"sreq-1"_s)) != nullptr; }));
+        QVERIFY(waitFor([&] { return (c = consentFor(m_win->contentItem(), u"sreq-1"_s)) != nullptr && c->isVisible(); }));
         QVERIFY(c->property("selectable").toBool());
         QVERIFY(c->property("denyReasonRequired").toBool());
         QVERIFY(waitFor([&] { return !c->property("projectScopes").isNull() && c->property("projectScopes").isValid(); }));
@@ -544,8 +648,9 @@ private Q_SLOTS:
     void decisions_access_request_with_cluster_read_needs_no_project()
     {
         openApp(u"decisions"_s);
+        choose(u"access:req-2"_s);
         QQuickItem *c = nullptr;
-        QVERIFY(waitFor([&] { return (c = consentFor(m_win->contentItem(), u"req-2"_s)) != nullptr; }));
+        QVERIFY(waitFor([&] { return (c = consentFor(m_win->contentItem(), u"req-2"_s)) != nullptr && c->isVisible(); }));
         QQuickItem *allow = nullptr;
         QVERIFY(waitFor([&] { return (allow = buttonNamed(c, u"Allow cluster_read"_s)) != nullptr && allow->isEnabled(); }));
         click(allow);

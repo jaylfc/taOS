@@ -19,11 +19,13 @@ Test controls (no auth), all under /__fake/:
                             drop_sse?, push?, bearer?, reset?}
         delay_ms/delay_path: sleep before answering paths that start with delay_path
         fail: {"path": "/api/decisions", "status": 500, "message": "...", "times": 1}
+              with "method": "GET" only requests of that kind fail
         expire: true  -> every existing session becomes invalid (401 next)
         drop_sse: true -> close every open SSE connection now
         push: {"kind": "notification.added", ...} -> send to every open SSE
         burst: N      -> push N numbered events quickly
         add_notification: {...} -> insert a row (newest first) and push notification.added
+        add_decision: {id, type, options?, metadata?, status?} -> store a decision (GET and answer see it)
         bearer: "tok" -> accept this bearer token
         me_cookie_only: true -> /auth/me ignores a bearer (the controller today)
         snapshot_delay_ms: GET /api/notifications answers with its snapshot this late
@@ -41,6 +43,9 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import fake_transfers  # noqa: E402
 
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "taos-client", "tests", "fixtures")
 USER, PASSWORD = "alex", "hunter2-secret-pw"
@@ -74,12 +79,35 @@ def reset():
             sse_delay_ms=0,
             os_ids={},      # client id -> row id (POST /api/notifications/os is idempotent on it)
             os_posts=0,     # every POST that reached the handler, duplicates included
+            this_computer=None,  # the who-am-I answer; None is an older controller (404)
+            identity=None,       # set: rows carry identity fields, as a newer controller sends them
         )
+        fake_transfers.reset(state)
 
 
 def fx(name):
     with open(os.path.join(FIX, name), encoding="utf-8") as f:
         return f.read()
+
+
+def ids(name):
+    """The identity fields a newer controller puts on a row about *name*; none from an older one."""
+    who = state.get("identity")
+    if not who:
+        return {}
+    if name in ("", "local", "controller"):
+        return dict(who)
+    return dict(device_id="worker:%s:aaaa" % name, device_name=name, is_controller=False)
+
+
+def set_sitting(body):
+    """{"controller": its name, "here": a worker's name, "" for the controller, or None}."""
+    state["identity"] = dict(device_id="dl-1111111111111111", device_name=body["controller"], is_controller=True)
+    here = body.get("here")
+    who = dict(device_id=None, device_name=None, is_controller=None)
+    if here is not None:
+        who = ids(here)
+    state["this_computer"] = dict(who, controller=state["identity"])
 
 
 class H(BaseHTTPRequestHandler):
@@ -107,7 +135,7 @@ class H(BaseHTTPRequestHandler):
 
     def read_body(self):
         n = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(n) if n else b""
+        raw = self._raw = self.rfile.read(n) if n else b""  # uploads need the bytes themselves
         try:
             self._body = json.loads(raw) if raw else {}
         except ValueError:
@@ -138,7 +166,7 @@ class H(BaseHTTPRequestHandler):
                 return 401, "Not authenticated"
             csrf = s["csrf"]
         if mutating and (self.headers.get("X-CSRF-Token") != csrf or ck.get("csrf_token") != csrf):
-            return 403, "CSRF token missing or invalid"
+            return 403, "CSRF token missing or invalid", csrf
         return None
 
     def route(self, verb):
@@ -150,7 +178,7 @@ class H(BaseHTTPRequestHandler):
             delay = state["delay_ms"] if path.startswith(state["delay_path"]) else 0
             fail = None
             for f in state["fail"]:
-                if path.startswith(f["path"]) and f.get("times", 1) > 0:
+                if path.startswith(f["path"]) and f.get("method", verb) == verb and f.get("times", 1) > 0:
                     f["times"] = f.get("times", 1) - 1
                     fail = f
                     break
@@ -170,7 +198,11 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"error": "not authenticated"}, 401)
         err = self.authed(mutating)
         if err:
-            return self.send_json({"detail": err[1]}, err[0])
+            # Like the controller's CSRF middleware: a refused token comes back with the session's current one.
+            hdrs = [("Set-Cookie", "csrf_token=%s; Path=/; SameSite=strict" % err[2])] if len(err) > 2 else []
+            return self.send_json({"detail": err[1]}, err[0], hdrs)
+        if fake_transfers.handle(self, state, verb, path, query, self._raw):
+            return
         getattr(self, "r_" + verb)(path, q)
 
     def do_GET(self):
@@ -188,7 +220,7 @@ class H(BaseHTTPRequestHandler):
     def control(self, verb, path):
         if path == "/__fake/stats":
             with lock:
-                return self.send_json({"sse_open": live["sse_open"], "sse_total": state["sse_total"], "requests": state["requests"],
+                return self.send_json({**fake_transfers.stats(state), "sse_open": live["sse_open"], "sse_total": state["sse_total"], "requests": state["requests"],
                                        "os_posts": state["os_posts"],
                                        "os_rows": [r for r in state["notifications"] if str(r.get("source", "")).startswith("os:")]})
         b = self.body()
@@ -199,13 +231,19 @@ class H(BaseHTTPRequestHandler):
             reset()
         with lock:
             for k in ("delay_ms", "delay_path", "heartbeat_ms", "bearer", "me_cookie_only",
-                      "snapshot_delay_ms", "sse_delay_ms"):
+                      "snapshot_delay_ms", "sse_delay_ms", "this_computer"):
                 if k in b:
                     state[k] = b[k]
+            fake_transfers.control(state, b)
+            if "sitting" in b:
+                set_sitting(b["sitting"])
             if "fail" in b:
                 state["fail"] = [b["fail"]] if b["fail"] else []
             if b.get("expire"):
                 state["sessions"].clear()
+            if b.get("csrf_rotate"):  # every session gets a new CSRF token (the old one is refused)
+                for sess in state["sessions"].values():
+                    sess["csrf"] = secrets.token_hex(8)
             if b.get("drop_sse"):
                 live["drop_epoch"] += 1
             qs = list(state["sse_queues"])
@@ -218,6 +256,11 @@ class H(BaseHTTPRequestHandler):
                 state["notifications"].insert(0, row)
             for q in qs:
                 q.put(("data", {"kind": "notification.added", "id": "n%d" % row["id"]}))
+        if "add_decision" in b:  # a decision as the controller stores it (pending unless told otherwise)
+            with lock:
+                d = dict(status="pending", options=[], metadata={}, answer=None)
+                d.update(b["add_decision"])
+                state["decisions"] = [x for x in state["decisions"] if x["id"] != d["id"]] + [d]
         if "push" in b:
             for q in qs:
                 q.put(("data", b["push"]))
@@ -251,6 +294,8 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"user": {"id": "local", "username": "local", "is_admin": True, "via": "local_token"}})
         if path in simple:
             return self.send_json(fx(simple[path]))
+        if path == "/api/cluster/this-computer" and state["this_computer"] is not None:
+            return self.send_json(state["this_computer"])
         if path == "/api/notifications":
             rows = list(state["notifications"])
             if q.get("unread_only") == "true":
@@ -265,7 +310,7 @@ class H(BaseHTTPRequestHandler):
                 if d["id"] == path.rsplit("/", 1)[1]:
                     return self.send_json(d)
             return self.send_json({"error": "decision not found"}, 404)
-        if path == "/api/os/events":
+        if path in ("/api/os/events", "/api/events/stream"):  # the same stream: frames are what `push` sends
             return self.sse()
         self.send_json({"detail": "Not Found"}, 404)
 
@@ -324,7 +369,8 @@ class H(BaseHTTPRequestHandler):
             if d["status"] != "pending":
                 return self.send_json({"error": "already answered or not pending"}, 409)
             d["status"] = "answered"
-            d["answer"] = {"value": self.body().get("value"), "answered_by": USER}
+            body = self.body()
+            d["answer"] = {"value": body.get("value"), "note": body.get("note"), "answered_by": USER}
             return self.send_json(d)
         self.send_json({"detail": "Not Found"}, 404)
 

@@ -51,4 +51,16 @@ QtObject {
     readonly property int smallSize: 12     // notes, captions, labels over a value
     readonly property int figureSize: 16    // a number that is the point of the row (battery level)
     readonly property int titleSize: 18
+
+    // Touch: in a compact (phone) window every small control answers to at least minHit px (TouchTarget.qml).
+    // The one place that decides "compact"; bind it to the shell's form factor when apps can read that.
+    readonly property int compactWidth: 720
+    readonly property int minHit: 44
+    function isCompact(w) { return w > 0 && w < compactWidth }
+
+    // The reach above is invisible and follows the width. The visible room it needs (spacing, taller items) is for
+    // a phone only: narrow AND run as the phone runs apps (Taos::phoneChrome). A narrow desktop window looks as
+    // it always did. No signal, or no `PhoneChrome` in this engine, means not a phone.
+    readonly property bool onPhone: typeof PhoneChrome !== "undefined" && PhoneChrome.on === true
+    function phoneRoom(w) { return onPhone && isCompact(w) }
 }

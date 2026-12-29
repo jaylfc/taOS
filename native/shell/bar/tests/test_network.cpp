@@ -99,6 +99,20 @@ private slots:
         QCOMPARE(Network::kindName(Network::Wifi), QStringLiteral("wifi"));
         QCOMPARE(Network::kindName(Network::Offline), QStringLiteral("offline"));
     }
+    void adapterWithoutServiceSaysNotSetUp() {
+        QTemporaryDir d;
+        mk(d.path(), "wlo1", "down", true);
+        QVERIFY(Network::hasWirelessAdapter(d.path()));
+        QCOMPARE(Network::offlineWifiMessage(d.path()),
+                 QStringLiteral("Wi-Fi is not set up on this computer yet. Run the taOS update to finish it."));
+    }
+    void noAdapterSaysSo() {
+        QTemporaryDir d;
+        mk(d.path(), "enp6s0", "up", false);
+        QVERIFY(!Network::hasWirelessAdapter(d.path()));
+        QCOMPARE(Network::offlineWifiMessage(d.path()),
+                 QStringLiteral("This computer has no Wi-Fi adapter"));
+    }
 };
 QTEST_APPLESS_MAIN(TestNetwork)
 #include "test_network.moc"

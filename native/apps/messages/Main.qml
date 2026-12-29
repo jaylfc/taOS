@@ -21,7 +21,7 @@ TaosWindow {
     objectName: "messagesWindow"
 
     readonly property bool signedIn: Taos.session.state === Session.SignedIn
-    readonly property bool narrow: width < 700
+    readonly property bool narrow: Look.isCompact(width)
     property bool showList: true
     property alias engine: chat
     connectionText: Taos.client.connectionState === Client.Reconnecting ? qsTr("Can't reach the controller. Retrying.") : ""
@@ -31,6 +31,7 @@ TaosWindow {
         objectName: "engine"
         running: win.signedIn
         windowActive: win.active
+        stateFile: chat.defaultStateFile()
         onSelectedChanged: if (win.narrow) win.showList = chat.selectedId === ""
     }
 
@@ -64,9 +65,9 @@ TaosWindow {
             id: list
             engine: chat
             Layout.fillHeight: true
-            Layout.preferredWidth: win.narrow ? parent.width : 280
+            Layout.preferredWidth: win.narrow ? parent.width : Look.sideWidth
             visible: !win.narrow || win.showList
-            onChosen: { win.showList = false; conv.composer.focusInput() }
+            onChosen: { win.showList = false; conv.composer.focusOnOpen() }
             onSwitcherRequested: switcher.show()
         }
         Conversation {
@@ -83,6 +84,6 @@ TaosWindow {
     Switcher {
         id: switcher
         engine: chat
-        onChosen: (id) => { chat.openChannel(id); win.showList = false; conv.composer.focusInput() }
+        onChosen: (id) => { chat.openChannel(id); win.showList = false; conv.composer.focusOnOpen() }
     }
 }

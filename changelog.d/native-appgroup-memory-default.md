@@ -1,0 +1,3 @@
+### Changed
+
+- **App groups: new groups start with an 8 GB memory limit** -- a runaway app in one group can no longer use up all the memory of the computer. An app can ask for more or for no limit in its manifest (ComfyUI asks for no limit), and you can change it per app in Settings > Graphics & memory or with `taos-appgroups placement set <app> --memory 12GiB|none|default`. When apps share a group the largest wins, and withdrawing the setting brings the group's own limit back. Groups you already have keep the limit they have today, including one set by hand. Settings now shows the limit that holds, so changing only the graphics card never takes the limit off.

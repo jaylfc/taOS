@@ -1,11 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#include <QAccessible>
+#include <QImage>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QQmlApplicationEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
 #include <QSignalSpy>
+#include <QtQml/qqml.h>
 #include <QtTest>
 
+#include "taosqt/appcontext.h"
+#include "taosqt/qmlregister.h"
+#include "taosqt/session.h"
 #include "instance.h"
 #include "rig.h"
+#include "storeengine.h"
 
 using namespace TaosSettings;
 
@@ -201,6 +212,41 @@ private slots:
         QCOMPARE(d->position(), QStringLiteral("bottom"));   // defaults while the file is unreadable
     }
 
+    // ---- notifications (taos-toasts' notifications.json) ------------------------------------------
+    void notificationsSectionAndSearch() {
+        std::unique_ptr<Catalog> c(Catalog::withBuiltins());
+        QVERIFY(c->hasSection(QStringLiteral("notifications")));
+        auto ids = [&](const QString &q) { QStringList l; for (const QVariant &v : c->search(q)) l << v.toMap()["id"].toString(); return l; };
+        QVERIFY(ids(QStringLiteral("do not disturb")).contains(QStringLiteral("notifications.dnd")));
+        QVERIFY(ids(QStringLiteral("popup")).contains(QStringLiteral("notifications.position")));
+        QVERIFY(ids(QStringLiteral("mute")).contains(QStringLiteral("notifications.apps")));
+    }
+    void notificationsRoundTripAndExternalChange() {
+        Rig r;
+        const QString file = r.path("config/taos/notifications.json");
+        writeText(file, "{\"apps\":{\"slack\":\"Slack\",\"org.example.mail\":\"Mail\"},\"future\":1}");
+        QObject *n = r.ctx->property("notifications").value<QObject *>();
+        QVERIFY2(n, "Settings exposes no notifications object");
+        QMetaObject::invokeMethod(n, "reload");
+        QCOMPARE(n->property("position").toString(), QStringLiteral("top-right"));
+        bool ok = false;
+        QMetaObject::invokeMethod(n, "set", Q_RETURN_ARG(bool, ok), Q_ARG(QString, QStringLiteral("dnd")), Q_ARG(QVariant, true));
+        QVERIFY(ok);
+        QMetaObject::invokeMethod(n, "set", Q_RETURN_ARG(bool, ok), Q_ARG(QString, QStringLiteral("position")), Q_ARG(QVariant, QStringLiteral("bottom-left")));
+        QVERIFY(ok);
+        QMetaObject::invokeMethod(n, "setMuted", Q_RETURN_ARG(bool, ok), Q_ARG(QString, QStringLiteral("slack")), Q_ARG(bool, true));
+        QVERIFY(ok);
+        const QJsonObject o = readJson(file);
+        QCOMPARE(o["dnd"].toBool(), true);
+        QCOMPARE(o["position"].toString(), QStringLiteral("bottom-left"));
+        QCOMPARE(o["muted"].toArray().first().toString(), QStringLiteral("slack"));
+        QCOMPARE(o["future"].toInt(), 1);                                     // not ours: survives
+        QCOMPARE(n->property("apps").toList().size(), 2);
+        writeText(file, "{\"timeout\":15}");                                // `taos-toasts set timeout 15`
+        QTRY_COMPARE_WITH_TIMEOUT(n->property("timeout").toInt(), 15, 5000);
+        QCOMPARE(n->property("dnd").toBool(), false);
+    }
+
     // ---- desktop and windows -------------------------------------------------------------------
     void desktopModes() {
         Rig r;
@@ -306,6 +352,153 @@ private slots:
         QVERIFY2(joined.contains("Fake Core 9, 2 cores"), qPrintable(joined));
         QVERIFY2(joined.contains("17 GB") || joined.contains("16 GB"), qPrintable(joined));
         QVERIFY2(joined.contains("Storage="), qPrintable(joined));
+    }
+
+    // ---- wallpaper chooser, search and deep link ----------------------------------------------
+    void wallpaperSearchDeepLinkAndChoice() {
+        Rig r;
+        const QString wpDir = r.path("wallpapers");
+        QDir().mkpath(wpDir + QStringLiteral("/neural"));
+        QDir().mkpath(wpDir + QStringLiteral("/fjord"));
+        writeText(wpDir + QStringLiteral("/neural/dark-3840x2160.jpg"), "jpg");
+        writeText(wpDir + QStringLiteral("/fjord/dark-3840x2160.jpg"), "jpg");
+        writeText(wpDir + QStringLiteral("/index.json"),
+                  "{\"default\":\"neural\",\"wallpapers\":["
+                  "{\"id\":\"neural\",\"title\":\"Neural\",\"default\":true,\"variants\":[\"dark\"],\"files\":{\"dark\":{\"3840x2160\":\"neural/dark-3840x2160.jpg\"}}},"
+                  "{\"id\":\"fjord\",\"title\":\"Fjord\",\"default\":false,\"variants\":[\"dark\"],\"files\":{\"dark\":{\"3840x2160\":\"fjord/dark-3840x2160.jpg\"}}}"
+                  "]}");
+        qputenv("TAOS_WALLPAPER_DIR", wpDir.toUtf8());
+
+        // Search finds appearance.wallpaper by title and keyword.
+        const QVariantList hits = r.ctx->catalog()->search(QStringLiteral("wallpaper"));
+        bool found = false;
+        for (const QVariant &v : hits) {
+            if (v.toMap()["id"].toString() == QStringLiteral("appearance.wallpaper")) found = true;
+        }
+        QVERIFY(found);
+
+        // Deep link --setting appearance.wallpaper opens Appearance and focuses appearance.wallpaper.
+        Navigator nav(r.ctx->catalog());
+        QVERIFY(nav.applyArguments({QStringLiteral("--setting"), QStringLiteral("appearance.wallpaper")}));
+        QCOMPARE(nav.section(), QStringLiteral("appearance"));
+        QCOMPARE(nav.setting(), QStringLiteral("appearance.wallpaper"));
+
+        qunsetenv("TAOS_WALLPAPER_DIR");
+    }
+
+    void wallpaperChooserQmlRolesKeyboardAndPhoneWidths() {
+        QTemporaryDir wpTmp;
+        QVERIFY(wpTmp.isValid());
+        const QString wpDir = wpTmp.path();
+        for (const QString &id : {QStringLiteral("neural"), QStringLiteral("fjord"), QStringLiteral("dune")}) {
+            QDir().mkpath(wpDir + QLatin1Char('/') + id);
+            QImage img(16, 9, QImage::Format_RGB32);
+            img.fill(id == QLatin1String("fjord") ? QColor(30, 80, 120) : QColor(40, 45, 55));
+            QVERIFY(img.save(wpDir + QLatin1Char('/') + id + QStringLiteral("/dark-3840x2160.jpg"), "JPEG"));
+        }
+        writeText(wpDir + QStringLiteral("/index.json"),
+                  "{\"default\":\"neural\",\"wallpapers\":["
+                  "{\"id\":\"neural\",\"title\":\"Neural\",\"default\":true,\"variants\":[\"dark\"],\"files\":{\"dark\":{\"3840x2160\":\"neural/dark-3840x2160.jpg\"}}},"
+                  "{\"id\":\"fjord\",\"title\":\"Fjord\",\"default\":false,\"variants\":[\"dark\"],\"files\":{\"dark\":{\"3840x2160\":\"fjord/dark-3840x2160.jpg\"}}},"
+                  "{\"id\":\"dune\",\"title\":\"Dune\",\"default\":false,\"variants\":[\"dark\"],\"files\":{\"dark\":{\"3840x2160\":\"dune/dark-3840x2160.jpg\"}}}"
+                  "]}");
+        qputenv("TAOS_WALLPAPER_DIR", wpDir.toUtf8());
+
+        Rig rig;
+        Taos::Session session{Taos::ClientOptions()};
+        Taos::registerQmlTypes();
+        Taos::Store::registerStoreQmlTypes();
+        Taos::AppContext context(&session, QStringLiteral("my.taos.settings"));
+        context.setStyle(rig.ctx->style());
+        QQmlApplicationEngine engine;
+        context.setEngine(&engine);
+        qmlRegisterSingletonInstance("Taos", 1, 0, "Taos", &context);
+        qmlRegisterSingletonInstance("Taos.Settings", 1, 0, "Settings", rig.ctx);
+        engine.addImportPath(QStringLiteral("qrc:/taos/qml"));
+        engine.load(QUrl(QStringLiteral("qrc:/my.taos.settings/Main.qml")));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(w != nullptr);
+        w->resize(900, 720);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w));
+        rig.ctx->nav()->navigate(QStringLiteral("appearance"), QStringLiteral("appearance.wallpaper"));
+
+        std::function<QQuickItem *(QQuickItem *, const QString &)> findByName = [&](QQuickItem *root, const QString &name) -> QQuickItem * {
+            if (!root) return nullptr;
+            if (root->objectName() == name) return root;
+            for (QQuickItem *c : root->childItems())
+                if (QQuickItem *found = findByName(c, name)) return found;
+            return nullptr;
+        };
+
+        QQuickItem *flow = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((flow = findByName(w->contentItem(), QStringLiteral("wallpaper-flow"))) != nullptr, 3000);
+        QQuickItem *follow = findByName(flow, QStringLiteral("wallpaper-tile-theme"));
+        QQuickItem *neural = findByName(flow, QStringLiteral("wallpaper-tile-neural"));
+        QQuickItem *fjord = findByName(flow, QStringLiteral("wallpaper-tile-fjord"));
+        QQuickItem *dune = findByName(flow, QStringLiteral("wallpaper-tile-dune"));
+        QVERIFY(follow && neural && fjord && dune);
+
+        // "Follow theme" is the first tile and has RadioButton accessible role.
+        QCOMPARE(follow->x(), 0.0);
+        QCOMPARE(follow->y(), 0.0);
+        QVERIFY(neural->x() > follow->x() || neural->y() > follow->y());
+        auto *accFollow = QAccessible::queryAccessibleInterface(follow);
+        auto *accFjord = QAccessible::queryAccessibleInterface(fjord);
+        QVERIFY(accFollow && accFjord);
+        QCOMPARE(accFollow->role(), QAccessible::RadioButton);
+        QCOMPARE(accFjord->role(), QAccessible::RadioButton);
+        QCOMPARE(accFollow->state().checked, true);
+
+        // Keyboard choice (Return) on Fjord updates the wallpaper choice immediately.
+        fjord->forceActiveFocus();
+        QTest::keyClick(w, Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(rig.ctx->themes()->wallpaperChoice(), QStringLiteral("fjord"), 2000);
+        // Repeater recreates delegates when the model list changes; re-resolve items before inspecting.
+        neural = findByName(flow, QStringLiteral("wallpaper-tile-neural"));
+        fjord = findByName(flow, QStringLiteral("wallpaper-tile-fjord"));
+        dune = findByName(flow, QStringLiteral("wallpaper-tile-dune"));
+        QVERIFY(neural && fjord && dune);
+        accFjord = QAccessible::queryAccessibleInterface(fjord);
+        accFollow = QAccessible::queryAccessibleInterface(follow);
+        QVERIFY(accFjord && accFollow);
+        QCOMPARE(accFjord->state().checked, true);
+        QCOMPARE(accFollow->state().checked, false);
+
+        const QString shotDir = qEnvironmentVariable("TAOS_SETTINGS_SHOT_DIR");
+        if (!shotDir.isEmpty()) {
+            QDir().mkpath(shotDir);
+            QTest::qWait(80);
+            w->grabWindow().save(shotDir + QStringLiteral("/appearance-dark-wide.png"));
+            rig.ctx->themes()->setMode(QStringLiteral("light"));
+            QTest::qWait(120);
+            w->grabWindow().save(shotDir + QStringLiteral("/appearance-light-wide.png"));
+            rig.ctx->themes()->setMode(QStringLiteral("dark"));
+            QTest::qWait(80);
+        }
+
+        // Phone widths 360 and 412: two tiles per row and nothing cut off.
+        for (int phoneW : {360, 412}) {
+            w->resize(phoneW, 720);
+            QTest::qWait(120);
+            if (!shotDir.isEmpty()) {
+                w->grabWindow().save(shotDir + QStringLiteral("/appearance-dark-phone-%1.png").arg(phoneW));
+            }
+            QVERIFY2(flow->width() > 0 && flow->width() <= phoneW, qPrintable(QString::number(flow->width())));
+            // First row has Follow theme + Neural; second row starts with Fjord.
+            QCOMPARE(follow->y(), neural->y());
+            QVERIFY2(fjord->y() > follow->y(), qPrintable(QStringLiteral("phoneW=%1 fjord.y=%2 follow.y=%3").arg(phoneW).arg(fjord->y()).arg(follow->y())));
+            QCOMPARE(fjord->y(), dune->y());
+            for (QQuickItem *tile : {follow, neural, fjord, dune}) {
+                QVERIFY2(tile->x() >= 0.0 && tile->x() + tile->width() <= flow->width() + 0.5,
+                         qPrintable(QStringLiteral("phoneW=%1 tile=%2 x=%3 w=%4 flowW=%5")
+                                        .arg(phoneW).arg(tile->objectName()).arg(tile->x()).arg(tile->width()).arg(flow->width())));
+                QVERIFY(tile->width() >= 100.0);
+            }
+        }
+
+        qunsetenv("TAOS_WALLPAPER_DIR");
     }
 };
 

@@ -79,7 +79,8 @@ QVariantMap GpuPage::subject() const
         if (s.kind != m_openKind || s.id != m_openId) continue;
         QVariantMap v{{u"kind"_s, s.kind}, {u"id"_s, s.id}, {u"name"_s, s.name}, {u"kindLabel"_s, labelOf(s)},
                       {u"anyCard"_s, s.choice.anyCard || s.choice.gpus.isEmpty()}, {u"gpus"_s, GP::canonicalGpus(s.choice.gpus, m_devices)},
-                      {u"ramLimitMib"_s, s.choice.ramLimitMib}, {u"ramCapApplies"_s, GP::ramCapApplies(s.kind)},
+                      {u"ramLimitMib"_s, s.ramMib()}, {u"ramDefaultMib"_s, s.defaultRamMib},
+                      {u"ramIsSet"_s, s.choice.ramLimitMib != -1}, {u"ramCapApplies"_s, GP::ramCapApplies(s.kind)},
                       {u"cardsChoosable"_s, true}, {u"cardsNote"_s, QString()}, {u"unavailableCards"_s, QStringList()}};
         if (s.kind == GP::kGroupApp) groupAppView(s, &v);
         return v;
@@ -217,7 +218,7 @@ QString GpuPage::resetEffect() const
 {
     for (const Subject &s : m_subjects)
         if (s.kind == m_openKind && s.id == m_openId)
-            return s.kind == GP::kGroupApp ? groupAppSentence(s, {}, s.choice.ramLimitMib)
+            return s.kind == GP::kGroupApp ? groupAppSentence(s, {true, {}, s.defaultRamMib}, s.choice.ramLimitMib == s.defaultRamMib ? -1 : s.choice.ramLimitMib)
                                            : GP::resetSentence(s.name, s.kind, s.choice, m_devices);
     return {};
 }

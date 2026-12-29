@@ -36,7 +36,7 @@ Item {
         ColumnLayout {
             id: form
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 20 }
-            spacing: 10
+            spacing: Look.phoneRoom(Window.width) ? 14 : 10   // two 32 px fields, 44 px reach each
             TaosText {
                 text: Taos.session.unreachable ? qsTr("Can't reach the controller") : qsTr("Sign in to taOS")
                 font.pixelSize: Look.title; font.weight: Font.DemiBold

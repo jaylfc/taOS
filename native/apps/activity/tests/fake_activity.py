@@ -7,6 +7,8 @@ Imports native/testing/fake_controller.py (left unchanged) and wraps its handler
   * GET /api/scheduler/tasks        -> honours ?limit=
   * GET /api/activity/models        -> history, newest first, filters worker/model/event, limit
   * GET /api/activity/models/stream -> SSE, session cookie ONLY (a bearer gets 401, like the real route)
+  * GET /api/activity can leave parts out (`omit`), be slow (`activity_delay_ms`) or refuse (`activity_status`);
+    `empty` gives no loaded models, tasks or processes; `active` sets the scheduler's running count
   * POST /api/system/ai-stack/restart -> 403 unless `admin`, else a configurable body
 Control (no auth): POST /__fake/act {admin, gpus, workers, restart_body, restart_status,
 fail_activity, add_event, drop_stream, reset_events}; GET /__fake/act/stats.
@@ -33,11 +35,36 @@ A = {}
 open_streams = {"n": 0}   # survives reset: handlers of earlier tests are still closing
 
 
+orig_login = H.login
+
+
+def login(self):
+    """The login answer carries is_admin too: it follows the `admin` switch, as /auth/me does."""
+    send = self.send_json
+
+    def as_switched(body, *a, **kw):
+        if isinstance(body, str):
+            d = json.loads(body)
+            d["user"]["is_admin"] = bool(A["admin"])
+            body = d
+        return send(body, *a, **kw)
+
+    self.send_json = as_switched
+    try:
+        return orig_login(self)
+    finally:
+        del self.send_json
+
+
+H.login = login
+
+
 def reset_act():
     A.clear()
     A.update(
         admin=True, gpus=1, workers="fixture", restart_body=None, restart_status=200,
-        fail_activity=False, history_delay_ms=0, tick=0, restarts=0, history_calls=0, stream_open=0, stream_total=0,
+        fail_activity=False, history_delay_ms=0, omit=[], activity_status=200, activity_delay_ms=0, empty=False,
+        active=None, extra_worker=None, tick=0, restarts=0, history_calls=0, stream_open=0, stream_total=0,
         activity_calls=0, tasks_limits=[], drop_epoch=0, queues=[], bearer_rejected=0,
         last_history_query={}, last_stream_query={}, seq=3,
         events=[
@@ -140,7 +167,9 @@ def control(self, verb, path):
         b = self.body()
         if b.get("reset"):
             reset_act()
-        for k in ("admin", "gpus", "workers", "restart_body", "restart_status", "fail_activity", "history_delay_ms"):
+        for k in ("admin", "gpus", "workers", "restart_body", "restart_status", "fail_activity", "history_delay_ms",
+                  "omit", "activity_status", "activity_delay_ms", "empty", "active",
+                  "extra_worker"):
             if k in b:
                 A[k] = b[k]
         if "add_event" in b:
@@ -163,11 +192,32 @@ def r_get(self, path, q):
         A["activity_calls"] += 1
         if A["fail_activity"]:
             return self.send_json({"detail": "activity broken"}, 500)
-        return self.send_json(activity_doc())
+        if A["activity_delay_ms"]:
+            time.sleep(A["activity_delay_ms"] / 1000.0)
+        if A["activity_status"] != 200:
+            return self.send_json({"detail": "Not allowed"}, A["activity_status"])
+        doc = activity_doc()
+        for key in A["omit"]:   # a part the controller does not report: "thermal", "memory.swap", ...
+            if key == "memory.swap":
+                doc["memory"].update(swap_total_mb=0, swap_used_mb=0, swap_percent=0.0)
+            else:
+                doc.pop(key, None)
+        if A["empty"]:
+            doc["processes"] = []
+        doc.update(fc.ids(""))
+        return self.send_json(doc)
+    if path == "/api/models/loaded" and A["empty"]:
+        return self.send_json({"loaded": []})
+    if path == "/api/models/loaded":
+        d = json.loads(fc.fx("loaded_models.json"))
+        d["loaded"] = [dict(m, **fc.ids("")) for m in d["loaded"]]
+        return self.send_json(d)
     if path == "/api/scheduler/tasks":
         lim = int(q.get("limit", 50))
         A["tasks_limits"].append(lim)
         d = json.loads(fc.fx("scheduler_tasks.json"))
+        if A["empty"]:
+            return self.send_json({"tasks": []})
         d["tasks"] = [t for t in d["tasks"] if t["status"] != "levitating"]
         d["tasks"] += [{"task_id": "t%d" % i, "capability": "chat", "submitter": "agent-%d" % i, "resource": "npu-rk3588",
                         "status": ["running", "error", "rejected", "complete"][i % 4], "elapsed_seconds": 1.5 + i}
@@ -177,6 +227,8 @@ def r_get(self, path, q):
         d = json.loads(fc.fx("scheduler_stats.json"))
         d["resources"][0]["tier"] = 1
         d["resources"][0]["potential_capabilities"] = ["chat", "embedding"]
+        if A["active"] is not None:
+            d["active"] = A["active"]
         return self.send_json(d)
     if path == "/api/cluster/workers":
         if A["workers"] == "reduced":
@@ -185,7 +237,10 @@ def r_get(self, path, q):
         w[0]["last_heartbeat"] = time.time() - 5
         w[0]["hardware"] = {"cpu": {"model": "AMD Ryzen 9 5950X @ 3.4GHz"}, "ram_mb": 65536,
                             "gpu": {"type": "nvidia", "model": "NVIDIA GeForce RTX 3090", "vram_mb": 24576}}
-        return self.send_json(w if A["workers"] != "empty" else [])
+        if A["extra_worker"]:
+            w.append({"name": A["extra_worker"], "status": "online", "kind": "worker", "backends": [],
+                      "tier_id": "x86-cuda-12gb"})
+        return self.send_json([dict(x, **fc.ids(x["name"])) for x in w] if A["workers"] != "empty" else [])
     if path == "/api/activity/models":
         if self.headers.get("Authorization", "").startswith("Bearer "):
             A["bearer_rejected"] += 1

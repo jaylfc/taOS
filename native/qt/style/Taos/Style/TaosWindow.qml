@@ -22,6 +22,16 @@ ApplicationWindow {
         visible: root.titleBar
     }
 
+    // Over the header too, under popups. Only for a window without the compositor's frame (and not on a phone,
+    // which turns the title bar off and stays frameless), and only while its size is the person's to choose.
+    ResizeHandles {
+        parent: root.contentItem.parent.parent     // the window's root item: the header is outside the content control
+        anchors.fill: parent
+        z: 100000
+        window: root
+        visible: root.titleBar && root.visibility !== Window.Maximized && root.visibility !== Window.FullScreen
+    }
+
     Rectangle {
         z: 10
         width: parent.width

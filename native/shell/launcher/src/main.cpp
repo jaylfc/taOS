@@ -134,7 +134,7 @@ int main(int argc, char **argv) {
 
     QQmlEngine qml;
     qml.addImageProvider(QStringLiteral("icon"), new launcher::IconProvider());
-    launcher::Host host(&qml, &controller);
+    launcher::Host host(&qml, &controller, &theme);
     if (!host.load(QUrl(QStringLiteral("qrc:/taos/launcher/qml/Launcher.qml")), &err)) {
         fprintf(stderr, "taos-launcher: qml: %s\n", qPrintable(err));
         return 1;

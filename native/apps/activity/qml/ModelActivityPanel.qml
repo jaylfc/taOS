@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+// The live state, the three filters, refresh and the event list.
 import QtQuick
 import QtQuick.Layouts
-import Taos.Style 1.0
+import Taos.Apps 1.0
 import Taos.Activity 1.0
 
-// Filters, live indicator, refresh and the event list. Used inside the card on
-// desktop and on the pushed page on a phone.
 ColumnLayout {
     id: p
     property var feed
+    property var eng
+    function place(w) { return eng ? eng.place(w) : w }
     property double nowSec: 0
     property bool compact: false
-    property int listHeight: 320
-    spacing: Pal.gap
-    Layout.fillWidth: true
+    property int listHeight: 340
+    spacing: Look.space3
 
     function entries(first, values, labelFn) {
         var out = [{ text: first, value: "" }]
@@ -21,53 +21,75 @@ ColumnLayout {
             out.push({ text: labelFn ? labelFn(values[i]) : values[i], value: values[i] })
         return out
     }
+    component Filter: TaosCombo {
+        property string current: ""
+        signal picked(string value)
+        textRole: "text"
+        valueRole: "value"
+        implicitWidth: 150
+        currentIndex: {
+            for (var i = 0; i < model.length; ++i) if (model[i].value === current) return i
+            return 0
+        }
+        onActivated: (i) => picked(model[i].value)
+    }
 
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: Look.space2
+        TaosText {
+            Layout.fillWidth: true
+            text: qsTr("Model activity")
+            font.pixelSize: Look.title; font.weight: Font.DemiBold
+            Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text
+        }
+        Rectangle { width: Look.space2; height: Look.space2; radius: width / 2; color: p.feed.live ? Look.live : Look.textTertiary }
+        TaosText {
+            text: p.feed.live ? qsTr("live") : qsTr("offline")
+            font.pixelSize: Look.small; color: Look.textTertiary
+            Accessible.ignored: false
+            Accessible.role: Accessible.StaticText
+            Accessible.name: qsTr("Model activity is %1").arg(text)
+        }
+        RoundButton { glyph: "refresh"; accessibleName: qsTr("Refresh model activity"); onClicked: p.feed.reload() }
+    }
     Flow {
         Layout.fillWidth: true
-        spacing: 8
-        FilterBox {
-            name: qsTr("Filter by worker")
-            model: p.entries(qsTr("All workers"), p.feed.workerOptions)
+        spacing: Look.phoneRoom(Window.width) ? Look.space4 : Look.space2
+        Filter {
+            accessibleName: qsTr("Filter by worker")
+            model: p.entries(qsTr("All workers"), p.feed.workerOptions, p.place)
             current: p.feed.worker
-            onPicked: function (v) { p.feed.worker = v }
+            onPicked: (v) => p.feed.worker = v
         }
-        FilterBox {
-            name: qsTr("Filter by model")
+        Filter {
+            accessibleName: qsTr("Filter by model")
             model: p.entries(qsTr("All models"), p.feed.modelOptions)
             current: p.feed.modelFilter
-            onPicked: function (v) { p.feed.modelFilter = v }
+            onPicked: (v) => p.feed.modelFilter = v
         }
-        FilterBox {
-            name: qsTr("Filter by event type")
+        Filter {
+            accessibleName: qsTr("Filter by event type")
             model: p.entries(qsTr("All events"), p.feed.eventTypes, Fmt.eventLabel)
             current: p.feed.eventType
-            onPicked: function (v) { p.feed.eventType = v }
-        }
-        GlassButton {
-            text: "↻"
-            implicitWidth: 32; implicitHeight: 30
-            padding: 0; leftPadding: 0; rightPadding: 0
-            Accessible.name: qsTr("Refresh model activity")
-            onClicked: p.feed.reload()
+            onPicked: (v) => p.feed.eventType = v
         }
     }
-    Txt {
+    TaosText {
         visible: p.feed.errorText.length > 0
         text: p.feed.errorText
-        font.pixelSize: 12
-        color: p.feed.signInNeeded ? TaosStyle.textSecondary : Pal.crit
+        color: p.feed.signInNeeded ? Look.textSecondary : Look.danger
         Layout.fillWidth: true
-        elide: Text.ElideNone
-        wrapMode: Text.WordWrap
-        Accessible.role: Accessible.AlertMessage
+        wrapMode: Text.Wrap
+        Accessible.ignored: false; Accessible.role: Accessible.AlertMessage; Accessible.name: text
     }
-    Txt {
+    TaosText {
         visible: p.feed.count === 0 && !p.feed.signInNeeded
         text: p.feed.loading ? qsTr("Loading…") : qsTr("No model activity yet.")
-        font.pixelSize: 12
-        color: TaosStyle.textTertiary
+        color: Look.textTertiary
     }
     ModelActivityList {
+        eng: p.eng
         Layout.fillWidth: true
         Layout.preferredHeight: p.feed.count === 0 ? 0 : p.listHeight
         visible: p.feed.count > 0

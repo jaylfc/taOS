@@ -435,6 +435,26 @@ impl Stream for Download {
 }
 
 impl Download {
+    pub(crate) fn from_response(resp: reqwest::Response) -> Self {
+        let header = |name: reqwest::header::HeaderName| {
+            resp.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+        };
+        let content_type = header(reqwest::header::CONTENT_TYPE);
+        let file_name =
+            header(reqwest::header::CONTENT_DISPOSITION).and_then(|h| disposition_name(&h));
+        let content_length = resp.content_length();
+        let stream = resp.bytes_stream().map(|c| c.map_err(Error::Transport));
+        Self {
+            content_length,
+            content_type,
+            file_name,
+            stream: Box::pin(stream),
+        }
+    }
+
     /// Collect the whole body into memory.
     pub async fn to_bytes(mut self) -> Result<Bytes> {
         let mut out = Vec::new();
@@ -605,24 +625,7 @@ impl Files {
     pub async fn download(&self, loc: &Location, rel: &str) -> Result<Download> {
         loc.require(Op::Read, "shared folders have no file read route")?;
         let path = file_path(&loc.root()?, rel)?;
-        let resp = self.client.send(&Req::get(path).streaming("*/*")).await?;
-        let header = |name: reqwest::header::HeaderName| {
-            resp.headers()
-                .get(name)
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_string)
-        };
-        let content_type = header(reqwest::header::CONTENT_TYPE);
-        let file_name =
-            header(reqwest::header::CONTENT_DISPOSITION).and_then(|h| disposition_name(&h));
-        let content_length = resp.content_length();
-        let stream = resp.bytes_stream().map(|c| c.map_err(Error::Transport));
-        Ok(Download {
-            content_length,
-            content_type,
-            file_name,
-            stream: Box::pin(stream),
-        })
+        self.client.download_path(&path).await
     }
 
     /// Upload one file as multipart field `file`.

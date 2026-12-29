@@ -6,7 +6,7 @@
 // choose. Chromium and Electron do not read that, so they open behind the dock.
 //
 // The rule holds from the moment a window appears until it has settled. No timer and no polling: the window's own
-// signals end it. After that the window is the person's, to move and resize anywhere. It has settled when
+// signals end it. After that the window is the person's, to move anywhere (a resized edge: window-edges.js). It has settled when
 //   - the person starts to move or resize it, or it goes full screen, maximised or tiled;
 //   - it was shrunk or moved by this rule and now fits;
 //   - its geometry changes and it fits (the first real size of a window that commits late);

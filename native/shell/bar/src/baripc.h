@@ -4,6 +4,7 @@
 #include <QObject>
 
 class Audio;
+class SoundEngine;
 
 // `taos-bar volume up|down|mute|mic-mute` (and `taos-bar mic-mute`) talk to the
 // running bar through this socket, so a window manager key binding can change
@@ -12,6 +13,9 @@ class BarIpc : public QObject {
     Q_OBJECT
 public:
     explicit BarIpc(Audio *audio, QObject *parent = nullptr);
+    // `taos-bar sound <event>` (volume, notification, error, screenshot, deviceAdded, deviceRemoved, trash, login): other
+    // parts of the shell ask for a system sound this way; the engine's rules still decide.
+    void setSounds(SoundEngine *e) { m_sounds = e; }
     // `path` empty: $TAOS_BAR_SOCKET, else $XDG_RUNTIME_DIR/taos-bar.sock.
     bool listen(const QString &path = QString());
     QString path() const { return m_server.fullServerName(); }
@@ -23,5 +27,6 @@ public:
 
 private:
     Audio *m_audio;
+    SoundEngine *m_sounds = nullptr;
     QLocalServer m_server;
 };

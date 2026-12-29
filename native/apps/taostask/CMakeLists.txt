@@ -99,3 +99,22 @@ add_test(NAME apps_tst_taostask_ui COMMAND ${CMAKE_COMMAND} -E env
   XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_ui
   QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_taostask_ui>)
 set_tests_properties(apps_tst_taostask_ui PROPERTIES TIMEOUT 300)
+
+# ---- every pressable has a 44 px touch reach on a phone (../tests/touchwalk.h) --------------------
+add_executable(tst_taostask_touch tests/tst_taostask_touch.cpp)
+target_link_libraries(tst_taostask_touch PRIVATE taos_task_engine taos_task_logic taosqt
+  Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml)
+target_include_directories(tst_taostask_touch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../tests)
+target_compile_definitions(tst_taostask_touch PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_gpu_controller.py")
+if(TARGET taos_common)
+  target_link_libraries(tst_taostask_touch PRIVATE taos_common)
+  target_compile_definitions(tst_taostask_touch PRIVATE TAOSQT_WITH_STYLE)
+endif()
+taos_apps_use_common(tst_taostask_touch)
+qt_add_resources(tst_taostask_touch "tst_taostask_touch_qml"
+  PREFIX "/my.taos.task" BASE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${_task_qml_abs})
+qt_add_resources(tst_taostask_touch "tst_taostask_touch_fixtures"
+  PREFIX "/my.taos.task" BASE "${CMAKE_CURRENT_SOURCE_DIR}/tests" FILES ${TAOSTASK_FIXTURES})
+add_test(NAME apps_tst_taostask_touch COMMAND ${CMAKE_COMMAND} -E env
+  XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_touch $<TARGET_FILE:tst_taostask_touch>)
+set_tests_properties(apps_tst_taostask_touch PROPERTIES TIMEOUT 300)

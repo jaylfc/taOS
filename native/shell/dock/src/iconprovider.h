@@ -2,10 +2,18 @@
 #pragma once
 #include <QQuickImageProvider>
 
-// image://dockicon/<name or absolute path>: the icon theme's icon, or an empty image when there is
-// none (the QML then draws the bundled fallback glyph).
+class Theme;
+
+// image://dockicon/<name or absolute path>[?v=dark|light]:
+// - bundled taOS Waves icons (my.taos.* except survival, user-trash, taos-app-fallback, taos-app-tile): drawn directly
+// - third-party apps (and my.taos.survival): their own logo centred at 64% on taos-app-tile (dark or light)
+// - missing icon: taos-app-fallback.svg (never a letter)
 class DockIconProvider : public QQuickImageProvider {
 public:
-    DockIconProvider() : QQuickImageProvider(QQuickImageProvider::Pixmap) {}
+    explicit DockIconProvider(const Theme *theme = nullptr)
+        : QQuickImageProvider(QQuickImageProvider::Pixmap), m_theme(theme) {}
     QPixmap requestPixmap(const QString &id, QSize *size, const QSize &requested) override;
+
+private:
+    const Theme *m_theme = nullptr;
 };

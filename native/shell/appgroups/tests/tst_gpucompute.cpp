@@ -46,6 +46,7 @@ class TstGpuCompute : public QObject
     QString fakeDir, dataDir, xdgData, catDir, pciDir, smi;
     std::unique_ptr<OwnerGate> gate;
     QString runDir;
+    QMap<QString, QString> always;   // what every call in a test gets (the fake's knobs); cleared before each test
 
     struct Run { int code; QJsonObject last; QString err; QString raw; };
     Run cli(QStringList args, QMap<QString, QString> env = {})
@@ -72,8 +73,9 @@ class TstGpuCompute : public QObject
         e.insert(u"TAOS_APPGROUPS_NVIDIA_SMI"_s, smi);
         e.insert(u"FAKE_SMI_OUT"_s, u"00000000:01:00.0, 24576\n00000000:02:00.0, 12288\n"_s);
         e.insert(u"FAKE_SHA"_s, kComfySha);
-        for (auto it = env.begin(); it != env.end(); ++it)
-            e.insert(it.key(), it.value());
+        for (const auto &m : {always, env})
+            for (auto it = m.begin(); it != m.end(); ++it)
+                e.insert(it.key(), it.value());
         p.setProcessEnvironment(e);
         p.start(QStringLiteral(APPGROUPS_CLI), args);
         p.waitForFinished(30000);
@@ -139,6 +141,7 @@ private slots:
     void cleanupTestCase() { gate.reset(); }
     void init()
     {
+        always.clear();
         QFile::remove(fakeDir + u"/calls.log"_s);
         QDir(dataDir).removeRecursively();
         QDir(xdgData).removeRecursively();
@@ -165,9 +168,8 @@ private slots:
         QVERIFY(g.value(u"gpu"_s).toBool());
         QCOMPARE(s.value(u"default_group"_s).toObject().value(u"name"_s).toString(), u"image-gen"_s);
         QCOMPARE(s.value(u"default_group"_s).toObject().value(u"display_name"_s).toString(), u"Image generation"_s);
-        // the owner's ruling: no memory cap on this app
-        QVERIFY(s.value(u"memory_limit"_s).toString().isEmpty());
-        QVERIFY(!QString::fromUtf8(readAll(QStringLiteral(CATALOG_DIR) + u"/comfyui-desktop.json"_s)).contains(u"limits"_s));
+        // the owner's ruling: no memory cap on this app, so it opts out of the default a new group gets
+        QCOMPARE(s.value(u"memory_limit"_s).toString(), u"none"_s);
     }
     void downloadHostIsNarrowedToTheComfyPath()
     {
@@ -182,6 +184,7 @@ private slots:
     // ---- install: the group, the card, the vendor's apt source
     void installDefaultsToImageGenAndNamesExactlyTheChosenCard()
     {
+        always[u"FAKE_STATEFUL"_s] = u"1"_s;
         const Run r = installComfy();
         QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
         QCOMPARE(r.last.value(u"group"_s).toString(), u"image-gen"_s);
@@ -194,8 +197,9 @@ private slots:
         QVERIFY(c.contains(u"config set appgroup-image-gen nvidia.runtime=true"_s));
         // the key is read at container start and nothing else lives in the new group, so it is restarted once
         QVERIFY2(c.contains(u"restart appgroup-image-gen"_s), qPrintable(c));
-        // nothing was capped
-        QVERIFY(!c.contains(u"limits.memory"_s));
+        // the new group's default cap was lifted (this app asks for none) and nothing capped it again
+        QVERIFY2(c.contains(u"config set appgroup-image-gen limits.memory= "_s), qPrintable(c));
+        QCOMPARE(c.count(u" limits.memory="_s), 2);   // init's default and the one that lifts it
         // the display render node grant is a separate device and is not the CUDA card
         QVERIFY(c.contains(u"config device add appgroup-image-gen gpu unix-char"_s));
         // the vendor's own apt source and unattended-upgrades hook are taken out again
@@ -322,7 +326,7 @@ private slots:
     void memoryCapIsAppliedOnlyWhenConfiguredAndCanBeCleared()
     {
         QVERIFY2(installComfy().code == 0, "install");
-        QVERIFY(!calls().contains(u"limits.memory"_s));
+        QVERIFY(!calls().contains(u"config set appgroup-image-gen limits.memory=1"_s));
         setList(imageGenWith({}));
         QFile::remove(fakeDir + u"/calls.log"_s);
         QCOMPARE(cli({u"placement"_s, u"set"_s, u"comfyui-desktop"_s, u"--memory"_s, u"12GiB"_s}).code, 0);
@@ -333,11 +337,11 @@ private slots:
         setList(imageGenWith({}, u",\"limits.memory\":\"12GiB\",\"user.taos.limits_memory\":\"1\""_s));
         QFile::remove(fakeDir + u"/calls.log"_s);
         QCOMPARE(cli({u"placement"_s, u"set"_s, u"comfyui-desktop"_s, u"--memory"_s, u"none"_s}).code, 0);
-        QVERIFY2(calls().contains(u"config unset appgroup-image-gen limits.memory"_s), qPrintable(calls()));
+        QVERIFY2(calls().contains(u"config set appgroup-image-gen limits.memory= "_s), qPrintable(calls()));
     }
     void aManifestCapAppliesAndAPlacementOverridesIt()
     {
-        catalogCopy(u"capped"_s, u"\"grants\":"_s, u"\"limits\": {\"memory\": \"6GiB\"}, \"grants\":"_s);
+        cappedCatalogue(u"capped"_s, u"\"limits\": {\"memory\": \"6GiB\"}"_s);
         const QMap<QString, QString> env{{u"TAOS_APPGROUPS_CATALOG"_s, catDir}};
         const Run r = cli({u"install"_s, u"capped"_s, u"--test-owner-ok"_s, u"capped"_s}, env);
         QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
@@ -347,17 +351,327 @@ private slots:
         QCOMPARE(cli({u"placement"_s, u"set"_s, u"capped"_s, u"--memory"_s, u"8GiB"_s}, env).code, 0);
         QVERIFY(calls().contains(u"limits.memory=8GiB"_s));
     }
+
+    // ---- the default cap of a group: 8GiB for a new one, or what was set by hand
+    // the container's settings while an app's ask has replaced the default
+    static QString replaced(const QString &limit, const QString &normal)
+    {
+        return (limit.isEmpty() ? QString() : capped(limit)) + u",\"user.taos.limits_memory\":\"1\",\"user.taos.default_memory\":\"%1\""_s.arg(normal);
+    }
+    static QString capped(const QString &limit) { return u",\"limits.memory\":\"%1\""_s.arg(limit); }
+    QMap<QString, QString> cappedCatalogue(const QString &id, const QString &limits)
+    {
+        catalogCopy(id, limits.isEmpty() ? QString() : u"\"limits\": {\"memory\": \"none\"}"_s, limits);
+        return {{u"TAOS_APPGROUPS_CATALOG"_s, catDir}};
+    }
+    // an app that says nothing about memory, installed in image-gen
+    QMap<QString, QString> installQuiet()
+    {
+        const QMap<QString, QString> env = cappedCatalogue(u"quiet"_s, u"\"limits\": {}"_s);
+        const Run r = cli({u"install"_s, u"quiet"_s, u"--test-owner-ok"_s, u"quiet"_s}, env);
+        [&] { QVERIFY2(r.code == 0, qPrintable(r.raw + r.err)); }();
+        return env;
+    }
+    void aNewGroupIsMadeWithTheDefaultCap()
+    {
+        QCOMPARE(cli({u"group"_s, u"create"_s, u"work"_s}).code, 0);
+        const QString c = calls();
+        // given to init itself, so the container never exists without it, and nothing takes it off again
+        QVERIFY2(c.contains(u"init images:debian/13 appgroup-work -p user-apps -c limits.memory=8GiB"_s), qPrintable(c));
+        QVERIFY2(!c.contains(u"unset appgroup-work"_s), qPrintable(c));
+        QVERIFY2(!c.contains(u"config set appgroup-work limits.memory"_s), qPrintable(c));
+    }
+    void anAppThatSaysNothingKeepsTheDefault()
+    {
+        installQuiet();
+        QVERIFY2(calls().contains(u"init images:debian/13 appgroup-image-gen -p user-apps -c limits.memory=8GiB"_s), qPrintable(calls()));
+        QVERIFY2(!calls().contains(u"unset appgroup-image-gen limits.memory"_s), qPrintable(calls()));
+        QVERIFY2(!calls().contains(u"config set appgroup-image-gen limits.memory"_s), qPrintable(calls()));
+    }
+    void aGroupFromBeforeTheDefaultIsNotCapped()
+    {
+        setList(imageGenWith({}));
+        installQuiet();
+        QVERIFY2(!calls().contains(u"limits.memory"_s), qPrintable(calls()));
+    }
+    void aLimitSetByHandStays()
+    {
+        setList(imageGenWith({}, capped(u"16GiB"_s)));
+        installQuiet();
+        QVERIFY2(!calls().contains(u"limits.memory"_s), qPrintable(calls()));
+    }
+    void anAskReplacesTheDefaultAndWithdrawingItBringsTheDefaultBack_data()
+    {
+        QTest::addColumn<QString>("normal");
+        QTest::addColumn<QString>("ask");
+        QTest::addColumn<QStringList>("withdraw");
+        const QStringList clear{u"placement"_s, u"clear"_s, u"quiet"_s}, def{u"placement"_s, u"set"_s, u"quiet"_s, u"--memory"_s, u"default"_s};
+        QTest::newRow("more than 8GiB") << u"8GiB"_s << u"12GiB"_s << clear;
+        QTest::newRow("no cap") << u"8GiB"_s << u"none"_s << clear;
+        QTest::newRow("no cap instead of one set by hand") << u"16GiB"_s << u"none"_s << def;
+        QTest::newRow("less than one set by hand") << u"16GiB"_s << u"4GiB"_s << def;
+    }
+    void anAskReplacesTheDefaultAndWithdrawingItBringsTheDefaultBack()
+    {
+        QFETCH(QString, normal);
+        QFETCH(QString, ask);
+        QFETCH(QStringList, withdraw);
+        const QMap<QString, QString> env = installQuiet();
+        const QString set = u"config set appgroup-image-gen "_s;
+        setList(imageGenWith({}, capped(normal)));
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        QCOMPARE(cli({u"placement"_s, u"set"_s, u"quiet"_s, u"--memory"_s, ask}, env).code, 0);
+        // one call for all of it: the group is never left with the new cap and no memory of the old one
+        QVERIFY2(calls().contains(set + u"limits.memory="_s + (ask == u"none"_s ? QString() : ask) + u" user.taos.limits_memory="_s + ask
+                                  + u" user.taos.default_memory="_s + normal), qPrintable(calls()));
+        // applying again changes nothing
+        setList(imageGenWith({}, (ask == u"none"_s ? QString() : capped(ask)) + u",\"user.taos.limits_memory\":\"%1\",\"user.taos.default_memory\":\"%2\""_s.arg(ask, normal)));
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        QCOMPARE(cli({u"placement"_s, u"set"_s, u"quiet"_s, u"--gpu"_s, kCard3060}, env).code, 0);
+        QVERIFY2(!calls().contains(u"memory"_s), qPrintable(calls()));
+        QCOMPARE(cli({u"groups"_s, u"--json"_s}).last.value(u"groups"_s).toArray().last().toObject().value(u"default_memory"_s).toString(), normal);
+        QCOMPARE(cli(withdraw, env).code, 0);
+        QVERIFY2(calls().contains(set + u"limits.memory="_s + normal + u" user.taos.limits_memory= user.taos.default_memory="_s), qPrintable(calls()));
+        if (withdraw.contains(u"default"_s))   // only the memory setting goes, the card stays
+            QCOMPARE(cli({u"placement"_s, u"get"_s, u"quiet"_s, u"--json"_s}, env).last.value(u"gpus"_s).toArray(), QJsonArray{kCard3060});
+    }
+    void groupsSayTheirDefault()
+    {
+        setList(imageGenWith({}, capped(u"8GiB"_s)));
+        const QJsonArray g = cli({u"groups"_s, u"--json"_s}).last.value(u"groups"_s).toArray();
+        QCOMPARE(g.size(), 2);
+        QCOMPARE(g[0].toObject().value(u"default_memory"_s), QJsonValue(QString()));   // made before there was a default
+        QCOMPARE(g[1].toObject().value(u"default_memory"_s), QJsonValue(u"8GiB"_s));
+    }
+    void inAMixedGroupTheLargestWins_data()
+    {
+        QTest::addColumn<QString>("limits");
+        QTest::addColumn<QString>("want");
+        QTest::addColumn<QString>("never");
+        // beside an app that says nothing (so it has the default), in a new group
+        QTest::newRow("smaller than the default") << u"\"limits\": {\"memory\": \"6GiB\"}"_s << QString() << u"config set appgroup-image-gen limits.memory"_s;
+        QTest::newRow("larger than the default") << u"\"limits\": {\"memory\": \"10GiB\"}"_s << u"config set appgroup-image-gen limits.memory=10GiB"_s << u"limits.memory= "_s;
+        QTest::newRow("no limit is the largest") << u"\"limits\": {\"memory\": \"none\"}"_s << u"config set appgroup-image-gen limits.memory= "_s << u"limits.memory=1"_s;
+    }
+    void inAMixedGroupTheLargestWins()
+    {
+        QFETCH(QString, limits);
+        QFETCH(QString, want);
+        QFETCH(QString, never);
+        installQuiet();
+        setList(imageGenWith({}, capped(u"8GiB"_s)));
+        const QMap<QString, QString> env = cappedCatalogue(u"asks"_s, limits);
+        QFile::remove(fakeDir + u"/calls.log"_s);
+        const Run r = cli({u"install"_s, u"asks"_s, u"--test-owner-ok"_s, u"asks"_s}, env);
+        QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
+        QVERIFY2(want.isEmpty() || calls().contains(want), qPrintable(calls()));
+        QVERIFY2(!calls().contains(never), qPrintable(calls()));
+    }
+    // ---- the same rules on a stand-in that keeps what it is told, so several steps and half-failed ones are covered
+    QString cfgOf(const QString &key, const QString &ct = u"appgroup-image-gen"_s) const
+    {
+        for (const QJsonValue &v : QJsonDocument::fromJson(readAll(fakeDir + u"/list.json"_s)).array())
+            if (v.toObject().value(u"name"_s).toString() == ct)
+                return v.toObject().value(u"config"_s).toObject().value(key).toString();
+        return u"(no container)"_s;
+    }
+    QString limitOf(const QString &ct = u"appgroup-image-gen"_s) const { return cfgOf(u"limits.memory"_s, ct); }
+    QJsonObject groupRow(const QString &name, const QMap<QString, QString> &env = {})
+    {
+        for (const QJsonValue &v : cli({u"groups"_s, u"--json"_s}, env).last.value(u"groups"_s).toArray())
+            if (v.toObject().value(u"name"_s).toString() == name)
+                return v.toObject();
+        return {};
+    }
+    // "quiet" says nothing about memory and lives in image-gen, whose limit is `normal`
+    QMap<QString, QString> quietInGroupWith(const QString &normal)
+    {
+        always[u"FAKE_STATEFUL"_s] = u"1"_s;
+        setList(imageGenWith({}, normal.isEmpty() ? QString() : capped(normal)));
+        return installQuiet();
+    }
+    Run setMemory(const QString &app, const QString &limit, const QMap<QString, QString> &env)
+    {
+        return cli({u"placement"_s, u"set"_s, app, u"--memory"_s, limit, u"--json"_s}, env);
+    }
+    void anOldStoredNoneIsNoAsk()
+    {
+        // the first Settings page stored "none" on every apply, also when only the card was changed
+        const QMap<QString, QString> env = quietInGroupWith(u"16GiB"_s);
+        writeFile(dataDir + u"/placement.json"_s, "{\"apps\":{\"quiet\":{\"gpu\":\"0000:01:00.0\",\"memory\":\"none\"}}}");
+        QCOMPARE(cli({u"groups"_s, u"--json"_s}, env).code, 0);
+        QCOMPARE(cli({u"placement"_s, u"get"_s, u"quiet"_s, u"--json"_s}, env).last.value(u"memory"_s).toString(), QString());
+        QCOMPARE(cli({u"placement"_s, u"get"_s, u"quiet"_s, u"--json"_s}, env).last.value(u"gpus"_s).toArray(), QJsonArray{kCard3090});
+        QCOMPARE(cli({u"placement"_s, u"set"_s, u"quiet"_s, u"--gpu"_s, kCard3060}, env).code, 0);
+        QCOMPARE(limitOf(), u"16GiB"_s);
+        // one chosen now is meant, and stays over the next change
+        QCOMPARE(setMemory(u"quiet"_s, u"none"_s, env).code, 0);
+        QCOMPARE(limitOf(), QString());
+        QCOMPARE(cli({u"placement"_s, u"set"_s, u"quiet"_s, u"--gpu"_s, u"auto"_s}, env).code, 0);
+        QCOMPARE(limitOf(), QString());
+        QCOMPARE(cli({u"placement"_s, u"get"_s, u"quiet"_s, u"--json"_s}, env).last.value(u"memory"_s).toString(), u"none"_s);
+    }
+    void anOldStoredNoneDoesNotLiftAnotherAppsLimit()
+    {
+        QMap<QString, QString> env = quietInGroupWith({});
+        env = cappedCatalogue(u"asks"_s, u"\"limits\": {\"memory\": \"12GiB\"}"_s);
+        writeFile(dataDir + u"/placement.json"_s, "{\"apps\":{\"asks\":{\"memory\":\"none\"}}}");
+        QCOMPARE(cli({u"install"_s, u"asks"_s, u"--test-owner-ok"_s, u"asks"_s}, env).code, 0);
+        QCOMPARE(limitOf(), u"12GiB"_s);
+    }
+    void everyFormIncusTakesIsCompared_data()
+    {
+        QTest::addColumn<QString>("normal");
+        QTest::addColumn<QString>("ask");
+        QTest::addColumn<QString>("want");
+        QTest::addColumn<int>("mib");   // the default, as `groups --json` gives it
+        QTest::newRow("decimal, larger") << u"16GB"_s << u"12GiB"_s << u"16GB"_s << 15259;
+        QTest::newRow("decimal, smaller") << u"8GB"_s << u"8GiB"_s << u"8GiB"_s << 7629;
+        QTest::newRow("bytes, larger") << u"17179869184"_s << u"12GiB"_s << u"17179869184"_s << 16384;
+        QTest::newRow("KiB, equal") << u"8388608KiB"_s << u"8GiB"_s << u"8388608KiB"_s << 8192;
+        QTest::newRow("part of the memory, larger") << u"50%"_s << u"12GiB"_s << u"50%"_s << 16384;
+        QTest::newRow("part of the memory, smaller") << u"25%"_s << u"12GiB"_s << u"12GiB"_s << 8192;
+    }
+    void everyFormIncusTakesIsCompared()
+    {
+        QFETCH(QString, normal);
+        QFETCH(QString, ask);
+        QFETCH(QString, want);
+        QFETCH(int, mib);
+        writeFile(m_tmp.path() + u"/meminfo"_s, "MemTotal:       33554432 kB\nMemFree: 1 kB\n");
+        always[u"TAOS_APPGROUPS_MEMINFO"_s] = m_tmp.path() + u"/meminfo"_s;
+        quietInGroupWith(normal);
+        const QMap<QString, QString> env = cappedCatalogue(u"asks"_s, u"\"limits\": {\"memory\": \"%1\"}"_s.arg(ask));
+        QCOMPARE(cli({u"install"_s, u"asks"_s, u"--test-owner-ok"_s, u"asks"_s}, env).code, 0);
+        QCOMPARE(limitOf(), want);
+        QCOMPARE(groupRow(u"image-gen"_s).value(u"default_memory_mib"_s).toInt(), mib);
+        QCOMPARE(cli({u"remove"_s, u"asks"_s}, env).code, 0);
+        QCOMPARE(limitOf(), normal);
+    }
+    void groupsSayTheLimitInForce()
+    {
+        const QMap<QString, QString> env = quietInGroupWith(u"8GiB"_s);
+        QCOMPARE(groupRow(u"image-gen"_s).value(u"memory_mib"_s), QJsonValue(8192));
+        const Run r = setMemory(u"quiet"_s, u"none"_s, env);
+        QVERIFY(r.last.contains(u"group_memory_mib"_s));
+        QVERIFY(r.last.value(u"group_memory_mib"_s).isNull());
+        QJsonObject g = groupRow(u"image-gen"_s);
+        QVERIFY(g.contains(u"memory_mib"_s) && g.value(u"memory_mib"_s).isNull());
+        QCOMPARE(g.value(u"default_memory_mib"_s), QJsonValue(8192));
+        QCOMPARE(setMemory(u"quiet"_s, u"12GiB"_s, env).last.value(u"group_memory_mib"_s), QJsonValue(12288));
+        QCOMPARE(groupRow(u"image-gen"_s).value(u"memory_mib"_s), QJsonValue(12288));
+        // a limit that cannot be read is not "no limit"
+        setList(imageGenWith({}, capped(u"lots"_s)));
+        QCOMPARE(groupRow(u"image-gen"_s).value(u"memory_mib"_s), QJsonValue(-1));
+    }
+    void aLimitSetByHandWhileAnAskHoldsIsNotLost()
+    {
+        const QMap<QString, QString> env = quietInGroupWith(u"8GiB"_s);
+        QCOMPARE(setMemory(u"quiet"_s, u"12GiB"_s, env).code, 0);
+        QProcess::execute(u"python3"_s, {u"-I"_s, QFileInfo(QStringLiteral(FAKE_INCUS)).path() + u"/fakeincus_config.py"_s, fakeDir + u"/list.json"_s,
+                                        u"config"_s, u"set"_s, u"appgroup-image-gen"_s, u"limits.memory=20GiB"_s});
+        QCOMPARE(groupRow(u"image-gen"_s).value(u"default_memory"_s).toString(), u"20GiB"_s);
+        QCOMPARE(setMemory(u"quiet"_s, u"6GiB"_s, env).code, 0);
+        QCOMPARE(limitOf(), u"6GiB"_s);
+        QCOMPARE(cli({u"placement"_s, u"clear"_s, u"quiet"_s}, env).code, 0);
+        QCOMPARE(limitOf(), u"20GiB"_s);
+    }
+    void theMarkerOfEarlierVersionsStillBringsTheDefaultBack()
+    {
+        const QMap<QString, QString> env = quietInGroupWith(u"8GiB"_s);
+        setList(imageGenWith({}, replaced(u"12GiB"_s, u"8GiB"_s)));
+        QCOMPARE(cli({u"placement"_s, u"clear"_s, u"quiet"_s}, env).code, 0);
+        QCOMPARE(limitOf(), u"8GiB"_s);
+        QCOMPARE(cfgOf(u"user.taos.limits_memory"_s), QString());
+    }
+    void aRefusedChangeLeavesTheGroupAsItWasAndSaysSo()
+    {
+        const QMap<QString, QString> env = quietInGroupWith(u"8GiB"_s);
+        QMap<QString, QString> refuse = env;
+        refuse[u"FAKE_FAIL_SET"_s] = u"limits.memory="_s;
+        QCOMPARE(setMemory(u"quiet"_s, u"12GiB"_s, refuse).code, 4);
+        QCOMPARE(limitOf(), u"8GiB"_s);
+        QCOMPARE(cfgOf(u"user.taos.default_memory"_s) + cfgOf(u"user.taos.limits_memory"_s), QString());
+        QCOMPARE(setMemory(u"quiet"_s, u"12GiB"_s, env).code, 0);   // trying again works
+        QCOMPARE(limitOf(), u"12GiB"_s);
+        // clear and remove do not say "done" over a limit that still holds
+        Run r = cli({u"placement"_s, u"clear"_s, u"quiet"_s, u"--json"_s}, refuse);
+        QCOMPARE(r.code, 4);
+        QVERIFY(!r.last.value(u"ok"_s).toBool(true));
+        r = cli({u"remove"_s, u"quiet"_s, u"--json"_s}, refuse);
+        QCOMPARE(r.code, 4);
+        QVERIFY2(r.last.value(u"error"_s).toString().contains(u"was removed"_s), qPrintable(r.raw));
+    }
+    void aFailedInstallTakesItsAskBack()
+    {
+        quietInGroupWith(u"8GiB"_s);
+        const QMap<QString, QString> env = cappedCatalogue(u"asks"_s, u"\"limits\": {\"memory\": \"none\"}"_s);
+        QDir(xdgData).removeRecursively();
+        writeFile(xdgData, "in the way of the launcher");   // the launcher cannot be written
+        const Run r = cli({u"install"_s, u"asks"_s, u"--test-owner-ok"_s, u"asks"_s}, env);
+        QFile::remove(xdgData);
+        QVERIFY(r.code != 0);
+        QVERIFY2(calls().contains(u"user.taos.limits_memory=none"_s), qPrintable(calls()));   // it did hold during the install
+        QCOMPARE(limitOf(), u"8GiB"_s);
+    }
+    void aMoveCarriesTheAskAndAFailedOneTakesItBack()
+    {
+        const QMap<QString, QString> env = quietInGroupWith(u"8GiB"_s);
+        QCOMPARE(setMemory(u"quiet"_s, u"none"_s, env).code, 0);
+        QCOMPARE(cli({u"group"_s, u"create"_s, u"work"_s}, env).code, 0);
+        const QString work = u"appgroup-work"_s;
+        const QStringList move{u"move"_s, u"quiet"_s, u"--to"_s, u"group:work"_s, u"--json"_s};
+        QMap<QString, QString> bad = env;
+        bad[u"FAKE_LDD_MISSING"_s] = u"1"_s;   // it would not start there
+        QVERIFY(cli(move, bad).code != 0);
+        QCOMPARE(limitOf(work), u"8GiB"_s);
+        QCOMPARE(limitOf(), QString());
+        bad = env;
+        bad[u"FAKE_FAIL_EXEC"_s] = u"/.backup/"_s;   // it moved, but the old data could not be set aside
+        const Run r = cli(move, bad);
+        QVERIFY2(r.code != 0 && r.last.value(u"error"_s).toString().contains(u"now lives in"_s), qPrintable(r.raw));
+        QCOMPARE(limitOf(work), QString());
+        QCOMPARE(limitOf(), u"8GiB"_s);   // nobody asks there any more
+    }
+    void anAppInstalledBeforeItsManifestAskedKeepsTheRulingWhenMoved()
+    {
+        // ComfyUI installed by an earlier version: its saved manifest has no limits, the catalogue's asks for none
+        always[u"FAKE_STATEFUL"_s] = u"1"_s;
+        QVERIFY2(installComfy().code == 0, "install");
+        QJsonObject idx = QJsonDocument::fromJson(readAll(dataDir + u"/installed.json"_s)).object();
+        QJsonObject apps = idx.value(u"apps"_s).toObject(), rec = apps.value(u"comfyui-desktop"_s).toObject(), m = rec.value(u"manifest"_s).toObject();
+        m.remove(u"limits"_s);
+        rec[u"manifest"_s] = m;
+        apps[u"comfyui-desktop"_s] = rec;
+        idx[u"apps"_s] = apps;
+        writeFile(dataDir + u"/installed.json"_s, QJsonDocument(idx).toJson());
+        QCOMPARE(cli({u"group"_s, u"create"_s, u"work"_s}).code, 0);
+        const Run r = cli({u"move"_s, u"comfyui-desktop"_s, u"--to"_s, u"group:work"_s, u"--json"_s});
+        QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
+        QCOMPARE(limitOf(u"appgroup-work"_s), QString());
+        QCOMPARE(cfgOf(u"user.taos.default_memory"_s, u"appgroup-work"_s), u"8GiB"_s);
+    }
+    void aManifestMayAskForNoLimitButNotForNonsense()
+    {
+        QString t = QString::fromUtf8(readAll(QStringLiteral(CATALOG_DIR) + u"/comfyui-desktop.json"_s));
+        Manifest m;
+        QString err;
+        QVERIFY2(parseManifest(t.toUtf8(), &m, &err), qPrintable(err));
+        QCOMPARE(m.limitsMemory, u"none"_s);
+        QVERIFY(!parseManifest(t.replace(u"{\"memory\": \"none\"}"_s, u"{\"memory\": \"lots\"}"_s).toUtf8(), &m, &err));
+        QVERIFY2(err.contains(u"none"_s), qPrintable(err));
+    }
     void aGroupHoldsTheLargestCapAndEveryChosenCard()
     {
         // two apps in one group: a container has one memory limit and its devices are shared, so the group gets the larger cap
         // and one device per distinct chosen card
-        catalogCopy(u"capped"_s, u"\"grants\":"_s, u"\"limits\": {\"memory\": \"6GiB\"}, \"grants\":"_s);
+        cappedCatalogue(u"capped"_s, u"\"limits\": {\"memory\": \"6GiB\"}"_s);
         const QMap<QString, QString> env{{u"TAOS_APPGROUPS_CATALOG"_s, catDir}};
         QVERIFY2(cli({u"install"_s, u"capped"_s, u"--test-owner-ok"_s, u"capped"_s}, env).code == 0, "first");
         setList(imageGenWith({}));
         QCOMPARE(cli({u"placement"_s, u"set"_s, u"capped"_s, u"--gpu"_s, kCard3060}, env).code, 0);
         QFile::remove(fakeDir + u"/calls.log"_s);
-        catalogCopy(u"capped2"_s, u"\"grants\":"_s, u"\"limits\": {\"memory\": \"10GiB\"}, \"grants\":"_s);
+        cappedCatalogue(u"capped2"_s, u"\"limits\": {\"memory\": \"10GiB\"}"_s);
         const Run r = cli({u"install"_s, u"capped2"_s, u"--test-owner-ok"_s, u"capped2"_s}, env);
         QVERIFY2(r.code == 0, qPrintable(r.raw + r.err));
         const QString c = calls();

@@ -23,6 +23,7 @@ struct ChannelRow
     QString preview;
     QString previewAuthor;
     QString emoji;
+    QString lastLine;
     double lastAt = 0;
     int unread = 0;
     bool collapsed = false;
@@ -36,7 +37,8 @@ class ChannelModel : public QAbstractListModel
 public:
     enum Role {
         IdRole = Qt::UserRole + 1, NameRole, TypeRole, SectionRole, PresenceRole, PreviewRole,
-        PreviewAuthorRole, EmojiRole, LastAtRole, UnreadRole, IsHeaderRole, CollapsedRole, CountRole, MutedRole
+        PreviewAuthorRole, EmojiRole, LastAtRole, UnreadRole, IsHeaderRole, CollapsedRole, CountRole, MutedRole,
+        SectionLabelRole, WhenTextRole, LastLineRole
     };
     explicit ChannelModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
     int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(m_rows.size()); }
@@ -45,6 +47,8 @@ public:
     void setRows(QList<ChannelRow> rows);
     const QList<ChannelRow> &rows() const { return m_rows; }
     int indexOfChannel(const QString &id) const;
+    /// Re-emit whenText for every row (the clock ticked).
+    Q_INVOKABLE void refreshTimes();
 
 private:
     QList<ChannelRow> m_rows;
@@ -80,7 +84,7 @@ class MessageModel : public QAbstractListModel
 public:
     enum Role {
         IdRole = Qt::UserRole + 1, AuthorIdRole, AuthorNameRole, AuthorTypeRole, OwnRole, ContentRole, PartsRole,
-        StateRole, ErrorRole, TimeTextRole, FullTimeRole, GroupStartRole, DayLabelRole, DividerRole, DeletedRole,
+        StateRole, ErrorRole, TimeTextRole, FullTimeRole, GroupStartRole, GroupEndRole, DayLabelRole, DividerRole, DeletedRole,
         EditedRole, LongRole, ExpandedRole, ReactionsTextRole, ReplyCountRole, CreatedAtRole, LocalRole
     };
     explicit MessageModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}

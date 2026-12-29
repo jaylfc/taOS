@@ -10,13 +10,15 @@ Item {
     StableModel { id: rowsStable; source: page.rows }
     property var engine
     property string query: ""
+    readonly property real side: width < Look.storeHeroSplit ? Look.storeGutterPhone : Look.storeGutter
+    readonly property real headTop: Window.width < Look.storeNarrow ? Look.space2 : Look.storeTop
     signal openDetail(string id)
     signal gotoSection(string section)
     readonly property var all: visible && engine.revision >= 0 ? engine.installedRows() : []
     readonly property var rows: {
         const q = query.toLowerCase()
         const r = all.filter(x => q === "" || (x.name + " " + x.kindLabel + " " + x.subtitle).toLowerCase().indexOf(q) >= 0)
-        const order = { "app": 0, "agent": 1, "webapp": 2, "model": 3, "plugin": 4, "mcp": 5, "theme": 6 }
+        const order = { "app": 0, "containerapp": 0, "desktopplugin": 0, "agent": 1, "webapp": 2, "model": 3, "plugin": 4, "mcp": 5, "theme": 6 }
         r.sort((a, b) => (order[a.kind] - order[b.kind]) || a.name.localeCompare(b.name))
         // a header row before each kind (no ListView sections: the rows are plain data)
         const out = []
@@ -32,16 +34,16 @@ Item {
         x: (parent.width - width) / 2
         spacing: 0
         ColumnLayout {
-            Layout.fillWidth: true; Layout.margins: 24; Layout.bottomMargin: 10; spacing: 2
+            Layout.fillWidth: true; Layout.margins: page.side; Layout.topMargin: page.headTop; Layout.bottomMargin: Look.space3; spacing: 2
             TaosText { text: qsTr("Installed"); font.pixelSize: Look.pageTitle; font.weight: Font.Bold
                        Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text }
-            TaosText { text: qsTr("%1 items").arg(page.rows.filter(x => !x.isHeader).length); color: Look.textSecondary; font.pixelSize: Look.small
+            TaosText { text: count === 1 ? qsTr("1 item") : qsTr("%1 items").arg(count); readonly property int count: page.rows.filter(x => !x.isHeader).length; color: Look.textSecondary; font.pixelSize: Look.small
                        font.features: { "tnum": 1 } }
         }
         Rectangle {
             Layout.fillWidth: true; Layout.fillHeight: true
-            Layout.leftMargin: 24; Layout.rightMargin: 24; Layout.bottomMargin: 20
-            radius: Look.radiusCard; color: Look.surface; clip: true
+            Layout.leftMargin: page.side; Layout.rightMargin: page.side; Layout.bottomMargin: Look.space5
+            radius: Look.radiusAsk - Look.space1; color: Look.surface; clip: true
             ListView {
                 id: list
                 objectName: "list-installed"
@@ -50,7 +52,7 @@ Item {
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 keyNavigationEnabled: true
-                C.ScrollBar.vertical: C.ScrollBar {}
+                C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined }
                 delegate: Item {
                     id: cell
                     required property var modelData
@@ -61,8 +63,7 @@ Item {
                         visible: cell.modelData.isHeader === true
                         x: 14; anchors.bottom: parent.bottom; anchors.bottomMargin: 4
                         text: cell.modelData.label ? cell.modelData.label : ""
-                        font.pixelSize: Look.caption; font.weight: Font.DemiBold; color: Look.textSecondary
-                        font.capitalization: Font.AllUppercase; font.letterSpacing: 0.6
+                        font.pixelSize: Look.line; font.weight: Font.DemiBold; color: Look.textSecondary
                         Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text
                     }
                     C.ItemDelegate {
@@ -89,7 +90,7 @@ Item {
                     }
                     contentItem: RowLayout {
                         spacing: 12
-                        AppTile { Layout.leftMargin: 12; size: 34; letter: row.modelData.letter ? row.modelData.letter : "?"; iconUrl: row.modelData.iconUrl ? row.modelData.iconUrl : ""; name: row.modelData.name ? row.modelData.name : "" }
+                        AppTile { Layout.leftMargin: 12; size: 34; plate: true; letter: row.modelData.letter ? row.modelData.letter : "?"; iconUrl: row.modelData.iconUrl ? row.modelData.iconUrl : ""; name: row.modelData.name ? row.modelData.name : "" }
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 1
                             TaosText { text: row.modelData.name ? row.modelData.name : ""; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
@@ -110,7 +111,6 @@ Item {
                 title: qsTr("Nothing installed yet")
                 detail: page.query !== "" ? qsTr("No installed item matches “%1”.").arg(page.query) : qsTr("Apps, models, web apps and themes you add show up here.")
             }
-            Rectangle { anchors.fill: parent; radius: parent.radius; color: "transparent"; border.width: 1; border.color: Look.hairline }
         }
     }
 }

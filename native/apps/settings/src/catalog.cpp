@@ -24,7 +24,7 @@ QVariantList Catalog::sections() const
 {
     QVariantList out;
     for (const SectionEntry &s : m_sections)
-        out << QVariantMap{{u"id"_s, s.id}, {u"title"_s, s.title}, {u"icon"_s, s.icon}, {u"component"_s, s.component}};
+        out << QVariantMap{{u"id"_s, s.id}, {u"title"_s, s.title}, {u"icon"_s, s.icon}, {u"component"_s, s.component}, {u"groupTitle"_s, s.group}};
     return out;
 }
 
@@ -51,6 +51,9 @@ QString Catalog::component(const QString &id) const
 
 QString Catalog::sectionOf(const QString &settingId) const
 {
+    // a setting that is not shown is as unknown as one that does not exist: a jump to it goes nowhere
+    if (settingId == u"desktop.shortcuts"_s && !shortcutsApply())
+        return {};
     for (const SettingEntry &s : m_settings)
         if (s.id == settingId)
             return s.section;
@@ -97,14 +100,21 @@ QVariantList Catalog::search(const QString &query) const
         return total;
     };
     int order = 0;
+    const bool shortcuts = shortcutsApply();
     for (const SectionEntry &s : m_sections) {
-        const int sc = score(s.title, s.keywords.join(u' '));
+        QStringList keywords = s.keywords;
+        if (!shortcuts && s.id == u"desktop"_s)
+            for (const QString &word : {tr("keyboard"), tr("shortcuts"), tr("keys")})
+                keywords.removeAll(word);
+        const int sc = score(s.title, keywords.join(u' '));
         if (sc >= 0)
             hits.append({sc - 1, order, QVariantMap{{u"kind"_s, u"section"_s}, {u"id"_s, s.id}, {u"section"_s, s.id},
                                                    {u"sectionTitle"_s, s.title}, {u"title"_s, s.title}, {u"description"_s, QString()}}});
         ++order;
     }
     for (const SettingEntry &s : m_settings) {
+        if (!shortcuts && s.id == u"desktop.shortcuts"_s)
+            continue;
         const QString st = sectionTitle(s.section);
         const int sc = score(s.title, s.description + u' ' + s.keywords.join(u' ') + u' ' + st);
         if (sc >= 0)
@@ -122,28 +132,37 @@ QVariantList Catalog::search(const QString &query) const
 Catalog *Catalog::withBuiltins(QObject *parent)
 {
     auto *c = new Catalog(parent);
+    QString group;
     const auto sec = [&](const char16_t *id, const QString &title, const char16_t *icon, const char16_t *comp, QStringList kw) {
-        c->addSection({QString::fromUtf16(id), title, QString::fromUtf16(icon), QString::fromUtf16(comp), kw});
+        c->addSection({QString::fromUtf16(id), title, QString::fromUtf16(icon), QString::fromUtf16(comp), kw, group});
     };
+    group = tr("This desktop");
     sec(u"appearance", tr("Appearance"), u"appearance", u"AppearancePage.qml",
-        {tr("theme"), tr("dark"), tr("light"), tr("colour"), tr("color"), tr("motion"), tr("animation")});
+        {tr("theme"), tr("dark"), tr("light"), tr("colour"), tr("color"), tr("motion"), tr("animation"), tr("wallpaper"), tr("background")});
     sec(u"display", tr("Displays"), u"display", u"DisplayPage.qml",
         {tr("screen"), tr("monitor"), tr("resolution"), tr("refresh"), tr("scale"), tr("size")});
-    sec(u"lock", tr("Lock and screen"), u"lock", u"LockPage.qml",
-        {tr("sleep"), tr("lock"), tr("password"), tr("screensaver"), tr("screen saver"), tr("idle"), tr("display off"), tr("suspend"), tr("power")});
     sec(u"dock", tr("Dock"), u"dock", u"DockPage.qml", {tr("launcher"), tr("taskbar"), tr("icons")});
     sec(u"desktop", tr("Desktop and windows"), u"desktop", u"DesktopPage.qml",
         {tr("tiling"), tr("windows"), tr("workspace"), tr("keyboard"), tr("shortcuts"), tr("keys")});
+    sec(u"lock", tr("Lock and screen"), u"lock", u"LockPage.qml",
+        {tr("sleep"), tr("lock"), tr("password"), tr("screensaver"), tr("screen saver"), tr("idle"), tr("display off"), tr("suspend"), tr("power")});
+    group = tr("Alerts");
+    sec(u"notifications", tr("Notifications"), u"notifications", u"NotificationsPage.qml",
+        {tr("toasts"), tr("pop-ups"), tr("popup"), tr("alerts"), tr("banners"), tr("do not disturb"), tr("focus")});
     sec(u"sound", tr("Sound"), u"sound", u"SoundPage.qml",
         {tr("audio"), tr("volume"), tr("speaker"), tr("microphone"), tr("headphones"), tr("mute")});
+    group = tr("Connections");
     sec(u"network", tr("Network and Bluetooth"), u"network", u"NetworkPage.qml",
         {tr("wifi"), tr("wi-fi"), tr("internet"), tr("wireless"), tr("bluetooth"), tr("ethernet")});
     sec(u"controller", tr("Controller"), u"controller", u"ControllerPage.qml",
         {tr("main controller"), tr("server"), tr("switch"), tr("sign in"), tr("address"), tr("pi")});
+    group = tr("This computer");
     sec(u"apps", tr("Apps"), u"apps", u"AppsPage.qml",
         {tr("web apps"), tr("applications"), tr("programs"), tr("install"), tr("remove"), tr("storage"), tr("sign in"), tr("pwa")});
-    sec(u"gpu", tr("Graphics & memory"), u"gpu", u"GpuPage.qml",
+    sec(u"gpu", tr("Graphics and memory"), u"gpu", u"GpuPage.qml",
         {tr("gpu"), tr("graphics card"), tr("vram"), tr("ram"), tr("memory limit"), tr("engine"), tr("model"), tr("app group"), tr("placement")});
+    sec(u"updates", tr("Software update"), u"updates", u"UpdatesPage.qml",
+        {tr("update"), tr("upgrade"), tr("new version"), tr("release"), tr("go back"), tr("roll back")});
     sec(u"about", tr("About"), u"about", u"AboutPage.qml",
         {tr("version"), tr("device"), tr("name"), tr("storage"), tr("memory"), tr("processor"), tr("hardware")});
 
@@ -154,10 +173,16 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("dark mode"), tr("light mode"), tr("auto"), tr("night")});
     set(u"appearance.theme", u"appearance", tr("Theme"), tr("The colours of taOS and its apps."),
         {tr("graphite"), tr("colours"), tr("palette"), tr("accent")});
+    set(u"appearance.wallpaper", u"appearance", tr("Wallpaper"), tr("The picture behind your windows and on the lock screen."),
+        {tr("background"), tr("picture"), tr("desktop"), tr("lock screen")});
     set(u"appearance.windowButtons", u"appearance", tr("Window buttons"), tr("Which side the close, minimise and full size buttons are on."),
         {tr("close"), tr("minimise"), tr("title bar"), tr("left"), tr("right")});
     set(u"appearance.reduceMotion", u"appearance", tr("Reduce motion"), tr("Fewer animations."),
         {tr("animation"), tr("accessibility"), tr("transitions")});
+    set(u"updates.version", u"updates", tr("Installed version"), tr("The version of the desktop on this computer."),
+        {tr("software"), tr("release"), tr("current")});
+    set(u"updates.goBack", u"updates", tr("Previous version"), tr("Undo the last update."),
+        {tr("go back"), tr("undo"), tr("roll back"), tr("downgrade")});
     set(u"display.screen", u"display", tr("Screen"), tr("Resolution, refresh rate and size of what is shown."),
         {tr("resolution"), tr("monitor"), tr("native")});
     set(u"display.scale", u"display", tr("Size of text and icons"), tr("Make everything larger or smaller on this screen."),
@@ -166,9 +191,27 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("hz"), tr("hertz"), tr("fps"), tr("smooth")});
     set(u"display.recommended", u"display", tr("Use recommended settings"), tr("The screen's own resolution and a comfortable size."),
         {tr("native"), tr("reset"), tr("default")});
+    set(u"lock.saverStart", u"lock", tr("Start screensaver after"), tr("How long without use before the screensaver starts."),
+        {tr("screensaver"), tr("screen saver"), tr("idle picture"), tr("visualiser"), tr("idle")});
+    set(u"lock.saverAgents", u"lock", tr("Show my agents"), tr("Whether the screensaver shows your agents and their work."),
+        {tr("screensaver"), tr("agents"), tr("privacy")});
+    set(u"lock.saverLockedLevel", u"lock", tr("While locked, show"), tr("What the screensaver may show while the screen is locked."),
+        {tr("screensaver"), tr("locked"), tr("privacy"), tr("readable")});
+    set(u"lock.beamCpu", u"lock", tr("Processor"), tr("One orb for the whole processor, or one for each core."),
+        {tr("screensaver"), tr("beams"), tr("orb"), tr("cores"), tr("cpu")});
+    set(u"lock.beamGpu", u"lock", tr("Graphics cards"), tr("One orb for each graphics card."),
+        {tr("screensaver"), tr("beams"), tr("orb"), tr("gpu"), tr("video card")});
+    set(u"lock.beamRam", u"lock", tr("Memory (RAM)"), tr("How full this computer's memory is."),
+        {tr("screensaver"), tr("beams"), tr("orb"), tr("ram"), tr("memory")});
+    set(u"lock.beamDisk", u"lock", tr("Drives"), tr("How much is read and written."),
+        {tr("screensaver"), tr("beams"), tr("orb"), tr("disk"), tr("ssd"), tr("storage")});
+    set(u"lock.beamNet", u"lock", tr("Network"), tr("How much comes in and goes out."),
+        {tr("screensaver"), tr("beams"), tr("orb"), tr("internet"), tr("traffic")});
+    set(u"lock.beamCore", u"lock", tr("AI tokens a second"), tr("The light in the middle of the ball grows with what your AI models write."),
+        {tr("screensaver"), tr("beams"), tr("orb"), tr("ai"), tr("tokens"), tr("model")});
     set(u"lock.displayOff", u"lock", tr("Turn display off after"), tr("How long without use before the screen turns off."),
         {tr("screen"), tr("monitor"), tr("blank"), tr("timeout"), tr("idle")});
-    set(u"lock.requirePassword", u"lock", tr("Require password"), tr("How soon after the display turns off a password is needed again."),
+    set(u"lock.requirePassword", u"lock", tr("Require password"), tr("How soon after the screensaver starts or the display turns off a password is needed again."),
         {tr("lock"), tr("unlock"), tr("sign in"), tr("secure")});
     set(u"lock.lockNow", u"lock", tr("Lock now"), tr("Lock the screen right away."), {tr("lock screen"), tr("secure")});
     set(u"lock.sleep", u"lock", tr("Sleep the computer after"), tr("How long without use before the computer goes to sleep."),
@@ -179,12 +222,26 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("video"), tr("inhibit"), tr("movie"), tr("stream"), tr("presentation")});
     set(u"lock.dim", u"lock", tr("Dim before turning off"), tr("The screen gets darker for a moment before it turns off."),
         {tr("brightness"), tr("dimming")});
+    set(u"lock.oled", u"lock", tr("OLED screen"), tr("On an OLED screen the clock, date, counts and the words at the orbs are drawn only for a moment after movement."),
+        {tr("oled"), tr("burn-in"), tr("screen type")});
     set(u"dock.position", u"dock", tr("Position on screen"), tr("Bottom, left or right edge."), {tr("edge"), tr("side"), tr("bottom")});
     set(u"dock.attached", u"dock", tr("Attached to the edge"), tr("Off: the dock floats a little away from the edge."), {tr("floating"), tr("margin")});
     set(u"dock.autohide", u"dock", tr("Hide automatically"), tr("The dock slides away until you move to the edge."), {tr("auto-hide"), tr("autohide"), tr("hidden")});
     set(u"dock.size", u"dock", tr("Icon size"), tr("Small, medium or large."), {tr("big"), tr("small"), tr("large")});
     set(u"dock.magnify", u"dock", tr("Magnification"), tr("Icons grow as the pointer moves over them."), {tr("zoom"), tr("hover")});
     set(u"dock.hideInTiling", u"dock", tr("Hide in tiling mode"), tr("The dock stays out of the way on tiling workspaces."), {tr("tiling")});
+    set(u"notifications.dnd", u"notifications", tr("Do Not Disturb"), tr("Nothing pops up except critical alerts. Notifications are still kept."),
+        {tr("dnd"), tr("quiet"), tr("silence"), tr("focus"), tr("do not disturb")});
+    set(u"notifications.position", u"notifications", tr("Where pop-ups appear"), tr("The corner of the screen notifications show in."),
+        {tr("popup"), tr("toast"), tr("corner"), tr("top"), tr("bottom")});
+    set(u"notifications.timeout", u"notifications", tr("How long pop-ups stay"), tr("Hover a pop-up to keep it. Critical ones stay until handled."),
+        {tr("popup"), tr("seconds"), tr("duration"), tr("timeout")});
+    set(u"notifications.maxVisible", u"notifications", tr("At most on screen"), tr("More wait under the last one."),
+        {tr("popup"), tr("stack"), tr("count"), tr("limit")});
+    set(u"notifications.outputs", u"notifications", tr("Show on"), tr("The main screen only, or every screen."),
+        {tr("monitor"), tr("screen"), tr("display")});
+    set(u"notifications.apps", u"notifications", tr("Apps"), tr("Choose which apps may pop up."),
+        {tr("mute"), tr("allow"), tr("block"), tr("silence"), tr("app")});
     set(u"desktop.mode", u"desktop", tr("Window style"), tr("Desktop: windows float. Tiling: windows fill the screen side by side."),
         {tr("tiling"), tr("floating"), tr("workspace"), tr("layout")});
     set(u"desktop.shortcuts", u"desktop", tr("Keyboard shortcuts"), tr("The keys that control taOS."), {tr("keys"), tr("hotkeys"), tr("bindings")});
@@ -194,7 +251,16 @@ Catalog *Catalog::withBuiltins(QObject *parent)
     set(u"sound.input", u"sound", tr("Input"), tr("Which microphone is used."), {tr("microphone"), tr("mic")});
     set(u"sound.inputVolume", u"sound", tr("Input volume"), tr("How sensitive the microphone is."), {tr("microphone"), tr("gain")});
     set(u"sound.inputMute", u"sound", tr("Mute microphone"), tr("Stop the microphone from listening."), {tr("mic")});
+    set(u"sound.feedback", u"sound", tr("Play feedback when volume changes"), tr("A short sound at the new level when you change the volume with the keys, the wheel or a slider."),
+        {tr("click"), tr("beep"), tr("volume sound"), tr("feedback")});
+    set(u"sound.alertVolume", u"sound", tr("Alert volume"), tr("How loud alerts and system sounds are, compared with the output volume."), {tr("alerts"), tr("notification")});
+    set(u"sound.theme", u"sound", tr("Sound theme"), tr("The set of system sounds in use."), {tr("sounds"), tr("freedesktop"), tr("effects")});
+    set(u"sound.alert", u"sound", tr("Alert sound"), tr("The sound for notifications. Select one to hear it."), {tr("notification"), tr("beep"), tr("chime"), tr("import")});
+    set(u"sound.events", u"sound", tr("Play sounds for"), tr("Choose which events make a sound."),
+        {tr("screenshot"), tr("trash"), tr("error"), tr("login"), tr("device"), tr("notification")});
+    set(u"sound.quiet", u"sound", tr("Stay quiet"), tr("Do Not Disturb and the lock screen."), {tr("dnd"), tr("do not disturb"), tr("lock")});
     set(u"network.wifi", u"network", tr("Wi-Fi"), tr("Turn Wi-Fi on or off and join a network."), {tr("wifi"), tr("wireless"), tr("internet"), tr("password")});
+    set(u"network.ethernet", u"network", tr("Ethernet"), tr("Turn wired Ethernet on or off."), {tr("ethernet"), tr("cable"), tr("wired"), tr("lan")});
     set(u"network.status", u"network", tr("Connection"), tr("How this device is connected right now."), {tr("ethernet"), tr("cable"), tr("online")});
     set(u"network.bluetooth", u"network", tr("Bluetooth"), tr("Turn Bluetooth on or off and connect devices."), {tr("headphones"), tr("pair"), tr("keyboard"), tr("mouse")});
     set(u"controller.current", u"controller", tr("Main controller"), tr("The controller this device is signed in to."), {tr("address"), tr("server"), tr("signed in")});

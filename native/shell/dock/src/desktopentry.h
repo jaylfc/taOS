@@ -4,6 +4,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVector>
+#include <functional>
 
 struct DesktopAction {
     QString id, name, exec;
@@ -14,6 +15,7 @@ struct DesktopEntry {
     QString id;               // file id without ".desktop" (subdirectories joined with "-")
     QString path;
     QString name, icon, exec, startupWMClass, taosAppId;
+    QStringList categories;     // Categories, split on ';'
     QString containerApp;     // X-taOS-ContainerApp: an app installed in an app group (its launcher, not a host copy of the same program)
     QString appGroup;         // X-taOS-AppGroup: the app group this entry belongs to (empty for a host app)
     QString webApp;           // X-taOS-WebApp: id of a web app this entry launches
@@ -47,13 +49,15 @@ public:
     // The entry a window with this app_id belongs to: id, case-insensitive id, StartupWMClass,
     // the last segment of a reverse-DNS id, then Exec's program name. Null when none.
     const DesktopEntry *matchWindow(const QString &appId) const;
-    // The entry a window with this app_id belongs to, preferring the copy that lives in `location`
-    // (the sandbox identity the window engine reports). Falls back to matchWindow when no entry
-    // carries that location, so a host window and an app-group window of the same program resolve
-    // to their own copies instead of folding into one.
+    // The entry of the window that runs in `location` (what the window engine reports, "" when unknown). With a
+    // known place only a launcher of that place matches (a "host" window also takes a web app's, which is a
+    // browser window of this computer), so the same program on the computer and in an app group never folds into
+    // one; null when that place has none. With an unknown place this is matchWindow.
     const DesktopEntry *matchWindowWithSandbox(const QString &appId, const QString &location) const;
     const QVector<DesktopEntry> &all() const { return m_entries; }
 private:
+    // matchWindow's rules, over the entries `here` accepts.
+    const DesktopEntry *match(const QString &appId, const std::function<bool(const DesktopEntry &)> &here) const;
     QVector<DesktopEntry> m_entries;
     QHash<QString, int> m_byId;
 };

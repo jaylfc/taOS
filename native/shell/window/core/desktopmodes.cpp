@@ -2,6 +2,7 @@
 #include "desktopmodes.h"
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -49,7 +50,15 @@ bool write(const QString &p, const DesktopModes &m, QString *error) {
     if (!f.open(QIODevice::WriteOnly)) { if (error) *error = QStringLiteral("cannot write %1").arg(p); return false; }
     QJsonObject ws;
     for (auto it = m.workspaces.begin(); it != m.workspaces.end(); ++it) ws.insert(it.key(), it.value());
+    // The file is shared (the desktop view's "mode" lives here too): keep every key this writer does not own.
     QJsonObject o;
+    {
+        QFile old(p);
+        if (old.open(QIODevice::ReadOnly)) {
+            const QJsonDocument d = QJsonDocument::fromJson(old.readAll());
+            if (d.isObject()) o = d.object();
+        }
+    }
     o.insert(QStringLiteral("default"), m.defaultMode);
     o.insert(QStringLiteral("workspaces"), ws);
     f.write(QJsonDocument(o).toJson(QJsonDocument::Indented));

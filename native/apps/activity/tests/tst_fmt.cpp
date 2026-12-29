@@ -15,6 +15,13 @@ class TstFmt : public QObject
 {
     Q_OBJECT
 private Q_SLOTS:
+    void networkSpeedsAreInBits()
+    {
+        QCOMPARE(Fmt::netRate(0), u"0 kbit/s"_s);
+        QCOMPARE(Fmt::netRate(1200000), u"9.6 Mbit/s"_s);
+        QCOMPARE(Fmt::netRate(2.5e8), u"2.00 Gbit/s"_s);
+    }
+
     void rates()
     {
         QCOMPARE(Fmt::rate(12), u"12 B/s"_s);
@@ -120,6 +127,13 @@ private Q_SLOTS:
         QCOMPARE(m[1].toMap().value(u"host"_s).toString(), u"pc"_s);
         QCOMPARE(m[1].toMap().value(u"backend"_s).toString(), u"ollama:11434"_s);
         QCOMPARE(m[2].toMap().value(u"vram_mb"_s).toInt(), 4200);
+    }
+
+    // a model on a worker called "controller" must still be known as a worker's
+    void mergeLoadedKeepsTheWorkersPlatform()
+    {
+        const QVariantList workers = QJsonDocument::fromJson(fix("[{'name':'controller','platform':'linux','backends':[{'type':'vllm','loaded_models':['llama3']}]}]")).array().toVariantList();
+        QCOMPARE(Fmt::mergeLoaded({}, workers).value(0).toMap().value(u"platform"_s).toString(), u"linux"_s);
     }
 };
 

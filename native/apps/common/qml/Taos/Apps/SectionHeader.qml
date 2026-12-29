@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
+import Taos.Style 1.0
 
 // A shelf's title with "See all" at its right.
 RowLayout {
@@ -10,12 +11,13 @@ RowLayout {
     property string title: ""
     property string actionText: qsTr("See all")
     property bool showAction: true
+    property bool strong: false      // the new look: a 17 px title and the action in the accent
     signal action()
     spacing: Look.space2
     TaosText {
         text: root.title
         Layout.fillWidth: true
-        font.pixelSize: Look.heading
+        font.pixelSize: root.strong ? Look.storeShelfTitle : Look.heading
         font.weight: Font.DemiBold
         Accessible.ignored: false
         Accessible.role: Accessible.Heading
@@ -26,7 +28,7 @@ RowLayout {
         visible: root.showAction
         implicitHeight: 28
         TouchTarget {}
-        implicitWidth: lbl.implicitWidth + Look.space4 * 2
+        implicitWidth: lbl.implicitWidth + (root.strong ? Look.space2 * 2 : Look.space4 * 2)
         hoverEnabled: true
         focusPolicy: Qt.StrongFocus
         text: root.actionText
@@ -46,8 +48,8 @@ RowLayout {
             id: lbl
             text: link.text
             font.pixelSize: Look.body
-            font.weight: Font.Medium
-            color: Look.textSecondary
+            font.weight: root.strong ? Font.DemiBold : Font.Medium
+            color: root.strong ? Look.accent : Look.textSecondary
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
         }

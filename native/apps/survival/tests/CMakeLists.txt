@@ -24,10 +24,19 @@ add_test(NAME apps_tst_survival_packs COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLA
          TAOS_SURVIVAL_ALLOW_FILE_URLS=1 $<TARGET_FILE:tst_survival_packs>)
 set_tests_properties(apps_tst_survival_packs PROPERTIES TIMEOUT 300)
 
+# The command line program with a socket the test chooses. Never installed: the shipped one takes no socket from its caller.
+add_executable(taos-survival-cli-for-tests ../cli/survival_cli.cpp ownersocketpath_for_tests.cpp)
+target_link_libraries(taos-survival-cli-for-tests PRIVATE taos_survival_core)
+taos_survival_rpath(taos-survival-cli-for-tests)
+taos_survival_catalog(taos-survival-cli-for-tests)
+add_test(NAME apps_survival_cli_has_no_test_socket
+         COMMAND sh ${CMAKE_SOURCE_DIR}/../shell/appgroups/tests/check-no-owner-env.sh $<TARGET_FILE:taos-survival-cli>
+                 TAOS_SURVIVAL_OWNER_SOCKET_FOR_TESTS TAOS_SURVIVAL_DIR)
+
 add_executable(tst_survival_gear tst_survival_gear.cpp)
 target_link_libraries(tst_survival_gear PRIVATE taos_survival_core Qt6::Test)
-target_compile_definitions(tst_survival_gear PRIVATE SURVIVAL_CLI="$<TARGET_FILE:taos-survival-cli>" SURVIVAL_CATALOG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../catalog" SURVIVAL_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
-add_dependencies(tst_survival_gear taos-survival-cli)
+target_compile_definitions(tst_survival_gear PRIVATE SURVIVAL_CLI="$<TARGET_FILE:taos-survival-cli>" SURVIVAL_CLI_FOR_TESTS="$<TARGET_FILE:taos-survival-cli-for-tests>" SURVIVAL_CATALOG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../catalog" SURVIVAL_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
+add_dependencies(tst_survival_gear taos-survival-cli taos-survival-cli-for-tests)
 taos_survival_rpath(tst_survival_gear)
 add_test(NAME apps_tst_survival_gear COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen $<TARGET_FILE:tst_survival_gear>)
 set_tests_properties(apps_tst_survival_gear PROPERTIES TIMEOUT 120)
@@ -52,7 +61,7 @@ if(PYTHON3)
            TAOS_APPEARANCE_MIRROR_DIR=${CMAKE_CURRENT_BINARY_DIR}/home_ui/mirror
            TAOS_SYSTEM_APPEARANCE=${CMAKE_CURRENT_BINARY_DIR}/home_ui/etc-appearance.json
            TAOS_SYSTEM_THEME_DIR=${CMAKE_CURRENT_BINARY_DIR}/home_ui/system-themes
-           TAOS_SURVIVAL_NO_SYSTEMCTL=1 TAOS_SURVIVAL_ALLOW_FILE_URLS=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_survival_ui>)
+           TAOS_SURVIVAL_NO_SYSTEMCTL=1 TAOS_SURVIVAL_NO_OWNER_SOCKET=1 TAOS_SURVIVAL_ALLOW_FILE_URLS=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_survival_ui>)
   set_tests_properties(apps_tst_survival_ui PROPERTIES TIMEOUT 300)
 endif()
 
@@ -64,7 +73,7 @@ target_include_directories(tst_survival_mesh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
 set(TAOS_FIRMWARE_BIN "" CACHE FILEPATH "release taos-firmware binary for tst_survival_mesh")
 target_compile_definitions(tst_survival_mesh PRIVATE MESH_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures" TAOS_FIRMWARE_BIN="${TAOS_FIRMWARE_BIN}")
 taos_survival_rpath(tst_survival_mesh)
-add_test(NAME apps_tst_survival_mesh COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen TAOS_SURVIVAL_NO_SYSTEMCTL=1
+add_test(NAME apps_tst_survival_mesh COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen TAOS_SURVIVAL_NO_SYSTEMCTL=1 TAOS_SURVIVAL_NO_OWNER_SOCKET=1
          XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_mesh HOME=${CMAKE_CURRENT_BINARY_DIR}/home_mesh TMPDIR=${CMAKE_CURRENT_BINARY_DIR}
          $<TARGET_FILE:tst_survival_mesh>)
 set_tests_properties(apps_tst_survival_mesh PROPERTIES TIMEOUT 300)
@@ -75,7 +84,7 @@ target_link_libraries(tst_survival_switch PRIVATE taos_survival_faces Qt6::Test)
 target_include_directories(tst_survival_switch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(tst_survival_switch PRIVATE MESH_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 taos_survival_rpath(tst_survival_switch)
-add_test(NAME apps_tst_survival_switch COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen TAOS_SURVIVAL_NO_SYSTEMCTL=1
+add_test(NAME apps_tst_survival_switch COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen TAOS_SURVIVAL_NO_SYSTEMCTL=1 TAOS_SURVIVAL_NO_OWNER_SOCKET=1
          XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_switch HOME=${CMAKE_CURRENT_BINARY_DIR}/home_switch TMPDIR=${CMAKE_CURRENT_BINARY_DIR}
          $<TARGET_FILE:tst_survival_switch>)
 set_tests_properties(apps_tst_survival_switch PROPERTIES TIMEOUT 300)

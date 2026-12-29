@@ -77,7 +77,7 @@ Inspector {
             Accessible.role: Accessible.Heading
             Accessible.name: text
         }
-        TaosField { id: titleEdit; objectName: "titleEdit"; visible: root.editing; Layout.fillWidth: true; accessibleName: qsTr("Title")
+        TaosField { id: titleEdit; objectName: "titleEdit"; visible: root.editing; Layout.topMargin: Look.phoneRoom(Window.width) ? 6 : 0; Layout.fillWidth: true; accessibleName: qsTr("Title")
                     onAccepted: root.save() }
         StatusBanner {
             Layout.fillWidth: true
@@ -240,7 +240,7 @@ Inspector {
         }
         RowLayout {
             Layout.fillWidth: true
-            spacing: 6
+            spacing: Look.phoneRoom(Window.width) ? 7 : 6
             TaosField { id: checkField; objectName: "checklistField"; Layout.fillWidth: true; placeholderText: qsTr("Add a step")
                         enabled: root.engine.actionsEnabled
                         onAccepted: { root.engine.addChecklistItem(text); text = "" } }
@@ -351,7 +351,7 @@ Inspector {
         id: link
         property string label: ""
         property string note: ""
-        implicitHeight: 32
+        implicitHeight: Look.phoneRoom(Window.width) ? Look.minHit : 32
         hoverEnabled: true
         Accessible.role: Accessible.Link
         Accessible.name: label

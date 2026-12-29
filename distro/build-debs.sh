@@ -38,6 +38,9 @@ for pkg in "$here"/packages/*/; do
     stage="$work/$name"
     mkdir -p "$stage"
     cp -a "$pkg". "$stage"/
+    # CI gives each build its own, newer version (TAOS_DEB_VERSION_SUFFIX=+r<run>), so an update installs it
+    ver=$ver${TAOS_DEB_VERSION_SUFFIX:-}
+    sed -i "s/^Version: .*/Version: $ver/" "$stage/DEBIAN/control"
     if [ -x "$stage/stage.sh" ]; then
         (cd "$repo" && "$stage/stage.sh" "$stage")
         rm -f "$stage/stage.sh"

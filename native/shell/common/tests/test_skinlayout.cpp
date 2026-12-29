@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include <QtTest>
+#include <QDirIterator>
+#include <QFontDatabase>
+#include <QRegularExpression>
 
 #include "cli/themecli.h"
 #include "theme.h"
@@ -157,6 +160,15 @@ private slots:
         p = parseThemeFile(h.userThemes() + "/mine/theme.json", "mine");
         QVERIFY2(p.ok, qPrintable(p.message()));
     }
+    void wallpaperIdValidatedAndExclusiveWithWallpaper() {
+        const ThemeParse ok = parse(goodTheme("mine"), {{"wallpaperId", "fjord"}});
+        QVERIFY2(ok.ok, qPrintable(ok.message()));
+        QCOMPARE(ok.def.skin.wallpaperId, QStringLiteral("fjord"));
+        QVERIFY(!parse(goodTheme("mine"), {{"wallpaperId", "Bad/Path"}}).ok);
+        const ThemeParse both = parse(goodTheme("mine"), {{"wallpaper", "bg.png"}, {"wallpaperId", "fjord"}});
+        QVERIFY(!both.ok);
+        QVERIFY(both.message().contains(QStringLiteral("wallpaperId")));
+    }
     void noTopBarNeedsATaskbar() {
         const ThemeParse p = parse(goodTheme("mine"), {}, {{"topBar", false}});
         QVERIFY(!p.ok);
@@ -198,7 +210,7 @@ private slots:
         QCOMPARE(t.windowButtons(), QStringLiteral("right"));
         QCOMPARE(t.buttonOrder(), (QStringList{"minimise", "full", "close"}));
         QVERIFY(t.trayWidth() > 100);
-        QCOMPARE(t.fontStack(), QStringLiteral("Inter, Noto Sans, DejaVu Sans, sans-serif"));
+        QVERIFY(!t.fontStack().contains(QLatin1Char(',')));
         // a theme with the same colours and a changed skin is not "the same": it is applied
         wb.def.skin.fontSize = 14;
         QVERIFY(t.apply(wb.def, "dark", false));
@@ -382,6 +394,38 @@ private slots:
         const QString out = runCli({"validate", QStringLiteral(TAOS_COMMON_DIR "/../themes/workbench")}, &rc, &err);
         QVERIFY2(rc == 0, qPrintable(err));
         QVERIFY(out.contains("dock mode taskbar, top bar no"));
+    }
+
+    // Qt reads "Inter, Noto Sans" as the name of one family, finds none and draws with its fallback. So every stack is
+    // one name, and it is one that is there.
+    void theFontIsOneInstalledFamily() {
+        Theme t;
+        QString there;   // any family of this machine, to stand in for one a theme names
+        for (const QString &f : QFontDatabase::families())
+            if (validFontFamily(f)) { there = f; break; }
+        QVERIFY(!there.isEmpty());
+        const ThemeParse p = parse(goodTheme("mine"), {{"fontFamily", "No Such Family"}, {"fontDisplay", there}});
+        QVERIFY2(p.ok, qPrintable(p.message()));
+        QVERIFY(t.apply(p.def, "dark", false));
+        for (const QString &f : {t.fontStack(), t.fontDisplayStack(), t.fontDataStack()}) {
+            QVERIFY2(!f.contains(QLatin1Char(',')), qPrintable(f));
+            QVERIFY2(f == QLatin1String("sans-serif") || QFontDatabase::hasFamily(f), qPrintable(f));
+        }
+        QCOMPARE(t.fontDisplayStack(), there);
+        if (QFontDatabase::hasFamily(QStringLiteral("Inter"))) QCOMPARE(t.fontStack(), QStringLiteral("Inter"));
+    }
+
+    void noQmlNamesAListOfFonts() {
+        static const QRegularExpression list(QStringLiteral("[Ff]ont(\\.f|F)amily: *\"[^\"]*,"));
+        QDirIterator it(QStringLiteral(TAOS_COMMON_DIR "/.."), {QStringLiteral("*.qml")}, QDir::Files, QDirIterator::Subdirectories);
+        int seen = 0;
+        while (it.hasNext()) {
+            QFile f(it.next());
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            ++seen;
+            QVERIFY2(!list.match(QString::fromUtf8(f.readAll())).hasMatch(), qPrintable(f.fileName()));
+        }
+        QVERIFY(seen > 50);
     }
 };
 

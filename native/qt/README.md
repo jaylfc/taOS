@@ -67,10 +67,26 @@ default client, the `Taos` QML module and `Taos.Style`. In QML: `Taos.session`,
 `LiveQuery { op: ...; running: Taos.session.state === Session.SignedIn }`.
 All `LiveQuery` objects of an app share ONE `/api/os/events` connection and
 refetch on every (re)connection of it, so no event is lost in a gap.
+A second launch hands its arguments to the running app (`Taos.activated(args)`) and
+exits; the running app shows its window and asks the window engine (`taos-window
+focus`, by process id) to bring it forward, because KWin does not let a window raise
+itself without an activation token. Decisions takes `--tab=pending|archive|withdrawn`,
+`--item=<decision id>` and `--kind=<metadata kind>` (for example `device_pairing`),
+on a first launch and on a second one.
 On a phone (`TAOS_PHONE_CHROME=1`, exactly `1`, set in `/etc/taos/shell.env`),
 `runQmlApp` (and Settings' own `main()`) calls `Taos::applyPhoneChrome` after loading: a
 `TaosWindow` loses its taOS title bar and stays frameless, so neither it nor the compositor
 draws window chrome; the phone shell shows apps full screen with its own switcher.
+
+**Resizing.** A `TaosWindow` with its own title bar is frameless, so the compositor gives it no edges; `ResizeHandles`
+(in `TaosWindow`, nothing to add in an app) calls `Window.startSystemResize` from strips inside the window: 6 px along
+the sides and the bottom but 3 px along the top, so the title bar moves the window from every other row, and at each
+corner two 16 px bars along the edges. Where a scroll bar lies under an edge strip only the outermost 2 px
+resize, so keep a scroll bar's handle 2 px in from the edge (the Basic style does) and put nothing to click within 6 px
+of an edge. No strips when maximised, full screen or on a phone, nor in a direction with `minimumWidth ==
+maximumWidth` (or height). Qt does not say when a window is tiled, so a tiled window keeps its strips. The minimum size
+is respected. Test: `ctest -R resize-kwin` drags and clicks with a real pointer in a private virtual KWin (needs
+`kwin_wayland` with the Breeze decoration; skipped without it, `TAOS_TEST_REQUIRE_KWIN=1` fails instead).
 
 ## Credentials
 
@@ -123,3 +139,13 @@ asks the account service and calls `Session::useBearerToken()`. No app changes.
 Typed C++ structs for the rows (apps get JSON; `JsonListModel` exposes the
 keys as roles), WebSocket chat, the file domain ops (`taos-client` has them;
 add ops to `taos-client-ffi/src/ops.rs` and the header).
+
+## Which machine a row is about
+
+Apps never compare `"local"`, `"controller"` or host names themselves. Rows carry
+`device_id`, `device_name` and `is_controller`; `Taos::Machines::of(client)` turns
+a row into words (`label(row)`, `isHere(row)`, `controller()`), from the
+controller's answer to `GET /api/cluster/this-computer`. The rules themselves are
+in `taosqt/machinewords.h`, header only, for shell parts that do not link
+`taosqt`. "this computer" is said only where the ids match; not known means names
+only.

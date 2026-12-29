@@ -53,13 +53,14 @@ def seed():
         dict(name="ghost-box", status="offline", kind="worker"),
     ]
     fc.state["trace"] = [
-        dict(id="e2", kind="chat.reply", created_at=t - 120, model="qwen3-8b", error=None),
-        dict(id="e1", kind="tool.call", created_at=t - 900, model="qwen3-8b", error="timeout"),
+        dict(id="e2", kind="llm_call", created_at=t - 120, model="qwen3-8b", error=None),
+        dict(id="e1", kind="tool_call", created_at=t - 900, model="qwen3-8b", error="timeout"),
     ]
 
 
 def public(a):
-    return {k: v for k, v in a.items() if not k.startswith("_") and k != "llm_key"}
+    return dict(fc.ids(a.get("remote", "")), **{k: v for k, v in a.items() if not k.startswith("_") and k != "llm_key"})
+
 
 
 class H(fc.H):
@@ -85,7 +86,7 @@ class H(fc.H):
             return self.send_json([dict(canonical_id=a["registry_canonical_id"], user_id=a["_owner"], status="active")
                                    for a in st["agent_rows"]])
         if path == "/api/cluster/workers":
-            return self.send_json(st["workers"])
+            return self.send_json([dict(w, **fc.ids(w["name"])) for w in st["workers"]])
         if path == "/api/taos-agent/config":
             return self.send_json(dict(model="qwen3-8b", permitted_models=["qwen3-8b"], persona="", framework="opencode",
                                        key_masked="sk-...abcd", system=True))
@@ -138,12 +139,20 @@ def control(self, verb, path):
     handled = False
     with fc.lock:
         if body.get("agents") == "seed":
-            seed(); handled = True
+            seed(); fc.state["identity"] = None; fc.state["this_computer"] = None; handled = True
         elif body.get("agents") == "empty":
             seed(); fc.state["agent_rows"] = []; fc.state["containers"] = {}; handled = True
-        for k in ("admin", "outcome", "agent_delay_ms", "list_fail"):
+        for k in ("admin", "outcome", "agent_delay_ms", "list_fail", "trace"):
             if k in body:
                 fc.state[k] = body[k]; handled = True
+        if "sitting" in body:
+            fc.set_sitting(body["sitting"]); handled = True
+        if body.get("untold"):  # the controller could not tell its own id for the rows
+            fc.state["identity"] = dict(fc.state["identity"], device_id=None); handled = True
+        if body.get("same_name"):  # a worker that carries the controller's name, with an agent on it
+            fc.state["workers"].append(dict(name=body["same_name"], status="online", kind="worker"))
+            fc.state["agent_rows"].append(agent("twin", "Twin", remote=body["same_name"]))
+            handled = True
         if "set_container" in body:
             fc.state["containers"][body["set_container"]["name"]] = body["set_container"]["status"]; handled = True
     return _orig_control(self, verb, path)

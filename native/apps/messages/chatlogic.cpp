@@ -31,6 +31,25 @@ QString relativeTime(double ts, qint64 nowMs)
     return clockTime(ts);
 }
 
+QString whenText(double ts, qint64 nowMs)
+{
+    if (ts == 0)
+        return QString();
+    const qint64 diffMs = nowMs - toMs(ts);
+    if (diffMs < 60000)
+        return u"now"_s; // under a minute, also a time in the future
+    const qint64 mins = diffMs / 60000;
+    if (mins < 60)
+        return QString::number(mins) + u" min"_s;
+    const qint64 hours = mins / 60;
+    if (hours < 24)
+        return QString::number(hours) + u" h"_s;
+    const qint64 days = hours / 24;
+    if (days < 7)
+        return QString::number(days) + u" d"_s;
+    return QLocale::c().toString(QDateTime::fromMSecsSinceEpoch(toMs(ts)).date(), u"d MMM"_s);
+}
+
 QString dayLabel(double ts, const QDateTime &now)
 {
     const QDate d = QDateTime::fromMSecsSinceEpoch(toMs(ts)).date();
@@ -99,11 +118,22 @@ QString sectionFor(const QString &type, Bucket bucket)
     return bucket == Bucket::NonAgent ? u"Direct Messages"_s : u"Agents-DMs"_s;
 }
 
+QString sectionLabel(const QString &section)
+{
+    if (section == u"Agents-DMs"_s)
+        return u"Agents"_s;
+    if (section == u"Channels"_s)
+        return u"Groups"_s;
+    if (section == u"Direct Messages"_s)
+        return u"People"_s;
+    return section;
+}
+
 int sectionOrder(const QString &section)
 {
-    if (section == u"Channels"_s)
-        return 0;
     if (section == u"Agents-DMs"_s)
+        return 0;
+    if (section == u"Channels"_s)
         return 1;
     if (section == u"Direct Messages"_s)
         return 2;

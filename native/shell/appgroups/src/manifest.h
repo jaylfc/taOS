@@ -38,7 +38,7 @@ struct Manifest {
     QString package;             // the apt package the recipe leaves installed (version lookup, update); optional
     QString updateFeedUrl;       // optional: the vendor's own JSON feed of current downloads (see update)
     QStringList data;            // the app's own state, relative to its home; empty means the whole home
-    QString limitsMemory;        // optional memory cap for the group ("12GiB"); empty means no cap
+    QString limitsMemory;        // optional memory cap for the group ("12GiB", or "none" for no cap); empty means the group's default
     QString defaultGroup, defaultGroupDisplay;  // optional: the group the Store suggests for this app (created on first use)
     QString iconContainerPath;  // optional: the app's icon file inside the container (when no .desktop file names it)
     QString iconGlyph = QStringLiteral("app");  // code | browser | app (taOS generic glyphs)

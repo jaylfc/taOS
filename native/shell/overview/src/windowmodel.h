@@ -26,6 +26,7 @@ public:
     // missing ones are removed and new ones appended; otherwise the model is reset to `ordered`.
     // Returns true when the set of windows changed.
     bool setWindows(const QVector<WinInfo> &ordered, bool keepOrder);
+    void refreshIcons() { if (!m_rows.isEmpty()) emit dataChanged(index(0), index(int(m_rows.size()) - 1), {IconRole}); }
     void setIconResolver(std::function<QString(const QString &)> f) { m_icon = std::move(f); }
     QString accessibleText(const WinInfo &w) const;
     void setWorkspaceRects(const QHash<QString, QRect> &r) { m_wsRects = r; }

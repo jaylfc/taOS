@@ -2,8 +2,10 @@
 #include <QtTest>
 
 #include "audio.h"
+#include "paharness.h"
 #include "pulsebackend.h"
 #include "pwharness.h"
+#include "soundengine.h"
 
 // Live tests against a private PipeWire (with WirePlumber and pipewire-pulse)
 // started here. They are skipped, loudly, when those tools are not on PATH.
@@ -154,11 +156,141 @@ private slots:
     }
 };
 
+// The system sounds, against a private PulseAudio: the server says a stream played and its monitor carried it.
+class TestPulseSounds : public QObject {
+    Q_OBJECT
+    std::unique_ptr<PrivatePulse> pa;
+    std::unique_ptr<PulseBackend> be;
+
+    static QVector<qint16> tone(int ms) {
+        QVector<qint16> v(ms * 48);
+        for (int i = 0; i < v.size(); ++i) v[i] = qint16(9000 * std::sin(i * 2 * 3.14159265 * 440 / 48000));
+        return v;
+    }
+    bool hasSink() const { return be->connected() && be->state().defaultSinkDevice(); }
+    quint32 sink() const { return be->state().defaultSinkDevice()->index; }
+    bool asleep() const { return hasSink() && be->state().defaultSinkDevice()->suspended; }
+
+private slots:
+    void initTestCase() {
+        if (!PrivatePulse::toolsPresent()) {
+            qWarning("NOT TESTED: the system sounds were not played on any sound server (pulseaudio, pactl or parec missing)");
+            QSKIP("pulseaudio, pactl and parec are not all on PATH");
+        }
+    }
+    void init() {
+        pa = std::make_unique<PrivatePulse>();
+        QVERIFY2(pa->start(), "private PulseAudio did not start");
+        be = std::make_unique<PulseBackend>(pa->server());
+        QTRY_VERIFY_WITH_TIMEOUT(hasSink(), 8000);
+    }
+    void cleanup() { be.reset(); pa.reset(); }
+
+    void aPreparedSoundReallyPlays() {
+        auto watch = pa->watch();
+        auto rec = pa->recordMonitor();
+        QByteArray events, heard;
+        const QVector<qint16> pcm = tone(400);
+        be->prepareSample("prepared", pcm);
+        QVERIFY(be->playSample("prepared", pcm, sink(), 100, true));
+        QTRY_VERIFY_WITH_TIMEOUT(PrivatePulse::streamsStarted(watch.get(), &events) >= 1, 5000);
+        QTRY_VERIFY2_WITH_TIMEOUT(PrivatePulse::peak(rec.get(), &heard) > 2000, "the monitor carried only silence", 5000);
+    }
+    void playWithoutPrepareOnAFreshConnectionPlays() {
+        auto watch = pa->watch();
+        auto rec = pa->recordMonitor();
+        QByteArray events, heard;
+        QVERIFY(be->playSample("unprepared", tone(400), sink(), 100, true));
+        QTRY_VERIFY_WITH_TIMEOUT(PrivatePulse::streamsStarted(watch.get(), &events) >= 1, 5000);
+        QTRY_VERIFY2_WITH_TIMEOUT(PrivatePulse::peak(rec.get(), &heard) > 2000, "the monitor carried only silence", 5000);
+    }
+    void tenQuickPlaysDuringTheUploadDoNotMakeTenSounds() {
+        auto watch = pa->watch();
+        QByteArray events;
+        const QVector<qint16> pcm = tone(3000);
+        for (int i = 0; i < 10; ++i) QVERIFY(be->playSample("burst", pcm, sink(), 100, false));
+        QTRY_VERIFY_WITH_TIMEOUT(PrivatePulse::streamsStarted(watch.get(), &events) >= 1, 5000);
+        QTest::qWait(1500);
+        const int n = PrivatePulse::streamsStarted(watch.get(), &events);
+        QVERIFY2(n <= 2, qPrintable(QStringLiteral("%1 sounds").arg(n)));
+    }
+    void theSoundPlaysAgainAfterTheServerRestarts() {
+        const QVector<qint16> pcm = tone(400);
+        {
+            auto watch = pa->watch();
+            QByteArray events;
+            QVERIFY(be->playSample("restart", pcm, sink(), 100, true));
+            QTRY_VERIFY_WITH_TIMEOUT(PrivatePulse::streamsStarted(watch.get(), &events) >= 1, 5000);
+        }
+        pa->stop();
+        QTRY_VERIFY_WITH_TIMEOUT(!be->connected(), 8000);
+        QVERIFY(!be->playSample("restart", pcm, 0, 100, true));  // no server: nothing could be started, and says so
+        QVERIFY2(pa->start(), "private PulseAudio did not start again");
+        QTRY_VERIFY_WITH_TIMEOUT(hasSink(), 12000);
+        auto watch = pa->watch();
+        auto rec = pa->recordMonitor();
+        QByteArray events, heard;
+        QVERIFY(be->playSample("restart", pcm, sink(), 100, true));
+        QTRY_VERIFY_WITH_TIMEOUT(PrivatePulse::streamsStarted(watch.get(), &events) >= 1, 5000);
+        QTRY_VERIFY2_WITH_TIMEOUT(PrivatePulse::peak(rec.get(), &heard) > 2000, "the monitor carried only silence", 5000);
+    }
+
+    // The real engine, the shipped theme and the real backend: what a person does at the volume control.
+    void aVolumeChangeByAPersonMakesASound_data() {
+        QTest::addColumn<QString>("action");
+        QTest::newRow("volume key") << "key";
+        QTest::newRow("slider") << "slider";
+        QTest::newRow("key that unmutes") << "unmute-key";
+        QTest::newRow("mute key, second press") << "unmute-toggle";
+    }
+    void aVolumeChangeByAPersonMakesASound() {
+        QFETCH(QString, action);
+        QTemporaryDir home;
+        QVERIFY(QDir(home.path()).mkpath("root/sounds"));
+        QVERIFY(QFile::link(QStringLiteral(TAOS_SOUNDS_SRC "/theme/taos"), home.filePath("root/sounds/taos")));
+        SoundSettings settings(home.filePath("sounds.json"));  // untouched: the defaults a new person has
+        SoundCatalog catalog({home.filePath("root")}, home.filePath("data"), home.filePath("cache"));
+        Audio audio(be.get());
+        SoundEngine engine(be.get(), &settings, &catalog);
+        connect(&audio, &Audio::personChangedVolume, &engine, &SoundEngine::volumeChangedByPerson);
+        audio.setPercent(60);
+        if (action.startsWith("unmute")) be->setMute(true, sink(), true);
+        QTRY_VERIFY_WITH_TIMEOUT(audio.percent() == 60 && audio.muted() == action.startsWith("unmute"), 5000);
+        QTRY_VERIFY2_WITH_TIMEOUT(asleep(), "the idle sink did not go to sleep", 8000);
+        auto watch = pa->watch();
+        QByteArray events;
+        double loudest = 0;
+        connect(be.get(), &AudioBackend::meterLevel, this, [&](double l) { loudest = qMax(loudest, l); });
+        be->startMeter("tt-null.monitor");  // our own stream: the engine does not take it for a recording
+        QTest::qWait(500);                  // let it connect; it wakes the sink, which then goes back to sleep
+        QTRY_VERIFY2_WITH_TIMEOUT(asleep(), "the idle sink did not go back to sleep", 8000);
+        QSignalSpy played(&engine, &SoundEngine::played);
+        if (action == "slider") audio.setPercent(80);
+        else if (action == "unmute-toggle") audio.toggleMute();
+        else audio.stepVolume(Audio::kStep);
+        QTRY_COMPARE_WITH_TIMEOUT(played.count(), 1, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(PrivatePulse::streamsStarted(watch.get(), &events) >= 1, 5000);
+        QTRY_VERIFY2_WITH_TIMEOUT(loudest > 0.02, "the monitor carried only silence", 5000);
+        if (action != "key") return;
+        // The next press finds the sink awake: the plain sound, without the lead-in.
+        QTest::qWait(300);
+        QVERIFY2(!asleep(), "the sink was expected to be awake still");
+        loudest = 0;
+        audio.stepVolume(Audio::kStep);
+        QTRY_COMPARE_WITH_TIMEOUT(played.count(), 2, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(PrivatePulse::streamsStarted(watch.get(), &events) >= 2, 5000);
+        QTRY_VERIFY2_WITH_TIMEOUT(loudest > 0.02, "the second press was silent on the monitor", 5000);
+    }
+};
+
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
     int rc = 0;
-    { TestPulseBackend t; rc |= QTest::qExec(&t, argc, argv); }
+    // Qt 6.12 runs no test of a later object once an initTestCase() here has skipped, so do not start what cannot run.
+    if (PrivatePipeWire::toolsPresent()) { TestPulseBackend t; rc |= QTest::qExec(&t, argc, argv); }
+    else qWarning("NOT TESTED on PipeWire: pipewire, wireplumber, pipewire-pulse, pw-cli, pw-dump and pacat are not all on PATH");
     { TestNoServer t; rc |= QTest::qExec(&t, argc, argv); }
+    { TestPulseSounds t; rc |= QTest::qExec(&t, argc, argv); }  // last: it moves this process to a private home
     return rc;
 }
 #include "test_pulsebackend.moc"

@@ -9,6 +9,13 @@ if [ -r "$ENV_FILE" ]; then
     . "$ENV_FILE"
     set +a
 fi
+# An update switches /opt/taos/qt under running programs, and Qt loads plugins and QML late. Fix the version
+# folder once, here, so what starts now keeps loading from the version it started with.
+taos_qt_link=${TAOS_QT_LINK:-/opt/taos/qt}
+if [ -L "$taos_qt_link" ] && taos_qt=$(readlink -f "$taos_qt_link"); then
+    case ${QT_PLUGIN_PATH:-} in "$taos_qt_link"/*) QT_PLUGIN_PATH=$taos_qt${QT_PLUGIN_PATH#"$taos_qt_link"}; export QT_PLUGIN_PATH ;; esac
+    case ${QML_IMPORT_PATH:-} in "$taos_qt_link"/*) QML_IMPORT_PATH=$taos_qt${QML_IMPORT_PATH#"$taos_qt_link"}; export QML_IMPORT_PATH ;; esac
+fi
 # an app is never a layer surface: a shell component that started it must not hand its integration down
 unset QT_WAYLAND_SHELL_INTEGRATION
 exec @APP_DIR@/bin/@NAME@ "$@"

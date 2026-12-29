@@ -30,6 +30,15 @@ public:
         for (AudioDevice &d : sink ? st.sinks : st.sources) if (d.index == i) d.activePort = port;
     }
     void setCardProfile(quint32 card, const QString &profile) override { calls << QStringLiteral("profile %1 %2").arg(card).arg(profile); }
+    // Every sound the engine starts: pcm length (to tell a lead-in from a plain sound), sink, gain, cut.
+    struct Play { QString key; int samples; quint32 sink; int gain; bool cut; };
+    QList<Play> plays;
+    bool playSample(const QString &key, const QVector<qint16> &pcm, quint32 sink, int percent, bool cut) override {
+        plays << Play{key, int(pcm.size()), sink, percent, cut};
+        calls << QStringLiteral("play sink %1 gain %2 cut %3").arg(sink).arg(percent).arg(cut);
+        return true;
+    }
+    void prepareSample(const QString &, const QVector<qint16> &) override { calls << QStringLiteral("prepare"); }
     void startMeter(const QString &src) override { calls << "meter-start " + src; meters = 1; }
     void stopMeter() override { calls << QStringLiteral("meter-stop"); meters = 0; }
 };

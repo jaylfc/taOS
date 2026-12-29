@@ -12,13 +12,14 @@ struct WindowInfo {
     int pid = 0;
     QString workspace;
     bool focused = false;
+    bool urgent = false;      // window demands attention (amber indicator on the dock)
     bool minimised = false;   // lives in the compositor: the mark taos_min_<id>
     bool floating = false;
     bool fullscreen = false;
     bool fullSize = false;    // maximised: the window fills the usable area (`full_size` in the engine's list)
     QString output;
     QString sandboxId;        // the sandbox the window engine reports for this window (empty when it reports none)
-    QString location;         // X-taOS-Location of the app this window belongs to ("host", "app-group:<name>", ...); empty when unmatched
+    QString location;         // where the window runs, as the engine reports it ("host", "app-group:<name>", ...); empty when unknown
     bool operator==(const WindowInfo &o) const;
     bool operator!=(const WindowInfo &o) const { return !(*this == o); }
 };

@@ -1,0 +1,15 @@
+# Moves the installer's cable and Wi-Fi to NetworkManager before any network tool runs. Files only.
+[Unit]
+Description=taOS takes over the network settings of the installer
+DefaultDependencies=no
+After=local-fs.target systemd-udevd.service systemd-udev-trigger.service
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
+RequiresMountsFor=/etc /var
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/taos-network adopt
+TimeoutStartSec=90

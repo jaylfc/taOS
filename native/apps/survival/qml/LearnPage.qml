@@ -21,6 +21,8 @@ ColumnLayout {
     TaosCheck { text: qsTr("I accept the licence terms of channels I install (most restrict commercial use; each channel states its own)"); checked: page.accepted; onToggled: page.accepted = checked }
     TaosText { visible: page.engine.message !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap; text: page.engine.message; font.pixelSize: Look.body; color: Look.textSecondary }
     C.ScrollView {
+        C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+        C.ScrollBar.horizontal.interactive: Look.phoneRoom(Window.width) ? false : undefined
         Layout.fillWidth: true; Layout.fillHeight: true
         contentWidth: availableWidth
         clip: true

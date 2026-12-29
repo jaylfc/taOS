@@ -139,7 +139,7 @@ Item {
                     spacing: 2
                     model: page.lib.results
                     boundsBehavior: Flickable.StopAtBounds
-                    C.ScrollBar.vertical: C.ScrollBar { }
+                    C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined }
                     delegate: ListRow {
                         required property var modelData
                         required property int index

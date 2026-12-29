@@ -7,6 +7,7 @@
 #include <QGuiApplication>
 #include <cstdio>
 
+#include "glassregion.h"
 #include "themecatalog.h"
 
 Theme::Theme(QObject *parent) : QObject(parent) {
@@ -33,13 +34,22 @@ void Theme::setWindowButtonsOverride(const QString &side) {
     if (windowButtons() != before) emit changed();
 }
 
-QString Theme::fontStack() const {
-    static const QString shipped = QStringLiteral("Inter, Noto Sans, DejaVu Sans, sans-serif");
-    return m_skin.fontFamily.isEmpty() ? shipped : m_skin.fontFamily + QStringLiteral(", ") + shipped;
+// Qt takes a family as one name: "Inter, Noto Sans" is not split, matches nothing and ends in the system's fallback
+// face. So the first family that is installed (or shipped with the theme and loaded in apply()) is chosen here.
+static QString firstInstalled(const QStringList &families) {
+    if (qGuiApp)
+        for (const QString &f : families)
+            if (!f.isEmpty() && QFontDatabase::hasFamily(f)) return f;
+    return QStringLiteral("sans-serif");
 }
 
-QString Theme::fontDisplayStack() const { return m_skin.fontDisplay.isEmpty() ? fontStack() : m_skin.fontDisplay + QStringLiteral(", ") + fontStack(); }
-QString Theme::fontDataStack() const { return m_skin.fontData.isEmpty() ? fontStack() : m_skin.fontData + QStringLiteral(", ") + fontStack(); }
+QString Theme::fontStack() const { return fontFor(QString()); }
+QString Theme::fontDisplayStack() const { return fontFor(m_skin.fontDisplay); }
+QString Theme::fontDataStack() const { return fontFor(m_skin.fontData); }
+
+QString Theme::fontFor(const QString &first) const {
+    return firstInstalled({first, m_skin.fontFamily, QStringLiteral("Inter"), QStringLiteral("Noto Sans"), QStringLiteral("DejaVu Sans")});
+}
 
 qreal Theme::spacingFactor() const {
     if (m_skin.density == QLatin1String("compact")) return 0.75;
@@ -62,7 +72,8 @@ QColor Theme::bevelDark() const {    // the text colour at 45 %, over the surfac
     return QColor::fromRgbF(s.redF() * 0.55 + t.redF() * 0.45, s.greenF() * 0.55 + t.greenF() * 0.45, s.blueF() * 0.55 + t.blueF() * 0.45);
 }
 
-bool Theme::apply(const ThemeDef &def, const QString &variantIn, bool reduceMotionFlag) {
+bool Theme::apply(const ThemeDef &def, const QString &variantIn, bool reduceMotionFlag,
+                  const QString &wallpaperIdIn, const QString &wallpaperPathOverride) {
     QString v = variantIn == QLatin1String("light") ? QStringLiteral("light") : QStringLiteral("dark");
     if (!def.colors.contains(v)) v = def.colors.contains(QStringLiteral("dark")) ? QStringLiteral("dark") : QStringLiteral("light");
     if (!def.colors.contains(v)) return false;
@@ -72,8 +83,15 @@ bool Theme::apply(const ThemeDef &def, const QString &variantIn, bool reduceMoti
     const QString oldButtons = windowButtons();
     m_themeButtons = validButtonSide(def.windowButtons) ? def.windowButtons : QStringLiteral("left");
     QString wallpaper;
-    if (!def.skin.wallpaper.isEmpty() && !def.builtin && !def.source.startsWith(QLatin1Char(':')))
+    QString wpId = wallpaperIdIn;
+    if (!wallpaperPathOverride.isEmpty()) {
+        wallpaper = wallpaperPathOverride;
+        wpId.clear();
+    } else if (wpId.isEmpty() && !def.skin.wallpaper.isEmpty() && !def.builtin && !def.source.startsWith(QLatin1Char(':'))) {
         wallpaper = QFileInfo(def.source).absolutePath() + QLatin1Char('/') + def.skin.wallpaper;
+    } else if (wpId.isEmpty() && !def.skin.wallpaperId.isEmpty()) {
+        wpId = def.skin.wallpaperId;
+    }
     // fonts the theme ships: loaded for this process (once per file), so the text follows the switch with no install
     if (qGuiApp && !def.builtin && !def.source.startsWith(QLatin1Char(':')))
         for (const QString &f : def.skin.fonts) {
@@ -83,12 +101,13 @@ bool Theme::apply(const ThemeDef &def, const QString &variantIn, bool reduceMoti
                 if (QFontDatabase::addApplicationFont(path) < 0) fprintf(stderr, "taos-theme: cannot load the font %s\n", qPrintable(path));
             }
         }
-    const bool skinDiffers = !(m_skin == def.skin) || m_wallpaper != wallpaper;
+    const bool skinDiffers = !(m_skin == def.skin) || m_wallpaper != wallpaper || m_wallpaperId != wpId;
     const bool layoutDiffers = !(m_layout == def.layout);
     const bool sideChanged = windowButtons() != oldButtons;
     m_skin = def.skin;
     m_layout = def.layout;
     m_wallpaper = wallpaper;
+    m_wallpaperId = wpId;
     bool same = m_have && m_id == def.id && m_variant == v && m_reduce == reduce && m_source == def.source;
     for (int i = 0; same && i < ThemeTokens::Count; ++i) same = m_to[i] == next[i];
     if (same) {
@@ -144,6 +163,29 @@ QColor Theme::glassVeil() const {
     return c;
 }
 QColor Theme::glassStroke() const { QColor c = text(); c.setAlphaF(dark() ? 0.24 : 0.30); return c; }
+bool Theme::compositorBlur() const {
+    return GlassRegion::compositorSupportsBlur() && !GlassRegion::reduceTransparency() && !GlassRegion::isPhoneProfile();
+}
+QColor Theme::glassBlurTop() const {
+    QColor c = dark() ? surface().darker(115) : QColor(255, 255, 255);
+    c.setAlphaF(dark() ? 0.55 : 0.72);
+    return GlassRegion::ensureReadableTint(c, text(), 4.5);
+}
+QColor Theme::glassBlurBottom() const {
+    QColor c = dark() ? ground().darker(185) : surface();
+    c.setAlphaF(dark() ? 0.69 : 0.55);
+    return GlassRegion::ensureReadableTint(c, text(), 4.5);
+}
+QColor Theme::glassRimTop() const {
+    QColor c = dark() ? text() : raised();
+    c.setAlphaF(dark() ? 0.36 : 0.95);
+    return c;
+}
+QColor Theme::glassRimBottom() const {
+    QColor c = dark() ? text() : raised();
+    c.setAlphaF(dark() ? 0.10 : 0.44);
+    return c;
+}
 QColor Theme::glassHighlight() const {  // the one pixel specular line along the top edge of glass
     QColor c = dark() ? text() : raised();
     c.setAlphaF(dark() ? 0.22 : 0.80);

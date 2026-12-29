@@ -54,6 +54,7 @@ public:
         int closedMs = 60000;         ///< how long a closed request stays away here, also if the answer is lost
         int idlePollMs = 10000;       ///< while nothing is shown: the end of a silence sends no event
         int pollMs = 5000;            ///< while a request is shown, in case an event was missed
+        int guardMs = 800;            ///< after one request takes another's place: presses meant for the old one
         int endedMs = 12000;          ///< how long the closing sentence stays
         int requestTimeoutMs = 10000;
         int streamTimeoutMs = 35000;  ///< the controller sends a keepalive every 10 s
@@ -138,6 +139,7 @@ private:
     int m_late = 0;             ///< 409 or 404 to our answer, until `active` says whether the request is still there
     QString m_closedId;         ///< closed with Esc: kept away until m_closedUntil
     qint64 m_closedUntil = 0;
+    qint64 m_guardUntil = 0; ///< Deny and Approve are ignored until then
     bool m_approved = false; ///< the sentence on screen is "Device approved": it stays its time
     QTimer m_reconnect, m_poll, m_expiry, m_dismiss;
     int m_backoff;
