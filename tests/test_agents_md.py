@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
 
 import pytest
@@ -55,3 +56,31 @@ async def test_a_file_that_cannot_be_read_is_left_alone(tmp_path):
 
     await _write(target, run=broken)
     assert target.read_text() == "Always answer in French.\n"
+
+
+@pytest.mark.asyncio
+async def test_an_upload_that_raises_leaves_no_temporary_file(tmp_path):
+    sent: list[str] = []
+
+    async def push(_name, src, _dst):
+        sent.append(src)
+        raise TimeoutError("upload timed out")
+
+    await write_agents_md("openclaw", "c", "mira", target_path=str(tmp_path / "AGENTS.md"),
+                          with_memory=False, run=_run, push=push)
+    assert sent and not os.path.exists(sent[0])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("original", [
+    "User instructions  \n\n\n", "User instructions", "  \n\n", "\t",
+], ids=["trailing-blanks", "no-newline", "blank-lines", "tab"])
+async def test_appending_changes_nothing_a_person_wrote(tmp_path, original):
+    target = tmp_path / "AGENTS.md"
+    target.write_text(original)
+    await _write(target)
+    first = target.read_text()
+    await _write(target)
+    assert first.startswith(original + "\n"), repr(first)
+    assert first[len(original):].lstrip("\n").startswith(LIST_RULES_BEGIN), repr(first)
+    assert target.read_text() == first and first.count(LIST_RULES_BEGIN) == 1

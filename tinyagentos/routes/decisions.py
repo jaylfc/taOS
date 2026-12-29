@@ -112,8 +112,9 @@ def _answer_text(decision: dict, value) -> str:
 
 async def _asker_handle(request: Request, decision: dict) -> str:
     """The asking agent's bus handle: looked up from the registry by its
-    identity (a registry asker is ``slug-date-time``, not an ``@handle``); a
-    legacy ``@handle`` asker is used as is. Empty when it cannot be resolved."""
+    identity (a registry asker is ``slug-date-time``, not an ``@handle``); an
+    active agent with no handle goes by ``@<that id>``, which the bus reads as
+    its own; a legacy ``@handle`` asker is used as is. Else empty."""
     agent = (decision.get("from_agent") or "").strip()
     if agent.startswith("@"):
         return agent
@@ -124,7 +125,10 @@ async def _asker_handle(request: Request, decision: dict) -> str:
         record = await registry.get(agent)
     except Exception:
         return ""
-    return ((record or {}).get("handle") or "").strip()
+    handle = ((record or {}).get("handle") or "").strip()
+    if handle or (record or {}).get("status") != "active":
+        return handle
+    return f"@{agent}"
 
 
 def _controller_bus_credential(request: Request) -> tuple[str, str] | None:

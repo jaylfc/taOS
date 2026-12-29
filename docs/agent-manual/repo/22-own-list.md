@@ -31,8 +31,9 @@ credential, never from an argument, and a made-up extra argument is refused.
 - `list_change`: change an item. Pass the `base_version` you read. `done` needs
   `proof`; `dropped` needs `reason`. The person's words (`asked`) never change.
 - `list_order`: set the order. Pass `items`, the item ids in the order you want,
-  top first. (The `taosctl lists order` command instead takes `id:position`
-  pairs; the tool itself does not.)
+  top first. You need not list them all: the ones you leave out follow, in their
+  present order. An id given twice is refused. (The `taosctl lists order`
+  command instead takes `id:position` pairs; the tool itself does not.)
 
 The same list is reachable with `taosctl lists show|add|change|order`.
 
@@ -46,7 +47,8 @@ argument is ignored for agents. Pass the returned `decision_id` as
 
 An item you moved to `asks` from a question goes back to `open` when the person
 answers it. If you changed the item meanwhile, your change is kept: the answer
-does not overwrite it.
+does not overwrite it. An item moved to `asks` on a question that no longer
+waits (answered, withdrawn or replaced) comes back `open` in the same call.
 
 ## The version rule
 

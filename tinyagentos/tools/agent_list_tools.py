@@ -12,7 +12,8 @@ An item may carry a ``question_id`` linking it to a question the agent asked
 (``list_add`` and ``list_change`` take it). Only a question THIS agent asked is
 accepted; any other id gets the same answer as one that does not exist, so the
 argument is no existence oracle. When the person answers that question the item
-goes back to ``open`` (the store's reopen, wired on the answer).
+goes back to ``open`` (the store's reopen, wired on the answer); an item put in
+``asks`` on a question that no longer waits goes back in the same call.
 
 The old ``todo_`` tools (a person's own list, owner-based) stay exactly as they
 are in :mod:`tinyagentos.tools.todo_tools`; nothing here touches them.
@@ -24,6 +25,7 @@ import logging
 
 from fastapi import Request
 
+from tinyagentos.decision_events import reopen_asked_list_items
 from tinyagentos.routes.agent_list_support import announce_agent_changes
 from tinyagentos.todo.agent_list_store import ConflictError
 from tinyagentos.tools.agent_identity import signed_in_agent
@@ -94,6 +96,23 @@ async def _question_owned_by_agent(request: Request, question_id: str, canonical
     config = getattr(request.app.state, "config", None)
     return asker in {agent.get("name") for agent in getattr(config, "agents", None) or []
                      if agent.get("registry_canonical_id") == canonical}
+
+
+async def _reopen_if_not_waiting(request: Request, item: dict) -> dict:
+    """*item* as it stands, set back to ``open`` if it asks a question that no
+    longer waits: nothing would ever reopen it.
+
+    Call this AFTER the write. An answer is recorded before its own reopen runs,
+    so one that lands meanwhile is seen here or finds the written item there.
+    """
+    if item["state"] != "asks" or not item.get("question_id"):
+        return item
+    dstore = getattr(request.app.state, "decision_store", None)
+    decision = await dstore.get(item["question_id"]) if dstore is not None else None
+    if decision is None or decision.get("status") == "pending":
+        return item
+    await reopen_asked_list_items(request, decision)
+    return await _store(request).get_item(item["id"])
 
 
 def _slim(item: dict) -> dict:
@@ -232,6 +251,7 @@ async def execute_list_change(args: dict, request: Request) -> dict:
         # A call that changes nothing keeps the version and tells nobody.
         if updated["version"] != existing["version"]:
             await announce_agent_changes(request, canonical, [updated], "changed")
+        updated = await _reopen_if_not_waiting(request, updated)
         return {"ok": True, "item": _slim(updated)}
     except ConflictError as exc:
         return {"error": "version conflict", "item": _slim(exc.item)}
@@ -245,7 +265,10 @@ async def execute_list_change(args: dict, request: Request) -> dict:
 
 
 async def execute_list_order(args: dict, request: Request) -> dict:
-    """Reorder the items on the signed-in agent's own list (top first)."""
+    """Reorder the items on the signed-in agent's own list (top first).
+
+    The ids given go to the top; the rest follow in their present order.
+    """
     args = args or {}
     err = _refuse_unknown("list_order", args)
     if err:
@@ -262,13 +285,21 @@ async def execute_list_order(args: dict, request: Request) -> dict:
         # Read the current versions so the agent need not juggle them; the
         # reorder still carries each item's version (the store's version rule).
         current = {i["id"]: i for i in await store.list_items(agent_id=canonical)}
-        entries = []
-        for position, item_id in enumerate(items):
-            item = current.get(item_id)
-            if item is None:
+        given: set[str] = set()
+        for item_id in items:
+            if item_id not in current:
                 # An id that is not on this agent's list is refused, not skipped.
                 return {"error": f"item not on your list: {item_id}"}
-            entries.append((item_id, position, canonical, item["version"]))
+            if item_id in given:
+                return {"error": f"item listed twice: {item_id}"}
+            given.add(item_id)
+        order = items + [i for i in current if i not in given] if items else []
+        # An item left out of the call is written only if its place changes.
+        entries = [
+            (item_id, position, canonical, current[item_id]["version"])
+            for position, item_id in enumerate(order)
+            if item_id in given or current[item_id]["position"] != position
+        ]
         moved = await store.reorder_items(entries, agent_id=canonical)
         await announce_agent_changes(request, canonical, moved, "reordered")
         return {"ok": True, "items": [_slim(i) for i in moved]}

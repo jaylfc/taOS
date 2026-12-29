@@ -1355,7 +1355,9 @@ different project, and 403 when the agent lacks the `canvas_read` scope or the
   differs, posted back to the asker; ask the owner once more. Answering,
   mirroring or withdrawing archives the Decision's notification on every
   device and sends a live `notification.archived` event to the owner. The
-  answer is posted to the asker's registered handle on the bus as the
+  answer is posted to the asker's registered handle on the bus (an active agent
+  with no handle is addressed as `@<registry id>`, which the bus's mention feed
+  records as its own) as the
   controller's own service identity (signed token); with no valid controller
   token nothing is posted, and the asker polls `GET /api/decisions/{id}/agent`.
   An already delivered phone push or desktop toast cannot be withdrawn (no
@@ -4719,8 +4721,10 @@ own identity:
   REFUSED with an error, not ignored. `list_add` records the person's own words
   in `asked`; `list_change` passes `base_version` through (the version rule) and
   `done` needs proof, `dropped` needs a reason (the store refuses); `list_order`
-  takes `items`, the item ids in the order you want, top first (the
-  `taosctl lists order` command instead takes `id:position` pairs).
+  takes `items`, the item ids in the order you want, top first; ids left out
+  follow in their present order, only items whose place changes are written,
+  and an id given twice is refused (the `taosctl lists order` command instead
+  takes `id:position` pairs).
 - `taosctl lists show|add|change|order` (`tinyagentos/cli/taosctl/commands/
   lists.py`) hits the same routes. `--agent` names the list to act on (the
   route authorises it against the caller's identity); no verb deletes.
@@ -4739,7 +4743,8 @@ an agent's instructions in one place today:
 - At deploy, `agents_md.write_agents_md` splices it into `AGENTS.md` between
   sentinels, for the frameworks in `AGENTS_MD_PATHS` (OpenClaw and Hermes),
   whatever the `memory_mode` and whether or not taosmd can supply its rules.
-  Text outside the sentinels is kept. A file whose markers are not exactly one
+  Text outside the sentinels is kept, and the list-rule block is appended
+  after it as it stands. A file whose markers are not exactly one
   begin followed by one end is left unchanged and a warning is logged.
 - Who does not get it: agents deployed before this change, until they are
   deployed again, every other framework and the built-in taOS agent. The list
@@ -4752,7 +4757,9 @@ sets items still in `asks` carrying that `question_id` back to `open` (the
 version rule: an item changed meanwhile is NOT overwritten), called best-effort
 from `decision_events.reopen_asked_list_items` when a person or a linked device
 answers a decision, and when the asking agent records the answer itself
-(`/answer/agent`, also on a repeat of the same answer). A reopened item and
+(`/answer/agent`, also on a repeat of the same answer). `list_change` checks
+after its write: an item in `asks` on a question that is no longer pending is
+reopened in the same call. A reopened item and
 every change made with the list tools tell the owner and taOSmd like a change
 through the routes.
 
@@ -4761,7 +4768,9 @@ Who is asking is read from the credential, both by the list tools and by
 bound token is the configured agent of that name. For an agent,
 `request_decision` stores that registry id as `from_agent` and ignores a
 `from_agent` argument; a person's session or the host token keeps the argument.
-Without an active registry identity the bound name is stored, or `@agent`.
+Without an active registry identity the bound name is stored, or `@agent`. The
+lock screen matches a row by its configured name and its own registry id, never
+by a name that is another agent's registry id.
 
 ## Scheduled routines (`/api/tasks/*`, admin only)
 

@@ -78,10 +78,13 @@ async def write_agents_md(framework: str, container_name: str, agent_name: str, 
         if rules:
             content = _splice_taosmd_block(content, rules)
         content = splice_list_rules_block(content, AGENT_LIST_RULE)
-        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as handle:
-            handle.write(content)
-        code, output = await push(container_name, handle.name, target_path)
-        os.unlink(handle.name)
+        handle = tempfile.NamedTemporaryFile("w", suffix=".md", delete=False)
+        try:
+            with handle:
+                handle.write(content)
+            code, output = await push(container_name, handle.name, target_path)
+        finally:
+            os.unlink(handle.name)
         if code != 0:
             logger.warning("%s: failed to push AGENTS.md (rc=%s): %s",
                            framework, code, output[-200:])

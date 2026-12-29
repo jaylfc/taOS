@@ -1,7 +1,11 @@
 """Attach waiting decisions to lock-screen and paired-device agent rows."""
 from __future__ import annotations
 
+import logging
+
 from fastapi import Request
+
+logger = logging.getLogger(__name__)
 
 
 async def attach_pending_decisions(
@@ -44,10 +48,20 @@ async def attach_pending_decisions(
         for a in getattr(config, "agents", None) or [] if isinstance(a, dict)
     }
 
-    def _attach(agent: dict) -> None:
-        keys = agent.pop("decision_keys", None) or [
-            agent["name"].strip().lower(), ids.get(agent["name"]) or "",
-        ]
+    registry = getattr(request.app.state, "agent_registry", None)
+
+    async def _attach(agent: dict) -> None:
+        keys = agent.pop("decision_keys", None)
+        if not keys:
+            name, own = agent["name"].strip().lower(), ids.get(agent["name"]) or ""
+            # A name spelled like another agent's registry id is that agent's.
+            if name != own and name in by_agent and registry is not None:
+                try:
+                    if await registry.get(name) is not None:
+                        name = ""
+                except Exception:  # noqa: BLE001 - this page shows before sign-in
+                    logger.warning("lock screen: cannot look up %r", name, exc_info=True)
+            keys = [name, own]
         d = next((by_agent[k] for k in keys if k in by_agent), None)
         if not d:
             return
@@ -66,4 +80,4 @@ async def attach_pending_decisions(
         }
 
     for agent in agents:
-        _attach(agent)
+        await _attach(agent)

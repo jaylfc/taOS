@@ -29,9 +29,9 @@ def splice_list_rules_block(existing: str, new_rules: str) -> str:
     begins = existing.count(LIST_RULES_BEGIN)
     ends = existing.count(LIST_RULES_END)
     if not begins and not ends:
-        if not existing.strip():
-            return block + "\n"
-        return existing.rstrip() + "\n\n" + block + "\n"
+        # Appended after the text as it is, blanks included: it is the person's.
+        gap = "" if not existing else "\n" if existing.endswith("\n") else "\n\n"
+        return existing + gap + block + "\n"
     if begins == ends == 1 and existing.index(LIST_RULES_BEGIN) < existing.index(LIST_RULES_END):
         before, _, rest = existing.partition(LIST_RULES_BEGIN)
         _, _, after = rest.partition(LIST_RULES_END)

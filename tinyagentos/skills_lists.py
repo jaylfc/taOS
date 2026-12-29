@@ -172,7 +172,7 @@ LIST_TOOL_DEFAULTS = [
         "description": "Reorder the items on this agent's own list",
         "tool_schema": {
             "name": "list_order",
-            "description": "Reorder the items on your own list (the agent who is signed in). You cannot name another agent. Pass the item ids in the order they should run, top first.",
+            "description": "Reorder the items on your own list (the agent who is signed in). You cannot name another agent. Pass the item ids in the order they should run, top first; ids left out follow in their present order.",
             "input_schema": {
                 "type": "object",
                 "properties": {
