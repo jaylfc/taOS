@@ -37,8 +37,12 @@ export function useSchemeSync(ready: boolean) {
         body: JSON.stringify({ wallpaperScheme: scheme }),
       }).then((r) => r.ok, () => false);
       // signed out meanwhile: nothing is known any more
-      if (ok && useSchemeKnown.getState().stored !== undefined) {
+      const session = useSchemeKnown.getState().stored !== undefined;
+      if (ok && session) {
         useSchemeKnown.setState({ stored: scheme });
+      } else if (!ok && dropped && session) {
+        // it may have arrived all the same: the present scheme is sent again
+        useSchemeKnown.setState({ stored: null });
       } else if (!ok && !dropped && tries < AGAIN_MS.length) {
         timer = setTimeout(() => void tell(tries + 1), AGAIN_MS[tries]);
       }

@@ -113,6 +113,24 @@ describe("a change the controller did not take", () => {
   });
 });
 
+it("sends the present scheme again when an older one ended without an answer", async () => {
+  let fail!: (e: Error) => void;
+  renderHook(() => useSchemeSync(true));
+  await known("dark");
+  vi.stubGlobal("fetch", vi.fn((_: unknown, init?: RequestInit) => {
+    puts.push(JSON.parse(String(init?.body)));
+    if (puts.length > 1) return Promise.resolve(new Response("{}"));
+    return new Promise<Response>((_done, no) => { fail = no; });
+  }));
+  await act(async () => useThemeStore.setState({ scheme: "light" }));
+  // back to what the controller had: nothing to send, as far as the page knows
+  await act(async () => useThemeStore.setState({ scheme: "dark" }));
+  expect(puts).toEqual([{ wallpaperScheme: "light" }]);
+  await act(async () => fail(new Error("connection lost")));
+  expect(puts).toEqual([{ wallpaperScheme: "light" }, { wallpaperScheme: "dark" }]);
+  expect(useSchemeKnown.getState().stored).toBe("dark");
+});
+
 it("is not sure of the theme again while a new restore is reading it", async () => {
   useSchemeKnown.setState({ themeKnown: true });
   let answer!: (r: Response) => void;

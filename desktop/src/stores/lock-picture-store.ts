@@ -33,9 +33,10 @@ export const useLockPictureStore = create<LockPictureStore>((set, get) => ({
   unread: false,
 
   async load() {
+    // a choice made from here on is newer than anything this reads
+    const before = changes;
     // what is still on its way is read back, not the row before it
     if (pending) await queue;
-    const before = changes;
     try {
       const res = await fetch(URL);
       if (!res.ok) throw new Error(String(res.status));

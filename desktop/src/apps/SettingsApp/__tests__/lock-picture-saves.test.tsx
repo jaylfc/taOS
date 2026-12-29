@@ -82,3 +82,26 @@ it("goes back to what an earlier save did confirm", async () => {
   await Promise.all([first, second]);
   expect(store()).toMatchObject({ own: true, wallpaper: "mesh-taos" });
 });
+
+it("keeps a choice made while an earlier one was still being saved and read back", async () => {
+  await store().load();
+  void store().save({ own: true });
+  await settle();
+  const read = store().load();
+  void store().save({ wallpaper: "dune-taos" });
+  // the read answers with the row as it was between the two saves
+  let reply!: () => void;
+  const real = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => (init?.method === "PUT"
+    ? real(url, init)
+    : new Promise<Response>((done) => {
+        reply = () => done(new Response(JSON.stringify({ lockOwn: true, lockWallpaper: "mesh-taos" })));
+      }))));
+  puts[0]!.answer(true);
+  await settle();
+  puts[1]!.answer(true);
+  await settle();
+  reply();
+  await read;
+  expect(store().wallpaper).toBe("dune-taos");
+});
