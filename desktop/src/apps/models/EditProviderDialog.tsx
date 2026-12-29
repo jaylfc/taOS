@@ -1,17 +1,20 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Button, Card, CardContent, Input, Label } from "@/components/ui";
+import { DialogShell } from "./DialogShell";
 import { patchProvider, replaceProviderKey } from "./providerApi";
 import type { Provider } from "./types";
 
 export function EditProviderDialog({
   provider,
   mode,
+  sharedKeyWith,
   onSaved,
   onClose,
 }: {
   provider: Provider;
   mode: "address" | "key" | "priority";
+  sharedKeyWith: string[];
   onSaved: () => void;
   onClose: () => void;
 }) {
@@ -24,6 +27,11 @@ export function EditProviderDialog({
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [ownKeyOnly, setOwnKeyOnly] = useState(true);
+  const shared = mode === "key" && Boolean(provider.api_key_secret) && sharedKeyWith.length > 0;
+  const inputRef = useRef<HTMLInputElement>(null);
+  // Runs after the shell has noted the opener, so focus can still return there.
+  useEffect(() => inputRef.current?.focus(), []);
 
   async function handleSave() {
     setSaving(true);
@@ -40,7 +48,7 @@ export function EditProviderDialog({
         }
         await patchProvider(provider.name, { priority: n });
       } else {
-        await replaceProviderKey(provider, value);
+        await replaceProviderKey(provider, value, shared && ownKeyOnly);
       }
       onSaved();
     } catch (e) {
@@ -59,12 +67,10 @@ export function EditProviderDialog({
         : `Replace key for ${provider.name}`;
 
   return (
-    <div
+    <DialogShell
+      label={heading}
       className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label={heading}
+      onClose={saving ? () => {} : onClose}
     >
       <Card className="w-full max-w-md bg-shell-surface shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <CardContent className="p-5 space-y-4">
@@ -86,7 +92,7 @@ export function EditProviderDialog({
               onChange={(e) => setValue(e.target.value)}
               placeholder={mode === "address" ? "https://..." : mode === "priority" ? "99" : "sk-..."}
               className="font-mono"
-              autoFocus
+              ref={inputRef}
             />
             {mode === "priority" && (
               <p className="text-[11px] text-shell-text-tertiary">
@@ -94,6 +100,20 @@ export function EditProviderDialog({
               </p>
             )}
           </div>
+
+          {shared && (
+            <fieldset className="space-y-1 text-xs text-shell-text-secondary">
+              <legend className="mb-1">Also used by {sharedKeyWith.join(", ")}.</legend>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="radio" name="key-scope" checked={ownKeyOnly} onChange={() => setOwnKeyOnly(true)} />
+                Save as a new key for {provider.name} only
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="radio" name="key-scope" checked={!ownKeyOnly} onChange={() => setOwnKeyOnly(false)} />
+                Change the shared key, also for {sharedKeyWith.join(", ")}
+              </label>
+            </fieldset>
+          )}
 
           {error && (
             <p role="alert" className="text-xs text-red-400">
@@ -111,6 +131,6 @@ export function EditProviderDialog({
           </div>
         </CardContent>
       </Card>
-    </div>
+    </DialogShell>
   );
 }

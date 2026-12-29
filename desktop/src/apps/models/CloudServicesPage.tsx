@@ -122,6 +122,7 @@ export function CloudServicesPage({
         detail={
           current ? (
             <ProviderDetailPanel
+              key={current.name}
               provider={current}
               allProviders={allProviders}
               agents={agents}

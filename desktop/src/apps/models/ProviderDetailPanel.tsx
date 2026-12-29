@@ -2,11 +2,11 @@ import { useState } from "react";
 import { Check, Copy, Edit, RefreshCw, Trash2 } from "lucide-react";
 import { Button, Card, CardContent } from "@/components/ui";
 import { copyText } from "@/lib/clipboard";
-import { withCsrf } from "@/lib/csrf";
 import {
   agentsUsingProvider,
   otherProvidersUsingSecret,
   patchProvider,
+  runLifecycle,
   testProvider,
 } from "./providerApi";
 import { EditProviderDialog } from "./EditProviderDialog";
@@ -87,15 +87,7 @@ export function ProviderDetailPanel({
     setBusy(true);
     setActionError(null);
     try {
-      await fetch(
-        `/api/providers/${encodeURIComponent(provider.name)}/${action}`,
-        withCsrf({
-          method: "POST",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: action === "stop" ? JSON.stringify({ force }) : undefined,
-        }),
-      );
+      await runLifecycle(provider.name, action, force);
       onRefresh();
     } catch (e) {
       setActionError(e instanceof Error ? e.message : `Could not ${action} engine.`);
@@ -271,6 +263,7 @@ export function ProviderDetailPanel({
         <EditProviderDialog
           provider={provider}
           mode={editMode}
+          sharedKeyWith={sharedWith}
           onSaved={() => {
             setEditMode(null);
             onRefresh();

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Cloud, RefreshCw, X } from "lucide-react";
 import { Button, Card, CardContent, Input, Label } from "@/components/ui";
+import { DialogShell } from "./DialogShell";
 import { CLOUD_PROVIDER_META } from "@/lib/cloud-providers";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { addProviderWithKey, testProvider } from "./providerApi";
@@ -85,16 +86,14 @@ export function AddProviderDialog({
   }
 
   return (
-    <div
+    <DialogShell
+      label={isCloud ? "Add cloud service" : "Add local engine"}
       className={
         isMobile
           ? "absolute inset-0 z-50 flex items-end bg-black/50 backdrop-blur-sm"
           : "absolute inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
       }
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label={isCloud ? "Add cloud service" : "Add local engine"}
+      onClose={onClose}
     >
       <Card
         className={
@@ -245,6 +244,6 @@ export function AddProviderDialog({
           </div>
         </CardContent>
       </Card>
-    </div>
+    </DialogShell>
   );
 }

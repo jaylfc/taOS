@@ -14,7 +14,7 @@ export async function loadRunningDownloads(): Promise<Record<string, DownloadSta
     const active: Record<string, DownloadState> = {};
     for (const d of list) {
       const st = String(d.status ?? "");
-      if (st !== "starting" && st !== "downloading") continue;
+      if (st !== "pending" && st !== "starting" && st !== "downloading") continue;
       const dlId = String(d.download_id ?? d.id ?? "");
       const key = String(d.app_id ?? d.model_id ?? dlId);
       if (!key) continue;
@@ -22,7 +22,7 @@ export async function loadRunningDownloads(): Promise<Record<string, DownloadSta
         downloadId: dlId,
         name: String(d.name ?? key),
         percent: Number(d.percent ?? 0),
-        status: st as "starting" | "downloading",
+        status: st === "downloading" ? "downloading" : "starting",
       };
     }
     return active;

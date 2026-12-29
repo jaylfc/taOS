@@ -1,3 +1,4 @@
+import { statusText } from "./providerStatus";
 import type { Provider } from "./types";
 
 export function EngineList({ engines, onOpen }: { engines: Provider[]; onOpen: (name: string) => void }) {
@@ -20,7 +21,7 @@ export function EngineList({ engines, onOpen }: { engines: Provider[]; onOpen: (
               </p>
             </div>
             <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/5 text-shell-text-secondary">
-              {p.enabled === false ? "Switched off" : p.status === "ok" || p.status === "online" ? "Answered" : "Not answering"}
+              {statusText(p).label}
             </span>
           </button>
         ))}

@@ -201,7 +201,9 @@ export function ModelsApp({
               (p) => !p.source?.startsWith("worker:") && (p.category === "cloud" || isCloudType(p.type)),
             );
             if (cur && cloud.some((p) => p.name === cur)) return cur;
-            return cloud.length > 0 ? cloud[0]!.name : null;
+            // A phone shows the list or one service: never open one unasked.
+            if (window.matchMedia("(max-width: 767px)").matches) return null;
+            return cloud[0]?.name ?? null;
           });
         }
       } else {
@@ -222,6 +224,16 @@ export function ModelsApp({
     void fetchModels();
     void fetchRunningDownloads();
     void fetchProviders();
+    const iv = setInterval(() => {
+      void fetchModels();
+      void fetchProviders();
+    }, 30_000);
+    return () => clearInterval(iv);
+  }, [fetchModels, fetchRunningDownloads, fetchProviders]);
+
+  // Asked once. Inside the effect above, the new types list would give
+  // fetchProviders a new identity, re-run the effect and ask again, without end.
+  useEffect(() => {
     fetch("/auth/me", { credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -235,12 +247,7 @@ export function ModelsApp({
         if (Array.isArray(d?.local) && d.local.length > 0) setLocalTypes(d.local);
       })
       .catch(() => {});
-    const iv = setInterval(() => {
-      void fetchModels();
-      void fetchProviders();
-    }, 30_000);
-    return () => clearInterval(iv);
-  }, [fetchModels, fetchRunningDownloads, fetchProviders]);
+  }, []);
 
   useRefreshOnFocus(() => {
     void fetchModels();
@@ -403,6 +410,7 @@ export function ModelsApp({
             </div>
             <div className="flex-1 min-h-0">
               <ProviderDetailPanel
+                key={openLocalEngine.name}
                 provider={openLocalEngine}
                 allProviders={providers}
                 agents={agents}

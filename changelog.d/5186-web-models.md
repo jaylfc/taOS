@@ -1,2 +1,12 @@
 - Unified the web Models, Providers, and Offline model views into one Models app with three pages (On your computers, Cloud services, and Offline model); opening app id `providers` now opens Models on Cloud services.
 - Removed `MOCK_AVAILABLE` sample data (tsk-sozlzd), restored running downloads on open via `GET /api/models/downloads`, switched computer labels to real names via `useComputers`, replaced manual worker curl instructions with an "Add a computer" Cluster shortcut, and applied the native Providers rules (in-place PATCH edits, key save/rollback safety, agent-aware delete confirmation, and read-only member mode).
+- Fixed: "Change" on a service's priority now works. The new number (1 to 999, lower goes first) is saved and used at once, without a restart. API: `PATCH /api/providers/{name}` with `{"priority": n}`; other values are refused with 422.
+- Fixed: a check result, keep alive value or open dialog no longer carries over to the next provider you open.
+- Fixed: on a phone, Cloud services opens on the list and stays there after a refresh; a removed service takes you back to the list.
+- Fixed: keep alive is saved only when you change it to a number from 0 to 60; otherwise a sentence says so.
+- Fixed: a refused Start, Stop or Force stop now shows the reason.
+- Changed: replacing a key that other services also use now names them and, by default, saves a new key for this one only. Choose "Change the shared key" to change it for all of them.
+- Fixed: engines on your computers say "Slow" or "Not checked" instead of "Not answering"; "Show all N" lists more than 60 models of a service.
+- Fixed: the add, change and remove dialogs work from the keyboard (focus goes in, Tab stays inside, Escape closes, focus returns).
+- Fixed: a download still running when you reopen Models appears once, on its model. `GET /api/models/downloads` now includes `download_id` and `app_id`.
+- Fixed: opening Providers while Models is already open switches that window to Cloud services.

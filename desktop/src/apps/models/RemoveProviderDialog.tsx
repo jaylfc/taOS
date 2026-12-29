@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button, Card, CardContent } from "@/components/ui";
-import { deleteSecret } from "./providerApi";
+import { DialogShell } from "./DialogShell";
+import { deleteSecret, removeProvider } from "./providerApi";
 import type { Provider } from "./types";
 
 export function RemoveProviderDialog({
@@ -25,15 +26,7 @@ export function RemoveProviderDialog({
     setRemoving(true);
     setError(null);
     try {
-      const res = await fetch(`/api/providers/${encodeURIComponent(provider.name)}`, {
-        method: "DELETE",
-        credentials: "include",
-        headers: { Accept: "application/json" },
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error((err as { error?: string }).error || `Could not remove (${res.status})`);
-      }
+      await removeProvider(provider.name);
       if (alsoDeleteKey && canDeleteKey && provider.api_key_secret) {
         await deleteSecret(provider.api_key_secret).catch(() => {});
       }
@@ -45,12 +38,10 @@ export function RemoveProviderDialog({
   }
 
   return (
-    <div
+    <DialogShell
+      label={`Remove ${provider.name}`}
       className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Remove ${provider.name}`}
+      onClose={removing ? () => {} : onClose}
     >
       <Card className="w-full max-w-md bg-shell-surface shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <CardContent className="p-5 space-y-4">
@@ -93,6 +84,6 @@ export function RemoveProviderDialog({
           </div>
         </CardContent>
       </Card>
-    </div>
+    </DialogShell>
   );
 }

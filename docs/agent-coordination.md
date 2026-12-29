@@ -4006,10 +4006,15 @@ the provider's hosted default; an LM Studio one just fails). `openai-compatible`
 really is your Strata.
 
 The mark is about one endpoint. Changing the address with
-`PATCH /api/providers/{name}` removes it; `PUT /api/config` saves exactly what
-you send, so take the line out yourself if you move the address there. Editing
-the provider in the Providers app removes it too (the app deletes and re-adds
-the entry), even with the address unchanged. Add the line again afterwards.
+`PATCH /api/providers/{name}` removes it (the Models app uses the same route, so
+changing the address there does too; other changes keep it). `PUT /api/config`
+saves exactly what you send, so take the line out yourself if you move the
+address there. Add the line again afterwards.
+
+`PATCH /api/providers/{name}` also takes `priority`, a whole number from 1 to
+999 (lower goes first; anything else is refused with 422). It applies at once,
+without a restart. `GET /api/models/downloads` names each download with
+`download_id` and, for catalog models, `app_id`.
 
 It is deliberately NOT bare `/v1`: `/v1/models` and `/v1/chat/completions`
 are Agent-as-a-Model (consent-key auth, see `routes/agent_model_api.py`) and

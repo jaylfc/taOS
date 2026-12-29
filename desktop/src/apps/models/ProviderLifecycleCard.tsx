@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Card, CardContent } from "@/components/ui";
 import type { Provider } from "./types";
 
@@ -13,7 +13,18 @@ export function ProviderLifecycleCard({
   busy: boolean;
   onPatch: (patch: Record<string, unknown>) => Promise<void>;
 }) {
-  const [keepAlive, setKeepAlive] = useState(provider.keep_alive_minutes ?? 10);
+  const saved = String(provider.keep_alive_minutes ?? 10);
+  const [keepAlive, setKeepAlive] = useState(saved);
+  const [invalid, setInvalid] = useState(false);
+  useEffect(() => setKeepAlive(saved), [saved]);
+
+  function saveKeepAlive() {
+    const minutes = Number(keepAlive);
+    const valid = keepAlive.trim() !== "" && Number.isInteger(minutes) && minutes >= 0 && minutes <= 60;
+    setInvalid(!valid);
+    if (valid && keepAlive !== saved) void onPatch({ keep_alive_minutes: minutes });
+  }
+
   return (
     <Card className="p-3">
       <CardContent className="p-0 space-y-2.5">
@@ -52,11 +63,18 @@ export function ProviderLifecycleCard({
               min={0}
               max={60}
               value={keepAlive}
-              onChange={(e) => setKeepAlive(Number(e.target.value))}
-              onBlur={(e) => void onPatch({ keep_alive_minutes: Number(e.target.value) })}
+              onChange={(e) => setKeepAlive(e.target.value)}
+              onBlur={saveKeepAlive}
+              aria-label="Keep alive (minutes, 0 = always on)"
+              aria-invalid={invalid}
               className="w-16 text-xs bg-white/5 border border-white/10 rounded px-2 py-1 text-right"
             />
           </div>
+        )}
+        {invalid && provider.auto_manage && editable && (
+          <p role="alert" className="text-[11px] text-red-400 text-right">
+            Enter a number from 0 to 60.
+          </p>
         )}
       </CardContent>
     </Card>

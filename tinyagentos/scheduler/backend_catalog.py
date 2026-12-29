@@ -311,6 +311,12 @@ class BackendCatalog:
         matches.sort(key=lambda e: e.priority)
         return matches
 
+    def set_priority(self, name: str, priority: int) -> None:
+        """Re-rank one backend now instead of at the next probe pass."""
+        entry = self._entries.get(name)
+        if entry is not None:
+            entry.priority = priority
+
     def set_lifecycle_state(self, name: str, state: str) -> None:
         """Called by LifecycleManager to update a backend's lifecycle state."""
         self._lifecycle_states[name] = state

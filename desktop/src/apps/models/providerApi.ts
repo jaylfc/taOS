@@ -132,6 +132,36 @@ export async function addProviderWithKey(
   }
 }
 
+/** The reason the server gave for a refusal, or `fallback` when it gave none. */
+async function refusal(res: Response, fallback: string): Promise<string> {
+  const body = (await res.json().catch(() => null)) as { error?: unknown; detail?: unknown } | null;
+  for (const reason of [body?.error, body?.detail]) {
+    if (typeof reason === "string" && reason) return reason;
+  }
+  return fallback;
+}
+
+export async function removeProvider(name: string): Promise<void> {
+  const res = await fetch(
+    `/api/providers/${encodeURIComponent(name)}`,
+    withCsrf({ method: "DELETE", credentials: "include", headers: { Accept: "application/json" } }),
+  );
+  if (!res.ok) throw new Error(await refusal(res, `Could not remove (${res.status})`));
+}
+
+export async function runLifecycle(name: string, action: "start" | "stop", force: boolean): Promise<void> {
+  const res = await fetch(
+    `/api/providers/${encodeURIComponent(name)}/${action}`,
+    withCsrf({
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: action === "stop" ? JSON.stringify({ force }) : undefined,
+    }),
+  );
+  if (!res.ok) throw new Error(await refusal(res, `Could not ${action} engine (${res.status})`));
+}
+
 /** Edit a provider in place via PATCH (never delete-and-readd). */
 export async function patchProvider(
   name: string,
@@ -146,20 +176,17 @@ export async function patchProvider(
       body: JSON.stringify(patch),
     }),
   );
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(
-      (err as { error?: string; detail?: string }).error ||
-        (err as { detail?: string }).detail ||
-        `Could not update provider (${res.status})`,
-    );
-  }
+  if (!res.ok) throw new Error(await refusal(res, `Could not update provider (${res.status})`));
 }
 
-export async function replaceProviderKey(provider: Provider, key: string): Promise<void> {
+/**
+ * Give a provider a new key. With `ownKeyOnly` the key is saved as a new secret
+ * for this provider, so others sharing the old one keep it.
+ */
+export async function replaceProviderKey(provider: Provider, key: string, ownKeyOnly = false): Promise<void> {
   const trimmed = key.trim();
   if (!trimmed) throw new Error("Enter a key first.");
-  let secretName = provider.api_key_secret;
+  let secretName = ownKeyOnly ? undefined : provider.api_key_secret;
   let createdNew = false;
   if (secretName) {
     const res = await fetch(
