@@ -1,6 +1,8 @@
 """Keep everything that orders backends in step with the configuration."""
 from __future__ import annotations
 
+from tinyagentos.task_utils import _create_supervised_task
+
 
 def apply_priority(app_state, backend: dict, priority: int) -> None:
     """Set ``priority`` on a configured backend, live, without a restart.
@@ -44,18 +46,22 @@ async def adopt_backends(app_state, backends: list[dict]) -> None:
                 entry.enabled = backend.get("enabled", True)
 
 
-async def adopt_live_backends(app_state) -> None:
-    """Re-point the catalog and the fallback at the LIVE config's backends.
+def adopt_live_backends(app_state) -> None:
+    """Tell the fallback and the catalog that a provider was added, changed or removed.
 
-    The provider CRUD routes mutate ``app.state.config.backends`` in place (add,
-    remove, repoint, enable/disable) and save, but the catalog and the fallback
-    kept the list they took at start-up, so a change made while the controller
-    runs never reached them until a restart. This is the single function the
-    routes call after a save so both see the change at once; a request walking
-    the old list is not disturbed (``adopt_backends`` assigns a new list and
-    mutates the catalog between probe passes).
+    The fallback has the new list at once. The catalog follows in the background,
+    with a probe right away: it is locked while it asks every backend, and a save
+    must not wait for a slow one.
     """
-    config = getattr(app_state, "config", None)
-    if config is None:
-        return
-    await adopt_backends(app_state, config.backends)
+    fallback = getattr(app_state, "fallback", None)
+    if fallback is not None:
+        fallback.backends = list(app_state.config.backends)
+        fallback.resort()
+    catalog = getattr(app_state, "backend_catalog", None)
+    if catalog is not None:
+        _create_supervised_task(_follow(app_state, catalog), app_state._background_tasks)
+
+
+async def _follow(app_state, catalog) -> None:
+    await adopt_backends(app_state, app_state.config.backends)
+    await catalog.refresh()

@@ -608,12 +608,11 @@ async def add_provider(request: Request, body: ProviderCreate):
     # Invalidate the models cache so the next dialog open re-reads LiteLLM
     # with the newly-added provider.  Clear the payload too so an empty
     # live fetch after a config change cannot fall back to a stale catalog.
-    # tsk-lwi3rw: re-point catalog + fallback at the live config (best-effort).
     try:
-        await adopt_live_backends(request.app.state)
         request.app.state.litellm_models_cache_at = 0.0
         request.app.state.litellm_models_cache = None
         request.app.state.litellm_models_cache_wallclock = 0.0
+        adopt_live_backends(request.app.state)
     except Exception as exc:
         logger.debug("providers: models cache invalidation skipped: %s", exc)
     return {"status": "added", "name": body.name, "models_source": models_source}
@@ -658,12 +657,11 @@ async def patch_provider(request: Request, name: str, body: ProviderPatch):
     # Invalidate the models cache so the next dialog open re-reads LiteLLM
     # with the updated routing.  Clear the payload too so an empty live
     # fetch after a config change cannot fall back to a stale catalog.
-    # tsk-lwi3rw: re-point catalog + fallback at the live config (best-effort).
     try:
-        await adopt_live_backends(request.app.state)
         request.app.state.litellm_models_cache_at = 0.0
         request.app.state.litellm_models_cache = None
         request.app.state.litellm_models_cache_wallclock = 0.0
+        adopt_live_backends(request.app.state)
     except Exception as exc:
         logger.debug("providers: models cache invalidation skipped: %s", exc)
     _ = routing_changed  # retained for future use; currently all PATCHes re-probe
@@ -853,12 +851,11 @@ async def delete_provider(request: Request, name: str):
     # Invalidate the models cache so the deleted provider's models no longer
     # appear in the picker on the next open.  Clear the payload too so an
     # empty live fetch after deletion cannot fall back to a stale catalog.
-    # tsk-lwi3rw: re-point catalog + fallback at the live config (best-effort).
     try:
-        await adopt_live_backends(request.app.state)
         request.app.state.litellm_models_cache_at = 0.0
         request.app.state.litellm_models_cache = None
         request.app.state.litellm_models_cache_wallclock = 0.0
+        adopt_live_backends(request.app.state)
     except Exception as exc:
         logger.debug("providers: models cache invalidation skipped: %s", exc)
     return {"status": "deleted", "name": name}
