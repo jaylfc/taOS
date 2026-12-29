@@ -118,6 +118,30 @@ Item {
             sourceSize: Qt.size(Math.round(44 * mf.sharp), Math.round(44 * mf.sharp))
             fillMode: Image.PreserveAspectFit
             smooth: true
+
+            // Where the count has no room (side dock, folded island): a badge on the icon while somebody waits.
+            Rectangle {
+                objectName: "metricAgentsBadge"
+                visible: mf.waiting > 0 && (mf.vertical || Dock.agentsCompact)
+                anchors.horizontalCenter: parent.right
+                anchors.verticalCenter: parent.top
+                width: Math.max(height, badgeText.implicitWidth + 6)
+                height: badgeText.implicitHeight
+                radius: height / 2
+                color: Theme.attention
+                Text {
+                    id: badgeText
+                    objectName: "metricAgentsBadgeText"
+                    anchors.centerIn: parent
+                    text: String(mf.waiting)
+                    textFormat: Text.PlainText
+                    color: Theme.attentionText
+                    font.family: Theme.fontStack
+                    font.pixelSize: Math.max(Dock.minText, 10)
+                    font.weight: Font.Bold
+                    Accessible.ignored: true   // the island's name says it
+                }
+            }
         }
         Text {
             objectName: "metricAgentsCount"

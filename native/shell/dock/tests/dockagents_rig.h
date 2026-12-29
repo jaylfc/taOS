@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QQmlEngine>
+#include <QQmlPropertyMap>
 #include <QQuickItem>
 #include <QQuickView>
 #include <QTcpSocket>
@@ -76,6 +77,7 @@ struct AgentsRig {
     DockManager *manager = nullptr;
     QQmlEngine *engine = nullptr;
     QStringList spawned;
+    QObject parts;
 
     static QJsonObject usualMoods() {
         return {{"researcher", "working"}, {"courier", "needs_you"}, {"scribe", "paused"}, {"builder", "offline"}, {"analyst", "idle"}};
@@ -106,6 +108,7 @@ struct AgentsRig {
         theme = new Theme;
         ThemeManager::Options to;
         to.watch = false;
+        to.themeDirs = {QStringLiteral(TAOS_THEMES_DIR)};
         to.transitionMs = 0;
         to.appearancePath = t + QStringLiteral("/appearance.json");
         to.pinnedVariant = qEnvironmentVariable("TAOS_THEME_VARIANT");
@@ -136,6 +139,16 @@ struct AgentsRig {
         qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "DockSettings", dock->settings());
         qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Metrics", metrics);
         qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Agents", panel);
+        // What the status island reads, so that it is drawn as on a desktop (the machine is never asked).
+        const auto part = [this](const char *name, const QVariantHash &values) {
+            auto *map = new QQmlPropertyMap(&parts);
+            map->insert(values);
+            qmlRegisterSingletonInstance("Taos.Dock", 1, 0, name, map);
+        };
+        part("Network", {{QStringLiteral("kind"), QStringLiteral("wired")}, {QStringLiteral("strength"), 0}});
+        part("Audio", {{QStringLiteral("hasOutput"), true}, {QStringLiteral("muted"), false}, {QStringLiteral("percent"), 63}});
+        part("Bluetooth", {{QStringLiteral("available"), false}, {QStringLiteral("powered"), false}});
+        part("Battery", {{QStringLiteral("present"), false}, {QStringLiteral("percent"), 0}, {QStringLiteral("charging"), false}});
         engine = new QQmlEngine;
         engine->addImageProvider(QStringLiteral("dockicon"), new DockIconProvider(theme));
         manager = new DockManager(dock, engine, theme, nullptr, metrics);

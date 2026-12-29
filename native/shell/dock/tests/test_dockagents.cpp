@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QPainter>
 
+#include "contrast.h"
 #include "dockagents_rig.h"
 
 using namespace Qt::StringLiterals;
@@ -262,36 +263,20 @@ private slots:
         click(u"agentsMenu:resume"_s);
         QTRY_COMPARE(fake.posts(), QStringList{u"/api/agents/scribe/resume"_s});
     }
-    void anUnknownLockStateCountsAsLocked() {
-        PrivateBus silent;   // nothing answers as the lock screen here
-        QVERIFY(silent.start());
-        DockMetrics m(silent.connect(u"agents-nolock"_s));
-        AgentsPanel p(dock, &m, silent.connect(u"agents-nolock-panel"_s));
-        QTest::qWait(300);
-        QVERIFY(!p.canOpen());
-        const int before = fake.requests();
-        p.opened();
-        QTest::qWait(400);
-        QCOMPARE(fake.requests() - before, 1);
-        QVERIFY(p.rows().isEmpty());
-        p.closed();
-    }
-    void anAgentOnlyTheIslandKnowsHasNoPauseOrStop() {
-        QJsonObject moods = usualMoods();
-        moods["outsider"] = u"working"_s;
-        fake.config({{"moods", moods}});
-        metrics->pollController();
-        openPanel();
-        QTRY_VERIFY(in(u"agentLine:outsider"_s));
-        QCOMPARE(buttons(u"outsider"_s), QStringList{u"message"_s});
-        QVERIFY(text(u"agentState:outsider"_s).contains(u"Cannot be paused or stopped"_s));
-    }
+    void anUnknownLockStateCountsAsLocked();   // the next six in dockagents_more.inc
+    void anAgentOnlyTheIslandKnowsHasNoPauseOrStop();
+    void aStepStaysBetweenTwoPolls();
+    void theMarkAndTheStopAnswerAreReadable_data();
+    void theMarkAndTheStopAnswerAreReadable();
+    void aSideDockShowsHowManyWait();
+    void inTaskbarModeTheCommandOpensTheApp();
     void itStaysOnTheScreenOnEveryEdgeAndSize();   // these two in dockagents_shots.inc, with the pictures
     void manyAgentsScroll();
     void takePictures() { shots(); }
 };
 
 #include "dockagents_shots.inc"
+#include "dockagents_more.inc"
 
 TAOS_DOCK_AGENTS_MAIN(DockAgents)
 #include "test_dockagents.moc"

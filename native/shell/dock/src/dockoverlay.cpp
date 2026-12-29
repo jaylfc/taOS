@@ -81,7 +81,9 @@ void DockManager::openOverlay(const QString &qml, const QPointF &p, QScreen *tar
 
 // Nothing at all while locked or behind a full-screen window: not even an empty panel.
 void DockManager::openAgents(qreal x, qreal y, const QString &outputName) {
-    if (!m_agents || taskbar() || !m_agents->canOpen()) return;
+    if (!m_agents) return;
+    if (taskbar()) { m_c->openAgentsApp(); return; }   // no agents island there, so no panel: the app
+    if (!m_agents->canOpen()) return;
     QScreen *target = nullptr;
     for (auto it = m_views.cbegin(); it != m_views.cend(); ++it)
         if (it.key() && !outputName.isEmpty() && it.key()->name() == outputName) target = it.key();

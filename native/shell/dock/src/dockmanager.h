@@ -51,6 +51,7 @@ private:
     void syncPresence();
     bool wanted(QScreen *s) const;
     bool taskbar() const;
+    bool quickSettingsOpen() const;
     QRect taskbarRect(const QSize &out) const;   // the taskbar surface in output coordinates
     DockController *m_c;
     QQmlEngine *m_engine;

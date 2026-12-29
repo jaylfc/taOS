@@ -1118,6 +1118,10 @@ volume and battery and opens the blurred `QuickSettings.qml` panel (radius 28, `
 * **Bottom line:** the person's picture and name, Settings, Lock and the power choices Sleep, Restart and Shut down
   (the last two take a second press).
 
+Quick settings closes on Escape (from a page: back to the first page, then closed), on a click outside, and when it is
+asked for a second time (the dock item again, or the same page again from the pill or a command). A dock that hides
+stays shown while it is open.
+
 While the screen is locked, or before the lock has answered (`common/lockwatch`, fails closed), the panel names no
 person, network or device, the pages cannot be opened, and Screenshot, Settings and the power choices are hidden.
 
@@ -1135,14 +1139,16 @@ Tests: `test_quicksettings` (the real `QuickSettings.qml` over fake NetworkManag
 
 A click on the agents island (`dock/qml/AgentsPanel.qml`) shows who is there, instead of opening the Agents app; the
 panel's **Open Agents** button does that. While an agent waits for your answer the island turns amber and says how many
-wait.
+wait; on a side dock (or when the island is folded to its icon) the number is a badge on the icon. In taskbar mode there
+is no island and no panel: the command below opens the Agents app.
 
 * **Lines:** one per agent: mark, name, state in words and, for a working agent, the kind of its last recorded step
   ("Used a tool"; no task or message text). Those waiting for an answer come first, then by name. An agent only the
   island knows (it runs outside this controller's containers) has no pause or stop, and says so.
 * **Actions:** only those that fit the state: Pause and Stop (running), Resume (paused), Start (stopped or failed), then
   Message (opens Messages with that agent) and Open (the Agents app on that agent). Stop asks first. One request per
-  press; the line's buttons are disabled until it is answered; a refusal is written on the line. No action is taken for
+  press; the line's buttons are disabled until it is answered; a refusal is written on the line. The stop question's
+  **Stop** is in the danger colour and the cursor starts on Cancel. No action is taken for
   0.4 s after the lines changed places. Restart is in the Agents app.
 * **One engine:** the list, the actions and their rights are the native Agents app's (`apps/agents/src/agentdirectory.cpp`
   over `qt/taosqt`), built into `taos-dock`; who works and who waits is the island's own `GET /api/agents/working`. The

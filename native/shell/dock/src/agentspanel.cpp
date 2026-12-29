@@ -182,7 +182,7 @@ void AgentsPanel::rebuild() {
     if (rows.isEmpty()) publish(u"empty"_s, notice.isEmpty() ? tr("You have no agents yet. Make one in the Agents app.") : notice, {});
     else publish(u"ready"_s, notice, rows);
     for (const QString &name : std::as_const(order))
-        if (moods.value(name) == u"working"_s && listedNames.contains(name) && !m_now.contains(name)) askNow(name);
+        if (moods.value(name) == u"working"_s && listedNames.contains(name)) askNow(name);
 }
 
 // What a working agent did last: the kind of its newest recorded step, read the way the Agents app reads it.
@@ -191,9 +191,9 @@ void AgentsPanel::askNow(const QString &name) {
     m_nowAsked.insert(name);
     const QString path = u"/api/agents/"_s + QString::fromUtf8(QUrl::toPercentEncoding(name)) + u"/trace"_s;
     m_session->client()->http(u"GET"_s, path, {{u"limit"_s, 1}})->then(this, [this, name](const Taos::Result &r) {
-        if (!m_views) return;
-        const QString kind = r.ok() ? r.value.toObject().value(u"events"_s).toArray().first().toObject().value(u"kind"_s).toString() : QString();
-        m_now.insert(name, kind);   // kept even when empty: asked again at the island's next poll, not before
+        if (!m_views || !r.ok()) return;   // the step shown stays until there is a newer answer
+        const QString kind = r.value.toObject().value(u"events"_s).toArray().first().toObject().value(u"kind"_s).toString();
+        m_now.insert(name, kind);
         rebuild();
     });
 }
@@ -203,7 +203,6 @@ void AgentsPanel::askNow(const QString &name) {
 void AgentsPanel::polled() {
     if (!m_views || !m_session) return;
     m_nowAsked.clear();
-    m_now.clear();
     if (m_session->state() == Taos::Session::SignedOut && m_session->unreachable()) m_session->start();
     else rebuild();
 }

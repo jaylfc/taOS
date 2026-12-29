@@ -18,6 +18,7 @@
 #include "displayconfig.h"
 #include "displaycontroller.h"
 #include "dockcontroller.h"
+#include "dockmanager.h"
 #include "fakeaudio.h"
 #include "fakebluez.h"
 #include "fakenm.h"
@@ -102,6 +103,8 @@ struct World {
         if (!themes->start()) return false;
         DockController::Options opt;
         opt.engine = u"fake"_s;
+        opt.configPath = tmp.path() + u"/dock.json"_s;   // never the person's own
+        opt.modePath = tmp.path() + u"/desktop.json"_s;
         dock = std::make_unique<DockController>(opt);
         dock->setLauncherForTests([this](const QString &p, const QStringList &a) { launched << (p + u' ' + a.join(u' ')).trimmed(); });
 
@@ -219,6 +222,10 @@ struct World {
 class QuickSettingsTest : public QObject {
     Q_OBJECT
 private slots:
+    void escapeAndAClickOutsideClose_data();   // these three in quicksettings_overlay.inc
+    void escapeAndAClickOutsideClose();
+    void askingASecondTimeCloses();
+    void theDockStaysWhileItIsOpen();
     void fourTilesTwoByTwo() {
         World w;
         QVERIFY(w.start({}));
@@ -424,6 +431,8 @@ private slots:
 
 #include "quicksettings_pages.inc"
 #include "quicksettings_shots.inc"
+
+#include "quicksettings_overlay.inc"
 
 QTEST_MAIN(QuickSettingsTest)
 #include "test_quicksettings.moc"

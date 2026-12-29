@@ -7,6 +7,7 @@
 #include <QStringList>
 #include <QVariantAnimation>
 
+#include "contrast.h"
 #include "themedef.h"
 
 // Theme: the colours and motion preference every shell component paints with.
@@ -46,6 +47,9 @@ class Theme : public QObject {
     Q_PROPERTY(QColor scrollbar READ scrollbar NOTIFY changed)
     Q_PROPERTY(QColor attention READ attention NOTIFY changed)
     Q_PROPERTY(QColor accentDim READ accentDim NOTIFY changed)
+    // Text on a fill of the attention or danger colour: black or white, whichever reads better (4.5 to 1 or more).
+    Q_PROPERTY(QColor attentionText READ attentionText NOTIFY changed)
+    Q_PROPERTY(QColor dangerText READ dangerText NOTIFY changed)
     // Glass, scrim and highlights, all derived from the tokens above.
     Q_PROPERTY(QColor glassTint READ glassTint NOTIFY changed)
     Q_PROPERTY(QColor glassVeil READ glassVeil NOTIFY changed)
@@ -159,6 +163,11 @@ public:
     QColor scrollbar() const { return m_cur[ThemeTokens::Scrollbar]; }
     QColor attention() const { return m_cur[ThemeTokens::Attention]; }
     QColor accentDim() const { return m_cur[ThemeTokens::AccentDim]; }
+    static QColor readableOn(const QColor &fill) {
+        return Contrast::ratio(Qt::black, fill) >= Contrast::ratio(Qt::white, fill) ? QColor(Qt::black) : QColor(Qt::white);
+    }
+    QColor attentionText() const { return readableOn(attention()); }
+    QColor dangerText() const { return readableOn(danger()); }
     QColor glassTint() const;
     QColor glassVeil() const;
     QColor glassStroke() const;

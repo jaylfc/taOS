@@ -172,7 +172,7 @@ public:
     // The agents island: the panel on its own overlay (the surface owner opens it). (x, y) in surface coordinates.
     Q_INVOKABLE void openAgents(qreal x, qreal y, const QString &outputName = QString()) { if (!m_editing) emit agentsRequested(x, y, outputName); }
     void openAgentsApp();   // the Agents app's window, or start it
-    void overlayOpened() { m_menuBuild = nullptr; m_menuOpen = true; }   // closeMenu() closes the overlay that was just opened
+    void overlayOpened() { m_menuBuild = nullptr; m_menuOpen = true; updateReveal(); }   // as an open menu: closeMenu() closes it, the dock stays
     // A System or Custom zone item: apps, search, overview, notifications, downloads (the clock has no action).
     void runSystemItem(const QString &id);
     // `taos-dock activate <key>`: what a click on that item does. False when no row has the key.

@@ -90,6 +90,7 @@ void DockManager::start() {
     if (m_pill) connect(m_pill, &PillClient::changed, this, &DockManager::syncPresence);
     connect(m_c, &DockController::menuRequested, this, &DockManager::openMenu);
     connect(m_c, &DockController::quickSettingsRequested, this, [this](qreal x, qreal y, const QString &outputName) {
+        if (quickSettingsOpen()) { m_c->closeMenu(); return; }   // asked a second time
         QScreen *target = nullptr;
         if (!outputName.isEmpty()) {
             for (auto it = m_views.cbegin(); it != m_views.cend(); ++it) {
@@ -97,6 +98,7 @@ void DockManager::start() {
             }
         }
         openOverlay(QStringLiteral("QuickSettings.qml"), QPointF(x, y), target);
+        if (m_menu) m_c->overlayOpened();
     });
     connect(m_c, &DockController::agentsRequested, this, &DockManager::openAgents);
     connect(m_c, &DockController::shrunkChanged, this, &DockManager::apply);
@@ -352,8 +354,9 @@ void DockManager::openQuickSettingsPage(const QString &kind, const QString &outp
                       : kind == QLatin1String("audio") ? QStringLiteral("audio")
                       : kind == QLatin1String("display") ? QStringLiteral("display")
                       : QString();
-    if (m_menu && m_menu->rootObject() && m_menu->source().fileName() == QLatin1String("QuickSettings.qml")) {
-        m_menu->rootObject()->setProperty("subpage", sub);
+    if (quickSettingsOpen()) {   // another page is shown; the same one asked again closes
+        if (m_menu->rootObject()->property("subpage").toString() == sub) m_c->closeMenu();
+        else m_menu->rootObject()->setProperty("subpage", sub);
         return;
     }
     QScreen *target = nullptr;
@@ -376,6 +379,11 @@ void DockManager::openQuickSettingsPage(const QString &kind, const QString &outp
     QVariantMap extra;
     if (!sub.isEmpty()) extra.insert(QStringLiteral("subpage"), sub);
     openOverlay(QStringLiteral("QuickSettings.qml"), anchor, target, extra);
+    if (m_menu) m_c->overlayOpened();
+}
+
+bool DockManager::quickSettingsOpen() const {
+    return m_menu && m_menu->rootObject() && m_menu->source().fileName() == QLatin1String("QuickSettings.qml");
 }
 
 // Tooltips live in their own small surface (sized to the text, input-transparent), so they never

@@ -46,6 +46,7 @@ Rectangle {
             width: parent.width
             height: Math.max(40, words.implicitHeight)
             Rectangle {
+                objectName: line.row ? "agentMark:" + line.row.name : ""
                 anchors.verticalCenter: parent.verticalCenter
                 width: 34; height: 34
                 radius: 17
@@ -54,7 +55,7 @@ Rectangle {
                     anchors.centerIn: parent
                     text: line.row ? (line.row.waiting ? "?" : line.row.mark) : ""
                     textFormat: Text.PlainText
-                    color: line.row && line.row.waiting ? Theme.ground : Theme.text
+                    color: line.row && line.row.waiting ? Theme.attentionText : Theme.text
                     font.family: Theme.fontStack
                     font.pixelSize: Theme.fontSize + 2
                     font.weight: Font.DemiBold
@@ -154,6 +155,7 @@ Rectangle {
                         readonly property bool kbd: line.row !== null && line.panel.curName === line.row.name && line.panel.curId === modelData
                         objectName: line.row ? "agentAction:" + line.row.name + ":" + modelData : ""
                         text: modelData === "cancel" ? qsTr("Cancel") : qsTr("Stop")
+                        destructive: modelData === "confirm"
                         spoken: line.row ? line.panel.word(modelData, line.row.title) : ""
                         border.width: kbd && line.panel.keys ? 2 : 0
                         onKbdChanged: if (kbd) answer.forceActiveFocus()
