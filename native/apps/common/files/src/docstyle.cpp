@@ -10,7 +10,7 @@
 
 using namespace Qt::StringLiterals;
 
-namespace Taos::ProjectsApp {
+namespace Taos::FileParts {
 
 namespace {
 constexpr int kIndent = 24;
@@ -288,4 +288,4 @@ QVariantList renderDocument(QTextDocument *view, const QString &source, bool mar
     return headings;
 }
 
-} // namespace Taos::ProjectsApp
+} // namespace Taos::FileParts

@@ -5,7 +5,7 @@
 #include <QTextDocument>
 #include <QVariantList>
 
-namespace Taos::ProjectsApp {
+namespace Taos::FileParts {
 
 struct DocStyle {
     QColor text, secondary, link, codeGround, line;
@@ -15,4 +15,4 @@ struct DocStyle {
 /// Fill `view` with `source`. Returns the headings [{text, level, position}].
 QVariantList renderDocument(QTextDocument *view, const QString &source, bool markdown, const DocStyle &style);
 
-} // namespace Taos::ProjectsApp
+} // namespace Taos::FileParts

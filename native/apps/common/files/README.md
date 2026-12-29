@@ -1,22 +1,37 @@
-# Projects: Files tab
+# The shared file parts
 
-The project's files, live. `src/filesengine.*` holds the folder, the rows, the watch, sorting and selection;
-`FilesTab.qml`, `FileList.qml`, `FileRow.qml` and `Breadcrumb.qml` show them. The files routes take the project slug.
-The rules every tab follows are in [native/README.md](../../../README.md#projects-tabs).
+What taOS shows a place's files with: the list, the breadcrumb, the live folder, sorting and selection, upload and the
+document reader. The Files tab of Projects uses them ([projects/files](../../projects/files/README.md)); a Files app
+takes the same ones. `src/filesengine.*` holds the folder, the rows, the watch, sorting and selection;
+`FileList.qml`, `FileRow.qml` and `Breadcrumb.qml` show them.
+
+**A place** is what `Taos::Files` takes: `workspace`, `agent:<name>` or `project:<slug>`. The engines take it as
+`location` (`FilesEngine`, `DocEngine`, `Uploads.add(location, folder, urls)`); an empty one asks nothing.
+`FilesEngine.placeName` (default "this folder"; the Projects tab says "this project") is what the person reads for it:
+"3 files in this folder", "Folder size unknown".
+
+**Using them.** In the app's or test's CMake, after `taos_apps_use_common`:
+
+    taos_apps_use_file_parts(<target>)
+
+and in QML `import Taos.FileParts 1.0`. `files.cmake` is included once by `native/apps/CMakeLists.txt`; it builds the
+OBJECT library `taos_file_parts` and adds the QML at `qrc:/taos/qml/Taos/FileParts/`.
 
 ## Browse
 
 - Folders first, then files: name, size, changed. The column headings sort (name A to Z, size and date largest and
-  newest first; press again to turn round). The foot says how many files the whole project has and their size.
+  newest first; press again to turn round). The page's foot says how many files the whole place has and their size
+  (`statsText`).
 - The breadcrumb goes back up. The folder shown is watched: it updates by itself and keeps the selection and the
   place scrolled to. A folder that vanishes moves you to the nearest one left, and says so. Nothing is asked or
   watched while another tab shows.
 - **Keys:** arrows, `Home`, `End`, `PageUp`, `PageDown` move; `Return` opens; `Backspace` or `Alt+Up` goes up.
-- `--file <path>` (relative to the project's files) opens that file's folder, selects it and opens it (a folder is entered).
-- Routes: `GET /api/projects/{slug}/files`, `.../files/watch`, `.../stats`.
+- `--file <path>` (relative to the place's files) opens that file's folder, selects it and opens it (a folder is entered).
+- Routes: `GET <root>/files`, `<root>/files/watch`, `<root>/stats`, where `<root>` is `Taos::Files::root(location)`:
+  `/api/workspace`, `/api/agents/<name>/workspace` or `/api/projects/<slug>`.
 - A file name is checked before use (one path segment, never `.` or `..`); the server's `path` field is not used.
 
-**Parts** (`FileActions`, `UploadArea`, `FileGrid`, `FileOpener`, `DocView`): loaded by `FilesTab.qml`, used once
+**Parts** (`FileActions`, `UploadArea`, `FileGrid`, `FileOpener`, `DocView`): loaded by the page, used once
 they say `ready`. Each is given `engine`, `context`, `narrow`, `active` and `entry` (the selected row). A part that
 opens files also has `handles(entry)`, `open(entry)` and `shown`, and covers the page while shown.
 
@@ -31,13 +46,13 @@ opens files also has `handles(entry)`, `open(entry)` and `shown`, and covers the
 | Read documents | yes | text and markdown; pictures not yet |
 | Review state badges | no | Review card |
 
-Tests: `tests/tst_projects_files.cpp` (`ctest -R apps_tst_projects_files`) against `tests/fake_files.py`.
-`TAOS_FILES_SHOTS=<dir>` saves pictures.
+Tests: `tests/tst_file_parts.cpp` (`ctest -R apps_tst_file_parts`) for places, and the Files tab's
+`apps_tst_projects_files*`, all against `projects/files/tests/fake_files.py`.
 
 ## Actions
 
-New folder, Move to trash and Copy path. `src/fileactions.*` is the engine (`FileActions` in Taos.Projects 1.0).
-The page does not use it yet: there is no menu, dialog or key for these on the Files page.
+New folder, Move to trash and Copy path. `src/fileactions.*` is the engine (`FileActions` in Taos.FileParts 1.0).
+No page uses it yet: there is no menu, dialog or key for these.
 
 - `files` is the page's `FilesEngine`. `busy` is true while a new folder or a move to the trash waits for its answer,
   and a second call while busy does nothing. `errorText` says why the last action did not happen; `clearError()` clears it.
@@ -45,15 +60,15 @@ The page does not use it yet: there is no menu, dialog or key for these on the F
   name, `.`, `..`, a `/` or a zero character, more than 255 bytes, or a name already in the folder (capitals count).
   `newFolder(name)` sends nothing when the name has a problem and puts that sentence in `errorText`. The route answers
   "created" even for a folder that exists, so the check matters.
-- `moveToTrash(entry)` takes a row of the engine and moves `entry.path` to the project's trash. An empty path sends nothing.
+- `moveToTrash(entry)` takes a row of the engine and moves `entry.path` to the place's trash. An empty path sends nothing.
 - A good answer turns `busy` off, clears `errorText`, refreshes the folder and sends `folderMade(name)` or `trashed(name)`.
   A refusal turns `busy` off and puts the reason in `errorText`, with no signal.
-- When the folder or the project changes while a call runs, `busy` goes off and the late answer changes nothing.
+- When the folder or the place changes while a call runs, `busy` goes off and the late answer changes nothing.
   With no `files`, every call does nothing.
 - `copyPath(entry)` puts `entry.path` on the clipboard.
-- Routes: `POST /api/projects/{slug}/mkdir` with `{"path"}`, `DELETE /api/projects/{slug}/files/{path}`.
+- Routes: `POST <root>/mkdir` with `{"path"}`, `DELETE <root>/files/{path}`.
 
-Tests: `tests/tst_projects_files_actions.cpp` (`ctest -R apps_tst_projects_files_actions`) against `tests/fake_files.py`.
+Tests: `projects/files/tests/tst_projects_files_actions.cpp` (`ctest -R apps_tst_projects_files_actions`).
 
 ## Upload
 
@@ -71,13 +86,13 @@ the bar and the question on the page; `TransferBar.qml` shows the rows.
   listed just before each file is sent. If the name is there, nothing is sent until the person picks **Replace**,
   **Keep both** (sent as the first free `name (2).ext`, `name (3).ext` ... after the names just listed) or **Skip**
   (`Escape`). A folder that cannot be listed sends nothing: the row fails and offers Try again.
-- **The queue lives with the app.** Leaving the tab or the project does not stop it; signing out stops the running
+- **The queue lives with the app.** Leaving the page or the place does not stop it; signing out stops the running
   file and forgets every row. Without a connection a row fails; it never says done.
 - **Keys:** `Tab` reaches Upload, the rows and their buttons; arrows move between rows; `Return` tries the
   current row again, `Delete` cancels it. In the question `Tab` moves between the buttons and `Escape` skips.
 - **Phone:** Upload is a 44 px icon button, the bar spans the page above the totals line, the question is a bottom
   sheet with full width buttons.
-- Routes: `GET /api/projects/{slug}/files?path=<folder>` (the check), then `POST /api/projects/{slug}/files/upload?path=<folder>`
+- Routes: `GET <root>/files?path=<folder>` (the check), then `POST <root>/files/upload?path=<folder>`
   (multipart field `file`). The client stores a file under its own name, so Keep both sends a link with the free
   name, made in a private temporary folder.
 - The picker is `QtQuick.Dialogs` `FileDialog`, the first use of that module in a native app. The installed runtime
@@ -93,7 +108,7 @@ the bar and the question on the page; `TransferBar.qml` shows the rows.
 | Same name | asks first | the web writes over without a word |
 | Upload goes on after leaving | yes | stops on sign out |
 
-Tests: `tests/tst_projects_files_upload.cpp` (`ctest -R apps_tst_projects_files_upload`) against `tests/fake_files.py`.
+Tests: `projects/files/tests/tst_projects_files_upload.cpp` (`ctest -R apps_tst_projects_files_upload`).
 `TAOS_FILES_SHOTS=<dir>` saves pictures.
 
 ## Download
@@ -116,7 +131,7 @@ checks and saves; `src/docstyle.*` parses and styles; `DocView.qml` and `DocOutl
 - Over 2 MB, or not text: offered as a download into the Downloads folder (never overwrites).
 - Pictures and other files are not opened yet.
 
-**Untrusted content** (project files are written by agents): raw HTML is not read as HTML, every picture is replaced
+**Untrusted content** (files may be written by agents): raw HTML is not read as HTML, every picture is replaced
 by its words so nothing is loaded from anywhere, only `http` and `https` links open and only on a click, the fetched
 copy gets a name of the app's own in a private temporary folder, and a download is named by the last part of the
 file name with control characters and leading dots removed.

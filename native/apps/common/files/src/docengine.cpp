@@ -16,7 +16,7 @@
 
 using namespace Qt::StringLiterals;
 
-namespace Taos::ProjectsApp {
+namespace Taos::FileParts {
 
 namespace {
 const QStringList kMarkdown{u"md"_s, u"markdown"_s, u"mdown"_s};
@@ -39,7 +39,7 @@ DocEngine::DocEngine(QObject *parent) : QObject(parent)
 
 void DocEngine::registerTypes()
 {
-    qmlRegisterType<DocEngine>("Taos.Projects", 1, 0, "DocEngine");
+    qmlRegisterType<DocEngine>("Taos.FileParts", 1, 0, "DocEngine");
 }
 
 Taos::Client *DocEngine::client() const { return m_client ? m_client.data() : Taos::defaultClient(); }
@@ -124,13 +124,13 @@ void DocEngine::load(const QString &path, const QString &name, double size)
     setState(u"loading"_s);
     if (!m_tmp)
         m_tmp = std::make_unique<QTemporaryDir>();
-    if (!m_tmp->isValid() || !client() || m_slug.isEmpty()) {
+    if (!m_tmp->isValid() || !client() || m_location.isEmpty()) {
         setState(u"error"_s, u"There is no room to fetch the document into."_s);
         return;
     }
     // a name of this app's own: nothing of the file's name becomes a local path
     const QString dest = m_tmp->filePath(u"doc-%1"_s.arg(gen));
-    Taos::Files(client()).download(u"project:"_s + m_slug, path, dest)->then(this, [this, gen, dest](const Taos::Result &r) {
+    Taos::Files(client()).download(m_location, path, dest)->then(this, [this, gen, dest](const Taos::Result &r) {
         QFile f(dest);
         QByteArray bytes;
         const bool read = r.ok() && f.open(QIODevice::ReadOnly);
@@ -229,7 +229,7 @@ void DocEngine::download()
     say(u"Saving %1\u2026"_s.arg(free), true);
     const int gen = m_gen;
     Taos::Files(client())
-        .download(u"project:"_s + m_slug, m_path, dir.absoluteFilePath(free))
+        .download(m_location, m_path, dir.absoluteFilePath(free))
         ->then(this, [this, gen, free](const Taos::Result &r) {
             if (gen != m_gen)
                 return;
@@ -237,9 +237,9 @@ void DocEngine::download()
         });
 }
 
-} // namespace Taos::ProjectsApp
+} // namespace Taos::FileParts
 
 namespace {
-void registerDocTypes() { Taos::ProjectsApp::DocEngine::registerTypes(); }
+void registerDocTypes() { Taos::FileParts::DocEngine::registerTypes(); }
 }
 Q_COREAPP_STARTUP_FUNCTION(registerDocTypes)

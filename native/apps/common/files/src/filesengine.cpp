@@ -13,7 +13,7 @@
 
 using namespace Qt::StringLiterals;
 
-namespace Taos::ProjectsApp {
+namespace Taos::FileParts {
 
 namespace {
 // A name the app will use: one path segment, nothing that climbs.
@@ -63,7 +63,7 @@ FilesEngine::FilesEngine(QObject *parent)
 
 void FilesEngine::registerTypes()
 {
-    qmlRegisterType<FilesEngine>("Taos.Projects", 1, 0, "FilesEngine");
+    qmlRegisterType<FilesEngine>("Taos.FileParts", 1, 0, "FilesEngine");
 }
 
 Taos::Client *FilesEngine::client() const { return m_client ? m_client.data() : Taos::defaultClient(); }
@@ -99,19 +99,19 @@ void FilesEngine::say(const QString &text)
     Q_EMIT noticeChanged();   // also when the words are the same: they are announced again
 }
 
-void FilesEngine::setSlug(const QString &slug)
+void FilesEngine::setLocation(const QString &location)
 {
-    if (slug == m_slug)
+    if (location == m_location)
         return;
-    const bool another = !m_slug.isEmpty();
-    m_slug = slug;
-    if (another) {   // nothing of the last project follows
+    const bool another = !m_location.isEmpty();
+    m_location = location;
+    if (another) {   // nothing of the last place follows
         m_pending.clear();
         m_args.clear();
     }
     setStats({});
     say({});
-    Q_EMIT slugChanged();
+    Q_EMIT locationChanged();
     enter(another ? QString() : m_path, {});
 }
 
@@ -178,7 +178,7 @@ void FilesEngine::refresh()
 
 void FilesEngine::load()
 {
-    if (!m_active || m_slug.isEmpty() || !client())
+    if (!m_active || m_location.isEmpty() || !client())
         return;
     m_framed = false;
     watch();
@@ -189,7 +189,7 @@ void FilesEngine::load()
 void FilesEngine::list()
 {
     const int gen = m_gen;
-    Taos::Files(client()).list(u"project:"_s + m_slug, m_path)->then(this, [this, gen](const Taos::Result &r) {
+    Taos::Files(client()).list(m_location, m_path)->then(this, [this, gen](const Taos::Result &r) {
         if (gen != m_gen || !m_active)
             return;
         if (r.ok()) {
@@ -219,7 +219,7 @@ void FilesEngine::watch()
     if (!m_path.isEmpty())
         query.insert(u"path"_s, m_path);
     const int gen = m_gen;
-    m_stream = client()->openStream(Taos::Files::watchPath(u"project:"_s + m_slug), query, this);
+    m_stream = client()->openStream(Taos::Files::watchPath(m_location), query, this);
     connect(m_stream, &Taos::EventStream::eventReceived, this,
             [this, gen](const QString &event, const QString &, const QJsonValue &data) {
                 if (gen != m_gen)
@@ -398,20 +398,23 @@ QVariantList FilesEngine::crumbs() const
 
 void FilesEngine::fetchStats()
 {
-    if (!m_active || m_slug.isEmpty() || !client())
+    if (!m_active || m_location.isEmpty() || !client())
         return;
-    const QString slug = m_slug;
-    Taos::Files(client()).stats(u"project:"_s + slug)->then(this, [this, slug](const Taos::Result &r) {
-        if (slug != m_slug)
+    const QString location = m_location;
+    Taos::Files(client()).stats(location)->then(this, [this, location](const Taos::Result &r) {
+        if (location != m_location)
             return;
         const QJsonObject o = r.value.toObject();
         if (!r.ok() || !o.value(u"total_files"_s).isDouble() || !o.value(u"total_size"_s).isDouble()) {
-            setStats(u"Project size unknown"_s);
+            QString noun = m_placeName.section(u' ', -1);   // "this project" -> "Project size unknown"
+            if (!noun.isEmpty())
+                noun[0] = noun.at(0).toUpper();
+            setStats(u"%1 size unknown"_s.arg(noun));
             return;
         }
         const int n = o.value(u"total_files"_s).toInt();
-        setStats(u"%1 in this project, %2"_s.arg(n == 1 ? u"1 file"_s : u"%1 files"_s.arg(n),
-                                                 sizeText(o.value(u"total_size"_s).toDouble())));
+        setStats(u"%1 in %2, %3"_s.arg(n == 1 ? u"1 file"_s : u"%1 files"_s.arg(n), m_placeName,
+                                       sizeText(o.value(u"total_size"_s).toDouble())));
     });
 }
 
@@ -458,9 +461,9 @@ void FilesEngine::openPending()
     Q_EMIT selectionChanged();
 }
 
-} // namespace Taos::ProjectsApp
+} // namespace Taos::FileParts
 
 namespace {
-void registerFilesTypes() { Taos::ProjectsApp::FilesEngine::registerTypes(); }
+void registerFilesTypes() { Taos::FileParts::FilesEngine::registerTypes(); }
 }
 Q_COREAPP_STARTUP_FUNCTION(registerFilesTypes)

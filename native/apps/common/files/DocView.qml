@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
-import Taos.Projects 1.0
+import Taos.FileParts 1.0
 import Taos.Apps 1.0
 
 // The document reader: covers the Files page while a document is open. The outline sits beside the text where
@@ -13,6 +13,8 @@ FocusScope {
     readonly property bool ready: true
     property var engine
     property var context
+    /// The place read from; the engine's, unless the page says otherwise.
+    property string location: engine ? engine.location : ""
     property bool narrow: false
     property bool active: false
     property var entry
@@ -40,9 +42,9 @@ FocusScope {
     DocEngine {
         id: docs
         objectName: "docEngine"
-        slug: view.context ? view.context.slug : ""
-        // another project, or none: the open document was the other one's
-        onSlugChanged: if (view.shown) view.close()
+        location: view.location
+        // another place, or none: the open document was the other one's
+        onLocationChanged: if (view.shown) view.close()
         monoFamily: Look.monoFamily
         colours: ({ text: Look.text, secondary: Look.textSecondary, link: Look.accent,
                     codeGround: Look.tint(Look.text, 0.07), line: Look.tint(Look.text, 0.22) })

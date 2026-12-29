@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Dialogs as D
 import QtQuick.Layouts
-import Taos.Projects 1.0
+import Taos.FileParts 1.0
 import Taos.Apps 1.0
 
 // Putting files into the folder shown: Upload opens the system picker (several files at once), and files dropped on
@@ -21,15 +21,16 @@ Item {
     property bool active: false
     property var entry
     readonly property var uploads: Uploads
-    readonly property string slug: context && context.state === "ready" ? context.slug : ""
-    readonly property bool usable: active && slug !== "" && !!engine && engine.state === "ready"
+    readonly property string location: engine ? engine.location : ""
+    readonly property bool usable: active && location !== "" && engine.state === "ready"
 
     /// Queue these urls (the picker's or a drop's) for the folder shown, or for \a folder.
     function add(urls) { return root.addTo(root.engine ? root.engine.path : "", urls) }
     function addTo(folder, urls) {
         if (!root.usable)
             return 0
-        return root.uploads.add(root.slug, folder, urls)
+        root.uploads.placeName = root.engine.placeName
+        return root.uploads.add(root.location, folder, urls)
     }
 
     // ---- where the parts go on the page ---------------------------------------------------------
@@ -79,7 +80,7 @@ Item {
         enabled: root.usable
         glyph: "upload"
         text: root.narrow ? "" : qsTr("Upload")
-        accessibleName: qsTr("Upload files to %1").arg(root.engine && root.engine.path !== "" ? root.engine.path : qsTr("the project"))
+        accessibleName: qsTr("Upload files to %1").arg(root.engine && root.engine.path !== "" ? root.engine.path : qsTr("the %1").arg(root.engine ? root.engine.placeName.replace("this ", "") : "folder"))
         implicitWidth: root.narrow ? Look.minHit : implicitContentWidth + 24
         implicitHeight: root.narrow ? Look.minHit : 34
         onClicked: picker.open()
