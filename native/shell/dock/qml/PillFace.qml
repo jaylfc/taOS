@@ -63,6 +63,10 @@ Item {
         focusedActionIndex = cardLoader.item ? cardLoader.item.firstStop() : 0
     }
 
+    function openRest() {
+        if (hasPill && Pill.decisionsWaiting) Dock.openDecisionsApp()
+        else openCard()
+    }
     function activatePrimary() {
         if (!hasPill) return
         if (cardShown && cardLoader.item) {
@@ -70,7 +74,9 @@ Item {
             if (list.length > 0) list[Math.max(0, Math.min(focusedActionIndex, list.length - 1))].activated()
         } else if (kind === "media" && (locked || vertical)) {
             Pill.mediaControl("playpause")
-        } else if (kind === "rest" || kind === "media" || kind === "timer" || kind === "timer_end") {
+        } else if (kind === "rest") {
+            openRest()
+        } else if (kind === "media" || kind === "timer" || kind === "timer_end") {
             openCard()
         } else if (kind === "question") {
             if (questionReadable) {
@@ -166,6 +172,12 @@ Item {
         visible: pf.vertical
         anchors.fill: parent
         PillGlyph {
+            objectName: "pillSideGlyph"
+            readonly property bool resting: pf.hasPill && pf.kind === "rest"
+            Accessible.role: resting && !pf.locked ? Accessible.Button : Accessible.StaticText
+            Accessible.name: resting ? Pill.restText : ""
+            Accessible.ignored: !resting
+            Accessible.onPressAction: if (resting && !pf.locked) pf.openRest()
             anchors.centerIn: parent
             svgPath: pf.kind === "volume" ? (pf.hasPill && Pill.muted ? pf.sndMutedPath : pf.sndPath)
                    : pf.kind === "brightness" ? pf.sunPath
@@ -173,7 +185,8 @@ Item {
                    : pf.kind === "media" ? "M9 18V5l10-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM19 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"
                    : (pf.kind === "timer" || pf.kind === "timer_end") ? "M12 6a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 10v4l2.5 2M9.5 2h5"
                    : pf.bellPath
-            color: pf.kind === "question" ? Theme.accent : (pf.kind === "rest" ? pf.mutedInk : pf.ink)
+            color: pf.kind === "question" || (pf.kind === "rest" && pf.hasPill && Pill.decisionsWaiting) ? Theme.accent
+                   : pf.kind === "rest" ? pf.mutedInk : pf.ink
         }
     }
 

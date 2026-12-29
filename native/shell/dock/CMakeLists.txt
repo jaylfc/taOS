@@ -21,7 +21,7 @@ add_library(taosdock_core STATIC
     src/dockipc.cpp src/dockipc.h src/dockvalues.h
     src/livesources.cpp src/livesources.h
     src/decisioncount.cpp src/decisioncount.h
-    src/pillclient.cpp src/pillclient.h
+    src/pillclient.cpp src/pillclient_rest.cpp src/pillclient.h
     src/dockmetrics.cpp src/dockmetrics_limits.cpp src/dockmetrics.h src/controllerrequest.h
     src/ailimits.cpp src/ailimits.h src/ailimits_pace.cpp src/ailimits_pace.h src/limitswarn.cpp src/limitswarn.h
     src/quicktools.cpp src/quicktools.h
@@ -278,6 +278,14 @@ target_include_directories(test_dockpill PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../
 target_compile_definitions(test_dockpill PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
     TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../bar/qml" TAOS_DBUS_DAEMON="dbus-daemon")
 add_test(NAME test_dockpill COMMAND test_dockpill)
+
+qt_add_executable(test_dockpillwaiting tests/test_dockpillwaiting.cpp)
+target_link_libraries(test_dockpillwaiting PRIVATE taosdock_core taosbar_core taospilld_core Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)
+target_include_directories(test_dockpillwaiting PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../bar/tests)
+target_compile_definitions(test_dockpillwaiting PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+    TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_DBUS_DAEMON="dbus-daemon")
+add_test(NAME test_dockpillwaiting COMMAND test_dockpillwaiting)
+set_tests_properties(test_dockpillwaiting PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C;QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1" TIMEOUT 120)
 set_tests_properties(test_dockpill PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
 
 qt_add_executable(test_dockmedia tests/test_dockmedia.cpp ../pilld/tests/fakeplayer.h)

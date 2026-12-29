@@ -71,7 +71,7 @@ void ControllerFeed::start()
         const double offset = serverNow > 0 ? serverNow - nowS() : 0;
         m_newsSince = (m_lostAt > 0 ? qMax(m_lostAt, nowS() - kMaxGapS) : nowS()) + offset - kReplaySlackS;
         setStreaming(true);
-        withPerson([this] { reconcile(); }); // a closing event may have been missed
+        withPerson([this] { reconcile(); fetchOpen(); }); // a closing event, or a question, may have been missed
     });
     connect(m_sse.get(), &SseStream::closed, this, [this] {
         if (m_streaming)
@@ -183,6 +183,7 @@ void ControllerFeed::onNotification(const QJsonObject &row)
     json[u"app"_s] = u"Decisions"_s;
     json[u"app_key"_s] = u"decisions"_s;
     json[u"desktop_entry"_s] = u"my.taos.decisions"_s;
+    m_offered.insert(decisionId);
     if (const qint64 rowId = row[u"id"_s].toInteger()) {
         m_bellRows[decisionId].append(rowId);
         if (m_bellRows.size() > kMaxSeen)

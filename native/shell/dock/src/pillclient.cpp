@@ -96,6 +96,7 @@ void PillClient::onServiceRegistered(const QString &) {
 void PillClient::onServiceUnregistered(const QString &) {
     const bool wasConnected = m_connected;
     m_connected = false;
+    m_lockKnown = false;
     m_open = false;
     const bool cleared = clearItem();
     if (wasConnected && !cleared) emit changed();
@@ -106,27 +107,6 @@ void PillClient::onItemsChanged(const QString &json) {
     m_connected = true;
     applyItemsJson(json);
     if (!wasConnected && m_kind == QLatin1String("rest")) emit changed();
-}
-
-void PillClient::onLockedChanged(bool locked) {
-    setLockedState(locked);
-}
-
-void PillClient::setLockedState(bool locked) {
-    if (m_locked == locked) return;
-    m_locked = locked;
-    m_copyFailed = false;
-    if (locked) {
-        // Drop the words at once: the filtered list from taos-pilld arrives a moment later.
-        m_open = false;
-        m_title.clear();
-        m_body.clear();
-        m_appName.clear();
-        m_actions.clear();
-        m_timer.clear();
-        for (const char *key : {"title", "artist", "artUrl", "appName", "icon"}) m_media.remove(QLatin1String(key));
-    }
-    emit changed();
 }
 
 bool PillClient::clearItem() {

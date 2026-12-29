@@ -78,6 +78,8 @@ void ControllerFeed::markRead(const QString &decisionId)
 
 void ControllerFeed::reconcile()
 {
+    if (m_unfetched)
+        fetchOpen();
     QSet<QString> open(m_byDecision.keyBegin(), m_byDecision.keyEnd());
     for (const QString &decisionId : m_bellRows.keys())
         open.insert(decisionId);

@@ -173,6 +173,12 @@ void DockController::openActivityApp() {
     else launch(QStringLiteral("my.taos.dashboard"), false);
 }
 
+void DockController::openDecisionsApp() {
+    const int r = m_model.rowForKey(QStringLiteral("my.taos.decisions"));
+    if (r >= 0) activate(r);
+    else launch(QStringLiteral("my.taos.decisions"), false);
+}
+
 void DockController::openAgentsApp() {
     const int r = m_model.rowForKey(QStringLiteral("my.taos.agents"));
     if (r >= 0) perform(m_model.primaryAction(r));

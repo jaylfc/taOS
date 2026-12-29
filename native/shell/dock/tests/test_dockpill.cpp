@@ -166,6 +166,7 @@ private slots:
         QVERIFY(pillSlot != nullptr);
         auto *restLbl = findVisual(pillSlot, u"pillRestLabel"_s);
         QVERIFY(restLbl && restLbl->isVisible());
+        pill.setWaiting(0);
         QCOMPARE(restLbl->property("text").toString(), u"Nothing needs you"_s);
 
         // 2. Volume state from pilld.

@@ -104,6 +104,11 @@ Old installs keep their old ports automatically. Users never need to change port
 - **Notifications**: the bell. Agents post to it with the `notifications_write` grant.
 - Other bundled apps (Library, Channels, Secrets, Routines, Images, MCP, Guides and more); if you do not know one, guess from its name and point to Guides.
 
+## The resting pill in the native dock
+
+It says how many decisions wait; "Decisions unknown" means unknown, never none. Read them with
+`GET /api/decisions?status=pending`.
+
 ## Window previews in the native dock
 
 On the native desktop, resting the pointer on a running app in the dock shows its windows, with a close button on each;

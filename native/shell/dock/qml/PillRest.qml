@@ -9,22 +9,23 @@ Text {
     visible: !face.cardShown && (face.kind === "rest" || (face.locked && face.kind !== "volume" && face.kind !== "media"))
     anchors.centerIn: parent
     width: Math.min(implicitWidth, parent.width)
-    text: qsTr("Nothing needs you")
+    text: face.hasPill ? Pill.restText : ""
     textFormat: Text.PlainText
     elide: Text.ElideRight
     horizontalAlignment: Text.AlignHCenter
     font.family: Theme.fontStack
     font.pixelSize: face.labelPx
     font.weight: Font.Normal
-    color: face.mutedInk
+    readonly property bool goesToDecisions: face.hasPill && Pill.decisionsWaiting
+    color: goesToDecisions ? face.ink : face.mutedInk
     Accessible.role: face.locked ? Accessible.StaticText : Accessible.Button
     Accessible.name: text
-    Accessible.description: face.locked ? "" : qsTr("Opens the timer")
-    Accessible.onPressAction: if (!face.locked) face.openCard()
-    MouseArea {  // press the resting pill to start a timer
+    Accessible.description: face.locked ? "" : goesToDecisions ? qsTr("Opens Decisions") : qsTr("Opens the timer")
+    Accessible.onPressAction: if (!face.locked) face.openRest()
+    MouseArea {  // press: Decisions when something waits there, else a timer
         anchors.fill: parent
         enabled: !face.locked && !face.vertical
         cursorShape: Qt.PointingHandCursor
-        onClicked: face.openCard()
+        onClicked: face.openRest()
     }
 }

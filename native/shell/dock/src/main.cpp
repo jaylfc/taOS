@@ -131,7 +131,8 @@ int main(int argc, char **argv) {
     NotifyCountSource notifyCount;
     QObject::connect(&notifyCount, &NotifyCountSource::changed, dock.model(), &DockModel::setNotificationCount);
     if (qEnvironmentVariable("TAOS_DOCK_NOTIFY_COUNT") != QLatin1String("off")) notifyCount.start();
-    if (qEnvironmentVariable("TAOS_DOCK_NOTIFY_COUNT") != QLatin1String("off")) DecisionCountSource::attach(dock.model(), &app);
+    DecisionCountSource *decisions = nullptr;
+    if (qEnvironmentVariable("TAOS_DOCK_NOTIFY_COUNT") != QLatin1String("off")) decisions = DecisionCountSource::attach(dock.model(), &app);
 
     NmClient nm(QDBusConnection::systemBus());
     BluezClient bluez(QDBusConnection::systemBus());
@@ -154,6 +155,7 @@ int main(int argc, char **argv) {
     ToastSettings notifySettings;
     PillClient pill(QDBusConnection::sessionBus());
     dock.attachPill(&pill);
+    if (decisions) QObject::connect(decisions, &DecisionCountSource::changed, &pill, &PillClient::setWaiting);  // the icon's count
     pill.start();
     DockMetrics metrics(QDBusConnection::sessionBus());
     dock.attachMetrics(&metrics);

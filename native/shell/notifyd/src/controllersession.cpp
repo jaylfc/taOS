@@ -143,6 +143,8 @@ void ControllerFeed::forgetAccount()
     m_byChannel.clear();
     m_byDecision.clear();
     m_bellRows.clear();
+    m_offered.clear();
+    m_unfetched = false;
     m_closed.clear();
     m_closedOrder.clear();
     m_pending.clear();
