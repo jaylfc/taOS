@@ -3,6 +3,12 @@
 import type { ThemeConfig } from "@/theme/theme-config";
 import { BUILTIN_THEMES } from "@/theme/builtin-themes";
 import {
+  DEFAULT_COLOUR_THEME_ID,
+  parseColourThemeId,
+  resolveColourTheme,
+  systemSchemeQuery,
+} from "@/theme/colour-sets";
+import {
   useThemeStore,
   applyThemeConfig,
   revertTheme,
@@ -46,10 +52,33 @@ function applyThemeDefaultWallpaper(themeId: string, cfg: ThemeConfig) {
   }
 }
 
+/** The config behind a built-in theme id, a `-auto` one resolved for today. */
+export function builtinConfig(themeId: string): ThemeConfig | undefined {
+  return (resolveColourTheme(themeId) ?? BUILTIN_THEMES.find((t) => t.theme_id === themeId))?.config;
+}
+
 let _priorConfig: ThemeConfig | null = null;
+let _previewing = false;
+
+// Follow the day: one listener for the life of the page. A change of the system
+// setting only re-applies tokens; it saves nothing and moves no wallpaper.
+let _watched: MediaQueryList | null = null;
+function watchSystemScheme() {
+  if (_watched) return;
+  _watched = systemSchemeQuery();
+  _watched?.addEventListener?.("change", () => {
+    const { activeThemeId } = useThemeStore.getState();
+    if (parseColourThemeId(activeThemeId)?.choice !== "auto") return;
+    const cfg = resolveColourTheme(activeThemeId)!.config;
+    // an open preview stays; reverting it then lands on today's scheme
+    if (_previewing) _priorConfig = cfg;
+    else applyThemeConfig(cfg);
+  });
+}
 
 export function previewTheme(cfg: ThemeConfig, priorCfg: ThemeConfig | null) {
   _priorConfig = priorCfg;
+  _previewing = true;
   applyThemeConfig(cfg);
 }
 
@@ -57,19 +86,22 @@ export function revertPreview() {
   if (_priorConfig) applyThemeConfig(_priorConfig);
   else revertTheme();
   _priorConfig = null;
+  _previewing = false;
 }
 
 // Re-apply the persisted active theme at app boot. Best-effort: any failure
-// (network, missing pref, unknown theme) leaves the default theme in place.
+// (network, unreadable pref, unknown theme) leaves what is on the page. A pref
+// that reads fine and names nothing means the person never chose: they get
+// Graphite dark, and nothing is written for them.
 export async function restoreActiveTheme(): Promise<void> {
   try {
     const res = await fetch("/api/preferences/themes", { credentials: "include" });
     if (!res.ok) return;
     const pref = (await res.json()) as { active_theme_id?: string } | null;
-    const themeId = pref?.active_theme_id;
-    if (!themeId || themeId === "default") return;
+    const themeId = pref?.active_theme_id || DEFAULT_COLOUR_THEME_ID;
+    watchSystemScheme();
 
-    let cfg: ThemeConfig | undefined = BUILTIN_THEMES.find((t) => t.theme_id === themeId)?.config;
+    let cfg = builtinConfig(themeId);
     if (!cfg) {
       const tRes = await fetch("/api/themes", { credentials: "include" });
       if (tRes.ok) {
@@ -101,8 +133,15 @@ export async function restoreActiveTheme(): Promise<void> {
   }
 }
 
-export function keepTheme(themeId: string, cfg: ThemeConfig) {
+/** Makes a theme the person's choice. A colour set is applied here and leaves
+ *  the wallpaper alone; any other theme has already been previewed on the page.
+ *  Resolves false when the choice could not be saved. */
+export function keepTheme(themeId: string, cfg = builtinConfig(themeId)!): Promise<boolean> {
   _priorConfig = null;
+  _previewing = false;
+  watchSystemScheme();
+  const colourSet = Boolean(cfg.colourSet);
+  if (colourSet) applyThemeConfig(cfg);
   useThemeStore.setState({
     activeThemeId: themeId,
     themeDefaultWallpaper: {
@@ -116,12 +155,12 @@ export function keepTheme(themeId: string, cfg: ThemeConfig) {
         : {}),
     },
   });
-  applyThemeDefaultWallpaper(themeId, cfg);
+  if (!colourSet) applyThemeDefaultWallpaper(themeId, cfg);
   // persist active theme id
-  void fetch("/api/preferences/themes", {
+  return fetch("/api/preferences/themes", {
     method: "PUT",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ active_theme_id: themeId }),
-  }).catch(() => {});
+  }).then((r) => r.ok, () => false);
 }

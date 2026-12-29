@@ -10,7 +10,7 @@ export interface BuiltinTheme {
 // The taOS Light token set, defined once so the light wallpaper themes (Fjord
 // Light, Dune Light) can carry exactly these tokens and change only the accent
 // family. Keeping one copy means the light themes cannot drift from taOS Light.
-const LIGHT_TOKENS: Record<string, string> = {
+export const LIGHT_TOKENS: Record<string, string> = {
   // Cool off-white window body and a slightly deeper sidebar layer.
   "--color-shell-bg": "#f4f5f7",
   "--color-shell-bg-deep": "#e9ebef",

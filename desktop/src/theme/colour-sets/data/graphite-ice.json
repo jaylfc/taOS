@@ -1,0 +1,70 @@
+{
+  "id": "graphite-ice",
+  "name": "Graphite + Ice",
+  "description": "Graphite with a cool ice-blue accent.",
+  "variants": [
+    "dark",
+    "light"
+  ],
+  "swatches": {
+    "dark": [
+      "#181A1F",
+      "#21242B",
+      "#7FB2FF"
+    ],
+    "light": [
+      "#EBEBEC",
+      "#F5F5F6",
+      "#1F5FD1"
+    ]
+  },
+  "colors": {
+    "dark": {
+      "ground": "#181A1F",
+      "surface": "#21242B",
+      "raised": "#2A2E37",
+      "stroke": "#FFFFFF14",
+      "hairline": "#FFFFFF14",
+      "text": "#ECEEF2",
+      "textSecondary": "#A6ACB8",
+      "textTertiary": "#A0A7B5",
+      "accent": "#7FB2FF",
+      "accentText": "#111318",
+      "warning": "#E2B15B",
+      "danger": "#EB7B73",
+      "ok": "#62C58E",
+      "series1": "#ECEEF2A6",
+      "series2": "#ECEEF24D",
+      "selection": "#7FB2FF24",
+      "focusRing": "#7FB2FF",
+      "live": "#7FB2FF",
+      "track": "#FFFFFF14",
+      "scrollbar": "#FFFFFF38"
+    },
+    "light": {
+      "ground": "#EBEBEC",
+      "surface": "#F5F5F6",
+      "raised": "#FAFAFA",
+      "stroke": "#00000017",
+      "hairline": "#00000017",
+      "text": "#161617",
+      "textSecondary": "#55555A",
+      "textTertiary": "#606065",
+      "accent": "#1F5FD1",
+      "accentText": "#F5F5F6",
+      "warning": "#8A5E00",
+      "danger": "#B3392F",
+      "ok": "#2B7650",
+      "series1": "#161617A6",
+      "series2": "#1616174D",
+      "selection": "#1F5FD11A",
+      "focusRing": "#1F5FD1",
+      "live": "#1F5FD1",
+      "track": "#0000000F",
+      "scrollbar": "#00000038"
+    }
+  },
+  "motion": {
+    "reduce": false
+  }
+}

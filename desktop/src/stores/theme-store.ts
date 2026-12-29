@@ -496,6 +496,7 @@ export function applyThemeConfig(cfg: ThemeConfig) {
   }
   const scheme = schemeFromBg(cfg.tokens?.["--color-shell-bg"]);
   root.dataset.scheme = scheme;
+  if (cfg.colourSet) root.dataset.colourSet = cfg.colourSet;
   useThemeStore.setState({ structure: cfg.structure || {}, effects: cfg.effects || [], scheme });
   forceCompositingRepaint();
 }
@@ -505,6 +506,7 @@ export function revertTheme(opts?: { silent?: boolean }) {
   for (const k of _applied) root.style.removeProperty(k);
   _applied = [];
   root.dataset.scheme = "dark"; // base shell is dark
+  delete root.dataset.colourSet;
   useThemeStore.setState({ structure: {}, effects: [], scheme: "dark" });
   // Skip when called from applyThemeConfig (which repaints once after applying
   // the new tokens) so a theme switch does not force two reflows.
@@ -522,4 +524,4 @@ export function resolveWallpaper(): string {
 }
 
 // Choosing, previewing and restoring a theme (theme-choice.ts).
-export { previewTheme, revertPreview, restoreActiveTheme, keepTheme } from "@/stores/theme-choice";
+export { previewTheme, revertPreview, restoreActiveTheme, keepTheme, builtinConfig } from "@/stores/theme-choice";

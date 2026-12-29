@@ -1,0 +1,32 @@
+/* What the eight colour sets need beyond their tokens. Scoped to
+   [data-colour-set], so every older theme looks as it did. */
+
+:root[data-colour-set] {
+  scrollbar-color: var(--color-scrollbar) transparent;
+  --color-shell-bg-glass: color-mix(in srgb, var(--color-shell-bg) 72%, transparent);
+  /* the phone's window bar (MobileAppWindow), dark in every other theme */
+  --set-bar-bg: var(--color-topbar-bg);
+  --set-bar-text: var(--color-shell-text-secondary);
+  --set-bar-line: var(--color-shell-border);
+  --set-bar-close: var(--color-shell-danger);
+  --set-bar-min: var(--color-warning-text);
+}
+:root[data-colour-set][data-perf="reduced"] {
+  --color-shell-bg-glass: var(--color-shell-bg);
+}
+
+/* Many app screens write white on an accent fill. These accents are light in
+   the dark themes (and Mono's is nearly white), so the words on them take the
+   set's own on-accent colour. */
+:root[data-colour-set] [class~="bg-accent"],
+:root[data-colour-set] [class~="bg-unread"],
+:root[data-colour-set] [class~="bg-accent"] [class~="text-white"],
+:root[data-colour-set] [class~="bg-accent"][class~="text-white"],
+:root[data-colour-set] [class~="bg-unread"][class~="text-white"] {
+  color: var(--color-on-accent);
+}
+
+/* Accent words on the bare ground of a light set are under 4.5:1 as they come. */
+:root[data-colour-set][data-scheme="light"] [class~="text-accent"] {
+  color: var(--color-accent-strong);
+}

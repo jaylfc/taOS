@@ -31,13 +31,13 @@ describe("restoreActiveTheme", () => {
     expect(useThemeStore.getState().activeThemeId).toBe("light");
   });
 
-  it("is a no-op when no active theme is saved", async () => {
+  it("gives Graphite dark when no theme was ever saved", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({})));
 
     await restoreActiveTheme();
 
-    expect(document.documentElement.style.getPropertyValue("--color-accent")).toBe("");
-    expect(useThemeStore.getState().activeThemeId).toBe("default");
+    expect(document.documentElement.style.getPropertyValue("--color-accent")).toBe("#4fd8b4");
+    expect(useThemeStore.getState().activeThemeId).toBe("graphite-dark");
   });
 
   it("does not throw on fetch failure", async () => {

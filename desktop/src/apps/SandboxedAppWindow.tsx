@@ -140,6 +140,7 @@ export function SandboxedAppWindow({
   // can push updated tokens when the theme changes. The selector is minimal to
   // avoid re-renders on unrelated store updates.
   const scheme = useThemeStore((s) => s.scheme);
+  const themeId = useThemeStore((s) => s.activeThemeId); // another colour set, same scheme
 
   // Post theme tokens into the iframe for first-party apps.
   useEffect(() => {
@@ -147,7 +148,7 @@ export function SandboxedAppWindow({
     const iframe = iframeRef.current;
     if (!iframe?.contentWindow) return;
     iframe.contentWindow.postMessage({ taosTheme: readThemeTokens() }, "*");
-  }, [isFirstParty, scheme]);
+  }, [isFirstParty, scheme, themeId]);
 
   // Also post tokens once when the iframe loads (the scheme effect may fire
   // before the frame is ready on the first render).
