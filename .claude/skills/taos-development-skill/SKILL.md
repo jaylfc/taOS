@@ -299,7 +299,12 @@ time, so patching the module attribute AFTER `create_app` does nothing.
   pull in the headers glibc includes transitively (`timeval` needs `<sys/time.h>`).
 - Every test in `native/qt/tests` gets the label `foundation` by itself. The standalone Activity
   and Settings builds list those tests without building them, so their run leaves the label out
-  (`ctest -LE '^foundation$'`). A new shared test needs nothing in the workflow.
+  (`build-activity:foundation` in the workflow). A new shared test needs nothing in the workflow.
+- The `apps` job runs those tests in two halves side by side (`native/ci/ctest-halves.sh`), so a
+  native test must not depend on another test, use a fixed port or a fixed path in `/tmp`. The
+  script gives each half its own runtime, config, cache, data and temp folders and fails unless
+  every test ran. `native/ci/shots.sh` draws three apps at a time for the same reason: the job has
+  a limit of 60 minutes.
 - **Gate integrity** (`.github/workflows/gate-integrity.yml`, implementation in
   `scripts/check_gate_integrity.py`): because each `pull_request` gate checks
   out the PR merge ref and runs its checker FROM that checkout, a PR can edit

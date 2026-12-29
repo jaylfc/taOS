@@ -143,6 +143,11 @@ asks the account service and calls `Session::useBearerToken()`. No app changes.
 [taos-client-ffi](../taos-client-ffi/README.md). Keys are write only; an app clears its field and its string as soon as
 `Secrets::create` or `replace` has returned the Reply.
 
+## Routines
+
+`Taos::Routines` (`taosqt/api.h`) wraps the `routines.*` ops of
+[taos-client-ffi](../taos-client-ffi/README.md). Every route is admin only.
+
 ## Not covered here
 
 Typed C++ structs for the rows (apps get JSON; `JsonListModel` exposes the

@@ -140,6 +140,23 @@ private:
     Client *m_c;
 };
 
+/// `/api/tasks`, the controller's routines. Admin only, reads included. Schedules are cron text in UTC.
+class TAOSQT_EXPORT Routines
+{
+public:
+    explicit Routines(Client *c) : m_c(c) {}
+    Reply *list() const;    ///< [{id, name, agent_name, schedule, command, description, enabled, last_run, next_run}]
+    Reply *presets() const; ///< [{id, name, description, tasks}]
+    /// `fields`: {name, schedule, command, agent_name?, description?} -> {id}
+    Reply *create(const QJsonObject &fields) const;
+    /// `patch`: {name?, schedule?, command?, description?, enabled?}. The agent cannot be changed.
+    Reply *update(qint64 id, const QJsonObject &patch) const;
+    Reply *remove(qint64 id) const;
+    Reply *applyPreset(qint64 id, const QString &agent) const; ///< -> {tasks_created}
+private:
+    Client *m_c;
+};
+
 /// Projects and kanban cards (`/api/projects/...`, routes of tinyagentos/routes/projects.py). Session callers
 /// name the actor in claim, release, close and comment (`claimer_id` and friends: the person's id from
 /// `auth.me`). Cards are the controller's JSON (see taos-client `projects::Task`).
