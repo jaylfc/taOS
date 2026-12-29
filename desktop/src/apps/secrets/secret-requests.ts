@@ -83,3 +83,10 @@ async function readError(res: Response, fallback: string): Promise<string> {
 export function hideValue(secrets: Secret[], name: string): Secret[] {
   return secrets.map((s) => (s.name === name ? { ...s, value: MASKED, revealed: false } : s));
 }
+
+/** Starts a new round for `name`: every answer of an earlier round is now stale. Returns whether this round is still the newest. */
+export function newRound(rounds: Map<string, number>, name: string): () => boolean {
+  const round = (rounds.get(name) ?? 0) + 1;
+  rounds.set(name, round);
+  return () => rounds.get(name) === round;
+}

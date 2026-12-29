@@ -155,6 +155,25 @@ describe("SecretsApp and answers whose body is late", () => {
     expect(screen.getByText("OPENAI_API_KEY")).toBeTruthy();
   });
 
+  it("hides the old value after an edit of a secret whose stored name has spaces around it", async () => {
+    let lists = 0;
+    serve(() => {
+      lists += 1;
+      return lists === 1 ? now([{ ...secret, name: " OPENAI_API_KEY " }]) : now({ error: "no" }, 500);
+    }, (method) => (method === "PUT" ? now({ status: "updated" }) : now({ value: "stale-old-value" })));
+    render(<SecretsApp windowId="win-1" />);
+    await settle();
+    fireEvent.click(screen.getByLabelText(/reveal\s+openai_api_key/i));
+    await settle();
+    expect(screen.getByText("stale-old-value")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText(/edit\s+openai_api_key/i));
+    await settle();
+    fireEvent.change(screen.getByLabelText(/^(new )?value/i), { target: { value: "new-value" } });
+    fireEvent.click(screen.getByRole("button", { name: /^(save|update)/i }));
+    await settle();
+    expect(screen.queryByText("stale-old-value")).toBeNull();
+  });
+
   it("a refused delete whose reason never arrives frees the dialog after the deadline", async () => {
     serve(() => now([secret]), (_method, init) => answer(stalled(init), 403));
     render(<SecretsApp windowId="win-1" />);

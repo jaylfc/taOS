@@ -9,7 +9,7 @@ import { withCsrf } from "@/lib/csrf";
 import { AddEditDialog, MASKED } from "./secrets/AddEditDialog";
 import { SecretsMobileList } from "./secrets/SecretsMobileList";
 import { SecretsTable } from "./secrets/SecretsTable";
-import { clearAuditStateFor, isInvalidSecretName, INVALID_SECRET_NAME_MESSAGE, hideValue, sendSecretMutation } from "./secrets/secret-requests";
+import { clearAuditStateFor, isInvalidSecretName, INVALID_SECRET_NAME_MESSAGE, hideValue, newRound, sendSecretMutation } from "./secrets/secret-requests";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -217,9 +217,7 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
 
   const fetchAudit = async (secret: Secret) => {
     if (!secret.id) return;
-    const gen = (auditGenRef.current.get(secret.name) ?? 0) + 1;
-    auditGenRef.current.set(secret.name, gen);
-    const isCurrent = () => auditGenRef.current.get(secret.name) === gen;
+    const isCurrent = newRound(auditGenRef.current, secret.name);
     setAuditLoading(secret.name);
     setAuditErrors((prev) => {
       if (!prev.has(secret.name)) return prev;
@@ -281,9 +279,7 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
 
     // Per-name reveal generation: a late answer for a deleted (or recreated)
     // secret is ignored instead of writing into the list.
-    const gen = (revealGenRef.current.get(name) ?? 0) + 1;
-    revealGenRef.current.set(name, gen);
-    const isCurrent = () => revealGenRef.current.get(name) === gen;
+    const isCurrent = newRound(revealGenRef.current, name);
 
     try {
       const res = await fetch(`/api/secrets/${encodeURIComponent(name)}`, {
@@ -343,8 +339,8 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
       // Invalidate any in-flight reveal and audit fetch for this name, and
       // drop the cached audit panel state, so a secret recreated with the
       // same name does not inherit the deleted secret's late answers.
-      revealGenRef.current.set(name, (revealGenRef.current.get(name) ?? 0) + 1);
-      auditGenRef.current.set(name, (auditGenRef.current.get(name) ?? 0) + 1);
+      newRound(revealGenRef.current, name);
+      newRound(auditGenRef.current, name);
       clearAuditStateFor(name, {
         setAuditOpenFor,
         setAuditLoading,
@@ -410,8 +406,9 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
         return;
       }
       // What was shown, or is still on its way, is the value from before this save.
-      revealGenRef.current.set(secret.name, (revealGenRef.current.get(secret.name) ?? 0) + 1);
-      setSecrets((prev) => hideValue(prev, secret.name));
+      const stored = dialog.editing?.name ?? secret.name;
+      newRound(revealGenRef.current, stored);
+      setSecrets((prev) => hideValue(prev, stored));
       setDialog({ open: false, editing: null });
       setDialogError(null);
       await fetchSecrets();
