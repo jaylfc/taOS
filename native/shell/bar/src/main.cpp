@@ -13,6 +13,7 @@
 #include <QTimer>
 #include <QtQml>
 #include <csignal>
+#include <memory>
 #include <cstdio>
 #include <unistd.h>
 
@@ -23,6 +24,7 @@
 #include "baripc.h"
 #include "soundengine.h"
 #include "toastsettings.h"
+#include "appmenu/appmenucontroller.h"
 #include "battery.h"
 #include "brightness.h"
 #include "pulsebackend.h"
@@ -33,6 +35,7 @@
 #include "pluginfaces.h"
 #include "dialoghost.h"
 #include "focuskey.h"
+#include "glassregion.h"
 #include "lockwatch.h"
 #include "pairingcontroller.h"
 #include "launcher.h"
@@ -211,6 +214,18 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Battery", &battery);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Launcher", &launcher);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "SystemMenu", &systemMenu);
+
+    // The focused window's app in the bar. The phone shows none of it.
+    std::unique_ptr<WindowTracker> windows;
+    std::unique_ptr<AppMenuController> appMenu;
+    if (!GlassRegion::isPhoneProfile()) {
+        windows = std::make_unique<WindowTracker>(QDBusConnection::sessionBus());
+        appMenu = std::make_unique<AppMenuController>(windows.get());
+        appMenu->setLockProbe([&lockWatch] { return lockWatch.locked(); });
+        QObject::connect(&lockWatch, &Taos::Pairing::LockWatch::lockedChanged, appMenu.get(), &AppMenuController::update);
+        windows->start();
+    }
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "AppMenu", appMenu.get());
 
     BarManager::Options o;
     o.height = height;

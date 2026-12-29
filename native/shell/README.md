@@ -31,10 +31,10 @@ namespace `taos-bar`), one per output. Bars are created and destroyed as
 outputs appear and disappear.
 
 Left to right: the **taOS** button (runs the launcher command, default `foot`,
-as a detached process: a stand-in until the launcher exists); an empty,
-fixed-width slot reserved for the focused window's app name and group chip
-(`focusedAppName` / `focusedGroup` in `bar/qml/Bar.qml`; nothing is drawn
-while empty, so the layout does not move when it fills); then on the right
+as a detached process: a stand-in until the launcher exists); the name of the
+focused window's app (`bar/src/appmenu`: the window list of the KWin window
+bridge; "Desktop" when no window is focused; nothing for a private window, while
+locked, while the lock state is unknown or without a bridge); then on the right
 network state, volume, battery (only when one exists), date and clock.
 The volume item takes the scroll wheel to change the output volume; that
 handler is a plain WheelHandler (no hover state of its own), and the item's

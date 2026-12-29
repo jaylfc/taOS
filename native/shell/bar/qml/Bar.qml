@@ -15,8 +15,8 @@ Item {
     readonly property int sidePadding: Math.round((12) * Theme.spacingFactor)
     readonly property int itemSpacing: Math.round((4) * Theme.spacingFactor)
 
-    // Filled later by the window tracker: focused app name and its group chip.
-    property string focusedAppName: ""
+    // The focused window's app name (AppMenu); its group chip comes later.
+    property string focusedAppName: typeof AppMenu !== "undefined" && AppMenu !== null ? AppMenu.appName : ""
     property string focusedGroup: ""
 
     implicitWidth: 1920
@@ -89,10 +89,11 @@ Item {
                 width: parent.width
                 elide: Text.ElideRight
                 text: root.focusedAppName
+                textFormat: Text.PlainText
                 color: Theme.text
                 font.family: root.fontFamily
                 font.pixelSize: Theme.fontSize
-                font.weight: Font.Medium
+                font.weight: Font.DemiBold
                 renderType: Text.NativeRendering
             }
             // Group chip goes here later (app-model section 10); nothing is drawn while empty.

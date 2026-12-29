@@ -20,7 +20,9 @@ add_library(taosbar_core STATIC
     src/launcher.cpp src/launcher.h
     src/systemmenu.cpp src/systemmenu.h src/systemdeps.cpp src/systemdeps.h src/systemrecent.cpp
     src/systempower.cpp src/systemupdates.cpp src/systemforcequit.cpp
-    src/workspaces.cpp src/workspaces.h)
+    src/workspaces.cpp src/workspaces.h
+    src/appmenu/windowtracker.cpp src/appmenu/windowtracker.h src/appmenu/appinfo.cpp src/appmenu/appinfo.h
+    src/appmenu/appmenucontroller.cpp src/appmenu/appmenucontroller.h)
 target_include_directories(taosbar_core PUBLIC src)
 target_link_libraries(taosbar_core PUBLIC taos_common taosdisplay_core Qt6::Core Qt6::Gui Qt6::DBus Qt6::Network PkgConfig::PULSE)
 target_compile_definitions(taosbar_core PUBLIC TAOS_BAR_VERSION="${PROJECT_VERSION}")
@@ -144,6 +146,10 @@ foreach(t test_nmclient test_bluezclient test_systempower)
     target_compile_definitions(${t} PRIVATE TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}")
 endforeach()
 target_compile_definitions(test_theme PRIVATE TAOS_BAR_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" TAOS_COMMON_DIR="${TAOS_COMMON_DIR}" TAOS_DISPLAY_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/../display/tests/fixtures")
+
+taos_bar_test(test_appmenu)
+target_link_libraries(test_appmenu PRIVATE Qt6::DBus)
+target_compile_definitions(test_appmenu PRIVATE TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}")
 
 # The real SystemMenu.qml over faked system calls.
 qt_add_executable(test_systemmenu_qml tests/test_systemmenu_qml.cpp tests/fakeaudio.h src/menuhost.cpp src/menuhost.h)
