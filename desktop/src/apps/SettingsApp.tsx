@@ -130,7 +130,7 @@ const SECTIONS: SectionDef[] = [
   { id: "accessibility", label: "Accessibility", icon: Accessibility },
   { id: "desktop", label: "Desktop & Dock", icon: Monitor },
   { id: "users", label: "Users", icon: Users },
-  { id: "themes", label: "Themes", icon: Palette },
+  { id: "themes", label: "Appearance", icon: Palette },
   { id: "logs", label: "Logs", icon: ScrollText },
   { id: "notifications", label: "Notifications", icon: Bell },
   { id: "lock", label: "Lock screen", icon: Lock },

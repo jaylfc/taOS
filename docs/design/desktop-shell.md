@@ -408,6 +408,10 @@ interface Notification {
 
 Manages dark/light mode, accent colours, and wallpaper.
 
+The four colour sets of the native desktop are built in (Settings, Appearance);
+see `docs/agent-manual/repo/20-wallpapers-themes.md`. The sketch below is the
+original design, not the stored shape.
+
 ```typescript
 interface ThemeSettings {
   mode: 'dark' | 'light' | 'system';
