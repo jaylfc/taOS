@@ -30,7 +30,14 @@ export function BackupSection() {
         <div>
           <h3 className="text-sm font-medium mb-2">Create Backup</h3>
           <p className="text-xs text-shell-text-tertiary mb-3">
-            Export all agents, memory, and configuration as a backup archive.
+            Back up the configuration, the list of installed apps and the app
+            catalogue. Agent memory, chats and app data are not included.
+          </p>
+          <p className="text-xs text-shell-text-tertiary mb-3">
+            Keys and passwords are left out: provider keys, tokens, passwords,
+            webhook addresses, environment values, and keys inside addresses or
+            commands. Keep your own copy of them. When in doubt taOS leaves a
+            value out.
           </p>
           <Button size="sm" onClick={createBackup} disabled={creating}>
             <Download size={14} className={creating ? "animate-bounce" : ""} />
