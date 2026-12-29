@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { projectsApi, type Project, type ProjectMember, type ProjectElement } from "@/lib/projects";
+import { projectsApi, type Project } from "@/lib/projects";
+import { useWorkspaceData } from "./workspace/use-workspace-data";
+import { dirOf, isTab, readElementParam, readTaskParam, setElementParam, setTaskParam, TABS, type Tab } from "./workspace/url";
+export type { Tab };
 import { ProjectTaskList } from "./ProjectTaskList";
 import { ProjectMembers } from "./ProjectMembers";
 import { ProjectActivity } from "./ProjectActivity";
@@ -24,67 +27,18 @@ import styles from "./ProjectsApp.module.css";
 import { CommunityView } from "./CommunityView";
 import { ProjectLists } from "./ProjectLists";
 
-export type Tab = "workspace" | "board" | "canvas" | "tasks" | "files" | "messages" | "members" | "activity" | "decisions" | "routines" | "community" | "lists";
-const TABS: Tab[] = ["workspace", "board", "canvas", "tasks", "files", "messages", "members", "activity", "decisions", "routines", "community", "lists"];
-
-function isTab(value: string | undefined): value is Tab {
-  return value != null && (TABS as string[]).includes(value);
-}
-
-// The directory a deep-linked file lives in, used to open the Files tab in the
-// right folder. "docs/plan.md" -> "docs"; a root-level file -> "".
-function dirOf(path: string): string {
-  const i = path.lastIndexOf("/");
-  return i === -1 ? "" : path.slice(0, i);
-}
-
-interface AgentSummary {
-  id: string;
-  name: string;
-  display_name?: string;
-}
-
-function readTaskParam(): string | null {
-  if (typeof window === "undefined") return null;
-  return new URLSearchParams(window.location.search).get("task");
-}
-
-function setTaskParam(taskId: string | null) {
-  if (typeof window === "undefined") return;
-  const url = new URL(window.location.href);
-  if (taskId) url.searchParams.set("task", taskId);
-  else url.searchParams.delete("task");
-  window.history.pushState({}, "", url);
-}
-
-// The drilled-in element id rides the URL next to `task` so deep links and
-// open-in-new-window work per element (per design doc slice 3).
-function readElementParam(): string | null {
-  if (typeof window === "undefined") return null;
-  return new URLSearchParams(window.location.search).get("element");
-}
-
-function setElementParam(elementId: string | null) {
-  if (typeof window === "undefined") return;
-  const url = new URL(window.location.href);
-  if (elementId) url.searchParams.set("element", elementId);
-  else url.searchParams.delete("element");
-  window.history.pushState({}, "", url);
-}
-
 export function ProjectWorkspace({ project, onChanged, initialTab, filePath }: { project: Project; onChanged: () => void; initialTab?: string; filePath?: string }) {
   const isMobile = useIsMobile();
   const [tab, setTab] = useState<Tab>(() => (isTab(initialTab) ? initialTab : "workspace"));
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
-  const [authResolved, setAuthResolved] = useState(false);
   const [openTaskId, setOpenTaskId] = useState<string | null>(() => readTaskParam());
   const [taskRev, setTaskRev] = useState(0);
   const [createSheetOpen, setCreateSheetOpen] = useState(false);
-  const [members, setMembers] = useState<ProjectMember[]>([]);
-  const [agents, setAgents] = useState<AgentSummary[]>([]);
-  const [elements, setElements] = useState<ProjectElement[]>([]);
   const [activeElementId, setActiveElementId] = useState<string | null>(() => readElementParam());
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
+  const { currentUserId, authResolved, members, elements, setElements, agentName, memberLabel, memberOptions } = useWorkspaceData(
+    project.id,
+    (el) => { setTab(defaultTabForType(el.type)); },
+  );
   // The deep-linked document (from a notification target). Threaded into the
   // Files tab so a review link lands on the right document.
   const [deepFilePath, setDeepFilePath] = useState<string | null>(filePath ?? null);
@@ -114,57 +68,6 @@ export function ProjectWorkspace({ project, onChanged, initialTab, filePath }: {
   }));
 
   useEffect(() => {
-    let cancelled = false;
-    fetch("/auth/me")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((u) => { if (!cancelled) { if (u?.user?.id) setCurrentUserId(u.user.id); setAuthResolved(true); } })
-      .catch(() => { if (!cancelled) setAuthResolved(true); });
-    return () => { cancelled = true; };
-  }, []);
-
-  // Members + agent roster drive the header presence row (static-but-real:
-  // derived from the existing member data, not live multiplayer presence).
-  useEffect(() => {
-    let cancelled = false;
-    projectsApi.members
-      .list(project.id)
-      .then((rows) => { if (!cancelled) setMembers(Array.isArray(rows) ? rows : []); })
-      .catch(() => { if (!cancelled) setMembers([]); });
-    return () => { cancelled = true; };
-  }, [project.id]);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/agents")
-      .then((r) => (r.ok ? r.json() : []))
-      .then((rows) => { if (!cancelled && Array.isArray(rows)) setAgents(rows); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, []);
-
-  // Elements drive the overview grid and the drill-in navigation. Failure here
-  // must never break the rest of the workspace: fall back to an empty list.
-  useEffect(() => {
-    let cancelled = false;
-    projectsApi.elements
-      .list(project.id)
-      .then((rows) => {
-        if (cancelled) return;
-        const items = Array.isArray(rows) ? rows : [];
-        setElements(items);
-        // Honour a deep-linked element param once we know the valid ids.
-        const deep = readElementParam();
-        if (deep && items.some((e) => e.id === deep)) {
-          setActiveElementId(deep);
-          const el = items.find((e) => e.id === deep);
-          if (el) setTab(defaultTabForType(el.type));
-        }
-      })
-      .catch(() => { if (!cancelled) setElements([]); });
-    return () => { cancelled = true; };
-  }, [project.id]);
-
-  useEffect(() => {
     const onPop = () => {
       setOpenTaskId(readTaskParam());
       const el = readElementParam();
@@ -177,29 +80,6 @@ export function ProjectWorkspace({ project, onChanged, initialTab, filePath }: {
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, [elements]);
-
-  const agentName = useMemo(() => {
-    const byId = new Map<string, AgentSummary>();
-    for (const a of agents) byId.set(a.id, a);
-    return (id: string) => {
-      const a = byId.get(id);
-      return a ? a.display_name || a.name : id;
-    };
-  }, [agents]);
-
-  // Resolve a member/agent id to a friendly label for the element card owner
-  // chip. Members are agents, so fall back to the agent roster, then the id.
-  const memberLabel = useMemo(() => {
-    const byId = new Map<string, string>();
-    for (const m of members) byId.set(m.member_id, agentName(m.member_id));
-    for (const a of agents) byId.set(a.id, a.display_name || a.name);
-    return (id: string) => byId.get(id) ?? id;
-  }, [members, agents, agentName]);
-
-  const memberOptions = useMemo(
-    () => members.map((m) => ({ id: m.member_id, label: memberLabel(m.member_id) })),
-    [members, memberLabel],
-  );
 
   const presence = useMemo(
     () => derivePresence({ ownerInitial: "Y", members, agentName }),

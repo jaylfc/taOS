@@ -4,20 +4,20 @@ import styles from "./ProjectBoard.module.css";
 import { BoardToolbar } from "./BoardToolbar";
 import { BoardColumn } from "./BoardColumn";
 import { BoardLane } from "./BoardLane";
-import { checkApi, isWaiting } from "./checkApi";
+import { isWaiting } from "./checkApi";
 import { TaskCard } from "./TaskCard";
 import { useBoardData } from "./useBoardData";
 import { useBoardLive } from "./useBoardLive";
 import { applyFilters } from "./boardFiltering";
 import { groupByAssignee, groupByLabel, groupByParent, groupByPriority } from "./boardGrouping";
-import { dndAction } from "./boardDnd";
+import { MOBILE_COLUMNS, MOVE_LABEL, PERSIST_KEY, VALID_GROUPS, VALID_VIEWS, columnOf, type ColStatus } from "./columns";
+import { useBoardMoves } from "./use-board-moves";
 import { EMPTY_FILTERS } from "./types";
 import type { Filters, GroupBy, Task, ViewMode } from "./types";
 import { projectsApi } from "../../../lib/projects";
-import type { ProjectTask } from "../../../lib/projects";
 import { useIsMobile } from "../../../hooks/use-is-mobile";
 import { MobileBoardCarousel } from "../mobile/MobileBoardCarousel";
-import type { BoardColumn as MobileBoardColumn, BoardTask } from "../mobile/MobileBoardCarousel";
+import type { BoardTask } from "../mobile/MobileBoardCarousel";
 
 export interface ProjectBoardProps {
   projectId: string;
@@ -30,28 +30,6 @@ export interface ProjectBoardProps {
    *  is hidden (the element is the active filter). Used by element drill-in. */
   elementId?: string | null;
 }
-
-const PERSIST_KEY = (pid: string) => `taos.projects.${pid}.board`;
-// "timeline" is reserved in the toolbar but not implemented; only persist
-// modes that actually render to avoid `lanes!` blowing up on rehydrate.
-const VALID_VIEWS: ViewMode[] = ["lanes", "kanban"];
-const VALID_GROUPS: GroupBy[] = ["assignee", "parent", "label", "priority"];
-const MOBILE_COLUMNS: ReadonlyArray<MobileBoardColumn> = [
-  { id: "ready", label: "Ready" },
-  { id: "claimed", label: "Claimed" },
-  { id: "check", label: "To check" },
-  { id: "closed", label: "Closed" },
-  { id: "quarantined", label: "Quarantined" },
-  { id: "parked", label: "Parked" },
-];
-type ColStatus = "ready" | "claimed" | "check" | "closed" | "quarantined" | "parked";
-
-// A waiting card stays "claimed" on the server; on the board it has its own
-// column and is not counted under Claimed as well.
-const columnOf = (t: Task): ColStatus =>
-  isWaiting(t) ? "check" : t.status === "open" ? "ready" : (t.status as ColStatus);
-
-const MOVE_LABEL: Partial<Record<ColStatus, string>> = { check: "To check" };
 
 export function ProjectBoard({ projectId, currentUserId, onOpenTask, onTaskEvent, isLead, elementId }: ProjectBoardProps) {
   const [viewMode, setViewMode] = useState<ViewMode>("lanes");
@@ -135,41 +113,7 @@ export function ProjectBoard({ projectId, currentUserId, onOpenTask, onTaskEvent
     e.dataTransfer.setData("text/plain", task.id);
   };
 
-  const dispatchDnd = async (taskId: string, columnStatus: ColStatus, laneKey?: string) => {
-    if (columnStatus === "quarantined" || columnStatus === "parked") return;
-    const task = tasks.find(t => t.id === taskId);
-    if (!task) return;
-    const result = dndAction({
-      task,
-      target: { columnStatus, laneKey, groupBy: viewMode === "lanes" ? groupBy : undefined },
-      viewMode,
-      currentUserId,
-    });
-    if ("blocked" in result) {
-      window.alert(result.blocked);
-      return;
-    }
-    const snapshot = tasks;
-    for (const c of result.calls) {
-      try {
-        switch (c.kind) {
-          case "claim": await projectsApi.tasks.claim(projectId, c.taskId, c.claimerId); break;
-          case "release": await projectsApi.tasks.release(projectId, c.taskId, c.releaserId); break;
-          case "close": await projectsApi.tasks.close(projectId, c.taskId, c.closedBy); break;
-          case "to_check": await checkApi.mark(projectId, c.taskId); break;
-          case "send_back": await checkApi.sendBack(projectId, c.taskId); break;
-          case "update": await projectsApi.tasks.update(projectId, c.taskId, c.patch as Partial<ProjectTask>); break;
-        }
-      } catch (err) {
-        console.error("DnD call failed", err);
-        setTasks(snapshot);
-        window.alert("Could not move card: reverted.");
-        return;
-      }
-    }
-    const moved = tasks.find(t => t.id === taskId);
-    if (moved) setAnnouncement(`Moved ${moved.title} to ${MOVE_LABEL[columnStatus] ?? columnStatus}`);
-  };
+  const dispatchDnd = useBoardMoves({ projectId, currentUserId, tasks, setTasks, viewMode, groupBy, announce: setAnnouncement });
 
   const renderCard = (t: Task, drag = true) => {
     const handleUnquarantine = async () => {

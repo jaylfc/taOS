@@ -1,0 +1,54 @@
+import { dndAction } from "./boardDnd";
+import { checkApi } from "./checkApi";
+import { MOVE_LABEL, type ColStatus } from "./columns";
+import type { GroupBy, Task, ViewMode } from "./types";
+import { projectsApi } from "../../../lib/projects";
+import type { ProjectTask } from "../../../lib/projects";
+
+export function useBoardMoves({ projectId, currentUserId, tasks, setTasks, viewMode, groupBy, announce }: {
+  projectId: string;
+  currentUserId: string;
+  tasks: Task[];
+  setTasks: (tasks: Task[]) => void;
+  viewMode: ViewMode;
+  groupBy: GroupBy;
+  announce: (text: string) => void;
+}) {
+  const dispatchDnd = async (taskId: string, columnStatus: ColStatus, laneKey?: string) => {
+    if (columnStatus === "quarantined" || columnStatus === "parked") return;
+    const task = tasks.find(t => t.id === taskId);
+    if (!task) return;
+    const result = dndAction({
+      task,
+      target: { columnStatus, laneKey, groupBy: viewMode === "lanes" ? groupBy : undefined },
+      viewMode,
+      currentUserId,
+    });
+    if ("blocked" in result) {
+      window.alert(result.blocked);
+      return;
+    }
+    const snapshot = tasks;
+    for (const c of result.calls) {
+      try {
+        switch (c.kind) {
+          case "claim": await projectsApi.tasks.claim(projectId, c.taskId, c.claimerId); break;
+          case "release": await projectsApi.tasks.release(projectId, c.taskId, c.releaserId); break;
+          case "close": await projectsApi.tasks.close(projectId, c.taskId, c.closedBy); break;
+          case "to_check": await checkApi.mark(projectId, c.taskId); break;
+          case "send_back": await checkApi.sendBack(projectId, c.taskId); break;
+          case "update": await projectsApi.tasks.update(projectId, c.taskId, c.patch as Partial<ProjectTask>); break;
+        }
+      } catch (err) {
+        console.error("DnD call failed", err);
+        setTasks(snapshot);
+        window.alert("Could not move card: reverted.");
+        return;
+      }
+    }
+    const moved = tasks.find(t => t.id === taskId);
+    if (moved) announce(`Moved ${moved.title} to ${MOVE_LABEL[columnStatus] ?? columnStatus}`);
+  };
+
+  return dispatchDnd;
+}
