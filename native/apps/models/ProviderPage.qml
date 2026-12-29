@@ -17,6 +17,7 @@ Rectangle {
     readonly property bool compact: Look.isCompact(Window.width)
     signal keyAsked()
     signal addressAsked()
+    signal priorityAsked()
     signal removeAsked()
 
     color: Look.ground
@@ -183,6 +184,21 @@ Rectangle {
                         text: qsTr("Change")
                         accessibleName: qsTr("Change the address")
                         onClicked: root.addressAsked()
+                    }
+                }
+                CardRow {
+                    objectName: "priorityRow"
+                    title: qsTr("Priority")
+                    detail: qsTr("%1 · Order when several services can answer, lower goes first")
+                        .arg(root.p.priority !== undefined ? root.p.priority : 99)
+                    PillButton {
+                        objectName: "changePriority"
+                        visible: root.editable
+                        enabled: root.idle
+                        big: true
+                        text: qsTr("Change")
+                        accessibleName: qsTr("Change the priority")
+                        onClicked: root.priorityAsked()
                     }
                 }
                 CardRow {

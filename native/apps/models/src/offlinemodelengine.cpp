@@ -72,6 +72,13 @@ bool OfflineModelEngine::admin() const
     return !m_forbidden && m_session && m_session->user().value(u"is_admin"_s).toBool();
 }
 
+QString OfflineModelEngine::controllerName() const
+{
+    if (m_machines)
+        return m_machines->label(m_machines->controller());
+    return tr("Controller");
+}
+
 int OfflineModelEngine::progress() const
 {
     const QJsonValue v = m_data.value("progress"_L1);
@@ -103,6 +110,11 @@ void OfflineModelEngine::refresh()
     auto *c = client();
     if (!m_running || !c || m_session->state() != Taos::Session::SignedIn)
         return;
+    if (!m_machines || m_machines->parent() != c) {
+        m_machines = Taos::Machines::of(c);
+        connect(m_machines, &Taos::Machines::changed, this, &OfflineModelEngine::changed);
+    }
+    m_machines->refresh();
     m_loading = true;
     Q_EMIT changed();
     on(c->http(u"GET"_s, u"/api/system/offline-model"_s), [this](const Taos::Result &r) {

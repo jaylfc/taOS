@@ -139,6 +139,11 @@ void ModelsCatalogEngine::refresh()
     auto *c = client();
     if (!m_running || !c || m_session->state() != Taos::Session::SignedIn)
         return;
+    if (!m_machines || m_machines->parent() != c) {
+        m_machines = Taos::Machines::of(c);
+        connect(m_machines, &Taos::Machines::changed, this, &ModelsCatalogEngine::changed);
+    }
+    m_machines->refresh();
     if (m_loading)
         return;
     m_loading = true;
@@ -343,6 +348,50 @@ void ModelsCatalogEngine::startDownload(const QString &modelId, const QString &v
     });
 }
 
+void ModelsCatalogEngine::retryDownload(const QString &modelId)
+{
+    if (!admin() || !client() || modelId.isEmpty())
+        return;
+    QString variantId;
+    double smallestMb = 0;
+    for (const QJsonValue &v : m_catalogModels) {
+        const QJsonObject m = v.toObject();
+        if (m.value("id"_L1).toString() != modelId)
+            continue;
+        for (const QJsonValue &vv : m.value("variants"_L1).toArray()) {
+            const QJsonObject vo = vv.toObject();
+            const double sz = vo.value("size_mb"_L1).toDouble();
+            if (variantId.isEmpty() || (sz > 0 && (smallestMb <= 0 || sz < smallestMb))) {
+                variantId = vo.value("id"_L1).toString();
+                if (sz > 0)
+                    smallestMb = sz;
+            }
+        }
+        break;
+    }
+    startDownload(modelId, variantId);
+}
+
+void ModelsCatalogEngine::dismissDownload(const QString &modelId)
+{
+    if (modelId.isEmpty())
+        return;
+    bool removed = m_downloads.remove(modelId) > 0;
+    if (!removed) {
+        for (auto it = m_downloads.begin(); it != m_downloads.end(); ++it) {
+            if (it.value().downloadId == modelId || it.value().modelId == modelId) {
+                m_downloads.erase(it);
+                removed = true;
+                break;
+            }
+        }
+    }
+    if (removed) {
+        syncTimers();
+        Q_EMIT changed();
+    }
+}
+
 void ModelsCatalogEngine::deleteModel(const QString &modelId)
 {
     if (!admin() || !client() || modelId.isEmpty())
@@ -366,7 +415,7 @@ void ModelsCatalogEngine::deleteModel(const QString &modelId)
 
 bool ModelsCatalogEngine::openClusterApp()
 {
-    return QProcess::startDetached(u"taos-cluster"_s, {});
+    return QProcess::startDetached(u"taos-cluster"_s, {u"--page"_s, u"machines"_s, u"--sheet"_s, u"add"_s});
 }
 
 static void registerModelsCatalogQmlTypes()

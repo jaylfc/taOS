@@ -80,7 +80,7 @@ Rectangle {
                 Repeater {
                     model: [
                         { id: "all", label: qsTr("All computers") },
-                        { id: "local", label: qsTr("This computer") },
+                        { id: "local", label: root.catalog.controllerName },
                         { id: "workers", label: qsTr("Other computers") }
                     ]
                     delegate: PillButton {
@@ -193,17 +193,16 @@ Rectangle {
                                         color: Look.textSecondary
                                     }
                                     PillButton {
+                                        objectName: "retryDownloadBtn_" + index
                                         visible: modelData.status === "error" && root.catalog.admin
                                         text: qsTr("Retry")
-                                        onClicked: {
-                                            for (let i = 0; i < root.catalog.availableModels.length; ++i) {
-                                                const m = root.catalog.availableModels[i]
-                                                if (m.id === modelData.modelId) {
-                                                    root.catalog.startDownload(m.id, m.variantId)
-                                                    break
-                                                }
-                                            }
-                                        }
+                                        onClicked: root.catalog.retryDownload(modelData.modelId)
+                                    }
+                                    PillButton {
+                                        objectName: "dismissDownloadBtn_" + index
+                                        visible: modelData.status === "error"
+                                        text: qsTr("Dismiss")
+                                        onClicked: root.catalog.dismissDownload(modelData.modelId || modelData.downloadId)
                                     }
                                 }
                                 ProgressTrack {
@@ -264,7 +263,7 @@ Rectangle {
                                 enabled: modelData.deleting !== true
                                 glyph: "trash"
                                 text: modelData.deleting ? qsTr("Removing...") : qsTr("Delete")
-                                onClicked: root.catalog.deleteModel(modelData.modelId)
+                                onClicked: deleteModelSheet.ask(modelData)
                             }
                         }
                     }
@@ -359,6 +358,62 @@ Rectangle {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    Sheet {
+        id: deleteModelSheet
+        objectName: "deleteModelSheet"
+        property var target: ({})
+        function ask(item) {
+            target = item
+            open()
+        }
+        title: qsTr("Delete %1?").arg(target.filename || "")
+        TaosText {
+            Layout.fillWidth: true
+            text: deleteModelSheet.title
+            wrapMode: Text.Wrap
+            font.pixelSize: Look.heading
+            font.weight: Font.Bold
+            Accessible.ignored: false
+            Accessible.role: Accessible.Heading
+            Accessible.name: text
+        }
+        TaosText {
+            Layout.fillWidth: true
+            text: deleteModelSheet.target.size
+                ? qsTr("This removes %1 (%2) from %3. You can download it again later.")
+                      .arg(deleteModelSheet.target.filename || "", deleteModelSheet.target.size, deleteModelSheet.target.computer || root.catalog.controllerName)
+                : qsTr("This removes %1 from %2. You can download it again later.")
+                      .arg(deleteModelSheet.target.filename || "", deleteModelSheet.target.computer || root.catalog.controllerName)
+            wrapMode: Text.Wrap
+            font.pixelSize: Look.body
+            color: Look.textSecondary
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Look.space2
+            Item { Layout.fillWidth: true }
+            PillButton {
+                objectName: "deleteModelCancel"
+                big: true
+                text: qsTr("Cancel")
+                onClicked: deleteModelSheet.dismiss()
+            }
+            PillButton {
+                objectName: "deleteModelConfirm"
+                big: true
+                danger: true
+                glyph: "trash"
+                text: qsTr("Delete")
+                onClicked: {
+                    const id = deleteModelSheet.target.modelId
+                    deleteModelSheet.close()
+                    if (id)
+                        root.catalog.deleteModel(id)
                 }
             }
         }

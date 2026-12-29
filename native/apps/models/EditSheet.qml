@@ -3,17 +3,19 @@ import QtQuick
 import QtQuick.Layouts
 import Taos.Apps 1.0
 
-// One field: a new key, or another address. The provider is changed in place.
+// One field: a new key, another address, or priority. The provider is changed in place.
 Sheet {
     id: root
     objectName: "editSheet"
     property var engine
-    property string mode: "key"      // key | address
+    property string mode: "key"      // key | address | priority
     property var row: ({})
     readonly property bool isKey: mode === "key"
+    readonly property bool isPriority: mode === "priority"
 
-    busy: engine.busy === "key" || engine.busy === "address"
-    title: !isKey ? qsTr("Address of %1").arg(row.title || "")
+    busy: engine.busy === "key" || engine.busy === "address" || engine.busy === "priority"
+    title: isPriority ? qsTr("Priority of %1").arg(row.title || "")
+           : !isKey ? qsTr("Address of %1").arg(row.title || "")
            : row.keyState === "none" ? qsTr("Add a key to %1").arg(row.title || "")
                                      : qsTr("Replace the key of %1").arg(row.title || "")
 
@@ -21,7 +23,7 @@ Sheet {
         engine.clearMessages()
         mode = what
         row = current
-        field.text = isKey ? "" : current.url
+        field.text = isKey ? "" : (isPriority ? String(current.priority !== undefined ? current.priority : 99) : (current.url || ""))
         open()
     }
     function submit() {
@@ -30,6 +32,10 @@ Sheet {
         if (isKey) {
             engine.replaceKey(row.name, field.text)
             field.clear()
+        } else if (isPriority) {
+            const n = parseInt(field.text.trim(), 10)
+            if (!isNaN(n) && n >= 1 && n <= 999)
+                engine.setPriority(row.name, n)
         } else {
             engine.setUrl(row.name, field.text)
         }
@@ -41,7 +47,7 @@ Sheet {
     Connections {
         target: root.engine
         function onDone(op, ok) {
-            if (ok && (op === "key" || op === "address"))
+            if (ok && (op === "key" || op === "address" || op === "priority"))
                 root.close()
         }
     }
@@ -58,20 +64,23 @@ Sheet {
     }
     FormField {
         Layout.fillWidth: true
-        label: root.isKey ? qsTr("Key") : qsTr("Address")
-        help: root.isKey && (root.row.keyShared || "") !== "" ? qsTr("%1 uses the same key and gets the new one too.").arg(root.row.keyShared) : ""
+        label: root.isKey ? qsTr("Key") : (root.isPriority ? qsTr("Priority") : qsTr("Address"))
+        help: root.isPriority
+            ? qsTr("Order when several services can answer, lower goes first (1 to 999).")
+            : (root.isKey && (root.row.keyShared || "") !== "" ? qsTr("%1 uses the same key and gets the new one too.").arg(root.row.keyShared) : "")
         TaosField {
             id: field
             objectName: "editField"
             Layout.fillWidth: true
             implicitHeight: Look.minHit
-            accessibleName: root.isKey ? qsTr("Key") : qsTr("Address")
+            accessibleName: root.isKey ? qsTr("Key") : (root.isPriority ? qsTr("Priority") : qsTr("Address"))
             enabled: !root.busy
             echoMode: root.isKey ? TextInput.Password : TextInput.Normal
             passwordMaskDelay: 0
             Accessible.passwordEdit: root.isKey
             inputMethodHints: root.isKey ? Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
-                                         : Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase
+                                         : (root.isPriority ? Qt.ImhDigitsOnly
+                                                            : Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase)
             onAccepted: root.submit()
         }
     }

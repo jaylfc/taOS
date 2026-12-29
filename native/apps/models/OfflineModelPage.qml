@@ -78,7 +78,7 @@ Rectangle {
                 visible: root.engine.loaded && !root.engine.available
                 glyph: "cpu"
                 title: qsTr("Offline model not available")
-                detail: qsTr("The offline model is not available on this device.")
+                detail: qsTr("The offline model is not available on %1.").arg(root.engine.controllerName)
             }
 
             // Member read-only notice
@@ -98,7 +98,7 @@ Rectangle {
                     first: true
                     title: qsTr("Offline model")
                     detail: [
-                        root.engine.modelName ? qsTr("%1, runs on this device with no network.").arg(root.engine.modelName) : "",
+                        root.engine.modelName ? qsTr("%1, runs on %2 with no network.").arg(root.engine.modelName, root.engine.controllerName) : "",
                         root.engine.licenceNote,
                         root.engine.performanceNote
                     ].filter(function(x) { return x && x.length > 0 }).join(" ")

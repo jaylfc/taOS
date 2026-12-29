@@ -99,6 +99,11 @@ void ProvidersEngine::refresh()
     auto *c = client();
     if (!m_running || !c || m_session->state() != Taos::Session::SignedIn)
         return;
+    if (!m_machines || m_machines->parent() != c) {
+        m_machines = Taos::Machines::of(c);
+        connect(m_machines, &Taos::Machines::changed, this, &ProvidersEngine::changed);
+    }
+    m_machines->refresh();
     if (m_loading) {
         m_again = true; // one list at a time: it can take over ten seconds
         return;
@@ -175,7 +180,7 @@ void ProvidersEngine::clearMessages()
 
 bool ProvidersEngine::openClusterApp()
 {
-    return QProcess::startDetached(u"taos-cluster"_s, {});
+    return QProcess::startDetached(u"taos-cluster"_s, {u"--page"_s, u"machines"_s, u"--sheet"_s, u"add"_s});
 }
 
 QJsonObject ProvidersEngine::provider(const QString &name) const

@@ -16,14 +16,14 @@ Status: **included** (this app), **different** (on purpose, native way wins).
 
 | Web (`ModelsApp.tsx` / `ProvidersApp.tsx`) | Route | Status | Notes |
 |---|---|---|---|
-| Downloaded models on this computer and cluster workers | `GET /api/models`, `GET /api/cluster/workers` | included | Computers shown by real name (`display_name` / `name` / `hostname`), never an IP address. |
-| Search models + source filter (All / This computer / Other computers) + per-computer chips | client-side over real data | included | Per-computer chips appear when more than one worker is connected. |
-| Delete controller-local downloaded model | `DELETE /api/models/{modelId}` | included | Admin only; inline error on failure; re-fetches catalogue on success. |
-| Active downloads restored on open + progress polling + retry | `GET /api/models/downloads`, `GET /api/models/downloads/{id}` | included | Restores running downloads immediately on open; polls every 1.5 s. |
+| Downloaded models on the controller and cluster workers | `GET /api/models`, `GET /api/cluster/workers`, `GET /api/cluster/this-computer` | included | Controller and workers shown by real machine name via `Taos::Machines`, never an IP address or a wrong "This computer" label. |
+| Search models + source filter (All / Controller / Other computers) + per-computer chips | client-side over real data | included | Per-computer chips appear when more than one worker is connected. |
+| Delete controller-local downloaded model | `DELETE /api/models/{modelId}` | included | Admin only; asks confirmation naming the model, its size, and the computer; inline error on failure; re-fetches catalogue on success. |
+| Active downloads restored on open + progress polling + retry + dismiss | `GET /api/models/downloads`, `GET /api/models/downloads/{id}` | included | Restores running downloads immediately on open; polls every 1.5 s; retry looks up the unfiltered catalogue; failed rows can be dismissed. |
 | Available models catalogue & download installer | `GET /api/models`, `POST /api/models/download` | included | Uses the same catalogue and installer as Store (no second download path). |
 | No sample/mock data on error | `GET /api/models` | different | Never shows `MOCK_AVAILABLE`; keeps last real list or shows error + Try again. |
 | Partial catalogue failure banner (main catalogue failed, worker models present) | `GET /api/models` + `GET /api/cluster/workers` | included | Keeps worker models visible with warning banner and Try again. |
-| Add a computer | Cluster app | different | Opens `taos-cluster` instead of showing a manual curl install command. |
+| Add a computer | Cluster app (`taos-cluster --page machines --sheet add`) | different | Opens native Cluster straight on its add-computer sheet (`POST /api/cluster/pairing/manual`). |
 | Local & network engines (status, lifecycle Start/Stop, Auto manage, Keep alive, Check now, Edit in place, Delete) | `/api/providers*` | included | Opens `ProviderPage`; shows "Not required" key text for local engines; lifecycle-aware Check messages for stopping/stopped/starting. |
 | 30 s background refresh without losing selection | `/api/models`, `/api/providers` | included | Active when window is visible and focused. |
 
@@ -38,7 +38,7 @@ Status: **included** (this app), **different** (on purpose, native way wins).
 | Edit address | `PATCH /api/providers/{name}` | different | Always edited in place, never delete-and-add. |
 | Delete provider | `DELETE /api/providers/{name}`, `DELETE /api/secrets/{name}` | different | Names agents using it (from `GET /api/agents`) and asks about deleting the key; never deletes a key still used by another provider. |
 | Models list per provider (searchable) | from `GET /api/providers` | included | Searchable; first four then expand all. |
-| Priority | | different | Not shown (cannot be changed). |
+| Priority | `PATCH /api/providers/{name}` | included | Shown and editable in place ("Order when several services can answer, lower goes first"). |
 | Members read-only | `is_admin` | included | All write controls hidden/disabled for non-admins. |
 
 ## Page 3: Offline model

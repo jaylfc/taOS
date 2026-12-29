@@ -41,6 +41,13 @@ QString compatLabel(const QString &compat)
 
 } // namespace
 
+QString ModelsCatalogEngine::controllerName() const
+{
+    if (m_machines)
+        return m_machines->label(m_machines->controller());
+    return tr("Controller");
+}
+
 QStringList ModelsCatalogEngine::computerNames() const
 {
     QStringList names;
@@ -84,7 +91,7 @@ QVariantList ModelsCatalogEngine::downloadedModels() const
                 {u"filename"_s, filename},
                 {u"size"_s, formatMb(f.value("size_mb"_L1).toDouble())},
                 {u"format"_s, f.value("format"_L1).toString().toUpper()},
-                {u"computer"_s, tr("This computer")},
+                {u"computer"_s, controllerName()},
                 {u"hostKind"_s, u"controller"_s},
                 {u"modelId"_s, modelId},
                 {u"canDelete"_s, admin() && !modelId.isEmpty()},

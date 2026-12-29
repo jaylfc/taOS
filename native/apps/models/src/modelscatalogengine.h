@@ -15,6 +15,7 @@
 #include <functional>
 
 #include "taosqt/client.h"
+#include "taosqt/machines.h"
 #include "taosqt/session.h"
 
 namespace Taos::Apps {
@@ -33,6 +34,7 @@ class ModelsCatalogEngine : public QObject
     Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY changed)
     Q_PROPERTY(QString sourceFilter READ sourceFilter WRITE setSourceFilter NOTIFY changed)
     Q_PROPERTY(QString computerFilter READ computerFilter WRITE setComputerFilter NOTIFY changed)
+    Q_PROPERTY(QString controllerName READ controllerName NOTIFY changed)
     Q_PROPERTY(QStringList computerNames READ computerNames NOTIFY changed)
     Q_PROPERTY(QVariantList downloadedModels READ downloadedModels NOTIFY changed)
     Q_PROPERTY(QVariantList activeDownloads READ activeDownloads NOTIFY changed)
@@ -62,6 +64,7 @@ public:
     QString computerFilter() const { return m_computerFilter; }
     void setComputerFilter(const QString &c);
 
+    QString controllerName() const;
     QStringList computerNames() const;
     QVariantList downloadedModels() const;
     QVariantList activeDownloads() const;
@@ -70,6 +73,8 @@ public:
 
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void startDownload(const QString &modelId, const QString &variantId);
+    Q_INVOKABLE void retryDownload(const QString &modelId);
+    Q_INVOKABLE void dismissDownload(const QString &modelId);
     Q_INVOKABLE void deleteModel(const QString &modelId);
     Q_INVOKABLE bool openClusterApp();
 
@@ -101,6 +106,7 @@ private:
     };
 
     QPointer<Taos::Session> m_session;
+    QPointer<Taos::Machines> m_machines;
     bool m_running = false, m_windowActive = false;
     bool m_loaded = false, m_loading = false, m_forbidden = false;
     int m_pendingFetches = 0;

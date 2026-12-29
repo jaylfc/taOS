@@ -118,6 +118,12 @@ void ProvidersEngine::setUrl(const QString &name, const QString &url)
         patch(u"address"_s, name, {{u"url"_s, url.trimmed()}});
 }
 
+void ProvidersEngine::setPriority(const QString &name, int priority)
+{
+    if (priority >= 1 && priority <= 999)
+        patch(u"priority"_s, name, {{u"priority"_s, priority}});
+}
+
 void ProvidersEngine::setAutoManage(const QString &name, bool on)
 {
     patch(u"manage"_s, name, {{u"auto_manage"_s, on}});

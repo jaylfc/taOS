@@ -102,7 +102,7 @@ TaosWindow {
         else if (eng.current.editable === true) {
             if (what === "remove")
                 removal.ask(eng.current)
-            else if (what === "key" || what === "address")
+            else if (what === "key" || what === "address" || what === "priority")
                 edit.ask(what, eng.current)
         }
     }
@@ -235,6 +235,7 @@ TaosWindow {
                         engine: eng
                         onKeyAsked: edit.ask("key", eng.current)
                         onAddressAsked: edit.ask("address", eng.current)
+                        onPriorityAsked: edit.ask("priority", eng.current)
                         onRemoveAsked: removal.ask(eng.current)
                     }
                 }
@@ -260,6 +261,7 @@ TaosWindow {
                         engine: eng
                         onKeyAsked: edit.ask("key", eng.current)
                         onAddressAsked: edit.ask("address", eng.current)
+                        onPriorityAsked: edit.ask("priority", eng.current)
                         onRemoveAsked: removal.ask(eng.current)
                     }
                 }

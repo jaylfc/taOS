@@ -170,6 +170,7 @@ QVariantMap ProvidersEngine::row(const QString &name) const
         {u"keyShared"_s, othersWithSecret(secret, name).join(u", "_s)},
         {u"url"_s, text(p, "url"_L1)},
         {u"address"_s, kinds::shortUrl(text(p, "url"_L1))},
+        {u"priority"_s, p.value("priority"_L1).toInt(99)},
         {u"models"_s, models},
         {u"mark"_s, mark},
         {u"machine"_s, machine},
@@ -226,7 +227,10 @@ QVariantList ProvidersEngine::cloudGroups() const
 
 QVariantList ProvidersEngine::computerGroups() const
 {
-    const QStringList titles{tr("On this computer"), tr("On other computers")};
+    const QString ctrlTitle = m_machines
+        ? tr("On %1").arg(m_machines->label(m_machines->controller()))
+        : tr("On the controller");
+    const QStringList titles{ctrlTitle, tr("On other computers")};
     QList<QVariantList> rows{{}, {}};
     const QString q = m_query.trimmed();
     for (const QJsonValue &v : m_providers) {

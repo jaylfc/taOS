@@ -15,6 +15,7 @@
 #include <functional>
 
 #include "taosqt/client.h"
+#include "taosqt/machines.h"
 #include "taosqt/session.h"
 
 namespace Taos::Apps {
@@ -89,6 +90,7 @@ public:
     Q_INVOKABLE void replaceKey(const QString &name, const QString &key);
     Q_INVOKABLE void setEnabled(const QString &name, bool on);
     Q_INVOKABLE void setUrl(const QString &name, const QString &url);
+    Q_INVOKABLE void setPriority(const QString &name, int priority);
     Q_INVOKABLE void setAutoManage(const QString &name, bool on);
     Q_INVOKABLE void setKeepAlive(const QString &name, int minutes);
     Q_INVOKABLE void check(const QString &name);
@@ -137,6 +139,7 @@ private:
     void pointAt(const QString &name, const QString &secret, bool newSecret);
 
     QPointer<Taos::Session> m_session;
+    QPointer<Taos::Machines> m_machines;
     bool m_running = false, m_windowActive = false;
     bool m_loaded = false, m_loading = false, m_again = false, m_forbidden = false;
     bool m_agentsKnown = false, m_agentsFailed = false;

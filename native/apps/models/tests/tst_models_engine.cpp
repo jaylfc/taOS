@@ -134,6 +134,63 @@ private Q_SLOTS:
         QCOMPARE(m_providers->cloudGroups().size(), 1);
         QCOMPARE(m_providers->computerGroups().size(), 2);
     }
+
+    void controllerNameUsesRealMachineNameNotThisComputerWhenRemote()
+    {
+        // Desktop sits on another machine ("DeskPC"), controller is "Hearth".
+        open({{u"this_computer"_s, QJsonObject{
+            {u"device_id"_s, u"dev-desk"_s},
+            {u"device_name"_s, u"DeskPC"_s},
+            {u"controller"_s, QJsonObject{
+                {u"device_id"_s, u"dev-pi"_s},
+                {u"device_name"_s, u"Hearth"_s},
+                {u"is_controller"_s, true},
+            }},
+        }}});
+        QVERIFY(waitFor([this] { return m_catalog->loaded() && m_catalog->controllerName().contains(u"Hearth"_s); }));
+        QVERIFY(!m_catalog->controllerName().contains(u"this computer"_s, Qt::CaseInsensitive));
+        QVERIFY(!m_catalog->downloadedModels().first().toMap().value(u"computer"_s).toString().contains(u"this computer"_s, Qt::CaseInsensitive));
+    }
+
+    void retryDownloadWorksWhileSearchHidesModelAndDismissClearsFailed()
+    {
+        open();
+        QVERIFY(waitFor([this] { return m_catalog->loaded() && !m_catalog->loading(); }));
+        // Force a failed download on qwen3-8b, then filter search so availableModels is empty.
+        m_fake->config({{u"fail"_s, QJsonObject{{u"path"_s, u"/api/models/download"_s}, {u"status"_s, 500}, {u"times"_s, 1}}}});
+        m_catalog->startDownload(u"qwen3-8b"_s, u"q4_k_m"_s);
+        QVERIFY(waitFor([this] {
+            return !m_catalog->activeDownloads().isEmpty()
+                && m_catalog->activeDownloads().first().toMap().value(u"status"_s).toString() == u"error"_s;
+        }));
+
+        // Type a search that hides qwen3-8b from availableModels.
+        m_catalog->setQuery(u"zzz-nothing"_s);
+        QCOMPARE(m_catalog->availableModels().size(), 0);
+
+        // retryDownload must still find qwen3-8b in the unfiltered catalogue and start it.
+        m_catalog->retryDownload(u"qwen3-8b"_s);
+        QVERIFY(waitFor([this] {
+            return !m_catalog->activeDownloads().isEmpty()
+                && m_catalog->activeDownloads().first().toMap().value(u"status"_s).toString() == u"downloading"_s;
+        }));
+
+        // dismissDownload removes it from activeDownloads.
+        m_catalog->dismissDownload(u"qwen3-8b"_s);
+        QCOMPARE(m_catalog->activeDownloads().size(), 0);
+    }
+
+    void providerPriorityIsExposedAndEditableInPlace()
+    {
+        open();
+        QVERIFY(waitFor([this] { return m_providers->loaded() && !m_providers->loading(); }));
+        QCOMPARE(m_providers->row(u"OpenRouter"_s).value(u"priority"_s).toInt(), 99);
+        QSignalSpy spy(m_providers.get(), &ProvidersEngine::done);
+        m_providers->setPriority(u"OpenRouter"_s, 5);
+        QVERIFY(waitFor([&] { return !spy.isEmpty(); }));
+        QVERIFY(spy.first().at(1).toBool());
+        QCOMPARE(m_providers->row(u"OpenRouter"_s).value(u"priority"_s).toInt(), 5);
+    }
 };
 
 QTEST_MAIN(TstModelsEngine)

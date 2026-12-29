@@ -9,6 +9,7 @@
 #include <functional>
 
 #include "taosqt/client.h"
+#include "taosqt/machines.h"
 #include "taosqt/session.h"
 
 namespace Taos::Apps {
@@ -38,6 +39,7 @@ class OfflineModelEngine : public QObject
     Q_PROPERTY(QString sizeLabel READ sizeLabel NOTIFY changed)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
     Q_PROPERTY(QString errorDetails READ errorDetails NOTIFY changed)
+    Q_PROPERTY(QString controllerName READ controllerName NOTIFY changed)
 
 public:
     explicit OfflineModelEngine(QObject *parent = nullptr);
@@ -67,6 +69,7 @@ public:
     QString sizeLabel() const;
     QString errorMessage() const { return m_errorMessage; }
     QString errorDetails() const { return m_errorDetails; }
+    QString controllerName() const;
 
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void acceptLicence();
@@ -86,6 +89,7 @@ private:
     void syncPoll();
 
     QPointer<Taos::Session> m_session;
+    QPointer<Taos::Machines> m_machines;
     bool m_running = false, m_loaded = false, m_loading = false, m_busy = false, m_forbidden = false;
     QJsonObject m_data;
     QString m_errorMessage, m_errorDetails;
