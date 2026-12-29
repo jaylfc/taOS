@@ -15,6 +15,9 @@ struct MenuRegistration {
     uint windowId = 0;  // 0: a taOS app (it takes its menu back when the bar stops showing it)
     qint64 since = 0;   // ms, monotonic
     QString uuid;       // the window it was matched to, empty while unknown
+    // A taOS app's own menu (common/menu/menuexporter): it has a button in its window to fall back on. This one
+    // line is all that tells taOS apps' menus from other programs'.
+    bool ours() const { return path.startsWith(QLatin1String("/org/taos/AppMenu/")); }
 };
 
 struct WindowSeen {

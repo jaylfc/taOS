@@ -11,7 +11,8 @@
 
 namespace {
 const QString kIface = QStringLiteral("com.canonical.dbusmenu");
-const QString kRegistrar = QStringLiteral("com.canonical.AppMenu.Registrar");
+const QString kRegistrar = QStringLiteral("org.taos.AppMenu.Registrar");  // our own: see MenuRegistrar
+const QString kInterface = QStringLiteral("com.canonical.AppMenu.Registrar");
 const QString kRegistrarPath = QStringLiteral("/com/canonical/AppMenu/Registrar");
 
 // "Ctrl+Shift+Z" as the dbusmenu "aas": one list of keys per chord.
@@ -32,10 +33,10 @@ MenuExporter::MenuExporter(const QDBusConnection &bus, QObject *parent) : QDBusV
     connect(watch, &QDBusServiceWatcher::serviceOwnerChanged, this,
             [this](const QString &, const QString &, const QString &owner) {
                 m_barOwner = owner;
-                if (owner.isEmpty()) setShown(false);
+                if (owner.isEmpty()) { m_announced = false; setShown(false); }
                 else announce();
             });
-    m_bus.connect(kRegistrar, kRegistrarPath, kRegistrar, QStringLiteral("Shown"), this,
+    m_bus.connect(kRegistrar, kRegistrarPath, kInterface, QStringLiteral("Shown"), this,
                   SLOT(barShows(QDBusObjectPath,bool)));
     // Is the bar already there?
     QDBusMessage ask = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/"),
@@ -52,18 +53,24 @@ MenuExporter::MenuExporter(const QDBusConnection &bus, QObject *parent) : QDBusV
 }
 
 MenuExporter::~MenuExporter() {
-    if (m_shown) {
-        QDBusMessage m = QDBusMessage::createMethodCall(kRegistrar, kRegistrarPath, kRegistrar, QStringLiteral("UnregisterWindow"));
-        m.setArguments({uint(0)});
-        m_bus.asyncCall(m);
-    }
+    withdraw();
     m_bus.unregisterObject(m_path);
+}
+
+void MenuExporter::withdraw() {
+    setShown(false);
+    if (!m_announced) return;
+    m_announced = false;
+    QDBusMessage m = QDBusMessage::createMethodCall(kRegistrar, kRegistrarPath, kInterface, QStringLiteral("UnregisterMenu"));
+    m.setArguments({QVariant::fromValue(QDBusObjectPath(m_path))});
+    m_bus.asyncCall(m);
 }
 
 void MenuExporter::announce() {
     if (m_barOwner.isEmpty() || m_menus.isEmpty()) return;
-    QDBusMessage m = QDBusMessage::createMethodCall(kRegistrar, kRegistrarPath, kRegistrar, QStringLiteral("RegisterWindow"));
+    QDBusMessage m = QDBusMessage::createMethodCall(kRegistrar, kRegistrarPath, kInterface, QStringLiteral("RegisterWindow"));
     m.setArguments({uint(0), QVariant::fromValue(QDBusObjectPath(m_path))});
+    m_announced = true;
     m_bus.asyncCall(m, 3000);  // the answer is barShows: taking the menu is not yet drawing it
 }
 
@@ -89,7 +96,7 @@ void MenuExporter::setMenus(const QVariantList &menus) {
 }
 
 void MenuExporter::focusBar() {
-    if (m_shown) m_bus.asyncCall(QDBusMessage::createMethodCall(kRegistrar, kRegistrarPath, kRegistrar, QStringLiteral("FocusMenu")));
+    if (m_shown) m_bus.asyncCall(QDBusMessage::createMethodCall(kRegistrar, kRegistrarPath, kInterface, QStringLiteral("FocusMenu")));
 }
 
 int MenuExporter::numberFor(const QString &id) {
@@ -177,6 +184,8 @@ void MenuExporter::watchKeys(QObject *window) {
 // F10 alone, or Alt pressed and released with nothing in between. Nothing is ever eaten.
 bool MenuExporter::eventFilter(QObject *, QEvent *event) {
     const QEvent::Type type = event->type();
+    if (type == QEvent::Hide) withdraw();
+    else if (type == QEvent::Show && !m_announced) announce();
     if (type == QEvent::MouseButtonPress || type == QEvent::Wheel || type == QEvent::FocusOut) m_altAlone = false;
     if (type != QEvent::KeyPress && type != QEvent::KeyRelease) return false;
     const auto *key = static_cast<QKeyEvent *>(event);

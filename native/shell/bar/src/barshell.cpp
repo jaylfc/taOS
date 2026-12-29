@@ -86,27 +86,26 @@ void BarShell::attach(BarManager *bars) {
 // The names are owned only while a top bar draws what they bring: else programs keep menus and icons their way.
 void BarShell::apply() {
     const bool shown = m_bars && m_bars->showsAppMenus();
+    m_registrar->setForeign(m_prefs->foreignMenus());
     m_registrar->setActive(shown && m_prefs->globalMenu());
     m_status->setOrder(m_prefs->statusOrder());
     m_status->setActive(shown && m_prefs->statusIcons());
 }
 
-// A new icon goes to the end of the order, so Settings can list and move it.
+// The order and names Settings lists; a new icon goes to the end.
 void BarShell::remember() {
-    QStringList order = m_prefs->statusOrder();
+    QVariantMap running;
     const QVariantList items = m_status->items();
-    for (const QVariant &v : items) {
-        const QString id = v.toMap().value(QStringLiteral("id")).toString();
-        if (!order.contains(id) && order.size() < 64) order << id;
-    }
-    m_prefs->setStatusOrder(order);
+    for (const QVariant &v : items)
+        running.insert(v.toMap().value(QStringLiteral("id")).toString(), v.toMap().value(QStringLiteral("name")));
+    m_prefs->remember(running);
 }
 
 QString BarShell::command(const QStringList &w) {
     if (m_lock->locked()) return QStringLiteral("error: the desktop is locked");
     const QString area = w.value(0), verb = w.value(1);
     const QString usage = QStringLiteral("error: use menu list|press <serial> <id>|focus, status list|menu <id>|press <id> <row>|"
-                                         "activate <id>|secondary <id>, prefs [set global-menu|status-icons on|off|status-order a,b]");
+                                         "activate <id>|secondary <id>, prefs [set global-menu|foreign-menus|status-icons on|off|status-order a,b]");
     if (area == QLatin1String("menu")) {
         if (verb == QLatin1String("list")) {
             QVariantList menus;
@@ -147,7 +146,7 @@ QString BarShell::command(const QStringList &w) {
     }
     if (verb.isEmpty())
         return json(QVariantMap{{"globalMenu", m_prefs->globalMenu()}, {"statusIcons", m_prefs->statusIcons()},
-                                {"statusOrder", m_prefs->statusOrder()}});
+                                {"statusOrder", m_prefs->statusOrder()}, {"foreignMenus", m_prefs->foreignMenus()}});
     const QString key = w.value(2), value = w.value(3);
     if (verb != QLatin1String("set") || value.isEmpty()) return usage;
     if (key == QLatin1String("status-order")) {
@@ -156,6 +155,7 @@ QString BarShell::command(const QStringList &w) {
     }
     if (value != QLatin1String("on") && value != QLatin1String("off")) return usage;
     if (key == QLatin1String("global-menu")) m_prefs->setGlobalMenu(value == QLatin1String("on"));
+    else if (key == QLatin1String("foreign-menus")) m_prefs->setForeignMenus(value == QLatin1String("on"));
     else if (key == QLatin1String("status-icons")) m_prefs->setStatusIcons(value == QLatin1String("on"));
     else return usage;
     return QStringLiteral("ok");

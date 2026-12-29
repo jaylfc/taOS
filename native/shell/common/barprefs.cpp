@@ -9,9 +9,11 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <algorithm>
 
 namespace {
 constexpr qint64 kMaxBytes = 64 * 1024;
+constexpr int kMaxIcons = 64;
 
 QJsonObject read(const QString &path) {
     QFile f(path);
@@ -42,11 +44,18 @@ void BarPrefs::load() {
     const QJsonObject o = read(m_path);
     const bool menu = o.value(QStringLiteral("globalMenu")).toBool(true);
     const bool icons = o.value(QStringLiteral("statusIcons")).toBool(true);
+    const bool foreign = o.value(QStringLiteral("foreignMenus")).toBool(false);
+    QVariantMap names;
+    const QJsonObject n = o.value(QStringLiteral("statusNames")).toObject();
+    for (auto it = n.begin(); it != n.end() && names.size() < kMaxIcons; ++it)
+        names.insert(it.key().left(80), it.value().toString().left(80));
     QStringList order;
     const QJsonArray a = o.value(QStringLiteral("statusOrder")).toArray();
     for (const QJsonValue &v : a)
-        if (v.isString() && order.size() < 64) order << v.toString().left(80);
-    if (menu == m_menu && icons == m_icons && order == m_order) return;
+        if (v.isString() && order.size() < kMaxIcons) order << v.toString().left(80);
+    if (menu == m_menu && icons == m_icons && foreign == m_foreign && order == m_order && names == m_names) return;
+    m_foreign = foreign;
+    m_names = names;
     m_menu = menu;
     m_icons = icons;
     m_order = order;
@@ -54,20 +63,42 @@ void BarPrefs::load() {
 }
 
 // Other keys in the file stay as they are.
-void BarPrefs::save(const QString &key, const QJsonValue &value) {
+void BarPrefs::save(const QJsonObject &values) {
     watch();
     QJsonObject o = read(m_path);
-    o.insert(key, value);
+    for (auto it = values.begin(); it != values.end(); ++it) o.insert(it.key(), it.value());
     QSaveFile f(m_path);
     if (!f.open(QIODevice::WriteOnly)) return;
     f.write(QJsonDocument(o).toJson());
     if (f.commit()) load();
 }
 
-void BarPrefs::setGlobalMenu(bool on) { if (on != m_menu) save(QStringLiteral("globalMenu"), on); }
-void BarPrefs::setStatusIcons(bool on) { if (on != m_icons) save(QStringLiteral("statusIcons"), on); }
+void BarPrefs::setGlobalMenu(bool on) { if (on != m_menu) save({{QStringLiteral("globalMenu"), on}}); }
+void BarPrefs::setForeignMenus(bool on) { if (on != m_foreign) save({{QStringLiteral("foreignMenus"), on}}); }
+void BarPrefs::setStatusIcons(bool on) { if (on != m_icons) save({{QStringLiteral("statusIcons"), on}}); }
 void BarPrefs::setStatusOrder(const QStringList &order) {
-    if (order != m_order) save(QStringLiteral("statusOrder"), QJsonArray::fromStringList(order));
+    if (order != m_order) save({{QStringLiteral("statusOrder"), QJsonArray::fromStringList(order)}});
+}
+
+void BarPrefs::remember(const QVariantMap &running) {
+    QStringList order = m_order;
+    QVariantMap names = m_names;
+    for (auto it = running.begin(); it != running.end(); ++it) {
+        if (!order.contains(it.key())) {
+            if (order.size() >= kMaxIcons) {
+                const auto old = std::find_if(order.begin(), order.end(), [&](const QString &id) { return !running.contains(id); });
+                if (old == order.end()) continue;
+                order.erase(old);
+            }
+            order << it.key();
+        }
+        names.insert(it.key(), it.value());
+    }
+    for (const QString &id : names.keys())
+        if (!order.contains(id)) names.remove(id);
+    if (order == m_order && names == m_names) return;
+    save({{QStringLiteral("statusOrder"), QJsonArray::fromStringList(order)},
+          {QStringLiteral("statusNames"), QJsonObject::fromVariantMap(names)}});
 }
 
 void BarPrefs::move(const QStringList &shown, const QString &id, int delta) {

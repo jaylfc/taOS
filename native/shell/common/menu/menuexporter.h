@@ -44,6 +44,7 @@ signals:
 
 private:
     void announce();
+    void withdraw();  // takes back this menu only
     void setShown(bool shown);
     int numberFor(const QString &id);
 
@@ -54,5 +55,6 @@ private:
     QString m_barOwner;             // unique name of the registrar's owner
     uint m_revision = 1;
     bool m_shown = false;
+    bool m_announced = false;
     bool m_altAlone = false;
 };

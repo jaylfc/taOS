@@ -60,6 +60,9 @@ private slots:
         const QJsonObject prefs = QJsonDocument::fromJson(ipc.run("prefs").mid(3).toUtf8()).object();
         QCOMPARE(prefs.value("globalMenu").toBool(true), false);
         QCOMPARE(prefs.value("statusIcons").toBool(), true);
+        QCOMPARE(prefs.value("foreignMenus").toBool(true), false);
+        QCOMPARE(ipc.run("prefs set foreign-menus on"), QStringLiteral("ok"));
+        QVERIFY(ipc.run("prefs").contains("\"foreignMenus\":true"));
         QVERIFY(QFile::exists(home.filePath("taos/bar.json")));
         QVERIFY(ipc.run("prefs set global-menu maybe").startsWith(QLatin1String("error: use")));
         QVERIFY(ipc.run("menu explode").startsWith(QLatin1String("error: use")));

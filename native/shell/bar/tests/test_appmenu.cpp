@@ -2,6 +2,7 @@
 // The focused window's name and menus in the bar, over a fake window bridge and fake apps on a private bus.
 #include <QtTest>
 #include <QJsonDocument>
+#include <QDBusConnectionInterface>
 #include <QKeyEvent>
 #include <QSignalSpy>
 #include <QStandardPaths>
@@ -224,12 +225,83 @@ private slots:
         QVERIFY(!window.shownInBar());
         QCOMPARE(r->menu->titles(), QStringList());
     }
-    void menusOffDrawsNoTitlesForAnyProgram() {
+    // Qt decides once per process from "does com.canonical.AppMenu.Registrar have an owner", and from 6.10 on
+    // then shows the menu nowhere on Wayland. So the name is taken only when other programs' menus are on.
+    void theNameOtherProgramsAskForIsTakenOnlyWhenSwitchedOn() {
+        const auto owned = [this](const char *name) {
+            return r->bridgeBus.interface()->isServiceRegistered(QLatin1String(name)).value();
+        };
+        r->registrar->setForeign(false);
+        QVERIFY(owned("org.taos.AppMenu.Registrar"));
+        QVERIFY(!owned("com.canonical.AppMenu.Registrar"));
+        r->registrar->setForeign(true);
+        QVERIFY(owned("com.canonical.AppMenu.Registrar"));
+        r->registrar->setActive(false);
+        QVERIFY(!owned("org.taos.AppMenu.Registrar"));
+        QVERIFY(!owned("com.canonical.AppMenu.Registrar"));
+    }
+    // A program that already handed its menu over keeps it in the bar: it has it nowhere else.
+    void switchingOffNeverTakesAMenuAway() {
         auto app = r->app({"File"}, 7);
         r->show({win("a", "org.example.Writer", QCoreApplication::applicationPid(), true)});
         QTRY_COMPARE(r->menu->titles(), QStringList({"File"}));
+        r->registrar->setForeign(false);
         r->registrar->setActive(false);
-        QTRY_COMPARE(r->menu->titles(), QStringList());
+        QTest::qWait(200);
+        QCOMPARE(r->menu->titles(), QStringList({"File"}));
+    }
+    void closingOneWindowLeavesTheOtherItsMenu() {
+        QDBusConnection c = r->bus.connect(QStringLiteral("rig-two"));
+        r->connections << QStringLiteral("rig-two");
+        const qint64 pid = QCoreApplication::applicationPid();
+        const QVariantList menus{QVariantMap{{"id", "file"}, {"text", "File"}}};
+        auto first = std::make_unique<MenuExporter>(c);
+        first->setMenus(menus);
+        r->show({win("a", "org.example.Writer", pid, true)});
+        QTRY_VERIFY(first->shownInBar());
+        auto second = std::make_unique<MenuExporter>(c);
+        second->setMenus(menus);
+        r->show({win("a", "org.example.Writer", pid, false), win("b", "org.example.Writer", pid, true)});
+        QTRY_VERIFY(second->shownInBar());
+        second.reset();
+        r->show({win("a", "org.example.Writer", pid, true)});
+        QTest::qWait(700);
+        QVERIFY(first->shownInBar());
+        QTRY_COMPARE(r->menu->titles(), QStringList({"File"}));
+    }
+    void aWindowClosedBeforeTheBarShowedItIsNotCounted() {
+        QDBusConnection c = r->bus.connect(QStringLiteral("rig-gone"));
+        r->connections << QStringLiteral("rig-gone");
+        const QVariantList menus{QVariantMap{{"id", "file"}, {"text", "File"}}};
+        auto gone = std::make_unique<MenuExporter>(c);
+        gone->setMenus(menus);
+        QTRY_COMPARE(r->registrar->registrations().size(), 1);
+        gone.reset();
+        QTRY_COMPARE(r->registrar->registrations().size(), 0);
+    }
+    // Two windows, two menus, and nothing says which is whose: reachable, never drawn as this window's own.
+    void uncertainMenusAreUnderTheAppsName() {
+        const qint64 pid = QCoreApplication::applicationPid();
+        r->show({win("a", "org.example.Writer", pid, true), win("b", "org.example.Writer", pid, false)});
+        QTRY_VERIFY(r->menu->hasAppMenu());
+        QTest::qWait(1500);  // both windows are old when the menus arrive, together
+        auto one = r->app({"File"}, 7);
+        auto two = r->app({"Edit"}, 8);
+        QTRY_COMPARE(r->registrar->registrations().size(), 2);
+        QTest::qWait(700);
+        QCOMPARE(r->menu->titles(), QStringList());
+        const auto others = [this] {
+            QVariantList out;
+            for (const QVariant &v : r->menu->rows(-1))
+                if (v.toMap().value("text").toString().startsWith("Menus of Writer's other windows")) out << v;
+            return out;
+        };
+        QTRY_COMPARE(others().size(), 2);
+        const auto row = [](const QVariantMap &from, int i) { return from.value("rows").toList().value(i).toMap(); };
+        QTRY_COMPARE(row(row(others().at(0).toMap(), 0), 0).value("text").toString(), QStringLiteral("File one"));
+        QVERIFY(r->menu->press(r->menu->serial(), row(row(others().at(0).toMap(), 0), 0).value("id").toString()));
+        QTRY_COMPARE(one->eventCount(), 1);
+        QCOMPARE(two->eventCount(), 0);
     }
     void f10AndATappedAltAskForTheMenuAndAltCombinationsDoNot() {
         QDBusConnection c = r->bus.connect(QStringLiteral("rig-keys"));

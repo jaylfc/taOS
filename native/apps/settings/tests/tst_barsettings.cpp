@@ -30,6 +30,13 @@ private slots:
         ids.clear();
         for (const QVariant &v : c->search("tray")) ids << v.toMap()["id"].toString();
         QVERIFY(ids.contains("desktop.statusIcons"));
+        // Other programs' menus are a choice of their own, off until made, with a sentence that says what it costs.
+        QCOMPARE(bar->property("foreignMenus").toBool(), false);
+        QVERIFY(c->description("desktop.foreignMenus").contains("6.10"));
+        QVERIFY(bar->setProperty("foreignMenus", true));
+        QCOMPARE(bar->property("foreignMenus").toBool(), true);
+        QVERIFY(QMetaObject::invokeMethod(bar, "remember", Q_ARG(QVariantMap, QVariantMap({{"chat", "Messages"}}))));
+        QCOMPARE(bar->property("statusNames").toMap().value("chat").toString(), QStringLiteral("Messages"));
     }
 };
 

@@ -10,7 +10,8 @@
 #include <QSaveFile>
 
 namespace {
-const QString kName = QStringLiteral("com.canonical.AppMenu.Registrar");
+const QString kName = QStringLiteral("com.canonical.AppMenu.Registrar");  // the interface, and the name others ask for
+const QString kOwnName = QStringLiteral("org.taos.AppMenu.Registrar");
 const QString kPath = QStringLiteral("/com/canonical/AppMenu/Registrar");
 constexpr int kMaxRegistrations = 256;
 constexpr int kMaxPerProcess = 32;
@@ -35,7 +36,7 @@ void MenuRegistrar::tell() {
         return;
     }
     for (const MenuRegistration &r : std::as_const(m_regs)) {
-        if (r.windowId != 0) continue;
+        if (!r.ours()) continue;
         const bool drawn = !r.uuid.isEmpty();
         if (m_told.value(r.service + r.path) == drawn) continue;
         m_told.insert(r.service + r.path, drawn);
@@ -46,7 +47,8 @@ void MenuRegistrar::tell() {
 }
 
 MenuRegistrar::~MenuRegistrar() {
-    if (m_active) m_bus.unregisterService(kName);
+    setForeign(false);
+    if (m_active) m_bus.unregisterService(kOwnName);
 }
 
 void MenuRegistrar::start() {
@@ -57,15 +59,29 @@ void MenuRegistrar::start() {
 void MenuRegistrar::setActive(bool active) {
     if (active == m_active) return;
     if (active) {
-        m_active = m_bus.registerService(kName);
+        m_active = m_bus.registerService(kOwnName);
     } else {
-        m_bus.unregisterService(kName);
+        m_bus.unregisterService(kOwnName);
         m_active = false;
         const qsizetype before = m_regs.size();
-        m_regs.removeIf([](const MenuRegistration &r) { return r.windowId == 0; });
+        // Menus that other programs handed over stay: they have them nowhere else.
+        m_regs.removeIf([](const MenuRegistration &r) { return r.ours(); });
         if (m_regs.size() != before) save();
     }
+    ownForeign();
     emit changed();
+}
+
+void MenuRegistrar::setForeign(bool foreign) {
+    if (foreign == m_foreign) return;
+    m_foreign = foreign;
+    ownForeign();
+    emit changed();
+}
+
+void MenuRegistrar::ownForeign() {
+    if (m_active && m_foreign) m_bus.registerService(kName);
+    else m_bus.unregisterService(kName);
 }
 
 qint64 MenuRegistrar::pidOf(const QString &service) const {
@@ -102,6 +118,24 @@ void MenuRegistrar::UnregisterWindow(uint windowId) {
     if (m_regs.size() == before) return;
     save();
     emit changed();
+}
+
+void MenuRegistrar::UnregisterMenu(const QDBusObjectPath &menuObjectPath) {
+    if (!calledFromDBus()) return;
+    const QString service = message().service(), path = menuObjectPath.path();
+    const qsizetype before = m_regs.size();
+    m_regs.removeIf([&](const MenuRegistration &r) { return r.service == service && r.path == path; });
+    m_told.remove(service + path);
+    if (m_regs.size() == before) return;
+    save();
+    emit changed();
+}
+
+QList<MenuRegistration> MenuRegistrar::unmatched(qint64 pid) const {
+    QList<MenuRegistration> out;
+    for (const MenuRegistration &r : m_regs)
+        if (pid > 0 && r.pid == pid && r.uuid.isEmpty() && !r.ours()) out.append(r);
+    return out;
 }
 
 void MenuRegistrar::FocusMenu() {

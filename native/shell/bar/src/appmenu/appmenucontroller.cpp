@@ -11,6 +11,21 @@
 namespace {
 constexpr int kMaxTitles = 24;
 constexpr int kMaxTitleChars = 40;
+constexpr int kMaxOthers = 4;
+
+// Row ids of the k-th unmatched menu: "o<k>:<number>".
+QVariantList tagged(QVariantList rows, int k) {
+    for (QVariant &v : rows) {
+        QVariantMap row = v.toMap();
+        const QString id = row.value(QStringLiteral("id")).toString();
+        if (id.startsWith(QLatin1String("m:")))
+            row.insert(QStringLiteral("id"), QStringLiteral("o%1:%2").arg(k).arg(id.mid(2)));
+        if (row.contains(QStringLiteral("rows")))
+            row.insert(QStringLiteral("rows"), tagged(row.value(QStringLiteral("rows")).toList(), k));
+        v = row;
+    }
+    return rows;
+}
 
 QVariantMap appRow(const QString &id, const QString &text) {
     return {{QStringLiteral("id"), id}, {QStringLiteral("text"), text}, {QStringLiteral("enabled"), true}};
@@ -36,6 +51,8 @@ AppMenuController::~AppMenuController() = default;
 
 void AppMenuController::clearTarget() {
     m_client.reset();
+    m_others.clear();
+    m_otherKeys.clear();
     m_uuid.clear();
     m_service.clear();
     m_path.clear();
@@ -60,7 +77,7 @@ void AppMenuController::update() {
     QString name, uuid, service, path;
     if (w && !w->isPrivate) {
         uuid = w->uuid;
-        if (m_registrar && m_registrar->active() && w->location == QLatin1String("host")) {
+        if (m_registrar && w->location == QLatin1String("host")) {
             const MenuRegistration reg = m_registrar->menuFor(uuid);
             service = reg.service;
             path = reg.path;
@@ -71,7 +88,10 @@ void AppMenuController::update() {
 
     const bool same = uuid == m_uuid && service == m_service && path == m_path;
     if (w) m_output = w->output;
-    if (same && !uuid.isEmpty()) return;
+    if (same && !uuid.isEmpty()) {
+        followOthers();
+        return;
+    }
     if (same && name == m_appName) return;
 
     const bool wasOpen = m_open;
@@ -92,10 +112,47 @@ void AppMenuController::update() {
             m_client->getLayout(0, -1);
         }
     }
+    followOthers();
     emit changed();
     ++m_revision;
     emit rowsChanged();
     if (wasOpen) emit targetLost();
+}
+
+void AppMenuController::followOthers() {
+    QList<MenuRegistration> menus;
+    if (m_registrar && !m_uuid.isEmpty() && !m_client && m_location == QLatin1String("host"))
+        menus = m_registrar->unmatched(m_pid).mid(0, kMaxOthers);
+    QStringList keys;
+    for (const MenuRegistration &r : std::as_const(menus)) keys << r.service + r.path;
+    if (keys == m_otherKeys) return;
+    m_otherKeys = keys;
+    m_others.clear();
+    for (const MenuRegistration &r : std::as_const(menus)) {
+        m_others.push_back(std::make_unique<DBusMenuClient>(m_bus, r.service, r.path));
+        connect(m_others.back().get(), &DBusMenuClient::modelChanged, this, [this] {
+            ++m_revision;
+            emit rowsChanged();
+        });
+        m_others.back()->getLayout(0, -1);
+    }
+    ++m_revision;
+    emit rowsChanged();
+}
+
+// One submenu per menu, named so that nobody takes it for this window's own.
+QVariantList AppMenuController::otherRows() const {
+    QVariantList out;
+    for (int k = 0; k < int(m_others.size()); ++k) {
+        const QVariantList rows = menurows::below(*m_others.at(k)->model(), 0);
+        if (rows.isEmpty()) continue;
+        QString text = tr("Menus of %1's other windows").arg(m_appName);
+        if (m_others.size() > 1) text += QStringLiteral(" (%1)").arg(k + 1);
+        out << QVariantMap{{QStringLiteral("id"), QStringLiteral("others:%1").arg(k)}, {QStringLiteral("text"), text},
+                           {QStringLiteral("enabled"), true}, {QStringLiteral("submenu"), true},
+                           {QStringLiteral("rows"), tagged(rows, k)}};
+    }
+    return out;
 }
 
 void AppMenuController::rebuild() {
@@ -126,6 +183,8 @@ QVariantList AppMenuController::rows(int menu) const {
 }
 
 void AppMenuController::aboutToShow(int menu) {
+    if (menu == -1)
+        for (const auto &other : m_others) other->aboutToShow(0);
     if (!m_client || menu < 0 || menu >= m_titleIds.size()) return;
     m_client->aboutToShow(m_titleIds.at(menu));
 }
@@ -141,9 +200,12 @@ QStringList AppMenuController::windowsOfTarget() const {
 QVariantList AppMenuController::appRows() const {
     if (m_uuid.isEmpty()) return {};
     QVariantList out;
+    out = otherRows();
+    if (!out.isEmpty()) out << QVariantMap{{QStringLiteral("separator"), true}};
+    const qsizetype before = out.size();
     if (!m_info.aboutExec.isEmpty()) out << appRow(QStringLiteral("app.about"), tr("About %1").arg(m_appName));
     if (!m_info.settingsExec.isEmpty()) out << appRow(QStringLiteral("app.settings"), tr("Settings"));
-    if (!out.isEmpty()) out << QVariantMap{{QStringLiteral("separator"), true}};
+    if (out.size() > before) out << QVariantMap{{QStringLiteral("separator"), true}};
     out << appRow(QStringLiteral("app.hide"), tr("Hide %1").arg(m_appName))
         << QVariantMap{{QStringLiteral("separator"), true}}
         << appRow(QStringLiteral("app.quit"), tr("Quit %1").arg(m_appName));
@@ -179,6 +241,14 @@ bool AppMenuController::pressAppRow(const QString &id) {
 bool AppMenuController::press(int serial, const QString &id) {
     if (serial != m_serial || !targetStillFocused()) return false;
     if (id.startsWith(QLatin1String("app."))) return menurows::pressable(appRows(), id) && pressAppRow(id);
+    if (id.startsWith(QLatin1Char('o'))) {
+        const int colon = id.indexOf(QLatin1Char(':'));
+        const int k = colon > 1 ? id.mid(1, colon - 1).toInt() : -1;
+        if (k < 0 || k >= int(m_others.size()) || !menurows::pressable(appRows(), id)) return false;
+        m_windows->verb(QStringLiteral("focus"), m_uuid);
+        m_others.at(k)->sendEvent(id.mid(colon + 1).toInt(), QStringLiteral("clicked"));
+        return true;
+    }
     if (!m_client) return false;
     bool there = false;
     for (int i = 0; i < m_titleIds.size() && !there; ++i) there = menurows::pressable(rows(i), id);

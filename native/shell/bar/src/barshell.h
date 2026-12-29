@@ -23,7 +23,7 @@ public:
     void registerQml();
     void attach(BarManager *bars);
     // `menu list|press <serial> <id>|focus`, `status list|menu <id>|press <id> <row>|activate <id>|secondary <id>`,
-    // `prefs [set global-menu|status-icons on|off | set status-order a,b]`. One line: "ok ..." or "error: ...".
+    // `prefs [set global-menu|foreign-menus|status-icons on|off | set status-order a,b]`. One line: "ok ..." or "error: ...".
     QString command(const QStringList &words);
 
 private:

@@ -67,6 +67,7 @@ public:
         registrar = std::make_unique<MenuRegistrar>(bar, dir.filePath(QStringLiteral("menus.json")));
         registrar->start();
         registrar->setActive(true);
+        registrar->setForeign(true);  // the tests' programs register as other programs do
         menu = std::make_unique<AppMenuController>(tracker.get(), registrar.get(), bar);
         menu->setLockProbe([this] { return locked; });
         tracker->start();

@@ -12,6 +12,7 @@
 #include <QVariant>
 #include <functional>
 #include <memory>
+#include <vector>
 
 #include "appinfo.h"
 #include "menuregistrar.h"
@@ -77,12 +78,17 @@ private:
     QVariantList appRows() const;
     bool pressAppRow(const QString &id);
     QStringList windowsOfTarget() const;
+    // Menus of this process that no window could be named for: under the app's name, never as its titles.
+    void followOthers();
+    QVariantList otherRows() const;
 
     WindowTracker *m_windows;
     MenuRegistrar *m_registrar;
     QDBusConnection m_bus;
     std::function<bool()> m_locked = [] { return true; };
     std::unique_ptr<DBusMenuClient> m_client;
+    std::vector<std::unique_ptr<DBusMenuClient>> m_others;
+    QStringList m_otherKeys;
     bool m_choosing = false;
     QString m_output;
     QString m_appName, m_uuid, m_service, m_path;

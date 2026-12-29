@@ -279,6 +279,22 @@ private slots:
         settings.move({"a", "c", "b"}, "a", -1);  // already first
         QCOMPARE(settings.statusOrder(), QStringList({"a", "c", "b"}));
     }
+    // A program with a new id at every start must not fill the order for ever; names stand beside ids.
+    void theOrderForgetsIconsThatAreGoneAndKnowsNames() {
+        QTemporaryDir dir;
+        BarPrefs prefs{dir.filePath(QStringLiteral("bar.json"))};
+        prefs.remember({{"keeper", "Keeper"}});
+        for (int i = 0; i < 70; ++i) {
+            const QString id = QStringLiteral("app-%1").arg(1000 + i);
+            prefs.remember({{"keeper", "Keeper"}, {id, "App"}});
+        }
+        QVERIFY(prefs.statusOrder().size() <= 64);
+        QVERIFY(prefs.statusOrder().contains(QStringLiteral("app-1069")));
+        QVERIFY(prefs.statusOrder().contains(QStringLiteral("keeper")));
+        QCOMPARE(prefs.statusNames().value(QStringLiteral("keeper")).toString(), QStringLiteral("Keeper"));
+        QVERIFY(prefs.statusNames().size() <= 64);
+        QVERIFY(!prefs.foreignMenus());
+    }
     void theMenuUnderTheNameHidesAndQuits() {
         openPopup(-1);
         QTRY_VERIFY(item("menuRow_app.hide") && item("menuRow_app.quit"));
