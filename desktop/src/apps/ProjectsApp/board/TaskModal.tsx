@@ -113,6 +113,7 @@ export function TaskModal({ projectId, taskId, currentUserId, liveRev = 0, onClo
         heroSlot={<Hero task={task} />}
         metadataSlot={
           <MetadataPane
+            key={task.id}
             projectId={projectId}
             task={task}
             onUpdated={(t) => {
@@ -151,6 +152,7 @@ export function TaskModal({ projectId, taskId, currentUserId, liveRev = 0, onClo
                 <Activity projectId={projectId} taskId={task.id} currentUserId={currentUserId} />
               </main>
               <MetadataPane
+                key={task.id}
                 projectId={projectId}
                 task={task}
                 onUpdated={(t) => {
