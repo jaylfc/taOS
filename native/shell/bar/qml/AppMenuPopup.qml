@@ -40,13 +40,19 @@ FocusScope {
     }
     function refresh() {
         menuRows = rowsFor(current)
-        levels.model = 1
+        setLevels(1)
         path = []
         Qt.callLater(focusFirst)
     }
     function focusFirst() {
         const list = listAt(0)
         if (list) list.focusRow(list.step(-1, 1))
+    }
+    // One panel per open level. Added and removed one by one: a new model would rebuild them all, and the row
+    // with the keyboard with them.
+    function setLevels(n) {
+        while (depth.count < n) depth.append({})
+        if (depth.count > n) depth.remove(n, depth.count - n)
     }
     function listAt(level) { const l = levels.itemAt(level); return l ? l.item : null }
     function open(index) {
@@ -67,7 +73,7 @@ FocusScope {
         const next = path.slice(0, level)
         if (r && r.submenu && r.enabled !== false) next.push(row)
         path = next
-        levels.model = next.length + 1
+        setLevels(next.length + 1)
     }
     function close(giveBack) {
         if (giveBack && isApp) AppMenu.giveBackFocus()
@@ -86,7 +92,7 @@ FocusScope {
         else StatusIcons.press(MenuHost.statusId, r.id)
         MenuHost.finishClose()
     }
-    function deepest() { return levels.model - 1 }
+    function deepest() { return depth.count - 1 }
 
     Keys.onPressed: (event) => {
         let level = deepest()
@@ -137,7 +143,7 @@ FocusScope {
             const at = list ? list.cursor() : -1
             root.menuRows = fresh
             root.path = []
-            levels.model = 1
+            root.setLevels(1)
             Qt.callLater(() => { const l = root.listAt(0); if (l) l.focusRow(at >= 0 && at < l.rows.length ? at : l.step(-1, 1)) })
         }
     }
@@ -182,9 +188,10 @@ FocusScope {
         color: Theme.pressed
         opacity: 0.6
     }
+    ListModel { id: depth; ListElement { level: 0 } }
     Repeater {
         id: levels
-        model: 1
+        model: depth
         delegate: Loader {
             id: slot
             required property int index

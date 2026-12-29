@@ -141,6 +141,23 @@ private slots:
         QTest::qWait(200);
         QCOMPARE(app->eventCount(), 1);
     }
+    // Arrowing onto a row with a submenu keeps the keyboard on it; Right goes in, Left comes back.
+    void theKeyboardGoesIntoASubmenu() {
+        app->addItem(100, 102, {{"label", "Export"}, {"children-display", "submenu"}});
+        app->addItem(102, 103, {{"label", "As PDF"}});
+        app->emitLayoutUpdated(0);
+        openPopup(0);
+        r->menu->setOpen(true);
+        QTRY_VERIFY(item("menuRow_m:102") && item("menuRow_m:101") && item("menuRow_m:101")->hasActiveFocus());
+        QTest::keyClick(view.get(), Qt::Key_Down);
+        QTest::qWait(100);
+        QVERIFY(item("menuRow_m:102") && item("menuRow_m:102")->hasActiveFocus());
+        QTest::keyClick(view.get(), Qt::Key_Right);
+        QTRY_VERIFY(item("menuRow_m:103") && item("menuRow_m:103")->hasActiveFocus());
+        QCOMPARE(current(), 0);
+        QTest::keyClick(view.get(), Qt::Key_Left);
+        QTRY_VERIFY(item("menuRow_m:102") && item("menuRow_m:102")->hasActiveFocus());
+    }
     // The window's side: the shared app menu of every taOS app, over its own private bus.
     void aTaosWindowHidesItsMenuWhileTheBarShowsIt() {
         app.reset();  // the window of this process is the taOS window under test
