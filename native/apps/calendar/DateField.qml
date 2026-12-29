@@ -24,8 +24,9 @@ TaosField {
 
     RoundButton {
         anchors { right: parent.right; rightMargin: 2; verticalCenter: parent.verticalCenter }
-        size: root.compact ? 44 : 28
+        size: root.compact ? 48 : 28
         glyph: "calendar"
+        objectName: root.objectName + ".pick"
         accessibleName: qsTr("Pick: %1").arg(root.accessibleName)
         onClicked: { picker.month = root.value; picker.open() }
     }
@@ -36,9 +37,11 @@ TaosField {
             const d = new Date((month || root.engine.today) + "T12:00:00Z")
             month = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + by, 1, 12)).toISOString().slice(0, 10)
         }
+        objectName: "cal.picker"
         y: root.height + 4
-        width: 252
+        width: root.compact ? 7 * 48 + 2 * padding : 252
         padding: Look.space3
+        margins: Look.space2           // never off the window, however low the field is
         focus: true
         background: Rectangle { radius: Look.radiusCard; color: Look.raised; border.width: 1; border.color: Look.hairline }
         contentItem: Column {
@@ -48,7 +51,8 @@ TaosField {
                 height: previous.height
                 RoundButton {
                     id: previous
-                    size: root.compact ? 44 : 28
+                    size: root.compact ? 48 : 28
+                    objectName: "cal.pick.prev"
                     glyph: "chevron-left"
                     accessibleName: qsTr("Previous month")
                     onClicked: picker.turn(-1)
@@ -60,7 +64,8 @@ TaosField {
                 }
                 RoundButton {
                     anchors.right: parent.right
-                    size: root.compact ? 44 : 28
+                    size: root.compact ? 48 : 28
+                    objectName: "cal.pick.next"
                     glyph: "chevron-right"
                     accessibleName: qsTr("Next month")
                     onClicked: picker.turn(1)
@@ -68,6 +73,7 @@ TaosField {
             }
             MiniMonth {
                 width: picker.availableWidth
+                tall: root.compact ? 48 : 28
                 cellPrefix: "cal.pick."
                 weekdays: root.engine.weekdays
                 days: picker.visible ? root.engine.monthDays(picker.month) : []

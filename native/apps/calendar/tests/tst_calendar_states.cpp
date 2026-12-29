@@ -70,6 +70,8 @@ private Q_SLOTS:
         c.open(one());
         QCOMPARE(c.engine()->property("weekdays").toStringList().first(), u"S"_s);
         QVERIFY(c.engine()->property("hourLabels").toStringList().join(u'|').contains(u"3 PM"_s));
+        QTest::qWait(200);
+        c.shot(u"week-1440-en-us"_s);
         QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedKingdom));
     }
 

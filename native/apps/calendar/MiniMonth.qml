@@ -11,6 +11,7 @@ Column {
     property var weekdays: []
     property string cellPrefix: "cal.mini."
     property real cell: Math.floor(width / 7)
+    property real tall: Math.min(28, cell)     // a finger needs more than a pointer
     signal picked(string date)
     spacing: Look.space1
 
@@ -39,7 +40,7 @@ Column {
                 readonly property var info: modelData.date !== undefined ? modelData : modelData.item
                 objectName: root.cellPrefix + info.date
                 width: root.cell
-                height: Math.min(28, root.cell)
+                height: root.tall
                 activeFocusOnTab: info.selected === true
                 Accessible.role: Accessible.Button
                 Accessible.name: info.name

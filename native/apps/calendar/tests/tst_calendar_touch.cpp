@@ -44,6 +44,16 @@ private Q_SLOTS:
         QTest::qWait(300);
         TOUCH_PAGE(c.window, "calendar", u"details"_s);
     }
+    void picker()
+    {
+        open(day());
+        QVERIFY(c.click(u"cal.day.a"_s));
+        QTest::qWait(300);
+        QVERIFY(c.click(u"cal.popover.date.pick"_s));
+        QVERIFY(c.need(u"cal.pick.next"_s));
+        QTest::qWait(300);
+        TOUCH_PAGE(c.window, "calendar", u"picker"_s);
+    }
     void editor()
     {
         open({});

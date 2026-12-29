@@ -43,7 +43,7 @@ Rectangle {
         }
         RoundButton {
             objectName: "cal.notice.close"
-            size: Look.isCompact(Window.width) ? 44 : 28
+            size: Look.isCompact(Window.width) ? 48 : 28
             glyph: "x"
             accessibleName: qsTr("Dismiss")
             onClicked: root.engine.dismissNotice()

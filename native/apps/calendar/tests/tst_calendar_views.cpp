@@ -184,6 +184,33 @@ private Q_SLOTS:
         QVERIFY(CalHost::box(card).top() >= 0);
     }
 
+    void theDatePickerTurnsTheMonthAndStaysInTheWindow()
+    {
+        for (const QSize size : {QSize(1440, 900), QSize(412, 915)}) {
+            c.open({CalHost::event(u"a"_s, u"Late"_s, u"2026-12-29T16:00:00+00:00"_s, u"2026-12-29T17:00:00+00:00"_s)},
+                   size.width(), size.height());
+            const bool phone = size.width() < 720;
+            QVERIFY(c.click(phone ? u"cal.day.a"_s : u"cal.event.a"_s));
+            QTest::qWait(300);
+            QVERIFY(c.click(u"cal.popover.date.pick"_s));
+            QTest::qWait(300);
+            QQuickItem *day = c.need(u"cal.pick.2026-12-31"_s);
+            QVERIFY(day);
+            if (phone) {
+                QVERIFY(day->height() >= 48 && day->width() >= 48);
+                QVERIFY(c.need(u"cal.pick.next"_s)->height() >= 48);
+            }
+            QVERIFY(c.click(u"cal.pick.next"_s));
+            QQuickItem *last = c.need(u"cal.pick.2027-02-07"_s);
+            QVERIFY(last);
+            QVERIFY(CalHost::box(last).bottom() <= size.height());
+            QVERIFY(CalHost::box(last).right() <= size.width());
+            c.shot(phone ? u"picker-412"_s : u"picker-1440"_s);
+            QVERIFY(c.click(u"cal.pick.2027-01-05"_s));
+            QCOMPARE(CalHost::text(c.need(u"cal.popover.date"_s)), u"Tue 5 Jan 2027"_s);
+        }
+    }
+
 };
 
 QTEST_MAIN(TstCalendarViews)
