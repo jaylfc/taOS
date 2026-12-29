@@ -71,7 +71,8 @@ be matched with certainty the window gets the small menu. Registrations are kept
 Every taOS app gets File, Edit, View, Window and Help from the shared window (`Taos.Style` `TaosAppMenu.qml`);
 an app adds its own through `TaosWindow.appMenus` and `menuTriggered(id)`. While the bar shows them the window
 draws nothing for them; with no bar, the setting off or on a phone, a "..." button in the title bar opens the same
-menus, by itself. In a taOS app F10 or a tapped Alt goes to the first menu (Alt combinations are untouched).
+menus, by itself. In a taOS app F10 or a tapped Alt goes to the first menu (Alt combinations are untouched);
+Meta+F10 does it from any program.
 
 In an open menu: Left and Right change menus (or open and close a submenu), Up and Down move, Enter runs a row,
 letters jump, Escape goes one level back and then returns the keyboard to the window. The pointer moving along

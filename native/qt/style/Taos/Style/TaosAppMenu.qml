@@ -105,7 +105,7 @@ Item {
             border.width: button.activeFocus ? 2 : 0
             border.color: TaosStyle.focusRing
         }
-        Text { anchors.centerIn: parent; text: "\u22ef"; color: TaosStyle.textSecondary; font.pixelSize: 16 }
+        Text { anchors.centerIn: parent; text: "\u22ef"; color: TaosStyle.textSecondary; font.pixelSize: TaosStyle.figureSize }
         MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; onClicked: root.focusMenu() }
     }
 
@@ -135,7 +135,7 @@ Item {
                 text: entry.reason
                 textFormat: Text.PlainText
                 color: TaosStyle.textSecondary
-                font.pixelSize: 12
+                font.pixelSize: TaosStyle.smallSize
             }
         }
         indicator: Text {
@@ -192,7 +192,7 @@ Item {
             spacing: 6
             Accessible.role: Accessible.Dialog
             Accessible.name: qsTr("About")
-            Text { text: Qt.application.displayName || Qt.application.name; color: TaosStyle.text; font.pixelSize: 18; font.weight: Font.DemiBold }
+            Text { text: Qt.application.displayName || Qt.application.name; color: TaosStyle.text; font.pixelSize: TaosStyle.titleSize; font.weight: Font.DemiBold }
             Text { text: qsTr("Version %1").arg(Qt.application.version); color: TaosStyle.textSecondary; font.pixelSize: TaosStyle.bodySize }
             Text { text: qsTr("Part of taOS"); color: TaosStyle.textSecondary; font.pixelSize: TaosStyle.bodySize }
         }

@@ -1,6 +1,6 @@
 ### Added
 
-- **The native desktop's top bar shows the focused app's menus, as on a Mac.** After the taOS button stands the
+- **The native desktop's top bar shows the focused app's menus.** After the taOS button stands the
   app's name in bold, then its menus. The name opens a small menu: About and Settings where the app has them, Hide,
   Quit. Titles that do not fit fold into one ">>" menu. Every screen's bar shows the focused app; a menu opens on
   the screen you click.
@@ -12,7 +12,7 @@
   for the menu, middle click for the second action, a dot when one asks for attention.
 - **Settings > Desktop > Top bar** switches the menus and the icons on or off and orders the icons. The file is
   `~/.config/taos/bar.json`.
-- **Keyboard:** F10 or a tapped Alt in a taOS app goes to the first menu; Left and Right move between menus, Up and
+- **Keyboard:** Meta+F10 goes to the first menu from any program, F10 or a tapped Alt in a taOS app; Left and Right move between menus, Up and
   Down between rows, Enter runs, letters jump, Escape goes back and returns the keyboard to the window. Alt
   combinations stay with the app.
 - **For agents:** `taos-bar menu list|press|focus`, `taos-bar status list|menu|press|activate|secondary` and
@@ -28,7 +28,7 @@
 - Programs on Qt 6.10 or newer (other than taOS apps), GTK programs and programs that export nothing get the small
   menu under their name only. Their menus would need a KWin permission that also allows controlling every window,
   which the bar does not ask for.
-- F10 and a tapped Alt work in taOS apps; in other programs those keys stay the program's own.
+- F10 and a tapped Alt work in taOS apps; in other programs those keys stay the program's own (use Meta+F10).
 - Menus of programs in containers and app groups are not shown.
 - The phone session shows neither menus nor status icons.
 - Nothing is shown or pressed while the desktop is locked.

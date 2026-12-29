@@ -58,6 +58,7 @@ COMMANDS = {
     "display-wake": [os.path.join(PREFIX, "bin/taos-display-wake")],
     "dock-focus": ["taos-dock", "focus"],
     "toasts-focus": ["taos-toasts", "focus"],
+    "bar-menu": ["taos-bar", "menu", "focus"],
     "screenshot": [os.path.join(PREFIX, "bin/taos-screenshot"), "spectacle", "--background", "--nonotify", "--fullscreen"],
     "screenshot-region": [os.path.join(PREFIX, "bin/taos-screenshot"), "--no-limit", "spectacle", "--background", "--nonotify", "--region"],
     "volume-up": ["taos-bar", "volume", "up"],

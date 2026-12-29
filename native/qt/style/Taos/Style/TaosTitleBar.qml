@@ -67,6 +67,7 @@ Item {
         id: appMenuLoader
         anchors.verticalCenter: parent.verticalCenter
         x: bar.buttonsRight ? 8 : bar.width - width - 8
+        active: !TaosStyle.onPhone                       // the phone has neither the bar's menus nor this button
         source: "TaosAppMenu.qml"
         onLoaded: {
             item.window = Qt.binding(() => bar.window)

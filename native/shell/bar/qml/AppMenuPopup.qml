@@ -170,6 +170,18 @@ FocusScope {
             color: Theme.pressed
         }
     }
+    // So does the icon whose menu is open.
+    Rectangle {
+        objectName: "openIconMark"
+        visible: !root.isApp
+        x: root.anchorRight - width
+        y: (root.atBottom ? root.height - root.barHeight : 0) + (root.barHeight - height) / 2
+        width: 28
+        height: Math.min(root.barHeight - 8, 28)
+        radius: Math.round(8 * Theme.radiusScale)
+        color: Theme.pressed
+        opacity: 0.6
+    }
     Repeater {
         id: levels
         model: 1
