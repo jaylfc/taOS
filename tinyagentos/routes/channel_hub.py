@@ -239,7 +239,7 @@ async def webchat_ws(websocket: WebSocket, agent_name: str):
 
     # The auth middleware does not run for sockets: record the session's person
     # here so the same agent check as the HTTP routes applies.
-    user = auth_mgr.get_user_by_id(user_id) or {}
+    user = websocket.app.state.auth.get_user_by_id(user_id) or {}
     websocket.state.user_id = user_id
     websocket.state.is_admin = bool(user.get("is_admin"))
     websocket.state.via = "session"

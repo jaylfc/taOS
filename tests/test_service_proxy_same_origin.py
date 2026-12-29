@@ -13,7 +13,7 @@ from httpx import ASGITransport, AsyncClient
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from tests.service_proxy_upstream import Upstream
+from service_proxy_upstream import Upstream
 from tinyagentos.app import create_app
 from tinyagentos.routes import service_proxy
 

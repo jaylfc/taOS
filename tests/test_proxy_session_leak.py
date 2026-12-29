@@ -15,7 +15,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from starlette.testclient import TestClient
 
-from tests.service_proxy_upstream import Upstream
+from service_proxy_upstream import Upstream
 from tinyagentos.app import create_app
 from tinyagentos.routes import account_proxy, service_proxy, shortcut_proxy, userspace_apps
 
