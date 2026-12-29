@@ -16,7 +16,7 @@ from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from tinyagentos.auth_context import require_admin
+from tinyagentos.person_guards import require_human_admin
 from tinyagentos.code_analyzer import analyze_app_source, has_critical
 from tinyagentos.issued_cookies import strip_taos_cookies as _strip_taos_session_cookie
 from tinyagentos.middleware.upload_body_limit import register_upload_cap
@@ -145,7 +145,7 @@ _MAX_PACKAGE_BYTES = 64 * 1024 * 1024
 register_upload_cap("/api/userspace-apps/install", lambda: _MAX_PACKAGE_BYTES)
 
 
-@router.post("/api/userspace-apps/install", dependencies=[Depends(require_admin)])
+@router.post("/api/userspace-apps/install", dependencies=[Depends(require_human_admin)])
 async def install_app(
     request: Request,
     package: UploadFile | None = File(default=None),
@@ -403,7 +403,7 @@ async def analyze_app(request: Request):
     }
 
 
-@router.post("/api/userspace-apps/{app_id}/permissions", dependencies=[Depends(require_admin)])
+@router.post("/api/userspace-apps/{app_id}/permissions", dependencies=[Depends(require_human_admin)])
 async def set_permissions(request: Request, app_id: str):
     store = request.app.state.userspace_apps
     app = await store.get(app_id)
@@ -436,7 +436,7 @@ def _load_container_spec(app_dir: Path) -> dict | None:
     return manifest.get("container")
 
 
-@router.post("/api/userspace-apps/{app_id}/enable", dependencies=[Depends(require_admin)])
+@router.post("/api/userspace-apps/{app_id}/enable", dependencies=[Depends(require_human_admin)])
 async def enable_app(request: Request, app_id: str):
     store = request.app.state.userspace_apps
     app = await store.get(app_id)
@@ -461,7 +461,7 @@ async def enable_app(request: Request, app_id: str):
     return {"status": "ok"}
 
 
-@router.post("/api/userspace-apps/{app_id}/disable", dependencies=[Depends(require_admin)])
+@router.post("/api/userspace-apps/{app_id}/disable", dependencies=[Depends(require_human_admin)])
 async def disable_app(request: Request, app_id: str):
     store = request.app.state.userspace_apps
     app = await store.get(app_id)
@@ -474,7 +474,7 @@ async def disable_app(request: Request, app_id: str):
     return {"status": "ok"}
 
 
-@router.delete("/api/userspace-apps/{app_id}", dependencies=[Depends(require_admin)])
+@router.delete("/api/userspace-apps/{app_id}", dependencies=[Depends(require_human_admin)])
 async def uninstall_app(request: Request, app_id: str):
     store = request.app.state.userspace_apps
     app = await store.get(app_id)

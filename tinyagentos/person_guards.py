@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from fastapi import Depends, HTTPException, Request
 
-from tinyagentos.auth_context import CurrentUser, current_user, is_agent_token
+from tinyagentos.auth_context import CurrentUser, current_user, is_agent_token, is_human_admin
 
 
 def refuse_agent_token(request: Request) -> None:
@@ -22,6 +22,13 @@ def person_user(request: Request, user: CurrentUser = Depends(current_user)) -> 
     """``current_user``, refusing agent tokens: for data no grant covers yet."""
     refuse_agent_token(request)
     return user
+
+
+def require_human_admin(request: Request) -> None:
+    """403 unless the caller is an admin, the host token or the owner of a
+    single-password install. Never an agent token."""
+    if not is_human_admin(request):
+        raise HTTPException(status_code=403, detail="forbidden")
 
 
 async def require_project_owner_or_admin(

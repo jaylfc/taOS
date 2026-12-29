@@ -39,7 +39,7 @@ from pydantic import BaseModel
 from tinyagentos.adapters.opencode_adapter import OpenCodeAdapter, OpenCodeConfig
 from tinyagentos.adapters.picoclaw_cli_adapter import PicoClawCliAdapter, PicoClawCliConfig
 from tinyagentos.agent_loop import AgentLoop, LoopAction
-from tinyagentos.auth_context import require_admin
+from tinyagentos.person_guards import require_human_admin
 from tinyagentos.opencode_runtime import OpenCodeBinaryNotFoundError
 from tinyagentos.picoclaw_runtime import PicoClawBinaryNotFoundError
 from tinyagentos.taos_agent_runtime import (
@@ -180,7 +180,7 @@ class AttachmentMeta(BaseModel):
     data_b64: str
 
 
-@router.post("/api/taos-agent/attachments/upload", dependencies=[Depends(require_admin)])
+@router.post("/api/taos-agent/attachments/upload", dependencies=[Depends(require_human_admin)])
 async def upload_attachment(request: Request, file: UploadFile = File(...)):
     """Accept a file upload, store it, and return a record the frontend can
     embed inline when sending the chat prompt.
@@ -468,7 +468,7 @@ async def put_persona(request: Request, body: PersonaUpdate):
     return JSONResponse({"persona": body.persona})
 
 
-@router.post("/api/taos-agent/chat", dependencies=[Depends(require_admin)])
+@router.post("/api/taos-agent/chat", dependencies=[Depends(require_human_admin)])
 async def chat(request: Request, body: ChatRequest):
     """Stream a chat turn through the harness that runs the taOS Agent: a host
     opencode server, or (on a taOSmobile handset) one PicoClaw turn.

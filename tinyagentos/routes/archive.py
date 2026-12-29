@@ -7,12 +7,12 @@ from datetime import date as calendar_date
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from tinyagentos.auth_context import require_admin
+from tinyagentos.person_guards import require_human_admin
 
 # The archive holds everyone's messages and agent transcripts, so reading it,
 # writing to it and its tracking switch are for administrators only. taOS
 # itself records through the store, not through these routes.
-router = APIRouter(dependencies=[Depends(require_admin)])
+router = APIRouter(dependencies=[Depends(require_human_admin)])
 
 
 def _require_date(value: str) -> None:
