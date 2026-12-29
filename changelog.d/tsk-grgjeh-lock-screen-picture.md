@@ -15,4 +15,4 @@
 
 ### Upgrade notes
 
-- Nothing to do. Settings files without the new key behave as before. Signing out and in again (or an update that restarts the desktop) is needed for the running desktop to pick up the new wallpaper program; a lock screen picture choice made before that is not shown yet.
+- Nothing to do. Settings files without the new key behave as before. The running desktop uses the new wallpaper program after the desktop pieces are restarted or at the next sign-in; until then the lock screen shows the desktop picture.
