@@ -1273,6 +1273,29 @@ rules keep it trustworthy:
 Reading the directory needs a human session or any active agent's registry
 JWT (identity only). There is no anonymous read.
 
+### Handle change notifies the agent (`PATCH /api/agents/registry/{id}`, tsk-mqkv4c)
+
+When a registry entry's `handle` (its readable alias, e.g. `@taOS-dev`) changes
+through `PATCH /api/agents/registry/{canonical_id}`, the controller emits one
+`agent.alias.changed` event on the EventBus. `EventBus.emit` routes it into the
+agent's `agent_messages` inbox and to the owner's stream channel
+(`user:<owner_id>`); it never reaches the broadcast channel, and a record with no
+owner still writes only the agent inbox row (the event is private). The read path
+is `GET /api/agents/{id}/messages`, which an agent may call with its own
+credential: a bound local agent token, or a registry JWT whose `sub` equals the
+path id (the row must be active and pass the rotation cutoff). With a registry
+JWT an agent names its canonical id there, never a name or handle. A bound local
+token may also use the configured name it is bound to, under which messages
+between local agents are kept; it is refused while the agent is suspended or
+revoked. Any other id gets
+the same answer an unknown id does, so one agent cannot read another's mail. The
+agent therefore adopts its new alias by reading its own inbox; the payload
+carries `canonical_id`, `old_handle` and `new_handle`. A display-name change
+still raises the human "Agent renamed" notification instead. Both are
+best-effort: the patch has already persisted, so a notification or event failure
+is logged and never turns a successful update into a 500, and a no-op patch
+(same handle) emits nothing.
+
 ### Recovering a user's drawing
 
 When a user accidentally deletes a canvas element, the row is soft-deleted
