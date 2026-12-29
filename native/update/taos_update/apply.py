@@ -208,7 +208,7 @@ def back(cfg: Config, hooks: Hooks) -> str:
         kept = {k: v for k, v in previous.items() if k != "undos"}
         first = changes if isinstance(changes, str) else changes[0]
         switch.switch(cfg, target, desired, {"current": kept, "previous": None}, "went back", hooks,
-                      session_step, undoing=first if session_step else None,
+                      session_step, undoing=first,
                       unchecked=changes if signed_out or multiple else None)
         message = "Back on the version you had before."
         if signed_out:

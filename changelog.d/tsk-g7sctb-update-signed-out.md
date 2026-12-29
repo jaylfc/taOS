@@ -15,8 +15,9 @@
   - Limits: the first update of a computer still needs you signed in. An account without administrator rights cannot
     update while nobody is signed in, also not through a password window. A desktop that starts and breaks later counts
     as started: use "Go back".
-  - Upgrade: this is in the `taos-update` package (0.2.0), which a desktop update does not replace. Install the new
-    package once: `sudo apt install ./taos-update_0.2.0_all.deb`.
+  - Upgrade: this is in the `taos-update` package (0.2.0), which a desktop update does not replace and which is not
+    part of the download. Build it from the source tree with `sh distro/build-debs.sh --only taos-update`, copy it
+    over and install it once: `sudo apt install ./taos-update_0.2.0_all.deb`.
 
 ### Fixed
 

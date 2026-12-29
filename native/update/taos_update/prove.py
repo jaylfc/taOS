@@ -32,17 +32,19 @@ def _folder(prefix: str, as_nobody: list):
 
 def programs(cfg: Config, tree: Path, as_nobody=None, seconds=5, run=subprocess.run) -> None:
     """Every program of a new version, started against that version's own Qt and libraries: with nobody signed in
-    there is no restart to show that they start."""
+    there is no restart to show that they start. Only the loader's own words refuse one: not every program knows
+    `--version`, and one that runs may end with any code (taos-piece-host says 127 for a script it cannot find)."""
     libs = [str(tree / part / "lib") for part in ("qt", "apps", "shell")]
     env = {"LD_LIBRARY_PATH": ":".join(libs), "QT_PLUGIN_PATH": str(tree / "qt/plugins"),
            "QML_IMPORT_PATH": str(tree / "qt/qml")}
     found = [p for part in ("shell", "apps") for p in sorted((tree / part / "bin").glob("*"))]
     prove(cfg, found, NOBODY if as_nobody is None else as_nobody, seconds, env, run,
-          "{} of the new version does not start, so nothing was changed.")
+          "{} of the new version does not start, so nothing was changed.", codes=())
 
 
 def prove(cfg: Config, carried: list, as_nobody=NOBODY, seconds=5, extra=None, run=subprocess.run,
-          said="{}, which is only on this computer, cannot run with the new version, so nothing was changed.") -> None:
+          said="{}, which is only on this computer, cannot run with the new version, so nothing was changed.",
+          codes=(127,)) -> None:
     for path in carried:
         if path.parent.name != "bin" or path.is_symlink() or path.read_bytes()[:4] != b"\x7fELF":
             continue
@@ -58,7 +60,7 @@ def prove(cfg: Config, carried: list, as_nobody=NOBODY, seconds=5, extra=None, r
                 errors, code = done.stderr, done.returncode
             except subprocess.TimeoutExpired as exc:
                 errors, code = exc.stderr or b"", 0   # still running: it started
-        if code == 127 or BROKEN.search(errors.decode(errors="replace")):
+        if code in codes or BROKEN.search(errors.decode(errors="replace")):
             raise UpdateError(said.format(path.name))
 
 

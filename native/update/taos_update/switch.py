@@ -123,12 +123,13 @@ def _carry_out(cfg: Config, journal: dict, desired: dict, session_step, hooks, h
         ok, why = health(cfg)
         at("health")
         signed_out = journal.get("signed_out")
-        if ok and (session_step or signed_out):          # an update, and a Go back just the same
-            if journal.get("unchecked"):
-                # a Go back with nobody signed in: no one is there to confirm a trial, and arming one would put the
-                # version being left back at the third start. Start no trial, and end any pending one.
-                trial.drop_trial(cfg)
-            elif trial.can_confirm(cfg):
+        if ok and journal.get("unchecked"):
+            # a Go back with nobody signed in: no one is there to confirm a trial, and arming one would put the
+            # version being left back at the third start. Start no trial, and end any pending one, also when the
+            # version being left brought no session files of its own.
+            trial.drop_trial(cfg)
+        elif ok and (session_step or signed_out):        # an update, and a Go back just the same
+            if trial.can_confirm(cfg):
                 # armed before the commit: a cut from here on either finishes with it or goes back and ends it
                 # point 3: the boot id and journal cursor at arming, so the start in which the update was
                 # installed is judged from the cursor on (the sign-in from before the update is not an attempt)

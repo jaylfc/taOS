@@ -85,8 +85,8 @@ at the sign-in." or "It did not start at the sign-in, so the desktop went back t
 |---|---|
 | a person's greetd session opens and the desktop starts | the proof file: confirmed, the trial ends |
 | that session ends with no proof | `taos-update-trial.service` puts the earlier version back at once |
-| the login screen exits without a session | the same |
-| the next start, after a session with no proof or a login screen that died | the boot unit puts it back, first start |
+| the login screen exits without a session and none opens again within a minute, or it exits three times in two minutes (not while the computer is going down) | the same |
+| the next start, after a session with no proof | the boot unit puts it back, first start |
 | the next start, the login screen up for ten minutes and nobody tried | not counted (the tenth start still ends it) |
 | any other start | counted; the third puts it back |
 | power cut before the commit | `recover` goes back; after the commit the trial simply goes on |

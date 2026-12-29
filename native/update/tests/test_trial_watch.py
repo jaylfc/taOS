@@ -42,9 +42,52 @@ def test_a_session_that_was_open_before_the_update_does_not_count(cfg, updated):
     assert version(cfg) == B[:7]
 
 
+def died(seconds):
+    return record("greeter_exited", mono=seconds * 1_000_000, seq=seconds)
+
+
+def screen_up(seconds):
+    return record("greeter_session_opened", mono=seconds * 1_000_000, seq=seconds)
+
+
+class Clock:
+    """Stands in for time.monotonic: every None the watch is given is a while later."""
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def lines(self, *items):
+        for item in items:
+            if item is None:
+                self.now += unattended.SCREEN_BACK_WITHIN
+            yield item
+
+
+def watched(cfg, *items, stopping=False):
+    clock = Clock()
+    unattended.watch(cfg, clock.lines(*items), clock=clock, stopping=lambda: stopping)
+
+
 def test_a_login_screen_that_does_not_come_back(cfg, updated):
-    unattended.watch(cfg, [record("greeter_exited", mono=5)])
-    assert version(cfg) == A[:7] and kwin(cfg) == "first"
+    watched(cfg, died(5), None, None)
+    assert version(cfg) == A[:7] and kwin(cfg) == "first" and results(cfg)[0] == WENT_BACK
+
+
+def test_a_login_screen_that_comes_back_is_no_failure(cfg, updated):
+    watched(cfg, died(5), screen_up(7), None, None)
+    assert version(cfg) == B[:7]
+
+
+def test_a_login_screen_that_dies_over_and_over(cfg, updated):
+    watched(cfg, died(5), screen_up(6), died(9), screen_up(10), died(13))
+    assert version(cfg) == A[:7]
+
+
+def test_a_login_screen_ending_as_the_computer_goes_down_is_no_failure(cfg, updated):
+    watched(cfg, died(5), None, None, stopping=True)
+    assert version(cfg) == B[:7]
 
 
 def test_one_restart_after_a_failed_sign_in_is_enough(cfg, updated):
@@ -62,8 +105,29 @@ def test_starts_where_no_login_screen_is_seen_to_work_go_back(cfg, updated):
     assert version(cfg) == A[:7] and kwin(cfg) == "first"
 
 
-def test_at_boot_a_login_screen_that_died_goes_back_at_once(cfg, updated):
-    assert restarts(cfg, [record("greeter_exited", mono=5)]) == [True]
+def test_one_login_screen_exit_in_a_log_is_not_enough(cfg, updated):
+    """It may be the restart itself; a screen that keeps dying still ends at the third start."""
+    assert restarts(cfg, [died(5)], [died(5)], [died(5)]) == [False, False, True]
+
+
+def test_the_watch_verb_over_a_real_log_reader(cfg, updated, tmp_path, monkeypatch):
+    lines = tmp_path / "lines"
+    lines.write_text("".join(json.dumps(r) + "\n" for r in (opened(), closed())))
+    program = tmp_path / "journalctl"
+    program.write_text(f"#!/bin/sh\necho \"$*\" >{tmp_path}/args\ncat {lines}\n")
+    program.chmod(0o755)
+    monkeypatch.setattr(signins, "JOURNAL_BIN", str(program))
+    monkeypatch.setattr(cli.os, "geteuid", lambda: 0)
+    assert cli.main(["watch"], cfg) == 0
+    assert version(cfg) == A[:7] and results(cfg)[0] == WENT_BACK
+    assert "--after-cursor=cursor-1" in (tmp_path / "args").read_text()
+    assert cli.main(["watch"], cfg) == 0, "nothing left to watch"
+
+
+def test_the_watch_is_started_again_when_the_log_ends_early(cfg, updated, tmp_path, monkeypatch):
+    monkeypatch.setattr(signins, "JOURNAL_BIN", "/bin/true")
+    monkeypatch.setattr(cli.os, "geteuid", lambda: 0)
+    assert cli.main(["watch"], cfg) == 1 and version(cfg) == B[:7]
 
 
 def test_a_signed_in_update_is_not_watched(cfg, server, desk):  # noqa: F811

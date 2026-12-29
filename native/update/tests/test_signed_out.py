@@ -148,13 +148,22 @@ def test_two_in_a_row_go_back_to_the_last_confirmed_one(cfg, server, desk, first
 
 
 @pytest.mark.parametrize("out", [True, False])
-@pytest.mark.parametrize("first_kwin,second_kwin", [(True, True), (False, True), (True, False)])
+@pytest.mark.parametrize("first_kwin,second_kwin", [(True, True), (False, True), (True, False), (False, False)])
 def test_go_back_after_two_lands_on_the_confirmed_one(cfg, server, desk, out, first_kwin, second_kwin):  # noqa: F811
     update(cfg, server, B, 11, "second", kwin=first_kwin)
     update(cfg, server, C, 12, "third", kwin=second_kwin)
     apply.back(cfg, hooks(cfg, Calls(), out=out, idle=lambda c, v: out))
     assert version(cfg) == A[:7] and kwin(cfg) == "first"
+    if out or not (first_kwin or second_kwin):      # nothing left that a sign-in has to prove
+        assert not (cfg.state_dir / "unconfirmed.json").exists()
     assert (cfg.root / "usr/local/bin/taos-settings").read_bytes() == b"#!/bin/sh\n# wrapper first\n"
+
+
+@pytest.mark.parametrize("out", [True, False])
+def test_go_back_over_one_without_session_files_ends_its_trial(cfg, server, desk, out):  # noqa: F811
+    update(cfg, server, B, 11, "second", kwin=False)
+    apply.back(cfg, hooks(cfg, Calls(), out=out, idle=lambda c, v: out))
+    assert version(cfg) == A[:7] and not (cfg.state_dir / "unconfirmed.json").exists()
 
 
 def test_the_confirmed_version_is_kept_on_disk(cfg, server, desk):  # noqa: F811

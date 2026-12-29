@@ -3,8 +3,11 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from outfix import A, B, INSTALLED, desk, version  # noqa: F401
 from taos_update import cli, prove, restart, status
+from taos_update.config import UpdateError
 from test_running import pretend
 
 
@@ -67,3 +70,21 @@ def test_the_package_ships_and_enables_the_sign_in_watch():
     assert "taos-update-trial.service" in (package / "stage.sh").read_text()
     for script in ("postinst", "prerm"):
         assert "taos-update-trial.service" in (package / "DEBIAN" / script).read_text()
+
+
+@pytest.mark.parametrize("code,stderr,refused", [
+    (127, b"taos-piece-host: cannot run --version: No such file or directory", False),     # it ran and said so
+    (127, b"error while loading shared libraries: libQt6Core.so.6: cannot open shared object file", True),
+    (1, b"symbol lookup error: undefined symbol: qt_thing", True)])
+def test_only_the_loader_saying_so_refuses_a_shipped_program(cfg, tmp_path, code, stderr, refused):
+    program = tmp_path / "new/shell/bin/taos-piece-host"
+    program.parent.mkdir(parents=True)
+    program.write_bytes(b"\x7fELF")
+
+    def run(command, **kw):
+        return subprocess.CompletedProcess(command, code, b"", stderr)
+    if refused:
+        with pytest.raises(UpdateError, match="taos-piece-host"):
+            prove.programs(cfg, tmp_path / "new", as_nobody=[], run=run)
+    else:
+        prove.programs(cfg, tmp_path / "new", as_nobody=[], run=run)

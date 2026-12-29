@@ -10,16 +10,20 @@ import os
 import re
 import select
 import subprocess
+import time
 
 from . import signins, switch, trial
 from .config import Config
 
 # the PAM service of a person's sign-in; the login screen's own session is `greetd-greeter`
 OPENED = re.compile(r"pam_unix\(greetd:session\): session opened for user ([^\s(]+)\(uid=(\d+)\)")
+SCREEN = re.compile(r"pam_unix\(greetd(?:-greeter)?:session\): session opened for user [^\s(]+\(uid=(\d+)\)")
 CLOSED = re.compile(r"pam_unix\(greetd:session\): session closed for user ([^\s(]+)")
 GREETER_DIED = "greeter exited without creating a session"
 FIRST_PERSON_UID = 1000
-TICK = 5   # seconds between looks for the proof file while a person's session is open
+TICK = 5   # seconds between looks while a person's session is open or the login screen is gone
+SCREEN_BACK_WITHIN = 60          # seconds greetd gets to show the login screen again after it died
+LOOP_US, LOOP_DEATHS = 120 * 1_000_000, 3     # this many deaths this close together is a login screen nobody can use
 
 
 def _message(rec) -> str:
@@ -43,12 +47,27 @@ def greeter_died(rec) -> bool:
     return GREETER_DIED in _message(rec)
 
 
+def screen_opened(rec) -> bool:
+    found = SCREEN.match(_message(rec))
+    return bool(found) and int(found.group(1)) < FIRST_PERSON_UID
+
+
+def system_stopping() -> bool:
+    try:
+        done = subprocess.run(["/usr/bin/systemctl", "is-system-running"], capture_output=True, text=True, timeout=10,
+                              check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.stdout.strip() == "stopping"
+
+
 def judge(cfg: Config, journal, boot_id: str, after: str | None) -> str:
-    """The start that ended: "failed" (somebody signed in or the login screen died, and nothing was confirmed),
-    "quiet" (the login screen stood there and nobody tried) or "unknown" (counts, as any start in doubt)."""
+    """The start that ended: "failed" (somebody signed in and nothing was confirmed), "quiet" (the login screen
+    stood there and nobody tried) or "unknown" (counts, as any start in doubt). A login screen exit in a log is not
+    proof by itself: the restart that ended that start can cause one."""
     try:
         recs = [r for r in journal(cfg, boot_id, after) if isinstance(r, dict)]
-        if any(person_opened(r) or greeter_died(r) for r in recs):
+        if any(person_opened(r) for r in recs):
             return "failed"
         greetd = [r for r in recs if signins.is_greetd_line(r)]
         if not all(isinstance(r.get("MESSAGE"), str) for r in greetd):
@@ -85,19 +104,28 @@ def _fail(cfg: Config) -> None:
         trial.restore(cfg, state, trial.WENT_BACK)
 
 
-def watch(cfg: Config, records) -> None:
+def watch(cfg: Config, records, clock=time.monotonic, stopping=system_stopping) -> None:
     """`records`: greetd's lines from the arming on, None now and then while there is nothing to read. Returns when
     the trial is over. A session that was open before the update is never counted: only one seen to open."""
-    open_now = set()
+    open_now, deaths, gone_since = set(), [], None
     for rec in records:
         state = _still_waiting(cfg)         # None as soon as a sign-in has confirmed, and that is recorded
         if state is None or not state.get("signed_out"):
             return
+        if gone_since is not None and clock() - gone_since >= SCREEN_BACK_WITHIN:
+            gone_since = None
+            if not stopping():
+                return _fail(cfg)
         if rec is None:
             continue
         if greeter_died(rec):
-            return _fail(cfg)
-        if name := person_opened(rec):
+            when = signins._mono_of(rec)
+            deaths, gone_since = [t for t in deaths if when - t < LOOP_US] + [when], clock()
+            if len(deaths) >= LOOP_DEATHS and not stopping():
+                return _fail(cfg)
+        elif screen_opened(rec):
+            gone_since = None
+        elif name := person_opened(rec):
             open_now.add(name)
         elif (name := person_closed(rec)) in open_now:
             open_now.discard(name)
@@ -119,13 +147,13 @@ def follow_command(state: dict, boot_id: str | None) -> list:
 
 
 def follow(command: list, tick: float = TICK):
-    """Records as they are written. Blocks until there is one; while a session is open the caller needs a look at the
-    proof file, so None is given every `tick` seconds from the first sign-in on. Ends when the program ends."""
+    """Records as they are written. Blocks until there is one; while a person's session is open (the proof file has to
+    be looked for) or the login screen is gone, None is given every `tick` seconds. Ends when the program ends."""
     proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    pipe, rest, waiting = proc.stdout.fileno(), b"", None
+    pipe, rest, person, gone = proc.stdout.fileno(), b"", False, False
     try:
         while True:
-            if not select.select([pipe], [], [], waiting)[0]:
+            if not select.select([pipe], [], [], tick if person or gone else None)[0]:
                 yield None
                 continue
             chunk = os.read(pipe, 65536)
@@ -137,10 +165,8 @@ def follow(command: list, tick: float = TICK):
                     rec = json.loads(line)
                 except ValueError:
                     continue
-                if person_opened(rec):
-                    waiting = tick
-                elif person_closed(rec):
-                    waiting = None
+                person = bool(person_opened(rec)) or (person and not person_closed(rec))
+                gone = greeter_died(rec) or (gone and not screen_opened(rec))
                 yield rec
     finally:
         proc.kill()
