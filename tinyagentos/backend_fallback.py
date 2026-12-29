@@ -23,6 +23,13 @@ class BackendFallback:
         # A new list, so a request walking the old one is not disturbed.
         self.backends = sorted(self.backends, key=lambda b: b.get("priority", 99))
 
+    def adopt(self, backends: list[dict]) -> None:
+        """Take over the saved list. A service that failed before is tried again:
+        its address or key may be what was just corrected."""
+        self.backends = list(backends)
+        self._last_failed.clear()
+        self.resort()
+
     async def request(self, method: str, path: str, **kwargs) -> tuple[dict | None, str | None]:
         """Make a request to the highest-priority healthy backend.
 
@@ -55,7 +62,9 @@ class BackendFallback:
                 return resp.json(), name
             except Exception as e:
                 logger.warning(f"Backend '{name}' ({url}) failed: {e}")
-                self._last_failed[name] = time.time()
+                # not when its address was changed meanwhile: the new one has not failed
+                if backend["url"].rstrip("/") == url:
+                    self._last_failed[name] = time.time()
                 continue
 
         return None, None

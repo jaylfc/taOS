@@ -1,6 +1,8 @@
 """Keep everything that orders backends in step with the configuration."""
 from __future__ import annotations
 
+from tinyagentos.task_utils import _create_supervised_task
+
 
 def apply_priority(app_state, backend: dict, priority: int) -> None:
     """Set ``priority`` on a configured backend, live, without a restart.
@@ -42,3 +44,23 @@ async def adopt_backends(app_state, backends: list[dict]) -> None:
             else:
                 entry.priority = backend.get("priority", 99)
                 entry.enabled = backend.get("enabled", True)
+
+
+def adopt_live_backends(app_state) -> None:
+    """Tell the fallback and the catalog that a provider was added, changed or removed.
+
+    The fallback has the new list at once. The catalog follows in the background,
+    with a probe right away: it is locked while it asks every backend, and a save
+    must not wait for a slow one.
+    """
+    fallback = getattr(app_state, "fallback", None)
+    if fallback is not None:
+        fallback.adopt(app_state.config.backends)
+    catalog = getattr(app_state, "backend_catalog", None)
+    if catalog is not None:
+        _create_supervised_task(_follow(app_state, catalog), app_state._background_tasks)
+
+
+async def _follow(app_state, catalog) -> None:
+    await adopt_backends(app_state, app_state.config.backends)
+    await catalog.refresh()
