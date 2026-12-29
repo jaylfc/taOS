@@ -35,7 +35,7 @@ async def memory_target(config) -> str | None:
     folder = _memory_dir(config)
     if folder is None:
         return None
-    rc, out = await git.run(folder, "fetch", "--quiet")
+    rc, out = await git.fetch(folder)
     if rc != 0:
         raise git.GitError(f"The newest taOSmd version could not be fetched: {out[-300:]}")
     rc, out = await git.run(folder, "rev-parse", "@{u}")

@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Optional
 
 import tinyagentos
 import tinyagentos.github_releases as github_releases
+from tinyagentos.cluster_update.git import turn
 
 if TYPE_CHECKING:
     from tinyagentos.gpg_verify import GpgPrefs, GpgVerificationResult
@@ -483,9 +484,8 @@ class AutoUpdateService:
         branch = await resolve_tracked_branch(self._settings, self._project_dir)
         # `--` keeps `branch` in refspec position; resolve_tracked_branch also
         # validates it (flag-injection defence in depth).
-        rc, _ = await _run(
-            ["git", "fetch", "--quiet", "origin", "--", branch], self._project_dir
-        )
+        async with turn(self._project_dir):
+            rc, _ = await _run(["git", "fetch", "--quiet", "origin", "--", branch], self._project_dir)
         if rc != 0:
             return None
         rc2, out = await _run(

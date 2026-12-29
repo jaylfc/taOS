@@ -10,6 +10,7 @@ import asyncio
 import json
 import re
 import uuid
+import weakref
 from pathlib import Path
 
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
@@ -18,7 +19,7 @@ COMPAT_FILE = "update-compat.json"
 _DEEPEN = "1000"
 # Fetches into one checkout take turns. While git fetches, it walks every ref; a
 # ref that another fetch makes or removes in that moment ends it with "bad object".
-_turns: dict[Path, asyncio.Lock] = {}
+_turns: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[Path, asyncio.Lock]] = weakref.WeakKeyDictionary()
 
 
 class GitError(Exception):
@@ -43,13 +44,15 @@ async def run(cwd: Path, *args: str, timeout: float = 120) -> tuple[int, str]:
     return proc.returncode or 0, out.decode("utf-8", errors="replace").strip()
 
 
-def _turn(cwd: Path) -> asyncio.Lock:
-    return _turns.setdefault(Path(cwd).resolve(), asyncio.Lock())
+def turn(cwd: Path | str) -> asyncio.Lock:
+    """The lock of this checkout, one per event loop: a lock cannot be shared between two."""
+    here = _turns.setdefault(asyncio.get_running_loop(), {})
+    return here.setdefault(Path(cwd).resolve(), asyncio.Lock())
 
 
-async def _fetch(cwd: Path, *args: str, timeout: float = 120) -> tuple[int, str]:
-    async with _turn(cwd):
-        return await run(cwd, "fetch", "--quiet", "--refmap=", *args, timeout=timeout)
+async def fetch(cwd: Path | str, *args: str, timeout: float = 120) -> tuple[int, str]:
+    async with turn(cwd):
+        return await run(cwd, "fetch", "--quiet", *args, timeout=timeout)
 
 
 async def head(cwd: Path) -> str | None:
@@ -65,7 +68,7 @@ async def newest(cwd: Path, branch: str) -> str:
     # A name of its own: FETCH_HEAD belongs to whichever fetch came last, and two
     # fetches at once cannot both move origin/<branch> (so: an empty refmap).
     own = f"refs/taos-update/{uuid.uuid4().hex}"
-    async with _turn(cwd):
+    async with turn(cwd):
         try:
             rc, out = await run(cwd, "fetch", "--quiet", "--no-write-fetch-head", "--refmap=", "origin", "--",
                                 f"+refs/heads/{branch}:{own}")
@@ -105,12 +108,12 @@ async def compare(cwd: Path, commit: str, target: str, branch: str) -> str:
     if answer in (OLDER, NEWER):
         return answer
     # Not settled yet: the branch may have moved on, or the history is cut short.
-    await _fetch(cwd, "origin", "--", branch)
+    await fetch(cwd, "--refmap=", "origin", "--", branch)
     answer = await _look(cwd, commit, target)
     for _ in range(2):
         if answer in (OLDER, NEWER) or (await run(cwd, "rev-parse", "--is-shallow-repository"))[1] != "true":
             return answer
-        rc, _ = await _fetch(cwd, f"--deepen={_DEEPEN}", "origin", "--", branch, timeout=600)
+        rc, _ = await fetch(cwd, "--refmap=", f"--deepen={_DEEPEN}", "origin", "--", branch, timeout=600)
         if rc != 0:
             return UNKNOWN
         answer = await _look(cwd, commit, target)

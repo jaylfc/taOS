@@ -22,6 +22,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from tinyagentos.auto_update import PREF_NAMESPACE, is_valid_branch_name, resolve_tracked_branch
+from tinyagentos.cluster_update.git import fetch as git_fetch
 from tinyagentos.config import save_config_locked, validate_config
 from tinyagentos.config_from_mapping import app_config_from_mapping
 from tinyagentos.data_snapshot import snapshot_data_dir
@@ -693,15 +694,10 @@ async def check_for_updates(request: Request):
 
     # Fetch remote refs so origin/<branch> is current, then compare SHAs.
     # Parsing dry-run output is unreliable on shallow clones / no tracking branch.
-    fetch_proc = await asyncio.create_subprocess_exec(
-        # `--` forces `branch` to be read as a refspec, never an option, even
-        # though resolve_tracked_branch already validates it (defence in depth).
-        "git", "fetch", "origin", "--", branch,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-        cwd=project_dir,
-    )
-    fetch_out, _ = await fetch_proc.communicate()
-    if fetch_proc.returncode != 0:
+    # `--` forces `branch` to be read as a refspec, never an option, even
+    # though resolve_tracked_branch already validates it (defence in depth).
+    fetch_rc, fetch_out = await git_fetch(project_dir, "origin", "--", branch)
+    if fetch_rc != 0:
         # Surface fetch failure as an error field, never as 'unknown'
         return {
             "has_updates": False,
@@ -712,7 +708,7 @@ async def check_for_updates(request: Request):
             "current_commit": None,
             "new_commit": None,
             "preflight_errors": [],
-            "fetch_error": (fetch_out.decode(errors="replace") if fetch_out else "unknown error").strip()[:300],
+            "fetch_error": (fetch_out or "unknown error")[:300],
         }
 
     async def _rev_parse(ref: str) -> str:
@@ -1521,15 +1517,10 @@ async def run_update(request, *, commit: str | None = None, taosmd_commit: str |
     stashed_local = await _stash_local_source_changes(project_dir)
 
     # Fetch first so we can verify GPG signature before merging.
-    fetch_proc = await asyncio.create_subprocess_exec(
-        "git", "fetch", "--quiet", "origin", "--", branch,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-        cwd=str(project_dir),
-    )
-    fetch_out, _ = await fetch_proc.communicate()
-    if fetch_proc.returncode != 0:
+    fetch_rc, fetch_out = await git_fetch(project_dir, "origin", "--", branch)
+    if fetch_rc != 0:
         return JSONResponse(
-            {"error": f"Fetch failed: {(fetch_out.decode(errors='replace') if fetch_out else 'unknown error').strip()[:300]}"},
+            {"error": f"Fetch failed: {(fetch_out or 'unknown error')[:300]}"},
             status_code=500,
         )
 
