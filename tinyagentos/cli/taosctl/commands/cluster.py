@@ -195,6 +195,15 @@ def register(subparsers) -> None:
         vp.add_argument("session", help="Pairing session id")
         vp.set_defaults(func=fn)
 
+    # ---- Worker-hosted services --------------------------------------------
+    sv = verbs.add_parser("services", help="List or rename worker-hosted services (admin)")
+    sv.set_defaults(func=_services_list)
+    sv_sub = sv.add_subparsers(dest="services_verb")
+    svr = sv_sub.add_parser("rename", help="Set or clear the display name of a service (admin)")
+    svr.add_argument("id", help="Service id (svc-...)")
+    svr.add_argument("name", help="New display name (empty string clears override)")
+    svr.set_defaults(func=_services_rename)
+
 
 # ---- workers ---------------------------------------------------------------
 
@@ -429,3 +438,13 @@ def _ble_pair_confirm(args, client):
 
 def _ble_pair_cancel(args, client):
     return client.post("/api/cluster/ble/pair/cancel", body={"session": args.session})
+
+
+# ---- Worker-hosted services ------------------------------------------------
+
+def _services_list(args, client):
+    return client.get("/api/cluster/services")
+
+
+def _services_rename(args, client):
+    return client.patch(f"/api/cluster/services/{_q(args.id)}", body={"label": args.name})

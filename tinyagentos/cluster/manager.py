@@ -160,6 +160,12 @@ class ClusterManager:
                     len(self._background_tasks),
                 )
 
+    def _mark_worker_offline(self, worker) -> None:
+        worker.status = "offline"
+        hook = getattr(self, "_offline_hook", None)
+        if hook is not None:
+            hook(worker.name)
+
     async def _monitor_loop(self):
         """Monitor worker heartbeats, mark stale workers as offline, and
         sweep expired GPU leases.  Auto-completes draining workers
@@ -192,7 +198,7 @@ class ClusterManager:
                         if worker.name == "local":
                             continue
                         if worker.status in ("online", "update-available"):
-                            worker.status = "offline"
+                            self._mark_worker_offline(worker)
                             logger.info("Worker '%s' marked offline (controller fenced)", worker.name)
                         # Release any active leases for this worker's resources —
                         # for every non-local worker regardless of status: a
@@ -234,7 +240,7 @@ class ClusterManager:
                         continue
                     # Handle online / update-available workers that haven't heartbeated
                     if worker.status in ("online", "update-available") and (now - worker.last_heartbeat) > HEARTBEAT_TIMEOUT:
-                        worker.status = "offline"
+                        self._mark_worker_offline(worker)
                         logger.warning(f"Worker '{worker.name}' marked offline (no heartbeat for {HEARTBEAT_TIMEOUT}s)")
                         if self._notifications:
                             try:
@@ -281,11 +287,8 @@ class ClusterManager:
                             and parsed[0] == worker.name
                         ]
                         if not active_leases:
-                            worker.status = "offline"
-                            logger.info(
-                                "Worker '%s' drained — all leases released, marked offline",
-                                worker.name,
-                            )
+                            self._mark_worker_offline(worker)
+                            logger.info("Worker '%s' drained — all leases released, marked offline", worker.name)
 
                     # Handle yielded workers: stay yielded across heartbeats
                     # (taOS gaming mode). Leases already held are left alone.
@@ -296,11 +299,8 @@ class ClusterManager:
                     # stuck in a bad state — force-offline them so they can re-onboard.
                     elif worker.status == "updating":
                         if (now - worker.last_heartbeat) > HEARTBEAT_TIMEOUT:
-                            worker.status = "offline"
-                            logger.warning(
-                                "Worker '%s' stuck in 'updating' (no heartbeat for %ds) — marked offline",
-                                worker.name, HEARTBEAT_TIMEOUT,
-                            )
+                            self._mark_worker_offline(worker)
+                            logger.warning("Worker '%s' stuck in 'updating' (no heartbeat for %ds) — marked offline", worker.name, HEARTBEAT_TIMEOUT)
                             if self._notifications:
                                 try:
                                     await self._notifications.emit_event(
@@ -1137,7 +1137,7 @@ class ClusterManager:
                 for lid in lids:
                     self._leases.pop(lid, None)
                     released += 1
-                worker.status = "offline"
+                self._mark_worker_offline(worker)
             logger.info("Worker '%s' drain: force-released %d leases", name, released)
 
             # Cancel any running GPU arbiter tasks for the released leases
