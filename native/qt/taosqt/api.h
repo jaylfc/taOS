@@ -159,6 +159,29 @@ private:
     Client *m_c;
 };
 
+/// The person's calendar (`/api/calendar/...`). Rows are the controller's (calendar_models.py): events carry
+/// {id, calendar_id, title, start, end, all_day, tzid, location, notes, attendees, rrule, recurrence_id,
+/// parent_id, version}. Writes put `version` in the body; a stale one fails with a conflict.
+class TAOSQT_EXPORT Calendar
+{
+public:
+    explicit Calendar(Client *c) : m_c(c) {}
+    Reply *calendars() const;
+    Reply *createCalendar(const QJsonObject &body) const;
+    /// [start, end), both ISO with an offset. Repeating events come as occurrences.
+    Reply *events(const QString &start, const QString &end) const;
+    Reply *event(const QString &id) const;
+    Reply *createEvent(const QJsonObject &body) const;
+    Reply *updateEvent(const QString &id, const QJsonObject &body) const;
+    /// `body`: {start, end} or {shift_days}, with occurrence? and version?
+    Reply *moveEvent(const QString &id, const QJsonObject &body) const;
+    /// `occurrence` empty: the whole event. `version` 0: not checked.
+    Reply *deleteEvent(const QString &id, const QString &occurrence = {}, qint64 version = 0) const;
+    Reply *restoreEvent(const QString &id, const QString &occurrence = {}) const;
+private:
+    Client *m_c;
+};
+
 /// Files of a location: "workspace", "agent:<name>", "project:<slug>" (the files
 /// routes take the project SLUG). Paths are relative to the location root. There is
 /// deliberately no purge here: trashing can always be undone.
