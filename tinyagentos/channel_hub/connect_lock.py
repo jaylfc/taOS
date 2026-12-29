@@ -1,9 +1,9 @@
 """Per-key locking and replacement of channel connectors."""
 from __future__ import annotations
 
-import asyncio
 import logging
-from contextlib import asynccontextmanager
+
+from tinyagentos.keyed_lock import KeyedLock
 
 logger = logging.getLogger(__name__)
 
@@ -11,27 +11,8 @@ logger = logging.getLogger(__name__)
 # (and around disconnects). Two concurrent connects for the same key would
 # otherwise both pop (second gets None), both start, and the loser's
 # connector stays alive but unreachable via the map, so it could never be
-# stopped. Refcounted so an entry is evicted once no task holds or awaits it
-# (the map must not grow forever); the bookkeeping has no awaits, so it is
-# atomic under asyncio's single-threaded scheduling.
-_connect_locks: dict[str, asyncio.Lock] = {}
-_connect_lock_refs: dict[str, int] = {}
-
-
-@asynccontextmanager
-async def connect_lock(connector_key: str):
-    _connect_lock_refs[connector_key] = _connect_lock_refs.get(connector_key, 0) + 1
-    lock = _connect_locks.setdefault(connector_key, asyncio.Lock())
-    try:
-        async with lock:
-            yield
-    finally:
-        remaining = _connect_lock_refs[connector_key] - 1
-        if remaining:
-            _connect_lock_refs[connector_key] = remaining
-        else:
-            del _connect_lock_refs[connector_key]
-            _connect_locks.pop(connector_key, None)
+# stopped.
+connect_lock = KeyedLock().hold
 
 
 async def stop_prior_connector(connectors: dict, connector_key: str) -> None:

@@ -5,7 +5,6 @@ import json
 import logging
 import random
 import re
-import shutil
 import string
 from pathlib import Path
 
@@ -18,13 +17,14 @@ from starlette.background import BackgroundTask
 from tinyagentos.auth_context import require_admin
 from tinyagentos.code_analyzer import analyze_app_source, has_critical
 from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES
+from tinyagentos.keyed_lock import finish_first
 from tinyagentos.middleware.upload_body_limit import register_upload_cap
-from tinyagentos.safe_archive import put_in_place, staging_dir
+from tinyagentos.safe_archive import remove_folder, staging_dir
 from tinyagentos.userspace.broker import handle_capability
 from tinyagentos.userspace.capabilities import capability_ceiling, default_provenance_for_trust
 from tinyagentos.userspace.container_deploy import deploy_app_container, destroy_app_container
+from tinyagentos.userspace.install import app_lock, first_party_refusal, put_app
 from tinyagentos.userspace.package import (
-    APP_FILES_DIR,
     PackageError,
     build_package,
     open_package,
@@ -112,6 +112,20 @@ _MAX_PACKAGE_BYTES = 64 * 1024 * 1024
 register_upload_cap("/api/userspace-apps/install", lambda: _MAX_PACKAGE_BYTES)
 
 
+async def _remove_app(store, apps_root: Path, app_id: str) -> bool:
+    async with app_lock(app_id.casefold()):
+        app = await store.get(app_id)
+        if app is not None and app["app_type"] == "container":
+            # Best-effort: tear down the backend container before removing the
+            # store record and files, so nothing is left running unreferenced.
+            await destroy_app_container(app_id)
+        removed = await store.uninstall(app_id)
+        app_dir = (apps_root / app_id).resolve()
+        if app_dir.is_relative_to(apps_root) and app_dir != apps_root:
+            remove_folder(app_dir)
+        return removed
+
+
 @router.post("/api/userspace-apps/install", dependencies=[Depends(require_admin)])
 async def install_app(
     request: Request,
@@ -162,27 +176,8 @@ async def install_app(
         package_zip, manifest = open_package(data)
     except PackageError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
-    app_id = manifest["id"]
-    # A public install must never replace an app installed as first-party: that
-    # would let an attacker overwrite a trusted studio's bundle (and, before the
-    # UPSERT fix, inherit its first-party privileges). Checked before anything
-    # is written, and without regard to case: on a case-insensitive filesystem
-    # both spellings are the same folder.
-    installed = await store.list_installed()
-    if any(
-        row["app_id"].casefold() == app_id.casefold() and row.get("trust") == "first-party"
-        for row in installed
-    ):
-        return JSONResponse(
-            {"error": "an app with this id is installed as first-party "
-                      "and cannot be replaced by a public install"},
-            status_code=409,
-        )
-    existing = await store.get(app_id)
-    new_perms = [
-        p for p in manifest["permissions"]
-        if existing and p not in existing["permissions_granted"]
-    ]
+    if (refusal := await first_party_refusal(store, manifest["id"])) is not None:
+        return refusal
     # trust is always 'community' through this public endpoint -- no manifest
     # field can elevate it. first-party trust is set only through the internal
     # boot-seeding path (P4) or after package signature verification (P2).
@@ -220,20 +215,7 @@ async def install_app(
                     },
                     status_code=422,
                 )
-        with put_in_place(staged, apps_root / app_id, keep=APP_FILES_DIR):
-            await store.install(
-                app_id=app_id, name=manifest["name"], version=manifest["version"],
-                app_type=manifest["app_type"], entry=manifest["entry"], icon=manifest["icon"],
-                permissions_requested=manifest["permissions"],
-                trust="community",
-                provenance=resolved_provenance,
-            )
-    return {
-        "app_id": manifest["id"],
-        "permissions_requested": manifest["permissions"],
-        "needs_consent": bool(existing and new_perms),
-        "new_permissions": new_perms,
-    }
+        return await finish_first(put_app(store, staged, apps_root, manifest, resolved_provenance))
 
 
 # Caps for building a package from an in-memory file map -- mirrors
@@ -430,17 +412,9 @@ async def disable_app(request: Request, app_id: str):
 
 @router.delete("/api/userspace-apps/{app_id}", dependencies=[Depends(require_admin)])
 async def uninstall_app(request: Request, app_id: str):
-    store = request.app.state.userspace_apps
-    app = await store.get(app_id)
-    if app is not None and app["app_type"] == "container":
-        # Best-effort: tear down the backend container before removing the
-        # store record and files, so nothing is left running unreferenced.
-        await destroy_app_container(app_id)
-    removed = await store.uninstall(app_id)
-    root = _apps_root(request).resolve()
-    app_dir = (root / app_id).resolve()
-    if app_dir.is_relative_to(root) and app_dir != root and app_dir.exists():
-        shutil.rmtree(app_dir, ignore_errors=True)
+    removed = await finish_first(
+        _remove_app(request.app.state.userspace_apps, _apps_root(request).resolve(), app_id)
+    )
     return {"status": "ok", "removed": removed}
 
 

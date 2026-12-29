@@ -18,6 +18,9 @@ from taos_test_csrf import csrf_event_hooks
 from tinyagentos.themes.package import ThemePackageError, extract_theme_package
 from tinyagentos.userspace.package import PackageError, extract_package
 
+# A work folder with a name taOS makes itself.
+DEAD = ".work-" + "d" * 32
+
 EVIL = b"<html><script>eval(userInput);</script></html>"
 
 
@@ -312,17 +315,17 @@ async def test_start_up_removes_work_left_by_a_crash(ready, app):
     from tinyagentos.userspace.seed import seed_bundled_apps
 
     root = app.state.data_dir / "apps"
-    (root / ".work-dead").mkdir(parents=True)
+    (root / DEAD).mkdir(parents=True)
     (root / "mine").mkdir()
     await seed_bundled_apps(app.state.userspace_apps, root)
     names = {p.name for p in root.iterdir()}
-    assert ".work-dead" not in names
+    assert DEAD not in names
     assert {"mine", "taos-welcome"} <= names
 
 
 @pytest.mark.asyncio
 async def test_start_of_taos_cleans_the_theme_folder_too(app):
-    left = app.state.data_dir / "themes" / ".work-dead"
+    left = app.state.data_dir / "themes" / DEAD
     left.mkdir(parents=True)
     (left.parent / "mine").mkdir()
     # A start registers the agents with taOSmd, which writes data/agents.json in

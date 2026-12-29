@@ -3,6 +3,8 @@ from __future__ import annotations
 import io
 import re
 import zipfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
 import yaml
@@ -25,6 +27,7 @@ _REQUIRED = ("id", "name", "version")
 # The id names the theme's folder and appears in its URLs, so it is one plain
 # slug: no separators, no dots.
 _THEME_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_THEME_FOLDER_RE = re.compile(r"[A-Za-z0-9_-]+")
 
 # Themes carry pictures and fonts. Nothing a browser would run as a page or
 # script (html, svg, js, ...) is accepted or served.
@@ -40,6 +43,12 @@ THEME_ASSET_TYPES = {
 
 def is_theme_id(value: object) -> bool:
     return isinstance(value, str) and bool(_THEME_ID_RE.fullmatch(value))
+
+
+def is_theme_folder(value: str) -> bool:
+    """A plain slug of any length: older versions accepted ids over 64
+    characters, and such a theme must still be shown and removed."""
+    return len(value) <= 255 and bool(_THEME_FOLDER_RE.fullmatch(value))
 
 
 def is_theme_asset(path: str) -> bool:
@@ -62,7 +71,8 @@ def parse_theme_manifest(text: str) -> dict:
     data.update(validated)
     return data
 
-def extract_theme_package(data: bytes, themes_root: Path) -> dict:
+def open_theme_package(data: bytes) -> tuple[zipfile.ZipFile, dict]:
+    """Check a .taostheme without writing anything: (archive, manifest)."""
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as exc:
@@ -88,6 +98,12 @@ def extract_theme_package(data: bytes, themes_root: Path) -> dict:
                 f"files of type {', '.join(sorted(THEME_ASSET_TYPES))}"
             )
 
+    return zf, manifest
+
+
+@contextmanager
+def theme_in_place(zf: zipfile.ZipFile, manifest: dict, themes_root: Path) -> Iterator[None]:
+    """Unpack an opened theme and swap it in; undo it if the body raises."""
     themes_root = Path(themes_root).resolve()
     with staging_dir(themes_root) as staged:
         try:
@@ -95,5 +111,11 @@ def extract_theme_package(data: bytes, themes_root: Path) -> dict:
         except ArchiveError as exc:
             raise ThemePackageError(str(exc)) from exc
         with put_in_place(staged, themes_root / manifest["id"]):
-            pass
+            yield
+
+
+def extract_theme_package(data: bytes, themes_root: Path) -> dict:
+    zf, manifest = open_theme_package(data)
+    with theme_in_place(zf, manifest, themes_root):
+        pass
     return manifest

@@ -3159,6 +3159,10 @@ cookie plus the CSRF double-submit on writes; no registry scope reaches them.
 - App and theme packages are unpacked in a staging folder and swapped in only
   after every check passes. An app update keeps `apps/<id>/files`. A theme may
   hold `theme.yaml` and, in `assets/`, png, jpg, jpeg, webp, woff2 and ttf files.
+- While a package is swapped in, the version before it waits as
+  `.work-<32 hex>.<id>` beside it and goes only after the registration is saved.
+  A start that finds such a folder puts it back; `.work-<32 hex>` without an id
+  is removed. Install, update and removal of one id take turns.
 
 Saving settings used to rebuild `AppConfig` from a fixed key list in two
 places (`PUT /api/config` and backup restore). A field missing from that list

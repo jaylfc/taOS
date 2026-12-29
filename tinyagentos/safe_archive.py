@@ -16,6 +16,9 @@ whatever their own surface raises or returns.
 from __future__ import annotations
 
 import gzip
+import logging
+import os
+import re
 import shutil
 import tarfile
 import uuid
@@ -24,6 +27,8 @@ import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 # Bomb defenses: cap the declared uncompressed total, the per-member size and
 # the member count. Sized so a 4 GB Pi survives a hostile upload while the
@@ -284,6 +289,39 @@ def extract_tar_safely(
 # one in place is a rename). The leading dot keeps them out of reach: no
 # package id may start with one.
 _WORK_PREFIX = ".work-"
+# Exactly the names made here. The version being replaced also carries the name
+# of its folder, so that a start after a crash can put it back.
+_WORK_NAME = re.compile(r"\.work-[0-9a-f]{32}(?:\.(?P<target>.+))?")
+
+
+def _work_path(root: Path, target: str = "") -> Path:
+    return root / f"{_WORK_PREFIX}{uuid.uuid4().hex}{'.' + target if target else ''}"
+
+
+def _sync(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _sync_tree(root: Path) -> None:
+    """Write every file and folder below *root* to the disk itself."""
+    for folder, _, files in os.walk(root):
+        for name in files:
+            path = Path(folder, name)
+            if path.is_file() and not path.is_symlink():
+                _sync(path)
+        _sync(Path(folder))
+
+
+def remove_folder(folder: Path) -> None:
+    """Remove *folder* so that a crash leaves all of it or nothing of it."""
+    if folder.exists():
+        gone = _work_path(folder.parent)
+        os.rename(folder, gone)
+        shutil.rmtree(gone, ignore_errors=True)
 
 
 @contextmanager
@@ -294,7 +332,7 @@ def staging_dir(root: Path) -> Iterator[Path]:
     nothing behind.
     """
     root.mkdir(parents=True, exist_ok=True)
-    staged = root / f"{_WORK_PREFIX}{uuid.uuid4().hex}"
+    staged = _work_path(root)
     staged.mkdir()
     try:
         yield staged
@@ -302,40 +340,83 @@ def staging_dir(root: Path) -> Iterator[Path]:
         shutil.rmtree(staged, ignore_errors=True)
 
 
-@contextmanager
-def put_in_place(staged: Path, target: Path, *, keep: str | None = None) -> Iterator[None]:
-    """Replace *target* with *staged*; undo it if the body raises.
+def prepare_replacement(staged: Path, target: Path, *, keep: str | None = None) -> None:
+    """Complete *staged*, on the disk, before anything installed is touched.
 
     *keep* names a subfolder of the installed package that holds the person's
     own data. It is carried over; a file the new package ships there wins.
     """
-    previous = target.with_name(f"{_WORK_PREFIX}{uuid.uuid4().hex}")
-    had_previous = target.exists()
-    if had_previous and keep and (target / keep).is_dir():
+    if keep and (target / keep).is_dir():
         shipped = staged / keep
-        merged = staged / f"{_WORK_PREFIX}{uuid.uuid4().hex}"
+        merged = _work_path(staged)
         shutil.copytree(target / keep, merged, symlinks=True)
         if shipped.is_dir():
             shutil.copytree(shipped, merged, dirs_exist_ok=True)
             shutil.rmtree(shipped)
         merged.rename(shipped)
+    _sync_tree(staged)
+
+
+@contextmanager
+def swapped_in(staged: Path, target: Path) -> Iterator[None]:
+    """Put the prepared *staged* in the place of *target*; undo it if the body raises.
+
+    Until the body is done, the old version waits under a name that says whose
+    it is: :func:`sweep_work_dirs` puts it back if taOS stops before that.
+    """
+    root = target.parent
+    previous = _work_path(root, target.name)
+    had_previous = target.exists()
     if had_previous:
-        target.rename(previous)
+        os.rename(target, previous)
     try:
-        staged.rename(target)
+        os.rename(staged, target)
+        _sync(root)
         yield
     except BaseException:
-        shutil.rmtree(target, ignore_errors=True)
+        remove_folder(target)
         if had_previous:
-            previous.rename(target)
+            os.rename(previous, target)
+        _sync(root)
         raise
-    shutil.rmtree(previous, ignore_errors=True)
+    if had_previous:
+        remove_folder(previous)
+        _sync(root)
+
+
+@contextmanager
+def put_in_place(staged: Path, target: Path, *, keep: str | None = None) -> Iterator[None]:
+    """Both steps in one: prepare *staged*, then replace *target* with it."""
+    prepare_replacement(staged, target, keep=keep)
+    with swapped_in(staged, target):
+        yield
 
 
 def sweep_work_dirs(root: Path) -> None:
-    """Remove work folders a crash left under *root*. Call at start-up only."""
-    for leftover in root.glob(f"{_WORK_PREFIX}*"):
-        shutil.rmtree(leftover, ignore_errors=True)
+    """Clear up what a crash left under *root*. Call at start-up only.
+
+    A replacement that did not finish is taken back; other work folders are
+    removed. Folders with any other name are not ours and stay.
+    """
+    if not root.is_dir():
+        return
+    found = [(p, m) for p in root.iterdir() if (m := _WORK_NAME.fullmatch(p.name))]
+    # Newest first: only the last replacement can have been cut off.
+    found.sort(key=lambda item: item[0].lstat().st_ctime_ns, reverse=True)
+    restored: set[str] = set()
+    for path, match in found:
+        name = match["target"]
+        if not name:
+            shutil.rmtree(path, ignore_errors=True)
+        elif name in restored:
+            logger.warning("kept %s: %s was already put back from a newer copy", path, name)
+        else:
+            remove_folder(root / name)
+            os.rename(path, root / name)
+            restored.add(name)
+            logger.warning("%s: an update did not finish, the version before it is back", name)
+    if restored:
+        _sync(root)
 
 
 def unpack_members(zf: zipfile.ZipFile, staged: Path) -> None:
