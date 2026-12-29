@@ -5,9 +5,9 @@ agent may read its OWN inbox, a person only what they could read before.
 
 Identity comes from the credential, never from the request body:
 
-- a bound local agent token (``request.state.agent_name``): resolved through
-  the registry / configured entry to its canonical id; the path must name that
-  same canonical id, else the same answer an unknown id gets;
+- a bound local agent token (``request.state.agent_name``): the configured name
+  it is bound to, or that agent's canonical id; else the same answer an unknown
+  id gets;
 - a registry JWT: ``check_agent_identity`` verifies the signature, the active
   row and the rotation cutoff and returns the token's canonical id; the path
   must equal it, else the same answer an unknown id gets;
@@ -34,9 +34,9 @@ async def require_agent_messages_read(request: Request, name: str) -> None:
     """Route dependency: the caller may read the inbox named *name* or not.
 
     *name* is the path segment, matched to ``{name}`` in the route so FastAPI
-    injects it. An agent has to use its canonical id; a person may also use a
+    injects it. A registry JWT has to use its canonical id; a person may also use a
     configured name, a slug or a handle (the resolver attributes it to exactly
-    one record or to none).
+    one record or to none). A bound local token may also use the name it is bound to.
     """
     agent_id = name
     record = await resolve_agent_record(request, agent_id, canonical_first=True)
@@ -51,6 +51,10 @@ async def require_agent_messages_read(request: Request, name: str) -> None:
     except Exception:  # noqa: BLE001 - a refused token is "not an agent JWT"
         jwt_canonical = None
 
+    if bound and name == bound:
+        # The controller bound this token to that configured name, and local
+        # messages are stored under it: the agent's own inbox.
+        return
     if bound or jwt_canonical:
         caller_canonical = jwt_canonical
         if caller_canonical is None and bound:
