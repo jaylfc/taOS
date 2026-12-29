@@ -34,7 +34,7 @@ export function SchemePicture({ set, choice, chosen }: { set: string; choice: Sc
   return (
     <span
       aria-hidden="true"
-      className={`relative block aspect-[8/5] w-full overflow-hidden rounded-xl border border-shell-border ${
+      className={`relative block aspect-[8/5] w-full overflow-hidden rounded-2xl ${
         chosen ? "ring-2 ring-accent ring-offset-2 ring-offset-shell-bg" : ""
       }`}
     >

@@ -1,141 +1,79 @@
 import { useState, useEffect, useRef, type FormEvent } from "react";
-import { LogOut, AlertCircle, Plane, AtSign } from "lucide-react";
-import { Button, Card, Input, Label, Tabs, TabsList, TabsTrigger } from "@/components/ui";
+import { AtSign, LogOut, Plane, UserCircle } from "lucide-react";
+import { PillButton, PillTabs } from "@/components/look";
 import { login, register, isAuthError, type Account, type TaosgoStatus } from "@/lib/account-client";
+import { Field, Group, Input, Row } from "./parts";
 
 const TAOSGO_STATUS: Record<TaosgoStatus, { label: string; tone: string }> = {
-  none: { label: "Not subscribed", tone: "text-shell-text-tertiary" },
-  trialing: { label: "Free trial", tone: "text-sky-400" },
-  active: { label: "Active", tone: "text-emerald-400" },
-  past_due: { label: "Payment due", tone: "text-amber-400" },
+  none: { label: "Not subscribed", tone: "text-shell-text/70" },
+  trialing: { label: "Free trial", tone: "text-accent-strong" },
+  active: { label: "Active", tone: "text-shell-ok" },
+  past_due: { label: "Payment due", tone: "text-warning-text" },
 };
 
 function formatDate(iso?: string | null): string | null {
   if (!iso) return null;
   const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? null
-    : d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
 
-/* ------------------------------------------------------------------ */
-/*  taOSgo subscription card                                          */
-/* ------------------------------------------------------------------ */
+const go = (url: string) => { window.location.href = url; };
 
-function TaosgoCard({ account }: { account: Account }) {
+function TaosgoRow({ account }: { account: Account }) {
   const { status } = account.taosgo;
   const meta = TAOSGO_STATUS[status];
   const trialEnds = formatDate(account.taosgo.trial_ends_at);
   const renews = formatDate(account.taosgo.current_period_end);
-
   return (
-    <Card className="p-4">
-      <div className="flex items-center justify-between gap-3 mb-2">
-        <div className="flex items-center gap-2">
-          <Plane size={16} className="text-sky-400" />
-          <h3 className="text-sm font-medium">taOSgo</h3>
-        </div>
-        <span className={`text-xs font-medium ${meta.tone}`}>{meta.label}</span>
-      </div>
-      <p className="text-xs text-shell-text-tertiary mb-3">
-        Secure access to your taOS from any browser, anywhere, with nothing to install.
-      </p>
-      {status === "trialing" && trialEnds && (
-        <p className="text-xs text-shell-text-secondary mb-3">Trial ends {trialEnds}.</p>
+    <Row icon={<Plane size={20} />} title="taOSgo"
+      hint={(
+        <>
+          Secure access to your taOS from any browser, anywhere.
+          <span className="mt-0.5 block">
+            <span className={`font-semibold ${meta.tone}`}>{meta.label}</span>
+            {status === "trialing" && trialEnds && <span className="ml-2">Trial ends {trialEnds}.</span>}
+            {status === "active" && renews && <span className="ml-2">Renews {renews}.</span>}
+          </span>
+        </>
       )}
-      {status === "active" && renews && (
-        <p className="text-xs text-shell-text-secondary mb-3">Renews {renews}.</p>
-      )}
-      {status === "none" ? (
-        <Button size="sm" onClick={() => { window.location.href = "https://taos.my/taosgo"; }}>
-          Start 7-day free trial
-        </Button>
-      ) : (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => { window.location.href = "https://taos.my/account/billing"; }}
-        >
-          Manage subscription
-        </Button>
-      )}
-    </Card>
+    >
+      {status === "none"
+        ? <PillButton onClick={() => go("https://taos.my/taosgo")}>Start 7-day free trial</PillButton>
+        : <PillButton onClick={() => go("https://taos.my/account/billing")}>Manage subscription</PillButton>}
+    </Row>
   );
 }
 
-/* ------------------------------------------------------------------ */
-/*  Free username card (social identity, no taOSgo, no .taos.my)      */
-/* ------------------------------------------------------------------ */
-
-function UsernameCard({ account }: { account: Account }) {
-  const { username } = account;
-
+/** The free name across taOS: no subscription, no address of its own. */
+function UsernameRow({ username }: { username?: string | null }) {
   if (username) {
-    return (
-      <Card className="p-4">
-        <div className="flex items-center gap-2 mb-2">
-          <AtSign size={16} className="text-sky-400" />
-          <h3 className="text-sm font-medium">Your taOS username</h3>
-        </div>
-        <p className="text-sm font-medium">@{username}</p>
-        <p className="text-xs text-shell-text-tertiary mt-0.5">
-          Your free identity across taOS. People use @username to find you in the community, the
-          apps you share, and your profile.
-        </p>
-      </Card>
-    );
+    return <Row icon={<AtSign size={20} />} title="Your taOS username" hint={<><span className="block font-medium text-shell-text">@{username}</span>People use @username to find you in the community and at the apps you share.</>} />;
   }
-
   return (
-    <Card className="p-4">
-      <div className="flex items-center gap-2 mb-2">
-        <AtSign size={16} className="text-sky-400" />
-        <h3 className="text-sm font-medium">Claim your free taOS username</h3>
-      </div>
-      <p className="text-xs text-shell-text-tertiary mb-3">
-        Your username is your free identity on taOS. It is yours at no cost, and it is what people
-        use to find you across the community, the apps you share, and your profile.
-      </p>
-      <Button
-        size="sm"
-        onClick={() => { window.location.href = "https://taos.my/account/username"; }}
-      >
-        Claim your username
-      </Button>
-    </Card>
+    <Row icon={<AtSign size={20} />} title="Claim your free taOS username" hint="Your username is your free identity on taOS: people find you by it in the community and at the apps you share.">
+      <PillButton onClick={() => go("https://taos.my/account/username")}>Claim your username</PillButton>
+    </Row>
   );
 }
-
-/* ------------------------------------------------------------------ */
-/*  Signed-in view                                                    */
-/* ------------------------------------------------------------------ */
 
 export function SignedIn({ account, onSignOut }: { account: Account; onSignOut: () => void }) {
-  const username = account.username;
-  const localPart = account.email.split("@")[0];
-  const name = username ?? localPart ?? "taOS account";
-
+  const { username, email } = account;
+  const name = username ?? email.split("@")[0] ?? "taOS account";
   return (
-    <div className="space-y-3">
-      <Card className="p-4 flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-sm font-medium truncate">{name}</p>
-          {username && <p className="text-xs text-shell-text-secondary mt-0.5 truncate">@{username}</p>}
-          <p className="text-xs text-shell-text-tertiary mt-0.5 truncate">{account.email}</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={onSignOut} aria-label="Disconnect">
-          <LogOut size={14} /> Disconnect
-        </Button>
-      </Card>
-      <TaosgoCard account={account} />
-      <UsernameCard account={account} />
-    </div>
+    <Group label="taOS account">
+      <Row icon={<UserCircle size={24} strokeWidth={1.6} />} title={name} hint={<>{username && <span className="block">@{username}</span>}<span className="block">{email}</span></>}>
+        <PillButton icon={LogOut} onClick={onSignOut}>Disconnect</PillButton>
+      </Row>
+      <TaosgoRow account={account} />
+      <UsernameRow username={username} />
+    </Group>
   );
 }
 
-/* ------------------------------------------------------------------ */
-/*  Signed-out view (sign in / register)                              */
-/* ------------------------------------------------------------------ */
+const MODES = [
+  { id: "signin", label: "Sign in", panelId: "account-form" },
+  { id: "register", label: "Create account", panelId: "account-form" },
+];
 
 export function SignedOut({ onSignedIn }: { onSignedIn: (account: Account) => void }) {
   const [mode, setMode] = useState<"signin" | "register">("signin");
@@ -144,10 +82,14 @@ export function SignedOut({ onSignedIn }: { onSignedIn: (account: Account) => vo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     const result = await (mode === "signin" ? login : register)(email.trim(), password);
@@ -158,57 +100,23 @@ export function SignedOut({ onSignedIn }: { onSignedIn: (account: Account) => vo
   };
 
   return (
-    <Card className="p-4">
-      <Tabs value={mode} onValueChange={(raw) => { setMode(raw as "signin" | "register"); setError(null); }}>
-        <TabsList className="flex gap-2 mb-4" aria-label="Account action">
-          <TabsTrigger value="signin">Sign in</TabsTrigger>
-          <TabsTrigger value="register">Create account</TabsTrigger>
-        </TabsList>
-      </Tabs>
-
-      <form onSubmit={submit} className="space-y-3">
-        <div>
-          <Label htmlFor="account-email" className="text-xs text-shell-text-secondary">Email</Label>
-          <Input
-            id="account-email"
-            type="email"
-            autoComplete="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@example.com"
-            className="mt-1"
-          />
-        </div>
-        <div>
-          <Label htmlFor="account-password" className="text-xs text-shell-text-secondary">Password</Label>
-          <Input
-            id="account-password"
-            type="password"
-            autoComplete={mode === "signin" ? "current-password" : "new-password"}
-            required
-            minLength={8}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder={mode === "register" ? "At least 8 characters" : "Your password"}
-            className="mt-1"
-          />
-        </div>
-
-        {error && (
-          <p className="text-xs text-amber-400 flex items-center gap-1.5" role="alert">
-            <AlertCircle size={12} /> {error}
-          </p>
-        )}
-
-        <Button type="submit" size="sm" disabled={busy} className="w-full">
-          {busy ? "Please wait..." : mode === "signin" ? "Sign in" : "Create account"}
-        </Button>
-      </form>
-
-      <p className="text-xs text-shell-text-tertiary mt-3 flex items-center gap-1.5">
-        Connecting lets your devices share one account.
-      </p>
-    </Card>
+    <Group label="Connect a taOS account">
+      <div className="flex min-w-0 flex-1 flex-col gap-3 py-2">
+        <PillTabs id="account" label="Account action" tabs={MODES} active={mode} onSelect={(id) => { setMode(id as typeof mode); setError(null); }} />
+        <form id="account-form" role="tabpanel" aria-labelledby={`account-tab-${mode}`} onSubmit={submit} className="flex flex-col gap-3">
+          <Field id="account-email" label="Email">
+            <Input id="account-email" type="email" autoComplete="email" required value={email} placeholder="you@example.com" onChange={(e) => setEmail(e.target.value)} />
+          </Field>
+          <Field id="account-password" label="Password" hint={mode === "register" ? "At least 8 characters" : undefined}>
+            <Input id="account-password" type="password" required minLength={8} value={password}
+              autoComplete={mode === "signin" ? "current-password" : "new-password"} onChange={(e) => setPassword(e.target.value)} />
+          </Field>
+          {error && <p role="alert" className="m-0 text-[13px] text-warning-text">{error}</p>}
+          <div className="flex justify-end">
+            <PillButton type="submit" variant="primary" disabled={busy}>{busy ? "Please wait..." : mode === "signin" ? "Sign in" : "Create account"}</PillButton>
+          </div>
+        </form>
+      </div>
+    </Group>
   );
 }

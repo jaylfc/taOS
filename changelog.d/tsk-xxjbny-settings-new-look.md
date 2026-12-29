@@ -1,0 +1,39 @@
+### Changed
+
+- **Settings has the new look, and the same pages as the taOS desktop.** The web
+  Settings app had its own order and names, so a setting was in another place on
+  the web than on the desktop. Now both share one order: This desktop, Alerts,
+  Connections, This computer; then the pages only the web has: People, Your data
+  and More. On a phone or in a narrow window it is a list, then a page with a
+  Back button (Escape works too).
+- **Search finds every setting**, also by another common word: "dark mode" finds
+  Light or dark, "reboot" finds Restart taOS. Enter opens the page at that
+  setting; the arrow keys go through the results and the pages.
+- **Pages with a new name or place.** Updates is Software update, Lock screen is
+  Lock and screen, Wi-Fi and Bluetooth share one page, System Info is split into
+  About (hardware) and Controller (local address, restart), Desktop & Dock into
+  Dock and Desktop and windows. The wallpaper stands on Appearance. Links and
+  notifications that open an old name still arrive at the right page.
+- **Nothing is guessed.** A setting that could not be read says so and offers Try
+  again, where a page used to stay on "Loading...", leave the setting out or show
+  a default. A change that was not saved says so and shows the true value again.
+- Right-click, long press or the menu key opens a menu on pages, networks, people,
+  notification kinds, wallpapers and themes.
+- Restoring a backup asks in a dialog of the app that names the file, instead of
+  the browser's own question. Wallpapers are chosen in the same kind of dialog,
+  readable in light themes too.
+- All colours come from the theme, so Graphite, Ice, Warm and Mono work on every
+  page, dark and light.
+- **For agents and for upgrades (tsk-xxjbny).** No route was added, removed or
+  changed, and nobody gets more or fewer rights: agents keep using the same API,
+  for example `PUT /api/preferences/themes` and `/api/settings/lock`. Nothing to do
+  on upgrade; every stored setting is kept.
+- **Not in this change.** Displays, Sound, Apps, Graphics and memory, the side of
+  the window buttons and pairing Bluetooth devices are only in the Settings of the
+  taOS desktop: the web has no way to change them.
+
+### Fixed
+
+- "Restart server" in the taOS menu opens the page with the Restart button.
+- Disconnecting a taOS account that did not work no longer looks as if it had.
+- A restart that was refused no longer shows the restart progress.

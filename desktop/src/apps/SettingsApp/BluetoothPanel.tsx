@@ -1,11 +1,15 @@
-import { useState, useEffect } from "react";
-import { Card } from "@/components/ui";
+import { useState, useEffect, useRef } from "react";
+import { Bluetooth, Copy } from "lucide-react";
+import { copyText } from "@/lib/clipboard";
+import { Group, Loading, Nothing, Problem, Row, Spot } from "./parts";
 
 export function BluetoothPanel() {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [adapters, setAdapters] = useState<{ path: string; address: string; powered: boolean }[]>([]);
   const [devices, setDevices] = useState<{ path: string; address: string; name: string | null; paired: boolean; connected: boolean; trusted: boolean }[]>([]);
   const [error, setError] = useState<string | null>(null);
+
+  const again = useRef<() => void>(() => {});
 
   useEffect(() => {
     let active = true;
@@ -39,7 +43,8 @@ export function BluetoothPanel() {
         setError("Could not reach taOS.");
       }
     };
-    load();
+    again.current = () => void load();
+    void load();
     const id = setInterval(load, 10_000);
     return () => {
       active = false;
@@ -47,47 +52,37 @@ export function BluetoothPanel() {
     };
   }, []);
 
+  const on = adapters.some((a) => a.powered);
+  const line = available === false ? "Bluetooth controls need BlueZ, which is not running on this device."
+    : adapters.length === 0 ? "No Bluetooth adapter found."
+    : !on ? "Bluetooth is turned off."
+    : devices.length === 0 ? "No devices yet." : null;
+
   return (
     <section aria-label="Bluetooth settings">
-      <h2 className="text-lg font-semibold mb-2">Bluetooth</h2>
-      {error && (
-        <p role="alert" className="mb-3 text-xs text-amber-400">
-          {error}
-        </p>
-      )}
-      {available === null && !error && null}
-      {available === false && (
-        <Card className="p-4">
-          Bluetooth controls need BlueZ, which is not running on this device.
-        </Card>
-      )}
-      {available === true && adapters.length === 0 && (
-        <Card className="p-4">No Bluetooth adapter found.</Card>
-      )}
-      {available === true && adapters.length > 0 && adapters.every((a) => a.powered === false) && (
-        <Card className="p-4">Bluetooth is turned off.</Card>
-      )}
-      {available === true && adapters.length > 0 && adapters.some((a) => a.powered === true) && (
-        <ul aria-label="Bluetooth devices">
-          {devices.length === 0 ? (
-            <li className="text-sm text-shell-text-tertiary">No devices yet.</li>
-          ) : (
-            devices.map((device) => (
-              <li key={device.path || device.address} className="flex items-center gap-2 text-sm">
-                <span className="flex-1 min-w-0 truncate">
-                  {device.name || device.address}
-                </span>
-                {device.connected && (
-                  <span className="text-xs text-emerald-400">Connected</span>
-                )}
-                {!device.connected && device.paired && (
-                  <span className="text-xs text-shell-text-tertiary">Paired</span>
-                )}
-              </li>
-            ))
-          )}
-        </ul>
-      )}
+      <Spot id="network.bluetooth">
+        {error && <Problem onRetry={() => again.current()}>{error}</Problem>}
+        {available === null && !error && <Loading />}
+        {available !== null && (
+          <Group title="Bluetooth" label="Bluetooth devices">
+            {line ? <Nothing>{line}</Nothing> : devices.map((device) => {
+              const name = device.name || device.address;
+              return (
+                <Row
+                  key={device.path || device.address}
+                  title={name}
+                  hint={device.connected ? <span className="text-shell-ok">Connected</span> : device.paired ? "Paired" : undefined}
+                  icon={<Bluetooth size={20} className={device.connected ? "text-accent-strong" : undefined} />}
+                  menu={() => [
+                    { label: "Copy name", icon: <Copy size={14} />, action: () => void copyText(name) },
+                    { label: "Copy address", icon: <Copy size={14} />, action: () => void copyText(device.address) },
+                  ]}
+                />
+              );
+            })}
+          </Group>
+        )}
+      </Spot>
     </section>
   );
 }

@@ -23,11 +23,13 @@ export interface OfflineModelData {
 export const POLL_MS = 1500;
 
 export const PLAIN_ERROR =
-  "taOS could not finish setting up the model. Try again, or open Settings > Updates to repair.";
+  "taOS could not finish setting up the model. Try again, or open Settings > Software update to repair.";
 
 export interface PanelError {
   message: string;
   details?: string;
+  /** The status itself could not be read, so it can be tried again. */
+  unread?: boolean;
 }
 
 export function formatSize(bytes?: number | null): string {

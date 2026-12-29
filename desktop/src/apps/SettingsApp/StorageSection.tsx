@@ -1,85 +1,41 @@
-import { useState, useEffect } from "react";
-import { Card } from "@/components/ui";
-import { safeFetch, ProgressBar } from "@/apps/SettingsApp/_shared";
+import { PillButton } from "@/components/look";
+import { ProgressBar } from "./_shared";
+import { Group, Loading, Nothing, Problem, Spot } from "./parts";
+import { isObject, useRead } from "./use-read";
 
 interface StorageItem {
   label: string;
   size: string;
   bytes: number;
-  maxBytes: number;
-}
-
-interface StorageApiItem {
-  label: string;
-  size: string;
-  bytes: number;
+  /** The size of the disk holding that folder: the bar shows the share of it. */
   total_bytes?: number;
 }
 
-const PLACEHOLDER_STORAGE: StorageItem[] = [
-  { label: "Models", size: "--", bytes: 0, maxBytes: 1 },
-  { label: "Data", size: "--", bytes: 0, maxBytes: 1 },
-  { label: "App Catalog", size: "--", bytes: 0, maxBytes: 1 },
-];
-
 export function StorageSection() {
-  const [items, setItems] = useState<StorageItem[]>(PLACEHOLDER_STORAGE);
-  const [unavailable, setUnavailable] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    safeFetch<{ storage?: StorageApiItem[] } | null>("/api/settings/storage", null).then((data) => {
-      if (!active) return;
-      const storage = data?.storage;
-      if (Array.isArray(storage)) {
-        setItems(
-          storage.map((s) => ({
-            label: s.label,
-            size: s.size,
-            bytes: s.bytes,
-            // The bar shows the share of the disk holding that folder.
-            maxBytes: s.total_bytes ?? 0,
-          })),
-        );
-        setUnavailable(false);
-      } else {
-        setUnavailable(true);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-
+  const { data, failed, busy, reload } = useRead("/api/settings/storage", (b) =>
+    isObject(b) && Array.isArray(b.storage) ? (b.storage as StorageItem[]) : null);
   return (
     <section aria-label="Storage usage">
-      <h2 className="text-lg font-semibold mb-5">Storage Usage</h2>
-      {unavailable ? (
-        <p role="status" className="text-sm text-shell-text-tertiary">
-          Storage usage is unavailable right now.
-        </p>
-      ) : (
-        <div className="space-y-3">
-          {items.map((item) => (
-            <Card key={item.label} className="p-4">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-sm font-medium">{item.label}</span>
-                <span className="text-sm text-shell-text-secondary tabular-nums">{item.size}</span>
+      <Spot id="storage.used">
+        {failed && <Problem role="status" onRetry={reload}>Storage usage is unavailable right now.</Problem>}
+        {!data && busy && <Loading />}
+        {data && (
+          <Group title="Storage used" action={<PillButton onClick={() => void reload()} disabled={busy}>Refresh</PillButton>}>
+            {data.length === 0 && <Nothing>Nothing is stored yet.</Nothing>}
+            {data.map((item) => (
+              <div key={item.label} className="min-w-0 flex-1 py-1">
+                <div className="mb-2 flex items-baseline justify-between gap-3">
+                  <span className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">{item.label}</span>
+                  <span className="shrink-0 text-sm tabular-nums text-shell-text/70">{item.size}</span>
+                </div>
+                {(item.total_bytes ?? 0) > 0
+                  ? <ProgressBar value={item.bytes} max={item.total_bytes!} label={`${item.label} disk usage`} valueText={item.size} />
+                  : <p className="m-0 text-[13px] text-shell-text/70">Disk capacity unavailable</p>}
               </div>
-              {item.maxBytes > 0 ? (
-                <ProgressBar
-                  value={item.bytes}
-                  max={item.maxBytes}
-                  label={`${item.label} disk usage`}
-                  valueText={item.size}
-                />
-              ) : (
-                <p className="text-xs text-shell-text-tertiary">Disk capacity unavailable</p>
-              )}
-            </Card>
-          ))}
-        </div>
-      )}
+            ))}
+          </Group>
+        )}
+      </Spot>
     </section>
   );
 }

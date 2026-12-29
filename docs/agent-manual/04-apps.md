@@ -13,7 +13,7 @@
 - **Providers**: add cloud API keys (OpenAI, Anthropic, and compatible).
 - **Cluster**: pair other machines into the compute mesh with a six-digit code. Devices tab unpairs.
 - **Memory**: browse and manage what agents remember.
-- **Settings**: theme, providers, backends, updates, backups, container runtime.
+- **Settings**: look, dock, network, updates, accounts, backup; search finds any.
 - **Activity**: live feed of everything agents do (tool calls, model calls, errors).
 - **Decisions**: your inbox for agent approvals and questions.
 - **Observatory**: watch the agent fleet; pause or throttle work lanes.

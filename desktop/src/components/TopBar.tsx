@@ -27,10 +27,10 @@ function PowerMenu() {
   };
 
   // TODO: lift RestartProgressModal up the tree to allow triggering from here
-  // without opening Settings. For now navigate to Settings → Updates where the
-  // Restart button exists.
+  // without opening Settings. For now open Settings at Controller, where the
+  // Restart button is.
   const restartServer = () => {
-    openWindow("settings", { w: 760, h: 520 });
+    openWindow("settings", { w: 760, h: 520 }, { section: "controller" });
   };
 
   const menuItem =

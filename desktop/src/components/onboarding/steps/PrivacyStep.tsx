@@ -99,7 +99,7 @@ export function PrivacyStep({
             <p className="oobe-note">
               {loaded.ping
                 ? "Once an hour taOS tells taos.my its version, the kind of device and a random install number. Never your name, chats or files."
-                : "Couldn't read this setting. Change it later in Settings > Updates."}
+                : "Couldn't read this setting. Change it later in Settings > Software update."}
             </p>
           </section>
 
@@ -129,7 +129,7 @@ export function PrivacyStep({
           <section className="oobe-section">
             <p className="oobe-section-label">Also online, when you use them</p>
             <ul className="oobe-facts">
-              <li>{"Checking for updates contacts GitHub. Turn it off in Settings > Updates."}</li>
+              <li>{"Checking for updates contacts GitHub. Turn it off in Settings > Software update."}</li>
               <li>Model and app downloads come from where they are published, such as Hugging Face and GitHub.</li>
               <li>A taOS account, if you sign in to one, keeps your sign-in and linked devices at taos.my.</li>
               <li>

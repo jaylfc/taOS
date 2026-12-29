@@ -1,191 +1,129 @@
-import { useState, useEffect } from "react";
-import { AlertCircle, Save } from "lucide-react";
-import { Button, Card, Label, Switch } from "@/components/ui";
+import { useState } from "react";
+import { PillButton, Toggle } from "@/components/look";
 import { MemoryStorePanel } from "@/apps/SettingsApp/MemoryStorePanel";
+import { Group, Input, Loading, Nothing, Problem, Row, Spot } from "./parts";
+import { isObject, send, useRead } from "./use-read";
 
-interface MemorySettings {
-  capture_conversations?: boolean;
-  capture_notes?: boolean;
-  capture_files?: boolean;
-  capture_searches?: boolean;
-  [key: string]: boolean | undefined;
-}
+type MemorySettings = Record<string, boolean | undefined>;
 
-const MEMORY_TOGGLES: { key: keyof MemorySettings; label: string; desc: string }[] = [
-  { key: "capture_conversations", label: "Conversations", desc: "Messages you send to agents in the Message Hub" },
-  { key: "capture_notes", label: "Notes", desc: "Notes from the Text Editor app" },
+const KINDS = [
+  { key: "capture_conversations", label: "Conversations", desc: "Messages you send to agents" },
+  { key: "capture_notes", label: "Notes", desc: "Notes from the Text Editor" },
   { key: "capture_files", label: "File activity", desc: "Files you upload or open" },
-  { key: "capture_searches", label: "Search queries", desc: "What you search for in global search" },
+  { key: "capture_searches", label: "Search queries", desc: "What you look for in the search" },
 ];
 
-export function MemorySection() {
-  const [settings, setSettings] = useState<MemorySettings | null>(null);
-  const [stats, setStats] = useState<{ total: number; collections: Record<string, number> } | null>(null);
+const JSON_PUT = { method: "PUT", headers: { "Content-Type": "application/json" } };
+
+function Capture() {
+  const { data, failed, busy, reload, set } = useRead("/api/user-memory/settings", (b) => (isObject(b) ? (b as MemorySettings) : null));
+  const [saving, setSaving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [memoryUrl, setMemoryUrl] = useState("http://localhost:7900");
-  const [memoryUrlDirty, setMemoryUrlDirty] = useState(false);
-  const [memoryUrlSaving, setMemoryUrlSaving] = useState(false);
-  const [memoryUrlError, setMemoryUrlError] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetch("/api/user-memory/settings")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (data) setSettings(data);
-        else setSettings({});
-      })
-      .catch(() => {
-        setSettings({});
-        setError("Could not load memory settings.");
-      });
-
-    fetch("/api/user-memory/stats")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (data) setStats(data);
-      })
-      .catch(() => {});
-
-    fetch("/api/settings/memory-url")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (data?.url) setMemoryUrl(data.url);
-      })
-      .catch(() => {});
-  }, []);
-
-  const update = (key: keyof MemorySettings, value: boolean) => {
-    const next: MemorySettings = { ...(settings || {}), [key]: value };
-    setSettings(next);
-    fetch("/api/user-memory/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ [key]: value }),
-    })
-      .then((r) => {
-        if (!r.ok) setError(`Failed to save setting (${r.status})`);
-        else setError(null);
-      })
-      .catch(() => setError("Could not reach backend."));
+  const update = async (key: string, value: boolean) => {
+    setSaving(key);
+    setError(null);
+    const problem = await send("/api/user-memory/settings", { ...JSON_PUT, body: JSON.stringify({ [key]: value }) });
+    if (problem) setError(problem);
+    else set((now) => ({ ...now, [key]: value }));
+    setSaving(null);
   };
-
-  const saveMemoryUrl = async () => {
-    setMemoryUrlSaving(true);
-    setMemoryUrlError(null);
-    try {
-      const res = await fetch("/api/settings/memory-url", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: memoryUrl }),
-      });
-      if (res.ok) {
-        setMemoryUrlDirty(false);
-      } else {
-        const data = await res.json();
-        setMemoryUrlError(data.error || `Failed to save (${res.status})`);
-      }
-    } catch {
-      setMemoryUrlError("Could not reach backend.");
-    }
-    setMemoryUrlSaving(false);
-  };
-
-  if (!settings) {
-    return (
-      <section aria-label="Memory capture settings">
-        <h2 className="text-lg font-semibold mb-5">Memory Capture</h2>
-        <p className="text-sm text-shell-text-tertiary">Loading...</p>
-      </section>
-    );
-  }
 
   return (
+    <Spot id="memory.capture">
+      {failed && <Problem onRetry={reload}>Could not load memory settings.</Problem>}
+      {!data && busy && <Loading />}
+      {error && <Problem>{error}</Problem>}
+      {data && (
+        <Group title="What is remembered" lead="Everything stays on this device.">
+          {KINDS.map((k) => (
+            <Row key={k.key} title={k.label} hint={k.desc} htmlFor={`memory-${k.key}`}>
+              <Toggle id={`memory-${k.key}`} label={`Capture ${k.label}`} checked={!!data[k.key]} disabled={saving === k.key}
+                onChange={(v) => void update(k.key, v)} />
+            </Row>
+          ))}
+        </Group>
+      )}
+    </Spot>
+  );
+}
+
+function MemoryServer() {
+  const { data, failed, busy, reload, set } = useRead("/api/settings/memory-url", (b) =>
+    isObject(b) ? { url: typeof b.url === "string" ? b.url : "" } : null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const changed = data !== null && draft !== null && draft !== data.url;
+
+  const save = async () => {
+    if (!changed) return;
+    setSaving(true);
+    setError(null);
+    const problem = await send("/api/settings/memory-url", { ...JSON_PUT, body: JSON.stringify({ url: draft }) });
+    if (problem) setError(problem);
+    else {
+      set({ url: draft });
+      setDraft(null);
+    }
+    setSaving(false);
+  };
+
+  return (
+    <Spot id="memory.server">
+      {failed && <Problem onRetry={reload}>Could not read the server address.</Problem>}
+      {!data && busy && <Loading />}
+      {data && (
+        <Group title="Memory server" lead="Where taOSmd runs. Change it only to use one on another device.">
+          <form className="flex min-w-0 flex-1 flex-wrap items-end gap-2 py-1" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+            <div className="min-w-0 flex-[1_1_14rem]">
+              <label htmlFor="memory-url" className="mb-1 block text-[13px] font-medium">Server address</label>
+              <Input id="memory-url" aria-label="taOSmd memory server URL" value={draft ?? data.url} placeholder="http://localhost:7900"
+                onChange={(e) => setDraft(e.target.value)} disabled={saving} />
+            </div>
+            <PillButton type="submit" accessibleName="Save memory URL" disabled={!changed || saving}>{saving ? "Saving..." : "Save"}</PillButton>
+            {error && (
+              <p role="alert" className="m-0 w-full text-[13px] text-warning-text">
+                {error}{" "}
+                <button type="button" onClick={() => { setDraft(null); setError(null); }} className="rounded font-semibold underline outline-none focus-visible:ring-2 focus-visible:ring-accent">
+                  Go back to the saved address
+                </button>
+              </p>
+            )}
+          </form>
+        </Group>
+      )}
+    </Spot>
+  );
+}
+
+function Stored() {
+  const { data, failed, busy, reload } = useRead("/api/user-memory/stats", (b) =>
+    isObject(b) && typeof b.total === "number" ? { total: b.total, collections: isObject(b.collections) ? b.collections : {} } : null);
+  const value = "text-sm tabular-nums text-shell-text/70";
+  return (
+    <Spot id="memory.stored">
+      {failed && <Problem onRetry={reload}>Could not read how much is stored.</Problem>}
+      {!data && busy && <Loading />}
+      {data && (
+        <Group title="Stored memories">
+          <Row title="Total"><span className={value}>{data.total}</span></Row>
+          {Object.entries(data.collections).map(([name, count]) => (
+            <Row key={name} title={name.charAt(0).toUpperCase() + name.slice(1)}><span className={value}>{String(count)}</span></Row>
+          ))}
+          {Object.keys(data.collections).length === 0 && <Nothing>No memories captured yet.</Nothing>}
+        </Group>
+      )}
+    </Spot>
+  );
+}
+
+export function MemorySection() {
+  return (
     <section aria-label="Memory capture settings">
-      <h2 className="text-lg font-semibold mb-2">Memory Capture</h2>
-      <p className="text-sm text-shell-text-tertiary mb-5">
-        Choose what activity gets saved to your personal memory index. All data stays on this device.
-      </p>
-
-      {error && (
-        <p className="mb-3 text-xs text-amber-400 flex items-center gap-1.5">
-          <AlertCircle size={12} /> {error}
-        </p>
-      )}
-
-      <div className="space-y-2">
-        {MEMORY_TOGGLES.map((item) => {
-          const checked = !!settings[item.key];
-          const id = `capture-${String(item.key)}`;
-          return (
-            <Card key={String(item.key)} className="p-4 flex items-center justify-between gap-3">
-              <div className="flex-1 min-w-0">
-                <Label htmlFor={id} className="text-sm font-medium text-shell-text">
-                  {item.label}
-                </Label>
-                <p className="text-xs text-shell-text-tertiary mt-0.5">{item.desc}</p>
-              </div>
-              <Switch
-                id={id}
-                checked={checked}
-                onCheckedChange={(v) => update(item.key, v)}
-                aria-label={`Capture ${item.label}`}
-              />
-            </Card>
-          );
-        })}
-      </div>
-
-      {/* --- Memory URL (taOSmd) --- */}
-      <h3 className="text-sm font-medium mt-6 mb-2">taOSmd Server URL</h3>
-      <p className="text-xs text-shell-text-tertiary mb-3">
-        URL of the taOSmd memory server. Change this to point to a remote instance.
-      </p>
-      <div className="flex items-start gap-2">
-        <input
-          type="text"
-          value={memoryUrl}
-          onChange={(e) => { setMemoryUrl(e.target.value); setMemoryUrlDirty(true); }}
-          className="flex-1 px-3 py-2 text-sm rounded bg-white/5 border border-white/10 text-shell-text focus:outline-none focus:border-sky-500/50"
-          placeholder="http://localhost:7900"
-          aria-label="taOSmd memory server URL"
-        />
-        <Button
-          size="sm"
-          onClick={saveMemoryUrl}
-          disabled={!memoryUrlDirty || memoryUrlSaving}
-          aria-label="Save memory URL"
-        >
-          <Save size={14} />
-          {memoryUrlSaving ? "Saving..." : "Save"}
-        </Button>
-      </div>
-      {memoryUrlError && (
-        <p className="mt-2 text-xs text-amber-400 flex items-center gap-1.5">
-          <AlertCircle size={12} /> {memoryUrlError}
-        </p>
-      )}
-
-      {stats && (
-        <Card className="mt-6 p-4">
-          <h3 className="text-sm font-medium mb-3">Stored chunks</h3>
-          <div className="text-xs text-shell-text-secondary mb-2 tabular-nums">
-            Total: {stats.total}
-          </div>
-          {Object.keys(stats.collections || {}).length > 0 ? (
-            <ul className="space-y-1 text-xs text-shell-text-tertiary">
-              {Object.entries(stats.collections).map(([name, count]) => (
-                <li key={name} className="flex justify-between tabular-nums">
-                  <span>{name}</span>
-                  <span>{count}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-xs text-shell-text-tertiary">No memories captured yet.</p>
-          )}
-        </Card>
-      )}
-
+      <Capture />
+      <MemoryServer />
+      <Stored />
       <MemoryStorePanel />
     </section>
   );

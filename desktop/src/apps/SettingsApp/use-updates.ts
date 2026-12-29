@@ -1,5 +1,16 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { CHANNEL_OPTIONS, type AutoUpdatePrefs, type BranchInfo, type OptionalAppCatalogEntry, type UpdateInfo, type UpdateStatus } from "./updates-types";
+import { send } from "./use-read";
+
+const URLS = {
+  prefs: "/api/preferences/auto-update",
+  info: "/api/settings/update-check",
+  status: "/api/settings/update-status",
+  branches: "/api/settings/branches",
+  apps: "/api/apps/optional/catalog",
+};
+
+export type UpdatePart = "prefs" | "info" | "status" | "branches" | "apps";
 
 export function useUpdates() {
   const [checking, setChecking] = useState(false);
@@ -8,11 +19,15 @@ export function useUpdates() {
   const [info, setInfo] = useState<UpdateInfo | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [prefs, setPrefs] = useState<AutoUpdatePrefs>({ check_enabled: true });
-  const fullPrefsRef = useRef<AutoUpdatePrefs>({ check_enabled: true });
+  // Null until the controller has said it: the switches never show a guess.
+  const [prefs, setPrefs] = useState<AutoUpdatePrefs | null>(null);
+  const [prefsError, setPrefsError] = useState<string | null>(null);
+  // What could not be read, each with its own Try again.
+  const [failed, setFailed] = useState<Partial<Record<UpdatePart, boolean>>>({});
+  const fullPrefsRef = useRef<AutoUpdatePrefs>({});
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
   const [showRestartModal, setShowRestartModal] = useState(false);
-  const [optionalCatalog, setOptionalCatalog] = useState<OptionalAppCatalogEntry[]>([]);
+  const [optionalCatalog, setOptionalCatalog] = useState<OptionalAppCatalogEntry[] | null>(null);
 
   // Advanced / branch selector state
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -21,68 +36,58 @@ export function useUpdates() {
   const [customBranch, setCustomBranch] = useState<string>("");
   const [switching, setSwitching] = useState(false);
   const [showSwitchConfirm, setShowSwitchConfirm] = useState(false);
-  const branchFetched = useRef(false);
-  const confirmBtnRef = useRef<HTMLButtonElement>(null);
   const systemCardRef = useRef<HTMLDivElement>(null);
 
-  // Focus management for the confirm dialog: move focus into the dialog when it
-  // opens and return it to the previously focused control when it closes, so
-  // keyboard/screen-reader users get and keep the confirmation context.
-  useEffect(() => {
-    if (!showSwitchConfirm) return;
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-    confirmBtnRef.current?.focus();
-    return () => previouslyFocused?.focus?.();
-  }, [showSwitchConfirm]);
-
-  // Load current prefs + info on mount
-  useEffect(() => {
-    (async () => {
-      try {
-        const r = await fetch("/api/preferences/auto-update");
-        if (r.ok) {
-          const data = await r.json();
-          if (data && typeof data === "object") {
-            fullPrefsRef.current = data as AutoUpdatePrefs;
-            setPrefs({
-              check_enabled: data.check_enabled ?? true,
-              update_ping_enabled: data.update_ping_enabled ?? true,
-            });
-          }
+  const gone = useRef(false);
+  const load = useCallback(async (part: UpdatePart) => {
+    let ok = false;
+    try {
+      const res = await fetch(URLS[part]);
+      const data = res.ok ? await res.json() : null;
+      if (gone.current) return;
+      if (data && typeof data === "object") {
+        if (part === "prefs") {
+          fullPrefsRef.current = data as AutoUpdatePrefs;
+          setPrefs({ check_enabled: data.check_enabled ?? true, update_ping_enabled: data.update_ping_enabled ?? true });
+          ok = true;
+        } else if (part === "info" && typeof data.current_version === "string") {
+          setInfo(data);
+          ok = true;
+        } else if (part === "status") {
+          setUpdateStatus(data);
+          ok = true;
+        } else if (part === "branches" && typeof data.current === "string") {
+          setBranchInfo(data);
+          setSelectedBranch(data.current);
+          setCustomBranch(CHANNEL_OPTIONS.some((c) => c.branch === data.current) ? "" : data.current);
+          ok = true;
+        } else if (part === "apps" && Array.isArray(data.apps)) {
+          setOptionalCatalog(data.apps);
+          ok = true;
         }
-      } catch { /* ignore */ }
-      try {
-        const r2 = await fetch("/api/settings/update-check");
-        if (r2.ok) setInfo(await r2.json());
-      } catch { /* ignore */ }
-      try {
-        const r3 = await fetch("/api/settings/update-status");
-        if (r3.ok) setUpdateStatus(await r3.json());
-      } catch { /* ignore */ }
-      try {
-        const r4 = await fetch("/api/apps/optional/catalog");
-        if (r4.ok) {
-          const data = await r4.json();
-          if (data && Array.isArray(data.apps)) setOptionalCatalog(data.apps);
-        }
-      } catch { /* ignore */ }
-    })();
+      }
+    } catch { /* told through `failed` */ }
+    if (!gone.current) setFailed((now) => ({ ...now, [part]: !ok }));
   }, []);
+
+  useEffect(() => {
+    gone.current = false;
+    for (const part of Object.keys(URLS) as UpdatePart[]) void load(part);
+    return () => { gone.current = true; };
+  }, [load]);
 
   const savePrefs = useCallback(async (next: AutoUpdatePrefs) => {
     const prev = prefs;
     const merged = { ...fullPrefsRef.current, ...next };
     setPrefs(next);
-    try {
-      const res = await fetch("/api/preferences/auto-update", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(merged),
-      });
-      if (!res.ok) { setPrefs(prev); }   // revert on server error
-    } catch {
-      setPrefs(prev);                    // revert on network failure
-    }
+    const problem = await send(URLS.prefs, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(merged),
+    });
+    setPrefsError(problem);
+    if (problem) setPrefs(prev); // the true value again
+    else fullPrefsRef.current = merged;
   }, [prefs]);
 
   const checkUpdates = async () => {
@@ -94,6 +99,7 @@ export function useUpdates() {
       if (res.ok) {
         const data = (await res.json()) as UpdateInfo;
         setInfo(data);
+        setFailed((now) => ({ ...now, info: false }));
         setStatus(data.has_updates ? "A new version is available." : "You are up to date.");
         // Clear any previous error on success
         setError(null);
@@ -133,7 +139,7 @@ export function useUpdates() {
       const res = await fetch("/api/settings/rebuild-frontend", { method: "POST" });
       const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
       if (res.ok) {
-        setStatus(data.message ?? "Frontend rebuilt — hard-refresh the browser to see changes.");
+        setStatus(data.message ?? "Rebuilt. Load the page again to see the changes.");
       } else {
         setError(data.error ?? "Frontend rebuild failed.");
       }
@@ -156,31 +162,6 @@ export function useUpdates() {
       setError("Could not reach the restart endpoint.");
     }
   };
-
-  // Fetch branches once when Advanced is first opened. Only mark as fetched on
-  // success so a transient 500/network error can be retried by re-opening
-  // Advanced, rather than wedging the panel until a full page refresh.
-  useEffect(() => {
-    if (!advancedOpen || branchFetched.current) return;
-    (async () => {
-      try {
-        const r = await fetch("/api/settings/branches");
-        if (r.ok) {
-          const data: BranchInfo = await r.json();
-          setBranchInfo(data);
-          setSelectedBranch(data.current);
-          // Pre-select the matching channel option for the top-level selector.
-          const ch = CHANNEL_OPTIONS.find((c) => c.branch === data.current);
-          setCustomBranch(ch ? "" : data.current);
-          branchFetched.current = true;
-        } else {
-          setError("Could not load branch list.");
-        }
-      } catch {
-        setError("Could not reach branch endpoint.");
-      }
-    })();
-  }, [advancedOpen]);
 
   const confirmSwitchBranch = async () => {
     setShowSwitchConfirm(false);
@@ -218,7 +199,7 @@ export function useUpdates() {
 
   // Installed optional apps; display name/icon come from the app registry
   // (getApp covers every optional app, including the studios).
-  const installedOptional = optionalCatalog.filter((e) => e.installed);
+  const installedOptional = optionalCatalog?.filter((e) => e.installed) ?? null;
 
   return {
     checking,
@@ -228,6 +209,9 @@ export function useUpdates() {
     status,
     error,
     prefs,
+    prefsError,
+    failed,
+    load,
     updateStatus,
     showRestartModal,
     setShowRestartModal,
@@ -241,7 +225,6 @@ export function useUpdates() {
     switching,
     showSwitchConfirm,
     setShowSwitchConfirm,
-    confirmBtnRef,
     systemCardRef,
     savePrefs,
     checkUpdates,

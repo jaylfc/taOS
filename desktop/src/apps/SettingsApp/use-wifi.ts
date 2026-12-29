@@ -1,11 +1,24 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 
+export interface AccessPoint {
+  ssid: string;
+  strength: number;
+  frequency: number;
+  secured: boolean;
+  active: boolean;
+  iface?: string;
+}
+
+export type WifiState = ReturnType<typeof useWifi>;
+
 export function useWifi() {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [wifiEnabled, setWifiEnabled] = useState<boolean | null>(null);
-  const [accessPoints, setAccessPoints] = useState<{ ssid: string; strength: number; frequency: number; secured: boolean; active: boolean; iface?: string }[]>([]);
+  const [accessPoints, setAccessPoints] = useState<AccessPoint[]>([]);
   const [devices, setDevices] = useState<{ path: string; iface: string; state: number }[]>([]);
   const [error, setError] = useState<string | null>(null);
+  // the last reading failed: what is shown may be old
+  const [stale, setStale] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [connectingSsid, setConnectingSsid] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState<string | null>(null);
@@ -29,6 +42,7 @@ export function useWifi() {
       if (!res.ok || body === null || typeof body.available !== "boolean") {
         if (!active.current || mine !== seq.current) return;
         setError("Could not load Wi-Fi state.");
+        setStale(true);
         return;
       }
       if (!active.current || mine !== seq.current) return;
@@ -45,9 +59,11 @@ export function useWifi() {
       }
       if (!active.current || mine !== seq.current) return;
       setError(null);
+      setStale(false);
     } catch {
       if (!active.current || mine !== seq.current) return;
       setError("Could not reach taOS.");
+      setStale(true);
     }
   }, []);
 
@@ -195,6 +211,14 @@ export function useWifi() {
     }
   };
 
+  const cancelJoin = (ssid: string) => {
+    setConnectingSsid(null);
+    setShowPassword(null);
+    setPassword("");
+    setPasswordError(null);
+    joinButtonRefs.current.get(ssid)?.focus();
+  };
+
   const handlePasswordKeyDown = (e: React.KeyboardEvent, ssid: string) => {
     if (e.key === "Enter") {
       e.preventDefault();
@@ -203,12 +227,7 @@ export function useWifi() {
       }
     } else if (e.key === "Escape") {
       e.preventDefault();
-      setConnectingSsid(null);
-      setShowPassword(null);
-      setPassword("");
-      setPasswordError(null);
-      const btn = joinButtonRefs.current.get(ssid);
-      btn?.focus();
+      cancelJoin(ssid);
     }
   };
 
@@ -226,15 +245,15 @@ export function useWifi() {
     wifiEnabled,
     accessPoints,
     error,
+    stale,
+    load,
     status,
     connectingSsid,
-    setConnectingSsid,
     showPassword,
     setShowPassword,
     password,
-    setPassword,
     passwordError,
-    setPasswordError,
+    cancelJoin,
     submitting,
     toggling,
     disconnecting,

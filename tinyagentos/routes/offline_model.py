@@ -36,7 +36,7 @@ REAP_TIMEOUT = 5.0
 # Shown for any failed start; the helper's own text goes in "details".
 PLAIN_START_ERROR = (
     "taOS could not finish setting up the model. Try again, or open "
-    "Settings > Updates to repair."
+    "Settings > Software update to repair."
 )
 
 router = APIRouter()

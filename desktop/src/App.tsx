@@ -297,7 +297,7 @@ export function App() {
   // later re-login.
   useOnAuthReady(() => {
     void restoreActiveTheme();
-    // Saved layout preference (Settings > Desktop & Dock), so a fresh browser
+    // Saved layout preference (Settings > Desktop and windows), so a fresh browser
     // honours "Browser fullscreen at launch" before the user clicks Launch.
     void useLayoutStore.getState().syncFromServer();
     // Learn once whether this is a taOSmobile handset, so app opens can go to

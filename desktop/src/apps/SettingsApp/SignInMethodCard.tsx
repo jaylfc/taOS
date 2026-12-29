@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, type FormEvent } from "react";
-import { AlertCircle, KeyRound, Loader2 } from "lucide-react";
-import { Button, Card, Input, Label } from "@/components/ui";
+import { PillButton } from "@/components/look";
 import { withCsrf } from "@/lib/csrf";
+import { Field, Group, Input, Row } from "./parts";
 
 /* ------------------------------------------------------------------ */
 /*  Sign-in method (PIN)                                              */
@@ -25,8 +25,8 @@ const PIN_MAX = 12;
  *  credential only ever reduces what an attacker can reach — and demanding a
  *  typed password to disable it would be unperformable on the very device this
  *  feature serves. */
-export function SignInMethodCard() {
-  const [hasPin, setHasPin] = useState<boolean | null>(null);
+export function SignInMethodCard({ initial }: { initial: boolean }) {
+  const [hasPin, setHasPin] = useState(initial);
   const [open, setOpen] = useState(false);
   const [pin, setPin] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -35,21 +35,9 @@ export function SignInMethodCard() {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string>("");
   const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
-
   useEffect(() => {
-    (async () => {
-      try {
-        const res = await fetch("/auth/status", { credentials: "include" });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (mounted.current && data?.authenticated && data?.user) {
-          setHasPin(Boolean(data.user.has_pin));
-        }
-      } catch {
-        // Host unreachable; the cloud card surfaces connectivity.
-      }
-    })();
+    mounted.current = true;
+    return () => { mounted.current = false; };
   }, []);
 
   const reset = () => { setPin(""); setConfirm(""); setPassword(""); setError(null); };
@@ -114,91 +102,46 @@ export function SignInMethodCard() {
     }
   };
 
-  if (hasPin === null) return null;
-
   return (
-    <Card className="p-4 mb-3">
-      <div className="flex items-center justify-between gap-3 mb-2">
-        <div className="flex items-center gap-2">
-          <KeyRound size={16} className="text-shell-text-secondary" />
-          <h3 className="text-sm font-medium">PIN sign-in</h3>
-        </div>
-        <span className={`text-xs font-medium ${hasPin ? "text-emerald-400" : "text-shell-text-tertiary"}`}>
-          {hasPin ? "On" : "Off"}
-        </span>
-      </div>
-        <p className="text-xs text-shell-text-tertiary mb-3">
-          Sign in with {PIN_MIN}-{PIN_MAX} digits on this device's own screen, the
-          quickest way in on a touchscreen with no keyboard. It works only on that
-          screen; over the network your password is still required.
-        </p>
-
-      {/* Announced to screen readers without stealing focus. */}
-      <p aria-live="polite" className="sr-only">{status}</p>
-      {status && !open && (
-        <p className="text-xs text-emerald-400 mb-3">{status}</p>
-      )}
-      {/* "Turn off" only exists in the COLLAPSED state, and disable() is the
-          one action that can fail from here. The form below renders `error`
-          too, but that branch is unreachable while the button is on screen --
-          without this the tap fails, the spinner returns to the label, and
-          nothing tells the user the PIN is still on. */}
-      {error && !open && (
-        <p className="text-xs text-amber-400 flex items-center gap-1.5 mb-3" role="alert">
-          <AlertCircle size={12} /> {error}
-        </p>
-      )}
-
-      {!open ? (
-        <div className="flex gap-2">
-          <Button size="sm" variant={hasPin ? "outline" : "default"}
-                  onClick={() => { setStatus(""); reset(); setOpen(true); }}>
-            {hasPin ? "Change PIN" : "Set up a PIN"}
-          </Button>
-          {hasPin && (
-            <Button size="sm" variant="outline" onClick={disable} disabled={busy}>
-              {busy ? <Loader2 size={14} className="animate-spin" /> : "Turn off"}
-            </Button>
-          )}
-        </div>
-      ) : (
-        <form onSubmit={save} className="space-y-3">
-          <div>
-            <Label htmlFor="pin-new">New PIN</Label>
-            <Input id="pin-new" type="password" inputMode="numeric" autoComplete="off"
-                   maxLength={PIN_MAX} value={pin}
-                   onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} />
-          </div>
-          <div>
-            <Label htmlFor="pin-confirm">Confirm PIN</Label>
-            <Input id="pin-confirm" type="password" inputMode="numeric" autoComplete="off"
-                   maxLength={PIN_MAX} value={confirm}
-                   onChange={(e) => setConfirm(e.target.value.replace(/\D/g, ""))} />
-          </div>
-          <div>
-            <Label htmlFor="pin-password">Account password</Label>
-            <Input id="pin-password" type="password" autoComplete="current-password"
-                   value={password} onChange={(e) => setPassword(e.target.value)} />
-            <p className="text-xs text-shell-text-tertiary mt-1">
-              Confirms it is you setting a new way into this device.
-            </p>
-          </div>
-          {error && (
-            <p className="text-xs text-amber-400 flex items-center gap-1.5" role="alert">
-              <AlertCircle size={12} /> {error}
-            </p>
-          )}
-          <div className="flex gap-2">
-            <Button type="submit" size="sm" disabled={busy}>
-              {busy ? <Loader2 size={14} className="animate-spin" /> : "Save PIN"}
-            </Button>
-            <Button type="button" size="sm" variant="outline"
-                    onClick={() => { setOpen(false); reset(); }} disabled={busy}>
-              Cancel
-            </Button>
+    <Group label="PIN sign-in">
+      <Row
+        title="PIN sign-in"
+        setting="account.pin"
+        hint={(
+          <>
+            {PIN_MIN}-{PIN_MAX} digits for this device's own screen, when there is no keyboard. It works only on that screen; over the network your password is still needed.
+            {/* Announced to screen readers without stealing focus. */}
+            <span aria-live="polite" className={status && !open ? "mt-1 block text-shell-ok" : "sr-only"}>{status}</span>
+            {/* Turning it off can only fail while the form is closed, so its
+                error is told here too: the PIN is then still on. */}
+            {error && !open && <span role="alert" className="mt-1 block text-warning-text">{error}</span>}
+          </>
+        )}
+      >
+        <span className={`text-[13px] font-semibold ${hasPin ? "text-shell-ok" : "text-shell-text/70"}`}>{hasPin ? "On" : "Off"}</span>
+        {!open && hasPin && <PillButton onClick={() => void disable()} disabled={busy}>{busy ? "Turning off..." : "Turn off"}</PillButton>}
+        {!open && <PillButton onClick={() => { setStatus(""); reset(); setOpen(true); }}>{hasPin ? "Change PIN" : "Set up a PIN"}</PillButton>}
+      </Row>
+      {open && (
+        <form onSubmit={save} className="flex min-w-0 flex-1 flex-col gap-3 py-1.5">
+          <Field id="pin-new" label="New PIN">
+            <Input id="pin-new" type="password" inputMode="numeric" autoComplete="off" autoFocus maxLength={PIN_MAX} value={pin}
+              onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} />
+          </Field>
+          <Field id="pin-confirm" label="Confirm PIN">
+            <Input id="pin-confirm" type="password" inputMode="numeric" autoComplete="off" maxLength={PIN_MAX} value={confirm}
+              onChange={(e) => setConfirm(e.target.value.replace(/\D/g, ""))} />
+          </Field>
+          <Field id="pin-password" label="Account password" hint="Confirms it is you setting a new way into this device.">
+            <Input id="pin-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          </Field>
+          {error && <p role="alert" className="m-0 text-[13px] text-warning-text">{error}</p>}
+          <div className="flex justify-end gap-2">
+            <PillButton onClick={() => { setOpen(false); reset(); }} disabled={busy}>Cancel</PillButton>
+            <PillButton type="submit" variant="primary" disabled={busy}>{busy ? "Saving..." : "Save PIN"}</PillButton>
           </div>
         </form>
       )}
-    </Card>
+    </Group>
   );
 }

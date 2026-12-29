@@ -32,7 +32,7 @@ describe("Appearance", () => {
   it("shows Graphite dark as chosen for a person who never chose", async () => {
     await restoreActiveTheme();
     render(<ThemesPanel />);
-    expect(screen.getByRole("heading", { name: "Appearance" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Appearance" })).toBeInTheDocument();
     expect(checked(schemes())).toEqual(["Dark"]);
     expect(checked(colours())).toEqual(["Graphite"]);
   });

@@ -1,6 +1,7 @@
 import { useThemeStore } from "@/stores/theme-store";
 import type { Wallpaper } from "@/stores/theme-store";
 import { Check, Globe } from "lucide-react";
+import { Dialog, PillButton, Toggle } from "./look";
 import { WallhavenBrowser } from "./WallhavenBrowser";
 import { useState } from "react";
 
@@ -41,7 +42,7 @@ function WallpaperTile({
         className="relative h-24 w-full"
         style={
           wp.kind === "animated"
-            ? { background: "radial-gradient(120% 120% at 50% 46%, #2a2a2e 0%, #1d1d1f 45%, #101011 100%)" }
+            ? { background: wp.fallback }
             : {
                 // tsk-eklkjk: prefer the small thumb.jpg for the tile (the 4K
                 // file is far heavier than a 96px-tall tile needs); fall back to
@@ -60,7 +61,7 @@ function WallpaperTile({
           </span>
         )}
       </div>
-      <div className="px-2 py-1.5 text-xs text-shell-text-secondary text-left flex items-center gap-1.5">
+      <div className="px-2 py-1.5 text-xs text-shell-text/70 text-left flex items-center gap-1.5">
         {wp.label}
         {showBadge && (
           <span className="text-[10px] px-1 py-px rounded bg-accent/15 text-accent font-medium">
@@ -70,7 +71,7 @@ function WallpaperTile({
       </div>
       {isSelected && (
         <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-accent flex items-center justify-center">
-          <Check size={12} className="text-white" />
+          <Check size={12} className="text-on-accent" />
         </div>
       )}
     </button>
@@ -79,7 +80,7 @@ function WallpaperTile({
 
 function SectionHeading({ label }: { label: string }) {
   return (
-    <h4 className="text-[11px] font-medium uppercase tracking-wider text-shell-text-tertiary px-1 pt-2 pb-1">
+    <h4 className="text-[11px] font-medium uppercase tracking-wider text-shell-text/70 px-1 pt-2 pb-1">
       {label}
     </h4>
   );
@@ -88,7 +89,7 @@ function SectionHeading({ label }: { label: string }) {
 function EmptyState({ message }: { message: string }) {
   return (
     <div className="rounded-lg border border-dashed border-shell-border px-3 py-4 text-center">
-      <span className="text-xs text-shell-text-tertiary">{message}</span>
+      <span className="text-xs text-shell-text/70">{message}</span>
     </div>
   );
 }
@@ -115,33 +116,9 @@ export function WallpaperPicker({ open, onClose }: Props) {
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-[10002] flex items-center justify-center bg-black/40 backdrop-blur-sm p-4"
-      onClick={onClose}
-      style={{
-        paddingTop: "calc(env(safe-area-inset-top, 0px) + 16px)",
-        paddingBottom: "calc(40px + env(safe-area-inset-bottom, 0px) * 0.35 + 16px)",
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Change Wallpaper"
-        className="w-full max-w-[500px] max-h-full flex flex-col rounded-xl border border-shell-border-strong overflow-hidden"
-        style={{ backgroundColor: "rgba(29, 29, 31, 0.98)" }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-shell-border shrink-0">
-          <h3 className="text-sm font-medium text-shell-text">Change Wallpaper</h3>
-          <button
-            onClick={onClose}
-            className="text-shell-text-tertiary hover:text-shell-text text-lg leading-none"
-            aria-label="Close"
-          >
-            ×
-          </button>
-        </div>
-        <div className="p-4 flex flex-col gap-1 overflow-y-auto flex-1">
+    <Dialog title="Change Wallpaper" onClose={onClose} className="w-[31.25rem]" actions={<PillButton onClick={onClose}>Close</PillButton>}>
+      <>
+        <div className="flex flex-col gap-1">
           {sections.map((section) => (
             <div key={section.id}>
               <SectionHeading label={section.label} />
@@ -185,7 +162,7 @@ export function WallpaperPicker({ open, onClose }: Props) {
                 <div className="mt-2">
                   <button
                     onClick={() => setBrowseOnlineOpen((v) => !v)}
-                    className="flex items-center gap-2 w-full px-1 py-1.5 text-xs text-shell-text-secondary hover:text-shell-text transition-colors"
+                    className="flex items-center gap-2 w-full px-1 py-1.5 text-xs text-shell-text/70 hover:text-shell-text transition-colors"
                     aria-expanded={browseOnlineOpen}
                     aria-label="Browse online wallpapers"
                   >
@@ -246,10 +223,10 @@ export function WallpaperPicker({ open, onClose }: Props) {
           ))}
         </div>
         {wallpaperKind === "animated" && (
-          <div className="flex flex-col gap-2.5 px-4 py-3 border-t border-shell-border shrink-0">
+          <div className="flex flex-col gap-2.5 border-t border-shell-border pt-3">
             {SLIDERS.map((s) => (
               <div key={s.key} className="flex items-center gap-3">
-                <label htmlFor={`wp-${s.key}`} className="w-14 text-xs text-shell-text-secondary">
+                <label htmlFor={`wp-${s.key}`} className="w-14 text-xs text-shell-text/70">
                   {s.label}
                 </label>
                 <input
@@ -262,7 +239,7 @@ export function WallpaperPicker({ open, onClose }: Props) {
                   onChange={(e) => setWallpaperParam(s.key, Number(e.target.value))}
                   className="flex-1 accent-accent"
                 />
-                <span className="w-9 text-right text-[11px] tabular-nums text-shell-text-tertiary">
+                <span className="w-9 text-right text-[11px] tabular-nums text-shell-text/70">
                   {wallpaperParams[s.key]}
                 </span>
               </div>
@@ -270,28 +247,14 @@ export function WallpaperPicker({ open, onClose }: Props) {
           </div>
         )}
         {wallpaperOverlayText && (
-          <div className="flex items-center justify-between px-4 py-3 border-t border-shell-border shrink-0">
-            <label htmlFor="wp-slogan" className="text-xs text-shell-text-secondary">
+          <div className="flex items-center justify-between border-t border-shell-border pt-3">
+            <label htmlFor="wp-slogan" className="text-xs text-shell-text/70">
               Show slogan ({wallpaperOverlayText})
             </label>
-            <button
-              id="wp-slogan"
-              role="switch"
-              aria-checked={showOverlayText}
-              onClick={toggleOverlayText}
-              className={`relative h-5 w-9 rounded-full transition-colors ${
-                showOverlayText ? "bg-accent" : "bg-shell-surface-active"
-              }`}
-            >
-              <span
-                className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${
-                  showOverlayText ? "translate-x-4" : "translate-x-0.5"
-                }`}
-              />
-            </button>
+            <Toggle id="wp-slogan" label={`Show slogan (${wallpaperOverlayText})`} checked={showOverlayText} onChange={toggleOverlayText} />
           </div>
         )}
-      </div>
-    </div>
+      </>
+    </Dialog>
   );
 }
