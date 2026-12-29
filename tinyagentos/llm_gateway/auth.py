@@ -383,6 +383,14 @@ def _matches_file(presented: str, path: Path) -> bool:
     return _ct_equal(presented, stored)
 
 
+def agent_of_key(presented: str, data_dir: Path | None) -> str | None:
+    """The agent a model key belongs to, or None: not a live agent key."""
+    if data_dir is None or _TOKEN_RE.fullmatch(presented) is None:
+        return None
+    caller = _resolve_scoped(_store(Path(data_dir)), presented)
+    return caller.caller_id if caller is not None and caller.kind == "agent" else None
+
+
 def _local_token_caller(request, user_id: str | None = None) -> GatewayCaller:  # noqa: ANN001
     if user_id is None:
         try:
