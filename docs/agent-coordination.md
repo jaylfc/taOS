@@ -673,6 +673,9 @@ The registry-JWT surface, by scope:
   `POST .../tasks/{id}/(claim|release|close|reopen)`, and
   `GET /api/projects/tasks/{id}/context`. This is read + lifecycle + comments
   only. Granting project_tasks also makes the agent a project member.
+  `close` and `reopen` follow one rule (`tinyagentos/projects/card_rules.py`):
+  the agent holding the card (a closed card keeps its holder), the author of a
+  card nobody holds, the project lead, the owner or an administrator.
   `POST .../tasks/{id}/claimable` is also reachable, but LEAD-only: the
   route (`_authorize_project_lead`) refuses a plain project_tasks worker.
   It adds/removes the `claimable` label in place, preserving all other labels,
