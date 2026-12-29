@@ -16,7 +16,7 @@ export async function loadRunningDownloads(): Promise<Record<string, DownloadSta
       const st = String(d.status ?? "");
       if (st !== "pending" && st !== "starting" && st !== "downloading") continue;
       const dlId = String(d.download_id ?? d.id ?? "");
-      const key = String(d.app_id ?? d.model_id ?? dlId);
+      const key = String(d.app_id || dlId);
       if (!key) continue;
       active[key] = {
         downloadId: dlId,

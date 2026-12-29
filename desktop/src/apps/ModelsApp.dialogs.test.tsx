@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/react";
 import { ModelsApp } from "./ModelsApp";
-import { calls, fakeServer, provider, type ServerState } from "./models/testServer";
+import { calls, fakeServer, provider, type ServerState } from "./models/__tests__/testServer";
 
 const realFetch = global.fetch;
 afterEach(() => {
@@ -80,13 +80,21 @@ describe("dialogs from the keyboard", () => {
     expect(document.activeElement).toBe(opener);
   });
 
-  it("stays open on Escape while the removal is under way", async () => {
+  it.each([
+    ["removal", /^remove alpha$/i, /^remove$/i],
+    ["add", /add cloud service/i, /^save$/i],
+  ])("stays open on Escape while the %s is under way", async (_what, opener, confirm) => {
     const server = await open({ providers: [provider({ name: "Alpha" })] });
     const answer = server.getMockImplementation()!;
-    server.mockImplementation((url, init) => (init?.method === "DELETE" ? new Promise(() => {}) : answer(url, init)));
-    fireEvent.click(screen.getByRole("button", { name: /^remove alpha$/i }));
+    server.mockImplementation((url, init) => {
+      const writes = (init?.method ?? "GET") !== "GET";
+      return writes ? new Promise(() => {}) : answer(url, init);
+    });
+    fireEvent.click(screen.getByRole("button", { name: opener }));
     const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: /^remove$/i }));
+    const name = within(dialog).queryByLabelText(/^name$/i);
+    if (name) fireEvent.change(name, { target: { value: "Gamma" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: confirm }));
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(screen.getByRole("dialog")).toBeDefined();
   });

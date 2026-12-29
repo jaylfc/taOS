@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, cleanup, act } from "@testing-library/react";
 import { ModelsApp } from "./ModelsApp";
-import { calls, fakeServer, provider, type ServerState } from "./models/testServer";
+import { calls, fakeServer, provider, type ServerState } from "./models/__tests__/testServer";
 
 const realFetch = global.fetch;
 const realWidth = window.innerWidth;

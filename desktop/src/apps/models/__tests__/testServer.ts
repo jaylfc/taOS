@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { Provider } from "./types";
+import type { Provider } from "../types";
 
 export function provider(over: Partial<Provider> & { name: string }): Provider {
   return {

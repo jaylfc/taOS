@@ -1,7 +1,7 @@
 import { it, expect, afterEach, vi } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
 import { ModelsApp } from "./ModelsApp";
-import { calls, fakeServer, provider } from "./models/testServer";
+import { calls, fakeServer, provider } from "./models/__tests__/testServer";
 
 const realFetch = global.fetch;
 afterEach(() => {
