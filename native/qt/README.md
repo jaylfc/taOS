@@ -145,3 +145,8 @@ asks the account service and calls `Session::useBearerToken()`. No app changes.
 Typed C++ structs for the rows (apps get JSON; `JsonListModel` exposes the
 keys as roles), WebSocket chat, the file domain ops (`taos-client` has them;
 add ops to `taos-client-ffi/src/ops.rs` and the header).
+
+## Memory
+
+`Taos::Memory` (`taosqt/api.h`) wraps the `memory.*` ops of the C ABI: stats, the session catalog, sorting and
+rebuild, the service's settings, the memory model, the service address and each agent's memory settings.

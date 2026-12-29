@@ -232,6 +232,26 @@ The Machines page, reached with the same segmented control, lists each cluster m
 
 Covered by `apps_tst_cluster_logic`, `apps_tst_cluster_ui` and `apps_tst_cluster_touch`.
 
+## Memory
+
+The native Memory app (`apps/memory`, `taos-memory`) shows whether memory works, the sorted sessions, how
+sorting works, each agent's memory settings and the service's settings. `apps/PARITY-memory.md` lists what
+it matches and what differs.
+
+Deep links: `--page overview|sessions|how|agents|settings`, `--item <session number or agent name>`,
+`--date YYYY-MM-DD`, `--query <words>`, `--sheet model|service|rebuild`. Sorting, rebuilding and every
+setting are offered to administrators only; rebuilding asks first. A failed read is said in the app's own
+words; the controller's error text, which can carry paths, is not shown.
+`apps/memory/tests/shots.sh <build dir> <out dir> [full|short] [theme ...]` draws the pictures against the
+fake controller.
+
+The client half is `taos-client/src/memory.rs` (the `memory.*` operations of the C ABI and `Taos::Memory` in
+Qt), tested against `testing/fake_memory.py`. A store the controller does not have is sent as `{}` and is
+`null` to the faces, never zero. No operation deletes a record.
+
+A failed read is said in the app's own words; the controller's error text, which can carry paths, is not
+shown.
+
 ## Controller behaviours the typed API accounts for
 
 * `GET /api/notifications` returns every pinned grant row plus at most 20

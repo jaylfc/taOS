@@ -220,6 +220,8 @@ pub async fn run(c: &Client, op: &str, args: Value) -> Result<Value> {
         ),
         "models.delete" => to_value(&c.models().delete(arg_str(&args, "model_id")?).await?),
 
+        mem if mem.starts_with("memory.") => crate::memory::run(c, mem, args).await,
+
         prov if prov.starts_with("providers.") || prov.starts_with("secrets.") => {
             crate::providers::run(c, prov, args).await
         }
