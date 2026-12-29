@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { Avatar, useMenu } from "@/components/look";
+import { avatarColor, hueVar } from "@/components/look/tone";
 import type { CardMove } from "../board/TaskCard";
 
 export interface BoardColumn {
@@ -13,6 +14,7 @@ export interface BoardTask {
   title: string;
   status: string;
   assignee_id?: string | null;
+  claimed_by?: string | null;
   parent_task_id?: string | null;
   labels?: string[];
   priority?: number | null;
@@ -29,13 +31,14 @@ interface Props {
   /** What a long press on a card offers besides opening it. */
   movesFor?: (id: string) => CardMove[];
   nameOf?: (id: string) => string;
+  isPerson?: (id: string) => boolean;
 }
 
 /**
  * Mobile board shell — sticky pill strip + horizontally paged columns.
  * When `groupBy` is set, each column renders collapsible swimlane sections.
  */
-export function MobileBoardCarousel({ columns, tasksByColumn, groupBy, onOpenTask, movesFor, nameOf }: Props) {
+export function MobileBoardCarousel({ columns, tasksByColumn, groupBy, onOpenTask, movesFor, nameOf, isPerson }: Props) {
   const [activeIdx, setActiveIdx] = useState(0);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const paneRefs = useRef<Array<HTMLDivElement | null>>([]);
@@ -113,7 +116,7 @@ export function MobileBoardCarousel({ columns, tasksByColumn, groupBy, onOpenTas
               {tasks.length === 0 ? (
                 <EmptyColumn label={c.label} />
               ) : (
-                <ColumnContent tasks={tasks} groupBy={groupBy} onOpenTask={onOpenTask} movesFor={movesFor} nameOf={nameOf} />
+                <ColumnContent tasks={tasks} groupBy={groupBy} onOpenTask={onOpenTask} movesFor={movesFor} nameOf={nameOf} isPerson={isPerson} />
               )}
             </div>
           );
@@ -135,6 +138,7 @@ type ItemProps = {
   onOpenTask: (id: string) => void;
   movesFor?: (id: string) => CardMove[];
   nameOf?: (id: string) => string;
+  isPerson?: (id: string) => boolean;
 };
 
 function ColumnContent({ tasks, groupBy, ...item }: { tasks: BoardTask[]; groupBy: GroupBy } & ItemProps) {
@@ -173,11 +177,13 @@ function ColumnContent({ tasks, groupBy, ...item }: { tasks: BoardTask[]; groupB
   );
 }
 
-function TaskListItem({ task, onOpenTask, movesFor, nameOf }: { task: BoardTask } & ItemProps) {
+function TaskListItem({ task, onOpenTask, movesFor, nameOf, isPerson }: { task: BoardTask } & ItemProps) {
   const menu = useMenu(() => [
     { label: "Open", action: () => onOpenTask(task.id) },
     ...(movesFor?.(task.id) ?? []).map((m) => ({ label: m.label, action: m.run })),
   ]);
+  const holder = task.claimed_by ?? task.assignee_id;
+  const labels = (task.labels ?? []).filter((l) => !l.startsWith("cover:"));
   return (
     <li {...menu.bind}>
       <button
@@ -194,8 +200,18 @@ function TaskListItem({ task, onOpenTask, movesFor, nameOf }: { task: BoardTask 
             </span>
           )}
           {task.assignee_id && <span className="mt-1 block text-xs text-shell-text/70">{nameOf?.(task.assignee_id) ?? task.assignee_id}</span>}
+          {labels.length > 0 && (
+            <span className="mt-1.5 flex flex-wrap gap-x-3 text-xs font-semibold text-shell-text/70">
+              {labels.map((l) => (
+                <span key={l} className="inline-flex items-center gap-1.5">
+                  <span aria-hidden="true" className="size-1.5 rounded-full" style={{ backgroundColor: hueVar(avatarColor(l)) }} />
+                  {l}
+                </span>
+              ))}
+            </span>
+          )}
         </span>
-        {task.assignee_id && <Avatar id={task.assignee_id} size={32} />}
+        {holder && <Avatar id={holder} person={isPerson?.(holder)} size={32} />}
       </button>
       {menu.node}
     </li>

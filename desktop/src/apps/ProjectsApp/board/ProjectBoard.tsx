@@ -197,6 +197,7 @@ export function ProjectBoard({ projectId, currentUserId, onOpenTask, onTaskEvent
           onOpenTask={(id) => onOpenTask?.(id)}
           movesFor={(id) => { const t = tasks.find((x) => x.id === id); return t ? movesFor(t) : []; }}
           nameOf={nameOf}
+          isPerson={(id) => id === currentUserId || !!isPerson?.(id)}
         />
       </div>
     );

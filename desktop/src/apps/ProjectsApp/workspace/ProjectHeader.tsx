@@ -48,7 +48,7 @@ export function ProjectHeader({ project, members, userId, userName, nameOf, comp
           {faces.map((f) => <Avatar key={f.id} id={f.id} person={f.person} size={32} className="ring-2 ring-shell-bg" />)}
         </div>
       )}
-      <div className="flex gap-2.5">
+      <div className={`flex gap-2.5 ${compact ? "w-full" : ""}`}>
         <PillButton icon={Plus} onClick={onInvite}>Invite</PillButton>
         {onNewCard && <PillButton icon={Plus} variant="primary" onClick={onNewCard}>New card</PillButton>}
       </div>
