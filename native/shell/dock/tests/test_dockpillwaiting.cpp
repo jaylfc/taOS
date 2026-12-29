@@ -9,6 +9,7 @@
 #include <QTemporaryDir>
 #include <QtQml>
 
+#include "decisioncount.h"
 #include "dockcontroller.h"
 #include "fakebus.h"
 #include "pillclient.h"
@@ -112,6 +113,14 @@ private slots:
         fresh.setProperty("waiting", 3);  // nor is a count shown before the lock state is known
         QCOMPARE(fresh.property("restText").toString(), u"Decisions unknown"_s);
     }
+    void the_count_of_the_decisions_icon_reaches_the_pill() {
+        DecisionCountSource source;  // not started: only its signal is used
+        m_pill->follow(&source);
+        emit source.changed(3);
+        QCOMPARE(m_pill->waiting(), 3);
+        emit source.changed(-1);
+        QCOMPARE(m_pill->waiting(), -1);
+    }
     void a_press_opens_decisions_when_something_waits_and_the_timer_when_nothing_does() {
         setWaiting(3);
         m_dock.opened = 0;
@@ -141,6 +150,9 @@ private slots:
         m_dock.opened = 0;
         QMetaObject::invokeMethod(face(), "activatePrimary");
         QCOMPARE(m_dock.opened, 1);
+        const QPointF mid = glyph->mapToScene(QPointF(glyph->width() / 2, glyph->height() / 2));
+        QTest::mouseClick(m_view.get(), Qt::LeftButton, Qt::NoModifier, mid.toPoint());  // a click on the side dock
+        QTRY_COMPARE_WITH_TIMEOUT(m_dock.opened, 2, 1000);
         face()->setProperty("vertical", false);
     }
     void a_locked_screen_tells_nothing() {

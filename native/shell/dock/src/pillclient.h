@@ -11,6 +11,8 @@
 // D-Bus face client for my.taos.Pilld (/my/taos/Pilld, my.taos.Pilld1).
 // Registers as a face at start and again on every restart of taos-pilld, keeps the highest-priority
 // pill item in QML-bindable PlainText properties, and forwards answer/dismiss actions back to pilld.
+class DecisionCountSource;
+
 class PillClient : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString kind READ kind NOTIFY changed)
@@ -73,6 +75,7 @@ public:
     QString restText() const;
     bool decisionsWaiting() const;
     void setWaiting(int count);
+    void follow(DecisionCountSource *source);   // the count on the Decisions icon; null: stays unknown
     bool copyFailed() const { return m_copyFailed; }
     // Tests replace the desktop clipboard; an empty pair restores it.
     void setClipboard(std::function<void(const QString &)> set, std::function<bool()> held) {

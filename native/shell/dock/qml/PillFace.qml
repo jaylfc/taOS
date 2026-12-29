@@ -63,6 +63,8 @@ Item {
         focusedActionIndex = cardLoader.item ? cardLoader.item.firstStop() : 0
     }
 
+    // What the resting pill says, for the dock slot that holds the keyboard and screen reader focus.
+    readonly property string spokenRest: hasPill && kind === "rest" ? Pill.restText : ""
     function openRest() {
         if (hasPill && Pill.decisionsWaiting) Dock.openDecisionsApp()
         else openCard()
@@ -179,6 +181,12 @@ Item {
             Accessible.ignored: !resting
             Accessible.onPressAction: if (resting && !pf.locked) pf.openRest()
             anchors.centerIn: parent
+            MouseArea {  // the side dock has no words to press
+                anchors.fill: parent
+                enabled: parent.resting && !pf.locked
+                cursorShape: Qt.PointingHandCursor
+                onClicked: pf.openRest()
+            }
             svgPath: pf.kind === "volume" ? (pf.hasPill && Pill.muted ? pf.sndMutedPath : pf.sndPath)
                    : pf.kind === "brightness" ? pf.sunPath
                    : pf.kind === "code" ? pf.keyPath

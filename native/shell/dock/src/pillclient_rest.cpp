@@ -3,11 +3,17 @@
 // is applied here.
 #include "pillclient.h"
 
+#include "decisioncount.h"
+
 void PillClient::setWaiting(int count) {
     count = count < 0 ? -1 : count;
     if (m_waiting == count) return;
     m_waiting = count;
     emit changed();
+}
+
+void PillClient::follow(DecisionCountSource *source) {
+    if (source) connect(source, &DecisionCountSource::changed, this, &PillClient::setWaiting);
 }
 
 bool PillClient::decisionsWaiting() const { return m_lockKnown && !m_locked && m_waiting > 0; }

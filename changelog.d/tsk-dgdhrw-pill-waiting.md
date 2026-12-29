@@ -13,8 +13,8 @@
   is not brought back while the desktop keeps running. No setting and no restart beyond the usual update.
 - For agents: the same list is `GET /api/decisions?status=pending`.
 
-### Known limits
+### Changed
 
-- While something waits, the resting pill opens Decisions, so a new timer cannot be started from it until the list is
-  empty.
-- After a restart of the desktop, a question you dismissed but did not answer is shown again.
+- A new timer cannot be started from the resting pill while something waits in Decisions, because a press opens
+  Decisions then.
+- A question you dismissed but did not answer is shown again after the desktop has been restarted.

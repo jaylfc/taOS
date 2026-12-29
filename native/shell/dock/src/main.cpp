@@ -155,7 +155,7 @@ int main(int argc, char **argv) {
     ToastSettings notifySettings;
     PillClient pill(QDBusConnection::sessionBus());
     dock.attachPill(&pill);
-    if (decisions) QObject::connect(decisions, &DecisionCountSource::changed, &pill, &PillClient::setWaiting);  // the icon's count
+    pill.follow(decisions);
     pill.start();
     DockMetrics metrics(QDBusConnection::sessionBus());
     dock.attachMetrics(&metrics);
