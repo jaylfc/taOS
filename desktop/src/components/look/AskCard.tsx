@@ -20,7 +20,7 @@ export interface AskCardProps {
 }
 
 const Q = "text-[15px] font-semibold leading-[21px] text-shell-text [overflow-wrap:anywhere]";
-const D = "text-[13px] leading-[19px] text-shell-text-secondary [overflow-wrap:anywhere]";
+const D = "text-[13px] leading-[19px] text-shell-text/70 [overflow-wrap:anywhere]";
 
 /** A question an agent asks. Nobody may approve words they cannot read: the
  *  tick is there only once the question and its detail are measured to fit in

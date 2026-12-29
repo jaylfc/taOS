@@ -24,7 +24,7 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
         "focus-within:ring-2 focus-within:ring-accent", className,
       )}
     >
-      <Search aria-hidden="true" size={16} className="shrink-0 text-shell-text-secondary" />
+      <Search aria-hidden="true" size={16} className="shrink-0 text-shell-text/70" />
       <input
         {...rest}
         ref={input}
@@ -43,7 +43,7 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
           }
           onEscape?.();
         }}
-        className="h-full w-full min-w-0 bg-transparent pr-2 text-sm text-shell-text outline-none placeholder:text-shell-text-secondary [&::-webkit-search-cancel-button]:hidden"
+        className="h-full w-full min-w-0 bg-transparent pr-2 text-sm text-shell-text outline-none placeholder:text-shell-text/70 [&::-webkit-search-cancel-button]:hidden"
       />
       {value !== "" && (
         <button
@@ -55,7 +55,7 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
             input.current?.focus();
           }}
           className={cn(
-            "flex size-7 shrink-0 items-center justify-center rounded-full text-shell-text-secondary hover:bg-shell-surface-hover max-md:size-10",
+            "flex size-7 shrink-0 items-center justify-center rounded-full text-shell-text/70 hover:bg-shell-surface-hover max-md:size-10",
             FOCUS_INSET,
           )}
         >

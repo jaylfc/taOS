@@ -36,18 +36,18 @@ export function GroupHeader({ title, count, tone, open, onOpenChange, controls, 
           size={14}
           strokeWidth={2.2}
           className={cn(
-            "shrink-0 text-shell-text-secondary transition-transform duration-150 motion-reduce:transition-none",
+            "shrink-0 text-shell-text/70 transition-transform duration-150 motion-reduce:transition-none",
             !open && "-rotate-90",
           )}
         />
         <span
-          className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-[18px] text-shell-text-secondary"
+          className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-[18px] text-shell-text/70"
           style={tone ? { color: hueVar(tone) } : undefined}
         >
           {title}
         </span>
         {count !== undefined && (
-          <span className="text-xs font-medium tabular-nums text-shell-text-secondary">{count}</span>
+          <span className="text-xs font-medium tabular-nums text-shell-text/70">{count}</span>
         )}
       </button>
     </h3>

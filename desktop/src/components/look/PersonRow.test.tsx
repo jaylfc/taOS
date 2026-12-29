@@ -19,7 +19,7 @@ describe("PersonRow", () => {
 
   it("writes a status that asks something in the accent, and a problem in the danger colour", () => {
     const { rerender } = render(<PersonRow id="a" name="B" status="Wants to know something" attention />);
-    expect(screen.getByText("Wants to know something", { selector: ".truncate" })).toHaveClass("text-accent", "font-semibold");
+    expect(screen.getByText("Wants to know something", { selector: ".truncate" })).toHaveClass("text-accent-strong", "font-semibold");
     rerender(<PersonRow id="a" name="B" status="Stopped" problem />);
     expect(screen.getByText("Stopped", { selector: ".truncate" })).toHaveClass("text-shell-danger");
   });

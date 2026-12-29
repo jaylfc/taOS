@@ -65,7 +65,7 @@ export function PersonRow({
         <span className="flex h-5 items-center gap-2">
           <span className={cn(
             "min-w-0 shrink truncate text-sm font-semibold leading-5 max-md:text-[15px]",
-            quiet ? "text-shell-text-secondary" : "text-shell-text",
+            quiet ? "text-shell-text/70" : "text-shell-text",
           )}>
             {name}
           </span>
@@ -81,17 +81,17 @@ export function PersonRow({
               </span>
             ))}
           </span>
-          {time && <span className="shrink-0 text-xs font-medium tabular-nums text-shell-text-secondary">{time}</span>}
+          {time && <span className="shrink-0 text-xs font-medium tabular-nums text-shell-text/70">{time}</span>}
         </span>
         <span className="flex h-[18px] items-center gap-2">
           <span className={cn(
             "min-w-0 flex-1 truncate text-[13px] leading-[18px]",
             (problem || attention || newCount > 0) && "font-semibold",
-            quiet ? "text-shell-text-secondary"
+            quiet ? "text-shell-text/70"
               : problem ? "text-shell-danger"
-              : attention ? "text-accent"
+              : attention ? "text-accent-strong"
               : newCount > 0 ? "text-shell-text"
-              : "text-shell-text-secondary",
+              : "text-shell-text/70",
           )}>
             {status}
           </span>
