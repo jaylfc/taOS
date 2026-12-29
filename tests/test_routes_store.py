@@ -217,12 +217,11 @@ class TestInstallV2PersistsAcrossReload:
         smol = next(a for a in rows if a["id"] == "smolagents")
         assert smol["installed"] is False
 
-    async def test_install_v2_default_backend_records_target_remote(
+    async def test_install_v2_default_backend_refuses_another_machine(
         self, app_with_store, store_client, monkeypatch
     ):
-        """When target_remote is provided to a default-backend install, the
-        runtime location is recorded against that remote so /installed-v2
-        reports the right host."""
+        """The default backend installs on the controller only. A registered
+        machine as the target is refused, and nothing is listed as running there."""
         # Patch remote_list so the registered-remote validation passes.
         async def _fake_remote_list():
             return [{"name": "orange-pi", "addr": "https://192.168.1.10:8443", "protocol": "incus"}]
@@ -235,14 +234,11 @@ class TestInstallV2PersistsAcrossReload:
             "/api/store/install-v2",
             json={"app_id": "smolagents", "target_remote": "orange-pi"},
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 409
+        assert resp.json()["reason"] == "target_not_supported"
 
         listed = await store_client.get("/api/store/installed-v2")
-        rows = listed.json()["installed"]
-        smol = next(r for r in rows if r["app_id"] == "smolagents")
-        # _resolve_host parses the registered remote's URL; for
-        # https://192.168.1.10:8443 it returns "192.168.1.10".
-        assert smol["runtime_host"] == "192.168.1.10"
+        assert not [r for r in listed.json()["installed"] if r["app_id"] == "smolagents"]
 
 
 @pytest.mark.asyncio
