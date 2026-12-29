@@ -1,0 +1,117 @@
+import { EmojiPickerField } from "@/components/EmojiPicker";
+import { Card, Input, Label } from "@/components/ui";
+import { slugifyClient, isValidSlug, SLUG_REGEX } from "@/lib/slug";
+import { COLORS } from "../constants";
+import type { DeployWizardState } from "./use-deploy-wizard";
+
+export function NameStep({ w }: { w: DeployWizardState }) {
+  const { name, setName, customSlug, setCustomSlug, editingSlug, setEditingSlug, color, setColor, emoji, setEmoji } = w;
+  return (
+            <Card className="p-0 border-0 bg-transparent shadow-none space-y-4">
+              <div>
+                <Label htmlFor="agent-name" className="mb-1.5 block">
+                  Agent Name
+                </Label>
+                <Input
+                  id="agent-name"
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="my-agent"
+                  autoFocus
+                />
+                {(() => {
+                  const derivedSlug = slugifyClient(name);
+                  const slug = customSlug ?? derivedSlug;
+                  const slugInvalid = customSlug !== null && !isValidSlug(customSlug);
+                  return (
+                    <>
+                      <div className="text-xs opacity-60 mt-1">
+                        Slug: <code>{slug || "—"}</code>{" "}
+                        {!slug && (
+                          <span>
+                            (this name has no Latin letters -- click "edit" to
+                            set a slug yourself, or the agent name will be
+                            rejected){" "}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomSlug(customSlug ?? derivedSlug);
+                            setEditingSlug(true);
+                          }}
+                          className="text-accent hover:underline"
+                        >
+                          edit
+                        </button>
+                      </div>
+                      {editingSlug && (
+                        <Input
+                          value={customSlug ?? derivedSlug}
+                          onChange={(e) => setCustomSlug(e.target.value)}
+                          onBlur={() => setEditingSlug(false)}
+                          className="mt-1 text-sm"
+                          aria-label="Edit slug"
+                          pattern={SLUG_REGEX.source}
+                        />
+                      )}
+                      {slugInvalid && (
+                        <p className="mt-1 text-xs text-red-400">
+                          Slug must match <code>[a-z0-9][a-z0-9-]&#123;0,62&#125;</code>
+                        </p>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+              <div>
+                <Label className="mb-1.5 block">Color</Label>
+                <div className="flex gap-2" role="radiogroup" aria-label="Agent color">
+                  {COLORS.map((c) => (
+                    <button
+                      key={c}
+                      onClick={() => setColor(c)}
+                      className={`w-7 h-7 rounded-full border-2 transition-all ${
+                        color === c ? "border-white scale-110" : "border-transparent"
+                      }`}
+                      style={{ backgroundColor: c }}
+                      role="radio"
+                      aria-checked={color === c}
+                      aria-label={c}
+                    />
+                  ))}
+                </div>
+              </div>
+              <div>
+                <Label htmlFor="agent-emoji" className="mb-1.5 block">
+                  Emoji
+                  <span className="ml-1.5 font-normal text-shell-text-tertiary">
+                    (defaults to the framework icon)
+                  </span>
+                </Label>
+                <Input
+                  id="agent-emoji"
+                  type="text"
+                  value={emoji}
+                  onChange={(e) => {
+                    setEmoji(e.target.value);
+                  }}
+                  placeholder="\u{1F916}"
+                  aria-describedby="agent-emoji-desc"
+                  className="max-w-[8rem] text-lg"
+                />
+                <p
+                  id="agent-emoji-desc"
+                  className="mt-1 text-xs text-shell-text-tertiary"
+                >
+                  Paste any unicode emoji, or use the picker. Leave empty to
+                  show no emoji.
+                </p>
+                <div className="mt-2">
+                  <EmojiPickerField value={emoji} onChange={setEmoji} />
+                </div>
+              </div>
+            </Card>
+  );
+}

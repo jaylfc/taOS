@@ -1,0 +1,148 @@
+import { Button, Label } from "@/components/ui";
+import { MachineLabel } from "@/components/MachineLabel";
+import { MEMORY_TIER_INFO, bestMemoryTierForDevice } from "./memory-tiers";
+import type { MemoryWizardStepProps } from "./MemoryWizardStep";
+
+export function MemoryPicker({
+  setMemoryPlugin,
+  memoryDeviceId,
+  setMemoryDeviceId,
+  memoryTierId,
+  setMemoryTierId,
+  memoryInstallTargets,
+  memoryDevicesLoaded,
+  memorySetupTaskId,
+  memorySetupState,
+  memorySetupMsg,
+  memorySetupError,
+  memorySkipModels,
+  setMemorySkipModels,
+  handleSetup,
+  isRunning,
+}: MemoryWizardStepProps & { handleSetup: () => void; isRunning: boolean }) {
+  // Full picker mode (no default, or user clicked Change)
+  const selectedDevice = memoryInstallTargets.find(t => t.name === memoryDeviceId);
+  const bestTier = selectedDevice ? bestMemoryTierForDevice(selectedDevice.tier_id) : null;
+
+  return (
+    <div className="space-y-4">
+      <span className="block text-xs text-shell-text-secondary">Memory Layer</span>
+
+      {/* Device picker */}
+      <div>
+        <Label className="mb-1.5 block text-xs">Device</Label>
+        <div className="flex flex-wrap gap-2">
+          {memoryInstallTargets.length === 0 && (
+            <span className="text-xs text-shell-text-tertiary">
+              {memoryDevicesLoaded ? "No devices available" : "Loading devices…"}
+            </span>
+          )}
+          {memoryInstallTargets.map(t => (
+            <button
+              key={t.name}
+              type="button"
+              onClick={() => {
+                setMemoryDeviceId(t.name);
+                // Auto-suggest the best tier for this device
+                if (!memoryTierId) setMemoryTierId(bestMemoryTierForDevice(t.tier_id));
+              }}
+              className={`px-3 py-1.5 rounded-lg border text-xs transition-colors ${
+                memoryDeviceId === t.name
+                  ? "border-accent bg-accent/10 text-shell-text"
+                  : "border-white/10 bg-shell-bg-deep text-shell-text-secondary hover:bg-white/5"
+              }`}
+            >
+              <MachineLabel row={t} fallback={t.friendly_name} />
+              {t.tier_id && (
+                <span className="ml-1.5 opacity-60">{t.tier_id}</span>
+              )}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Tier picker — only shown once device is selected */}
+      {memoryDeviceId && (
+        <div>
+          <Label className="mb-1.5 block text-xs">Memory tier</Label>
+          <div className="grid grid-cols-3 gap-2">
+            {(Object.entries(MEMORY_TIER_INFO) as [string, typeof MEMORY_TIER_INFO[string]][]).map(([key, info]) => {
+              const isRecommended = key === bestTier;
+              const selected = memoryTierId === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setMemoryTierId(key)}
+                  className={`p-2.5 rounded-lg border text-left transition-colors ${
+                    selected
+                      ? "border-accent bg-accent/10"
+                      : "border-white/10 bg-shell-bg-deep hover:bg-white/5"
+                  }`}
+                >
+                  <div className="flex items-center gap-1 mb-0.5">
+                    <span className="text-xs font-semibold">{info.label}</span>
+                    {isRecommended && !selected && (
+                      <span className="px-1 py-0.5 rounded text-[9px] font-medium bg-emerald-500/20 text-emerald-400 leading-none">
+                        recommended
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[10px] text-shell-text-tertiary leading-tight">{info.description}</p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Setup button + progress */}
+      {memoryDeviceId && memoryTierId && (
+        <div className="space-y-2">
+          {!memorySetupTaskId && (
+            <>
+              <Button
+                size="sm"
+                className="w-full"
+                onClick={handleSetup}
+                disabled={isRunning}
+              >
+                Set up memory layer
+              </Button>
+              <label className="flex items-center gap-2 text-xs text-shell-text-secondary cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={memorySkipModels}
+                  onChange={e => setMemorySkipModels(e.target.checked)}
+                  className="rounded border-white/20 bg-shell-bg-deep"
+                />
+                Skip model downloads (defer to first memory use)
+              </label>
+            </>
+          )}
+          {memorySetupTaskId && (
+            <div className={`px-3 py-2 rounded-lg text-xs ${
+              memorySetupState === "done"
+                ? "bg-emerald-500/10 border border-emerald-500/30 text-emerald-300"
+                : memorySetupState === "failed"
+                  ? "bg-red-500/10 border border-red-500/30 text-red-300"
+                  : "bg-shell-bg-deep border border-white/5 text-shell-text-secondary"
+            }`} role="status" aria-live="polite">
+              {memorySetupMsg || "Working…"}
+              {memorySetupError && <div className="mt-1 text-red-400">{memorySetupError}</div>}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Skip link */}
+      <button
+        type="button"
+        onClick={() => setMemoryPlugin(null)}
+        className="text-xs text-shell-text-tertiary hover:text-shell-text transition-colors"
+      >
+        Skip memory for this agent
+      </button>
+    </div>
+  );
+}
