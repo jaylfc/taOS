@@ -1,0 +1,14 @@
+ComputersPage 1.0 ComputersPage.qml
+OfflineModelPage 1.0 OfflineModelPage.qml
+ProviderMark 1.0 ProviderMark.qml
+ProviderList 1.0 ProviderList.qml
+ProviderRow 1.0 ProviderRow.qml
+ProviderPage 1.0 ProviderPage.qml
+ModelList 1.0 ModelList.qml
+CardGroup 1.0 CardGroup.qml
+CardRow 1.0 CardRow.qml
+NoteCard 1.0 NoteCard.qml
+Sheet 1.0 Sheet.qml
+AddSheet 1.0 AddSheet.qml
+EditSheet 1.0 EditSheet.qml
+RemoveSheet 1.0 RemoveSheet.qml

@@ -121,6 +121,13 @@ int taos_client_free(TaosClient *c);
  *   dashboard.activity | .loaded_models | .scheduler_stats | .workers | .snapshot
  *   dashboard.scheduler_tasks {limit?}
  *   models.catalog | .workers | .providers | .downloads
+ *   providers.types | .list | .test {type, url}
+ *   providers.add {name, type, url?, api_key_secret?} -> {status, name, models_source?}
+ *   providers.patch {name, patch: {enabled?, auto_manage?, keep_alive_minutes?, url?, api_key_secret?}}
+ *   providers.remove {name} | .start {name} | .stop {name, force?}
+ *   secrets.create {name, value, description?} | .replace {name, value} | .delete {name}
+ *     (`value` is a key: it is sent and never comes back, and a refusal of these two
+ *     calls carries no text from the controller)
  *   chat.channels {archived?, project_id?} | chat.unread | chat.messages {channel_id, limit?, before?}
  *   chat.send {channel_id, content, thread_id?} | chat.mark_read {channel_id, message_id?}
  *   chat.agents | chat.archived_agents | chat.typing {channel_id} | chat.join {channel_ids}

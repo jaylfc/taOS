@@ -34,6 +34,7 @@ use taos_client::events::{Backoff, SseOptions};
 use taos_client::Client;
 
 mod ops;
+mod providers;
 mod transfer;
 
 // ---- constants (mirrored in the header) ----------------------------------

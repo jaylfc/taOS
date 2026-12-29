@@ -43,7 +43,7 @@ let ws = client.files().list(&taos_client::files::Location::Workspace, "").await
 ```
 
 Domains: `client.notifications()`, `.decisions()`, `.files()`, `.models()`,
-`.dashboard()`. Each method's doc comment names the route it calls. Live
+`.providers()` (AI providers and their keys), `.dashboard()`. Each method's doc comment names the route it calls. Live
 updates are in `taos_client::events` (`os_events`, `event_stream`, the
 generic `Client::sse`, and `PollWhileVisible`).
 
@@ -52,6 +52,15 @@ The chat socket follows the controller's scheme: an `http` controller gets
 `webpki-roots` trust store, the same one the REST calls use. A bad certificate
 (wrong CA, wrong name) is a fatal `Protocol` error with no fallback or
 downgrade to `ws://`, and there is no private-CA support yet.
+
+### Providers and keys
+
+`client.providers()` lists, tests, adds, changes (always in place), removes, starts and stops providers, and saves,
+replaces and deletes the secrets that hold their keys. It works against a controller at `v1.0.0-beta.59` and newer:
+`models_seeded` and `models_source` are optional. A key is write only. It is never read back, the inline `api_key` the
+controller sends to admins is not modelled, and when saving a key is refused the error keeps its kind and status but
+none of the controller's text, because that text may quote the request. `test`, `start` and `stop` wait up to three
+minutes, since a program may have to start or drain; a timeout there does not say it failed.
 
 ### Sessions
 
@@ -223,6 +232,12 @@ The Machines page, reached with the same segmented control, lists each cluster m
 
 Covered by `apps_tst_cluster_logic`, `apps_tst_cluster_ui` and `apps_tst_cluster_touch`.
 
+## Models and providers
+
+The native Models app (`apps/models`, `taos-models`) holds the models on your computers, the online AI services and the offline model; `taos-providers` still works and opens it on Cloud services. The provider engine (`ProvidersEngine`) holds what each row and page says and every change; the QML only shows and calls. `apps/PARITY-models.md` and `apps/PARITY-providers.md` list what it matches and the client operations behind each change, so an agent can do the same.
+
+A key is an argument of one call and is never a property or part of any text. Replacing a key that other providers use gives this provider its own unless the person asks to change it for all of them. A list request asks every provider and can take over ten seconds, so there is only one in flight, the last list stays on the screen, and what the controller has just taken is shown at once; the order of a provider is the exception, it is shown as the controller then reports it. A message about one provider is shown under that provider only. Tests: `ctest -R 'apps_tst_(models|providers)'`, against `apps/models/tests/fake_providers_controller.py`.
+
 ## Controller behaviours the typed API accounts for
 
 * `GET /api/notifications` returns every pinned grant row plus at most 20
@@ -264,7 +279,7 @@ is newer than the docs'). The typed API follows the source.
 | Download list | bare list | `{downloads: [...]}` (`routes/models.py:525`) |
 | Download cancel | requested | no route exists |
 | Workers for members | full record | reduced record: name, status, tier, kind (`routes/cluster.py:344`) |
-| Provider models | `{id,name}` | seeded entries are `{name,size_mb}` with no `id` (`routes/providers.py:416`); entries also carry `api_key` for admins, which this crate never models |
+| Provider models | `{id,name}` | seeded entries are `{name,size_mb}` with no `id` (`routes/providers.py:416`); entries also carry `api_key` for admins, whose value this crate never keeps (only `has_inline_key`) |
 | Loaded models | has `host` | no entry sets `host` (`routes/models.py:855`, `:878`, `:896`) |
 | `/api/activity` | lists | `zram`, `network` and `gpu.load` become `{}` on error paths (`routes/activity.py:91`, `:101`, `:106`) |
 | Scheduler | statuses complete/running/error/rejected | also `queued`, `cancelled` (`tinyagentos/scheduler/types.py:34`, `:39`); routes answer 503 before the scheduler exists (`routes/scheduler.py:16`) |

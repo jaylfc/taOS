@@ -78,6 +78,38 @@ Reply *Models::deleteModel(const QString &modelId) const
     return m_c->call(u"models.delete"_s, {{u"model_id"_s, modelId}});
 }
 
+Reply *Providers::types() const { return m_c->call(u"providers.types"_s); }
+Reply *Providers::list() const { return m_c->call(u"providers.list"_s); }
+Reply *Providers::test(const QString &type, const QString &url) const
+{
+    return m_c->call(u"providers.test"_s, {{u"type"_s, type}, {u"url"_s, url}});
+}
+Reply *Providers::add(const QJsonObject &fields) const { return m_c->call(u"providers.add"_s, fields); }
+Reply *Providers::patch(const QString &name, const QJsonObject &patch) const
+{
+    return m_c->call(u"providers.patch"_s, {{u"name"_s, name}, {u"patch"_s, patch}});
+}
+Reply *Providers::remove(const QString &name) const
+{
+    return m_c->call(u"providers.remove"_s, {{u"name"_s, name}});
+}
+Reply *Providers::start(const QString &name) const { return m_c->call(u"providers.start"_s, {{u"name"_s, name}}); }
+Reply *Providers::stop(const QString &name, bool force) const
+{
+    return m_c->call(u"providers.stop"_s, {{u"name"_s, name}, {u"force"_s, force}});
+}
+
+Reply *Secrets::create(const QString &name, const QString &value, const QString &description) const
+{
+    return m_c->call(u"secrets.create"_s,
+                     {{u"name"_s, name}, {u"value"_s, value}, {u"description"_s, description}});
+}
+Reply *Secrets::replace(const QString &name, const QString &value) const
+{
+    return m_c->call(u"secrets.replace"_s, {{u"name"_s, name}, {u"value"_s, value}});
+}
+Reply *Secrets::remove(const QString &name) const { return m_c->call(u"secrets.delete"_s, {{u"name"_s, name}}); }
+
 Reply *Projects::task_(const char *op, const QString &p, const QString &t, QJsonObject extra) const
 {
     extra.insert(u"project_id"_s, p);

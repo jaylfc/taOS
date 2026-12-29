@@ -78,6 +78,40 @@ private:
     Client *m_c;
 };
 
+/// `/api/providers`. Everything but `types` and `list` is admin only. Rows are
+/// {name, type, url, enabled, status, category, models, api_key_secret (a NAME), ...};
+/// a field the controller did not send is null. `list` can take well over ten seconds.
+class TAOSQT_EXPORT Providers
+{
+public:
+    explicit Providers(Client *c) : m_c(c) {}
+    Reply *types() const;                                   ///< -> {all, cloud, local}
+    Reply *list() const;
+    Reply *test(const QString &type, const QString &url) const; ///< -> {reachable, response_ms, models, error}
+    /// `fields`: {name, type, url?, api_key_secret?} -> {status, name, models_source?}
+    Reply *add(const QJsonObject &fields) const;
+    /// `patch`: {enabled?, auto_manage?, keep_alive_minutes?, url?, api_key_secret?}. Changes in place.
+    Reply *patch(const QString &name, const QJsonObject &patch) const;
+    Reply *remove(const QString &name) const;               ///< the saved key stays
+    Reply *start(const QString &name) const;
+    Reply *stop(const QString &name, bool force = false) const;
+private:
+    Client *m_c;
+};
+
+/// The keys providers use (`/api/secrets`, admin only). Write only: there is no read.
+/// `value` is a key: clear the field and the string once the call returns its Reply.
+class TAOSQT_EXPORT Secrets
+{
+public:
+    explicit Secrets(Client *c) : m_c(c) {}
+    Reply *create(const QString &name, const QString &value, const QString &description = {}) const;
+    Reply *replace(const QString &name, const QString &value) const;
+    Reply *remove(const QString &name) const;
+private:
+    Client *m_c;
+};
+
 /// Projects and kanban cards (`/api/projects/...`, routes of tinyagentos/routes/projects.py). Session callers
 /// name the actor in claim, release, close and comment (`claimer_id` and friends: the person's id from
 /// `auth.me`). Cards are the controller's JSON (see taos-client `projects::Task`).

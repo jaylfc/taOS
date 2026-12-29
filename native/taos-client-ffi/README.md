@@ -3,6 +3,24 @@
 The C ABI over `taos-client`, linked into `libtaosqt`. The contract, the list of operations and the error object are in
 [include/taos_client.h](include/taos_client.h); Qt code uses the wrappers in `native/qt/taosqt/api.h`.
 
+## Providers and keys
+
+| Op | Arguments | Answer |
+|---|---|---|
+| `providers.types` / `.list` | none | `{all, cloud, local}` / `[provider]` |
+| `providers.test` | `type`, `url` | `{reachable, response_ms, models, error}` |
+| `providers.add` | `name`, `type`, `url?`, `api_key_secret?` | `{status, name, models_source?}` |
+| `providers.patch` | `name`, `patch` (`enabled?`, `auto_manage?`, `keep_alive_minutes?`, `url?`, `api_key_secret?`) | `null` |
+| `providers.remove` / `.start` / `.stop` | `name` (and `force?` for stop) | `null` |
+| `secrets.create` / `.replace` | `name`, `value` (and `description?` for create) | `null` |
+| `secrets.delete` | `name` | `null` |
+
+- Everything but `providers.types` and `providers.list` is admin only.
+- `value` is a key. No op reads one back, and a refusal of `secrets.create` or `.replace` carries only the status.
+- `api_key_secret` is the secret's name. A field the controller did not send is `null`.
+
+Qt: `Taos::Providers` and `Taos::Secrets`.
+
 ## File bytes
 
 | Op | Arguments | Answer |

@@ -295,6 +295,9 @@ time, so patching the module attribute AFTER `create_app` does nothing.
   The `apps-musl-aarch64` job compiles the same app trees in `alpine:edge` on an arm64 runner,
   because the phone runs postmarketOS (musl, aarch64): include what you use, since musl does not
   pull in the headers glibc includes transitively (`timeval` needs `<sys/time.h>`).
+- Every test in `native/qt/tests` gets the label `foundation` by itself. The standalone Activity
+  and Settings builds list those tests without building them, so their run leaves the label out
+  (`ctest -LE '^foundation$'`). A new shared test needs nothing in the workflow.
 - **Gate integrity** (`.github/workflows/gate-integrity.yml`, implementation in
   `scripts/check_gate_integrity.py`): because each `pull_request` gate checks
   out the PR merge ref and runs its checker FROM that checkout, a PR can edit

@@ -352,6 +352,10 @@ void ClusterMachines::clearForNewPerson()
     m_errorKind.clear();
     m_loaded = false;
     m_loading = false;
+    m_adding = false;
+    m_forbidden = false;
+    m_addError.clear();
+    m_addNotice.clear();
     Q_EMIT selectionChanged();
     Q_EMIT stateChanged();
     Q_EMIT machinesChanged();
@@ -451,6 +455,55 @@ void ClusterMachines::select(const QString &name)
         return;
     m_selected = name;
     Q_EMIT selectionChanged();
+}
+
+bool ClusterMachines::admin() const
+{
+    return !m_forbidden && m_session && m_session->user().value(u"is_admin"_s).toBool();
+}
+
+void ClusterMachines::clearAddMessages()
+{
+    if (m_addError.isEmpty() && m_addNotice.isEmpty())
+        return;
+    m_addError.clear();
+    m_addNotice.clear();
+    Q_EMIT stateChanged();
+}
+
+void ClusterMachines::addWorker(const QString &url, const QString &code)
+{
+    auto *c = client();
+    if (!c || m_adding)
+        return;
+    const QString u = url.trimmed();
+    const QString k = code.trimmed();
+    if (u.isEmpty() || k.isEmpty()) {
+        m_addError = tr("Enter both the computer address and the pairing code.");
+        Q_EMIT stateChanged();
+        return;
+    }
+    m_adding = true;
+    m_addError.clear();
+    m_addNotice.clear();
+    Q_EMIT stateChanged();
+    const QJsonObject body{{u"url"_s, u}, {u"code"_s, k}};
+    c->http(u"POST"_s, u"/api/cluster/pairing/manual"_s, {}, body)->then(this, [this](const Taos::Result &r) {
+        m_adding = false;
+        if (!r.ok()) {
+            if (r.error.httpStatus() == 403)
+                m_forbidden = true;
+            m_addError = r.error.userMessage().isEmpty()
+                ? tr("Could not add this computer. Check the address and pairing code.")
+                : r.error.userMessage();
+            Q_EMIT stateChanged();
+            return;
+        }
+        m_addNotice = tr("Pairing code authorised. The computer will appear once it connects.");
+        Q_EMIT stateChanged();
+        Q_EMIT workerAdded();
+        refresh();
+    });
 }
 
 } // namespace Taos::Apps

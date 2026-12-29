@@ -18,6 +18,9 @@ native/qt/check.sh                 # cmake + ninja -j2 + ctest, offscreen
 cmake -S native/qt -B build -DTAOS_CARGO_OFFLINE=ON   # use the cached crates
 ```
 
+Every test here carries the label `foundation`; a build that pulls this folder in without building it
+runs `ctest -LE '^foundation$'`.
+
 The tests run against `native/testing/fake_controller.py`, a stdlib Python
 server that enforces the session cookie (or bearer token), the CSRF header on
 mutations and the constant `User-Agent`, and can delay, fail, expire sessions,
@@ -133,6 +136,12 @@ asks the account service and calls `Session::useBearerToken()`. No app changes.
 * QML style: `style/Taos/Style` (`TaosStyle` tokens named like the
   `graphite` theme (the person's theme from appearance.json, live), and `TaosWindow` with a connection banner). It becomes a
   binding to `native/shell/common`'s `Theme` once that library is merged.
+
+## Providers and keys
+
+`Taos::Providers` and `Taos::Secrets` (`taosqt/api.h`) wrap the `providers.*` and `secrets.*` ops of
+[taos-client-ffi](../taos-client-ffi/README.md). Keys are write only; an app clears its field and its string as soon as
+`Secrets::create` or `replace` has returned the Reply.
 
 ## Not covered here
 

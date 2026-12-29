@@ -49,6 +49,8 @@ target_link_libraries(taos-apps-seed-session PRIVATE taosqt)
 # install-apps.sh discovers apps from desktop files (adding an app = add its folder).
 add_test(NAME apps_registration COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test-app-registration.sh ${CMAKE_CURRENT_SOURCE_DIR}/../install-apps.sh ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
+# An upgrade over the separate Providers app: one launcher entry, nothing of the old app left once Models is there.
+add_test(NAME apps_install_providers_upgrade COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test-install-providers-upgrade.sh ${CMAKE_CURRENT_SOURCE_DIR}/../install-apps.sh)
 # install-apps.sh --runpath: an installed binary must not point into a build directory.
 add_test(NAME install-apps-runpath COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test-install-runpath.sh ${CMAKE_CURRENT_SOURCE_DIR}/../install-apps.sh)
 add_test(NAME set-runpath COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/test-set-runpath.sh ${CMAKE_CURRENT_SOURCE_DIR}/../../set-runpath.cmake)
