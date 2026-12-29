@@ -288,14 +288,6 @@ void DockMetrics::setTestMemory(bool available, int percent, const QString &used
     checkLayoutChange();
 }
 
-void DockMetrics::setTestLimits(bool available, int primaryPercent, int secondaryPercent) {
-    m_limitsAvailable = available;
-    m_limitsPrimary = primaryPercent;
-    m_limitsSecondary = secondaryPercent;
-    emit changed();
-    checkLayoutChange();
-}
-
 void DockMetrics::setTestDisk(bool available, const QString &freeText) {
     m_diskAvailable = available;
     m_diskFreeText = freeText;

@@ -37,6 +37,9 @@ class DockMetrics : public QObject {
     Q_PROPERTY(int limitsPrimaryPercent READ limitsPrimaryPercent NOTIFY changed)
     Q_PROPERTY(int limitsSecondaryPercent READ limitsSecondaryPercent NOTIFY changed)
     Q_PROPERTY(QString limitsText READ limitsText NOTIFY changed)
+    Q_PROPERTY(QStringList limitsLevels READ limitsLevels NOTIFY changed)   // for each ring: ok, warn, bad, old
+    Q_PROPERTY(QStringList limitsNumberLabels READ limitsNumberLabels NOTIFY changed)   // "38 %", one for each ring
+    Q_PROPERTY(QStringList limitsNameLabels READ limitsNameLabels NOTIFY changed)       // "Claude 38 %"
     Q_PROPERTY(bool diskAvailable READ diskAvailable NOTIFY changed)
     Q_PROPERTY(QString diskFreeText READ diskFreeText NOTIFY changed)
 public:
@@ -76,9 +79,17 @@ public:
     int limitsSecondaryPercent() const { return m_limitsSecondary; }
 
     QString limitsText() const { return m_limitsText; }   // one line per plan: the tip and the spoken name
+    QStringList limitsLevels() const { return m_limitsLevels; }
+    QStringList limitsNumberLabels() const { return limitsLabels(false); }
+    QStringList limitsNameLabels() const { return limitsLabels(true); }
     bool limitsRequestInFlight() const { return !m_limitsReply.isNull(); }
     void setClock(std::function<qint64()> clock) { m_clock = std::move(clock); }   // epoch seconds, for tests
     void applyLimitsAnswer(const QByteArray &body);   // the body of a good answer; anything else empties the island
+    // For the panel and the warnings: "loading", "ready", "off", "signedout", "unreachable", "forbidden", "missing"
+    // or "error", and the plans of the last good answer.
+    QString limitsState() const { return m_limitsState; }
+    const QList<AiLimits::Plan> &limitPlans() const { return m_limitPlans; }
+    qint64 clockNow() const { return now(); }
 
     bool diskAvailable() const { return m_diskAvailable; }
     QString diskFreeText() const { return m_diskFreeText; }
@@ -103,6 +114,7 @@ public slots:
 signals:
     void changed();
     void agentsPolled();   // the agents route has just answered, or failed to
+    void limitsRead();     // the limits answer has just been taken in, or the question could not be asked
     // Emitted only when the set of available islands or agent square count changes (triggers dock relayout).
     void availabilityChanged();
 
@@ -116,10 +128,12 @@ private:
     void fetchAgents(const QString &baseUrl, const QString &session, const QString &userAgent);
     void fetchLimits(const QString &baseUrl, const QString &session, const QString &userAgent);
     void dropLimits();
+    void takeLimits(const QString &state, const QByteArray &body);
     void dropAgents();
     void clearAgents();
     void dropReply(QPointer<QNetworkReply> &reply);
     qint64 now() const;
+    QStringList limitsLabels(bool names) const;
 
     LocalStats m_local;
     Taos::Pairing::LockWatch m_lockWatch;
@@ -129,7 +143,10 @@ private:
     QTimer m_limitsTimer;   // the next reset, between two polls
     std::function<qint64()> m_clock;
     QList<AiLimits::Plan> m_limitPlans;
+    QStringList m_limitsLevels, m_limitsNames;
+    QString m_limitsWords;
     QString m_limitsText;
+    QString m_limitsState = QStringLiteral("loading");
     QTimer m_controllerTimer;
     QString m_runtimeDir;
     bool m_visible = false;

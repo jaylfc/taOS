@@ -25,6 +25,7 @@
 #include "fakebus.h"
 #include "fakescreensaver.h"
 #include "iconprovider.h"
+#include "limitspanel.h"
 #include "taosqt/desktopsession.h"
 #include "theme.h"
 #include "thememanager.h"
@@ -74,6 +75,7 @@ struct AgentsRig {
     DockController *dock = nullptr;
     DockMetrics *metrics = nullptr;
     AgentsPanel *panel = nullptr;
+    LimitsPanel *limits = nullptr;
     DockManager *manager = nullptr;
     QQmlEngine *engine = nullptr;
     QStringList spawned;
@@ -139,6 +141,8 @@ struct AgentsRig {
         qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "DockSettings", dock->settings());
         qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Metrics", metrics);
         qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Agents", panel);
+        limits = new LimitsPanel(dock, metrics, bus.connect(QStringLiteral("limits-panel")));
+        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Limits", limits);
         // What the status island reads, so that it is drawn as on a desktop (the machine is never asked).
         const auto part = [this](const char *name, const QVariantHash &values) {
             auto *map = new QQmlPropertyMap(&parts);
@@ -154,6 +158,7 @@ struct AgentsRig {
         manager = new DockManager(dock, engine, theme, nullptr, metrics);
         manager->setPresenceBus(bus.connect(QStringLiteral("agents-presence")));
         manager->setAgentsPanel(panel);
+        manager->setLimitsPanel(limits);
         dock->start();
         manager->start();
         return true;
@@ -161,7 +166,7 @@ struct AgentsRig {
     void destroy() {
         delete manager;
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);   // its windows, while the engine is there
-        delete engine; delete panel; delete metrics; delete dock; delete themes; delete theme; }
+        delete engine; delete limits; delete panel; delete metrics; delete dock; delete themes; delete theme; }
 
     bool signIn() {
         Taos::ClientOptions co;

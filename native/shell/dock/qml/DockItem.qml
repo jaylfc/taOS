@@ -85,8 +85,8 @@ Item {
             : qsTr("Agents, %1 working, show agents").arg(Metrics.agentsWorking)
         if (itemId === "cpu") return qsTr("Processor, %1 percent, open Activity").arg(Metrics.cpuPercent)
         if (itemId === "memory") return qsTr("Memory, %1, %2 percent, open Activity").arg(Metrics.memoryUsedText).arg(Metrics.memoryPercent)
-        if (itemId === "limits") return Metrics.limitsText === "" ? qsTr("AI limits, %1 percent remaining, open Activity").arg(Metrics.limitsPrimaryPercent)
-                                                                   : qsTr("AI limits, %1, open Activity").arg(Metrics.limitsText.split("\n").join(". "))
+        if (itemId === "limits") return Metrics.limitsText === "" ? qsTr("AI limits, %1 percent remaining, open details").arg(Metrics.limitsPrimaryPercent)
+                                                                   : qsTr("AI limits, %1, open details").arg(Metrics.limitsText.split("\n").join(". "))
         if (itemId === "disk") return qsTr("Disk, %1 free, open Activity").arg(Metrics.diskFreeText)
         return accessibleText
     }

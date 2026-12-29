@@ -101,6 +101,7 @@ void DockManager::start() {
         if (m_menu) m_c->overlayOpened();
     });
     connect(m_c, &DockController::agentsRequested, this, &DockManager::openAgents);
+    connect(m_c, &DockController::limitsRequested, this, &DockManager::openLimits);
     connect(m_c, &DockController::shrunkChanged, this, &DockManager::apply);
     connect(m_c, &DockController::tipRequested, this, &DockManager::showTip);
     connect(m_c, &DockController::tipHidden, this, &DockManager::hideTip);

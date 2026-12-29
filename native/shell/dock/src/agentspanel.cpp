@@ -8,6 +8,7 @@
 
 #include "dockcontroller.h"
 #include "dockmetrics.h"
+#include "panelgate.h"
 #include "taosqt/desktopsession.h"
 
 using namespace Qt::StringLiterals;
@@ -28,12 +29,7 @@ AgentsPanel::~AgentsPanel() {
 }
 
 // Unknown lock state counts as locked (lockwatch.h).
-bool AgentsPanel::canOpen() const {
-    if (m_lock.locked() || m_dock->editing()) return false;
-    for (const WindowInfo &w : m_dock->model()->windows())
-        if (w.fullscreen && w.focused && !w.minimised) return false;
-    return true;
-}
+bool AgentsPanel::canOpen() const { return dockPanelAllowed(m_lock, m_dock); }
 
 void AgentsPanel::leaveIfNotAllowed() {
     if (!m_views || canOpen()) return;

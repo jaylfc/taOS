@@ -147,23 +147,30 @@ void DockController::runSystemItem(const QString &id) {
     } else if (id == QLatin1String("downloads")) {
         m_spawn(QStringLiteral("xdg-open"), {QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)});
     } else if (id == QLatin1String("status") || id == QLatin1String("agents")) {
-        QPointF anchor = m_layout.strip.center();
-        const int row = m_model.rowForKey(id == QLatin1String("agents") ? QStringLiteral("metrics:agents") : QStringLiteral("system:status"));
-        if (row >= 0 && row < m_layout.itemSlots.size()) {
-            const QPoint slot = m_layout.itemSlots[row];
-            if (m_layout.vertical) {
-                anchor = QPointF(m_layout.strip.center().x(), m_layout.strip.y() + slot.x() + slot.y() / 2.0);
-            } else {
-                anchor = QPointF(m_layout.strip.x() + slot.x() + slot.y() / 2.0, m_layout.strip.center().y());
-            }
-        }
+        const QPointF anchor = anchorOf(id == QLatin1String("agents") ? QStringLiteral("metrics:agents") : QStringLiteral("system:status"));
         if (id == QLatin1String("agents")) openAgents(anchor.x(), anchor.y());
         else emit quickSettingsRequested(anchor.x(), anchor.y(), QString());
-    } else if (id == QLatin1String("cpu") || id == QLatin1String("memory") || id == QLatin1String("limits") || id == QLatin1String("disk")) {
-        const int r = m_model.rowForKey(QStringLiteral("my.taos.dashboard"));
-        if (r >= 0) perform(m_model.primaryAction(r));
-        else launch(QStringLiteral("my.taos.dashboard"), false);
+    } else if (id == QLatin1String("limits")) {
+        const QPointF anchor = anchorOf(QStringLiteral("metrics:limits"));
+        openLimits(anchor.x(), anchor.y());
+    } else if (id == QLatin1String("cpu") || id == QLatin1String("memory") || id == QLatin1String("disk")) {
+        openActivityApp();
     }
+}
+
+// The middle of an item on the strip, in surface coordinates; the strip's middle when it is not there.
+QPointF DockController::anchorOf(const QString &key) const {
+    const int row = m_model.rowForKey(key);
+    if (row < 0 || row >= m_layout.itemSlots.size()) return m_layout.strip.center();
+    const QPoint slot = m_layout.itemSlots[row];
+    if (m_layout.vertical) return QPointF(m_layout.strip.center().x(), m_layout.strip.y() + slot.x() + slot.y() / 2.0);
+    return QPointF(m_layout.strip.x() + slot.x() + slot.y() / 2.0, m_layout.strip.center().y());
+}
+
+void DockController::openActivityApp() {
+    const int r = m_model.rowForKey(QStringLiteral("my.taos.dashboard"));
+    if (r >= 0) perform(m_model.primaryAction(r));
+    else launch(QStringLiteral("my.taos.dashboard"), false);
 }
 
 void DockController::openAgentsApp() {
@@ -174,8 +181,9 @@ void DockController::openAgentsApp() {
 
 bool DockController::activateKey(const QString &key) {
     const int r = m_model.rowForKey(key);
-    // The agents panel opens even while its island is away (no agents, or the controller does not answer).
+    // The agents and AI limits panels open even while their island is away (nothing to show, or no answer).
     if (r < 0 && key == QLatin1String("metrics:agents")) { runSystemItem(QStringLiteral("agents")); return true; }
+    if (r < 0 && key == QLatin1String("metrics:limits")) { runSystemItem(QStringLiteral("limits")); return true; }
     if (r < 0) return false;
     activate(r);
     return true;

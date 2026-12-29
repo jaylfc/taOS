@@ -245,10 +245,39 @@ Item {
         }
     }
 
-    // 4. AI limits island: ring(s) only, matching mock/src/page.html.
+    // Load colours of a plan (ailimits_pace.h): warn above 80 % used or running out before the reset, bad above 92 %,
+    // and an old figure greyed. The tip and the spoken name say the same in words.
+    function loadInk(i) {
+        var level = hasMetrics ? Metrics.limitsLevels[i] : "ok"
+        return level === "bad" ? Theme.danger : level === "warn" ? Theme.attention : level === "old" ? mutedInk : Theme.accent
+    }
+
+    // 4. AI limits island: ring(s), matching mock/src/page.html; or, chosen in Customise, the figures in words.
+    readonly property string limitsStyle: vertical ? "rings" : DockSettings.limitsStyle
+    Row {
+        objectName: "metricLimitsWords"
+        visible: mf.metricId === "limits" && mf.limitsStyle !== "rings"
+        anchors.centerIn: parent
+        spacing: 14
+        Repeater {
+            model: !mf.hasMetrics || mf.limitsStyle === "rings" ? []
+                 : mf.limitsStyle === "names" ? Metrics.limitsNameLabels : Metrics.limitsNumberLabels
+            delegate: Text {
+                required property string modelData
+                required property int index
+                objectName: "metricLimitsText:" + index
+                text: modelData
+                textFormat: Text.PlainText
+                font.family: Theme.fontStack
+                font.pixelSize: mf.labelPx
+                font.weight: Font.DemiBold
+                color: Metrics.limitsLevels[index] === "ok" ? mf.ink : mf.loadInk(index)
+            }
+        }
+    }
     Item {
         objectName: "metricLimitsItem"
-        visible: mf.metricId === "limits"
+        visible: mf.metricId === "limits" && mf.limitsStyle === "rings"
         anchors.centerIn: parent
         width: 26; height: 26
 
@@ -256,7 +285,7 @@ Item {
             objectName: "metricLimitsOuter"
             anchors.fill: parent
             percent: mf.hasMetrics ? Metrics.limitsPrimaryPercent : 0
-            arcColor: (mf.hasMetrics && Metrics.limitsPrimaryPercent < 45) ? Theme.attention : Theme.accent
+            arcColor: mf.loadInk(0)
             strokeW: 2.6
         }
         RingGauge {
@@ -265,7 +294,7 @@ Item {
             anchors.centerIn: parent
             width: 14; height: 14
             percent: mf.hasMetrics ? Metrics.limitsSecondaryPercent : 0
-            arcColor: (mf.hasMetrics && Metrics.limitsSecondaryPercent < 45) ? Theme.attention : Theme.accent
+            arcColor: mf.loadInk(1)
             strokeW: 2.2
         }
     }

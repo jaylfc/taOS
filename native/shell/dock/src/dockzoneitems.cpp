@@ -68,7 +68,7 @@ QString accessibleName(const DockItem &it) {
     if (id == QLatin1String("agents")) return QObject::tr("Agents, show agents");
     if (id == QLatin1String("cpu")) return QObject::tr("Processor, open Activity");
     if (id == QLatin1String("memory")) return QObject::tr("Memory, open Activity");
-    if (id == QLatin1String("limits")) return QObject::tr("AI limits, open Activity");
+    if (id == QLatin1String("limits")) return QObject::tr("AI limits, open details");
     if (id == QLatin1String("disk")) return QObject::tr("Disk, open Activity");
     return it.name;   // the clock: the face adds the time
 }
