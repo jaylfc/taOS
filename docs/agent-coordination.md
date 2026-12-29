@@ -1630,7 +1630,11 @@ Route module `tinyagentos/routes/app_network.py` (mounted through
 - `PUT /api/apps/{id}/network` -- body `{"lan": true|false}`. Opens the app's
   raw port to every interface, or closes it again. An open port is reachable
   WITHOUT the taOS sign-in. The choice is never taken from a manifest or an
-  install request. Docker apps: stored in `<apps_dir>/<id>/.taos-network.json`,
+  install request. A browser sends its cookies to every port of a host, so an
+  app that is opened directly (its raw port on the network, or on `127.0.0.1`
+  in a browser on the controller itself) receives the taOS sign-in of whoever
+  visits it. taOS cannot prevent that: only do this with an app you trust.
+  Docker apps: stored in `<apps_dir>/<id>/.taos-network.json`,
   and a running app is recreated (same port, volumes kept). Local LXC apps:
   stored on the container as `user.taos-lan`, and the proxy device's listen
   address is changed in place. Uninstalling removes the choice. `404` for
@@ -1640,10 +1644,13 @@ Route module `tinyagentos/routes/app_network.py` (mounted through
   files are rewritten with the same host ports. A running container whose
   live published address differs from the choice is recreated with
   `up -d --pull never` (no image upgrade); a stopped app stays stopped.
-  Apps whose state cannot be read (Docker not up yet), or whose containers
+  Apps whose state cannot be read (Docker or Incus not up yet), or whose containers
   exist but have not started, are retried with backoff. `PUT` on a stopped
   app answers `applies_on_next_start: true`. Local LXC proxy devices move to the chosen address. Each change
-  is logged per app.
+  is logged per app. An app counts as moved only when its containers were read
+  again and none publishes the old address. A paused app is not started, so it
+  is reported as not moved. What still fails after the last retry is one
+  notification to the owner, replaced or removed at the next start.
 
 ## Store app proxy (`/apps/{id}/`, signed-in)
 
@@ -1665,22 +1672,40 @@ Route modules `tinyagentos/routes/service_proxy.py` (HTTP),
   `/apps/{id}/<path>` (method and body kept). Never for `/auth/...`,
   service-worker script fetches or a foreign Referer. It is a redirect, not an
   in-place proxy, so the next hop is signed-in.
-- Unsafe methods need a same-origin request (`Origin`, or `Sec-Fetch-Site`
-  when Origin is absent) instead of the `X-CSRF-Token` header, which an app's
-  own forms cannot send. The app sees `Origin`/`Referer` of its own upstream
-  address. A cookie named like a taOS cookie (`taos_session`, `csrf_token`,
-  ...) is dropped from the app's responses; taOS cookies and Bearer tokens
-  never reach the app; HTTP Basic credentials (the app's own sign-in) do.
+- A write signed in by the cookie needs a same-origin request instead of the
+  `X-CSRF-Token` header, which an app's own forms cannot send
+  (`tinyagentos/origin_check.py`). Where the browser sends `Sec-Fetch-Site` it
+  decides: only `same-origin` and `none` (started by the person: typed
+  address, bookmark) pass. Otherwise `Origin` must name the host that was
+  addressed (`Host`, or `X-Forwarded-Host` from a reverse proxy; the port
+  counts). A write with neither header is refused. Bearer clients are not
+  affected. The app sees `Origin`/`Referer` of its own upstream address when
+  they were ours, on every method; a foreign one is passed on as it is. taOS
+  cookies never reach an app and an app cannot set them: every cookie taOS
+  sets is listed in `tinyagentos/issued_cookies.py`, the one scrub all proxies
+  use, and a test fails when a new one is missing there. Bearer tokens never
+  reach the app; HTTP Basic credentials (the app's own sign-in) do.
   The upstream client keeps no cookies between requests (the same client,
   `tinyagentos/proxy_http_client.py`, serves the `/shortcut/` agent-dashboard
   proxy and the user-app container proxy).
 - An app response without its own CSP gets `frame-ancestors 'self'` instead
   of the desktop's policy (which would block the app's inline scripts).
 - WebSocket at any path under `/apps/{id}/`: valid `taos_session` (User-Agent
-  bound) and an Origin of this controller, checked before accepting and
-  before the app is dialled; close code `1008` otherwise. Subprotocols pass
+  bound) and an Origin of this controller by the rule above, checked before
+  accepting and before the app is dialled; close code `1008` otherwise. Subprotocols pass
   through. Limit: a socket URL built from the site root (`/socket.io/`)
   cannot be routed back (a handshake has no Referer and follows no redirect).
+
+## Which page may open a taOS WebSocket
+
+`/ws/chat`, `/ws/chat/{agent}`, `/ws/canvas/{id}`, `/shortcut/terminal/...` and
+`/shortcut/dashboard/.../ws/...` accept a cookie, and a browser attaches it for
+a page on another port of the same host too. They follow the origin rule of
+the app proxy (`tinyagentos/ws_session.py`) and close with `1008` before
+accepting. A handshake with neither `Origin` nor `Sec-Fetch-Site` comes from a
+program, not a browser, and needs only its cookie. `/ws/terminal` refuses it
+unless a Bearer token is sent. A reverse proxy must keep `Host` or send
+`X-Forwarded-Host`: Chromium sends no `Sec-Fetch-Site` on a handshake.
 
 ## Config save and restore (`/api/config`, session-only)
 
