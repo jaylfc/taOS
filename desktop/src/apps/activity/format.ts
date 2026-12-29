@@ -57,22 +57,38 @@ export function hardwareLabel(kind: "cpu" | "gpu" | "npu", hw: HwShape | undefin
   return "";
 }
 
-export function formatBytes(bps: number): string {
-  if (bps < 1024) return `${bps} B/s`;
-  if (bps < 1024 * 1024) return `${(bps / 1024).toFixed(1)} KB/s`;
-  if (bps < 1024 * 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(1)} MB/s`;
-  return `${(bps / (1024 * 1024 * 1024)).toFixed(2)} GB/s`;
+const trim = (n: number, digits: number) => String(Number(n.toFixed(digits)));
+
+/** Bytes a second on a drive. */
+export function formatRate(bps: number): string {
+  if (bps < 1024) return `${Math.round(bps)} B/s`;
+  if (bps < 1024 ** 2) return `${trim(bps / 1024, 1)} KB/s`;
+  if (bps < 1024 ** 3) return `${trim(bps / 1024 ** 2, 1)} MB/s`;
+  return `${trim(bps / 1024 ** 3, 2)} GB/s`;
 }
 
+/** Bytes a second on the network, said in bits. */
+export function formatNetRate(bytesPerSecond: number): string {
+  const bits = Math.max(0, bytesPerSecond) * 8;
+  if (bits < 1e5) return `${Math.round(bits / 1e3)} kbit/s`;
+  if (bits < 1e9) return `${trim(bits / 1e6, 1)} Mbit/s`;
+  return `${trim(bits / 1e9, 2)} Gbit/s`;
+}
+
+/** Unknown is a dash, never zero. */
 export function formatMb(mb: number | null | undefined): string {
-  if (mb === null || mb === undefined) return "\u2014";
-  if (mb >= 1024) return `${(mb / 1024).toFixed(1)} GB`;
-  return `${mb} MB`;
+  if (mb === null || mb === undefined || Number.isNaN(mb) || mb < 0) return "\u2014";
+  if (mb >= 1024) return `${trim(mb / 1024, 1)} GB`;
+  return `${Math.round(mb)} MB`;
 }
 
-export function colourForLoad(pct: number): string {
-  // Token-backed traffic-light scale so the bar tracks the theme.
-  if (pct < 50) return "var(--color-traffic-maximize)";
-  if (pct < 80) return "var(--color-traffic-minimize)";
-  return "var(--color-traffic-close)";
-}
+/** MB as "4.7" or "32" gigabytes. */
+export const gigabytes = (mb: number) => trim(mb / 1024, 1);
+
+export const percent = (v: number) => `${Math.round(v)} %`;
+
+/** With a word when it matters, so it is not told by colour alone. */
+export const temperature = (t: number) =>
+  `${Math.round(t)}\u00a0\u00b0C${t > 70 ? " hot" : t > 55 ? " warm" : ""}`;
+
+export const join = (parts: Array<string | false | null | undefined>) => parts.filter(Boolean).join(", ");

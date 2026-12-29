@@ -99,3 +99,9 @@ export interface SchedulerTask {
   started_at: number | null;
   completed_at: number | null;
 }
+
+export type FailureKind = "refused" | "offline" | "other";
+export interface Failure { kind: FailureKind; message: string }
+/** Past readings, oldest first, by part: the charts' only source. */
+export type History = Record<string, number[]>;
+export type Page = "now" | "models" | "jobs" | "devices" | "programs";

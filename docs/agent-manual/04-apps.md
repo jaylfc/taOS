@@ -14,7 +14,7 @@
 - **Cluster**: pair other machines into the compute mesh with a six-digit code. Devices tab unpairs.
 - **Memory**: browse and manage what agents remember.
 - **Settings**: theme, providers, backends, updates, backups, container runtime.
-- **Activity**: live feed of everything agents do (tool calls, model calls, errors).
+- **Activity**: how the controller and cluster are doing: Now (meters, memory, health), Models (in memory + model events), Jobs, Devices, Programs.
 - **Decisions**: your inbox for agent approvals and questions.
 - **Observatory**: watch the agent fleet; pause or throttle work lanes.
 - **Render**: `taosctl gpu render` (`gpu_render`).
