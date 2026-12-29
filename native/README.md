@@ -470,6 +470,8 @@ it. `Choice` is the shared `Segmented` showing what is stored. The side column i
 
 Appearance draws Dark, Light and Follow the day as small desktops from each variant's own colours and the current
 wallpaper (`SettingsContext::modePreview`, read only). Tests: `tests/tst_newlook.cpp` (`ctest -R settings_newlook`).
+Appearance > Lock screen (`qml/LockPictureGroup.qml`) chooses the desktop picture or one of its own for the lock
+screen; engine `shell/common/thememanager_lock.cpp`, test `tests/tst_lockpicture.cpp` (`ctest -R settings_lockpicture`).
 Pictures of every page and state: `look_shots <outdir> [loading|offline]`.
 The picture programs draw with the software renderer; `TAOS_SHOTS_RHI=1` on a test X server of your own draws them with the
 graphics renderer, which clips and rounds as the desktop does. `TaosSwitch` never keeps a tap: it shows what

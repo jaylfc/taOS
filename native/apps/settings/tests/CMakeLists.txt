@@ -30,6 +30,14 @@ set_tests_properties(settings_power PROPERTIES TIMEOUT 120)
 add_test(NAME settings_logic COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_settings>)
 set_tests_properties(settings_logic PROPERTIES TIMEOUT 300)
 
+# Appearance > Lock screen: the same picture as the desktop, or the person's own.
+taos_settings_test(tst_lockpicture)
+target_include_directories(tst_lockpicture PRIVATE ${SHELL_TESTS}/common/tests ${CMAKE_CURRENT_SOURCE_DIR}/../../tests)
+target_compile_definitions(tst_lockpicture PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/fake_gpu_controller.py")
+add_test(NAME settings_lockpicture COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
+         XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_lockpicture $<TARGET_FILE:tst_lockpicture>)
+set_tests_properties(settings_lockpicture PROPERTIES TIMEOUT 120)
+
 # Lock and screen, the page itself: controls after a save that was refused.
 taos_settings_test(tst_lockpage)
 add_test(NAME settings_power_page COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software

@@ -9,6 +9,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "themedef.h"
 
@@ -35,15 +38,9 @@ bool validMode(const QString &m) {
     return m == QLatin1String("dark") || m == QLatin1String("light") || m == QLatin1String("auto");
 }
 
-bool read(const QString &path, Appearance *out, QString *error) {
-    *out = Appearance();
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) {
-        if (error) *error = QStringLiteral("cannot read %1").arg(path);
-        return false;
-    }
+static bool parse(const QByteArray &data, const QString &path, Appearance *out, QString *error) {
     QJsonParseError pe;
-    const QJsonDocument d = QJsonDocument::fromJson(f.read(64 * 1024), &pe);
+    const QJsonDocument d = QJsonDocument::fromJson(data, &pe);
     if (pe.error != QJsonParseError::NoError || !d.isObject()) {
         if (error) *error = QStringLiteral("%1 is not a JSON object").arg(path);
         return false;
@@ -69,7 +66,35 @@ bool read(const QString &path, Appearance *out, QString *error) {
         if (validThemeId(t.key()) && validThemeId(wid))
             out->wallpaper.insert(t.key(), wid);
     }
+    const QString lock = d.object().value(QStringLiteral("lockWallpaper")).toString();
+    if (validThemeId(lock)) out->lockWallpaper = lock;   // an id, never a path
     return true;
+}
+
+static constexpr qint64 kMaxBytes = 64 * 1024;
+
+bool read(const QString &path, Appearance *out, QString *error) {
+    *out = Appearance();
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        if (error) *error = QStringLiteral("cannot read %1").arg(path);
+        return false;
+    }
+    return parse(f.read(kMaxBytes), path, out, error);
+}
+
+bool readPublic(const QString &path, int owner, Appearance *out) {
+    *out = Appearance();
+    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+    if (fd < 0) return false;
+    struct stat st;
+    QFile f;
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || int(st.st_uid) != owner
+        || !f.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
+        ::close(fd);
+        return false;
+    }
+    return parse(f.read(kMaxBytes), path, out, nullptr);
 }
 
 bool write(const QString &path, const Appearance &a, QString *error, bool worldReadable) {
@@ -99,6 +124,7 @@ bool write(const QString &path, const Appearance &a, QString *error, bool worldR
         if (validThemeId(t.key()) && validThemeId(t.value())) wps.insert(t.key(), t.value());
     }
     if (!wps.isEmpty()) o.insert(QStringLiteral("wallpaper"), wps);
+    if (validThemeId(a.lockWallpaper)) o.insert(QStringLiteral("lockWallpaper"), a.lockWallpaper);
     f.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
     if (!f.commit()) {
         if (error) *error = QStringLiteral("cannot save %1").arg(path);

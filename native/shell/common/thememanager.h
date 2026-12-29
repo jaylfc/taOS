@@ -42,6 +42,11 @@ class ThemeManager : public QObject {
     Q_PROPERTY(QString wallpaperChoice READ wallpaperChoice NOTIFY appearanceChanged)
     Q_PROPERTY(QString themeWallpaperPreview READ themeWallpaperPreview NOTIFY appearanceChanged)
     Q_PROPERTY(QString themeWallpaperTitle READ themeWallpaperTitle NOTIFY appearanceChanged)
+    Q_PROPERTY(bool lockWallpaperOwn READ lockWallpaperOwn NOTIFY appearanceChanged)
+    Q_PROPERTY(bool lockWallpaperMissing READ lockWallpaperMissing NOTIFY appearanceChanged)
+    Q_PROPERTY(QVariantList lockWallpapers READ lockWallpapers NOTIFY wallpapersChanged)
+    Q_PROPERTY(bool lockWallpaperNamed READ lockWallpaperNamed NOTIFY appearanceChanged)
+    Q_PROPERTY(bool lockWallpaperNameChoice READ lockWallpaperNameChoice NOTIFY appearanceChanged)
 public:
     enum class Role { Session, Greeter };
     struct Options {
@@ -83,6 +88,19 @@ public:
     QString themeWallpaperPreview() const;
     QString themeWallpaperTitle() const;
     const WallpaperEntry *shownWallpaper() const;   // null while a theme's own picture shows
+
+    // The lock screen picture (thememanager_lock.cpp): the desktop's, or the person's own.
+    bool lockWallpaperOwn() const { return !m_app.lockWallpaper.isEmpty(); }
+    bool lockWallpaperMissing() const;   // an own picture is chosen and is not installed
+    QString lockWallpaperId() const;     // what the lock screen shows; "" while it is a theme's own file
+    QVariantList lockWallpapers() const; // like wallpapers(), for the own lock picture
+    bool lockWallpaperNamed() const;
+    bool lockWallpaperNameChoice() const;
+    Q_INVOKABLE bool setLockWallpaperOwn(bool own);
+    Q_INVOKABLE bool setLockWallpaper(const QString &id);
+    Q_INVOKABLE bool setLockWallpaperNamed(bool named);
+    // Greeter: the selected person's lock picture; "" when no copy of theirs was read.
+    QString signInWallpaperId() const;
     const ThemeCatalog &catalog() const { return m_cat; }
     const WallpaperCatalog &wallpaperCatalog() const { return m_wallpapers; }
     // "Theme: Graphite + Ice, dark" (auto: "Theme: Graphite, auto, light now").
@@ -108,7 +126,8 @@ public:
     Q_INVOKABLE bool setOption(const QString &themeId, const QString &key, const QString &choice, QString *error = nullptr);
 
     // Greeter: show this person's choice (their mirror file), else the system default.
-    void previewUser(int uid);
+    // `owner`: who must own the file, when it is not the person with that number.
+    void previewUser(int uid, int owner = -1);
     // Re-read the files and the clock now (also what the watcher and the minute timer call).
     void reload();
     void rescanThemes();
@@ -123,7 +142,10 @@ signals:
     void announce(const QString &text);   // spoken by the picker after a choice
 
 private:
-    Appearance readSource() const;
+    Appearance readSource();
+    bool saveChoice(const QString &failed);   // writes m_app and tells everybody; `failed` takes the reason
+    QVariantList pictureList(const QString &current, bool named, const QString &variant) const;
+    QString desktopPictureForLock() const;
     void showCurrent(bool announceIt);
     void rewatch();
     void emitAppearance();
@@ -142,7 +164,8 @@ private:
     QString m_lastError;
     QString m_lastWallpaperWarning;
     QString m_shownId, m_variant = QStringLiteral("dark"), m_writeError;
-    int m_previewUid = -1;
+    int m_previewUid = -1, m_previewOwner = -1;
+    bool m_personShown = false;   // greeter: the selected person's copy was read
     QFileSystemWatcher m_watch;
     QTimer m_debounce, m_tick;
     bool m_started = false;

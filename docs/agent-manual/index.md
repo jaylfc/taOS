@@ -31,6 +31,7 @@ Run `python3 scripts/build-agent-manual.py` to compile these into `docs/taos-age
 | `repo/22-dock-agents-panel.md` | The native dock's agents panel and the commands that do the same. NOT compiled into the agent manual, like `repo/19`: read it in the repo. |
 | `repo/23-bar-menus.md` | The native desktop's top bar: app menus, status icons and the `taos-bar menu`, `status` and `prefs` commands. NOT compiled into the agent manual, like `repo/19`: read it in the repo. |
 | `repo/24-dock-ai-limits.md` | The native dock's AI limits panel, its warning and the commands that do the same. NOT compiled into the agent manual, like `repo/19`: read it in the repo. |
+| `repo/25-lock-screen-picture.md` | Lock screen picture: same as the desktop or its own, and the `taos-theme` commands. NOT compiled into the agent manual, like `repo/19`: read it in the repo. |
 
 ## Companion skills
 
