@@ -252,7 +252,8 @@ pictures whole screens, and the grant holds for as long as the program runs. The
 
 **KWin 6.3.6 (Debian 13) has no way for a window to forbid capture**, so `no_capture` is always false there and the
 last limit has nothing to act on until KWin gains `excludeFromCapture`. Not proved by any test: that a real KWin
-honours the grant and refuses without it (the screenshot effect needs OpenGL, which the build machine has not). As for
+honours the grant and refuses without it (the screenshot effect needs OpenGL compositing, and it was only tried
+where there is no render device). As for
 every grant here, KWin also reads grant files in a person's own data folder, and a program of the same person that can
 load code into `taos-dock` gets what the dock is allowed.
 
