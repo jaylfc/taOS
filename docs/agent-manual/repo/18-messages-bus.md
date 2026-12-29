@@ -69,7 +69,8 @@ channel, never broadcast; a record with no owner still gets only the agent inbox
 row. An agent reads its own inbox with `GET /api/agents/{id}/messages`, using
 its own credential: a bound local agent token, or a registry JWT whose `sub`
 equals the path id (the row must be active and pass the rotation cutoff). The
-path names the canonical id, never a name or handle. Any
+path names the canonical id, never a handle; a bound local token may also use
+the name it is bound to, under which messages between local agents are kept. Any
 other id gets the same answer an unknown id does, so one agent cannot read
 another's mail. A signed-in person reads it through the owner/admin rule that
 already applied.
