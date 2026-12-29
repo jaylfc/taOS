@@ -98,6 +98,11 @@ class GpuArbiter:
         self._seq = 0
         self._running: dict[str, tuple[Task, str | None, int, int]] = {}
         self._RENEW_INTERVAL_S: float = 200
+        # While a worker is offline the renewal loop re-checks this often (up
+        # to the lease expiry) so a worker that comes back with lease time
+        # remaining is renewed at once, and a lapsed lease ends the job right
+        # after the expiry instead of at the next full-interval look.
+        self._OFFLINE_POLL_S: float = 10.0
 
         self._running_tasks: dict[str, asyncio.Task] = {}
         # lease_id -> epoch of the lease this arbiter claimed; renew/release
@@ -457,12 +462,10 @@ class GpuArbiter:
             except asyncio.TimeoutError:
                 pass  # it's time to renew
             # tsk-qokywl round 2: do NOT extend a lease whose worker is
-            # offline. A machine that never comes back would otherwise hold
-            # its card and hang its submitter for ever. While the worker is
-            # offline the loop simply does not renew this cycle; the lease
-            # lapses at its own TTL. Once it has lapsed, the job is cancelled
-            # and the submitter's future resolved. A blip that returns before
-            # the lapse resumes renewing from the next cycle.
+            # offline. Round 3: while offline lease_outage_wait re-checks every
+            # _OFFLINE_POLL_S (up to the expiry), so a worker back in time is
+            # renewed at once and a lapsed lease ends the job right after the
+            # expiry, not at the next full-interval look.
             if self._cluster_manager is not None:
                 try:
                     worker_live = await lease_liveness.lease_worker_live(
@@ -472,12 +475,15 @@ class GpuArbiter:
                     worker_live = True  # cannot tell — keep the old behaviour
                 if not worker_live:
                     try:
-                        lapsed = await lease_liveness.lease_expired(
+                        outage = await lease_liveness.lease_outage_wait(
                             self._cluster_manager, lease_id,
+                            self._OFFLINE_POLL_S, stop_event,
                         )
                     except Exception:
-                        lapsed = False
-                    if lapsed:
+                        outage = "renew"  # cannot tell — keep the old behaviour
+                    if outage == "stop":
+                        return
+                    if outage == "lapsed":
                         logger.warning(
                             "gpu-arbiter: worker for lease %s is offline and the "
                             "lease lapsed — cancelling running task", lease_id,
@@ -487,11 +493,11 @@ class GpuArbiter:
                         if arbiter_future is not None and not arbiter_future.done():
                             arbiter_future.cancel()
                         return
-                    logger.warning(
-                        "gpu-arbiter: worker for lease %s is offline — not "
-                        "extending the lease this cycle", lease_id,
-                    )
-                    continue  # skip the renewal; the next cycle re-checks
+                    if outage == "renew":
+                        logger.info(
+                            "gpu-arbiter: worker for lease %s is back — renewing at once",
+                            lease_id,
+                        )
             try:
                 if self._cluster_manager is not None:
                     renewed = await self._cluster_manager.renew_lease(

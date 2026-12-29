@@ -13,3 +13,13 @@
   offline; the lease lapses at its own expiry, the running job is cancelled, and
   the submitter's future is resolved so it gets an answer. A brief blip that
   returns before the lapse resumes renewing as before.
+- A draining (or updating, or yielded) worker no longer loses its running jobs:
+  only status ``offline`` and a missing worker stop the queue from extending a
+  lease, so a worker that is meant to finish its jobs before an update keeps
+  them. Previously draining workers stopped being renewed and every job longer
+  than the lease TTL was cancelled.
+- A short outage no longer kills a job that has lease time left. While a worker
+  is offline the renewal loop re-checks every 10 s (up to the lease expiry)
+  instead of waiting out the full 200 s interval, so a worker that comes back
+  before the expiry is renewed at once, and a lease that lapses ends the job
+  right after the expiry rather than at the next full-interval look.
