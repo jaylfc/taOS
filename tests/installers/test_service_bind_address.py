@@ -21,6 +21,7 @@ import yaml
 from httpx import ASGITransport, AsyncClient
 
 from tinyagentos.installers import exposure_migration
+from tinyagentos.installers.lxc_exposure import reconcile_lxc_apps
 from tinyagentos.installers.lxc_installer import LXCInstaller
 from tinyagentos.installers.port_exposure import set_lan_exposed
 
@@ -143,53 +144,98 @@ def _old_install(apps_dir, app_id="searxng", ports=("36130:8080",)):
     return path
 
 
-def _docker_cli(running: bool):
-    calls: list[list[str]] = []
+def _first_bind(compose_path: str) -> str:
+    with open(compose_path) as fh:
+        compose = yaml.safe_load(fh)
+    first = next(sv["ports"][0] for sv in compose["services"].values() if sv.get("ports"))
+    return str(first).split(":")[0] if str(first).count(":") == 2 else "0.0.0.0"
 
-    async def fake(cmd, cwd=None, **_):
-        calls.append(cmd)
+
+class _DockerCli:
+    """Stands in for the docker CLI. ``url`` is what the RUNNING container
+    publishes; ``up`` recreates it from the compose file on disk."""
+
+    def __init__(self, running=True, url="0.0.0.0", fail_up=0):
+        self.running, self.url, self.fail_up = running, url, fail_up
+        self.calls: list[list[str]] = []
+
+    async def __call__(self, cmd, cwd=None, **_):
+        self.calls.append(cmd)
         if "ps" in cmd:
-            return 0, ("abc123\n" if running else "")
+            if not self.running:
+                return 0, ""
+            row = {"Service": "app", "State": "running", "Publishers": [
+                {"URL": self.url, "TargetPort": 8080, "PublishedPort": 36130, "Protocol": "tcp"},
+                {"URL": "", "TargetPort": 5432, "PublishedPort": 0, "Protocol": "tcp"},
+            ]}
+            return 0, json.dumps(row) + "\n"
+        if "up" in cmd:
+            if self.fail_up:
+                self.fail_up -= 1
+                return 1, "Cannot connect to the Docker daemon"
+            self.url = _first_bind(cmd[3])
         return 0, ""
-    return calls, fake
+
+    def ups(self):
+        return [c for c in self.calls if "up" in c]
+
+
+def _which():
+    return patch("tinyagentos.installers.exposure_migration.shutil.which", return_value="/usr/bin/x")
 
 
 @pytest.mark.asyncio
 async def test_upgrade_moves_running_old_install_to_loopback_same_port(tmp_path):
     apps_dir = tmp_path / "apps"
     path = _old_install(apps_dir)
-    calls, fake = _docker_cli(running=True)
+    cli = _DockerCli(running=True)
     state = SimpleNamespace(apps_dir=apps_dir, installed_apps=None)
-    with patch("tinyagentos.installers.port_exposure.run_cmd", new=fake), \
-         patch("tinyagentos.installers.exposure_migration.shutil.which", return_value="/usr/bin/x"):
+    with patch("tinyagentos.installers.port_exposure.run_cmd", new=cli), _which():
         report = await exposure_migration.run_port_exposure_migration(state)
 
     compose = yaml.safe_load(path.read_text())
     assert compose["services"]["searxng"]["ports"] == ["127.0.0.1:36130:8080"]
     assert "ports" not in compose["services"]["db"]
     assert oct(path.stat().st_mode & 0o777) == "0o600"
-    assert any(c[-2:] == ["up", "-d"] for c in calls), calls
+    # Recreated without pulling: the migration never upgrades an image.
+    assert cli.ups() == [["docker", "compose", "-f", str(path), "up", "-d", "--pull", "never"]]
     assert report["docker"][0]["recreated"] is True
+    assert cli.url == "127.0.0.1"
 
-    # Second start: nothing left to change, nothing recreated.
-    calls.clear()
-    with patch("tinyagentos.installers.port_exposure.run_cmd", new=fake), \
-         patch("tinyagentos.installers.exposure_migration.shutil.which", return_value="/usr/bin/x"):
+    # Second start: the live container already matches, nothing recreated.
+    cli.calls.clear()
+    with patch("tinyagentos.installers.port_exposure.run_cmd", new=cli), _which():
         report = await exposure_migration.run_port_exposure_migration(state)
-    assert calls == []
+    assert cli.ups() == []
     assert report["docker"][0]["changed"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_failed_recreate_is_retried_from_the_live_state(tmp_path):
+    """The file is rewritten on the first pass but the recreate fails (Docker
+    not up yet). The next attempt must still see the container on 0.0.0.0
+    and recreate it, not trust the already-rewritten file."""
+    apps_dir = tmp_path / "apps"
+    _old_install(apps_dir)
+    cli = _DockerCli(running=True, fail_up=1)
+    state = SimpleNamespace(apps_dir=apps_dir, installed_apps=None)
+    with patch("tinyagentos.installers.port_exposure.run_cmd", new=cli), _which(), \
+         patch("tinyagentos.installers.exposure_migration.DOCKER_RETRY_DELAYS", (0,)):
+        report = await exposure_migration.run_port_exposure_migration(state)
+    assert len(cli.ups()) == 2
+    assert cli.url == "127.0.0.1"
+    assert report["docker"][0]["success"] is True
 
 
 @pytest.mark.asyncio
 async def test_upgrade_leaves_a_stopped_app_stopped(tmp_path):
     apps_dir = tmp_path / "apps"
     path = _old_install(apps_dir)
-    calls, fake = _docker_cli(running=False)
-    with patch("tinyagentos.installers.port_exposure.run_cmd", new=fake), \
-         patch("tinyagentos.installers.exposure_migration.shutil.which", return_value="/usr/bin/x"):
+    cli = _DockerCli(running=False)
+    with patch("tinyagentos.installers.port_exposure.run_cmd", new=cli), _which():
         await exposure_migration.narrow_docker_apps(apps_dir)
     assert yaml.safe_load(path.read_text())["services"]["searxng"]["ports"] == ["127.0.0.1:36130:8080"]
-    assert not any("up" in c for c in calls), calls
+    assert cli.ups() == []
 
 
 @pytest.mark.asyncio
@@ -197,31 +243,14 @@ async def test_upgrade_keeps_an_app_the_owner_opened(tmp_path):
     apps_dir = tmp_path / "apps"
     path = _old_install(apps_dir, app_id="jellyfin", ports=("31000:8096",))
     set_lan_exposed(apps_dir / "jellyfin", True)
-    calls, fake = _docker_cli(running=True)
-    with patch("tinyagentos.installers.port_exposure.run_cmd", new=fake), \
-         patch("tinyagentos.installers.exposure_migration.shutil.which", return_value="/usr/bin/x"):
+    cli = _DockerCli(running=True, url="0.0.0.0")
+    with patch("tinyagentos.installers.port_exposure.run_cmd", new=cli), _which():
         await exposure_migration.narrow_docker_apps(apps_dir)
     assert yaml.safe_load(path.read_text())["services"]["jellyfin"]["ports"] == ["31000:8096"]
-    assert calls == []
+    assert cli.ups() == []
 
 
-@pytest.mark.asyncio
-async def test_upgrade_narrows_only_local_lxc_service_proxies():
-    listing = [
-        {"name": "taos-svc-gitea", "project": "default", "devices": {
-            "gitea-http": {"type": "proxy", "listen": "tcp:0.0.0.0:31500",
-                           "connect": "tcp:127.0.0.1:3000"},
-            "root": {"type": "disk", "path": "/"},
-        }},
-        {"name": "taos-svc-other", "project": "default", "devices": {
-            "other-http": {"type": "proxy", "listen": "tcp:0.0.0.0:31600",
-                           "connect": "tcp:127.0.0.1:80"},
-        }},
-        {"name": "taos-agent-helper", "project": "default", "devices": {
-            "taos-proxy-litellm": {"type": "proxy", "listen": "tcp:0.0.0.0:4000",
-                                   "connect": "tcp:127.0.0.1:7900", "bind": "instance"},
-        }},
-    ]
+def _incus(listing):
     cmds: list[list[str]] = []
 
     async def fake_run(cmd, timeout=120):
@@ -229,10 +258,42 @@ async def test_upgrade_narrows_only_local_lxc_service_proxies():
         if cmd[:2] == ["incus", "list"]:
             return 0, json.dumps(listing)
         return 0, ""
+    return cmds, fake_run
 
-    with patch("tinyagentos.installers.exposure_migration.containers._run", new=fake_run), \
-         patch("tinyagentos.installers.exposure_migration.shutil.which", return_value="/usr/bin/incus"):
-        results = await exposure_migration.narrow_local_lxc_apps({"gitea"})
+
+def _lxc_env(fake_run):
+    return (
+        patch("tinyagentos.installers.lxc_exposure.containers._run", new=fake_run),
+        patch("tinyagentos.installers.lxc_exposure.shutil.which", return_value="/usr/bin/incus"),
+    )
+
+
+_LXC_LISTING = [
+    {"name": "taos-svc-gitea", "project": "default", "config": {}, "devices": {
+        "gitea-http": {"type": "proxy", "listen": "tcp:0.0.0.0:31500",
+                       "connect": "tcp:127.0.0.1:3000"},
+        "root": {"type": "disk", "path": "/"},
+    }},
+    {"name": "taos-svc-opened", "project": "default", "config": {"user.taos-lan": "true"},
+     "devices": {"opened-http": {"type": "proxy", "listen": "tcp:0.0.0.0:31700",
+                                 "connect": "tcp:127.0.0.1:80"}}},
+    {"name": "taos-svc-other", "project": "default", "config": {}, "devices": {
+        "other-http": {"type": "proxy", "listen": "tcp:0.0.0.0:31600",
+                       "connect": "tcp:127.0.0.1:80"},
+    }},
+    {"name": "taos-agent-helper", "project": "default", "config": {}, "devices": {
+        "taos-proxy-litellm": {"type": "proxy", "listen": "tcp:0.0.0.0:4000",
+                               "connect": "tcp:127.0.0.1:7900", "bind": "instance"},
+    }},
+]
+
+
+@pytest.mark.asyncio
+async def test_upgrade_narrows_only_recorded_local_lxc_apps_and_keeps_opened_ones():
+    cmds, fake_run = _incus(_LXC_LISTING)
+    p = _lxc_env(fake_run)
+    with p[0], p[1]:
+        results = await reconcile_lxc_apps({"gitea", "opened"})
     sets = [c for c in cmds if c[:4] == ["incus", "config", "device", "set"]]
     assert sets == [["incus", "config", "device", "set", "taos-svc-gitea", "gitea-http",
                      "listen=tcp:127.0.0.1:31500", "--project", "default"]]
@@ -250,9 +311,9 @@ async def test_owner_can_open_and_close_an_app(client, tmp_path):
     apps_dir = tmp_path / "apps"
     app.state.apps_dir = apps_dir
     path = _old_install(apps_dir, ports=("127.0.0.1:36130:8080",))
-    _calls, fake = _docker_cli(running=True)
+    cli = _DockerCli(running=True, url="127.0.0.1")
 
-    with patch("tinyagentos.installers.port_exposure.run_cmd", new=fake):
+    with patch("tinyagentos.installers.port_exposure.run_cmd", new=cli):
         r = await client.get("/api/apps/searxng/network")
         assert r.status_code == 200 and r.json()["lan"] is False
         r = await client.put("/api/apps/searxng/network", json={"lan": True})
@@ -283,3 +344,26 @@ async def test_member_cannot_open_an_app(client, tmp_path):
         r = await member.get("/api/apps/searxng/network")
     assert r.status_code == 403
     assert not (apps_dir / "searxng" / ".taos-network.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_owner_can_open_a_local_lxc_app(client):
+    app = client._transport.app
+    store = _installed_apps()
+    store.list_installed = AsyncMock(return_value=[{"app_id": "gitea"}])
+    store.get_runtime_location = AsyncMock(return_value={
+        "runtime_host": "127.0.0.1", "runtime_port": 31500, "backend": "lxc"})
+    app.state.installed_apps = store
+    listing = [dict(_LXC_LISTING[0], devices={"gitea-http": {
+        "type": "proxy", "listen": "tcp:127.0.0.1:31500", "connect": "tcp:127.0.0.1:3000"}})]
+    cmds, fake_run = _incus(listing)
+    p = _lxc_env(fake_run)
+    with p[0], p[1]:
+        r = await client.get("/api/apps/gitea/network")
+        assert r.status_code == 200 and r.json()["lan"] is False
+        r = await client.put("/api/apps/gitea/network", json={"lan": True})
+    assert r.status_code == 200, r.text
+    assert ["incus", "config", "set", "taos-svc-gitea", "user.taos-lan=true",
+            "--project", "default"] in cmds
+    assert ["incus", "config", "device", "set", "taos-svc-gitea", "gitea-http",
+            "listen=tcp:0.0.0.0:31500", "--project", "default"] in cmds

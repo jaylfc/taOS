@@ -1617,8 +1617,9 @@ data path, not an edge case.
 
 ## Store service app network exposure (`/api/apps/{id}/network`, admin-only)
 
-Route module `tinyagentos/routes/app_network.py`; logic in
-`tinyagentos/installers/port_exposure.py` and `exposure_migration.py`.
+Route module `tinyagentos/routes/app_network.py` (mounted through
+`routes/apps.py`); logic in `tinyagentos/installers/port_exposure.py`,
+`lxc_exposure.py` and `exposure_migration.py`.
 
 - Store service apps publish their host port on **127.0.0.1** and are opened
   through the signed-in proxy `/apps/{id}/`. A local LXC service app's incus
@@ -1628,15 +1629,20 @@ Route module `tinyagentos/routes/app_network.py`; logic in
 - `GET /api/apps/{id}/network` -- `{"app_id", "lan", "bind"}`.
 - `PUT /api/apps/{id}/network` -- body `{"lan": true|false}`. Opens the app's
   raw port to every interface, or closes it again. An open port is reachable
-  WITHOUT the taOS sign-in. The choice is stored in
-  `<apps_dir>/<id>/.taos-network.json` and is never taken from a manifest or
-  an install request. A running app is recreated (same port, volumes kept).
-  Docker-backed apps only; `404` for anything else.
+  WITHOUT the taOS sign-in. The choice is never taken from a manifest or an
+  install request. Docker apps: stored in `<apps_dir>/<id>/.taos-network.json`,
+  and a running app is recreated (same port, volumes kept). Local LXC apps:
+  stored on the container as `user.taos-lan`, and the proxy device's listen
+  address is changed in place. Uninstalling removes the choice. `404` for
+  anything else.
 - Admin session or the host local token; a member gets `403`.
-- On every start the controller brings existing installs in line: compose
-  files are rewritten with the same host ports, running apps are recreated
-  once, stopped apps stay stopped, and local LXC proxy devices on
-  `tcp:0.0.0.0` move to loopback. Each change is logged per app.
+- On every start the controller brings existing installs in line. Compose
+  files are rewritten with the same host ports. A running container whose
+  live published address differs from the choice is recreated with
+  `up -d --pull never` (no image upgrade); a stopped app stays stopped.
+  Apps whose state cannot be read (Docker not up yet) are retried with
+  backoff. Local LXC proxy devices move to the chosen address. Each change
+  is logged per app.
 
 ## Config save and restore (`/api/config`, session-only)
 

@@ -128,30 +128,63 @@ def rebind_compose_file(compose_path: Path, bind: str) -> bool:
 
 
 
+def _running_publishers(ps_json: str) -> tuple[int, list[dict]] | None:
+    """(running container count, published ports) from ``compose ps --format json``.
+
+    Compose prints either one JSON array or one JSON object per line.
+    """
+    text = ps_json.strip()
+    if not text:
+        return 0, []
+    try:
+        rows = json.loads(text) if text.startswith("[") else [
+            json.loads(line) for line in text.splitlines() if line.strip()
+        ]
+    except ValueError:
+        return None
+    pubs = [
+        p for r in rows if isinstance(r, dict)
+        for p in (r.get("Publishers") or []) if isinstance(p, dict) and p.get("PublishedPort")
+    ]
+    return len(rows), pubs
+
+
+def _live_bind_differs(bind: str, pubs: list[dict]) -> bool:
+    if bind == LOOPBACK:
+        return any(p.get("URL") != LOOPBACK for p in pubs)
+    return any(p.get("URL") == LOOPBACK for p in pubs)
+
+
 async def apply_network_exposure(apps_dir: Path, app_id: str) -> dict:
     """Make a Docker app's published ports match its exposure choice.
 
-    Rewrites the existing compose file in place (host ports kept, so the
-    runtime location and /apps/{id}/ URL do not change). A running app is
-    recreated with ``up -d`` so the new bind takes effect; a stopped app is
-    left stopped and picks the change up on its next start.
+    Rewrites the compose file in place (host ports kept, so the runtime
+    location and /apps/{id}/ URL do not change), then checks what the RUNNING
+    containers actually publish: a container still on the old address is
+    recreated with ``up -d --pull never`` (no image upgrade, volumes kept),
+    even when the file was already rewritten by an earlier, failed attempt.
+    A stopped app stays stopped and picks the change up on its next start.
     """
     app_dir = apps_dir / app_id
     compose_path = app_dir / "docker-compose.yaml"
     if not compose_path.exists():
         return {"success": False, "error": "docker-compose.yaml not found"}
     bind = bind_address(app_dir)
-    if not rebind_compose_file(compose_path, bind):
-        return {"success": True, "changed": False, "bind": bind, "recreated": False}
+    changed = rebind_compose_file(compose_path, bind)
+    result = {"changed": changed, "bind": bind, "recreated": False}
     base = ["docker", "compose", "-f", str(compose_path)]
-    code, output = await run_cmd(base + ["ps", "-q", "--status", "running"], cwd=str(app_dir))
+    code, output = await run_cmd(
+        base + ["ps", "--format", "json", "--status", "running"], cwd=str(app_dir),
+    )
+    live = _running_publishers(output) if code == 0 else None
+    if live is None:
+        return {**result, "success": False, "error": f"could not read app state: {output[:200]}"}
+    running, pubs = live
+    if running == 0 or (not changed and not _live_bind_differs(bind, pubs)):
+        return {**result, "success": True}
+    code, output = await run_cmd(base + ["up", "-d", "--pull", "never"], cwd=str(app_dir))
+    if code != 0 and "unknown flag" in output:
+        code, output = await run_cmd(base + ["up", "-d"], cwd=str(app_dir))
     if code != 0:
-        return {"success": False, "changed": True, "bind": bind,
-                "error": f"could not read app state: {output[:200]}"}
-    if not output.strip():
-        return {"success": True, "changed": True, "bind": bind, "recreated": False}
-    code, output = await run_cmd(base + ["up", "-d"], cwd=str(app_dir))
-    if code != 0:
-        return {"success": False, "changed": True, "bind": bind,
-                "error": f"recreate failed: {output[:200]}"}
-    return {"success": True, "changed": True, "bind": bind, "recreated": True}
+        return {**result, "success": False, "error": f"recreate failed: {output[:200]}"}
+    return {**result, "success": True, "recreated": True}

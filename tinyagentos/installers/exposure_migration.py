@@ -3,32 +3,30 @@
 Installs made before loopback became the default published every app port
 on all interfaces. On each controller start this step brings every
 installed app in line with its exposure choice (loopback unless the owner
-opened it to the network, see ``port_exposure``):
+opened it to the network):
 
-* Docker apps: the compose file is rewritten in place with the SAME host
-  ports, so runtime locations and ``/apps/{id}/`` URLs are unchanged. A
-  running app is recreated (``docker compose up -d``, volumes kept, a few
-  seconds of downtime); a stopped app stays stopped.
+* Docker apps (``port_exposure.apply_network_exposure``): the compose file
+  is rewritten in place with the SAME host ports, so runtime locations and
+  ``/apps/{id}/`` URLs are unchanged. A running container that still
+  publishes the old address is recreated (``up -d --pull never``, volumes
+  kept, a few seconds of downtime); a stopped app stays stopped. An app
+  whose state could not be read (Docker not up yet) is retried with
+  backoff, and every later start checks the live containers again.
 * Local LXC apps (installed apps recorded as ``backend=lxc`` on loopback,
-  container ``taos-svc-<id>``): a proxy device listening on
-  ``tcp:0.0.0.0:<port>`` is set to ``tcp:127.0.0.1:<port>``. Agent
-  containers are never touched, and only a host-bound device whose current
-  value was read and recognised is changed.
+  container ``taos-svc-<id>``): see ``lxc_exposure``.
 
-The step is idempotent: once everything matches, it changes nothing. Every
-change and every failure is logged per app; one app failing never stops
-the others.
+Idempotent; every change and every failure is logged per app; one app
+failing never stops the others.
 """
 from __future__ import annotations
 
-import json
+import asyncio
 import logging
 import shutil
 from pathlib import Path
 
-from tinyagentos import containers
+from tinyagentos.installers.lxc_exposure import reconcile_lxc_apps
 from tinyagentos.installers.port_exposure import (
-    ALL_INTERFACES,
     LOOPBACK,
     apply_network_exposure,
     valid_app_id,
@@ -36,8 +34,9 @@ from tinyagentos.installers.port_exposure import (
 
 logger = logging.getLogger(__name__)
 
-_SVC_PREFIX = "taos-svc-"
-_INCUS_TIMEOUT = 30
+# Docker may come up after the controller: retry apps whose state could
+# not be read, then leave it to the next start.
+DOCKER_RETRY_DELAYS = (30, 60, 120, 300)
 
 
 def resolve_apps_dir(state) -> Path | None:
@@ -51,12 +50,14 @@ def resolve_apps_dir(state) -> Path | None:
     return Path(apps_dir)
 
 
-async def narrow_docker_apps(apps_dir: Path) -> list[dict]:
+async def narrow_docker_apps(apps_dir: Path, only: set[str] | None = None) -> list[dict]:
     results: list[dict] = []
     if not apps_dir.is_dir() or shutil.which("docker") is None:
         return results
     for app_dir in sorted(p for p in apps_dir.iterdir() if p.is_dir()):
         app_id = app_dir.name
+        if only is not None and app_id not in only:
+            continue
         if not valid_app_id(app_id) or not (app_dir / "docker-compose.yaml").exists():
             continue
         try:
@@ -92,58 +93,24 @@ async def local_lxc_app_ids(state) -> set[str]:
     return ids
 
 
-async def narrow_local_lxc_apps(app_ids: set[str]) -> list[dict]:
-    results: list[dict] = []
-    if not app_ids or shutil.which("incus") is None:
-        return results
-    wanted = {f"{_SVC_PREFIX}{a}" for a in app_ids}
-    code, output = await containers._run(
-        ["incus", "list", "--all-projects", "-f", "json"], timeout=_INCUS_TIMEOUT,
-    )
-    if code != 0:
-        logger.warning("port exposure: incus list failed; LXC apps not checked: %s", output[:200])
-        return results
-    try:
-        rows = json.loads(output or "[]")
-    except ValueError:
-        logger.warning("port exposure: incus list output unreadable; LXC apps not checked")
-        return results
-    wide = f"tcp:{ALL_INTERFACES}:"
-    for row in rows:
-        name = str(row.get("name") or "")
-        if name not in wanted:
-            continue
-        project = str(row.get("project") or "default")
-        for dev_name, dev in (row.get("devices") or {}).items():
-            if not isinstance(dev, dict) or dev.get("type") != "proxy":
-                continue
-            listen = str(dev.get("listen") or "")
-            if not listen.startswith(wide) or dev.get("bind") == "instance":
-                continue
-            new_listen = f"tcp:{LOOPBACK}:{listen[len(wide):]}"
-            code, out = await containers._run(
-                ["incus", "config", "device", "set", name, dev_name,
-                 f"listen={new_listen}", "--project", project],
-                timeout=_INCUS_TIMEOUT,
-            )
-            ok = code == 0
-            log = logger.warning if ok else logger.error
-            log("port exposure: %s/%s listen %s -> %s (ok=%s)", name, dev_name, listen, new_listen, ok)
-            results.append({"container": name, "device": dev_name, "success": ok,
-                            "listen": new_listen if ok else listen,
-                            **({} if ok else {"error": out[:200]})})
-    return results
-
-
 async def run_port_exposure_migration(state) -> dict:
     report: dict = {"docker": [], "lxc": []}
-    apps_dir = resolve_apps_dir(state)
-    if apps_dir is not None:
-        report["docker"] = await narrow_docker_apps(apps_dir)
     try:
         lxc_ids = await local_lxc_app_ids(state)
     except Exception as exc:  # noqa: BLE001 - report, do not guess
         logger.error("port exposure: installed-apps lookup failed; LXC apps not checked: %s", exc)
         lxc_ids = set()
-    report["lxc"] = await narrow_local_lxc_apps(lxc_ids)
+    report["lxc"] = await reconcile_lxc_apps(lxc_ids)
+    apps_dir = resolve_apps_dir(state)
+    if apps_dir is None:
+        return report
+    report["docker"] = await narrow_docker_apps(apps_dir)
+    for delay in DOCKER_RETRY_DELAYS:
+        failed = {r["app_id"] for r in report["docker"] if not r.get("success")}
+        if not failed:
+            break
+        logger.warning("port exposure: retrying %s in %ss", sorted(failed), delay)
+        await asyncio.sleep(delay)
+        retried = await narrow_docker_apps(apps_dir, only=failed)
+        report["docker"] = [r for r in report["docker"] if r["app_id"] not in failed] + retried
     return report

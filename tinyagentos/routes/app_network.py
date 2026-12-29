@@ -10,14 +10,18 @@ per-app owner choice made here, never a manifest or install-request field.
 
 While an app is open, its raw port is reachable by anyone who can reach
 the controller, WITHOUT the taOS sign-in; the app's own sign-in (if it has
-one) is all that protects it. Docker-backed apps only for now.
+one) is all that protects it. Docker apps and local LXC apps.
 """
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from tinyagentos.installers.exposure_migration import resolve_apps_dir
+from tinyagentos.installers.exposure_migration import (
+    local_lxc_app_ids,
+    resolve_apps_dir,
+)
+from tinyagentos.installers.lxc_exposure import get_lxc_lan, set_lxc_lan
 from tinyagentos.installers.port_exposure import (
     apply_network_exposure,
     bind_address,
@@ -51,25 +55,40 @@ def _docker_app_dir(request: Request, app_id: str):
     return app_dir
 
 
+_NOT_FOUND = {"error": "not an installed Docker or local LXC service app"}
+
+
+async def _is_local_lxc(request: Request, app_id: str) -> bool:
+    return valid_app_id(app_id) and app_id in await local_lxc_app_ids(request.app.state)
+
+
 @router.get("/api/apps/{app_id}/network")
 async def get_app_network(app_id: str, request: Request):
     app_dir = _docker_app_dir(request, app_id)
-    if app_dir is None:
-        return JSONResponse({"error": "not an installed Docker service app"}, status_code=404)
-    return {"app_id": app_id, "lan": lan_exposed(app_dir), "bind": bind_address(app_dir)}
+    if app_dir is not None:
+        return {"app_id": app_id, "lan": lan_exposed(app_dir), "bind": bind_address(app_dir)}
+    if await _is_local_lxc(request, app_id):
+        state = await get_lxc_lan(app_id)
+        if state is not None:
+            return {"app_id": app_id, **state}
+    return JSONResponse(_NOT_FOUND, status_code=404)
 
 
 @router.put("/api/apps/{app_id}/network")
 async def put_app_network(app_id: str, request: Request):
-    app_dir = _docker_app_dir(request, app_id)
-    if app_dir is None:
-        return JSONResponse({"error": "not an installed Docker service app"}, status_code=404)
     try:
         body = await request.json()
     except ValueError:
         body = None
     if not isinstance(body, dict) or not isinstance(body.get("lan"), bool):
         return JSONResponse({"error": "body must be {\"lan\": true|false}"}, status_code=400)
+    app_dir = _docker_app_dir(request, app_id)
+    if app_dir is None:
+        if not await _is_local_lxc(request, app_id):
+            return JSONResponse(_NOT_FOUND, status_code=404)
+        result = await set_lxc_lan(app_id, body["lan"])
+        status = 200 if result.get("success") else 502
+        return JSONResponse({"app_id": app_id, "lan": body["lan"], **result}, status_code=status)
 
     previous = lan_exposed(app_dir)
     set_lan_exposed(app_dir, body["lan"])
