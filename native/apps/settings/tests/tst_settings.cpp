@@ -10,6 +10,8 @@
 #include <QSignalSpy>
 #include <QtQml/qqml.h>
 #include <QtTest>
+#include <QLocalServer>
+#include <QLocalSocket>
 
 #include "taosqt/appcontext.h"
 #include "taosqt/qmlregister.h"
@@ -199,7 +201,7 @@ private slots:
         Rig r;
         DockSettings *d = r.ctx->dock();
         QCOMPARE(d->position(), QStringLiteral("bottom"));
-        QCOMPARE(d->size(), QStringLiteral("medium"));
+        QCOMPARE(d->size(), 28);   // nothing said: the dock's own default, small
         QVERIFY(d->hideInTiling());
         QVERIFY(!d->magnify());
         QSignalSpy sp(d, &DockSettings::changed);
@@ -210,6 +212,41 @@ private slots:
         writeText(r.path("config/taos/dock.json"), "not json");
         QTRY_VERIFY_WITH_TIMEOUT(!d->errorText().isEmpty(), 5000);
         QCOMPARE(d->position(), QStringLiteral("bottom"));   // defaults while the file is unreadable
+    }
+
+    // The sliders write pixels and a level; while dragging they only tell the running dock.
+    void dockSlidersPreviewThenWriteOnce() {
+        Rig r;
+        QTemporaryDir run;
+        qputenv("XDG_RUNTIME_DIR", run.path().toUtf8());
+        QDir().mkpath(run.path() + "/taos-shell");
+        QLocalServer server;
+        QVERIFY(server.listen(run.path() + "/taos-shell/dock.sock"));
+        QStringList heard;
+        connect(&server, &QLocalServer::newConnection, this, [&] {
+            while (QLocalSocket *s = server.nextPendingConnection())
+                connect(s, &QLocalSocket::readyRead, this, [&heard, s] { heard << QString::fromUtf8(s->readAll()).trimmed(); });
+        });
+        const QString file = r.path("config/taos/dock.json");
+        const QByteArray text = "{\"size\":\"small\",\"magnify\":true}";
+        writeText(file, text);
+        DockSettings *d = r.ctx->dock();
+        d->file()->reload();
+        QCOMPARE(d->property("size").toInt(), 28);
+        QCOMPARE(d->property("magnify").toInt(), 55);
+        QVERIFY(QMetaObject::invokeMethod(d, "preview", Q_ARG(QString, "size"), Q_ARG(int, 40)));
+        QTRY_VERIFY(heard.contains("preview size 40"));
+        auto contents = [&] { QFile f(file); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+        QCOMPARE(contents(), text);
+        QVERIFY(d->set(QStringLiteral("size"), 28));        // released where it started: the word stays
+        QCOMPARE(contents(), text);
+        QVERIFY(d->set(QStringLiteral("size"), 40));
+        QVERIFY(d->set(QStringLiteral("magnify"), 70));
+        QCOMPARE(readJson(file)["size"].toInt(), 40);
+        QCOMPARE(readJson(file)["magnify"].toInt(), 70);
+        QTRY_VERIFY(heard.contains("preview end"));
+        QVERIFY(!d->set(QStringLiteral("size"), 65));
+        QVERIFY(!d->set(QStringLiteral("magnify"), 101));
     }
 
     // ---- notifications (taos-toasts' notifications.json) ------------------------------------------

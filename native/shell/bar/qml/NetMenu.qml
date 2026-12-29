@@ -12,7 +12,7 @@ FocusScope {
     readonly property bool atBottom: barEdge === "bottom"
     property real anchorRight: width - 16
     readonly property string fontFamily: Theme.fontStack
-    readonly property int panelWidth: 348
+    readonly property int panelWidth: width > 0 && width < 480 ? width - 16 : 392
     property bool closing: false
     property string statusText: ""
 
@@ -55,7 +55,7 @@ FocusScope {
         x: Math.max(8, Math.min(root.width - width - 8, root.anchorRight - width))
         readonly property real restY: root.atBottom ? root.height - root.barHeight - 6 - height : root.barHeight + 6
         y: restY
-        height: Math.min(flick.contentHeight + 16, root.height - root.barHeight - 18)
+        height: Math.min(flick.contentHeight + 32, root.height - root.barHeight - 18)
         opacity: 0
         transformOrigin: root.atBottom ? Item.BottomRight : Item.TopRight
         scale: 1
@@ -79,15 +79,11 @@ FocusScope {
             onFinished: MenuHost.finishClose()
         }
 
-        Flickable {
+        ScrollPanel {
             id: flick
             anchors.fill: parent
-            anchors.margins: 8
-            contentWidth: width
+            anchors.margins: 16
             contentHeight: col.implicitHeight
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            interactive: contentHeight > height
 
             NetMenuBody { id: col; width: flick.width; closing: root.closing }
         }

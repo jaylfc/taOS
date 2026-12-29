@@ -16,7 +16,7 @@ Item {
         objectName: "pillCoverImage"
         anchors.fill: parent
         source: cover.art
-        sourceSize: Qt.size(Math.ceil(cover.width * 2), Math.ceil(cover.height * 2))
+        sourceSize: Qt.size(Math.ceil(cover.width * 2 * Math.max(1, Dock.unit)), Math.ceil(cover.height * 2 * Math.max(1, Dock.unit)))
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         visible: cover.usesArt
@@ -40,7 +40,7 @@ Item {
         visible: !cover.usesArt && !!cover.media.icon
         // taos-pilld passes only a plain desktop id here (letters, digits, ". - _").
         source: visible ? "image://dockicon/" + cover.media.icon + "?v=" + Theme.variant + "-" + Dock.iconRevision : ""
-        sourceSize: Qt.size(Math.ceil(cover.width * 2), Math.ceil(cover.height * 2))
+        sourceSize: Qt.size(Math.ceil(cover.width * 2 * Math.max(1, Dock.unit)), Math.ceil(cover.height * 2 * Math.max(1, Dock.unit)))
         fillMode: Image.PreserveAspectFit
     }
     PillGlyph {  // a player that names no icon

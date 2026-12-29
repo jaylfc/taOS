@@ -21,7 +21,7 @@ QString userPath() {
 }
 
 bool validPosition(const QString &v) { return v == QLatin1String("bottom") || v == QLatin1String("left") || v == QLatin1String("right"); }
-bool validSize(const QString &v) { return v == QLatin1String("small") || v == QLatin1String("medium") || v == QLatin1String("large"); }
+bool validSize(const QString &v) { return DockValues::sizePx(v) >= 0; }
 bool validOutputs(const QString &v) { return v == QLatin1String("primary") || v == QLatin1String("all"); }
 
 bool parseBool(const QString &v, bool *out) {
@@ -46,9 +46,8 @@ bool read(const QString &path, DockConfig *out, QString *error) {
     if (validPosition(pos)) out->position = pos;
     out->attached = o.value(QStringLiteral("attached")).toBool(false);
     out->autohide = o.value(QStringLiteral("autohide")).toBool(false);
-    const QString size = o.value(QStringLiteral("size")).toString();
-    if (validSize(size)) out->size = size;
-    out->magnify = o.value(QStringLiteral("magnify")).toBool(false);
+    out->size = DockValues::sizeToken(o.value(QStringLiteral("size")));
+    out->magnify = DockValues::magnifyToken(o.value(QStringLiteral("magnify")));
     out->hideInTiling = o.value(QStringLiteral("hideInTiling")).toBool(true);
     const QString outs = o.value(QStringLiteral("outputs")).toString();
     if (validOutputs(outs)) out->outputs = outs;
@@ -112,8 +111,8 @@ bool write(const QString &path, const DockConfig &c, QString *error) {
     o[QStringLiteral("position")] = c.position;
     o[QStringLiteral("attached")] = c.attached;
     o[QStringLiteral("autohide")] = c.autohide;
-    o[QStringLiteral("size")] = c.size;
-    o[QStringLiteral("magnify")] = c.magnify;
+    o[QStringLiteral("size")] = DockValues::sizeJson(c.size);
+    o[QStringLiteral("magnify")] = DockValues::magnifyJson(c.magnify);
     o[QStringLiteral("hideInTiling")] = c.hideInTiling;
     if (c.pinnedSet) o[QStringLiteral("pinned")] = QJsonArray::fromStringList(c.pinned);
     o[QStringLiteral("outputs")] = c.outputs;
@@ -140,17 +139,25 @@ bool setKey(DockConfig *c, const QString &key, const QString &value, QString *er
         if (!validPosition(value)) return fail(QStringLiteral("position must be bottom, left or right"));
         c->position = value;
     } else if (key == QLatin1String("size")) {
-        if (!validSize(value)) return fail(QStringLiteral("size must be small, medium or large"));
+        if (!validSize(value)) return fail(QStringLiteral("size must be small, medium, large or 20 to 64 (pixels)"));
         c->size = value;
     } else if (key == QLatin1String("outputs")) {
         if (!validOutputs(value)) return fail(QStringLiteral("outputs must be primary or all"));
         c->outputs = value;
-    } else if (key == QLatin1String("attached") || key == QLatin1String("autohide") || key == QLatin1String("magnify") || key == QLatin1String("hideInTiling")) {
+    } else if (key == QLatin1String("magnify")) {
+        int level = 0;
+        if (DockValues::isWholeNumber(value, &level)) {
+            if (level < 0 || level > DockValues::kMaxMagnify) return fail(QStringLiteral("magnify must be true, false or 0 to 100"));
+            c->magnify = QString::number(level);
+        } else {
+            if (!parseBool(value, &b)) return fail(QStringLiteral("magnify must be true, false or 0 to 100"));
+            c->magnify = b ? QStringLiteral("true") : QStringLiteral("false");
+        }
+    } else if (key == QLatin1String("attached") || key == QLatin1String("autohide") || key == QLatin1String("hideInTiling")) {
         if (!parseBool(value, &b)) return fail(key + QStringLiteral(" must be true or false"));
         if (key == QLatin1String("attached")) c->attached = b;
         else if (key == QLatin1String("autohide")) c->autohide = b;
-        else if (key == QLatin1String("hideInTiling")) c->hideInTiling = b;
-        else c->magnify = b;
+        else c->hideInTiling = b;
     } else if (key == QLatin1String("gap")) {
         bool num = false;
         const int g = value.toInt(&num);
@@ -193,7 +200,7 @@ QString getKey(const DockConfig &c, const QString &key, bool *ok) {
     if (key == QLatin1String("attached")) return c.attached ? QStringLiteral("true") : QStringLiteral("false");
     if (key == QLatin1String("autohide")) return c.autohide ? QStringLiteral("true") : QStringLiteral("false");
     if (key == QLatin1String("hideInTiling")) return c.hideInTiling ? QStringLiteral("true") : QStringLiteral("false");
-    if (key == QLatin1String("magnify")) return c.magnify ? QStringLiteral("true") : QStringLiteral("false");
+    if (key == QLatin1String("magnify")) return c.magnify;
     if (key == QLatin1String("pinned")) return c.pinned.join(QLatin1Char(' '));
     if (key == QLatin1String("gap")) return c.gap < 0 ? QStringLiteral("default") : QString::number(c.gap);
     if (key == QLatin1String("zoneStyle")) return c.zoneStyle;
@@ -209,6 +216,9 @@ DockSettings::DockSettings(const QString &path, bool watch, QObject *parent)
     DockConfigFile::read(m_path, &m_c);
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(50);
+    m_previewTimeout.setSingleShot(true);
+    m_previewTimeout.setInterval(20000);   // whoever was dragging is gone: back to the file
+    connect(&m_previewTimeout, &QTimer::timeout, this, &DockSettings::endPreview);
     connect(&m_debounce, &QTimer::timeout, this, &DockSettings::reload);
     if (watch) {
         connect(&m_watch, &QFileSystemWatcher::fileChanged, this, [this] { m_debounce.start(); });
@@ -252,11 +262,44 @@ bool DockSettings::commit(const DockConfig &c) {
     return true;
 }
 
+bool DockSettings::preview(const QString &key, int value) {
+    if (key == QLatin1String("size") && value >= DockValues::kMinSize && value <= DockValues::kMaxSize) m_previewSize = value;
+    else if (key == QLatin1String("magnify") && value >= 0 && value <= DockValues::kMaxMagnify) m_previewMagnify = value;
+    else return false;
+    m_previewTimeout.start();
+    emit changed();
+    return true;
+}
+
+void DockSettings::endPreview() {
+    m_previewTimeout.stop();
+    const bool was = m_previewSize >= 0 || m_previewMagnify >= 0;
+    m_previewSize = m_previewMagnify = -1;
+    reload();
+    if (was) emit changed();
+}
+
 bool DockSettings::set(const QString &key, const QString &value) {
     DockConfig c = m_c;
     m_err.clear();
     if (!DockConfigFile::setKey(&c, key, value, &m_err)) return false;
-    return commit(c);
+    // A slider released where it stands, or on the number a word already means, writes nothing.
+    bool same = false, previewed = false;
+    if (key == QLatin1String("size")) {
+        same = DockValues::sizePx(c.size) == DockValues::sizePx(m_c.size);
+        previewed = m_previewSize >= 0;
+        m_previewSize = -1;
+    } else if (key == QLatin1String("magnify")) {
+        same = DockValues::magnifyLevel(c.magnify) == DockValues::magnifyLevel(m_c.magnify);
+        previewed = m_previewMagnify >= 0;
+        m_previewMagnify = -1;
+    }
+    if (!same) {
+        if (!commit(c)) return false;
+    } else if (previewed) {
+        emit changed();
+    }
+    return true;
 }
 
 bool DockSettings::setPinned(const QStringList &ids) {

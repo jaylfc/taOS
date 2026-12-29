@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "filesettings.h"
 
+#include "dockvalues.h"
+#include <QLocalSocket>
+
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -170,14 +173,10 @@ QString DockSettings::position() const
     const QString v = m_file.object().value(u"position"_s).toString();
     return v == u"left" || v == u"right" || v == u"bottom" ? v : u"bottom"_s;
 }
-QString DockSettings::size() const
-{
-    const QString v = m_file.object().value(u"size"_s).toString();
-    return v == u"small" || v == u"medium" || v == u"large" ? v : u"medium"_s;
-}
+int DockSettings::size() const { return DockValues::sizePx(DockValues::sizeToken(m_file.object().value(u"size"_s))); }
 bool DockSettings::attached() const { return boolKey(m_file.object(), u"attached"_s, false); }
 bool DockSettings::autohide() const { return boolKey(m_file.object(), u"autohide"_s, false); }
-bool DockSettings::magnify() const { return boolKey(m_file.object(), u"magnify"_s, false); }
+int DockSettings::magnify() const { return DockValues::magnifyLevel(DockValues::magnifyToken(m_file.object().value(u"magnify"_s))); }
 bool DockSettings::hideInTiling() const { return boolKey(m_file.object(), u"hideInTiling"_s, true); }
 bool DockSettings::dockInstalled() const { return !QStandardPaths::findExecutable(u"taos-dock"_s).isEmpty(); }
 
@@ -189,15 +188,40 @@ bool DockSettings::set(const QString &key, const QVariant &value)
             return false;
         return m_file.merge({{key, v}});
     }
-    if (key == u"size") {
-        const QString v = value.toString();
-        if (v != u"small" && v != u"medium" && v != u"large")
+    if (key == u"size" || key == u"magnify") {
+        const QString v = value.toString();   // a number, a bool or a word
+        const bool isSize = key == u"size";
+        const int meant = isSize ? DockValues::sizePx(v) : DockValues::magnifyLevel(v);
+        if (meant < 0)
             return false;
-        return m_file.merge({{key, v}});
+        const bool ok = meant == (isSize ? size() : magnify())
+            || m_file.merge({{key, isSize ? DockValues::sizeJson(v) : DockValues::magnifyJson(v)}});
+        tellDock(u"preview end"_s);   // after the write: the dock reads the file, then drops what it was showing
+        return ok;
     }
-    if (key == u"attached" || key == u"autohide" || key == u"magnify" || key == u"hideInTiling")
+    if (key == u"attached" || key == u"autohide" || key == u"hideInTiling")
         return m_file.merge({{key, value.toBool()}});
     return false;
+}
+
+void DockSettings::preview(const QString &key, int value)
+{
+    tellDock(u"preview %1 %2"_s.arg(key).arg(value));   // the dock checks the words and the range
+}
+
+// One line to the running dock's socket; no dock running is not an error, and nothing waits for an answer.
+void DockSettings::tellDock(const QString &line)
+{
+    auto *s = new QLocalSocket(this);
+    connect(s, &QLocalSocket::disconnected, s, &QObject::deleteLater);
+    s->connectToServer(DockValues::socketPath());
+    if (s->state() != QLocalSocket::ConnectedState) {
+        s->deleteLater();
+        return;
+    }
+    s->write(line.toUtf8());
+    s->flush();
+    s->disconnectFromServer();
 }
 
 // ---- desktop modes ------------------------------------------------------------------------

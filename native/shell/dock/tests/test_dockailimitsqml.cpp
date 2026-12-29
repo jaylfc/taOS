@@ -137,7 +137,7 @@ private slots:
             for (int i = 0; i + 1 < all.size(); ++i)
                 if (all[i].toMap().value(u"zone"_s) == u"metric:limits"_s)
                     QCOMPARE(all[i + 1].toMap().value(side ? u"y"_s : u"x"_s).toInt(),
-                             z.value(side ? u"y"_s : u"x"_s).toInt() + dock->layout().stripCross + Layout::pillGap);
+                             z.value(side ? u"y"_s : u"x"_s).toInt() + dock->layout().stripCross + qRound(Layout::pillGap * dock->iconSize() / 28.0));   // gaps scale
         };
         check();
         if (QTest::currentTestFailed()) return;
