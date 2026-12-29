@@ -4639,3 +4639,37 @@ Rules the routes enforce:
   writes one row to `agent_list_history` (item, version, who, when, what
   changed), so nothing is lost by a change either; going back to `open` keeps
   the old proof in the history.
+
+## Scheduled routines (`/api/tasks/*`, admin only)
+
+A routine is a stored cron command. The product never runs a stored command in
+a shell: a command is a key into the action registry
+(`tinyagentos/scheduler/routine_actions.py`), and a command with no action
+there cannot run.
+
+- `GET /api/tasks/actions` lists what a routine can do: `id`, plain `name`,
+  `description`. Starting actions: `create_backup` (snapshot the data dir and
+  prune the oldest automatic snapshots) and `memory_index` (bring the memory
+  index up to date through the ingest pipeline's own embed step).
+- `GET /api/tasks` lists routines (optionally `?agent=`), each with
+  `cannot_run` (true when its stored command has no action) and `last_result`
+  (`{started_at, duration_ms, ok, reason}`, `ok` null while a run is open).
+- `POST /api/tasks` and `PUT /api/tasks/{id}` refuse an invalid schedule, an
+  unknown timezone, and a command nobody can run, each with a plain reason
+  (400). `PUT` also changes `agent_name` and answers 404 for an unknown id.
+- `POST /api/tasks/{id}/run` runs the routine now, once, also when it is
+  disabled; the schedule does not move and the result is recorded. A routine
+  that cannot run is refused (400) and never marked as run.
+- `GET /api/tasks/{id}/runs` returns the run history (oldest first).
+- Scheduling is wall-clock: each routine carries a `timezone` (IANA name,
+  default UTC), and the next due instant is computed in that zone, so a
+  routine stays right across both changes of the clock.
+- Presets (`GET /api/tasks/presets`, `POST /api/tasks/presets/{id}/apply`)
+  offer only commands that can run. Applying one twice for one agent changes
+  nothing the second time and says so (`already_applied`). Existing database
+  rows that hold an old, unrunnable command stay in the database and are
+  shown as "cannot run"; they are never marked as run.
+
+The tick loop claims a due routine and opens its run row in one transaction
+(the claim stops a double run), then records the outcome; two ticks racing
+the same due instant fire the routine once.

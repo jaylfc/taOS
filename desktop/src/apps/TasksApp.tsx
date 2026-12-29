@@ -15,6 +15,7 @@ import {
 /*  Types                                                              */
 /* ------------------------------------------------------------------ */
 
+interface LastResult { started_at: number; duration_ms: number; ok: boolean | null; reason: string }
 interface Task {
   id: number;
   name: string;
@@ -24,6 +25,8 @@ interface Task {
   description: string;
   enabled: boolean;
   last_run: string | number | null;
+  cannot_run?: boolean;
+  last_result?: LastResult | null;
 }
 
 interface Preset {
@@ -39,14 +42,8 @@ interface Preset {
 /*  Constants                                                          */
 /* ------------------------------------------------------------------ */
 
-const FALLBACK_PRESETS: Preset[] = [
-  { name: "Daily Summary", schedule: "0 9 * * *", command: "summarize --last 24h", description: "Generate a daily summary every morning at 9 AM" },
-  { name: "Hourly Sync", schedule: "0 * * * *", command: "sync --sources all", description: "Sync all data sources every hour" },
-  { name: "Weekly Report", schedule: "0 10 * * 1", command: "report --type weekly", description: "Generate a weekly report every Monday at 10 AM" },
-  { name: "Nightly Cleanup", schedule: "0 2 * * *", command: "cleanup --older-than 30d", description: "Clean up old data every night at 2 AM" },
-  { name: "Health Check", schedule: "*/15 * * * *", command: "health-check", description: "Run health checks every 15 minutes" },
-  { name: "Backup", schedule: "0 3 * * 0", command: "backup --full", description: "Full backup every Sunday at 3 AM" },
-];
+/* The presets come from the API only: the card offers what can run, and a
+ * fabricated fallback list would offer commands nobody can run. */
 
 /* ------------------------------------------------------------------ */
 /*  TasksApp                                                           */
@@ -54,7 +51,7 @@ const FALLBACK_PRESETS: Preset[] = [
 
 export function TasksApp({ windowId: _windowId }: { windowId: string }) {
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [presets, setPresets] = useState<Preset[]>(FALLBACK_PRESETS);
+  const [presets, setPresets] = useState<Preset[]>([]);
   const [agents, setAgents] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [showDialog, setShowDialog] = useState(false);
@@ -89,6 +86,8 @@ export function TasksApp({ windowId: _windowId }: { windowId: string }) {
                 description: String(t.description ?? ""),
                 enabled: Boolean(t.enabled),
                 last_run: (t.last_run as string | number | null) ?? null,
+                cannot_run: Boolean(t.cannot_run),
+                last_result: (t.last_result as LastResult | null) ?? null,
               }))
             );
             setLoading(false);
@@ -368,17 +367,15 @@ export function TasksApp({ windowId: _windowId }: { windowId: string }) {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2">
                           <p className="text-sm font-medium truncate">{task.name}</p>
-                          <span className="text-xs text-shell-text-secondary">
-                            {task.agent_name || "\u2014"}
-                          </span>
+                          <span className="text-xs text-shell-text-secondary">{task.agent_name || "\u2014"}</span>
+                          {task.cannot_run && <span className="text-xs text-amber-400">cannot run</span>}
                         </div>
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-xs text-shell-text-tertiary">
                           <span className="font-mono">{task.schedule}</span>
                           <span className="font-mono truncate max-w-[200px]">{task.command}</span>
                           <span className="tabular-nums">
-                            Last: {task.last_run
-                              ? new Date(Number(task.last_run) * 1000).toLocaleString()
-                              : "Never"}
+                            Last: {task.last_run ? new Date(Number(task.last_run) * 1000).toLocaleString() : "Never"}
+                            {task.last_result && task.last_result.ok !== null && (task.last_result.ok ? " ok" : ` failed: ${task.last_result.reason}`)}
                           </span>
                         </div>
                       </div>
