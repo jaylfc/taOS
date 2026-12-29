@@ -178,6 +178,12 @@ bool DockSettings::attached() const { return boolKey(m_file.object(), u"attached
 bool DockSettings::autohide() const { return boolKey(m_file.object(), u"autohide"_s, false); }
 int DockSettings::magnify() const { return DockValues::magnifyLevel(DockValues::magnifyToken(m_file.object().value(u"magnify"_s))); }
 bool DockSettings::hideInTiling() const { return boolKey(m_file.object(), u"hideInTiling"_s, true); }
+bool DockSettings::previews() const { return boolKey(m_file.object(), u"previews"_s, true); }
+int DockSettings::previewDelay() const
+{
+    const QJsonValue v = m_file.object().value(u"previewDelay"_s);   // as the dock reads it: else the usual delay
+    return v.isDouble() && v.toDouble() >= 0 && v.toDouble() <= 2000 ? v.toInt(450) : 450;
+}
 bool DockSettings::dockInstalled() const { return !QStandardPaths::findExecutable(u"taos-dock"_s).isEmpty(); }
 
 bool DockSettings::set(const QString &key, const QVariant &value)
@@ -199,8 +205,13 @@ bool DockSettings::set(const QString &key, const QVariant &value)
         tellDock(u"preview end"_s);   // after the write: the dock reads the file, then drops what it was showing
         return ok;
     }
-    if (key == u"attached" || key == u"autohide" || key == u"hideInTiling")
+    if (key == u"attached" || key == u"autohide" || key == u"hideInTiling" || key == u"previews")
         return m_file.merge({{key, value.toBool()}});
+    if (key == u"previewDelay") {
+        bool number = false;
+        const int ms = value.toInt(&number);
+        return number && ms >= 0 && ms <= 2000 && m_file.merge({{key, ms}});
+    }
     return false;
 }
 

@@ -24,6 +24,7 @@ add_library(taosdock_core STATIC
     src/dockmetrics.cpp src/dockmetrics_limits.cpp src/dockmetrics.h src/controllerrequest.h
     src/ailimits.cpp src/ailimits.h
     src/quicktools.cpp src/quicktools.h
+    src/windowpreviews.cpp src/windowpreviews.h src/windowpreviews_shot.cpp src/windowpreviews_shot.h
     ../common/session/desktopcreds.cpp ../common/session/desktopcreds.h)
 target_include_directories(taosdock_core PUBLIC src ../common/session)
 target_link_libraries(taosdock_core PUBLIC taos_common taos_usermodel taos_iconwatch taos_localstats Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus Qt6::Quick Qt6::Qml)
@@ -85,7 +86,8 @@ set(TAOS_DOCK_SHARED_BAR_QML
     ../bar/qml/DisplayMenuBody.qml
 )
 
-qt_add_executable(taos-dock src/main.cpp src/dockmanager.cpp src/dockoverlay.cpp src/dockmanager.h src/dockcard.cpp src/dockcard.h ../bar/src/menuhost.cpp ../bar/src/menuhost.h)
+qt_add_executable(taos-dock src/main.cpp src/dockmanager.cpp src/dockoverlay.cpp src/dockmanager.h src/dockcard.cpp src/dockcard.h ../bar/src/menuhost.cpp ../bar/src/menuhost.h
+    src/windowpreviews_surface.cpp src/windowpreviews_surface.h)
 qt_add_resources(taos-dock dock_resources
     PREFIX /taos/dock
     BASE ${CMAKE_CURRENT_SOURCE_DIR}
@@ -94,6 +96,7 @@ qt_add_resources(taos-dock dock_resources
         qml/Taskbar.qml
         qml/TaskbarButton.qml
         qml/DockItem.qml
+        qml/WindowPreviews.qml
         qml/DockMenu.qml
         qml/DockCustomise.qml qml/DockEditLayer.qml qml/DockAddList.qml qml/DockLook.qml qml/DockSegments.qml qml/DockButton.qml qml/DockSectionGlyph.qml
         qml/DockSliderRow.qml
@@ -294,3 +297,17 @@ target_compile_definitions(test_dockwaiting PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_
     TAOS_FAKE_CHAT_CONTROLLER="${CMAKE_CURRENT_SOURCE_DIR}/../../apps/messages/tests/fake_chat_controller.py")
 add_test(NAME test_dockwaiting COMMAND test_dockwaiting)
 set_tests_properties(test_dockwaiting PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 150)
+
+# Window previews on the drawn dock: the panel's own surface, a fake taos-window, lock screen and KWin ScreenShot2.
+qt_add_executable(test_dockpreviews tests/test_dockpreviews.cpp tests/dockpreviews_fakes.h tests/fakescreensaver.h
+    src/windowpreviews_surface.cpp src/windowpreviews_surface.h)
+qt_add_resources(test_dockpreviews dockpreviews_resources
+    PREFIX /taos/dock
+    BASE ${CMAKE_CURRENT_SOURCE_DIR}
+    FILES qml/WindowPreviews.qml qml/DockGlass.qml)
+target_link_libraries(test_dockpreviews PRIVATE taosdock_core taosbar_core LayerShellQt::Interface Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)
+target_include_directories(test_dockpreviews PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../bar/tests)
+target_compile_definitions(test_dockpreviews PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+    TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_DOCK_ICONS="${CMAKE_CURRENT_SOURCE_DIR}/../../apps/icons" TAOS_DBUS_DAEMON="dbus-daemon")
+add_test(NAME test_dockpreviews COMMAND test_dockpreviews)
+set_tests_properties(test_dockpreviews PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C.UTF-8" TIMEOUT 150)

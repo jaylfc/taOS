@@ -8,6 +8,7 @@ class FakeScreenSaver : public QObject {
     Q_CLASSINFO("D-Bus Interface", "org.freedesktop.ScreenSaver")
 public:
     bool active = false;
+    void set(bool on, class QDBusConnection &) { active = on; emit ActiveChanged(on); }
 public slots:
     bool GetActive() { return active; }
 signals:

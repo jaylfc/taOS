@@ -48,6 +48,8 @@ class DockSettings : public QObject {
     Q_PROPERTY(int size READ size NOTIFY changed)          // pixels, 20..64
     Q_PROPERTY(int magnify READ magnify NOTIFY changed)    // 0 (off) .. 100
     Q_PROPERTY(bool hideInTiling READ hideInTiling NOTIFY changed)
+    Q_PROPERTY(bool previews READ previews NOTIFY changed)          // window previews in the dock
+    Q_PROPERTY(int previewDelay READ previewDelay NOTIFY changed)   // ms, 0..2000
     Q_PROPERTY(bool dockInstalled READ dockInstalled CONSTANT)
     Q_PROPERTY(QString errorText READ errorText NOTIFY changed)
 public:
@@ -59,9 +61,11 @@ public:
     int size() const;
     int magnify() const;
     bool hideInTiling() const;
+    bool previews() const;
+    int previewDelay() const;
     bool dockInstalled() const;
     QString errorText() const { return m_file.lastError(); }
-    // key: position, attached, autohide, size, magnify, hideInTiling. False for a bad key or value, or a write error.
+    // key: position, attached, autohide, size, magnify, hideInTiling, previews, previewDelay. False for a bad key or value, or a write error.
     // size and magnify also take the words (small, true); the value already meant writes nothing.
     Q_INVOKABLE bool set(const QString &key, const QVariant &value);
     // size or magnify while a slider moves: the running dock shows it, the file is not touched.

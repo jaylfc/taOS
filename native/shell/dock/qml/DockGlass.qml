@@ -10,10 +10,11 @@ Item {
     readonly property bool dark: Theme.variant !== "light"
     readonly property bool blurred: Theme.compositorBlur && Theme.dockSurface === "translucent"
     property int customRadius: -1
+    property bool shaped: true   // false for a panel: it never takes the shape of a dock attached to the edge
     readonly property int r: Math.round((customRadius >= 0 ? customRadius : Dock.radius) * Theme.radiusScale)
-    readonly property bool flatBottom: Dock.attached && Dock.position === "bottom"
-    readonly property bool flatLeft: Dock.attached && Dock.position === "left"
-    readonly property bool flatRight: Dock.attached && Dock.position === "right"
+    readonly property bool flatBottom: shaped && Dock.attached && Dock.position === "bottom"
+    readonly property bool flatLeft: shaped && Dock.attached && Dock.position === "left"
+    readonly property bool flatRight: shaped && Dock.attached && Dock.position === "right"
 
     // Drop shadow (.g: 0 10px 34px var(--sh)). With real blur, maskInverted cuts the capsule out so the shadow never
     // covers the compositor blur inside it.
@@ -37,7 +38,7 @@ Item {
         anchors.fill: shadowSource
         source: shadowSource
         autoPaddingEnabled: false
-        shadowEnabled: Theme.shadowStrength > 0 && !Dock.attached
+        shadowEnabled: Theme.shadowStrength > 0 && !(glass.shaped && Dock.attached)
         shadowColor: Theme.shadow
         shadowOpacity: Math.min(1, (glass.dark ? 0.42 : 0.16) * Theme.shadowStrength)
         shadowBlur: 1.0

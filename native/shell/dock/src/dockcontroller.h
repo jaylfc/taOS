@@ -186,6 +186,12 @@ public:
         m_hoveredZone = zone;
         emit hoveredZoneChanged();
     }
+    // The window previews stand open (windowpreviews.h): an auto-hiding dock stays while they do.
+    void setHeld(bool held) {
+        if (held == m_held) return;
+        m_held = held;
+        if (held) { m_hideTimer.stop(); updateReveal(); } else m_hideTimer.start();
+    }
     Q_INVOKABLE void reveal();
     Q_INVOKABLE void hideNow();
     // x, y: item centre in surface coordinates; detail: an optional second, secondary line (the app's location)
@@ -273,7 +279,7 @@ private:
     QTimer m_hideTimer, m_shrinkTimer;
     bool m_shrunk = false;
     bool m_kbd = false;
-    bool m_inside = false, m_menuOpen = false, m_revealed = true;
+    bool m_inside = false, m_menuOpen = false, m_revealed = true, m_held = false;
     QString m_hoveredZone;
     bool m_statusBtOn = false, m_statusBatteryPresent = false;
     int m_pillWidthPx = 166;
