@@ -20,9 +20,11 @@ Item {
         menu.open()
     }
     function sizeFor(text, big) {
-        if (!big)
+        if (text.length > 80)
+            return Look.body
+        if (!big || text.length > 20)
             return Look.heading
-        return text.length <= 12 ? Look.display + Look.space4 : text.length <= 20 ? Look.display : Look.heading
+        return text.length <= 12 ? Look.display + Look.space4 : Look.display
     }
     Keys.onMenuPressed: openMenu(width, height)
 

@@ -105,6 +105,15 @@ private Q_SLOTS:
         QVERIFY(menu);
         QVERIFY(waitFor([&] { return menu->property("opened").toBool(); }));
         QCOMPARE(menu->property("options").toList().size(), 4);
+        QTest::qWait(300);
+        h.win->grabWindow().save(qEnvironmentVariable("GRAB") + u"/menu-history.png"_s);
+        QMetaObject::invokeMethod(menu, "close");
+        QTest::qWait(300);
+        QVERIFY(h.click(u"display"_s, Qt::RightButton));
+        QTest::qWait(300);
+        h.win->grabWindow().save(qEnvironmentVariable("GRAB") + u"/menu-display.png"_s);
+        QTest::keyClick(h.win, Qt::Key_Escape);
+        QTest::qWait(300);
         QMetaObject::invokeMethod(menu, "chosen", Q_ARG(QString, u"remove"_s));
         QVERIFY(waitFor([&] { return h.item(u"historyEmpty"_s) != nullptr; }));
     }
@@ -135,6 +144,16 @@ private Q_SLOTS:
         QTest::keyClick(h.win, 'v', Qt::ControlModifier);
         QCOMPARE(h.text(u"noticeText"_s), u"Cannot paste that"_s);
         QCOMPARE(h.text(u"expressionText"_s), u"6\u00d77"_s);
+    }
+
+    void start_arguments_drive_the_window()
+    {
+        QVERIFY(h.open(412, 915));
+        const QStringList args{u"--paste"_s, u"6 * 7"_s, u"--keys="_s, u"--keys"_s, u"="_s, u"--page"_s, u"history"_s};
+        QVERIFY(QMetaObject::invokeMethod(h.win, "follow", Q_ARG(QVariant, QVariant(args.mid(0, 2) + args.mid(3)))));
+        QVERIFY(waitFor([&] { return h.item(u"history_0"_s) != nullptr; }));
+        QVERIFY(h.click(u"history_0"_s));
+        QCOMPARE(h.text(u"expressionText"_s), u"42"_s);
     }
 
     void dividing_by_zero_says_so()

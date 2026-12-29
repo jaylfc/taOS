@@ -123,8 +123,11 @@ TaosWindow {
                 id: column
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.verticalCenter: parent.verticalCenter
-                width: Math.min(parent.width, 560) - 2 * Look.space3
-                height: Math.min(parent.height - 2 * Look.space3, 860)
+                width: Math.min(parent.width, Math.max(560, parent.height * 0.7)) - 2 * Look.space3
+                height: Math.min(parent.height - 2 * Look.space3, 1100)
+                // kept above the keys for the history button, the calculation, its result and the notice
+                readonly property real head: (win.compact ? historyButton.height + Look.space1 : 0)
+                                             + noticeLine.height + 144
 
                 RoundButton {
                     id: historyButton
@@ -163,7 +166,9 @@ TaosWindow {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
-                    height: Math.min(Math.round(parent.height * 0.68), 5 * 92 + 4 * Look.space2)
+                    height: Math.max(5 * Look.minHit + 4 * Look.space2,
+                                     Math.min(Math.round(parent.height * 0.68), parent.height - column.head,
+                                              5 * 128 + 4 * Look.space2))
                     onPressed: (key) => calc.press(key)
                 }
             }

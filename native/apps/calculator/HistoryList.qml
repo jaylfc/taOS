@@ -43,7 +43,7 @@ SideList {
         Layout.maximumHeight: rows.contentHeight
         Layout.minimumHeight: Math.min(rows.contentHeight, Look.minHit)
         radius: Look.radiusGroup
-        color: Look.card
+        color: Look.control
         ListView {
             id: rows
             objectName: "historyRows"
