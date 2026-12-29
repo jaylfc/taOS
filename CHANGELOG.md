@@ -7,6 +7,28 @@ Versions follow semver beta: `1.0.0-beta.N`, bumped on each dev->master promotio
 
 ## [Unreleased]
 
+## [1.0.0-beta.64] - 2026-12-29
+
+Security release cut from beta.63.
+
+### Security
+
+- Installing, updating, enabling, disabling or removing an app or theme, and changing what an app may do, now needs an administrator. Members can still open and use everything that is installed, and see a clear message if they try to install something. Update soon on installs with more than one person. Thanks to @ucsurf and @GarciaVillenaLuis for reporting this responsibly.
+- An app package is now unpacked and checked in a separate place first. A refused package no longer changes the version you already have, and cannot replace a built-in app. Updating an app, built-in apps included, removes old program files and keeps what the app saved for you.
+- Themes can only carry pictures and fonts. Other files are refused, and are no longer served from themes installed earlier. Thanks to @GarciaVillenaLuis for reporting this responsibly.
+- The message archive, its settings, and the one-tap setup of model backends and of memory are for administrators only.
+- Reading and sorting the sessions in the memory's session catalog is for administrators only. Answers no longer name folders on the server.
+- Channel connections belong to the agent's owner: members see, connect and disconnect the channels, web chat and webhook of their own agents, an administrator those of all. A member can only use a secret that was granted to that agent, and the GitHub events channel is set up by an administrator. A single-person install works as before.
+- The PDF reader behind the Library is updated (pypdf 7), which closes a known way for a specially made PDF to use up the machine's memory (CVE-2026-150312). A few PDFs that do not follow the PDF standard can no longer be read; saving them as a new PDF solves it.
+
+### Fixed
+
+- First-run setup and sign-in work again in browsers that hide the page's address from the form (they answered "cross-site request refused").
+- Running the installer again on a machine where taOS is already running now restarts it, so the updated version takes effect straight away.
+- The installer no longer stops silently on a minimal Debian or Ubuntu machine without `gnupg`, and its summary shows the machine's own network address instead of a container bridge address.
+- The desktop stays available while the installer or the rebuild service builds a new version of it, an interrupted build keeps the previous one, and it is no longer rebuilt at every start.
+- The sign-in and setup pages name their icon, so browsers no longer log a refused request for it.
+
 ## [1.0.0-beta.63] - 2026-12-16
 
 Security release cut from beta.62.

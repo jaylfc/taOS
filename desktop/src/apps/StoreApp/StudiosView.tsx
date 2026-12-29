@@ -5,6 +5,7 @@ import { useInstalledOptionalApps } from "@/hooks/use-installed-optional-apps";
 import { useProcessStore } from "@/stores/process-store";
 import { getApp } from "@/registry/app-registry";
 import { emitAppEvent, APP_OPTIONAL_CHANGED } from "@/lib/app-event-bus";
+import { installRefusal } from "@/lib/userspace-apps";
 
 /* The studio catalog card id maps 1:1 to the registry app id, except Images
    Studio whose registry app id is "images". */
@@ -523,12 +524,18 @@ export function StudiosView() {
     [openWindow],
   );
 
+  const [installError, setInstallError] = useState<string | null>(null);
   const installStudio = useCallback(async (appId: string) => {
+    setInstallError(null);
     const res = await fetch(`/api/apps/optional/${encodeURIComponent(appId)}/install`, {
       method: "POST",
       headers: { Accept: "application/json" },
     });
-    if (!res.ok) throw new Error(`install failed (${res.status})`);
+    if (!res.ok) {
+      const message = await installRefusal(res);
+      setInstallError(message);
+      throw new Error(message);
+    }
     // Re-fetch the installed set so the card flips to Open and the launcher
     // surfaces the studio at once.
     emitAppEvent(APP_OPTIONAL_CHANGED, appId);
@@ -538,6 +545,12 @@ export function StudiosView() {
     <div className="flex flex-col gap-8 pb-8">
       {/* Hero */}
       <StudioHero studio={hero} installed={installed} onOpen={openStudio} onInstall={installStudio} />
+
+      {installError && (
+        <div role="alert" className="text-[12px] text-red-300 bg-red-500/10 border border-red-500/20 rounded px-3 py-2">
+          {installError}
+        </div>
+      )}
 
       {/* taOS Studios grid */}
       <section aria-label="taOS Studios">

@@ -16,9 +16,11 @@ import uuid
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+
+from tinyagentos.auth_context import require_admin
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +140,7 @@ class DefaultBody(BaseModel):
     tier_id: str
 
 
-@router.put("/api/taosmd/default")
+@router.put("/api/taosmd/default", dependencies=[Depends(require_admin)])
 async def put_default(request: Request, body: DefaultBody):
     """Save the user's preferred memory device and tier."""
     tier = MEMORY_TIERS.get(body.tier_id)
@@ -158,7 +160,7 @@ class SetupBody(BaseModel):
     skip_models: bool = False
 
 
-@router.post("/api/taosmd/setup")
+@router.post("/api/taosmd/setup", dependencies=[Depends(require_admin)])
 async def post_setup(request: Request, body: SetupBody):
     """Kick off a background install of the runtime + models for the chosen tier.
 

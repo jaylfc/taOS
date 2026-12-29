@@ -60,6 +60,20 @@ export function toAppManifest(row: UserspaceAppRow): AppManifest {
   };
 }
 
+/** What to tell the person when the server refuses to install or remove an app. */
+export async function installRefusal(res: Response, action = "install"): Promise<string> {
+  try {
+    const body = await res.json();
+    if (body?.error) return body.error;
+    if (res.status === 403 && body?.detail === "forbidden") {
+      return "Only an administrator can install or remove apps. Ask an administrator of this taOS to do it for you.";
+    }
+  } catch {
+    // non-JSON error body; keep the status-based message
+  }
+  return `${action} failed (${res.status})`;
+}
+
 export interface InstallResult {
   app_id: string;
   permissions_requested: string[];
@@ -76,16 +90,7 @@ export async function installUserspaceApp(file: File, provenance?: string): Prom
     credentials: "include",
     body: form,
   });
-  if (!res.ok) {
-    let detail = `install failed (${res.status})`;
-    try {
-      const body = await res.json();
-      if (body?.error) detail = body.error;
-    } catch {
-      // non-JSON error body; keep the status-based message
-    }
-    throw new Error(detail);
-  }
+  if (!res.ok) throw new Error(await installRefusal(res));
   return (await res.json()) as InstallResult;
 }
 
