@@ -46,6 +46,22 @@ PageFrame {
         }
     }
     SettingGroup {
+        heading: qsTr("Window previews")
+        SettingRow {
+            settingId: "dock.previews"
+            TaosSwitch { label: qsTr("Show window previews"); checked: page.dock.previews; onFlipped: (on) => page.dock.set("previews", on) }
+        }
+        SettingRow {
+            settingId: "dock.previewDelay"
+            Choice {
+                label: qsTr("Preview delay")
+                options: [{ value: "200", label: qsTr("Short") }, { value: "450", label: qsTr("Normal") }, { value: "900", label: qsTr("Long") }]
+                current: page.dock.previewDelay <= 300 ? "200" : page.dock.previewDelay <= 650 ? "450" : "900"   // the nearest, if set by hand
+                onPicked: (v) => page.dock.set("previewDelay", v)
+            }
+        }
+    }
+    SettingGroup {
         heading: qsTr("Icons")
         SettingRow {
             settingId: "dock.size"

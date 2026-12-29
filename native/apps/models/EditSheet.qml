@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import Taos.Apps 1.0
 
 // One field: a new key, another address, or priority. The provider is changed in place.
-Sheet {
+FormSheet {
     id: root
     objectName: "editSheet"
     property var engine

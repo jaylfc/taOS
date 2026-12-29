@@ -35,7 +35,8 @@ function snapshot() {
             output: w.output ? String(w.output.name) : "",
             x: Math.round(g.x), y: Math.round(g.y), width: Math.round(g.width), height: Math.round(g.height),
             dialog: !!w.dialog,
-            attention: !!w.demandsAttention
+            attention: !!w.demandsAttention,
+            no_capture: !!w.excludeFromCapture   // KWin versions without it: false
         });
     }
     var spaces = [];
@@ -59,7 +60,7 @@ function watch(w) {
     if (!w) return;
     var sigs = ["captionChanged", "minimizedChanged", "fullScreenChanged", "maximizedChanged", "outputChanged",
                 "desktopsChanged", "skipTaskbarChanged", "desktopFileNameChanged", "activeChanged",
-                "demandsAttentionChanged"];
+                "demandsAttentionChanged", "excludeFromCaptureChanged"];
     for (var i = 0; i < sigs.length; i++) if (w[sigs[i]]) w[sigs[i]].connect(changed);
     if (w.minimizedChanged) w.minimizedChanged.connect(function () {
         var id = String(w.internalId);

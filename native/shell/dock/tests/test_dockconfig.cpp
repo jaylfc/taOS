@@ -41,6 +41,21 @@ private slots:
         QVERIFY(DockConfigFile::setKey(&c, QStringLiteral("gap"), QStringLiteral("default")));
         QCOMPARE(c.gap, -1);
     }
+    void previewKeysFromTheCommandLine() {
+        QTemporaryDir d;
+        const QString p = d.path() + QStringLiteral("/dock.json");
+        QString out, err;
+        const auto run = [&](const QStringList &args) { out.clear(); return DockCli::run(args, p, &out, &err, {}); };
+        QCOMPARE(run({QStringLiteral("get"), QStringLiteral("previews")}), 0);
+        QCOMPARE(out, QStringLiteral("true\n"));
+        QCOMPARE(run({QStringLiteral("set"), QStringLiteral("previews"), QStringLiteral("false")}), 0);
+        QCOMPARE(run({QStringLiteral("set"), QStringLiteral("previewDelay"), QStringLiteral("800")}), 0);
+        QCOMPARE(run({QStringLiteral("set"), QStringLiteral("previewDelay"), QStringLiteral("2001")}), 1);
+        QCOMPARE(run({QStringLiteral("get"), QStringLiteral("previews")}), 0);
+        QCOMPARE(out, QStringLiteral("false\n"));
+        QCOMPARE(run({QStringLiteral("get"), QStringLiteral("previewDelay")}), 0);
+        QCOMPARE(out, QStringLiteral("800\n"));
+    }
     void defaultsAndSanitising() {
         QTemporaryDir d;
         const QString p = d.path() + QStringLiteral("/dock.json");

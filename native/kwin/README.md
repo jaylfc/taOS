@@ -233,6 +233,13 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
 - **Not covered**: an app inside an app group container (not a site app) talks to that container's own session bus
   (`appgroups.cpp` starts one per group), so its inhibit does not reach this service until that bus is bridged.
 
+## Window ids and pictures for the dock
+
+`taos-window list --json` also gives each window's `uuid` (KWin's own id, what `org.kde.KWin.ScreenShot2` is asked
+by) and `no_capture` (KWin's `excludeFromCapture`, false on versions without it). The dock's window previews ask
+`ScreenShot2` for pictures, which KWin allows only to a program named by a grant file. No such grant ships for
+`taos-dock` yet, so the previews show app icons.
+
 ## Screensaver program (`grants/my.taos.saver.desktop`)
 
 The screensaver's picture is drawn by `taos-saver-host` (source in `native/scene/`), installed by

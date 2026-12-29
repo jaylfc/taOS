@@ -442,7 +442,8 @@ def contract_list(state):
         desks = w.get("desktops") or []
         ws = cur if w.get("all_desktops") or not desks else desks[0]
         out.append({
-            "id": int_id(w["uuid"]), "app_id": w.get("res_class") or w.get("app_id", ""), "title": w.get("title", ""),
+            "id": int_id(w["uuid"]), "uuid": w["uuid"], "no_capture": bool(w.get("no_capture", False)),
+            "app_id": w.get("res_class") or w.get("app_id", ""), "title": w.get("title", ""),
             "pid": w.get("pid", 0), "location": w.get("location", ""), "workspace": ws, "focused": w.get("focused", False),
             "minimised": w.get("minimised", False), "floating": True, "fullscreen": w.get("fullscreen", False),
             "full_size": w.get("maximised", False), "output": w.get("output", ""),
