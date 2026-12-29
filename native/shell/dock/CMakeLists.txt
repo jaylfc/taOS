@@ -98,7 +98,11 @@ qt_add_resources(taos-dock dock_resources
         qml/PillSeek.qml
         qml/PillCode.qml
         qml/MetricFace.qml
-        qml/QuickSettings.qml)
+        qml/QuickSettings.qml
+        qml/QsChevron.qml
+        qml/QsActionGlyph.qml
+        qml/QsTile.qml
+        qml/QsAction.qml)
 qt_add_resources(taos-dock dock_bar_resources
     PREFIX /taos/bar
     BASE ${CMAKE_CURRENT_SOURCE_DIR}/../bar
@@ -189,7 +193,8 @@ qt_add_resources(test_dockpill dockpill_dock_resources
         qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml qml/StatusFace.qml qml/PillFace.qml
         qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml qml/PillTransport.qml
         qml/PillTimerText.qml qml/PillTimerStatus.qml qml/PillCard.qml qml/PillSeek.qml qml/PillCode.qml
-        qml/MetricFace.qml qml/QuickSettings.qml)
+        qml/MetricFace.qml qml/QuickSettings.qml
+        qml/QsChevron.qml qml/QsActionGlyph.qml qml/QsTile.qml qml/QsAction.qml)
 qt_add_resources(test_dockpill dockpill_toasts_resources
     PREFIX /taos/toasts
     BASE ${CMAKE_CURRENT_SOURCE_DIR}/../toasts
@@ -218,7 +223,8 @@ qt_add_resources(test_dockcard dockcard_resources
         qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml qml/StatusFace.qml qml/PillFace.qml
         qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml qml/PillTransport.qml
         qml/PillTimerText.qml qml/PillTimerStatus.qml qml/PillCard.qml qml/PillSeek.qml qml/PillCode.qml
-        qml/MetricFace.qml qml/QuickSettings.qml)
+        qml/MetricFace.qml qml/QuickSettings.qml
+        qml/QsChevron.qml qml/QsActionGlyph.qml qml/QsTile.qml qml/QsAction.qml)
 target_link_libraries(test_dockcard PRIVATE taosdock_core taosbar_core taospilld_core taosplugins_core LayerShellQt::Interface Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)
 target_include_directories(test_dockcard PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../bar/tests ${CMAKE_CURRENT_SOURCE_DIR}/../pilld/tests)
 target_compile_definitions(test_dockcard PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" TAOS_DBUS_DAEMON="dbus-daemon")
