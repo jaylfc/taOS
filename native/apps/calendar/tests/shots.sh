@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Offscreen renders of the real taos-calendar executable against the fake controller.
-#   shots.sh <build dir> <out dir> [theme ...]      (default theme: graphite)
+#   shots.sh <build dir> <out dir> [theme ...]      (default theme: graphite; also graphite-ice, graphite-mono, graphite-warm)
 # The conflict and editor states need a press: tst_calendar_changes saves them when TAOS_SHOT_DIR is set.
 set -euo pipefail
 B=$1; OUT=$2; shift 2
@@ -47,9 +47,8 @@ for theme in $THEMES; do for variant in dark light; do
   shot "empty-412-$p" 412x915
   rm -f "$XDG_RUNTIME_DIR/taos/session"
   shot "signed-out-1440-$p" 1440x900
-  d=$(mktemp -d)
-  env -u TAOS_URL TAOS_SHOT_DIR="$d" "$B/calendar/tests/tst_calendar_changes" aConflictSaysSoAndKeepsWhatWasTyped createInTheEditorThenDeleteAndUndo >"$OUT/states-$p.log" 2>&1 || echo "state shots failed"
-  for f in "$d"/*.png; do [ -e "$f" ] && mv "$f" "$OUT/$(basename "${f%.png}")-$p.png"; done
-  rmdir "$d"
 done; done
+# pictures from the change tests: the test host does not apply a theme, so there is one of each
+TAOS_SHOT_DIR="$OUT" env -u TAOS_URL "$B/calendar/tests/tst_calendar_changes" aConflictSaysSoAndKeepsWhatWasTyped \
+  createInTheEditorThenDeleteAndUndo >"$XDG_RUNTIME_DIR/states.log" 2>&1 || echo "state shots failed"
 ls "$OUT"/*.png | wc -l
