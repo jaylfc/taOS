@@ -12,13 +12,14 @@ namespace Taos::Pilld {
 
 int priorityFor(PillKind kind) {
     switch (kind) {
-    // A question waits until it is answered, so what lasts only seconds or minutes is shown over it.
+    // A question waits until it is answered, so it must hide nothing: a code and a level are shown over it, and of
+    // a question, a message and a finished timer the newest is on top (PillStore::orderedItems).
     case PillKind::Code:         return 120;
     case PillKind::Volume:       return 110;
     case PillKind::Brightness:   return 110;
     case PillKind::Question:     return 100;
-    case PillKind::TimerEnd:     return 70;
-    case PillKind::Notification: return 60;
+    case PillKind::TimerEnd:     return 100;
+    case PillKind::Notification: return 100;
     case PillKind::Media:        return 50;
     case PillKind::Privacy:      return 40;
     case PillKind::Timer:        return 30;

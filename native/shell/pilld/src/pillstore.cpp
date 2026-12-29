@@ -260,6 +260,11 @@ QString PillStore::consumeCode(const QString &id) {
     auto it = m_items.find(id);
     if (it == m_items.end() || it->kind != PillKind::Code) return {};
     const QString code = it->code;
+    const QString message = u"notify:%1"_s.arg(it->notifyId);
+    if (m_items.value(message).kind == PillKind::Notification) {
+        cancelTimer(message); // it brought the code and has nothing more to say; a question still wants its answer
+        m_items.remove(message);
+    }
     remove(id);
     return code;
 }

@@ -268,6 +268,19 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(d.pill->kind(), u"question"_s, 3000);
     }
 
+    void a_message_is_seen_while_a_question_waits_and_the_question_comes_back() {
+        Desk d;
+        UP(d);
+        const quint32 id = d.ask(901, u"a"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(d.pill->notifyId(), id, 3000);
+        d.appNotifies(7, u"Anna"_s, u"Lunch at one?"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(d.pill->kind(), u"notification"_s, 3000);
+        d.expire();
+        QTRY_COMPARE_WITH_TIMEOUT(d.pill->notifyId(), id, 3000);
+        d.click(u"pillAction:approve"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(d.r.fake.get(u"/api/decisions/a"_s)[u"status"_s].toString(), u"answered"_s, 5000);
+    }
+
     void an_app_that_takes_its_notification_back_takes_the_code_too() {
         Desk d;
         UP(d);

@@ -3,11 +3,12 @@
 Headless session D-Bus daemon (`my.taos.Pilld`, `/my/taos/Pilld`, `my.taos.Pilld1`) owning the single ordered list of pill items shared by the dock, lock screen, web and phone faces.
 
 ## Priority order
-`code > volume / brightness (1.5 s) > question > timer end > notification > media > privacy > timer`
+`code > volume / brightness (1.5 s) > question, notification, timer end (the newest) > media > privacy > timer`
 
 A question stays until it is closed, so what lasts only seconds (volume, brightness) or two minutes at most (a login
-code) is shown over it; the question comes back afterwards. While a question waits, the timer end, notifications,
-media and the privacy item stay behind it, and the music and timer card does not open.
+code) is shown over it. A question, a message and a finished timer share one place and the newest is on top: a message
+that comes while a question waits is seen for its normal time, then the question comes back. Media, the privacy item
+and a running timer stay behind a question, and the music and timer card does not open.
 
 ## Security and privacy rules
 - **Lock screen gate**: Fails closed via `Taos::Pairing::LockWatch` (`org.freedesktop.ScreenSaver`). While locked, only `volume` and `media` playback state (`playing`, `canControl`) are exposed; no names, titles, artists, art URLs, codes, or questions are returned, and `ConsumeCode`, `Dismiss`, `InvokeAction` and `Reply` are refused (`PeekCode` returns nothing).
@@ -48,8 +49,8 @@ quarter of a second later. Otherwise the code stays and the pill says "Could not
 it refuses, which is what that check sees (read in KWin 6.3's source, not yet seen on a running desktop).
 
 A code outlives its pop-up: when the pop-up's time runs out, `taos-notifyd` calls `ExpireNotification(id)`, which
-drops the message and keeps the code until it is copied or its 2 minutes are over. `CloseNotification(id)` (the
-person dismissed it, or the app took it back) drops both.
+drops the message and keeps the code until it is copied or its 2 minutes are over. `ConsumeCode(id)` takes the code's own
+message off the pill too. `CloseNotification(id)` (the person dismissed it, or the app took it back) drops both.
 
 ## Keyboard and closing the card
 
