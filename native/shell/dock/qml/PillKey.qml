@@ -52,7 +52,7 @@ Rectangle {
             text: key.label
             textFormat: Text.PlainText
             font.family: Theme.fontStack
-            font.pixelSize: Math.max(11, Math.round(Theme.fontSize * 14 / 13))
+            font.pixelSize: Math.max(Dock.minText, 11, Math.round(Theme.fontSize * 14 / 13))
             font.weight: Font.DemiBold
             color: key.fg
         }

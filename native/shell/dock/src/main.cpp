@@ -52,8 +52,10 @@ int main(int argc, char **argv) {
                "       taos-dock zone add <zone> <item> [position]    system: apps search overview notifications; custom: downloads clock\n"
                "       taos-dock zone remove <zone> <item>\n"
                "       taos-dock reveal | hide | toggle | focus | menu   (to the running dock; focus is for Super+D, menu opens the dock's own menu)\n"
+               "       taos-dock preview size <px> | magnify <level> | end   show it on the running dock without writing it\n"
                "       taos-dock activate <key>                       click an item: system:search, custom:downloads, a desktop id, win:<id>\n"
-               "keys: position (bottom|left|right) attached autohide size (small|medium|large) magnify hideInTiling outputs (primary|all)\n"
+               "keys: position (bottom|left|right) attached autohide size (20..64, small, medium, large)\n"
+               "      magnify (true|false|0..100) hideInTiling outputs (primary|all)\n"
                "      gap (0..24|default) zoneStyle (theme|pills|dividers|gaps)\n"
                "The setting is ~/.config/taos/dock.json; a running dock follows changes at once.\n");
         return 0;

@@ -15,6 +15,9 @@
 #include "dockstripmenu.h"
 #include "pillclient.h"
 
+// The pill's width follows the dock, but only half as far below 28 px: its text stops at 10 px and needs the room.
+static double pillScale(double k) { return std::max(k, (k + 1) / 2); }
+
 void DockController::setThemeStyle(const QString &dockZones, bool cells) {
     if (dockZones == m_themeZones && cells == m_cells) return;
     m_themeZones = dockZones;
@@ -90,15 +93,17 @@ int halvesForPx(int px, int nominalCell, bool vertical) {
 
 int dockItemHalves(const QString &iid, int statusHalves, int agentsSquares, bool agentsCompact,
                    int nominalCell, bool vertical) {
+    // the island widths are drawn for a 32 px cell (a 28 px icon)
+    const auto wide = [&](int px) { return halvesForPx(int(std::lround(px * nominalCell / 32.0)), nominalCell, vertical); };
     if (iid == QLatin1String("clock")) return 3;
     if (iid == QLatin1String("status")) return statusHalves;
     if (iid == QLatin1String("agents")) {
-        return halvesForPx(agentsCompact ? 28 : (110 + agentsSquares * 12), nominalCell, vertical);
+        return wide(agentsCompact ? 28 : (110 + agentsSquares * 12));
     }
-    if (iid == QLatin1String("cpu")) return halvesForPx(122, nominalCell, vertical);
-    if (iid == QLatin1String("memory")) return halvesForPx(132, nominalCell, vertical);
-    if (iid == QLatin1String("limits")) return halvesForPx(26, nominalCell, vertical);
-    if (iid == QLatin1String("disk")) return halvesForPx(112, nominalCell, vertical);
+    if (iid == QLatin1String("cpu")) return wide(122);
+    if (iid == QLatin1String("memory")) return wide(132);
+    if (iid == QLatin1String("limits")) return wide(26);
+    if (iid == QLatin1String("disk")) return wide(112);
     return 2;
 }
 }  // namespace
@@ -128,12 +133,13 @@ void DockController::syncMetricsFold() {
         return;
     }
 
-    const int nominalIcon = DockLayout::iconFor(m_settings.size());
+    const int nominalIcon = m_settings.sizePx();
+    const double kn = nominalIcon / 28.0;   // fixed widths below are for a 28 px icon
     const int nominalCell = int(std::lround(nominalIcon * 32.0 / 28.0));
     const int nominalCross = int(std::lround(nominalIcon * 20.0 / 28.0)) * 2;
     const int avail = m_output.width() - 16 - 40;   // screen width minus margins and side shadow room
     const QString style = DockZones::effectiveStyle(m_settings.zoneStyle(), m_themeZones, m_cells);
-    const int statusReqPx = 92 + (m_statusBtOn ? 28 : 0) + (m_statusBatteryPresent ? 62 : 0);
+    const int statusReqPx = int(std::lround((92 + (m_statusBtOn ? 28 : 0) + (m_statusBatteryPresent ? 62 : 0)) * kn));
     const int statusHalves = std::max(3, halvesForPx(statusReqPx, nominalCell, false));
     const int agentsSquares = m_metrics ? std::min(int(m_metrics->agentStates().size()), DockMetrics::kMaxAgentSquares) : 0;
 
@@ -164,12 +170,13 @@ void DockController::syncMetricsFold() {
         probe.position = m_settings.position();
         probe.attached = m_settings.attached();
         probe.autohide = effectiveAutohide();
-        probe.size = m_settings.size();
+        probe.size = QString::number(nominalIcon);
         probe.magnify = m_settings.magnify();
+        probe.magnifyLevel = m_settings.magnifyLevel();
         probe.gap = DockLayout::resolveGap(m_settings.gap());
         probe.output = m_output;
         probe.zoneStyle = m_cells ? QStringLiteral("cells") : style;
-        probe.pillWidthPx = m_pillWidthPx;
+        probe.pillWidthPx = m_pillExpanded ? m_pillWidthPx : int(std::lround(m_pillWidthPx * pillScale(kn)));
         probe.pillExtraCross = m_pillExpanded ? std::max(0, m_pillHeightPx - nominalCross) : 0;
         probe.zones = beforeMetrics;
         for (const QString &mid : candidate)
@@ -209,16 +216,17 @@ void DockController::zoneInput(LayoutInput *in) {
     m_zoneStyle = style;
     in->zoneStyle = m_cells ? QStringLiteral("cells") : style;
     const bool vertical = m_settings.position() == QLatin1String("left") || m_settings.position() == QLatin1String("right");
-    const int nominalIcon = DockLayout::iconFor(m_settings.size());
+    const int nominalIcon = m_settings.sizePx();
+    const double kn = nominalIcon / 28.0;   // fixed widths below are for a 28 px icon
     const int nominalCell = int(std::lround(nominalIcon * 32.0 / 28.0));
     const int nominalCross = int(std::lround(nominalIcon * 20.0 / 28.0)) * 2;
-    const int statusReqPx = 92 + (m_statusBtOn ? 28 : 0) + (m_statusBatteryPresent ? 62 : 0);
+    const int statusReqPx = int(std::lround((92 + (m_statusBtOn ? 28 : 0) + (m_statusBatteryPresent ? 62 : 0)) * kn));
     const int statusHalves = vertical ? 2 : std::max(3, halvesForPx(statusReqPx, nominalCell, vertical));
     const int agentsSquares = m_metrics ? std::min(int(m_metrics->agentStates().size()), DockMetrics::kMaxAgentSquares) : 0;
     const auto &items = m_model.items();
     in->pillZoneIndex = -1;
     in->roundZoneIndex = -1;
-    in->pillWidthPx = m_pillWidthPx;
+    in->pillWidthPx = m_pillExpanded ? m_pillWidthPx : int(std::lround(m_pillWidthPx * pillScale(kn)));   // the open card is a panel: as drawn
     in->pillExtraCross = (!vertical && m_pillExpanded) ? std::max(0, m_pillHeightPx - nominalCross) : 0;
     const QVector<DockModel::ZoneRun> runs = m_model.zoneRuns();
     for (int zi = 0; zi < runs.size(); ++zi) {
