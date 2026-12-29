@@ -129,3 +129,28 @@ async def test_a_worker_that_was_off_is_not_updated_by_a_job_that_has_ended(farm
         assert await off.beat() is None and off.orders == []
         job = await _job(farm, job_id, "completed")
         assert job["skipped"] == ["off"] and job["updated"] == ["one"] and job["total_targets"] == 1
+
+
+async def test_a_plan_that_is_going_is_only_given_back_when_it_does_what_was_asked(farm_factory, repo):
+    """The whole cluster is being updated: this route never hands that plan out as its own."""
+    async with farm_factory(current=True) as farm:
+        one = await farm.worker("one", load=0.1)
+        two = await farm.worker("two", load=0.9)
+        assert (await farm.press()).status_code == 202
+        got = await farm.client.post(URL)
+        assert got.status_code == 409 and got.json()["code"] == "other_update_going", got.text
+        await one.update_well()
+        await two.update_well()
+        await farm.until_plan("done")
+
+
+async def test_a_second_press_gives_back_the_same_job(farm_factory, repo):
+    async with farm_factory(current=True) as farm:
+        one = await farm.worker("one")
+        job_id = (await farm.client.post(URL)).json()["job_id"]
+        assert (await farm.client.post(URL)).json()["job_id"] == job_id
+        await farm.worker("new")   # not in that plan: the job would never update it
+        got = await farm.client.post(URL)
+        assert got.status_code == 409 and got.json()["code"] == "other_update_going"
+        await one.update_well()
+        await _job(farm, job_id, "completed")

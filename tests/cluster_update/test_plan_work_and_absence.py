@@ -172,3 +172,60 @@ async def test_a_worker_removed_from_the_cluster_is_left_out(farm_factory, repo)
         assert removed.status_code == 200, removed.text
         await farm.until("gone", "left out")
         await farm.until_plan("done")
+
+
+async def test_a_step_that_cannot_be_saved_does_not_keep_the_worker_from_work(farm_factory, repo, monkeypatch):
+    async with farm_factory(current=True) as farm:
+        one = await farm.worker("one")
+        updates, manager = farm.app.state.cluster_updates, farm.app.state.cluster_manager
+        real, tried = updates.start_step, []
+
+        async def full(*_a, **_k):
+            tried.append("one" in manager.update_holds)
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(updates, "start_step", full)
+        await farm.press()
+        for _ in range(250):
+            if tried:
+                break
+            await asyncio.sleep(0.02)
+        await asyncio.sleep(0)
+        assert tried and all(tried), "it was held at that moment"
+        assert "one" not in manager.update_holds
+        assert manager.get_worker("one").status == "online"
+        monkeypatch.setattr(updates, "start_step", real)   # control: later it goes on
+        monkeypatch.setattr(updates, "interval", 0.02)
+        await one.update_well()
+
+
+async def test_a_listener_that_fails_does_not_undo_a_saved_step(farm_factory, repo, monkeypatch):
+    async with farm_factory(current=True) as farm:
+        one = await farm.worker("one")
+
+        async def breaks(_event):
+            raise RuntimeError("no listener")
+
+        monkeypatch.setattr(farm.app.state.event_bus, "broadcast", breaks)
+        await farm.press()
+        await one.update_well()
+        await farm.until("one", "done")
+
+
+async def test_draining_cannot_be_cancelled_during_the_update(farm_factory, repo):
+    async with farm_factory(current=True) as farm:
+        one = await farm.worker("one")
+        manager = farm.app.state.cluster_manager
+        url = "/api/cluster/workers/one/cancel-drain"
+        await farm.press()
+        await one.take(await one.order())
+        got = await farm.client.post(url)
+        assert got.status_code == 409 and "update" in got.json()["error"]
+        assert manager.get_worker("one").status == "draining"
+        assert manager.get_workers_for_capability("chat") == [], "work would go to it before its check"
+        await one.come_back(repo.target)
+        await farm.until("one", "done")
+        # control: outside an update it can be cancelled as before
+        await manager.drain_worker("one", graceful=True)
+        assert (await farm.client.post(url)).status_code == 200
+        assert manager.get_worker("one").status == "online"

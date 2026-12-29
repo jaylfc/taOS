@@ -119,7 +119,8 @@ async def update_all_workers(request: Request):
     """A plan with the workers only, brought to the version this controller runs.
 
     Answers 202 with a ``job_id`` at once; poll the job below. One worker at a
-    time; after a failure no further worker is touched.
+    time; after a failure no further worker is touched. Pressed again while it
+    goes, it gives back the same job; 409 when another update is going.
     """
     ok, err = _require_admin(request)
     if not ok:
@@ -132,10 +133,16 @@ async def update_all_workers(request: Request):
         return JSONResponse({"updated": [], "failed": [], "skipped": skipped, "total_targets": 0,
                              "message": "No online remote workers to update"}, status_code=202)
     try:
-        plan, _made = await updates.begin("workers", _who(request), detail={"skipped": skipped},
-                                          only={w.name for w in targets})
+        plan, made = await updates.begin("workers", _who(request), detail={"skipped": skipped},
+                                         only={w.name for w in targets})
     except Refused as exc:
         return _refused(exc)
+    # Another update may be going already. It is this job only when it is one of the
+    # workers alone and has every one of them that was asked for.
+    if not made and (plan["scope"] != "workers"
+                     or not {w.name for w in targets} <= {s["name"] for s in plan["steps"]}):
+        return JSONResponse({"error": "Another update is already going. Look at it in Settings, Software update.",
+                             "code": "other_update_going"}, status_code=409)
     return JSONResponse({"job_id": plan["id"], "status": "running"}, status_code=202)
 
 

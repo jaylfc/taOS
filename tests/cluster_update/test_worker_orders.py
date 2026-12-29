@@ -243,3 +243,51 @@ async def test_under_an_order_it_never_says_that_it_takes_work(agent, steps, com
     await su.run_full_update("origin/master", "http://controller.invalid:1", agent, agent._state_dir,
                              graceful=False, commit=commit)
     assert [s["status"] for s in agent.sent] == said
+
+
+@pytest.mark.parametrize("ended", [False, True])
+async def test_an_order_is_not_runnable_before_its_start_is_kept(agent, monkeypatch, ended):
+    """The last write of the start fails: nothing may run that a restart would run again."""
+    ran, real, writes = [], update_requests.atomic_write_text, []
+
+    async def update(**kw):
+        ran.append(kw["commit"])
+        return {"ok": True}
+
+    def full_at_the_start(path, text, *a, **k):
+        writes.append(path)
+        if '"started": true' in text:
+            raise OSError(28, "No space left on device")
+        real(path, text, *a, **k)
+
+    monkeypatch.setattr(su, "run_full_update", update)
+    monkeypatch.setattr(update_requests, "atomic_write_text", full_at_the_start)
+    agent.answer = {"generation": 1, "update_request": order()}
+    assert await agent.heartbeat() == 200
+    assert len(writes) >= 3, "the start was really tried"
+    assert await agent._check_update_trigger() is False and ran == []
+    monkeypatch.setattr(update_requests, "atomic_write_text", real)   # there is room again
+    if ended:   # the same order comes again with the next heartbeat instead of from the disk
+        await agent.heartbeat()
+    assert await agent._check_update_trigger() is True
+    (agent._state_dir / "update-trigger.claimed.json").unlink(missing_ok=True)   # carried out, its end was lost
+    assert await agent._check_update_trigger() is False
+    assert ran == ["a" * 40], "exactly once"
+
+
+async def test_a_stop_right_after_the_start_was_kept_loses_nothing(agent, monkeypatch):
+    ran, real = [], update_requests.durable_replace
+
+    async def update(**kw):
+        ran.append(kw["commit"])
+        return {"ok": True}
+
+    def stops(*_a):
+        raise OSError(5, "stopped here")
+
+    monkeypatch.setattr(su, "run_full_update", update)
+    monkeypatch.setattr(update_requests, "durable_replace", stops)
+    assert not await update_requests.take(agent._state_dir, order(), "one", KEY)
+    monkeypatch.setattr(update_requests, "durable_replace", real)
+    assert await agent._check_update_trigger() is True
+    assert ran == ["a" * 40]

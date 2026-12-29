@@ -173,9 +173,13 @@ class ClusterUpdates:
         from tinyagentos.events import SystemEvent
 
         bus = getattr(self.app.state, "event_bus", None)
-        if bus is not None:
+        if bus is None:
+            return
+        try:   # the change is saved by now: a listener that fails must not make it look undone
             await bus.broadcast(SystemEvent(kind="updates.plan.changed", source="system", targets=["broadcast"],
                                             payload={"plan_id": plan_id}))
+        except Exception:
+            logger.exception("cluster update: the change of plan %s could not be announced", plan_id)
 
     # -- what a worker says ------------------------------------------------------
     async def heartbeat(self, body) -> dict | None:

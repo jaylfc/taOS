@@ -1176,16 +1176,15 @@ class ClusterManager:
         }
 
     async def cancel_drain(self, name: str) -> dict:
-        """Cancel an in-progress drain and return the worker to online.
-
-        Only works when the worker is in ``"draining"`` status and has
-        not yet been marked offline.
-        """
+        """Back to online; only from ``"draining"``, and not during an update."""
         worker = self._workers.get(name)
         if worker is None:
             return {"worker": name, "error": "worker not found"}
         if worker.status != "draining":
             return {"worker": name, "error": f"worker is not draining (status={worker.status})"}
+        if name in self.update_holds:   # the update frees it itself, before it calls this
+            return {"worker": name, "code": "update_held",
+                    "error": "This worker is being updated. It takes work again when the update has checked it."}
         worker.status = "online"
         logger.info("Worker '%s' drain cancelled — back online", name)
 

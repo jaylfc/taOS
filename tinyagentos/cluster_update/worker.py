@@ -77,14 +77,17 @@ async def begin(updates, plan: dict, step: dict) -> None:
     # No new work until the check is over. Held before the row is saved: a stop
     # right after it frees the worker, and nothing may hold it again then.
     await updates.hold(step["name"])
-    taken = await updates.start_step(
-        step, state=FINISHING, reason="", running=report.commit,
-        from_commit=step["from_commit"] if again and report.commit == plan["target"] else report.commit,
-        started_at=now, since=now, detail={
-            **({"again": True} if again else {}), "boot": report.boot,
-            "services": step["detail"]["services"] if again else sorted(report.services)})
-    if not taken:
-        await updates.free(step["name"])
+    taken = False
+    try:
+        taken = await updates.start_step(
+            step, state=FINISHING, reason="", running=report.commit,
+            from_commit=step["from_commit"] if again and report.commit == plan["target"] else report.commit,
+            started_at=now, since=now, detail={
+                **({"again": True} if again else {}), "boot": report.boot,
+                "services": step["detail"]["services"] if again else sorted(report.services)})
+    finally:   # also when the row could not be saved: it is not in hand, so it goes on working
+        if not taken:
+            await updates.free(step["name"])
 
 
 async def on_heartbeat(updates, plan: dict, step: dict) -> dict | None:

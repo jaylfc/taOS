@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
-from tinyagentos.atomic_io import atomic_write_text
+from tinyagentos.atomic_io import atomic_write_text, durable_replace
 from tinyagentos.cluster_update.machine import machine_mark
 from tinyagentos.cluster_update.orders import check
 
@@ -26,6 +26,8 @@ logger = logging.getLogger(__name__)
 
 REQUEST_FILE = "update-request.json"
 TRIGGER_FILE = "update-trigger.json"
+#: The trigger while its start is not on disk yet: nothing runs it under this name.
+WAITING_FILE = "update-trigger.waiting.json"
 #: One value per start of the worker: the controller sees a restart by it.
 BOOT = uuid.uuid4().hex
 
@@ -83,15 +85,17 @@ def _under_way(state_dir: Path) -> bool:
 
 
 def _start(state_dir: Path, kept: dict) -> None:
-    """Keep the order, then its trigger: a stop in between is found by ``recover``.
-    "started" is written last, so an order that ran is never taken for a new one."""
+    """Keep the order, then its trigger under a name nothing runs, then "started".
+    Only then does the trigger get its real name: an order that ran is always known
+    as started, and a stop anywhere in between is found by ``recover``."""
     atomic_write_text(state_dir / REQUEST_FILE, json.dumps(kept))
     _unsaved.pop(state_dir, None)
     # graceful false: the controller sends the order only when no work is left.
-    atomic_write_text(state_dir / TRIGGER_FILE, json.dumps(
+    atomic_write_text(state_dir / WAITING_FILE, json.dumps(
         {"target_ref": f"origin/{kept['branch']}", "commit": kept["commit"], "graceful": False,
          "requested_by": "controller"}))
     atomic_write_text(state_dir / REQUEST_FILE, json.dumps({**kept, "started": True}))
+    durable_replace(state_dir / WAITING_FILE, state_dir / TRIGGER_FILE)
 
 
 def _well_formed(order: dict) -> bool:
@@ -145,6 +149,9 @@ def _left_open(state_dir: Path) -> dict | None:
 def _recover(state_dir: Path) -> None:
     state_dir, kept = Path(state_dir), _left_open(state_dir)   # looked at again, behind every earlier write
     if kept is None:
+        return
+    if kept.get("started") and (state_dir / WAITING_FILE).exists():   # stopped right before it could run
+        durable_replace(state_dir / WAITING_FILE, state_dir / TRIGGER_FILE)
         return
     if kept.get("started"):   # never run it a second time on a guess
         finish(state_dir, "failed", "how the update ended could not be kept")

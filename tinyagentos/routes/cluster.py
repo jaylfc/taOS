@@ -1731,7 +1731,7 @@ async def cancel_drain(request: Request, name: str):
     cluster = request.app.state.cluster_manager
     result = await cluster.cancel_drain(name)
     if "error" in result:
-        return JSONResponse(result, status_code=404)
+        return JSONResponse(result, status_code=409 if result.get("code") == "update_held" else 404)
     return result
 
 
@@ -1818,8 +1818,7 @@ async def _do_single_worker_update_locked(cluster, worker) -> dict:
         # update was never delivered. Cancel the drain so it keeps serving.
         drain_cancelled = False
         try:
-            await cluster.cancel_drain(name)
-            drain_cancelled = True
+            drain_cancelled = "error" not in (await cluster.cancel_drain(name) or {})
         except Exception:
             logger.exception("cancel_drain('%s') raised after ConnectError", name)
         return {
@@ -1833,8 +1832,7 @@ async def _do_single_worker_update_locked(cluster, worker) -> dict:
         # error: real failure, cancel drain so worker can still serve traffic.
         drain_cancelled = False
         try:
-            await cluster.cancel_drain(name)
-            drain_cancelled = True
+            drain_cancelled = "error" not in (await cluster.cancel_drain(name) or {})
         except Exception:
             logger.exception("cancel_drain('%s') raised after deploy failure", name)
         return {

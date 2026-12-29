@@ -1612,7 +1612,10 @@ controller's own computer is one row with it) and `request.state` (`accepted`,
 `POST /api/cluster/workers/update-all` and `GET .../update-all/{job_id}` answer
 as before and are now a plan with the workers only, up to the commit the
 controller runs. New there: a failure ends the job, later workers are not
-touched. `taosctl update all | status | retry | leave-out | stop` wraps the plan.
+touched, and `409` with `other_update_going` when an update is going that is not
+this job (the whole cluster, or without a worker that is online now).
+`POST /api/cluster/workers/{name}/cancel-drain` answers `409` with `update_held`
+for a worker the update has in hand. `taosctl update all | status | retry | leave-out | stop` wraps the plan.
 
 ## Lock-screen feed (`/api/cluster/lock-feed`, temporary until P3 sync)
 
