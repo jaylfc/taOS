@@ -43,6 +43,7 @@ public:
                           const QString &body, const QStringList &actions, bool isQuestion,
                           const QString &appKey = QString(), const QString &urgency = QStringLiteral("normal"));
     void closeNotification(quint32 notifyId);
+    void expireNotification(quint32 notifyId);
     void pushMedia(const QString &playerId, const QString &title, const QString &artist,
                    const QString &artUrl, bool playing, bool canControl);
     void clearMedia(const QString &playerId);
@@ -106,6 +107,7 @@ public Q_SLOTS:
         m_svc->pushNotification(notifyId, appName, title, body, actions, isQuestion, appKey, urgency);
     }
     void CloseNotification(quint32 notifyId) { m_svc->closeNotification(notifyId); }
+    void ExpireNotification(quint32 notifyId) { m_svc->expireNotification(notifyId); }
     void PushMedia(const QString &playerId, const QString &title, const QString &artist,
                    const QString &artUrl, bool playing, bool canControl) {
         m_svc->pushMedia(playerId, title, artist, artUrl, playing, canControl);

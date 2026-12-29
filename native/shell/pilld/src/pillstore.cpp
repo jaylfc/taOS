@@ -191,6 +191,10 @@ void PillStore::closeNotification(quint32 notifyId) {
     if (dirty) Q_EMIT changed();
 }
 
+void PillStore::expireNotification(quint32 notifyId) {
+    remove(u"notify:%1"_s.arg(notifyId));
+}
+
 void PillStore::pushMedia(const QString &playerId, const QString &title, const QString &artist,
                           const QString &artUrl, bool playing, bool canControl, const QString &sender) {
     PillItem it;

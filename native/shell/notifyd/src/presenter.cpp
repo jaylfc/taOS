@@ -67,7 +67,7 @@ PresenterHub::PresenterHub(QObject *parent)
     connect(&m_pilldWatch, &QDBusServiceWatcher::serviceOwnerChanged, this,
             [this](const QString &, const QString &, const QString &newOwner) { refreshPilldOwner(newOwner); });
     // Single place for all four ways a notification ends (kMaxLive eviction, appClosed, close, closeExternal).
-    connect(this, &PresenterHub::hidden, this, [this](quint32 id, quint32) { closeInPilld(id); });
+    connect(this, &PresenterHub::hidden, this, [this](quint32 id, quint32 reason) { closeInPilld(id, reason); });
 }
 
 bool PresenterHub::attach(const QDBusConnection &bus)
@@ -174,8 +174,10 @@ void PresenterHub::insert(quint32 id, const Live &l)
 bool PresenterHub::appClosed(const QString &sender, quint32 id)
 {
     const auto it = m_live.constFind(id);
-    if (it == m_live.constEnd())
+    if (it == m_live.constEnd()) {
+        closeInPilld(id, 3); // a code kept after its pop-up ran out goes when the app takes it back
         return true; // not on screen (expired, dismissed, or never shown): the close is still the app's to report
+    }
     if (it->external || (!sender.isEmpty() && it->sender != sender))
         return false;
     m_live.erase(it);

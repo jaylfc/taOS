@@ -87,7 +87,7 @@ private:
     void toApp(const QString &sender, const QString &signal, const QVariantList &args);
     void toPresenter(const QString &signal, const QVariantList &args);
     void pushToPilld(quint32 id, const Live &l);
-    void closeInPilld(quint32 id);
+    void closeInPilld(quint32 id, quint32 reason);
     void refreshPilldOwner(const QString &newOwner);
     void close(quint32 id, quint32 reason);
 

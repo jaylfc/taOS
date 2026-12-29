@@ -44,7 +44,7 @@ void PresenterHub::pushToPilld(quint32 id, const Live &l)
             encodedActions << (key + QLatin1Char('\t') + (label.isEmpty() ? key : label));
         }
     }
-    const bool isQuestion = (l.external && (!encodedActions.isEmpty() || l.inlineReply)) || l.inlineReply;
+    const bool isQuestion = l.json[u"question"_s].toBool() || (l.external && (!encodedActions.isEmpty() || l.inlineReply)) || l.inlineReply;
     const QString appName = l.json[u"app"_s].toString();
     QString appKey = l.json[u"app_key"_s].toString();
     if (appKey.isEmpty()) appKey = appName.toLower();
@@ -56,10 +56,12 @@ void PresenterHub::pushToPilld(quint32 id, const Live &l)
     m_bus.asyncCall(pm);
 }
 
-void PresenterHub::closeInPilld(quint32 id)
+void PresenterHub::closeInPilld(quint32 id, quint32 reason)
 {
     if (!m_bus.isConnected() || m_pilldUnique.isEmpty()) return;
-    QDBusMessage pm = QDBusMessage::createMethodCall(m_pilldUnique, u"/my/taos/Pilld"_s, u"my.taos.Pilld1"_s, u"CloseNotification"_s);
+    // A pop-up whose time ran out (1) folds away: a login code it carried stays in the pill until it is copied.
+    QDBusMessage pm = QDBusMessage::createMethodCall(m_pilldUnique, u"/my/taos/Pilld"_s, u"my.taos.Pilld1"_s,
+                                                     reason == 1 ? u"ExpireNotification"_s : u"CloseNotification"_s);
     pm.setArguments({id});
     m_bus.asyncCall(pm);
 }

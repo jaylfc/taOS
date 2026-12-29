@@ -18,6 +18,10 @@ field.
 - Decisions whose full question does not fit the toast body are shown without
   action buttons and open the Decisions app instead.
 
+A decision's toast has no time limit. It leaves every surface of this computer (pill, toast, unread bell row) once the
+decision is answered or withdrawn anywhere, and each shown decision is read again after a reconnect. See "Controller
+feed" in [the shell README](../README.md).
+
 ## How `taos-toasts` shows it
 
 - The button that opens the field says "Note" on a question and "Reply" on a message.

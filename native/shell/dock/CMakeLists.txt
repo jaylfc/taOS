@@ -284,3 +284,13 @@ target_include_directories(test_dockcard PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../
 target_compile_definitions(test_dockcard PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" TAOS_DBUS_DAEMON="dbus-daemon")
 add_test(NAME test_dockcard COMMAND test_dockcard)
 set_tests_properties(test_dockcard PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
+
+# The pill tells the truth: fake controller, notifyd's feed, taos-pilld on a private bus and the drawn pill.
+qt_add_executable(test_dockwaiting tests/test_dockwaiting.cpp)
+target_link_libraries(test_dockwaiting PRIVATE taosdock_core taosbar_core taospilld_core taosnotifyd_core taostoasts_core Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)
+target_include_directories(test_dockwaiting PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../bar/tests ${CMAKE_CURRENT_SOURCE_DIR}/../toasts/src)
+target_compile_definitions(test_dockwaiting PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+    TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_DBUS_DAEMON="dbus-daemon"
+    TAOS_FAKE_CHAT_CONTROLLER="${CMAKE_CURRENT_SOURCE_DIR}/../../apps/messages/tests/fake_chat_controller.py")
+add_test(NAME test_dockwaiting COMMAND test_dockwaiting)
+set_tests_properties(test_dockwaiting PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 150)

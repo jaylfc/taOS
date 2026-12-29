@@ -3,11 +3,15 @@
 Headless session D-Bus daemon (`my.taos.Pilld`, `/my/taos/Pilld`, `my.taos.Pilld1`) owning the single ordered list of pill items shared by the dock, lock screen, web and phone faces.
 
 ## Priority order
-`question > code > volume / brightness (1.5 s) > timer end > notification > media > privacy > timer`
+`code > volume / brightness (1.5 s) > question > timer end > notification > media > privacy > timer`
+
+A question stays until it is closed, so what lasts only seconds (volume, brightness) or two minutes at most (a login
+code) is shown over it; the question comes back afterwards. While a question waits, the timer end, notifications,
+media and the privacy item stay behind it, and the music and timer card does not open.
 
 ## Security and privacy rules
 - **Lock screen gate**: Fails closed via `Taos::Pairing::LockWatch` (`org.freedesktop.ScreenSaver`). While locked, only `volume` and `media` playback state (`playing`, `canControl`) are exposed; no names, titles, artists, art URLs, codes, or questions are returned, and `ConsumeCode`, `Dismiss`, `InvokeAction` and `Reply` are refused (`PeekCode` returns nothing).
-- **Registered faces and caller checks**: Faces register via `RegisterFace()` and must match both the path and `(st_dev, st_ino)` of `/proc/<pid>/exe` inside `/opt/taos/shell/bin`. `ItemsChanged` and `LockedChanged` are sent as targeted D-Bus signals only to registered faces (never broadcast); `GetItems`, `PeekCode`, `ConsumeCode`, `Dismiss`, `InvokeAction` and `Reply` are accepted only from registered faces. After a restart of `taos-pilld`, faces must call `RegisterFace()` again. `PushPrivacy` requires a verified taOS shell caller (checked once per unique bus name and forgotten on disconnect), and tracks a set of active senders per kind so only the sender(s) that set an indicator may clear it. `PushNotification` and `CloseNotification` are accepted only from the owner of `org.freedesktop.Notifications`, and `taos-notifyd` verifies `my.taos.Pilld` once when it appears, remembers its unique bus name, and sends notifications only to that unique name. This check keeps out sandboxed and unknown programs; it is not a wall against a program that already runs with all rights of the same account (such a program could load itself into one of ours).
+- **Registered faces and caller checks**: Faces register via `RegisterFace()` and must match both the path and `(st_dev, st_ino)` of `/proc/<pid>/exe` inside `/opt/taos/shell/bin`. `ItemsChanged` and `LockedChanged` are sent as targeted D-Bus signals only to registered faces (never broadcast); `GetItems`, `PeekCode`, `ConsumeCode`, `Dismiss`, `InvokeAction` and `Reply` are accepted only from registered faces. After a restart of `taos-pilld`, faces must call `RegisterFace()` again. `PushPrivacy` requires a verified taOS shell caller (checked once per unique bus name and forgotten on disconnect), and tracks a set of active senders per kind so only the sender(s) that set an indicator may clear it. `PushNotification`, `ExpireNotification` and `CloseNotification` are accepted only from the owner of `org.freedesktop.Notifications`, and `taos-notifyd` verifies `my.taos.Pilld` once when it appears, remembers its unique bus name, and sends notifications only to that unique name. This check keeps out sandboxed and unknown programs; it is not a wall against a program that already runs with all rights of the same account (such a program could load itself into one of ours).
 - **Login codes**: Extracted locally from notifications only when a strong OTP phrase is adjacent to the number, never logged, masked in the companion notification item, put on the clipboard only when the person presses Copy (see "Login code"), and removed after 2 minutes, on replacement, or on first `ConsumeCode`.
 - **Single notification answer path**: `InvokeAction`, `Reply`, and notification `Dismiss` forward directly to `notifyd` (`my.taos.Notifyd.Presenter1`), which authorizes `taos-pilld` alongside `taos-toasts`; `taos-pilld` keeps an item if `notifyd` refuses the call.
 - **Do Not Disturb and muted apps**: `taos-pilld` follows `~/.config/taos/notifications.json` (`ToastSettings`) live and applies `decide()` from `toasts/src/toast.cpp` to every incoming notification and replacement: muted apps are always dropped (including critical notifications and login codes), Do Not Disturb holds back non-critical notifications while allowing critical ones through, and replacing a shown notification after muting removes the old item (matching `taos-toasts`, where already-shown items finish naturally). Volume, brightness, media, privacy and timers are untouched.
@@ -42,6 +46,10 @@ A face copies with `PeekCode(id)` (registered faces only, nothing while locked),
 marked `x-kde-passwordManagerHint=secret`, and calls `ConsumeCode(id)` only if the clipboard is still its own a
 quarter of a second later. Otherwise the code stays and the pill says "Could not copy". KWin cancels a selection
 it refuses, which is what that check sees (read in KWin 6.3's source, not yet seen on a running desktop).
+
+A code outlives its pop-up: when the pop-up's time runs out, `taos-notifyd` calls `ExpireNotification(id)`, which
+drops the message and keeps the code until it is copied or its 2 minutes are over. `CloseNotification(id)` (the
+person dismissed it, or the app took it back) drops both.
 
 ## Keyboard and closing the card
 

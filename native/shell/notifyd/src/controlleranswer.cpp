@@ -53,13 +53,8 @@ void ControllerFeed::onAction(quint32 id, const QString &key)
     }
     m_pending.insert(id);
     m_http->postJson(u"/api/decisions/"_s + seg(it->decisionId) + u"/answer"_s, {{u"value"_s, key}},
-                     [this, id](int status, const QByteArray &body) {
-        sessionChanged(); // of another account by now: the item is gone and neither call shows anything
-        m_pending.remove(id);
-        if (ok(status))
-            done(id);
-        else
-            failed(id, tr("Could not send your answer (%1). Try again, or open Decisions.").arg(ControllerHttp::reason(status, body)));
+                     [this, id, decisionId = it->decisionId](int status, const QByteArray &body) {
+        answered(id, decisionId, status, body);
     });
 }
 
@@ -108,13 +103,33 @@ void ControllerFeed::onReply(quint32 id, const QString &text)
         payload[u"note"_s] = note;
     m_pending.insert(id);
     m_http->postJson(u"/api/decisions/"_s + seg(it->decisionId) + u"/answer"_s, payload,
-                     [this, id](int status, const QByteArray &body) {
-        sessionChanged();
+                     [this, id, decisionId = it->decisionId](int status, const QByteArray &body) {
+        answered(id, decisionId, status, body);
+    });
+}
+
+void ControllerFeed::answered(quint32 id, const QString &decisionId, int status, const QByteArray &body)
+{
+    sessionChanged(); // of another account by now: the item is gone and nothing below shows anything
+    const QString why = tr("Could not send your answer (%1). Try again, or open Decisions.").arg(ControllerHttp::reason(status, body));
+    if (status != 409) {
         m_pending.remove(id);
         if (ok(status))
             done(id);
         else
-            failed(id, tr("Could not send your answer (%1). Try again, or open Decisions.").arg(ControllerHttp::reason(status, body)));
+            failed(id, why);
+        return;
+    }
+    // Refused as no longer open: if another device was first, the question just goes.
+    m_http->get(u"/api/decisions/"_s + seg(decisionId), [this, id, decisionId, why](int now, const QByteArray &d) {
+        sessionChanged();
+        const QString state = QJsonDocument::fromJson(d).object()[u"status"_s].toString();
+        if (now == 404 || (ok(now) && !state.isEmpty() && state != u"pending"_s)) {
+            closeDecision(decisionId);
+            return;
+        }
+        m_pending.remove(id);
+        failed(id, why);
     });
 }
 

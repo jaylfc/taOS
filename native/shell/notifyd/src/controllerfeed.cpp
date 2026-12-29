@@ -52,6 +52,9 @@ ControllerFeed::ControllerFeed(PresenterHub *hub, const Options &o, QObject *par
     m_chatBackoff = m_o.reconnectMinMs;
     m_chatRetry.setSingleShot(true);
     connect(&m_chatRetry, &QTimer::timeout, this, &ControllerFeed::connectChat);
+    m_recheck.setSingleShot(true);
+    m_recheck.setInterval(m_o.reconnectMaxMs);
+    connect(&m_recheck, &QTimer::timeout, this, &ControllerFeed::reconcile);
 }
 
 ControllerFeed::~ControllerFeed() = default;
@@ -68,7 +71,7 @@ void ControllerFeed::start()
         const double offset = serverNow > 0 ? serverNow - nowS() : 0;
         m_newsSince = (m_lostAt > 0 ? qMax(m_lostAt, nowS() - kMaxGapS) : nowS()) + offset - kReplaySlackS;
         setStreaming(true);
-        withPerson([] {});
+        withPerson([this] { reconcile(); }); // a closing event may have been missed
     });
     connect(m_sse.get(), &SseStream::closed, this, [this] {
         if (m_streaming)
@@ -120,8 +123,13 @@ void ControllerFeed::forget(quint32 id)
 
 void ControllerFeed::onFrame(const QJsonObject &frame)
 {
-    if (sessionChanged() || frame[u"type"_s].toString() != u"notification.added"_s)
+    if (sessionChanged())
         return;
+    const QString type = frame[u"type"_s].toString();
+    if (type != u"notification.added"_s) {
+        onClosing(type, frame[u"payload"_s].toObject()); // whatever its age: closed stays closed
+        return;
+    }
     const QJsonObject row = frame[u"payload"_s].toObject();
     QString key = frame[u"id"_s].toString();
     if (key.isEmpty())
@@ -159,7 +167,7 @@ void ControllerFeed::onNotification(const QJsonObject &row)
         json[u"app"_s] = app;
         json[u"app_key"_s] = source.isEmpty() ? u"taos"_s : source.toLower();
         QVariantMap target;
-        Item item{Item::Plain, {}, {}, json, {}};
+        Item item{Item::Plain, {}, {}, json, {}, row[u"id"_s].toInteger()};
         // A row that is answered in Decisions (a pairing request, an access request) opens it there, not the list.
         if (taos::decisionsTarget(source, data, &target)) {
             item.kind = Item::OpenOnly;
@@ -175,17 +183,34 @@ void ControllerFeed::onNotification(const QJsonObject &row)
     json[u"app"_s] = u"Decisions"_s;
     json[u"app_key"_s] = u"decisions"_s;
     json[u"desktop_entry"_s] = u"my.taos.decisions"_s;
+    if (const qint64 rowId = row[u"id"_s].toInteger()) {
+        m_bellRows[decisionId].append(rowId);
+        if (m_bellRows.size() > kMaxSeen)
+            m_bellRows.erase(m_bellRows.begin());
+    }
+    if (m_closed.contains(decisionId)) {
+        markRead(decisionId); // closed before its row arrived
+        return;
+    }
     // Only a decision that is still pending, of a kind a toast may answer, gets buttons; it is read first.
     const QString message = row[u"message"_s].toString();
     m_http->get(u"/api/decisions/"_s + seg(decisionId),
                 guarded([this, json, data, decisionId, message](int status, const QByteArray &body) {
         Item item{Item::OpenOnly, decisionId, {}, json};
-        if (status == 404)
-            return; // gone, or not this person's
+        if (m_closed.contains(decisionId) || status == 404) {
+            closeDecision(decisionId); // closed while being read, gone, or not this person's
+            return;
+        }
         if (ok(status)) {
             const QJsonObject d = QJsonDocument::fromJson(body).object();
-            if (d[u"status"_s].toString() != u"pending"_s)
-                return; // answered elsewhere already
+            const QString now = d[u"status"_s].toString();
+            if (now != u"pending"_s) {
+                if (!now.isEmpty())
+                    closeDecision(decisionId); // answered elsewhere already
+                return;
+            }
+            // A newer question that replaces an older one: the controller sends no event for the older.
+            closeDecision(d[u"parent_decision_id"_s].toString());
             const QString kind = d[u"metadata"_s].toObject()[u"kind"_s].toString();
             if (d[u"type"_s].toString() == u"approve_deny"_s && !kSessionOnlyKinds.contains(kind)) {
                 QJsonArray options = d[u"options"_s].toArray();
@@ -226,7 +251,9 @@ quint32 ControllerFeed::show(const Item &item, quint32 replaces)
     Item it = item;
     it.json[u"id"_s] = qint64(id);
     it.json[u"location"_s] = location();
-    it.json[u"expire_ms"_s] = -1;
+    const bool question = !it.decisionId.isEmpty();
+    it.json[u"expire_ms"_s] = question ? 0 : -1; // a question waits until it is closed; the rest take the normal time
+    it.json[u"question"_s] = question;
     it.json[u"awaits_answer"_s] = true; // taos-toasts keeps it quiet, its clock stopped, until it is closed or back
     m_items.insert(id, it);
     m_hub->showExternal(id, it.json);

@@ -13,7 +13,7 @@ untouched by this directory.
 | `notifyd/` : `taos-notifyd`, the freedesktop notification server | version 0 (section below) |
 | `pilld/` : `taos-pilld`, the headless pill state daemon (`my.taos.Pilld`) | version 0 ([its README](pilld/README.md)); started by the KWin profile and fed by `taos-notifyd` and `taos-bar` |
 | `piecehost/` : `taos-piece-host`, stands in for a piece that is a script, so that every installed updater sees it running | used by the wallpaper ([its README](piecehost/README.md)) |
-| `dock/` : `taos-dock`, the floating glass island dock | version 0; apps island first on the left, measuring islands (`MetricFace.qml` / `DockMetrics`, sharing `common/stats/localstats.cpp` with the overview desktop at 2 s and controller `GET /api/agents/working` at 15 s with single in-flight guard and `common/lockwatch` fail-closed lock gating, section 6 fold order, AI limits rings from `GET /api/ai-limits`, see "Dock AI limits island"), status island with live quick settings, live pill island (`PillFace.qml` / `PillClient` over `my.taos.Pilld`; music and a timer as in the approved picture: cover, title over artist and bars at rest, and on a press the open card with cover, position bar, the controls the player offers and the timer row `5 min`, `15 min`, `Focus 25`; the card takes keyboard input, position bar included (opened with the mouse, only Escape), and closes on a click elsewhere without eating it; Copy puts a login code on the clipboard; see the pilld README), 40 px default (`small`) capsule height, 14 px screen-edge gap (`TAOS_DOCK_GAP=14`), and bundled `Waves`, `Glass` and `Contrast` icon sets in `native/apps/icons/taos-sets/`. While `taos-dock` reports pill presence on a screen via `my.taos.DockPresence` (`PillOutputs`), `taos-bar` suppresses its floating OSD and `taos-toasts` suppresses toast popups on that screen. |
+| `dock/` : `taos-dock`, the floating glass island dock | version 0; apps island first on the left, measuring islands (`MetricFace.qml` / `DockMetrics`, sharing `common/stats/localstats.cpp` with the overview desktop at 2 s and controller `GET /api/agents/working` at 15 s with single in-flight guard and `common/lockwatch` fail-closed lock gating, section 6 fold order, AI limits rings from `GET /api/ai-limits`, see "Dock AI limits island"), status island with live quick settings, live pill island (`PillFace.qml` / `PillClient` over `my.taos.Pilld`; music and a timer as in the approved picture: cover, title over artist and bars at rest, and on a press the open card with cover, position bar, the controls the player offers and the timer row `5 min`, `15 min`, `Focus 25`; the card takes keyboard input, position bar included (opened with the mouse, only Escape), and closes on a click elsewhere without eating it; a question of an agent stays in the pill until it is answered, dismissed or withdrawn, and leaves it when that happens on another device; Copy puts a login code on the clipboard, and the code stays after its pop-up has gone; see the pilld README), 40 px default (`small`) capsule height, 14 px screen-edge gap (`TAOS_DOCK_GAP=14`), and bundled `Waves`, `Glass` and `Contrast` icon sets in `native/apps/icons/taos-sets/`. While `taos-dock` reports pill presence on a screen via `my.taos.DockPresence` (`PillOutputs`), `taos-bar` suppresses its floating OSD and `taos-toasts` suppresses toast popups on that screen. |
 | `desktop-icons/` : `taos-desktop-icons`, Home, Trash and `~/Desktop` on the desktop with the rich menu | version 0 ([its README](desktop-icons/README.md): keys, menus, settings, CLI); started by the KWin profile; hidden while the desktop view (`common/desktopview.h`) is the overview; Properties shows sizes as "347 kB" |
 | `toasts/` : `taos-toasts`, the toast surface (interactive notification popups) | version 0 (section below) |
 | `common/` | theme loader, glass style, compositor blur/contrast (`glassregion.h` using `org_kde_kwin_blur_manager` v1 and `org_kde_kwin_contrast_manager` v2), and the shared app location model (`location.h`) used by the bar, the greeter, the overview, the launcher and the dock. KWin reads the blur region only when a new blur object is attached to the surface, so `GlassRegion` attaches a new one for every change of shape. A panel that draws its own drop shadow must cut itself out of it (see `Glass.qml`): `MultiEffect` also draws its source, and that solid copy hides the blur |
@@ -424,7 +424,7 @@ writes `idle` and the reason to `$XDG_STATE_HOME/taos/notifyd/status` and exits 
   a restarted toast surface picks up where it was. While a presenter
   is registered `GetCapabilities` says `actions body icon-static inline-reply`; without one, only `body`.
   `CloseNotification` closes only the caller's own notification: never another app's, nor a controller item.
-* **Controller feed** (`src/controllerfeed.*`, `controllerhttp.*`, `controllersession.cpp`, `ssestream.*`,
+* **Controller feed** (`src/controllerfeed.*`, `controlleranswer.cpp`, `controllerclose.cpp`, `controllerhttp.*`, `controllersession.cpp`, `ssestream.*`,
   `wsclient.*`): the controller's
   own notifications on the toast surface, as the signed-in person (the session file the native apps share, read
   again on every connect, so a new sign-in is picked up; the cookie, the exact User-Agent the session is bound to,
@@ -454,11 +454,19 @@ writes `idle` and the reason to `$XDG_STATE_HOME/taos/notifyd/status` and exits 
   * A controller item closes when the controller has taken the answer; refused or unreachable, the toast comes back
     with the reason under its text (in the danger colour, named `error` in the presenter JSON so it does not count against
     the room the question is measured in), and stays answerable (even if it was dismissed while the answer was on its way).
-    One decision is one toast, however many rows announce it. A click opens Decisions at that item
+    One decision is one toast, however many rows announce it. An answer refused with 409 because another device was
+    first is not brought back.
+  * **A question waits.** A decision's toast has no time limit: it stays in the pill, and as a toast on screens without
+    the pill, until it is answered, dismissed or withdrawn. Everything else leaves after the person's normal time.
+  * **Closed anywhere, gone here.** On `decision.answered`, `decision.withdrawn` and `notification.archived` (from the
+    same stream; a controller without the last one simply never sends it) the toast and the pill item go and the bell
+    row is marked read. The controller sends no event when a decision is replaced or when the stream missed one, so
+    every decision shown here is read again each time the stream opens (and after a failed read), and a new decision
+    closes the one it replaces (`parent_decision_id`). A read that fails keeps the question. A click opens Decisions at that item
     (`taos-decisions --item=<id>`; a pairing request's row as `--kind=device_pairing`, an access request's row too),
     `taos-messages --channel <id>`, or Notifications (through `launchApp`, as the dock does). Controller items never go to the buffer or back to
     the controller. `TAOS_NOTIFYD_CONTROLLER_FEED=0` turns the feed off.
-  * Tested by `test_controllerfeed` and `test_controlleraccount` against the shared fake controller (`native/testing/fake_controller.py` with the
+  * Tested by `test_controllerfeed`, `test_controlleraccount`, `test_controllerwaiting` and the dock's `test_dockwaiting` (feed, pill and pop-up model together) against the shared fake controller (`native/testing/fake_controller.py` with the
     chat routes of `native/apps/messages/tests/fake_chat_controller.py`), which enforces the cookie, the User-Agent
     and CSRF as the real one does.
 * **Not built yet:** dismissing in the Notifications app closing the notification in the sender (it needs a
