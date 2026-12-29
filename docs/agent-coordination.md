@@ -1267,6 +1267,26 @@ target user so the desktop consent actions can approve or deny:
 - `DELETE /api/shares/{id}` -- revoke a share. Owner or admin only
   (requires `require_owner_or_admin` against the share's `owner_user_id`).
 
+### Shared folders (/api/shared-folders)
+
+Route module `tinyagentos/routes/shared_folders.py`. A folder belongs to the
+person who made it (`owner_type: user`). A folder the caller has no rights on is
+404, like one that does not exist.
+
+- The owner and administrators: everything.
+- An agent token: what its own agent was given, `read` (list files) or
+  `readwrite` (also upload). A folder it makes belongs to its owner, and it gets
+  access itself; it cannot delete folders or give access.
+- Another person: what their own agents were given.
+- `POST /api/shared-folders/{id}/access {agent_name, permission}` and the
+  `agents` of a new folder need control of the folder and of each agent.
+  `DELETE /api/shared-folders/{id}/access/{agent_name}` takes access away
+  (`taosctl shared_folders revoke`).
+- Folders made before owners were recorded (`owner_type: global`) are under an
+  administrator's control; agents that had access keep it.
+  `PUT /api/shared-folders/{id}/owner {username}` (administrators only,
+  `taosctl shared_folders set-owner`) records whose a folder is.
+
 ## Project invite redeem route (link + PIN)
 
 A project invite lets an external agent join without going through the consent
