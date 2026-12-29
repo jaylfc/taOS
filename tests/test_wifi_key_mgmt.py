@@ -17,6 +17,7 @@ from __future__ import annotations
 import pytest
 
 from tinyagentos.routes import hardware_wifi as hw_routes
+from tinyagentos.wifi_security import key_mgmt_from_flags
 
 
 def _ap_get_all(**props) -> tuple[int, dict]:
@@ -122,3 +123,16 @@ async def test_key_mgmt_legacy_wpa_falls_back_to_psk(monkeypatch):
     _wifi_single_ap_stub(monkeypatch, "old", 0x0040, 0)  # legacy WPA group cipher bit
     resp = await hw_routes.get_wifi()
     assert resp["access_points"][0]["key_mgmt"] == "psk"
+
+
+@pytest.mark.parametrize("wpa, rsn, wanted", [
+    (0, 0x300, "psk"),         # a password works, beside the enterprise sign-in
+    (0x100, 0x200, "psk"),
+    (0, 0x600, "sae"),
+    (0, 0x500, "psk"),         # WPA2 and WPA3 together
+    (0, 0x2000, "enterprise"),  # WPA3 Enterprise, 192 bit
+    (0, 0x2200 | 0x88, "enterprise"),
+    (None, "odd", "open"),     # nothing readable counts as no flags, as before
+])
+def test_a_network_that_takes_a_password_can_be_joined(wpa, rsn, wanted):
+    assert key_mgmt_from_flags(wpa, rsn) == wanted

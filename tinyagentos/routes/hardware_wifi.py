@@ -235,17 +235,8 @@ async def get_wifi():
                     return None
                 strength = _unwrap_variant(props.get("Strength"))
                 frequency = _unwrap_variant(props.get("Frequency"))
-                wpa_flags = _unwrap_variant(props.get("WpaFlags"))
-                rsn_flags = _unwrap_variant(props.get("RsnFlags"))
-                try:
-                    wpa_flags_i = int(wpa_flags) if wpa_flags is not None else 0
-                except Exception:
-                    wpa_flags_i = 0
-                try:
-                    rsn_flags_i = int(rsn_flags) if rsn_flags is not None else 0
-                except Exception:
-                    rsn_flags_i = 0
-                secured = (wpa_flags_i != 0) or (rsn_flags_i != 0)
+                flags = [_unwrap_variant(props.get(name)) for name in ("WpaFlags", "RsnFlags")]
+                key_mgmt = key_mgmt_from_flags(*flags)
                 active = ap_active == ap_path if ap_active is not None else False
                 try:
                     strength_i = int(strength) if strength is not None else 0
@@ -259,7 +250,7 @@ async def get_wifi():
                     "ssid": ssid,
                     "strength": strength_i,
                     "frequency": frequency_i,
-                    "secured": secured, "key_mgmt": key_mgmt_from_flags(wpa_flags_i, rsn_flags_i),
+                    "secured": key_mgmt != "open", "key_mgmt": key_mgmt,
                     "active": active,
                     "iface": ap_iface,
                 }
