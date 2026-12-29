@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import re
 import zipfile
 from collections.abc import Iterator
@@ -70,6 +71,28 @@ def parse_theme_manifest(text: str) -> dict:
         raise ThemePackageError(str(exc)) from exc
     data.update(validated)
     return data
+
+def theme_config(manifest: dict) -> dict:
+    """What the registry keeps of a checked manifest."""
+    return {
+        "tokens": manifest.get("tokens", {}), "structure": manifest.get("structure", {}),
+        "effects": manifest.get("effects", []), "requires": manifest.get("requires", []),
+        "wallpaper": manifest.get("wallpaper"),
+    }
+
+
+def is_registered_theme(rows: list[dict], name: str, folder: Path) -> bool:
+    """True when *folder* holds the version of the theme that *rows* records."""
+    row = next((r for r in rows if r["theme_id"] == name), None)
+    try:
+        manifest = parse_theme_manifest((folder / "theme.yaml").read_text("utf-8"))
+    except (OSError, ValueError, ThemePackageError):
+        return False
+    return row is not None and (row["name"], row["version"], row["config"]) == (
+        str(manifest["name"]), str(manifest["version"]),
+        json.loads(json.dumps(theme_config(manifest))),
+    )
+
 
 def open_theme_package(data: bytes) -> tuple[zipfile.ZipFile, dict]:
     """Check a .taostheme without writing anything: (archive, manifest)."""

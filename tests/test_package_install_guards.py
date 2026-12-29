@@ -125,6 +125,7 @@ async def stubs(ready, app, monkeypatch):
     monkeypatch.setattr(app.state, "archive", archive, raising=False)
     # No accelerator: both backend installs answer 400 themselves and start nothing.
     monkeypatch.setattr("tinyagentos.routes.setup._accel_for_profile", lambda profile: "none")
+    monkeypatch.setattr(app.state, "hardware_profile", None, raising=False)
     monkeypatch.setattr("tinyagentos.routes.taosmd._run_setup", AsyncMock())
 
 

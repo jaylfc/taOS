@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+import asyncio
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
@@ -7,13 +9,14 @@ from fastapi.responses import FileResponse, JSONResponse
 from tinyagentos.auth_context import require_admin
 from tinyagentos.keyed_lock import KeyedLock, finish_first
 from tinyagentos.middleware.upload_body_limit import register_upload_cap
-from tinyagentos.safe_archive import remove_folder
+from tinyagentos.safe_archive import off_loop, remove_folder
 from tinyagentos.themes.package import (
     THEME_ASSET_TYPES,
     ThemePackageError,
     is_theme_asset,
     is_theme_folder,
     open_theme_package,
+    theme_config,
     theme_in_place,
 )
 
@@ -42,20 +45,16 @@ async def list_themes(request: Request):
 async def _put_theme(request: Request, package_zip, manifest: dict) -> None:
     """Files and registration together: if one fails, the old theme stays."""
     async with _theme_lock(manifest["id"].casefold()):
-        with theme_in_place(package_zip, manifest, _themes_root(request)):
+        async with off_loop(theme_in_place(package_zip, manifest, _themes_root(request))):
             await request.app.state.themes.install(
                 theme_id=manifest["id"], name=manifest["name"],
-                version=manifest["version"], config={
-                    "tokens": manifest.get("tokens", {}), "structure": manifest.get("structure", {}),
-                    "effects": manifest.get("effects", []), "requires": manifest.get("requires", []),
-                    "wallpaper": manifest.get("wallpaper"),
-                })
+                version=manifest["version"], config=theme_config(manifest))
 
 
 async def _drop_theme(request: Request, theme_id: str) -> bool:
     async with _theme_lock(theme_id.casefold()):
         removed = await request.app.state.themes.remove(theme_id)
-        remove_folder(_themes_root(request).resolve() / theme_id)
+        await asyncio.to_thread(remove_folder, _themes_root(request).resolve() / theme_id)
         return removed
 
 @router.post("/api/themes/install", dependencies=[Depends(require_admin)])

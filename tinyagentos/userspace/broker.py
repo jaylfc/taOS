@@ -8,6 +8,7 @@ import httpx
 # validates against the exact same set the broker enforces. Re-exported here so
 # existing `from tinyagentos.userspace.broker import GATED_CAPS` callers keep working.
 from tinyagentos.userspace.capabilities import FREE_CAPS, GATED_CAPS
+from tinyagentos.userspace.install import app_lock
 
 # Headers an app may NOT set on a backend-proxy call -- these would let it
 # spoof identity/routing or exfiltrate the session.
@@ -77,8 +78,12 @@ async def handle_capability(app_id, capability, args, *, granted, data_store, ap
         # would otherwise raise an uncaught IsADirectoryError (a 500).
         if target == files_root or target.is_dir():
             return {"error": "invalid_path"}
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(args.get("content", ""))
+        # An update copies the saved files; one saved meanwhile would be lost.
+        async with app_lock(app_id.casefold()):
+            if not Path(app_dir).is_dir():  # removed while this waited
+                return {"error": "not_found"}
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(args.get("content", ""))
         return {"result": True}
 
     if capability == "app.notify":

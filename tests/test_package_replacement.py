@@ -12,6 +12,7 @@ import pytest
 from test_package_install_guards import _app_pkg, _theme_pkg, _upload, ready  # noqa: F401
 from tinyagentos import safe_archive
 from tinyagentos.safe_archive import put_in_place, staging_dir, sweep_work_dirs
+from tinyagentos.userspace.broker import handle_capability
 
 
 def _installed(root: Path, name: str = "app") -> Path:
@@ -94,22 +95,34 @@ def test_a_second_old_copy_is_kept_not_deleted(tmp_path):
     sweep_work_dirs(tmp_path)
     assert (tmp_path / "app").is_dir()
     assert len(list(tmp_path.iterdir())) == 2
+    # The next start must not take the older copy for an unfinished update.
+    (tmp_path / "app" / "since").write_text("saved after the first start")
+    sweep_work_dirs(tmp_path)
+    assert (tmp_path / "app" / "since").is_file()
+    assert len(list(tmp_path.iterdir())) == 2
 
 
 def test_saved_files_are_on_the_disk_before_the_old_ones_go(tmp_path, monkeypatch):
     root = tmp_path / "apps"
     _installed(root)
     log: list[tuple[str, str]] = []
-    real_sync, real_rename = os.fsync, os.rename
+    real_sync, real_rename, real_open = os.fsync, os.rename, os.open
+    names: dict[int, str] = {}
+
+    def opened(path, *args, **kw):
+        fd = real_open(path, *args, **kw)
+        names[fd] = Path(os.fsdecode(path)).name
+        return fd
 
     def fsync(fd):
-        log.append(("sync", Path(os.readlink(f"/proc/self/fd/{fd}")).name))
+        log.append(("sync", names[fd]))
         real_sync(fd)
 
     def rename(src, dst, **kw):
         log.append(("rename", Path(src).name))
         real_rename(src, dst, **kw)
 
+    monkeypatch.setattr(os, "open", opened)
     monkeypatch.setattr(os, "fsync", fsync)
     monkeypatch.setattr(os, "rename", rename)
     monkeypatch.setattr(Path, "rename", lambda self, dst: (rename(self, dst), Path(dst))[1])
@@ -145,6 +158,85 @@ async def test_install_and_removal_of_one_app_take_turns(ready, app, monkeypatch
     assert (await removal).json()["removed"] is True
     assert await store.get("guard-app") is None
     assert not (app.state.data_dir / "apps" / "guard-app").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("registered", [True, False], ids=["update", "rolled-back"])
+async def test_a_file_saved_during_an_update_is_kept(ready, app, monkeypatch, registered):  # noqa: F811
+    """The app keeps running while it is updated. What it was told is saved
+    must be there afterwards, whether the update goes through or not."""
+    store = app.state.userspace_apps
+    assert (await ready.post("/api/userspace-apps/install", **_upload(_app_pkg()))).status_code == 200
+    folder = app.state.data_dir / "apps" / "guard-app"
+    inside, go_on = asyncio.Event(), asyncio.Event()
+    real = store.install
+
+    async def slow(**kw):
+        inside.set()
+        await go_on.wait()
+        if not registered:
+            raise RuntimeError("store is down")
+        await real(**kw)
+
+    monkeypatch.setattr(store, "install", slow)
+    update = asyncio.create_task(
+        ready.post("/api/userspace-apps/install", **_upload(_app_pkg(version="2.0.0"))))
+    await asyncio.wait_for(inside.wait(), 10)
+    save = asyncio.create_task(handle_capability(
+        "guard-app", "app.files.write", {"path": "new.txt", "content": "mine"},
+        granted=[], data_store=None, app_dir=folder, services={}))
+    await asyncio.sleep(0.2)
+    go_on.set()
+    if registered:
+        assert (await update).status_code == 200
+    else:
+        with pytest.raises(RuntimeError, match="store is down"):
+            await update
+    assert await save == {"result": True}
+    assert (folder / "files" / "new.txt").read_text() == "mine"
+
+
+@pytest.mark.asyncio
+async def test_a_file_saved_after_the_removal_does_not_bring_the_folder_back(ready, app):  # noqa: F811
+    folder = app.state.data_dir / "apps" / "gone-app"
+    answer = await handle_capability(
+        "gone-app", "app.files.write", {"path": "a.txt", "content": "x"},
+        granted=[], data_store=None, app_dir=folder, services={})
+    assert "error" in answer and not folder.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("registered", [True, False])
+async def test_files_and_registration_agree_after_a_stop(ready, app, monkeypatch, registered):  # noqa: F811
+    """taOS stops just before or just after an update was registered."""
+    from tinyagentos.userspace.seed import seed_at_boot
+
+    store, root = app.state.userspace_apps, app.state.data_dir / "apps"
+    assert (await ready.post("/api/userspace-apps/install", **_upload(_app_pkg()))).status_code == 200
+    real, cut = store.install, app.state.data_dir / "cut"
+
+    async def stop(**kw):
+        if registered:
+            await real(**kw)
+        shutil.copytree(root, cut)
+        if not registered:
+            raise RuntimeError("stopped")
+
+    monkeypatch.setattr(store, "install", stop)
+    update = ready.post("/api/userspace-apps/install", **_upload(_app_pkg(version="2.0.0")))
+    if registered:
+        await update
+    else:
+        with pytest.raises(RuntimeError, match="stopped"):
+            await update
+    monkeypatch.undo()
+    shutil.rmtree(root)
+    cut.rename(root)
+    await seed_at_boot(store, root)
+    row = await store.get("guard-app")
+    assert row["version"] == ("2.0.0" if registered else "1.0.0")
+    assert f"version: {row['version']}" in (root / "guard-app" / "manifest.yaml").read_text().replace('"', "").replace("'", "")
+    assert not [p.name for p in root.iterdir() if p.name.startswith(".")]
 
 
 @pytest.mark.asyncio
@@ -189,6 +281,66 @@ async def test_a_theme_that_is_not_registered_leaves_the_old_one(ready, app, mon
         await ready.post("/api/themes/install", **upload(_theme_pkg(**{"assets/a.png": "two"})))
     assert (folder / "assets" / "a.png").read_text() == "one"
     assert [p.name for p in folder.parent.iterdir()] == [folder.name]
+
+
+@pytest.mark.asyncio
+async def test_a_theme_that_was_registered_before_a_stop_stays(ready, app):  # noqa: F811
+    from tinyagentos.userspace.seed import seed_at_boot
+
+    def upload(data):
+        return {"files": {"package": ("t.taostheme", data, "application/zip")}}
+
+    first = await ready.post("/api/themes/install", **upload(_theme_pkg(**{"assets/a.png": "new"})))
+    themes, name = app.state.data_dir / "themes", first.json()["theme_id"]
+    old = themes / f".work-{'a' * 32}.{name}"
+    old.mkdir()
+    await seed_at_boot(app.state.userspace_apps, app.state.data_dir / "apps", app.state.themes)
+    assert (themes / name / "assets" / "a.png").read_text() == "new"
+    assert not old.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("which", ["themes", "userspace_apps"])
+async def test_a_registration_that_could_not_be_saved_is_not_shown(ready, app, monkeypatch, which):  # noqa: F811
+    store = getattr(app.state, which)
+
+    async def add(name):
+        if which == "themes":
+            await store.install(theme_id="t", name=name, version="1", config={})
+        else:
+            await store.install(app_id="t", name=name, version="1", app_type="web",
+                                entry="index.html", icon="", permissions_requested=[])
+
+    async def gone():
+        await (store.remove("t") if which == "themes" else store.uninstall("t"))
+
+    async def full():
+        raise OSError("disk full")
+
+    await add("old")
+    for step in (lambda: add("new"), gone):
+        with monkeypatch.context() as broken:
+            broken.setattr(store._db, "commit", full)
+            with pytest.raises(OSError, match="disk full"):
+                await step()
+        assert (await store.get("t"))["name"] == "old"
+
+
+@pytest.mark.asyncio
+async def test_disk_work_of_a_theme_does_not_hold_other_requests(ready, app, monkeypatch):  # noqa: F811
+    import threading
+
+    here, seen = threading.get_ident(), []
+    for name in ("_sync", "remove_folder"):
+        def step(path, real=getattr(safe_archive, name)):
+            seen.append(threading.get_ident())
+            real(path)
+
+        monkeypatch.setattr(safe_archive, name, step)
+    data = {"files": {"package": ("t.taostheme", _theme_pkg(**{"assets/a.png": "x"}), "application/zip")}}
+    for _ in range(2):
+        assert (await ready.post("/api/themes/install", **data)).status_code == 200
+    assert seen and here not in seen
 
 
 @pytest.mark.asyncio

@@ -15,17 +15,19 @@ whatever their own surface raises or returns.
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import logging
 import os
 import re
 import shutil
+import sys
 import tarfile
 import uuid
 import zipfile
 import zlib
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -392,30 +394,54 @@ def put_in_place(staged: Path, target: Path, *, keep: str | None = None) -> Iter
         yield
 
 
-def sweep_work_dirs(root: Path) -> None:
+@asynccontextmanager
+async def off_loop(step: AbstractContextManager[None]) -> AsyncIterator[None]:
+    """Use *step*, whose start and end write to the disk, without holding up
+    other requests: both run in a thread, the body on the loop."""
+    await asyncio.to_thread(step.__enter__)
+    try:
+        yield
+    except BaseException:
+        if not await asyncio.to_thread(step.__exit__, *sys.exc_info()):
+            raise
+    else:
+        await asyncio.to_thread(step.__exit__, None, None, None)
+
+
+def sweep_work_dirs(root: Path, is_registered: Callable[[str, Path], bool] | None = None) -> None:
     """Clear up what a crash left under *root*. Call at start-up only.
 
     A replacement that did not finish is taken back; other work folders are
     removed. Folders with any other name are not ours and stay.
+
+    *is_registered* (name, folder) says that the installed folder is the version
+    on record. Then the replacement had finished, and only its old copy goes.
     """
     if not root.is_dir():
         return
     found = [(p, m) for p in root.iterdir() if (m := _WORK_NAME.fullmatch(p.name))]
     # Newest first: only the last replacement can have been cut off.
     found.sort(key=lambda item: item[0].lstat().st_ctime_ns, reverse=True)
-    restored: set[str] = set()
+    settled: set[str] = set()
     for path, match in found:
         name = match["target"]
         if not name:
             shutil.rmtree(path, ignore_errors=True)
-        elif name in restored:
-            logger.warning("kept %s: %s was already put back from a newer copy", path, name)
+        elif name in settled:
+            # Out of the reach of the next start, which would take it for an
+            # unfinished update and put it in the place of the present version.
+            aside = root / f".kept-{uuid.uuid4().hex}.{name}"
+            os.rename(path, aside)
+            logger.warning("%s: an older copy is kept as %s", name, aside)
+        elif is_registered and (root / name).is_dir() and is_registered(name, root / name):
+            remove_folder(path)
+            settled.add(name)
         else:
             remove_folder(root / name)
             os.rename(path, root / name)
-            restored.add(name)
+            settled.add(name)
             logger.warning("%s: an update did not finish, the version before it is back", name)
-    if restored:
+    if settled:
         _sync(root)
 
 

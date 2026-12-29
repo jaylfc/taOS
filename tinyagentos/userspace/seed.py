@@ -13,7 +13,8 @@ import zipfile
 from pathlib import Path
 
 from tinyagentos.safe_archive import sweep_work_dirs
-from tinyagentos.userspace.package import extract_package, parse_manifest
+from tinyagentos.themes.package import is_registered_theme
+from tinyagentos.userspace.package import PackageError, extract_package, parse_manifest
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,18 @@ def _build_zip_from_dir(source_dir: Path) -> bytes:
     return buf.getvalue()
 
 
+def _is_registered(rows: list[dict], name: str, folder: Path) -> bool:
+    """True when *folder* holds the version of the app that *rows* records."""
+    row = next((r for r in rows if r["app_id"] == name), None)
+    try:
+        manifest = parse_manifest((folder / "manifest.yaml").read_text("utf-8"))
+    except (OSError, ValueError, PackageError):
+        return False
+    return row is not None and row["permissions_requested"] == manifest["permissions"] and all(
+        row[key] == str(manifest[key]) for key in ("name", "version", "app_type", "entry", "icon")
+    )
+
+
 async def seed_bundled_apps(store, apps_root: Path, seed_dir: Path | None = None) -> None:
     """Seed every subdirectory under seed_dir that contains a manifest.yaml.
 
@@ -43,7 +56,8 @@ async def seed_bundled_apps(store, apps_root: Path, seed_dir: Path | None = None
     All errors for a single app are caught and logged; they do not abort seeding
     of subsequent apps or crash startup.
     """
-    sweep_work_dirs(Path(apps_root))
+    rows = await store.list_installed()
+    sweep_work_dirs(Path(apps_root), lambda name, folder: _is_registered(rows, name, folder))
     if seed_dir is None:
         seed_dir = _DEFAULT_SEED_DIR
     seed_dir = Path(seed_dir)
@@ -91,11 +105,15 @@ async def seed_bundled_apps(store, apps_root: Path, seed_dir: Path | None = None
             logger.warning("failed to seed bundled app in %s", app_dir, exc_info=True)
 
 
-async def seed_at_boot(store, apps_root: Path) -> None:
+async def seed_at_boot(store, apps_root: Path, themes=None) -> None:
     """Seed the bundled apps; a failure is logged and never stops the start."""
     try:
         # what an interrupted theme install left behind, beside the apps folder
-        sweep_work_dirs(apps_root.parent / "themes")
+        rows = await themes.list_installed() if themes is not None else []
+        sweep_work_dirs(
+            apps_root.parent / "themes",
+            lambda name, folder: is_registered_theme(rows, name, folder),
+        )
         await seed_bundled_apps(store, apps_root)
     except Exception:
         logger.warning("bundled app seeding failed", exc_info=True)

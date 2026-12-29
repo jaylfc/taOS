@@ -122,7 +122,7 @@ async def _remove_app(store, apps_root: Path, app_id: str) -> bool:
         removed = await store.uninstall(app_id)
         app_dir = (apps_root / app_id).resolve()
         if app_dir.is_relative_to(apps_root) and app_dir != apps_root:
-            remove_folder(app_dir)
+            await asyncio.to_thread(remove_folder, app_dir)
         return removed
 
 

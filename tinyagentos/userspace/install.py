@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi.responses import JSONResponse
 
 from tinyagentos.keyed_lock import KeyedLock
-from tinyagentos.safe_archive import prepare_replacement, swapped_in
+from tinyagentos.safe_archive import off_loop, prepare_replacement, swapped_in
 from tinyagentos.userspace.package import APP_FILES_DIR
 
 # Installing, updating and removing one app take turns.
@@ -45,7 +45,7 @@ async def put_app(store, staged: Path, apps_root: Path, manifest: dict, provenan
         target = apps_root / app_id
         # Copying and writing to the disk can take a while on a small machine.
         await asyncio.to_thread(prepare_replacement, staged, target, keep=APP_FILES_DIR)
-        with swapped_in(staged, target):
+        async with off_loop(swapped_in(staged, target)):
             await store.install(
                 app_id=app_id, name=manifest["name"], version=manifest["version"],
                 app_type=manifest["app_type"], entry=manifest["entry"], icon=manifest["icon"],
