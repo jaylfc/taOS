@@ -17,13 +17,18 @@ function Sheet({ installTargets, selected, onChange, onClose }: Props & { onClos
   const ref = useRef<HTMLDivElement>(null);
   useFocusTrap(ref, true);
   const toggle = (name: string) => onChange(selected.includes(name) ? selected.filter((n) => n !== name) : [...selected, name]);
+  // Clear goes away when pressed: the focus moves first, or Escape would be lost
+  const clear = () => {
+    ref.current?.querySelector<HTMLElement>("button[aria-pressed]")?.focus();
+    onChange([]);
+  };
   return createPortal(
     <div className="fixed inset-0 z-[10002] flex flex-col justify-end" onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
       <button type="button" tabIndex={-1} aria-hidden="true" onClick={onClose} className="absolute inset-0 bg-shell-bg-deep/70" />
       <div ref={ref} role="dialog" aria-modal="true" aria-label="Filter by device" className="relative flex max-h-[80%] flex-col gap-2 overflow-y-auto rounded-t-3xl bg-shell-bg px-4 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] pt-4 ring-1 ring-shell-border-strong">
         <div className="flex items-center gap-3">
           <h3 className="m-0 min-w-0 flex-1 text-[17px] font-bold text-shell-text">Filter by device</h3>
-          {selected.length > 0 && <PillButton onClick={() => onChange([])}>Clear</PillButton>}
+          {selected.length > 0 && <PillButton onClick={clear}>Clear</PillButton>}
         </div>
         {installTargets.map((d) => {
           const on = selected.includes(d.name);

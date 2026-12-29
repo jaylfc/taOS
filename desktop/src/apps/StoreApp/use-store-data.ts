@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
+import { useLatest } from "@/hooks/use-overlap";
 import { fetchLatestFrameworks, LatestVersion } from "@/lib/framework-api";
 import type { CatalogApp, InstallTarget } from "./types";
 import { type ResolveResponse, resolveModels } from "./resolver-types";
@@ -18,8 +19,14 @@ export function useStoreData() {
   // false until the controller has named its machines; [local] is only a start
   const [targetsKnown, setTargetsKnown] = useState(false);
   const [runtimeHosts, setRuntimeHosts] = useState<Record<string, string | null>>({});
-  const [selectedDevices, setSelectedDevices] = useState<string[]>([]);
-  const [selectedBackends, setSelectedBackends] = useState<string[]>([]);
+  const [selectedDevices, setDevices] = useState<string[]>([]);
+  const [selectedBackends, setBackends] = useState<string[]>([]);
+  // a filter somebody set is not replaced by the remembered one
+  const touched = useRef({ devices: false, backends: false });
+  const setSelectedDevices = useCallback((next: string[]) => { touched.current.devices = true; setDevices(next); }, []);
+  const setSelectedBackends = useCallback((next: string[]) => { touched.current.backends = true; setBackends(next); }, []);
+  // answers are asked for again by Try again and by each install
+  const take = useLatest();
   const [compatMap, setCompatMap] = useState<Map<string, ResolveResponse>>(new Map());
   const [optionalCatalog, setOptionalCatalog] = useState<Array<{ id: string; version: string; installed: boolean; update_available: boolean }>>([]);
   const [recommendedFramework, setRecommendedFramework] = useState<string>("");
@@ -32,9 +39,11 @@ export function useStoreData() {
   // next install or uninstall.
   const refreshInstalled = useCallback((changedId?: string) => {
     if (changedId) setRuntimeHosts((prev) => withoutRuntimeHost(prev, changedId));
-    void fetchInstallTargets().then((data) => { if (data) { setInstallTargets(data); setTargetsKnown(true); } });
-    void fetchRuntimeHosts().then((hosts) => { if (hosts) setRuntimeHosts(hosts); });
-  }, []);
+    const targets = take("targets");
+    const running = take("hosts");
+    void fetchInstallTargets().then((data) => { if (data && targets()) { setInstallTargets(data); setTargetsKnown(true); } });
+    void fetchRuntimeHosts().then((hosts) => { if (hosts && running()) setRuntimeHosts(hosts); });
+  }, [take]);
 
   // One count for catalogue requests and for finished installs, so an answer
   // knows what happened after it was asked for.
@@ -124,29 +133,33 @@ export function useStoreData() {
 
   // What is said about the apps besides the catalogue; "Try again" asks it all again.
   const fetchAbout = useCallback(() => {
+    const hardware = take("hardware");
+    const frameworks = take("frameworks");
+    const agents = take("agents");
+    const optional = take("optional");
     fetch("/api/hardware", { headers: { Accept: "application/json" } })
-      .then((r) => r.ok ? r.json() : null).then((data) => { if (data) setRecommendedFramework(String(data.recommended_framework ?? "")); }).catch(() => {});
-    fetchLatestFrameworks().then(setLatest).catch(() => {});
-    fetch("/api/agents").then((r) => r.ok ? r.json() : []).then((j) => setAgentList(Array.isArray(j) ? j : (j?.agents ?? []))).catch(() => {});
-    fetch("/api/apps/optional/catalog", { headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).then((data) => { if (Array.isArray(data?.apps)) setOptionalCatalog(data.apps); }).catch(() => {});
+      .then((r) => r.ok ? r.json() : null).then((data) => { if (data && hardware()) setRecommendedFramework(String(data.recommended_framework ?? "")); }).catch(() => {});
+    fetchLatestFrameworks().then((data) => { if (frameworks()) setLatest(data); }).catch(() => {});
+    fetch("/api/agents").then((r) => r.ok ? r.json() : null).then((j) => { if (j && agents()) setAgentList(Array.isArray(j) ? j : (j.agents ?? [])); }).catch(() => {});
+    fetch("/api/apps/optional/catalog", { headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).then((data) => { if (Array.isArray(data?.apps) && optional()) setOptionalCatalog(data.apps); }).catch(() => {});
     refreshInstalled();
-  }, [refreshInstalled]);
+  }, [refreshInstalled, take]);
   useEffect(() => { fetchAbout(); }, [fetchAbout]);
 
-  const hydrated = useRef(false);
+  const [hydrated, setHydrated] = useState(false);
   useEffect(() => {
-    if (hydrated.current) return;
+    if (hydrated) return;
     // checked against stand-ins, a remembered machine or backend would be lost
     if (!targetsKnown || loading || offline || apps.length === 0) return;
     const validDevices = installTargets.map((t) => t.name);
     const validBackends = Array.from(new Set(apps.flatMap((a) => (a.variants ?? []).flatMap((v) => v.backend ?? []).concat(a.install_method ? [a.install_method] : []))));
     const persisted = loadFilter(userId, profileId, validDevices, validBackends);
-    setSelectedDevices(persisted.devices);
-    setSelectedBackends(persisted.backends);
-    hydrated.current = true;
-  }, [targetsKnown, loading, offline, installTargets, apps, userId, profileId]);
+    if (!touched.current.devices) setDevices(persisted.devices);
+    if (!touched.current.backends) setBackends(persisted.backends);
+    setHydrated(true);
+  }, [hydrated, targetsKnown, loading, offline, installTargets, apps, userId, profileId]);
 
-  useEffect(() => { if (hydrated.current) saveFilter(userId, profileId, { devices: selectedDevices, backends: selectedBackends }); }, [selectedDevices, selectedBackends, userId, profileId]);
+  useEffect(() => { if (hydrated) saveFilter(userId, profileId, { devices: selectedDevices, backends: selectedBackends }); }, [hydrated, selectedDevices, selectedBackends, userId, profileId]);
 
   const handleInstall = useCallback((id: string) => {
     changed.current.set(id, { at: ++clock.current, installed: true });

@@ -31,3 +31,8 @@
 - Store (web): remembered filters are read and saved only once the controller has answered with its machines and catalogue, and browsing a section without the chosen backend no longer forgets it.
 - Store (web): "See all" under Popular shows everything the shelf showed (the shelf now lists apps only), and going back from a page opened with "Look closer" returns the focus to that row.
 - Store (web): an app you just installed or removed keeps its new state when a list asked for earlier arrives late, and an older list no longer replaces a newer one.
+- Store (web): the warning about a theme that could not be saved, and its Apply, are still there after you look at another page; an older Apply that fails late no longer replaces it.
+- Store (web): the side column names the machine that Get installs on for the page you are on, and a filter you set while the Store was still loading is not put back.
+- Store (web): a late answer no longer replaces the one "Try again" brought.
+- Store (web), phone: after "Clear" in the device filter, Escape still closes the sheet.
+- Store (web): installing a framework whose base image is already there no longer keeps asking about a download; after a minute without news it stops.
