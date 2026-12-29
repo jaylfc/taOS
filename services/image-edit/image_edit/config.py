@@ -26,12 +26,16 @@ def default_threads() -> int:
     return max(1, (os.cpu_count() or 2) // 2)
 
 
-def _validate_host(host: str) -> None:
-    """Refuse non-loopback bind addresses.
+def _validate_host(host: str, *, allow_non_loopback: bool = False) -> None:
+    """Refuse non-loopback bind addresses, unless explicitly allowed.
 
-    The service has no login of its own, so for now it must not be
-    reachable from the network. Part 2 of #4491 can revisit this when
-    it decides how the controller talks to the service.
+    The service has no login of its own, so it must not be reachable
+    from the network. The one allowed exception is the service's own
+    container (part 2 of #4491): inside it the service binds 0.0.0.0 so
+    the published port can reach it, and the installer publishes that
+    port on the host's loopback only — the network boundary is the
+    host's loopback, and TAOS_IMAGE_EDIT_ALLOW_NON_LOOPBACK is how the
+    installer says this bind is that case, never a default.
     """
     candidate = host.strip()
     if candidate.lower() == "localhost":
@@ -42,11 +46,13 @@ def _validate_host(host: str) -> None:
         raise ValueError(
             "TAOS_IMAGE_EDIT_HOST must be a loopback address (127.0.0.1, ::1 or localhost)"
         ) from None
-    if not address.is_loopback:
+    if not address.is_loopback and not allow_non_loopback:
         raise ValueError(
             "TAOS_IMAGE_EDIT_HOST must be a loopback address: "
             "the image-edit service has no login and refuses to bind "
-            f"{host!r} (part 2 of #4491 may revisit this)"
+            f"{host!r} (set TAOS_IMAGE_EDIT_ALLOW_NON_LOOPBACK=1 only for "
+            "the service's own container, whose port is published on the "
+            "host's loopback)"
         )
 
 
@@ -69,9 +75,10 @@ class Settings:
     host: str = "127.0.0.1"
     port: int = 30910
     max_waiting: int = 1
+    allow_non_loopback: bool = False
 
     def __post_init__(self) -> None:
-        _validate_host(self.host)
+        _validate_host(self.host, allow_non_loopback=self.allow_non_loopback)
         if not 30000 <= self.port <= 32767:
             raise ValueError("TAOS_IMAGE_EDIT_PORT must be in the taOS range 30000-32767")
         if self.max_waiting < 0:
@@ -107,6 +114,10 @@ class Settings:
         values["max_dimension"] = _env_int(env, "TAOS_IMAGE_EDIT_MAX_DIMENSION", 8192)
         if env.get("TAOS_IMAGE_EDIT_HOST"):
             values["host"] = env["TAOS_IMAGE_EDIT_HOST"]
+        values["allow_non_loopback"] = (
+            env.get("TAOS_IMAGE_EDIT_ALLOW_NON_LOOPBACK", "").strip().lower()
+            in ("1", "true", "yes")
+        )
         values["port"] = _env_int(env, "TAOS_IMAGE_EDIT_PORT", 30910)
         values["max_waiting"] = _env_int(env, "TAOS_IMAGE_EDIT_MAX_WAITING", 1)
         return cls(**values)

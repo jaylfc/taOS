@@ -56,6 +56,9 @@ BACKEND_CAPABILITIES: dict[str, set[str]] = {
     "comfyui": {"image-generation"},
     # IOPaint (lama-cleaner successor): LaMa erase/inpaint + rembg + RealESRGAN.
     "iopaint": {"image-editing", "background-removal", "upscale"},
+    # The taOS image-edit service (#4491): erase only until part 3 adds the
+    # remove-bg and upscale endpoints; not advertised before it can serve them.
+    "image-edit": {"image-editing"},
     # FLUX.1-Fill served via an inpaint/outpaint endpoint — the quality tier.
     "flux-fill": {"image-editing"},
     # Speech: ASR via faster-whisper / whisper.cpp OpenAI-compatible servers;
