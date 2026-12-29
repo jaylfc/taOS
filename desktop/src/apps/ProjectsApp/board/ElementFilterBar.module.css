@@ -1,28 +1,5 @@
-.row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  padding: 6px 14px;
-  background: rgba(255, 255, 255, 0.02);
-  border-bottom: 1px solid var(--board-hair);
-}
-
-.chip {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--board-hair);
-  border-radius: 999px;
-  padding: 3px 11px;
-  color: #9a9aa1;
-  font: 600 11.5px -apple-system;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.chip:hover { color: #d2d2d7; }
-
-.on {
-  background: rgba(34, 211, 238, 0.18);
-  color: #fff;
-  border-color: rgba(34, 211, 238, 0.4);
-}
+.row { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { min-height: 30px; padding: 0 12px; border-radius: 999px; background: var(--color-shell-surface-active); color: var(--color-shell-text); font-size: 13px; font-weight: 600; }
+.on { background: var(--color-accent); color: var(--color-on-accent); }
+.chip:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+@media (max-width: 767px) { .chip { min-height: 44px; } }

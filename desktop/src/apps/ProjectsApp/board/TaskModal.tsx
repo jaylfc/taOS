@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronUp, X } from "lucide-react";
+import { RoundButton } from "@/components/look";
+import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { createPortal } from "react-dom";
 import styles from "./TaskModal.module.css";
 import { Hero } from "./modal/Hero";
@@ -61,6 +64,9 @@ export function TaskModal({ projectId, taskId, currentUserId, liveRev = 0, onClo
   }, [taskId, onClose, onNext, onPrev]);
 
   const isMobile = useIsMobile();
+  const frame = useRef<HTMLDivElement>(null);
+  // holds the focus while open and gives it back to the card on close
+  useFocusTrap(frame, !!taskId && !isMobile);
 
   const reload = async () => {
     setCommentsRev((n) => n + 1);   // a card that is sent back can bring a comment
@@ -80,7 +86,7 @@ export function TaskModal({ projectId, taskId, currentUserId, liveRev = 0, onClo
       await read();
     } catch (err) {
       console.error("Mobile status change failed", err);
-      window.alert("Could not change status — please retry.");
+      window.alert("Could not change the status. Please try again.");
     } finally {
       statusChangeInFlightRef.current = false;
     }
@@ -95,14 +101,14 @@ export function TaskModal({ projectId, taskId, currentUserId, liveRev = 0, onClo
           role="dialog"
           aria-modal="true"
           aria-label="Loading task"
-          className="fixed inset-0 z-50 flex flex-col bg-zinc-950 text-zinc-400"
+          className="fixed inset-0 z-50 flex flex-col bg-shell-bg text-shell-text"
         >
           <div className="flex justify-end p-3" style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 0.5rem)" }}>
             <button
               type="button"
               aria-label="Close"
               onClick={onClose}
-              className="rounded-lg px-2 py-1 text-sm text-zinc-300"
+              className="size-11 rounded-full bg-shell-surface-active"
             >
               ✕
             </button>
@@ -143,13 +149,13 @@ export function TaskModal({ projectId, taskId, currentUserId, liveRev = 0, onClo
 
   return createPortal(
     <div className={styles.scrim} role="dialog" aria-modal="true" aria-label={task?.title ?? "Task"}>
-      <div className={styles.frame}>
+      <div className={styles.frame} ref={frame}>
         <header className={styles.bar}>
-          <span className={styles.crumb}>Board / <b>{task?.id ?? taskId}</b></span>
+          <span className={styles.crumb}><b>{task?.id ?? taskId}</b></span>
           <span className={styles.grow} />
-          <button type="button" onClick={onPrev} aria-label="Previous task">↑</button>
-          <button type="button" onClick={onNext} aria-label="Next task">↓</button>
-          <button type="button" onClick={onClose} aria-label="Close">✕</button>
+          {onPrev && <RoundButton icon={ChevronUp} label="Previous task" onClick={onPrev} />}
+          {onNext && <RoundButton icon={ChevronDown} label="Next task" onClick={onNext} />}
+          <RoundButton icon={X} label="Close" onClick={onClose} />
         </header>
         {task && <Hero task={task} />}
         <div className={styles.body}>
