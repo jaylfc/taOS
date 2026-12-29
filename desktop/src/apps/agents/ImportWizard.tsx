@@ -1,30 +1,12 @@
-import { useState, useEffect, useRef } from "react";
-import { Upload, X, ChevronRight, ChevronLeft, Check, Plus, FileArchive, Copy, ExternalLink } from "lucide-react";
-import { Button, Card, Input, Label } from "@/components/ui";
-import { slugifyClient, isValidSlug, SLUG_REGEX } from "@/lib/slug";
-import {
-  validateBundleFile,
-  buildImportFormData,
-  formatBundleSize,
-  ACCEPTED_BUNDLE_EXTENSIONS,
-  type SecretRow,
-} from "./importBundle";
-import { copyText } from "@/lib/clipboard";
-
-/* ------------------------------------------------------------------ */
-/*  ImportWizard                                                        */
-/*                                                                     */
-/*  Mirrors DeployWizard's shell, step chrome and token usage. UI +    */
-/*  client-side only: the final Import POSTs a multipart bundle to the  */
-/*  placeholder /api/agents/import endpoint (backend is a later slice). */
-/* ------------------------------------------------------------------ */
-
-const FILE_ACCEPT = ACCEPTED_BUNDLE_EXTENSIONS.join(",");
-
-// Command the user runs in their existing Hermes CLI to produce the bundle.
-const HERMES_EXPORT_CMD = "hermes profile export <agent-name>";
-const HERMES_DOCS_URL =
-  "https://hermes-agent.nousresearch.com/docs/user-guide/profile-distributions";
+import { useState, useEffect } from "react";
+import { Upload, X, ChevronRight, ChevronLeft, Check } from "lucide-react";
+import { Button } from "@/components/ui";
+import { isValidSlug } from "@/lib/slug";
+import { validateBundleFile, buildImportFormData, type SecretRow } from "./importBundle";
+import { FrameworkStep } from "./import/FrameworkStep";
+import { BundleStep } from "./import/BundleStep";
+import { DetailsStep } from "./import/DetailsStep";
+import { ReviewStep } from "./import/ReviewStep";
 
 export function ImportWizard({
   open,
@@ -37,9 +19,6 @@ export function ImportWizard({
 
   // Step 1: Bundle file
   const [bundle, setBundle] = useState<File | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const [cmdCopied, setCmdCopied] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Step 2: Details
   const [name, setName] = useState("");
@@ -56,8 +35,6 @@ export function ImportWizard({
     if (open) {
       setStep(0);
       setBundle(null);
-      setDragging(false);
-      setCmdCopied(false);
       setName("");
       setCustomSlug(null);
       setEditingSlug(false);
@@ -87,22 +64,6 @@ export function ImportWizard({
     return true;
   };
 
-  function handleFiles(files: FileList | null) {
-    const f = files && files[0] ? files[0] : null;
-    if (f) setBundle(f);
-  }
-
-  async function handleCopyCmd() {
-    const ok = await copyText(HERMES_EXPORT_CMD);
-    if (ok) {
-      setCmdCopied(true);
-      setTimeout(() => setCmdCopied(false), 2000);
-    }
-  }
-
-  function updateSecret(i: number, patch: Partial<SecretRow>) {
-    setSecrets((prev) => prev.map((row, j) => (j === i ? { ...row, ...patch } : row)));
-  }
 
   async function handleImport() {
     const check = validateBundleFile(bundle);
@@ -205,287 +166,16 @@ export function ImportWizard({
         {/* Body */}
         <div className="px-5 py-5 flex-1 min-h-0 overflow-y-auto">
           {/* Step 0: Framework (Hermes locked) */}
-          {step === 0 && (
-            <div className="space-y-2">
-              <span className="block text-xs text-shell-text-secondary mb-2">Source Framework</span>
-              <div className="w-full text-left px-4 py-3 rounded-lg border border-accent bg-accent/10">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-medium">Hermes</span>
-                  <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/20 text-amber-400 leading-none">
-                    Beta
-                  </span>
-                </div>
-                <div className="text-xs mt-0.5 text-shell-text-secondary">
-                  Import a profile bundle exported with <code>hermes profile export</code>.
-                </div>
-              </div>
-              <p className="text-xs text-shell-text-tertiary mt-3">
-                More frameworks are coming. For now, only Hermes bundles can be imported.
-              </p>
-            </div>
-          )}
-
-          {/* Step 1: Bundle upload */}
-          {step === 1 && (
-            <div className="space-y-3">
-              <span className="block text-xs text-shell-text-secondary mb-2">Profile Bundle</span>
-
-              {/* How to get your bundle */}
-              <div className="rounded-lg border border-white/10 bg-shell-bg-deep px-4 py-3 space-y-2.5">
-                <div className="text-xs font-medium text-shell-text">How to get your bundle</div>
-                <p className="text-xs text-shell-text-secondary leading-relaxed">
-                  taOS imports a Hermes profile export bundle. In your existing Hermes CLI, run the
-                  command below to produce a portable archive (.tar.gz / .zip), then upload it here.
-                </p>
-                <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-md border border-white/10 bg-shell-surface">
-                  <code className="flex-1 min-w-0 text-xs font-mono text-shell-text truncate">
-                    {HERMES_EXPORT_CMD}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={handleCopyCmd}
-                    className="flex items-center gap-1 text-xs text-shell-text-tertiary hover:text-shell-text transition-colors shrink-0"
-                    aria-label="Copy export command"
-                  >
-                    {cmdCopied ? <Check size={13} /> : <Copy size={13} />}
-                    {cmdCopied ? "Copied" : "Copy"}
-                  </button>
-                </div>
-                <p className="text-xs text-shell-text-tertiary leading-relaxed">
-                  Your API keys are not in the bundle by design, so you'll add those in the Secrets step.
-                </p>
-                <a
-                  href={HERMES_DOCS_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs text-blue-400 hover:underline"
-                >
-                  Learn more
-                  <ExternalLink size={12} />
-                </a>
-              </div>
-
-              <div
-                role="button"
-                tabIndex={0}
-                aria-label="Choose a profile bundle, or drop a file here"
-                onClick={() => fileInputRef.current?.click()}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    fileInputRef.current?.click();
-                  }
-                }}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragging(true);
-                }}
-                onDragLeave={() => setDragging(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setDragging(false);
-                  handleFiles(e.dataTransfer.files);
-                }}
-                className={`flex flex-col items-center justify-center gap-2 px-4 py-8 rounded-lg border border-dashed text-center cursor-pointer transition-colors ${
-                  dragging
-                    ? "border-accent bg-accent/10"
-                    : "border-white/15 bg-shell-bg-deep hover:bg-white/5"
-                }`}
-              >
-                <Upload size={22} className="text-shell-text-tertiary" />
-                <div className="text-sm text-shell-text">
-                  Drop your bundle here, or <span className="text-blue-400">browse</span>
-                </div>
-                <div className="text-xs text-shell-text-tertiary">
-                  {ACCEPTED_BUNDLE_EXTENSIONS.join(", ")} · up to 200 MB
-                </div>
-              </div>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept={FILE_ACCEPT}
-                className="sr-only"
-                aria-hidden="true"
-                tabIndex={-1}
-                onChange={(e) => handleFiles(e.target.files)}
-              />
-
-              {bundle && (
-                <div className="flex items-center gap-2 px-3 py-2.5 rounded-lg border border-accent/30 bg-accent/5">
-                  <FileArchive size={16} className="text-accent shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium truncate">{bundle.name}</div>
-                    <div className="text-xs text-shell-text-tertiary">{formatBundleSize(bundle.size)}</div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setBundle(null)}
-                    className="text-shell-text-tertiary hover:text-red-400 transition-colors shrink-0"
-                    aria-label="Remove selected bundle"
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
-              )}
-
-              {bundle && !bundleCheck.ok && bundleCheck.error && (
-                <p className="text-xs text-red-400" role="alert">{bundleCheck.error}</p>
-              )}
-
-              <p className="text-xs text-shell-text-tertiary">
-                Secrets are not included in the bundle by design, so you'll supply them in the next step.
-              </p>
-            </div>
-          )}
-
-          {/* Step 2: Details */}
+          {step === 0 && <FrameworkStep />}
+          {step === 1 && <BundleStep bundle={bundle} setBundle={setBundle} />}
           {step === 2 && (
-            <Card className="p-0 border-0 bg-transparent shadow-none space-y-4">
-              <div>
-                <Label htmlFor="import-agent-name" className="mb-1.5 block">
-                  Agent Name
-                </Label>
-                <Input
-                  id="import-agent-name"
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="my-agent"
-                  autoFocus
-                />
-                {(() => {
-                  const derivedSlug = slugifyClient(name);
-                  const slug = customSlug ?? derivedSlug;
-                  const slugInvalid = customSlug !== null && !isValidSlug(customSlug);
-                  return (
-                    <>
-                      <div className="text-xs opacity-60 mt-1">
-                        Slug: <code>{slug || "—"}</code>{" "}
-                        {!slug && (
-                          <span>
-                            (this name has no Latin letters -- click "edit" to
-                            set a slug yourself, or the agent name will be
-                            rejected){" "}
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCustomSlug(customSlug ?? derivedSlug);
-                            setEditingSlug(true);
-                          }}
-                          className="text-blue-400 hover:underline"
-                        >
-                          edit
-                        </button>
-                      </div>
-                      {editingSlug && (
-                        <Input
-                          value={customSlug ?? derivedSlug}
-                          onChange={(e) => setCustomSlug(e.target.value)}
-                          onBlur={() => setEditingSlug(false)}
-                          className="mt-1 text-sm"
-                          aria-label="Edit slug"
-                          pattern={SLUG_REGEX.source}
-                        />
-                      )}
-                      {slugInvalid && (
-                        <p className="mt-1 text-xs text-red-400">
-                          Slug must match <code>[a-z0-9][a-z0-9-]&#123;0,62&#125;</code>
-                        </p>
-                      )}
-                    </>
-                  );
-                })()}
-              </div>
-
-              <div>
-                <Label htmlFor="import-agent-model" className="mb-1.5 block">
-                  Model
-                  <span className="ml-1.5 font-normal text-shell-text-tertiary">(optional)</span>
-                </Label>
-                <Input
-                  id="import-agent-model"
-                  type="text"
-                  value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                  placeholder="Leave empty to keep the bundle's model"
-                  aria-describedby="import-agent-model-desc"
-                />
-                <p id="import-agent-model-desc" className="mt-1 text-xs text-shell-text-tertiary">
-                  Override the chat model, or leave blank to use the one recorded in the bundle.
-                </p>
-              </div>
-
-              <div>
-                <Label className="mb-1.5 block">
-                  Secrets
-                  <span className="ml-1.5 font-normal text-shell-text-tertiary">
-                    (env vars required by the bundle)
-                  </span>
-                </Label>
-                <div className="space-y-1.5">
-                  {secrets.map((row, i) => (
-                    <div key={i} className="flex items-center gap-2">
-                      <Input
-                        value={row.key}
-                        onChange={(e) => updateSecret(i, { key: e.target.value })}
-                        placeholder="ENV_VAR_NAME"
-                        className="flex-1 text-sm font-mono"
-                        aria-label={`Secret name ${i + 1}`}
-                      />
-                      <Input
-                        value={row.value}
-                        onChange={(e) => updateSecret(i, { value: e.target.value })}
-                        placeholder="value"
-                        type="password"
-                        className="flex-1 text-sm"
-                        aria-label={`Secret value ${i + 1}`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setSecrets((prev) => prev.filter((_, j) => j !== i))}
-                        className="text-shell-text-tertiary hover:text-red-400 transition-colors shrink-0"
-                        aria-label={`Remove secret ${i + 1}`}
-                      >
-                        <X size={14} />
-                      </button>
-                    </div>
-                  ))}
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setSecrets((prev) => [...prev, { key: "", value: "" }])}
-                    className="w-full"
-                  >
-                    <Plus size={13} />
-                    Add secret
-                  </Button>
-                </div>
-              </div>
-            </Card>
+            <DetailsStep
+              name={name} setName={setName} customSlug={customSlug} setCustomSlug={setCustomSlug}
+              editingSlug={editingSlug} setEditingSlug={setEditingSlug} model={model} setModel={setModel}
+              secrets={secrets} setSecrets={setSecrets}
+            />
           )}
-
-          {/* Step 3: Review */}
-          {step === 3 && (
-            <div className="space-y-3">
-              <span className="block text-xs text-shell-text-secondary mb-2">Review Import</span>
-              <div className="rounded-lg bg-shell-bg-deep border border-white/5 divide-y divide-white/5">
-                {[
-                  ["Framework", "Hermes"],
-                  ["Bundle", bundle ? `${bundle.name} (${formatBundleSize(bundle.size)})` : "—"],
-                  ["Name", customSlug || name.trim() || "—"],
-                  ["Model", model.trim() || "From bundle"],
-                  ["Secrets", `${secrets.filter((r) => r.key.trim()).length} provided`],
-                ].map(([label, value]) => (
-                  <div key={label} className="flex items-center justify-between px-4 py-2.5 gap-3">
-                    <span className="text-xs text-shell-text-secondary shrink-0">{label}</span>
-                    <span className="text-sm font-medium truncate text-right">{value}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+          {step === 3 && <ReviewStep bundle={bundle} name={name} customSlug={customSlug} model={model} secrets={secrets} />}
         </div>
 
         {/* Error */}

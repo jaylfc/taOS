@@ -1,0 +1,148 @@
+import { Activity, ChevronDown, ChevronRight, Loader2 } from "lucide-react";
+import { KIND_ICON, KIND_COLOR, kindLabel, fmtMs, fmtCost, fmtTime, type TraceEvent, type OtelSpan } from "./format";
+import { SpanWaterfall } from "./SpanWaterfall";
+
+export function TraceRow({
+  evt, isSelected, isOpen, debug, spans, spansLoading, select, toggleExpand,
+}: {
+  evt: TraceEvent;
+  isSelected: boolean;
+  isOpen: boolean | undefined;
+  debug: boolean;
+  spans: OtelSpan[];
+  spansLoading: boolean;
+  select: (evt: TraceEvent) => void;
+  toggleExpand: (id: string, e: React.MouseEvent) => void;
+}) {
+            const Icon = KIND_ICON[evt.kind] ?? Activity;
+            const iconColor = KIND_COLOR[evt.kind] ?? "text-shell-text-tertiary";
+            const auditVerdictRow =
+              evt.kind === "reasoning_audit"
+                ? (evt.payload as { verdict?: string }).verdict
+                : undefined;
+
+  return (
+              <div
+                className={`rounded border px-2 py-1.5 cursor-pointer transition-colors ${
+                  isSelected
+                    ? "border-blue-500/40 bg-blue-500/10"
+                    : "border-white/5 bg-shell-surface/20 hover:bg-shell-surface/40"
+                }`}
+                onClick={() => select(evt)}
+                role="button"
+                tabIndex={0}
+                aria-expanded={isSelected}
+                onKeyDown={(e) => e.key === "Enter" && select(evt)}
+              >
+                {/* Row header */}
+                <div className="flex items-center gap-2 min-w-0">
+                  <Icon size={11} className={`${iconColor} shrink-0`} aria-hidden />
+                  <span className="text-xs flex-1 min-w-0 truncate text-shell-text">
+                    {kindLabel(evt)}
+                  </span>
+                  {evt.duration_ms !== null && (
+                    <span className="text-[10px] text-shell-text-tertiary shrink-0">
+                      {fmtMs(evt.duration_ms)}
+                    </span>
+                  )}
+                  {evt.tokens_in !== null && (
+                    <span className="text-[10px] text-shell-text-tertiary shrink-0">
+                      {((evt.tokens_in ?? 0) + (evt.tokens_out ?? 0)).toLocaleString()}t
+                    </span>
+                  )}
+                  {evt.cost_usd ? (
+                    <span className="text-[10px] text-shell-text-tertiary shrink-0">
+                      {fmtCost(evt.cost_usd)}
+                    </span>
+                  ) : null}
+                  {auditVerdictRow && (
+                    <span
+                      className={`text-[10px] px-1 rounded shrink-0 ${
+                        auditVerdictRow === "pass"
+                          ? "bg-green-500/20 text-green-400"
+                          : auditVerdictRow === "warn"
+                            ? "bg-yellow-500/20 text-yellow-400"
+                            : "bg-red-500/20 text-red-400"
+                      }`}
+                    >
+                      {auditVerdictRow}
+                    </span>
+                  )}
+                  <span className="text-[10px] text-shell-text-tertiary shrink-0">
+                    {fmtTime(evt.created_at)}
+                  </span>
+                  <button
+                    className="shrink-0 text-shell-text-tertiary hover:text-shell-text"
+                    onClick={(e) => toggleExpand(evt.id, e)}
+                    aria-label={isOpen ? "Collapse" : "Expand"}
+                  >
+                    {isOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                  </button>
+                </div>
+
+                {/* Inline error */}
+                {evt.error && (
+                  <p className="mt-0.5 text-[10px] text-red-400 truncate pl-4">
+                    {evt.error}
+                  </p>
+                )}
+
+                {/* Expanded body */}
+                {isOpen && (
+                  <div className="mt-1.5 pl-4 space-y-1">
+                    {evt.kind === "reasoning" && (
+                      <p className="text-xs text-shell-text-secondary whitespace-pre-wrap line-clamp-6">
+                        {String((evt.payload as { text?: string }).text ?? "")}
+                      </p>
+                    )}
+                    {(evt.kind === "message_in" || evt.kind === "message_out") && (
+                      <p className="text-xs text-shell-text-secondary whitespace-pre-wrap line-clamp-4">
+                        {String(
+                          (evt.payload as { text?: string; content?: string }).text ??
+                            (evt.payload as { text?: string; content?: string }).content ??
+                            "",
+                        )}
+                      </p>
+                    )}
+                    {evt.kind === "lifecycle" && (
+                      <p className="text-xs text-shell-text-secondary">
+                        {String((evt.payload as { event?: string }).event ?? "")}
+                        {(evt.payload as { reason?: string }).reason
+                          ? ` — ${(evt.payload as { reason?: string }).reason}`
+                          : ""}
+                      </p>
+                    )}
+                    {evt.kind === "reasoning_audit" &&
+                      ((evt.payload as { flags?: string[] }).flags ?? []).map((f, i) => (
+                        <p key={i} className="text-[10px] text-yellow-300">
+                          • {f}
+                        </p>
+                      ))}
+                    {debug && (
+                      <pre className="text-[10px] text-shell-text-tertiary p-1.5 rounded bg-shell-bg-deep border border-white/5 overflow-x-auto max-h-40">
+                        {JSON.stringify(evt.payload, null, 2)}
+                      </pre>
+                    )}
+                  </div>
+                )}
+
+                {/* OTel waterfall on selection */}
+                {isSelected && (
+                  <div className="mt-2 pl-4">
+                    {spansLoading ? (
+                      <div className="flex items-center gap-1 text-[10px] text-shell-text-tertiary">
+                        <Loader2 size={9} className="animate-spin" />
+                        loading spans…
+                      </div>
+                    ) : spans.length > 0 ? (
+                      <SpanWaterfall spans={spans} />
+                    ) : (
+                      <p className="text-[10px] text-shell-text-tertiary">
+                        No OTel spans for this trace
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+  );
+}
