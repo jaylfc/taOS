@@ -16,7 +16,6 @@ Item {
     readonly property real sharp: Math.max(1, Dock.unit)   // pictures are made at the size they end up
     readonly property color ink: Theme.text
     readonly property color mutedInk: Theme.textSecondary
-    readonly property color trackC: Qt.rgba(Theme.text.r, Theme.text.g, Theme.text.b, Theme.variant === "light" ? 0.14 : 0.18)
     readonly property string iconVer: (Theme.variant === "light" ? "light" : "dark") + "-" + Dock.iconRevision
 
     readonly property string cpuPath: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"
@@ -40,50 +39,6 @@ Item {
                 capStyle: ShapePath.RoundCap
                 joinStyle: ShapePath.RoundJoin
                 PathSvg { path: lg.svgPath }
-            }
-        }
-    }
-
-    // A Canvas is a bitmap: it is made at the size it ends up (`sharp` times its box) and scaled back into the box, so
-    // a large dock does not blur it.
-    component RingGauge: Item {
-        id: rg
-        property int percent: 0
-        property color arcColor: Theme.accent
-        property real strokeW: 2.6
-        signal painted()
-        readonly property color trackColor: mf.trackC   // a theme change can leave the arc's colour and still change the track
-        onPercentChanged: pic.requestPaint()
-        onArcColorChanged: pic.requestPaint()
-        onTrackColorChanged: pic.requestPaint()
-        Canvas {
-            id: pic
-            width: rg.width * mf.sharp
-            height: rg.height * mf.sharp
-            scale: 1 / mf.sharp
-            transformOrigin: Item.TopLeft
-            antialiasing: true
-            onWidthChanged: requestPaint()
-            onPainted: rg.painted()
-            onPaint: {
-                var ctx = getContext("2d");
-                ctx.reset();
-                ctx.scale(mf.sharp, mf.sharp);
-                var cx = rg.width / 2, cy = rg.height / 2;
-                var r = Math.max(2, Math.min(rg.width, rg.height) / 2 - rg.strokeW);
-                ctx.lineWidth = rg.strokeW;
-                ctx.lineCap = "round";
-                ctx.beginPath();
-                ctx.arc(cx, cy, r, 0, Math.PI * 2);
-                ctx.strokeStyle = rg.trackColor;
-                ctx.stroke();
-                var p = Math.max(0, Math.min(100, rg.percent)) / 100.0;
-                if (p > 0) {
-                    ctx.beginPath();
-                    ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p);
-                    ctx.strokeStyle = rg.arcColor;
-                    ctx.stroke();
-                }
             }
         }
     }
