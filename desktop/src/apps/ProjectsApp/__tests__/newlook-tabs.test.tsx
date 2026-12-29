@@ -21,6 +21,19 @@ describe("members", () => {
     expect(screen.getByLabelText("Project lead")).toHaveValue("");
   });
 
+  it("opens the invite once, not again each time the tab is shown", async () => {
+    await open();
+    await click(screen.getByRole("button", { name: "Invite" }));
+    expect(screen.getByRole("dialog", { name: "Invite external agent" })).toBeInTheDocument();
+    await click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await click(tab("Overview"));
+    await click(screen.getByRole("button", { name: "More" }));
+    await click(screen.getByRole("menuitem", { name: "Members" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await click(screen.getByRole("button", { name: "Invite" }));   // control: asked for again, it opens again
+    expect(screen.getByRole("dialog", { name: "Invite external agent" })).toBeInTheDocument();
+  });
+
   it("asks before removing and says when that failed", async () => {
     const s = await members({ "DELETE /api/projects/bakery/members/baker": fail(403) });
     await click(screen.getByRole("button", { name: "Remove Baker" }));

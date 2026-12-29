@@ -6,6 +6,7 @@
 - A card can be moved without dragging: right-click it, long-press it, or focus it and press M, then pick "Move to ...".
 - A move, a comment or a field that could not be saved now says so in the app and keeps what you typed. After a failed move the board is read again.
 - Card details open as a panel; Escape closes it and the focus returns to the card. Status and priority read as words.
+- Stepping to another card no longer takes along the comments of the card before or a comment you had not sent yet.
 - Members, lists, list entries, routines, tasks and elements have a right-click and long-press menu.
 - A lead change, a canvas permission, removing a member and cancelling an invite that failed now say so. Activity shows loading and failed states.
 - On a phone, board cards show their status line, labels and who holds them.

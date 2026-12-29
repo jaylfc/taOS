@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { projectsApi, type Project } from "@/lib/projects";
 import { useWorkspaceData } from "./workspace/use-workspace-data";
 import { dirOf, isTab, readElementParam, readTaskParam, setElementParam, setTaskParam, type Tab } from "./workspace/url";
@@ -78,8 +78,9 @@ export function ProjectWorkspace({ project, onChanged, initialTab, filePath, dec
   }, [members, currentUserId, project.lead_member_id]);
 
   // "New card" and "Invite" from the header, on any tab.
-  const [invite, setInvite] = useState(0);
-  const openInvite = () => { setInvite((n) => n + 1); selectTab("members"); };
+  const [invite, setInvite] = useState(false);
+  const inviteShown = useCallback(() => setInvite(false), []);
+  const openInvite = () => { setInvite(true); selectTab("members"); };
   const shownProject = useRef(project.id);
   shownProject.current = project.id;
 
@@ -246,7 +247,7 @@ export function ProjectWorkspace({ project, onChanged, initialTab, filePath, dec
             scope={{ projectId: project.id }}
           />
         )}
-        {tab === "members" && <ProjectMembers project={project} onChanged={() => { reloadMembers(); onChanged(); }} invite={invite} />}
+        {tab === "members" && <ProjectMembers project={project} onChanged={() => { reloadMembers(); onChanged(); }} invite={invite} onInviteShown={inviteShown} />}
         {tab === "activity" && <ProjectActivity projectId={project.id} />}
         {tab === "decisions" && <ProjectDecisions projectId={project.id} />}
         {tab === "routines" && <ProjectRoutines project={project} />}

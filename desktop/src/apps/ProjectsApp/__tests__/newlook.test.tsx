@@ -46,6 +46,15 @@ describe("overview", () => {
     expect(screen.getByRole("region", { name: "Waiting for you" })).toHaveTextContent("Take orders from Monday?");
   });
 
+  it("says a file from this minute is new, in whole words", async () => {
+    await open({ "/api/projects/bakery/files": [
+      { name: "Rota.pdf", path: "Rota.pdf", is_dir: false, size: 1, modified: Date.now() / 1000 },
+      { name: "Menu.pdf", path: "Menu.pdf", is_dir: false, size: 1, modified: Date.now() / 1000 - 7200 }] });
+    const files = screen.getByRole("region", { name: "New files" });
+    expect(within(files).getByRole("button", { name: /Rota/ })).toHaveTextContent(/^Rota\.pdfjust now$/);
+    expect(within(files).getByRole("button", { name: /Menu/ })).toHaveTextContent("2 h ago");
+  });
+
   it("says the cards could not be read rather than showing zero", async () => {
     await open({ "/api/projects/bakery/tasks": fail(500) });
     expect(screen.getByRole("alert")).toHaveTextContent("The cards could not be loaded");

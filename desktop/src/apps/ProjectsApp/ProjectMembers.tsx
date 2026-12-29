@@ -17,13 +17,14 @@ import { ERROR, HEADING } from "./shell/form";
 
 const LIST = "m-0 list-none divide-y divide-shell-border rounded-[20px] bg-shell-surface px-[18px] py-0.5 empty:hidden";
 
-export function ProjectMembers({ project, onChanged, invite = 0 }: { project: Project; onChanged: () => void; /** goes up when the header asks to invite */ invite?: number }) {
+export function ProjectMembers({ project, onChanged, invite = false, onInviteShown }: { project: Project; onChanged: () => void; /** the header asks to invite */ invite?: boolean; onInviteShown?: () => void }) {
   const [members, setMembers] = useState<ProjectMember[]>([]);
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const { externalAgents, externalRegistryLoaded, reloadExternalRegistry } = useExternalRegistry();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
-  useEffect(() => { if (invite > 0) setInviteOpen(true); }, [invite]);
+  // taken once: this tab is made anew each time it is shown
+  useEffect(() => { if (invite) { setInviteOpen(true); onInviteShown?.(); } }, [invite, onInviteShown]);
   const [pendingInvites, setPendingInvites] = useState<PendingInvite[]>([]);
   // D7: the Lead is an exclusive, project-level designation. We keep a local
   // mirror of project.lead_member_id so the selector reflects changes instantly

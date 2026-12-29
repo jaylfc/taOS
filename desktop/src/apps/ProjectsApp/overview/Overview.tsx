@@ -121,7 +121,7 @@ export function Overview({ project, decisions, nameOf, isPerson, onOpenCard, onO
                         <FileText aria-hidden="true" size={20} className="shrink-0 text-shell-text/70" />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-semibold">{f.name}</span>
-                          <span className="block text-[13px] text-shell-text/70">{ago(f.modified)} ago</span>
+                          <span className="block text-[13px] text-shell-text/70">{ago(f.modified) === "now" ? "just now" : `${ago(f.modified)} ago`}</span>
                         </span>
                       </button>
                     </li>
