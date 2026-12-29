@@ -10,6 +10,9 @@ the next desktop update takes that piece off every machine. Every name in TAOS_S
 opt/taos/kwin/shell.env must be in the bundle: as a shell piece (opt/taos/shell/bin, with its wrapper in
 usr/local/bin) or as a program of the KWin component (opt/taos/kwin/bin).
 
+A component that runs through taos-piece-host needs that program in the bundle: without it the installed updaters do
+not see the component after a restart, and every desktop goes back to the version it had.
+
 A program built for the tests only (its name ends in -for-tests) must not be in the bundle: such a program
 takes settings from its caller that the shipped one refuses.
 
@@ -29,6 +32,7 @@ import tempfile
 from pathlib import Path
 
 PROFILE = "opt/taos/kwin/shell.env"
+PIECE_HOST = "opt/taos/shell/bin/taos-piece-host"
 APP_DESKTOP_FILES = Path(__file__).resolve().parents[1] / "apps/desktop"
 
 
@@ -41,7 +45,10 @@ def missing_components(root):
         return [f"TAOS_SHELL_COMPONENTS in {PROFILE}"]
     missing = []
     for name in lines[-1].split():
-        if (root / "opt/taos/kwin/bin" / name).is_file():
+        script = root / "opt/taos/kwin/bin" / name
+        if script.is_file():
+            if b"/taos-piece-host" in script.read_bytes() and not (root / PIECE_HOST).is_file():
+                missing.append(f"{PIECE_HOST} ({name} runs through it)")
             continue
         for path in (f"opt/taos/shell/bin/{name}", f"usr/local/bin/{name}"):
             if not (root / path).is_file():

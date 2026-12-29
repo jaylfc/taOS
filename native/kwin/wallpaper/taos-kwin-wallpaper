@@ -9,6 +9,10 @@
 # swaybg alive underneath the new one for the overlap window so the desktop never flashes black, keeps the old
 # swaybg if a reload fails, and keeps $XDG_STATE_HOME/taos/current-wallpaper pointing at the dark variant of
 # the active picture for the lock screen.
+#
+# The session's supervisor starts this file. It then runs as a child of taos-piece-host, a small compiled program under
+# /opt/taos: the updaters already installed count a piece as running only while its executable lies there, and this
+# one's is the system's Python. Without that program (session files newer than the shell) it runs by itself.
 
 import ctypes
 import ctypes.util
@@ -26,6 +30,7 @@ import sys
 import time
 
 SIZE_RE = re.compile(r"^[1-9][0-9]{0,4}x[1-9][0-9]{0,4}$")
+HOSTED = "--hosted"   # on the command line once taos-piece-host is the parent
 IN_CLOSE_WRITE = 0x00000008
 IN_MOVED_TO = 0x00000080
 IN_CREATE = 0x00000100
@@ -36,6 +41,18 @@ IN_NONBLOCK = 0o0004000
 
 def log(msg: str) -> None:
     print(f"taos-kwin-wallpaper: {msg}", file=sys.stderr, flush=True)
+
+
+def run_under_host() -> None:
+    """Become taos-piece-host with this script as its child. Returns when that is so already, or cannot be."""
+    script = os.path.realpath(__file__)
+    host = os.path.normpath(os.path.join(os.path.dirname(script), "../../shell/bin/taos-piece-host"))
+    if HOSTED in sys.argv[1:] or not os.access(host, os.X_OK):
+        return
+    try:
+        os.execv(host, [host, script, HOSTED])
+    except OSError as exc:
+        log(f"cannot run {host}: {exc}; running without it")
 
 
 def cache_size_path() -> str:
@@ -565,4 +582,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    run_under_host()
     sys.exit(main())

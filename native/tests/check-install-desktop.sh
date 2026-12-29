@@ -15,7 +15,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/taos-install-desktop.XXXXXX")
 trap '[ -n "${KEEP:-}" ] || rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/shell" "$tmp/apps with space" "$tmp/second apps" "$tmp/root/usr/bin"
 # the pieces the installer needs; taos-overview and taos-frame (sway only) are deliberately not built
-for p in taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd taos-pilld taos-appgroups taos-overview-desktop taos-sound taos-saver-host; do
+for p in taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd taos-pilld taos-appgroups taos-overview-desktop taos-sound taos-saver-host taos-piece-host; do
     printf '#!/bin/sh\nexit 0\n' >"$tmp/shell/$p"; chmod 755 "$tmp/shell/$p"
 done
 for a in taos-dashboard taos-notifications taos-decisions taos-settings taos-agents; do
@@ -78,6 +78,12 @@ the_screensaver_program_is_where_an_update_brings_it() {
     [ ! -e "$tmp/root/opt/taos/kwin/bin/taos-saver-host" ] || { echo "taos-saver-host is in the KWin component"; return 1; }
     [ ! -e "$tmp/root/usr/local/bin/taos-saver-host" ] || { echo "taos-saver-host has a command for people"; return 1; }
 }
+the_wallpapers_host_is_where_an_update_brings_it() {
+    [ -x "$tmp/root/opt/taos/shell/bin/taos-piece-host" ] || { echo "taos-piece-host not installed"; cat "$tmp/out"; return 1; }
+    [ ! -e "$tmp/root/usr/local/bin/taos-piece-host" ] || { echo "taos-piece-host has a command for people"; return 1; }
+    # the path the wallpaper looks for, from its own place
+    grep -q '\.\./\.\./shell/bin/taos-piece-host' "$tmp/root/opt/taos/kwin/bin/taos-kwin-wallpaper"
+}
 overview_desktop_is_installed() {
     # the KWin profile starts it: a build that has it gets the binary and its wrapper
     [ -x "$tmp/root/opt/taos/shell/bin/taos-overview-desktop" ] || { echo "taos-overview-desktop not installed"; cat "$tmp/out"; return 1; }
@@ -117,6 +123,7 @@ check a_failing_static_check_stops_the_install a_failing_static_check_stops_the_
 check check_only_installs_nothing check_only_installs_nothing
 check kwin_component_is_installed_and_reported kwin_component_is_installed_and_reported
 check the_screensaver_program_is_where_an_update_brings_it the_screensaver_program_is_where_an_update_brings_it
+check the_wallpapers_host_is_where_an_update_brings_it the_wallpapers_host_is_where_an_update_brings_it
 check overview_desktop_is_installed overview_desktop_is_installed
 check system_sounds_are_installed system_sounds_are_installed
 check update_script_dry_run_needs_no_sway update_script_dry_run_needs_no_sway

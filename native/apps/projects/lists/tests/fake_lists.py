@@ -10,6 +10,8 @@ Control (POST /__fake/projects): {"lists": {"hold_lists_ms": n, "hold_entries_ms
 "add_lists": [{"project_id"?: "prj-taos", "title", "description"?}],
 "add_entries": [{"list": "<title or id>", "text", "done"?, "status"?, "category"?}]}}
 adds rows without a request (list ids lst-0001..., entry ids ent-0001...).
+A seed starts the ids again, so a write still held from before it is answered 410
+and changes nothing: it belongs to the test that sent it.
 GET /__fake/projects adds {"list_reqs": [{method, path, body}]}.
 
 handle() returns False for every path that is not under /api/projects/<id>/lists.
@@ -19,10 +21,13 @@ import time
 
 lk = threading.RLock()
 L = {}
+seeds = 0   # bumped by every seed; a held write from an older one is dropped
 
 
 def seed():
+    global seeds
     with lk:
+        seeds += 1
         L.clear()
         L.update(lists={}, entries={}, reqs=[], lseq=0, eseq=0, hold_lists_ms=0,
                  hold_entries_ms=0, hold_write_ms=0, fail_next=None)
@@ -103,6 +108,14 @@ def _maybe_fail(h, verb, path, hold_write):
     return True
 
 
+def _stale(h, asked):
+    """Call with lk held, after a hold: True (and answered) if a seed came while the write waited."""
+    if asked == seeds:
+        return False
+    h.send_json({"error": "reseeded"}, 410)
+    return True
+
+
 def _entries_of(pid, lid):
     rows = [dict(e) for e in L["entries"].values() if e["project_id"] == pid and e["list_id"] == lid]
     rows.sort(key=lambda e: (e["position"], e["created_at"]))
@@ -121,6 +134,7 @@ def handle(h, verb, path, q, body):
         hold_lists = L["hold_lists_ms"]
         hold_entries = L["hold_entries_ms"]
         hold_write = L["hold_write_ms"]
+        asked = seeds
 
     if _maybe_fail(h, verb, path, hold_write):
         return True
@@ -139,6 +153,8 @@ def handle(h, verb, path, q, body):
             if hold_write:
                 time.sleep(hold_write / 1000.0)
             with lk:
+                if _stale(h, asked):
+                    return True
                 row = dict(_list(pid, str(body.get("title", "")), str(body.get("description", ""))))
             h.send_json(row)
             return True
@@ -160,6 +176,8 @@ def handle(h, verb, path, q, body):
             if hold_write:
                 time.sleep(hold_write / 1000.0)
             with lk:
+                if _stale(h, asked):
+                    return True
                 row = L["lists"].get(lid)
                 for k in ("title", "description", "status"):
                     if body.get(k) is not None:
@@ -172,6 +190,8 @@ def handle(h, verb, path, q, body):
             if hold_write:
                 time.sleep(hold_write / 1000.0)
             with lk:
+                if _stale(h, asked):
+                    return True
                 L["lists"].pop(lid, None)
             h.send_json({"ok": True})
             return True
@@ -197,6 +217,8 @@ def handle(h, verb, path, q, body):
             if hold_write:
                 time.sleep(hold_write / 1000.0)
             with lk:
+                if _stale(h, asked):
+                    return True
                 row = dict(_entry(pid, lid, str(body.get("text", "")), category=body.get("category"),
                                   position=body.get("position"), original_text=body.get("original_text")))
             h.send_json(row)
@@ -231,6 +253,8 @@ def handle(h, verb, path, q, body):
             if hold_write:
                 time.sleep(hold_write / 1000.0)
             with lk:
+                if _stale(h, asked):
+                    return True
                 e = L["entries"][eid]
                 for k in ("text", "category", "status", "position"):
                     if body.get(k) is not None:
