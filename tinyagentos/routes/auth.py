@@ -13902,11 +13902,17 @@ async def delete_user(username: str, request: Request):
             for card in await collectors.remove_user(record["id"]):
                 await end_replaced_card(request.app.state, card)
             auth_mgr.delete_user(username, caller_username)
+            from tinyagentos.account_cleanup import remove_account_devices
+
             try:  # again: a collector made while the cards were being ended
                 for card in await collectors.remove_user(record["id"]):
                     await end_replaced_card(request.app.state, card)
             except Exception:  # the account is gone, and with it what it may send
                 logger.warning("could not clear a removed account's collectors", exc_info=True)
+            try:
+                await remove_account_devices(request.app.state, record["id"])
+            except Exception:
+                logger.warning("could not clean up a removed account's devices", exc_info=True)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     return JSONResponse({"ok": True})

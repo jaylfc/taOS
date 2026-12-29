@@ -38,7 +38,7 @@ describe("SettingsApp performance section gating (#361)", () => {
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
     // Admin detection has resolved (admin-only sections are listed)...
     await waitFor(() => {
-      expect(within(nav).getByText("Updates")).toBeInTheDocument();
+      expect(within(nav).getByText("Software update")).toBeInTheDocument();
     });
     // ...but Performance stays fail-closed: no sidebar entry, and the
     // panel must not mount in the content area either.
@@ -61,7 +61,7 @@ describe("SettingsApp performance section gating (#361)", () => {
     render(<SettingsApp windowId="w1" section="performance" />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
     await waitFor(() => {
-      expect(within(nav).getByText("Updates")).toBeInTheDocument();
+      expect(within(nav).getByText("Software update")).toBeInTheDocument();
     });
     expect(within(nav).queryByText("Performance")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Performance settings")).not.toBeInTheDocument();

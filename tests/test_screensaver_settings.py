@@ -265,11 +265,15 @@ async def test_a_save_without_the_csrf_token_does_not_write(app):
 
 
 @pytest.mark.asyncio
-async def test_a_corrupt_file_is_not_reported_as_the_defaults(app):
+@pytest.mark.parametrize("saved", ["{not json", "[1, 2]", '"x"', '{"v": 1, "values": []}', None])
+async def test_a_corrupt_file_is_not_reported_as_the_defaults(app, saved):
     ada, token = _member(app, "ada")
     folder = Path(app.state.data_dir) / "screensaver"
     folder.mkdir(mode=0o700)
-    (folder / f"{ada['id']}.json").write_text("{not json", encoding="utf-8")
+    if saved is None:  # something else stands where the file should be
+        (folder / f"{ada['id']}.json").mkdir()
+    else:
+        (folder / f"{ada['id']}.json").write_text(saved, encoding="utf-8")
     async with _client(app, token) as client:
         response = await client.get(PATH)
     assert response.status_code == 500, response.text

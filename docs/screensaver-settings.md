@@ -21,7 +21,7 @@ Search words, groups and the order of the rows are part of the list. A page or a
 
 `GET /api/desktop/screensaver` returns the list plus `value` and `writable` on every row. `value` is the person's saved value when this API stores that row, otherwise the default from the list.
 
-`PUT /api/desktop/screensaver` takes `{"key", "value"}`. A member's session is enough. The body has no account id. An unknown key is refused. A value outside the choices is refused, including a boolean where the choice is a number. Rows that this API does not store are refused, including device rows, power rows, and `agents_shown`.
+`PUT /api/desktop/screensaver` takes `{"key": "speed", "value": 60}`. A member's session is enough. The body has no account id. An unknown key is refused. A value outside the choices is refused, including a boolean where the choice is a number. Rows that this API does not store are refused, including device rows, power rows, and `agents_shown`.
 
 The route is `tinyagentos/routes/screensaver.py`. It is mounted from `tinyagentos/routes/lock_settings.py` so a member can write it. The desktop router's writes are for an admin. The write uses the session CSRF check.
 

@@ -2,6 +2,7 @@ import { Suspense, lazy, useMemo, useState } from "react";
 import { X, Minus } from "lucide-react";
 import { getApp } from "@/registry/app-registry";
 import { InstallHelperPanel } from "../InstallHelperPanel";
+import { WindowOwner } from "../window/owner";
 
 interface Props {
   appId: string;
@@ -30,8 +31,9 @@ export function MobileAppWindow({ appId, windowId, props, launchNonce = 0, onClo
         className="flex items-center px-3 gap-2 shrink-0"
         style={{
           height: "32px",
-          background: "rgba(28, 28, 31, 0.9)",
-          borderBottom: "1px solid rgba(255,255,255,0.08)",
+          // the --set-bar-* values exist only under a colour set (colour-sets.css)
+          background: "var(--set-bar-bg, rgba(28, 28, 31, 0.9))",
+          borderBottom: "1px solid var(--set-bar-line, rgba(255,255,255,0.08))",
         }}
       >
         {/* Window controls */}
@@ -46,7 +48,7 @@ export function MobileAppWindow({ appId, windowId, props, launchNonce = 0, onClo
             border: "1px solid rgba(255,80,80,0.3)",
           }}
         >
-          <X size={10} style={{ color: "rgba(255,120,120,0.8)" }} />
+          <X size={10} style={{ color: "var(--set-bar-close, rgba(255,120,120,0.8))" }} />
         </button>
 
         <button
@@ -60,13 +62,13 @@ export function MobileAppWindow({ appId, windowId, props, launchNonce = 0, onClo
             border: "1px solid rgba(255,200,50,0.3)",
           }}
         >
-          <Minus size={10} style={{ color: "rgba(255,200,80,0.8)" }} />
+          <Minus size={10} style={{ color: "var(--set-bar-min, rgba(255,200,80,0.8))" }} />
         </button>
 
         {/* App name — centred */}
         <div
           className="flex-1 text-center text-xs font-medium"
-          style={{ color: "rgba(255,255,255,0.6)" }}
+          style={{ color: "var(--set-bar-text, rgba(255,255,255,0.6))" }}
         >
           {app.name}
         </div>
@@ -91,7 +93,7 @@ export function MobileAppWindow({ appId, windowId, props, launchNonce = 0, onClo
               strokeWidth="1.5"
               strokeLinecap="round"
               strokeLinejoin="round"
-              style={{ color: "rgba(255,255,255,0.6)" }}
+              style={{ color: "var(--set-bar-text, rgba(255,255,255,0.6))" }}
             >
               <path d="M7.5 1.5v7M4.5 6l3 3 3-3" />
               <path d="M2.5 12.5h10" />
@@ -123,7 +125,9 @@ export function MobileAppWindow({ appId, windowId, props, launchNonce = 0, onClo
             </div>
           }
         >
-          <LazyComponent key={`${windowId}:${launchNonce}`} windowId={windowId} {...(props ?? {})} />
+          <WindowOwner.Provider value={windowId}>
+            <LazyComponent key={`${windowId}:${launchNonce}`} windowId={windowId} {...(props ?? {})} />
+          </WindowOwner.Provider>
         </Suspense>
       </div>
     </div>

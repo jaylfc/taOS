@@ -134,6 +134,13 @@ export const useProcessStore = create<ProcessStore>((set, get) => ({
       });
       return "";
     }
+    // "providers" is the older app id for the Cloud services page of Models.
+    // With Models already open, switch that window instead of opening a twin.
+    const has = (id: string) => get().windows.some((w) => w.appId === id);
+    if (appId === "providers" && !opts?.forceNew && has("models") && !has("providers")) {
+      appId = "models";
+      props = { ...props, initialPage: "cloud" };
+    }
     // Single-instance by default: clicking an app focuses its existing window.
     // forceNew skips that so an app can open a second window (e.g. a different
     // project), keyed by its own props -- the basis for multi-window apps.
@@ -141,6 +148,10 @@ export const useProcessStore = create<ProcessStore>((set, get) => ({
       ? undefined
       : get().windows.find((w) => w.appId === appId);
     if (existing) {
+      // Providers opens on Cloud services every time, also when it was left elsewhere.
+      if (appId === "providers") {
+        window.dispatchEvent(new CustomEvent("taos:show-cloud-services", { detail: { windowId: existing.id } }));
+      }
       if (props) {
         set((s) => ({
           windows: s.windows.map((w) =>

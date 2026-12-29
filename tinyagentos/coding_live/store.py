@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 
 from tinyagentos.base_store import BaseStore
 from tinyagentos.coding_live.agent_links import KEEP_FIRST_PROJECT, LINKS_SCHEMA, AgentLinks
+from tinyagentos.coding_live.ai_limits import SCHEMA as LIMITS_SCHEMA, AiLimits
 from tinyagentos.coding_live.container_lines import LIFE_S, ContainerLines
 from tinyagentos.coding_live.requests import SCHEMA as REQUESTS_SCHEMA, CollectorRequests
 from tinyagentos.coding_live.wire import MAX_SESSIONS, Message, Row
@@ -112,8 +113,8 @@ def _online(last_sync_at: float | None, refused: int, now: float) -> bool:
     return not refused and last_sync_at is not None and 0 <= now - last_sync_at <= ONLINE_S
 
 
-class CodingLiveStore(CollectorRequests, ContainerLines, AgentLinks, BaseStore):
-    SCHEMA = _SCHEMA + REQUESTS_SCHEMA + LINKS_SCHEMA
+class CodingLiveStore(CollectorRequests, ContainerLines, AgentLinks, AiLimits, BaseStore):
+    SCHEMA = _SCHEMA + REQUESTS_SCHEMA + LINKS_SCHEMA + LIMITS_SCHEMA
     AUTOCOMMIT = True  # every write goes through _immediate_write
 
     _prefix = CREDENTIAL_PREFIX
@@ -280,6 +281,7 @@ class CodingLiveStore(CollectorRequests, ContainerLines, AgentLinks, BaseStore):
             return False
         await self._db.execute(
             "DELETE FROM coding_live_sessions WHERE collector_id = ?", (collector_id,))
+        await self._forget_limits("collector_id", collector_id)
         return True
 
 
@@ -308,6 +310,7 @@ class CodingLiveStore(CollectorRequests, ContainerLines, AgentLinks, BaseStore):
         async def work():
             await self._db.execute("DELETE FROM coding_live_sessions WHERE user_id = ?", (user_id,))
             await self._db.execute("DELETE FROM coding_live_agent_links WHERE user_id = ?", (user_id,))
+            await self._forget_limits_of_user(user_id)
             await self._db.execute(
                 "UPDATE coding_live_collectors SET revoked_at = ? "
                 "WHERE user_id = ? AND revoked_at IS NULL", (_clock(), user_id))
@@ -384,6 +387,7 @@ class CodingLiveStore(CollectorRequests, ContainerLines, AgentLinks, BaseStore):
                     "AND instance = ? AND run = ? AND tuiui_id = ?", (collector_id, *key))
             for row in message.sessions:
                 await self._upsert(who, row, held.get(row.key), now)
+            await self._take_limits(who, message.limits, now)
             await self._db.execute(
                 "UPDATE coding_live_collectors SET last_sync_at = ?, refused = 0, syncs = syncs + 1 "
                 "WHERE collector_id = ?", (now, collector_id))

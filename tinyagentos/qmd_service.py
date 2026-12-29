@@ -176,7 +176,7 @@ async def run_qmd_service_check(state) -> None:
         if report is not None:
             message = maint.failure_text(report) or (
                 "The memory service (qmd) is still the old release after the maintenance run. "
-                "Check Settings > Updates for the maintenance log."
+                "Check Settings > Software update for the maintenance log."
             )
         elif mode == "setup-needed":
             message = (

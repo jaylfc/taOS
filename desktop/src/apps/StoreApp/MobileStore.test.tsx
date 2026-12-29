@@ -44,11 +44,10 @@ describe("MobileStore GetButton", () => {
       app({ id: "b", name: "Bravo", stars: 50, installed: true }),
     ]);
     expect(screen.getAllByText("Get").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Installed").length).toBeGreaterThan(0);
     expect(screen.queryByText("Open")).toBeNull();
     // The installed indicator is a status, not a button masquerading as an action.
-    const status = screen.getAllByText("Installed")[0].closest("[role=status]");
-    expect(status).not.toBeNull();
+    const status = screen.getAllByRole("status", { name: "Bravo installed" })[0];
+    expect(status).toHaveTextContent("Installed");
   });
 
   it("surfaces a Retry affordance when the install request fails", async () => {
@@ -57,7 +56,7 @@ describe("MobileStore GetButton", () => {
     );
     renderStore([app({ id: "a", name: "Alpha", stars: 100 })]);
     fireEvent.click(screen.getAllByText("Get")[0]);
-    await waitFor(() => expect(screen.getAllByText("Retry").length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText("Try again").length).toBeGreaterThan(0));
   });
 
   it("calls onInstall when the install request succeeds", async () => {

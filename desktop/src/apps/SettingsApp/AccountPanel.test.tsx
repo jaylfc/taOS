@@ -29,7 +29,8 @@ describe("AccountSection", () => {
     expect(
       await screen.findByText(/account service is not reachable/i),
     ).toBeInTheDocument();
-    expect(screen.getByText("Retry")).toBeInTheDocument();
+    // one for who is signed in here, one for the account service
+    expect(screen.getAllByText("Try again")).toHaveLength(2);
   });
 
   it("shows the signed-in account with name, username, email and Disconnect, and no form", async () => {
@@ -60,6 +61,22 @@ describe("AccountSection", () => {
     expect(text).not.toContain("subdomain");
     expect(text).not.toContain("reserved");
     expect(text).not.toContain("\u2014");
+  });
+
+  it("says so when Disconnect did not work, and keeps the account on screen", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes("/auth/status")) return Promise.resolve(new Response(null, { status: 401 }));
+      if (url.includes("/logout")) return Promise.resolve(new Response(null, { status: 500 }));
+      return Promise.resolve(new Response(
+        JSON.stringify({ user_id: "u1", email: "jay@example.com", taosgo: { status: "none" } }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ));
+    });
+    render(<AccountSection />);
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/still connected/i);
+    expect(screen.getByText("jay@example.com")).toBeInTheDocument();
   });
 
   it("surfaces a backend error message on failed sign-in", async () => {

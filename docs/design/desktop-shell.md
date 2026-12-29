@@ -98,7 +98,11 @@ The visual style sits between macOS and Ubuntu Budgie. Subtle translucency witho
 
 - Default wallpaper ships with the platform (abstract, agent-themed)
 - User can change wallpaper via Settings
-- Wallpaper stored server-side per user
+- Picture wallpapers (Fjord, Dune, Flow, Mesh, Terrain) ship as static files in
+  `static/wallpapers/<id>/`, dark and light, in six screen shapes plus a thumb;
+  the desktop picks the file that fits the viewport (see
+  `docs/agent-manual/repo/20-wallpapers-themes.md`). A Wallhaven pick or a
+  per-theme choice is stored server-side per user.
 
 ## Window Manager
 
@@ -403,6 +407,10 @@ interface Notification {
 ### Theme Engine
 
 Manages dark/light mode, accent colours, and wallpaper.
+
+The four colour sets of the native desktop are built in (Settings, Appearance);
+see `docs/agent-manual/repo/20-wallpapers-themes.md`. The sketch below is the
+original design, not the stored shape.
 
 ```typescript
 interface ThemeSettings {

@@ -8,6 +8,7 @@ here starts a picture.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -66,7 +67,7 @@ def _unreadable(exc: SettingsUnreadable) -> JSONResponse:
 async def get_screensaver(request: Request, user_id: str = Depends(_person)):
     """Every screensaver row, with this person's saved values filled in."""
     try:
-        return _store(request).view(user_id)
+        return await asyncio.to_thread(_store(request).view, user_id)
     except SettingsUnreadable as exc:
         return _unreadable(exc)
 
@@ -75,7 +76,7 @@ async def get_screensaver(request: Request, user_id: str = Depends(_person)):
 async def put_screensaver(body: SaveIn, request: Request, user_id: str = Depends(_person)):
     """Save one row that is kept for the person. Other rows are refused."""
     try:
-        return _store(request).save(user_id, body.key, body.value)
+        return await asyncio.to_thread(_store(request).save, user_id, body.key, body.value)
     except SettingsRefusal as exc:
         return JSONResponse({"error": exc.error}, status_code=422)
     except SettingsUnreadable as exc:

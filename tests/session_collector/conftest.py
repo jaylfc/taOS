@@ -92,3 +92,16 @@ def fake_tuiui(tmp_path):
     root = tmp_path / "fake-tuiui"
     root.mkdir()
     return FakeTuiui(root)
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    """A temporary HOME, for tests of what is written into a home."""
+    from tinyagentos.session_collector import limits_setup
+
+    root = tmp_path / "home"
+    root.mkdir()
+    monkeypatch.setenv("HOME", str(root))
+    monkeypatch.delenv("TAOS_LIMITS_LINE", raising=False)
+    monkeypatch.setattr(limits_setup, "_said", set())  # "said once" is per test
+    return root

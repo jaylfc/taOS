@@ -21,6 +21,10 @@ offers an extra that would pull in something copyleft.
 | `python-pptx` (library extra) | MIT | Accepted as-is. Optional PPTX processor dependency (taOS #128). |
 | `openpyxl` (library extra) | MIT | Accepted as-is. Optional XLSX processor dependency (taOS #128). |
 | `defusedxml` (library extra) | PSF | Accepted as-is. Optional hardened XML parser for EPUB ingest (taOS #128). |
+| `icalendar` (core) | BSD-2-Clause | Accepted as-is. Reads and checks calendar repeat rules. |
+| `recurring-ical-events` (core) | LGPL-3.0-or-later | Accepted: compatible with AGPL-3.0-or-later. Expands repeating events; used unmodified as a separate package. |
+| `x-wr-timezone` (via `recurring-ical-events`) | LGPL-3.0-or-later | Accepted: same decision as `recurring-ical-events`. |
+| `tzdata` (via `icalendar`) | Apache-2.0 | Accepted as-is. IANA time zone data. |
 
 ## Blocked
 

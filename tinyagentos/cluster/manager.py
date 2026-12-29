@@ -82,6 +82,7 @@ class ClusterManager:
     ):
         self._workers: dict[str, WorkerInfo] = {}
         self._leases: dict[str, GpuLease] = {}
+        self.update_holds: set[str] = set()   # no new work, whatever they report (cluster_update)
         # Serializes all lease-table mutations (claim/release/renew/expiry
         # sweep) so a claim's find-existing -> check-VRAM -> store sequence
         # is atomic even when multiple requests are in flight at once.
@@ -160,6 +161,12 @@ class ClusterManager:
                     len(self._background_tasks),
                 )
 
+    def _mark_worker_offline(self, worker) -> None:
+        worker.status = "offline"
+        hook = getattr(self, "_offline_hook", None)
+        if hook is not None:
+            hook(worker.name)
+
     async def _monitor_loop(self):
         """Monitor worker heartbeats, mark stale workers as offline, and
         sweep expired GPU leases.  Auto-completes draining workers
@@ -192,7 +199,7 @@ class ClusterManager:
                         if worker.name == "local":
                             continue
                         if worker.status in ("online", "update-available"):
-                            worker.status = "offline"
+                            self._mark_worker_offline(worker)
                             logger.info("Worker '%s' marked offline (controller fenced)", worker.name)
                         # Release any active leases for this worker's resources —
                         # for every non-local worker regardless of status: a
@@ -234,7 +241,7 @@ class ClusterManager:
                         continue
                     # Handle online / update-available workers that haven't heartbeated
                     if worker.status in ("online", "update-available") and (now - worker.last_heartbeat) > HEARTBEAT_TIMEOUT:
-                        worker.status = "offline"
+                        self._mark_worker_offline(worker)
                         logger.warning(f"Worker '{worker.name}' marked offline (no heartbeat for {HEARTBEAT_TIMEOUT}s)")
                         if self._notifications:
                             try:
@@ -281,11 +288,8 @@ class ClusterManager:
                             and parsed[0] == worker.name
                         ]
                         if not active_leases:
-                            worker.status = "offline"
-                            logger.info(
-                                "Worker '%s' drained — all leases released, marked offline",
-                                worker.name,
-                            )
+                            self._mark_worker_offline(worker)
+                            logger.info("Worker '%s' drained — all leases released, marked offline", worker.name)
 
                     # Handle yielded workers: stay yielded across heartbeats
                     # (taOS gaming mode). Leases already held are left alone.
@@ -296,11 +300,8 @@ class ClusterManager:
                     # stuck in a bad state — force-offline them so they can re-onboard.
                     elif worker.status == "updating":
                         if (now - worker.last_heartbeat) > HEARTBEAT_TIMEOUT:
-                            worker.status = "offline"
-                            logger.warning(
-                                "Worker '%s' stuck in 'updating' (no heartbeat for %ds) — marked offline",
-                                worker.name, HEARTBEAT_TIMEOUT,
-                            )
+                            self._mark_worker_offline(worker)
+                            logger.warning("Worker '%s' stuck in 'updating' (no heartbeat for %ds) — marked offline", worker.name, HEARTBEAT_TIMEOUT)
                             if self._notifications:
                                 try:
                                     await self._notifications.emit_event(
@@ -407,7 +408,7 @@ class ClusterManager:
         info.last_heartbeat = time.time()
         if info.free_vram_mb is not None:
             info.last_vram_report_at = time.time()
-        info.status = "online"
+        info.status = "draining" if info.name in self.update_holds else "online"
         self._workers[info.name] = info
         logger.info(f"Worker registered: {info.name} ({info.platform}, {len(info.capabilities)} capabilities)")
 
@@ -604,10 +605,7 @@ class ClusterManager:
         # defeat the drain (taOS #890). Similarly, protect "update-available"
         # so a periodic status-less heartbeat doesn't silently cancel the
         # update signal before the worker can initiate the drain.
-        # Block status-less heartbeats AND invalid status values for protected
-        # workers. Explicit valid-status transitions (e.g. "update-available"
-        # → "draining") are still honoured.
-        # Allow yielded workers to resume to online status.
+        # Explicit valid transitions still count; yielded may go back to online.
         if worker.status == "yielded" and status == "online":
             worker.status = "online"
         elif worker.status not in _VALID_STATUSES or (status is not None and status in _VALID_STATUSES):
@@ -625,6 +623,8 @@ class ClusterManager:
                     worker.status = status
             else:
                 worker.status = "online"
+        if name in self.update_holds:
+            worker.status = "draining"
         if models is not None:
             worker.models = models
         if backends is not None:
@@ -1137,7 +1137,7 @@ class ClusterManager:
                 for lid in lids:
                     self._leases.pop(lid, None)
                     released += 1
-                worker.status = "offline"
+                self._mark_worker_offline(worker)
             logger.info("Worker '%s' drain: force-released %d leases", name, released)
 
             # Cancel any running GPU arbiter tasks for the released leases
@@ -1176,14 +1176,13 @@ class ClusterManager:
         }
 
     async def cancel_drain(self, name: str) -> dict:
-        """Cancel an in-progress drain and return the worker to online.
-
-        Only works when the worker is in ``"draining"`` status and has
-        not yet been marked offline.
-        """
+        """Back to online; only from ``"draining"``, and not during an update."""
         worker = self._workers.get(name)
         if worker is None:
             return {"worker": name, "error": "worker not found"}
+        if name in self.update_holds:   # the update frees it itself, before it calls this
+            return {"worker": name, "code": "update_held",
+                    "error": "This worker is being updated. It takes work again when the update has checked it."}
         if worker.status != "draining":
             return {"worker": name, "error": f"worker is not draining (status={worker.status})"}
         worker.status = "online"

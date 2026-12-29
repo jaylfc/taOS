@@ -1,7 +1,11 @@
 // desktop/src/apps/StoreApp/DevicePillBar.tsx
+import { FOCUS_INSET, FOCUS_OFF_FILL } from "@/components/look/styles";
+import { MachineLabel } from "@/components/MachineLabel";
 import { useMemo } from "react";
 import { X } from "lucide-react";
 import type { InstallTarget } from "./types";
+
+export { TargetOptions } from "@/components/MachineLabel";
 
 /** Banner rendered above the catalog when one or more selected devices have unknown hardware. */
 export function UnknownHardwareBanner({ devices }: { devices: InstallTarget[] }) {
@@ -14,7 +18,7 @@ export function UnknownHardwareBanner({ devices }: { devices: InstallTarget[] })
     <div
       role="status"
       aria-live="polite"
-      className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300 mb-2"
+      className="flex items-center gap-2 mb-2 rounded-[14px] bg-shell-surface px-3.5 py-2.5 text-[13px] text-shell-hue-orange"
     >
       <span aria-hidden="true">?</span>
       <span>
@@ -51,7 +55,7 @@ export function DevicePillBar({
         {[0, 1, 2].map((i) => (
           <div
             key={i}
-            className="h-7 w-24 rounded-full bg-shell-border/40 animate-pulse shrink-0"
+            className="h-7 w-24 rounded-full bg-shell-surface-active animate-pulse motion-reduce:animate-none shrink-0"
           />
         ))}
       </div>
@@ -71,7 +75,7 @@ export function DevicePillBar({
 
   return (
     <div
-      className="flex gap-2 overflow-x-auto py-2 items-center"
+      className="-mx-1 flex gap-2 overflow-x-auto px-1 py-2 items-center"
       role="group"
       aria-label="Filter by device"
     >
@@ -91,16 +95,14 @@ export function DevicePillBar({
             aria-pressed={isOn}
             title={tooltip}
             onClick={() => toggle(d.name)}
-            className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs whitespace-nowrap transition-colors ${
-              isOn
-                ? "bg-accent/15 text-accent border-accent/30"
-                : "bg-transparent text-shell-text-secondary border-shell-border hover:bg-shell-border/40"
+            className={`inline-flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[13px] font-semibold ${
+              isOn ? `bg-accent text-on-accent ${FOCUS_OFF_FILL}` : `bg-shell-surface-active text-shell-text ${FOCUS_INSET}`
             }`}
           >
-            <span>{d.friendly_name ?? d.label}</span>
+            <span><MachineLabel row={d} fallback={d.friendly_name ?? d.label} /></span>
             {tierBadge && (
               <span
-                className={`text-[10px] uppercase tracking-wide ${hardwareUnknown ? "opacity-50" : "opacity-70"}`}
+                className="text-[11px] font-medium"
                 aria-label={hardwareUnknown ? "hardware unknown" : undefined}
               >
                 {tierBadge}
@@ -114,7 +116,7 @@ export function DevicePillBar({
           type="button"
           onClick={clear}
           aria-label="Clear device filter"
-          className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] text-shell-text-tertiary hover:text-shell-text-primary"
+          className="inline-flex h-[30px] shrink-0 items-center gap-1 rounded-full px-2.5 text-xs text-shell-text/70 outline-none hover:text-shell-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
         >
           <X size={12} />
           Clear

@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 
 import httpx
 
+from tinyagentos.session_collector.limits_send import Limits
 from tinyagentos.session_collector.pinning import MISMATCH
 from tinyagentos.session_collector.tuiui import Instance
 
@@ -27,8 +28,10 @@ class Collector:
                  heartbeat: float = 20.0, min_gap: float = 1.0, retry_after: float = 30.0,
                  restart_after: float = 1.0, silence: float = 60.0,
                  address: Callable[[], str | None] | None = None,
-                 accepts: Callable[[str], Awaitable[bool]] | None = None):
+                 accepts: Callable[[str], Awaitable[bool]] | None = None,
+                 limits: Limits | None = None):  # None: no status line is touched
         self.http = http
+        self.limits = limits
         self.address = address
         self.accepts = accepts
         self._url: str | None = None
@@ -45,6 +48,7 @@ class Collector:
         ]
         self._sent: dict[tuple, dict] | None = None  # None: the next message is full
         self._generations: list[int] = []
+        self._credential_no = 0  # counts renewals: an older answer says nothing of limits
         self.activity: dict[tuple, dict] = {}  # by row key, of sessions that work
         self.answers: dict[tuple, list[dict]] = {}  # by row key: which model answered, and when
         self._takes_activity = self._takes_answers = False  # an older controller refuses a field it does not know
@@ -91,12 +95,16 @@ class Collector:
         if self._sent is None or generations != self._generations:
             self._generations = generations
             self._sent = None
-            return {"full": True, "sessions": list(now.values())}, now
-        return {
-            "full": False,
-            "sessions": [r for k, r in now.items() if self._sent.get(k) != r],
-            "gone": [dict(zip(("instance", "run", "id"), k)) for k in self._sent if k not in now],
-        }, now
+            body = {"full": True, "sessions": list(now.values())}
+        else:
+            body = {
+                "full": False,
+                "sessions": [r for k, r in now.items() if self._sent.get(k) != r],
+                "gone": [dict(zip(("instance", "run", "id"), k)) for k in self._sent if k not in now],
+            }
+        if self.limits is not None:
+            self.limits.put(body)
+        return body, now
 
     @property
     def connected(self) -> bool:
@@ -154,6 +162,9 @@ class Collector:
                 http.base_url = self._url
             self.http = http
         self._sent = None
+        self._credential_no += 1
+        if self.limits is not None:
+            self.limits.forget()  # this credential has not been asked yet
         self._fresh.set()
         self._news.set()
 
@@ -172,6 +183,8 @@ class Collector:
         self._declined = None
         self._sent = None  # a controller new to us has no list to add to
         self._takes_activity = self._takes_answers = False
+        if self.limits is not None:
+            self.limits.forget()
 
     async def _send_once(self) -> tuple[float, bool]:
         """Send if there is anything to say. Returns the longest wait until the
@@ -185,10 +198,13 @@ class Collector:
         if built is None:
             return self.min_gap, True
         body, now = built
+        asked_as = self._credential_no
         try:
             response = await self.http.post(SYNC_PATH, json=body, follow_redirects=False)
         except httpx.HTTPError as exc:
             self._sent = None
+            if self.limits is not None:
+                self.limits.forget()
             if MISMATCH in str(exc):
                 logger.warning("%s; nothing was sent", MISMATCH)
             elif "CERTIFICATE_VERIFY_FAILED" in str(exc):
@@ -204,7 +220,10 @@ class Collector:
                 names = response.json().get("takes", ())
                 takes, answers = "activity" in names, "answers" in names
             except (ValueError, AttributeError, TypeError):
-                takes = answers = False
+                names, takes, answers = None, False, False
+            if (self.limits is not None and asked_as == self._credential_no
+                    and await self.limits.answered(body, names)):
+                self._news.set()
             if (takes, answers) != (self._takes_activity, self._takes_answers):
                 self._takes_activity, self._takes_answers = takes, answers
                 if self.activity or self.answers:
@@ -213,6 +232,12 @@ class Collector:
         # Whatever was wrong, the next accepted message has to be a full list.
         self._sent = None
         self._takes_activity = self._takes_answers = False  # asked anew: it may be another version now
+        if status in (400, 422) and "limits" in body:
+            if asked_as == self._credential_no:
+                self.limits.refused()
+            return await self._send_once()  # once more without: it may be a controller set back
+        if self.limits is not None:
+            self.limits.forget()
         if status == 409:
             return self.min_gap, True
         if status == 401:

@@ -15,7 +15,7 @@ export function LoginScreen({ onLaunch }: { onLaunch: () => void }) {
 
   const handleLaunch = async () => {
     setLaunching(true);
-    // Settings > Desktop & Dock > "Browser fullscreen at launch" (default on).
+    // Settings > Desktop and windows > "Browser fullscreen at launch" (default on).
     // A fresh browser has no cached value, so if the server sync App started
     // on auth-ready is still in flight, wait for it (bounded) before deciding.
     // The wait stays well inside the browser's user-activation window.

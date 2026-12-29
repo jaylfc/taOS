@@ -164,7 +164,8 @@ Press `Ctrl+Space` from anywhere on the desktop to open the global search bar. I
 
 Right-click anywhere on the empty desktop to get a context menu with:
 - **New folder**
-- **Change wallpaper** (pick from 8 built-in gradients)
+- **Change wallpaper** (pick from the built-in gradients and the Fjord, Dune,
+  Flow, Mesh and Terrain picture wallpapers, each in a dark and a light version)
 - **Add widget** (Clock, Agent Status, Quick Notes, System Stats, Weather)
 - **Save to Memory** (captures the current selection into your personal memory)
 - **Settings**
@@ -533,7 +534,7 @@ If both the `TAOS_DATA_DIR` environment variable and an explicit `--data-dir` ar
 
 When filing a bug, it helps to include:
 - Your hardware (e.g. "Orange Pi 5 Plus, 16 GB, Armbian 24.x")
-- The taOS version (visible in **Settings > System Info**)
+- The taOS version (visible in **Settings > About**)
 - What you expected to happen vs. what actually happened
 - Relevant log output from `journalctl -u tinyagentos -n 50`
 

@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Download, Upload } from "lucide-react";
-import { Button, Card } from "@/components/ui";
+import { Dialog, PillButton } from "@/components/look";
+import { Group, Row } from "./parts";
 
 /* ------------------------------------------------------------------ */
 /*  Download helper                                                    */
@@ -35,6 +36,11 @@ interface OpStatus {
   text: string;
 }
 
+function Outcome({ status }: { status: OpStatus | null }) {
+  if (!status) return null;
+  return <span role={status.ok ? "status" : "alert"} className={`mt-1 block font-medium ${status.ok ? "text-shell-ok" : "text-shell-danger"}`}>{status.text}</span>;
+}
+
 /* ------------------------------------------------------------------ */
 /*  Backup & Restore                                                   */
 /* ------------------------------------------------------------------ */
@@ -45,6 +51,9 @@ export function BackupSection() {
   const [restoreStatus, setRestoreStatus] = useState<OpStatus | null>(null);
   const [exportStatus, setExportStatus] = useState<OpStatus | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [picked, setPicked] = useState<File | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   const createBackup = async () => {
     setCreating(true);
@@ -92,14 +101,10 @@ export function BackupSection() {
     setExporting(false);
   };
 
-  const handleRestore = async (file: File) => {
-    const confirmed = window.confirm(
-      "Restore will overwrite config.yaml and installed data. Continue?",
-    );
-    if (!confirmed) {
-      return;
-    }
+  const restore = async (file: File) => {
+    setPicked(null);
     setRestoreStatus(null);
+    setRestoring(true);
     const formData = new FormData();
     formData.append("file", file);
     try {
@@ -113,92 +118,85 @@ export function BackupSection() {
     } catch {
       setRestoreStatus({ ok: false, text: "Could not reach restore endpoint." });
     }
+    setRestoring(false);
   };
 
   return (
     <section aria-label="Backup and restore">
-      <h2 className="text-lg font-semibold mb-5">Back up settings</h2>
-
-      <Card className="p-4 space-y-4">
-        <div>
-          <h3 className="text-sm font-medium mb-2">Back up settings</h3>
-          <p className="text-xs text-shell-text-tertiary mb-3">
-            Downloads a backup archive: your configuration file, the installed apps list, the hardware
-            profile and the app catalog. Memories, chats, files and the saved Secrets store are not in
-            the archive, and neither are agent containers. The configuration file is stored as it is,
-            so it can contain provider API keys and other private keys. Keep the download somewhere
-            safe. For a full backup, stop taOS and copy its whole data folder to another drive; agent containers
-            need their own backup.
-          </p>
-          <Button size="sm" onClick={createBackup} disabled={creating}>
-            <Download size={14} className={creating ? "animate-bounce" : ""} />
+      <Group label="Back up">
+        <Row title="Back up settings" setting="backup.create"
+          hint={(
+            <>
+              Your configuration, the list of installed apps, the hardware profile and the app catalog.
+              <details className="mt-1">
+                <summary className="cursor-pointer rounded outline-none focus-visible:ring-2 focus-visible:ring-accent">What is not in it</summary>
+                Memories, chats, files and the saved Secrets store are not in the archive, and neither are agent
+                containers. For a full backup, stop taOS and copy its whole data folder to another drive; agent
+                containers need their own backup.
+              </details>
+              <span className="mt-1 block text-warning-text">
+                The configuration file is stored as it is, so it can contain provider API keys and other private
+                keys. Keep the download somewhere safe.
+              </span>
+              <Outcome status={backupStatus} />
+            </>
+          )}
+        >
+          <PillButton icon={Download} variant="primary" onClick={() => void createBackup()} disabled={creating}>
             {creating ? "Creating..." : "Back up settings"}
-          </Button>
-          {backupStatus && (
-            <p className={`mt-2 text-xs ${backupStatus.ok ? "text-emerald-400" : "text-amber-400"}`}>
-              {backupStatus.text}
-            </p>
+          </PillButton>
+        </Row>
+        <Row title="Export configuration bundle" setting="backup.export"
+          hint={(
+            <>
+              A JSON file of configuration, agents, projects and preferences. Secret values are never in it: they
+              are marked as redacted and listed in its manifest.
+              <span className="mt-1 block text-warning-text">
+                Warning: this bundle contains every user&rsquo;s data on this install, not just yours. Treat it
+                like a full backup and store it somewhere private.
+              </span>
+              <Outcome status={exportStatus} />
+            </>
           )}
-        </div>
-
-        <hr className="border-white/5" />
-
-        <div>
-          <h3 className="text-sm font-medium mb-2">Export Configuration Bundle</h3>
-          <p className="text-xs text-shell-text-tertiary mb-3">
-            Download a JSON bundle of configuration, agents, projects and
-            preferences. Secret values are never included: secret-bearing
-            fields are marked as redacted in the bundle and listed in its
-            manifest.
-          </p>
-          <p className="text-xs text-amber-400 mb-3">
-            Warning: this bundle contains every user&rsquo;s data on this
-            install, all accounts&rsquo; preferences and settings, not just
-            yours. Treat the downloaded file like a full backup of the
-            install and store it somewhere private.
-          </p>
-          <Button size="sm" onClick={exportBundle} disabled={exporting}>
-            <Download size={14} className={exporting ? "animate-bounce" : ""} />
-            {exporting ? "Exporting..." : "Export Bundle (JSON)"}
-          </Button>
-          {exportStatus && (
-            <p className={`mt-2 text-xs ${exportStatus.ok ? "text-emerald-400" : "text-amber-400"}`}>
-              {exportStatus.text}
-            </p>
+        >
+          <PillButton icon={Download} accessibleName="Export Bundle (JSON)" onClick={() => void exportBundle()} disabled={exporting}>
+            {exporting ? "Exporting..." : "Export"}
+          </PillButton>
+        </Row>
+      </Group>
+      <Group label="Restore">
+        <Row title="Restore from backup" setting="backup.restore"
+          hint={<>From a backup archive you made before (.tar.gz).<Outcome status={restoreStatus} /></>}>
+          <PillButton icon={Upload} disabled={restoring} onClick={() => fileInput.current?.click()}>{restoring ? "Restoring..." : "Choose a file"}</PillButton>
+          <input
+            ref={fileInput}
+            type="file"
+            accept=".tar.gz,.tgz"
+            className="hidden"
+            aria-label="Upload backup file"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) setPicked(file);
+              e.target.value = "";
+            }}
+          />
+        </Row>
+      </Group>
+      {picked && (
+        <Dialog
+          title="Restore this backup?"
+          onClose={() => setPicked(null)}
+          actions={(
+            <>
+              <PillButton onClick={() => setPicked(null)}>Cancel</PillButton>
+              <PillButton danger onClick={() => void restore(picked)}>Restore</PillButton>
+            </>
           )}
-        </div>
-
-        <hr className="border-white/5" />
-
-        <div>
-          <h3 className="text-sm font-medium mb-2">Restore from Backup</h3>
-          <p className="text-xs text-shell-text-tertiary mb-3">
-            Upload a previously created backup archive to restore.
-          </p>
-          <label className="flex flex-col items-center gap-2 p-6 rounded-lg border-2 border-dashed border-white/10 hover:border-white/20 transition-colors cursor-pointer">
-            <Upload size={24} className="text-shell-text-tertiary" />
-            <span className="text-xs text-shell-text-tertiary">Click to select a backup file</span>
-            <input
-              type="file"
-              accept=".tar.gz,.tgz"
-              className="hidden"
-              aria-label="Upload backup file"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) {
-                  handleRestore(file);
-                  e.target.value = "";
-                }
-              }}
-            />
-          </label>
-          {restoreStatus && (
-            <p className={`mt-2 text-xs ${restoreStatus.ok ? "text-emerald-400" : "text-amber-400"}`}>
-              {restoreStatus.text}
-            </p>
-          )}
-        </div>
-      </Card>
+        >
+          <p className="m-0 text-sm [overflow-wrap:anywhere]">{picked.name}</p>
+          <p className="m-0 text-sm text-shell-text/70">Restore will overwrite config.yaml and installed data. Continue?</p>
+        </Dialog>
+      )}
     </section>
   );
 }

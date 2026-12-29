@@ -65,6 +65,7 @@ from tinyagentos.agent_messages import AgentMessageStore
 from tinyagentos.app_containers import AppContainersStore
 from tinyagentos.container_record import recorder
 from tinyagentos.containers import set_creation_recorder
+from tinyagentos.controller_address import ConfigUnreadable, bind_address, controller_url, local_base_url
 from tinyagentos.app_orchestrator import AppOrchestrator
 from tinyagentos.auth import AuthManager
 from tinyagentos.auth_context import current_user, require_owner_or_admin
@@ -117,6 +118,7 @@ from tinyagentos.lifecycle_manager import LifecycleManager
 from tinyagentos.llm_proxy import LLMProxy
 from tinyagentos.lora_store import LoraStore
 from tinyagentos.mail_store import MailAccountStore
+from tinyagentos.calendar_store import CalendarStore
 from tinyagentos.mcp import MCPServerStore, MCPSupervisor
 from tinyagentos.mcp.marketplace import (
     MCPMarketplace,
@@ -260,7 +262,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             import shutil
             shutil.copy2(example, config_path)
     config = load_config(config_path)
-    controller_port = int(os.environ.get("TAOS_PORT", config.server.get("port", 6969)))
+    controller_port = bind_address(config.server)[1]
 
     # Sweep config.backends for duplicates accumulated over restarts —
     # auto-register and the manual /api/providers POST both write here,
@@ -434,6 +436,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     broker_store = BrokerStore(default_broker_path(data_dir))
     broker_service = BrokerService(broker_store)
     mail_store = MailAccountStore(data_dir / "mail.db")
+    calendar_store = CalendarStore(data_dir / "calendar.db")
     github_identities_store = GitHubIdentitiesStore(data_dir / "github_identities.db")
     github_app_installations = GitHubAppInstallations(data_dir)
     relationship_mgr = RelationshipManager(data_dir / "relationships.db")
@@ -582,8 +585,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     execution_policy_store = ExecutionPolicyStore(data_dir / "execution_policies.db")
     from tinyagentos.notes.shared_docs_store import SharedDocsStore
     shared_docs_store = SharedDocsStore(data_dir / "shared_docs.db")
-    from tinyagentos.todo.todo_store import TodoStore
-    todo_store = TodoStore(data_dir / "todo.db")
+    from tinyagentos.todo.wiring import build_todo_stores, register_agent_list_routes
+    todo_store, agent_list_store = build_todo_stores(data_dir)
     from tinyagentos.coding_sessions.launcher import CodingSessionLauncher
     from tinyagentos.coding_sessions.store import CodingSessionStore
     coding_session_store = CodingSessionStore(data_dir / "coding_sessions.db")
@@ -829,7 +832,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             app_grants_store, license_acceptances_store, gpu_placement_store, gpu_queue_store,
             agent_model_key_store, cluster_pairing_store,
             worker_registry_store, capability_map_store, metrics_store,
-            notif_store, notif_push_store, secrets_store, sso_store,
+            notif_store, notif_push_store, secrets_store, sso_store, cluster_service_store,
+            cluster_update_store,
         ])
         app.state.user_shares = user_shares_store
         app.state.sharing_grants = sharing_grants_store
@@ -890,7 +894,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 # next save regardless of _cfg_raw mutations.
                 save_config(config, config_path)
         await _store_registry.init_all([
-            broker_store, mail_store, github_identities_store,
+            broker_store, mail_store, calendar_store, github_identities_store,
             github_app_installations, relationship_mgr, channel_store,
             scheduler, training_manager, conversion_manager,
             agent_messages, shared_folders, streaming_sessions,
@@ -901,7 +905,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             project_element_store, routine_store, project_canvas_store,
             doc_review_store, project_notes_store, project_lists_store,
             project_list_entries_store, decision_store,
-            execution_policy_store, shared_docs_store, todo_store,
+            execution_policy_store, shared_docs_store, todo_store, agent_list_store,
             coding_session_store, coding_live_store, container_request_store, canvas_store,
             desktop_settings, taos_agent_actions, device_stores.device, device_stores.lock_feed,
             device_pair_requests_store, user_memory, installed_apps,
@@ -915,14 +919,12 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await guest_outbox.prune()
         await forget_removed_devices(device_stores.device, device_pair_requests_store)
         app.state.mail_store = mail_store
+        app.state.calendar_store = calendar_store
         app.state.todo_store = todo_store
         app.state.coding_launcher = coding_launcher
         projects_root.mkdir(parents=True, exist_ok=True)
-        try:
-            from tinyagentos.userspace.seed import seed_bundled_apps
-            await seed_bundled_apps(userspace_apps, data_dir / "apps")
-        except Exception:
-            logger.warning("bundled app seeding failed", exc_info=True)
+        from tinyagentos.userspace.seed import seed_at_boot
+        await seed_at_boot(userspace_apps, data_dir / "apps")
         mcp_supervisor = MCPSupervisor(mcp_store, catalog=registry, notif_store=notif_store, secrets_store=secrets_store)
         app.state.mcp_supervisor = mcp_supervisor
         # The marketplace uninstall path delegates to the supervisor (it drops
@@ -1129,31 +1131,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         from tinyagentos.a2a_names_sender import start_registry_loops
         start_registry_loops(app)
 
-        async def _browser_reap_loop(app: FastAPI) -> None:
-            import asyncio as _asyncio
-            mgr = app.state.browser_sessions
-            cluster = app.state.cluster_manager
-            while True:
-                try:
-                    auth_token = getattr(app.state, "browser_worker_auth_token", None)
-                    reaped = await mgr.reap_idle()  # flips stale running→idle, returns ids
-                    for sid in reaped:
-                        try:
-                            s = await mgr.get_session(sid)
-                            if s and s.get("node") and s.get("container_id"):
-                                w = cluster.get_worker(s["node"])
-                                if w is not None:
-                                    await mgr.stop_on_worker(
-                                        sid, worker_url=w.url, container_id=s["container_id"],
-                                        auth_token=auth_token, set_status=None,
-                                    )
-                        except Exception as _sid_e:
-                            logger.warning("browser reap: stop for %s failed: %s", sid, _sid_e)
-                except Exception as _e:
-                    logger.warning("browser reap failed: %s", _e)
-                await _asyncio.sleep(300)
-
-        _create_supervised_task(_browser_reap_loop(app), app.state._background_tasks)
+        from tinyagentos.browser_reap import browser_reap_loop
+        _create_supervised_task(browser_reap_loop(app), app.state._background_tasks)
 
         _create_supervised_task(prune_loop(app.state.guest_outbox), app.state._background_tasks)
 
@@ -1180,15 +1159,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         channel_hub_router.set_archive(archive)  # Wire archive for zero-loss channel message capture
         # Deliver queued conversation turns to taOSmd's ingest (session fields
         # included) off the chat path; see tinyagentos/turn_ingest.py.
-        from tinyagentos.turn_ingest import TurnIngestWorker, http_sender, taosmd_base_url
-        app.state.turn_ingest_worker = TurnIngestWorker(
-            turn_ingest,
-            http_sender(lambda: app.state.http_client, lambda: taosmd_base_url(app.state)),
-        )
-        app.state.turn_ingest_worker.start()
+        from tinyagentos.turn_ingest import start_turn_ingest
+        start_turn_ingest(app.state, turn_ingest)
         # channel_hub_connectors, deploy_tasks, and idempotency_cache are
         # already set by the eager section; do not create new instances here.
-        app.state.todo_store = todo_store
         from tinyagentos.chat.group_policy import GroupPolicy
         app.state.group_policy = GroupPolicy()
         from tinyagentos.chat.reactions import WantsReplyRegistry
@@ -1418,12 +1392,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         _span_registry = setup_receiver(app.state, data_dir)
         # Wire the emitter into each AgentTraceStore so record() → emit() works.
         # Emitter points at this process's own /v1/traces route (same port as the
-        # main app).  The port is read from config; default 6969.
-        _bind_port_for_emitter = controller_port
-        _otel_emitter = OTelEmitter(
-            receiver_url=f"http://localhost:{_bind_port_for_emitter}"
-        )
-        app.state.otel_emitter = _otel_emitter
+        # main app), at the address the controller really listens on.
+        _own_url = app.state.own_base_url = local_base_url(config.server)
+        app.state.otel_emitter = _otel_emitter = OTelEmitter(receiver_url=_own_url)
         # Inject the emitter into the trace registry so AgentTraceStore.record()
         # can call it after each write.
         app.state.trace_registry.set_emitter(_otel_emitter)
@@ -1432,7 +1403,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # The gateway on this controller, as the host (local token = the
         # admin kind). The gateway is always mounted (LiteLLM removal 2b-2a).
         _judge = ReasoningJudge(
-            litellm_base_url=f"http://127.0.0.1:{controller_port}/api/llm/v1",
+            litellm_base_url=f"{_own_url}/api/llm/v1",
             litellm_api_key=app.state.auth.get_local_token() or "",
         )
         app.state.trace_registry.set_judge(_judge)
@@ -1721,6 +1692,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # tsk-yh36f7: late-bind the bus to the task store so every task mutation
         # is announced on /api/os/events as projects.task.changed (project-scoped).
         project_task_store.set_event_bus(app.state.event_bus)
+        calendar_store.set_event_bus(app.state.event_bus)
 
         # Model Activity feed (#208): bounded in-process ring buffer that the
         # scheduler and LLM gateway record into; the Activity app reads it via
@@ -1866,6 +1838,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             app.state.notif_vapid_keypair = None
             logger.warning("notif web-push disabled: VAPID keypair unavailable", exc_info=True)
 
+        from tinyagentos.todo.reminder_runner import todo_reminder_tick_loop
+        _create_supervised_task(todo_reminder_tick_loop(app.state), app.state._background_tasks)
+
         # Load the store signing keypair — deferred to the lifespan so a
         # read-only data_dir does not brick startup.  When the keypair
         # cannot be loaded, signing is silently disabled and the install
@@ -1908,6 +1883,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             notifications=getattr(app.state, "notifications", None),
         )
         logger.info("startup complete — accepting requests")
+        await start_cluster_updates(app)
 
         # Desktop single sign-on socket. Never fatal. The cluster-SSO remote
         # issuer is wired inside the helper (file-size ratchet, tsk-fmz7xa).
@@ -1916,6 +1892,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # Bind lazy proxies last. Ports were chosen earlier so callers
         # already use them. start_lazy_proxies never raises.
         await start_lazy_proxies(getattr(app.state, "lazy_backend_proxies", {}))
+        from tinyagentos.gpu_broker.service import resume_renders, stop_gpu_broker
+        app.state.render_resume = asyncio.create_task(resume_renders(app))  # renders a restart cut off
 
         yield
         if _sso is not None:
@@ -1940,6 +1918,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         if _hb_task is not None:
             _bg.add(_hb_task)
         await cancel_and_wait(_bg, timeout=5.0)
+        await stop_gpu_broker(app)
 
         # Unregister mDNS first so the goodbye packet goes out before other
         # services start tearing down (and potentially blocking the loop).
@@ -2113,6 +2092,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await auth_requests_store.close()
         await password_reset_store.close()
         await cluster_pairing_store.close()
+        await cluster_service_store.close()
+        await cluster_update_store.close()
         await agent_registry_store.close()
         await agent_view_store.close()
         await github_identities_store.close()
@@ -2348,7 +2329,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.decision_store = decision_store
     app.state.execution_policies = execution_policy_store
     app.state.shared_docs_store = shared_docs_store
-    app.state.todo_store = todo_store
+    register_agent_list_routes(app, todo_store, agent_list_store)
     app.state.coding_session_store = coding_session_store
     app.state.coding_live_store = coding_live_store
     app.state.container_request_store = container_request_store
@@ -2443,8 +2424,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.gpu_placement_store = gpu_placement_store
     app.state.gpu_queue_store = gpu_queue_store
     app.state.cluster_pairing = cluster_pairing_store
-    from tinyagentos.cluster.worker_link import install_registry
-    app.state.worker_links = install_registry(config.server)
+    from tinyagentos.cluster.service_registry import init_cluster_services
+    cluster_service_store = init_cluster_services(app, data_dir, config.server)
+    from tinyagentos.cluster_update.wiring import ClusterUpdateStore, init_cluster_updates, start_cluster_updates
+    cluster_update_store: ClusterUpdateStore = init_cluster_updates(app, data_dir)
     app.state.ble_pairing = ble_pairing_manager
     app.state.capability_map = capability_map_store
     app.state.council_roles = council_role_registry
@@ -2623,12 +2606,13 @@ def main():
         raise SystemExit(desktop_cli(sys.argv[2:]))
 
     import uvicorn
-    config = load_config(PROJECT_DIR / "data" / "config.yaml")
     app = create_app()
+    # After create_app(), which copies config.yaml.example on a first run.
+    config = load_config(resolve_data_dir() / "config.yaml")
+    host, port = bind_address(config.server)
     uvicorn.run(
         app,
-        host=config.server.get("host", "0.0.0.0"),
-        port=config.server.get("port", 6969),
+        host=host, port=port,
         backlog=128,
         server_header=False,
     )
@@ -2649,8 +2633,10 @@ def gui():
         )
         raise SystemExit(503)
 
-    port = 6969
-    url = f"http://localhost:{port}"
+    try:
+        url = controller_url(resolve_data_dir())
+    except ConfigUnreadable as exc:
+        raise SystemExit(f"taos-gui: {exc}") from exc
     # Try Chromium in app mode first (cleanest look), fall back to default browser
     for browser in ["chromium-browser", "chromium", "google-chrome"]:
         try:

@@ -201,3 +201,16 @@ def test_taosmd_pin_not_hardcoded_in_shared_readme() -> None:
     assert "pinned to 0.4.0" not in readme and "pinned to 0.5.24" not in readme, (
         "README hardcodes a taosmd version pin; reference pyproject.toml instead"
     )
+
+
+def test_every_agent_framework_has_a_platform_status_row() -> None:
+    """The README sends readers to this page to see what has been tested, so a
+    framework in the catalog without a row there looks like an oversight at
+    best and like a tested one at worst."""
+    page = (REPO / "docs" / "catalog-platform-status.md").read_text(encoding="utf-8")
+    section = page.split("## Agent frameworks", 1)[1].split("\n## ", 1)[0]
+    rows = dict(re.findall(r"^\| `([^`]+)` \| (\S+) \|", section, flags=re.M))
+    catalog = {p.parent.name for p in (REPO / "app-catalog" / "agents").glob("*/manifest.yaml")}
+    assert catalog, "no agent manifests found"
+    missing = sorted(f for f in catalog if rows.get(f, "—") == "—")
+    assert not missing, f"catalog frameworks without a status row: {missing}"

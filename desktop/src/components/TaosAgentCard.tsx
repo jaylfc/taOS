@@ -57,7 +57,7 @@ export function TaosAgentCard() {
       // cluster-worker, and cloud-provider models keyed back to a provider).
       const aggregated = await loadAgentModels();
       setModels(aggregated.map((m) => ({
-        id: m.id, name: m.name, host: m.host, hostKind: m.hostKind,
+        id: m.id, name: m.name, host: m.host, hostKind: m.hostKind, hostRow: m.hostRow,
       })));
     } catch { /* leave empty */ }
     finally { setModelsLoaded(true); }

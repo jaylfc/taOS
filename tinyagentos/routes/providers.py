@@ -7,13 +7,16 @@ import time
 import httpx
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from tinyagentos.auth_context import require_admin
+from tinyagentos.cluster import identity
 from tinyagentos.backend_adapters import get_adapter
 from tinyagentos.config import VALID_BACKEND_TYPES, save_config_locked
 from tinyagentos.lifecycle_manager import LifecycleManager
 from tinyagentos.providers import CLOUD_TYPES, repoint
+from tinyagentos.providers.priority import apply_priority
+from tinyagentos.routes.provider_category import _categorise
 
 logger = logging.getLogger(__name__)
 
@@ -311,20 +314,6 @@ async def _do_background_refresh(app_state) -> None:
         logger.exception("background refresh: failed")
 
 
-def _categorise(provider: dict) -> str:
-    """Return the UI category for a provider entry.
-
-    - ``cloud`` for managed API providers (OpenAI, Anthropic, etc.)
-    - ``network`` for backends reported by a remote cluster worker
-    - ``local`` for controller-local configured backends
-    """
-    if provider.get("source", "").startswith("worker:"):
-        return "network"
-    if provider.get("type", "") in CLOUD_TYPES:
-        return "cloud"
-    return "local"
-
-
 class ProviderCreate(BaseModel):
     name: str
     type: str
@@ -341,6 +330,7 @@ class ProviderPatch(BaseModel):
     enabled: bool | None = None
     auto_manage: bool | None = None
     keep_alive_minutes: int | None = None
+    priority: int | None = Field(default=None, strict=True, ge=1, le=999)
     # Routing-affecting fields — when any are set, PATCH re-probes the
     # provider's /models endpoint and reloads LiteLLM so the new URL / key
     # is live without needing a full app restart.
@@ -489,6 +479,7 @@ async def list_providers(request: Request):
                     "models": b.get("models", []),
                     "source": f"worker:{worker_name}",
                     "worker_name": worker_name,
+                    **await identity.name_identity(request.app.state, worker_name),
                     "worker_url": b.get("worker_url", ""),
                     "worker_platform": b.get("worker_platform", ""),
                 }
@@ -644,6 +635,8 @@ async def patch_provider(request: Request, name: str, body: ProviderPatch):
         backend["auto_manage"] = body.auto_manage
     if body.keep_alive_minutes is not None:
         backend["keep_alive_minutes"] = body.keep_alive_minutes
+    if body.priority is not None:
+        apply_priority(request.app.state, backend, body.priority)
     routing_changed = False
     if body.url is not None:
         repoint(backend, body.url)

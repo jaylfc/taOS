@@ -96,6 +96,14 @@ class NodeSsoMixin:
         )).fetchone()
         return row is not None
 
+    async def node_for_session(self, *, token: str) -> str | None:
+        """The node a live session was issued through, or None."""
+        assert self._db is not None, "store not initialised"
+        row = await (await self._db.execute(
+            "SELECT node_did FROM sso_sessions WHERE token = ? AND revoked_ts IS NULL", (token,),
+        )).fetchone()
+        return row[0] if row else None
+
     # ---- link requests (the owner Decision) -------------------------------
     async def get_link_request(self, *, node_did: str, local_uid: int) -> dict | None:
         assert self._db is not None, "store not initialised"
@@ -164,6 +172,6 @@ class NodeSsoMixin:
         """Drop every link, link request and opt-in of the nodes under *prefix*."""
         assert self._db is not None, "store not initialised"
         like = _like_prefix(prefix)
-        for table in ("sso_node_links", "sso_node_link_requests", "sso_device_approvals"):
+        for table in ("sso_node_links", "sso_node_link_requests", "sso_device_approvals", "sso_node_savers"):
             await self._db.execute(f"DELETE FROM {table} WHERE node_did LIKE ? ESCAPE '\\'", (like,))
         await self._db.commit()

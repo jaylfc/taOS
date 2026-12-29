@@ -80,6 +80,9 @@ Rules for a collector:
   below, never text of the session. Another word is dropped, the row stays. The answer to a
   sync names the optional fields this controller takes (`"takes": ["activity", "answers"]`); a collector
   sends them only then, because an older controller refuses a field it does not know.
+- `limits` (optional, next to `sessions`): how much of each AI plan is used, see
+  [AI limits](#ai-limits-how-much-of-each-plan-is-left). `takes` names `"limits"` only while the
+  owner's switch is on.
 - `state_since` is UTC as ISO 8601 with a zone, or `null`. `0` is read as
   `null`. Any other number is refused: convert milliseconds first. A time in the
   future is cut to the controller's now.
@@ -88,7 +91,8 @@ Rules for a collector:
   (another tool started in the same shell) the row and its `id` stay, and
   `state_since` is taken from the new message.
 - Any other field is refused. Nothing of a refused message is stored, and the
-  error names the field, not its value.
+  error names the field, not its value. Inside `limits` nothing is ever refused:
+  what is wrong there is dropped on its own.
 
 | Status | `error` | Meaning |
 |---|---|---|
@@ -326,7 +330,8 @@ file and to those of its helpers for the name of the model and the time of each 
 `--no-activity` switches this off; the file is then not read for it. With `--session-text` it
 also answers for pages of session text, and with `--session-steps` for the command
 and output of one step, as described above. Any state it does not know
-is sent as `unknown`. The project is empty when the tool works in a home
+is sent as `unknown`. With the owner's [AI limits](#ai-limits-how-much-of-each-plan-is-left) switch
+on, the collector also changes the status line of the coding tools. The project is empty when the tool works in a home
 directory, and the tuiui instance is sent as a digest, not as its path. A line
 from tuiui that cannot be read is dropped and counted in the log. When tuiui
 stops answering, or sends nothing usable for 60 s, rows stay with state
@@ -341,6 +346,117 @@ of that folder accepts the same collectors and devices. The live rows are only
 the last report: they may be lost or out of date after a restore, and the next
 full list from each collector rebuilds them. `POST /api/backup` does not include
 either file today; copy the data folder itself.
+
+## AI limits: how much of each plan is left
+
+The controller keeps what the collectors report about the usage limits of a person's AI plans and
+shows it to that person. It holds numbers only: no sign-in token, account, path or model, and
+nothing is asked of the maker of a tool. It is **off** until the person switches it on.
+
+**Switch and reading** (no agent identity can use either):
+
+- `PUT /api/ai-limits/switch` with `{"on": true}` or `false`. Signed-in person (session cookie and
+  `X-CSRF-Token`); any other field is refused. Off removes the stored readings at once.
+- `GET /api/ai-limits`: the same callers as `GET /api/agents/working`, own plans only (an admin's
+  too), `Cache-Control: no-store`.
+
+```json
+{"on": true, "plans": [
+  {"tool": "claude", "bucket": "main", "name": "Claude", "left_percent": 63,
+   "window": "week", "resets_at": 1798941600, "seen_at": 1798460000,
+   "windows": [{"kind": "5h", "left_percent": 88, "resets_at": 1798470600},
+               {"kind": "week", "left_percent": 63, "resets_at": 1798941600}]}
+]}
+```
+
+`left_percent`, `window`, `resets_at` and `seen_at` are those of the window with the least left,
+rounded down. `seen_at` is when the controller first took that value. Order: Claude, Codex,
+Antigravity, then bucket `main`, `gemini`, `other`. No plan known: an empty list.
+
+**In the sync message**, at most 16 entries are looked at:
+
+```json
+"limits": [{"tool": "claude", "bucket": "main", "windows": [
+  {"kind": "5h", "used": 12, "resets_at": 1798470600},
+  {"kind": "week", "used": 37.0, "resets_at": 1798941600}]}]
+```
+
+`tool` is `claude`, `codex` or `antigravity`; `bucket` `main`, `gemini` or `other`; `kind` `5h` or
+`week`, one of each per entry. `used` is a number, held to 0 to 100. `resets_at` is in epoch
+seconds, at most 8 days ahead. A bad entry or window is dropped on its own. No `limits`, an empty
+list or anything that is no list changes nothing.
+
+**Which reading counts.** Of one plan and window the newest reset marks the current window.
+Readings that reset at most 5 minutes before it belong to that window and the highest use among
+them counts; anything older does not. The window then lasts until the newest of those resets. A
+window that has run out only counts when no other reading of that window is still running. The same
+rule holds for the entries of one message and for readings sent one after another: what is stored
+are the readings that can still count, never an answer made from them. At most 16 are kept for one
+machine, plan and window; past that the two with the closest resets count as one, with the higher
+use and the later reset. An entry
+whose weekly reset is more than 5 minutes behind the newest week, sent or stored, is left out whole. Two machines of one person whose weekly resets are at most 5 minutes
+apart are one plan; further apart, two. Without a weekly window each machine is its own plan. A
+later weekly reset from one machine replaces that machine's earlier reading, both windows; an
+earlier one arriving after it is ignored. A window whose reset has passed is not shown; when the
+week has passed, the whole plan is gone until the next reading.
+
+Readings are removed with the machine's credential, with the person, by switching off, and 8 days
+after their reset. A session that ends keeps its reading.
+
+**Limits of this.** It moves only while a session of the tool gives answers. Two accounts of one
+tool on one machine show as one plan, and so do two accounts whose weeks reset within 5 minutes of
+each other.
+
+### How the collector reads them
+
+The numbers come from the JSON that Claude Code and Antigravity CLI give their own
+[status line command](https://code.claude.com/docs/en/statusline)
+([Antigravity](https://antigravity.google/docs/cli/statusline)). The collector sets everything up by
+itself, and only after an accepted sync answer whose `takes` names `limits`. No answer, an error or a
+restart changes nothing on disk.
+
+- It copies `limits_line.py` to `~/.local/share/taos/ai-limits/` and sets `statusLine` in
+  `~/.claude/settings.json` or `~/.gemini/antigravity-cli/settings.json`, where that tool is
+  installed. No other key changes, the file keeps its mode, and it is written through a temporary
+  file. To write Claude Code's file it takes the lock Claude Code takes (`settings.json.lock`; one older
+  than a minute is taken as left behind). On Linux the new file is swapped in, so that an edit made at
+  that very moment is seen and put back. A missing file is made only if nobody else made it meanwhile.
+  Where no swap is possible (macOS, some file systems) the old file is moved aside
+  (`settings.json.taos-moved`) and the new one linked into its place, so for that instant there is no
+  `settings.json`; a collector stopped right then puts the file back at its next try. A file system that
+  has no hard links either is left unchanged, and no missing file is made on one. When the file was
+  changed meanwhile it is read once more, else tried again at the next answer. Of two collectors for one
+  home, one writes and the other tries again later.
+- `settings.json.taos-kept-<number>` beside a settings file is a copy the collector did not want to
+  remove: what it replaced without a swap (one at each change), or an edit that landed while it was
+  writing. The log names it. Compare it with `settings.json`, take over what you miss, then delete it;
+  the collector never does. An edit written through a file handle held open across the swap itself can
+  still be lost on Linux.
+- A status line you had is kept whole in `before-claude.json` / `before-antigravity.json` beside the
+  script, and is run by ours with the same input; its output and exit code are passed on. Antigravity
+  keeps your `stack_with_default`; with no status line of yours it is set to `true`.
+- A file that is not valid JSON, is a symbolic link or belongs to another user is left alone and
+  named once in the collector's log.
+- Switched off, your old value comes back, only if the command is still exactly ours; then our files
+  go. Of the other fields only those we set, and that are still as we set them, are put back: your
+  own edits stay, except that in Claude Code's file a `statusLine` is not left without a command
+  where there was none before (Claude Code would ignore the whole file). If you changed the command it stays. If a script of yours calls ours, the script
+  and ours stay. Before rolling a collector back, switch off and keep it running until this is done.
+- The command keeps, per session, `~/.local/state/taos/ai-limits/<tool>-<hash>.json` (mode 600,
+  folder 700): tool, windows and time. No path, model, e-mail or session id, no network.
+- The collector sends the readings with a full list and when they changed: one entry per tool and
+  bucket, more only where several readings of a window still count, by the rule above. It sends at
+  most 16; a plan that does not fit goes as one entry with the highest use and the newest reset
+  (two, one for each window, where a 5-hour reading came without a weekly one). A 5-hour reading
+  whose session reported no week is never sent with one. A window that resets more than 8 days ahead is left out on its own. It removes readings
+  whose windows have all passed or that are older than 8 days; of the rest, the newest 500 files
+  count. An answer of 400 or 422 to a message with `limits` is followed by one full list without
+  them (a controller set back to an older version).
+- Needs `python3` on the `PATH` the tool runs its status line with.
+
+A project folder with its own status line hides ours there, the tool's setting that disables hooks
+switches it off, and print mode (`claude -p`) has no status line. The numbers move only while a
+session gives answers.
 
 ## A machine asks to be added
 

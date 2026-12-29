@@ -142,6 +142,49 @@ class IOPaintAdapter(BackendAdapter):
         return {"status": "ok", "response_ms": elapsed_ms, "models": models}
 
 
+class ImageEditAdapter(BackendAdapter):
+    """Adapter for the taOS image-edit service (services/image-edit, #4491),
+    the maintained successor to IOPaint as the fast image-editing backend.
+
+    ``GET /health`` answers once the service is up; ``GET /v1/models`` is
+    the adapter contract from part 1: the models it can run, with op,
+    licence and licence class. Models are surfaced by their stable id.
+    """
+
+    async def health(self, client: httpx.AsyncClient, url: str) -> dict:
+        start = time.monotonic()
+        base = url.rstrip("/")
+        try:
+            resp = await client.get(f"{base}/health", timeout=10)
+            elapsed_ms = int((time.monotonic() - start) * 1000)
+            resp.raise_for_status()
+        except Exception as exc:
+            elapsed_ms = int((time.monotonic() - start) * 1000)
+            return {
+                "status": "error",
+                "response_ms": elapsed_ms,
+                "models": [],
+                "error": _describe_health_error(exc, base),
+            }
+
+        models = []
+        try:
+            mr = await client.get(f"{base}/v1/models", timeout=10)
+            if mr.status_code == 200:
+                data = mr.json()
+                entries = data.get("models") if isinstance(data, dict) else None
+                if isinstance(entries, list):
+                    models = [
+                        {"name": m.get("id") or m.get("name", ""), "size_mb": 0}
+                        for m in entries
+                        if isinstance(m, dict) and (m.get("id") or m.get("name"))
+                    ]
+        except Exception:
+            pass
+
+        return {"status": "ok", "response_ms": elapsed_ms, "models": models}
+
+
 class OpenAICompatAdapter(BackendAdapter):
     """Adapter for OpenAI-compatible APIs (llama.cpp, vLLM).
 
@@ -280,6 +323,7 @@ _ADAPTERS: dict[str, BackendAdapter] = {
     "lmstudio": LMStudioAdapter(),
     "sd-cpp": StableDiffusionCppAdapter(),
     "iopaint": IOPaintAdapter(),
+    "image-edit": ImageEditAdapter(),
     # flux-fill is served behind an A1111-compatible image server in practice;
     # reuse the sd-cpp probe shape (it answers /sdapi/v1/options).
     "flux-fill": StableDiffusionCppAdapter(),

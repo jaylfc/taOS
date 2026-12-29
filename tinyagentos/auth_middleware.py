@@ -15,6 +15,7 @@ from starlette.responses import HTMLResponse, RedirectResponse
 
 from tinyagentos import console_secret
 from tinyagentos.agent_db import find_agent
+from tinyagentos.agent_list_allowlist import is_agent_list_path
 from tinyagentos.agent_token_auth import (
     _enforce_rotation_cutoff,
     _get_grants_store,
@@ -40,6 +41,7 @@ from tinyagentos.device_scopes import (
     VOICE_TTS,
     effective_scopes,
 )
+from tinyagentos.agent_route_paths import _is_agent_container_quota_path, _is_agent_render_path
 from tinyagentos.agent_token_route_log import call_and_record_bound_agent
 from tinyagentos.device_store import DEVICE_TOKEN_PREFIX
 from tinyagentos.rate_limit import MovingWindowLimiter
@@ -142,7 +144,7 @@ async def _stamp_local_token_identity(request: Request, auth_mgr, presented: str
 # password. See routes.auth.swipe_unlock.
 # Note /auth/pin (set/clear a PIN) is deliberately absent from this set: those
 # require a live session and must stay gated here.
-EXEMPT_PATHS = {"/auth/login", "/auth/console-ticket", "/auth/pin-login", "/auth/swipe-unlock", "/auth/osk.js", "/auth/pin-panel.js", "/auth/lock-screen.js", "/auth/lock-widgets", "/auth/lock-weather", "/auth/lock-notifications", "/auth/lock-stats", "/auth/lock-panels", "/auth/lock-events", "/auth/lock-state", "/auth/lock-power-menu", "/auth/lock-screen-off", "/auth/lock-screen-on", "/auth/lock-brightness", "/auth/lock-torch", "/auth/lock-volume", "/auth/lock-volume-key", "/auth/lock-charge", "/auth/lock-radios", "/auth/lock-usb", "/auth/lock-power-action", "/auth/lock-app", "/auth/device-agent/heartbeat", "/auth/device-agent/message", "/auth/lock-call", "/auth/lock-call/ring", "/auth/lock-call/reset", "/auth/lock-call/action", "/auth/lock-call/dismiss", "/auth/setup", "/auth/status", "/auth/me", "/auth/complete", "/auth/lock", "/api/health", "/api/version", "/setup", "/setup/complete", "/redeem", "/api/desktop/browser/push/vapid-public-key", "/api/desktop/browser/proxy-config", "/sw.js", "/desktop", "/desktop/index.html", "/chat-pwa", "/app.html", "/manifest", "/api/agents/registry/pubkey", "/api/share/destinations", "/api/cluster/sso/issue", "/api/cluster/sso/node-issue", "/api/cluster/sso/node-release", "/api/cluster/lock-feed"}
+EXEMPT_PATHS = {"/auth/login", "/auth/console-ticket", "/auth/pin-login", "/auth/swipe-unlock", "/auth/osk.js", "/auth/pin-panel.js", "/auth/lock-screen.js", "/auth/lock-widgets", "/auth/lock-weather", "/auth/lock-notifications", "/auth/lock-stats", "/auth/lock-panels", "/auth/lock-events", "/auth/lock-state", "/auth/lock-power-menu", "/auth/lock-screen-off", "/auth/lock-screen-on", "/auth/lock-brightness", "/auth/lock-torch", "/auth/lock-volume", "/auth/lock-volume-key", "/auth/lock-charge", "/auth/lock-radios", "/auth/lock-usb", "/auth/lock-power-action", "/auth/lock-app", "/auth/device-agent/heartbeat", "/auth/device-agent/message", "/auth/lock-call", "/auth/lock-call/ring", "/auth/lock-call/reset", "/auth/lock-call/action", "/auth/lock-call/dismiss", "/auth/setup", "/auth/status", "/auth/me", "/auth/complete", "/auth/lock", "/api/health", "/api/version", "/setup", "/setup/complete", "/redeem", "/api/desktop/browser/push/vapid-public-key", "/api/desktop/browser/proxy-config", "/sw.js", "/desktop", "/desktop/index.html", "/chat-pwa", "/app.html", "/manifest", "/api/agents/registry/pubkey", "/api/share/destinations", "/api/cluster/sso/issue", "/api/cluster/sso/node-issue", "/api/cluster/sso/node-release", "/api/cluster/sso/node-saver", "/api/cluster/lock-feed"}
 
 # Registry feed endpoints accept EITHER an admin session OR a registry JWT.
 # When a Bearer token is present for these paths the request bypasses the
@@ -218,8 +220,6 @@ _CONTAINER_REQUEST_ACTION_ROUTES = (
     ("POST", re.compile(r"^/api/containers/requests/[^/]+/provision$")),
     ("POST", re.compile(r"^/api/containers/requests/[^/]+/destroy$")),
 )
-# Agent self-serve quota lookup.
-_AGENT_CONTAINER_QUOTA_ROUTE = ("GET", re.compile(r"^/api/agents/containers/quota$"))
 # Memory routes: agent tokens may reach these if they have the memory_read scope.
 _MEMORY_ROUTES = (
     ("GET", re.compile(r"^/api/memory/browse$")),
@@ -251,6 +251,7 @@ _AGENT_TOKEN_PATHS = (
     | _CONTAINER_REQUEST_PATHS
     | frozenset({
         "/api/agents/me/models",
+        "/api/updates/plan",  # reading only: the route verifies the token, deciding needs an admin
         "/api/agents/me/model",
         "/api/agents/directory",
         # An agent renews its own token here, so a token that has just lapsed
@@ -300,7 +301,7 @@ _AGENT_TASK_ROUTES = (
     # listed here.
     ("GET", re.compile(rf"^/api/projects/{_SEG}/tasks/{_SEG}/checklist-items$")),
     ("POST", re.compile(rf"^/api/projects/{_SEG}/tasks/{_SEG}/checklist-items$")),
-    ("POST", re.compile(rf"^/api/projects/{_SEG}/tasks/{_SEG}/(claim|release|close|reopen)$")),
+    ("POST", re.compile(rf"^/api/projects/{_SEG}/tasks/{_SEG}/(claim|release|close|reopen|status-line|to-check|send-back)$")),
     # PATCH (free task-field mutation) was intentionally NOT here: it is broader
     # than the "read + lifecycle + comments" the project_tasks scope documents.
     # It is now reachable by a project_tasks_update-bound agent token, but the
@@ -677,12 +678,6 @@ def _is_container_request_action_path(method: str, path: str) -> bool:
     return any(m == method and rx.match(path) for m, rx in _CONTAINER_REQUEST_ACTION_ROUTES)
 
 
-def _is_agent_container_quota_path(method: str, path: str) -> bool:
-    """True only for GET /api/agents/containers/quota."""
-    m, rx = _AGENT_CONTAINER_QUOTA_ROUTE
-    return m == method and rx.match(path)
-
-
 # Skill-exec routes for the system taOS Agent (scope system_agent_exec).
 # These are dynamic paths: /api/skill-exec/{skill_id}/call and /api/skill-exec/tools.
 _AGENT_SKILL_EXEC_ROUTES = (
@@ -846,7 +841,7 @@ _CAST_MEDIA_PREFIX = "/cast/media/"
 # request.state.is_admin and short-circuit the route's check. The agent-model
 # surface (/v1/models) is credential-owned too, but its dependency reads only the
 # consent key and ignores is_admin, so it needs no exclusion here.
-_CREDENTIAL_OWNED_EXEMPT_PATHS = frozenset({_LLM_GATEWAY_MODELS, _MCP_AGENT_PATH, "/api/cluster/lock-feed"})
+_CREDENTIAL_OWNED_EXEMPT_PATHS = frozenset({_LLM_GATEWAY_MODELS, _MCP_AGENT_PATH, "/api/cluster/lock-feed", "/api/saver/v1/activity"})
 
 
 def _unauthenticated(path: str, body: dict) -> JSONResponse:
@@ -1143,7 +1138,7 @@ def _is_exempt(method: str, path: str) -> bool:
         return True
     # Cast media -- cast-token auth lives in the route (see the constants
     # block above). Read methods only.
-    if method in ("GET", "HEAD") and path.startswith(_CAST_MEDIA_PREFIX):
+    if (method == "GET" and path == "/api/saver/v1/activity") or (method in ("GET", "HEAD") and path.startswith(_CAST_MEDIA_PREFIX)):
         return True
     # Device-link wire endpoints -- authenticated by paired peer token plus
     # Ed25519 envelope signature by the wire router's SignedWireRoute (the
@@ -1475,6 +1470,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         path in _AGENT_TOKEN_PATHS
                         or (request.method == "POST" and re.match(r"^/api/a2a/bus/inbox/[0-9]+/state$", path))
                         or _is_agent_task_path(request.method, path)
+                        or _is_agent_render_path(request.method, path)
                         or _is_agent_doc_review_path(request.method, path)
                         or _is_agent_notes_path(request.method, path)
                         or _is_agent_lists_path(request.method, path)
@@ -1485,6 +1481,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         or _is_agent_scope_request_path(request.method, path)
                         or _is_agent_rotate_path(request.method, path)
                         or _is_agent_bio_path(request.method, path)
+                        or is_agent_list_path(request.method, path)
                         or _is_agent_secrets_self_path(request.method, path)
                         or _is_agent_auth_broker_path(request.method, path)
                         or (request.method, path) == ("POST", "/api/activity/reviews")  # verifies the agent itself
@@ -1554,6 +1551,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         # registry_jwt_candidate (route will 403).
                         if is_desktop_path:
                             return JSONResponse({"detail": "forbidden"}, status_code=403)
+                        elif _is_agent_render_path(request.method, path) and request.cookies.get("taos_session"):
+                            pass  # preserve session fallback on shared /api/gpu-queue/jobs routes
                         else:
                             request.state.user_id = None
                             request.state.is_admin = False

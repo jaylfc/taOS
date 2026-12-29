@@ -40,7 +40,7 @@ export function CountrySelect({ value, onChange, id, disabled, ...rest }: Props)
       disabled={disabled}
       aria-label={rest["aria-label"] ?? "Country"}
       onChange={(e) => onChange(e.target.value)}
-      className="w-full min-h-[44px] rounded-lg bg-shell-surface border border-white/10 px-3 text-sm text-shell-text"
+      className="min-h-[44px] w-full rounded-xl bg-shell-surface-active px-3 text-sm text-shell-text outline-none focus-visible:ring-2 focus-visible:ring-accent [&>option]:bg-shell-bg"
     >
       <option value="">Not set</option>
       {options.map((o) => (

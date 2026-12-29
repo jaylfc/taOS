@@ -36,6 +36,7 @@ import time
 
 from fastapi import APIRouter, Request
 
+from tinyagentos.cluster import identity
 from tinyagentos.containers import list_containers
 from tinyagentos.routes.auth import _require_admin
 from tinyagentos.routes.cluster_map import RUNNING_BACKEND_STATUS, _health
@@ -127,7 +128,7 @@ async def cluster_resources(request: Request):
             "id": f"agent:{name}",
             "type": "agent",
             "name": name,
-            "worker": "local",
+            "worker": agent.get("remote") or "local",
             "project": agent.get("project"),
             "state": state,
             "cpu_cores": cpu_cores,
@@ -214,6 +215,16 @@ async def cluster_resources(request: Request):
             errors.append("installed_apps")
 
     resources.sort(key=lambda r: (r["type"], r["worker"], r["name"]))
+
+    # A backend row names a registered worker; the others name a placement, where
+    # "local" is the controller even beside a paired worker of that name.
+    state = request.app.state
+    backends = await identity.with_identity(state, [r for r in resources if r["type"] == "backend"], "worker")
+    placed = await identity.with_identity(
+        state, [r for r in resources if r["type"] != "backend"], "worker", identity.target_identity)
+    # Back in order by place, not by id: two backends without a name share one.
+    backends, placed = iter(backends), iter(placed)
+    resources = [next(backends if r["type"] == "backend" else placed) for r in resources]
 
     return {
         "resources": resources,

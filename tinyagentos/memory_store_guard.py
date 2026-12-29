@@ -175,7 +175,7 @@ async def probe(data_dir: Path | str, *, timeout: float = PROBE_TIMEOUT_S) -> St
             state="unavailable", exit_code=None, can_serve=False, next_step=NEXT_REPAIR_TAOSMD,
             message=(
                 f"taOS could not check your memory store: {problem}. Nothing was changed and "
-                "your memories are safe. Update taOS from Settings, Updates (that reinstalls "
+                "your memories are safe. Update taOS from Settings, Software update (that reinstalls "
                 "taOSmd), then start taOS again."
             ),
             checked_at=now,
@@ -239,7 +239,7 @@ async def probe(data_dir: Path | str, *, timeout: float = PROBE_TIMEOUT_S) -> St
         message=(
             f"The memory store check returned an answer taOS does not know (exit {code}"
             f"{': ' + tail if tail else ''}). Nothing was changed. What to do: update taOS "
-            f"from Settings, Updates. If it persists, run `taosmd --data-dir {root} migrate "
+            f"from Settings, Software update. If it persists, run `taosmd --data-dir {root} migrate "
             "--probe` and keep its output."
         ),
         databases=dbs, checked_at=now,

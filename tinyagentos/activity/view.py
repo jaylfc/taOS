@@ -24,7 +24,7 @@ _PEOPLE_TTL = 10.0
 _ABOUT_CAP = 48
 _SAVED_AFTER = 1.0  # seconds: the spark to the memory leaves when the message is at the bus
 _MODEL_STAYS = 3600.0  # a model that nobody asked for longer has no place
-_MODELS = 6
+_MODELS = 12  # the models on the screensavers at most; the most recently asked win
 _RESULTS = {"pass": "Passed", "block": "Changes needed", "none": "No result"}  # of a review
 MOST = 10  # pulses in one answer: the newest, a picture cannot show more
 
@@ -43,6 +43,7 @@ class People:
         self.off_models: set[str] = set()  # models the owner switched off for the screensavers
         self.chosen = False  # the owner used the switch, for whichever agent
         self.everybody: set[str] = set()  # the keys of all owners' agents: whom a message can name
+        self.used: list[tuple[str, str, str, float]] = []  # (model, canonical_id, route, last_at) stored uses
 
     def name(self, one: str) -> str | None:
         return self.names.get(self.who.get(one, ""))
@@ -134,10 +135,11 @@ async def _people(request, owner_id: str) -> People:
         out.off |= {key(f"session:{s['id']}") for s in await sessions_with_agents(state, owner_id)
                     if s["agents"] and {key(a) for a in s["agents"]} <= out.off}
     if getattr(registry, "_db", None) is not None:
-        from tinyagentos.activity.model_switches import read_off
+        from tinyagentos.activity.model_switches import read_off, uses
 
         for model in await read_off(registry, owner_id):
             out.off_models.add(model)
+        out.used = await uses(registry, owner_id)
     return out
 
 
@@ -174,34 +176,134 @@ def shown(pulse: Pulse, who: People, owner_id: str, rights: frozenset[str]) -> l
     return [*lines, {"seq": pulse.seq, "at": pulse.at + _SAVED_AFTER, "kind": "save", "from": A2A, "to": MEMORY}]
 
 
-def _models(seen: list[tuple[Pulse, dict]]) -> list[dict]:
-    """The models that were asked lately, always in the same order."""
-    since = time.time() - _MODEL_STAYS
+def kept_models(used: list[tuple[str, str, str, float]], agents: set[str],
+                hidden: set[str], rights: frozenset[str]) -> dict[str, float]:
+    """The models rule (b) keeps, from the owner's stored uses: model -> its newest
+    last_at.
+
+    A model has a node when it is the newest of its (agent, route) for an agent
+    the owner shows. A session answer (EXCHANGE in shown()) needs SESSIONS_READ,
+    so without it the ``session`` and ``''`` routes do not count for rule (b),
+    neither for the node nor for its last time; the gateway and review routes do
+    (16786 point 1). ``real_route_agents`` is built from ALL rows first, so a
+    hidden session row does not bring an old ``''`` row back. The hidden check
+    stands AFTER the choice of the newest, so hiding the newest does not promote
+    an older model into its place. The rights are a parameter: the screensaver
+    view passes the device's, the owner's list passes all of them (16788c), so a
+    model kept by a session is in the owner's list even when no device may see
+    it. ACTIVITY_READ not in rights: rule (b) is the screensaver picture right,
+    so nothing is kept."""
+    if ACTIVITY_READ not in rights:
+        return {}
+    session_ok = SESSIONS_READ in rights
+    real_route_agents: set[str] = set()
+    for _model, cid, route, _last_at in used:
+        if route and cid in agents:
+            real_route_agents.add(cid)
+    newest: dict[tuple[str, str], tuple[str, float]] = {}  # (agent, route) -> (model, last_at)
+    for model, cid, route, last_at in used:
+        if not cid or cid not in agents:
+            continue
+        if not session_ok and route in ("session", ""):
+            continue  # a session answer needs SESSIONS_READ (16786 point 1)
+        place = (cid, route)
+        if place not in newest or last_at > newest[place][1]:
+            newest[place] = (model, last_at)
+    kept: dict[str, float] = {}
+    for (cid, route), (model, last_at) in newest.items():
+        if route == "" and cid in real_route_agents:
+            continue  # a '' row of an agent that has a real-route row does not count
+        if model in hidden:
+            continue  # the hidden check stands AFTER the choice of the newest
+        kept[model] = max(kept.get(model, 0.0), last_at)
+    return kept
+
+
+def _models(seen: list[tuple[Pulse, dict]], who: People, rights: frozenset[str]) -> list[dict]:
+    """The models that were asked lately, or that their agent still uses, always
+    in the same order.
+
+    A model has a node when (a) it was asked in the last hour, as the pulses
+    say, or (b) it is the newest model of its (agent, route) for an agent the
+    owner shows. So an agent that changed its model shows the new one, and the
+    old one leaves after its hour. A review model does not push out the agent's
+    own model, because the route differs. Rows with an empty canonical id count
+    for (a) only. A model the owner switched off, or whose agents are all
+    switched off or stopped, has no node. No pulse is made from a stored row.
+    Rule (b) is the owner's screensaver picture: it holds only with the
+    activity right, as a model pulse does (shown()); a device without it sees
+    the models of the last hour only, as before.
+    """
+    now = time.time()
+    since = now - _MODEL_STAYS
     asked: dict[str, list[Pulse]] = {}
     for pulse, _ in seen:
         if pulse.at >= since and pulse.service.startswith(PREFIX):
             asked.setdefault(pulse.service.removeprefix(PREFIX), []).append(pulse)
-    newest = sorted(asked, key=lambda m: asked[m][-1].seq)[-_MODELS:]
+    # (b) the newest model of each (agent, route) of a shown agent, from storage,
+    # through the one shared rule (kept_models) the owner's list also uses, so the
+    # two never drift. The rights gate the session and '' routes (16786 point 1).
+    kept = kept_models(who.used, set(who.names), who.off_models, rights)
+    # A model qualifies through (a) when it was asked in the last hour, or through
+    # (b) when it is the newest of its (agent, route) and no agent of it is off.
+    qualify: dict[str, float] = {}  # model -> last seen (pulse or stored)
+    for model, pulses in asked.items():
+        if model in who.off_models:
+            continue
+        qualify[model] = max(qualify.get(model, 0.0), pulses[-1].at)
+    for model, last_at in kept.items():
+        qualify[model] = max(qualify.get(model, 0.0), last_at)
+    # Of what qualifies, the _MODELS most recently asked win; the picture then
+    # returns them sorted by model id, so the nodes never change places from one
+    # answer to the next. short_names() still sees the whole chosen set, so its
+    # disambiguation is unchanged.
+    ordered = sorted(sorted(qualify), key=lambda m: qualify[m], reverse=True)[:_MODELS]
+    names = short_names(ordered)
     nodes = []
-    for model, name in sorted(short_names(newest).items()):
-        pulses = asked[model]
-        count = 0
-        for agent in {p.agent for p in pulses}:  # an answer that is measured and reported as well counts once
-            told = [bool(p.by) for p in pulses if p.agent == agent and p.kind in (ANSWER, EXCHANGE)]
-            count += max(told.count(False), told.count(True))
-        counted = [p for p in pulses if not p.by] or pulses
-        facts = [{"label": "", "value": f"{count} answer{'' if count == 1 else 's'} in the last hour"}]
-        if counted[-1].detail:
-            facts.append({"label": "from", "value": _cap(counted[-1].detail, _CAP_NAME)})
-        nodes.append({"id": PREFIX + model, "kind": "model", "name": name, "facts": facts, "last": pulses[-1].at})
+    for model in sorted(ordered):
+        name = names[model]
+        pulses = asked.get(model, [])
+        facts = []
+        if pulses:
+            count = 0
+            for agent in {p.agent for p in pulses}:  # an answer that is measured and reported as well counts once
+                told = [bool(p.by) for p in pulses if p.agent == agent and p.kind in (ANSWER, EXCHANGE)]
+                count += max(told.count(False), told.count(True))
+            facts.append({"label": "", "value": f"{count} answer{'' if count == 1 else 's'} in the last hour"})
+            counted = [p for p in pulses if not p.by] or pulses
+            if counted[-1].detail:
+                facts.append({"label": "from", "value": _cap(counted[-1].detail, _CAP_NAME)})
+            last = pulses[-1].at
+        else:
+            facts.append({"label": "", "value": "No answers in the last hour"})
+            # qualify[model] is the newest stored last_at over the SHOWN agents
+            # only, so an unshown agent's use cannot leak into last.
+            last = qualify[model]
+        nodes.append({"id": PREFIX + model, "kind": "model", "name": name, "facts": facts, "last": last})
     return nodes
 
 
-def _reviewer(pairs: list[tuple[Pulse, dict]], rights: frozenset[str]) -> list[dict]:
-    """The Reviewer, with the facts of the newest review only: one that has begun has no result yet."""
+def _reviewer(pairs: list[tuple[Pulse, dict]], rights: frozenset[str], who: People) -> list[dict]:
+    """The Reviewer, with the facts of the newest review only: one that has begun has no result yet.
+
+    The node stays while the owner has any stored review use for an agent it
+    shows; without a review in the last hour its facts are empty."""
     since = time.time() - _MODEL_STAYS
     seen = [(pulse, line) for pulse, line in pairs if pulse.at >= since and REVIEWER in (pulse.service, pulse.by)]
     if not seen:
+        # The node stays when a review use is stored for a shown agent, but with
+        # no review in the last hour it has nothing to say. It sends its stored
+        # last_at (the newest stored review use of a shown agent), not None, so
+        # the faces that read it (web, native saver, Slate) do not see a null.
+        stored = [
+            at for _m, cid, route, at in who.used
+            if route == "review" and cid in who.names
+        ]
+        if stored:
+            return [{
+                "id": REVIEWER, "kind": REVIEWER, "name": "Reviewer",
+                "facts": [], "last": max(stored),
+            }]
         return []
     talks = [(pulse, line) for pulse, line in seen if pulse.service == REVIEWER]  # with the agents, not with a model
     newest, known, again = {}, set(), set()  # the id of each agent's newest review, also when it began before the hour
@@ -253,8 +355,8 @@ def answer(feed: ActivityFeed, who: People, owner_id: str, rights: frozenset[str
             facts = [{"label": "Last", "value": " to ".join(ends)}]
         nodes.append({"id": service, "kind": service, "name": name, "facts": facts,
                       "last": last["at"] if last else None})
-    nodes += _reviewer(pairs, rights)
-    nodes += _models(pairs)
+    nodes += _reviewer(pairs, rights, who)
+    nodes += _models(pairs, who, rights)
     # Without a place to go on from, or after a restart: what was is no news.
     news = [p for p in seen if p["seq"] > after] if after is not None and boot == feed.boot else []
     # Of what this device may see, never the feed's own count. It does not go back

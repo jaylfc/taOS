@@ -60,7 +60,7 @@ def _read_catalog() -> dict:
         raise SettingsUnreadable("list") from exc
     rows = data.get("rows") if isinstance(data, dict) else None
     words = data.get("search_words") if isinstance(data, dict) else None
-    if data.get("v") != 1 or not isinstance(rows, list) or not isinstance(words, list):
+    if not isinstance(rows, list) or not isinstance(words, list) or data.get("v") != 1:
         logger.error("screensaver settings list has the wrong shape")
         raise SettingsUnreadable("list")
     seen: set[str] = set()
@@ -139,15 +139,15 @@ class ScreensaverStore:
         return self._root / f"{user_id}.json"
 
     def _read(self, path: Path) -> dict:
-        if not path.is_file():
-            return {}
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}  # nothing saved yet; anything else in the way is an error
         except (OSError, UnicodeError, json.JSONDecodeError) as exc:
             logger.exception("saved screensaver settings could not be read")
             raise SettingsUnreadable("saved") from exc
         values = data.get("values") if isinstance(data, dict) else None
-        if data.get("v") != 1 or not isinstance(values, dict) or any(not isinstance(k, str) for k in values):
+        if not isinstance(values, dict) or data.get("v") != 1:
             logger.error("saved screensaver settings have the wrong shape")
             raise SettingsUnreadable("saved")
         return dict(values)

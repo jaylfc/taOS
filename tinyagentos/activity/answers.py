@@ -46,9 +46,17 @@ async def _record(state, who: dict, message) -> None:
         before = seen.get(session)
         fresh = window - before if before is not None else Counter(
             {one: n for one, n in window.items() if one[1] > now - _NEWS})
-        # An answer from before the first report is no news, but it is a use.
-        for model, at in sorted(window if before is None else fresh, key=lambda a: a[1]):
-            used[session, model] = min(max(at, now - _NEWS), now)
+        # An answer from before the first report is no news, but it is a use. ONE
+        # rule for every report: a use is stored at its own time, never later than
+        # now, and two models never tie. A model answered several times keeps its
+        # newest time; the table keeps the newest across reports (MAX), so a late
+        # older answer turns nothing back. The news window is for the pulse only.
+        previous = now + 0.001
+        for model, at in sorted(window if before is None else fresh,
+                                key=lambda a: a[1], reverse=True):
+            want = min(at, previous - 0.001, now)
+            used.setdefault((session, model), want)
+            previous = want
         for (model, at), times in sorted(fresh.items(), key=lambda a: a[0][1]):
             for _ in range(times):
                 # The clock of another machine: never later than now, never long ago.
@@ -61,8 +69,10 @@ async def _record(state, who: dict, message) -> None:
     if not used:
         return
     linked = {s["id"]: s["agents"] for s in await sessions_with_agents(state, who["user_id"])}
-    for (session, model), at in used.items():
+    # Oldest answer first, so that the minute in model_switches ends with the
+    # newest model and the next real change is not dropped.
+    for (session, model), at in sorted(used.items(), key=lambda kv: kv[1]):
         # Under every agent of the session; one without any is still noted, so
         # that its model can be switched off too.
         for agent in linked.get(session) or [""]:
-            await note_use(state, who["user_id"], agent, model, at)
+            await note_use(state, who["user_id"], agent, model, at, route="session")

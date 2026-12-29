@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, waitFor, within, fireEvent, act } from "@testing-library/react";
-import { SettingsApp, DesktopDockSection } from "../SettingsApp";
+import { SettingsApp } from "../SettingsApp";
+import { DockSection } from "../SettingsApp/DockSection";
+import { WallpaperChoice } from "../SettingsApp/WallpaperChoice";
 import { useThemeStore } from "@/stores/theme-store";
 
 function mockAuthStatus(isAdmin: boolean) {
@@ -68,17 +70,17 @@ describe("SettingsApp admin-only sections", () => {
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
 
     await waitFor(() => {
-      expect(screen.queryByText("Updates")).not.toBeInTheDocument();
+      expect(screen.queryByText("Software update")).not.toBeInTheDocument();
     });
     expect(screen.queryByText("Advanced")).not.toBeInTheDocument();
     // Demo mode changes the lock screen for everyone: admin-only.
     expect(within(nav).queryByText("Demo mode")).not.toBeInTheDocument();
 
     // Personal sections stay visible in the sidebar.
-    expect(within(nav).getByText("Themes")).toBeInTheDocument();
+    expect(within(nav).getByText("Appearance")).toBeInTheDocument();
     expect(within(nav).getByText("Account")).toBeInTheDocument();
     // Every user owns how their own lock screen opens.
-    expect(within(nav).getByText("Lock screen")).toBeInTheDocument();
+    expect(within(nav).getByText("Lock and screen")).toBeInTheDocument();
   });
 
   it("shows admin-only sections to an admin user", async () => {
@@ -87,29 +89,29 @@ describe("SettingsApp admin-only sections", () => {
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
 
     await waitFor(() => {
-      expect(within(nav).getByText("Updates")).toBeInTheDocument();
+      expect(within(nav).getByText("Software update")).toBeInTheDocument();
     });
     expect(within(nav).getByText("Users")).toBeInTheDocument();
     expect(within(nav).getByText("Advanced")).toBeInTheDocument();
     expect(within(nav).getByText("Demo mode")).toBeInTheDocument();
-    expect(within(nav).getByText("Lock screen")).toBeInTheDocument();
+    expect(within(nav).getByText("Lock and screen")).toBeInTheDocument();
 
-    expect(within(nav).getByText("Themes")).toBeInTheDocument();
+    expect(within(nav).getByText("Appearance")).toBeInTheDocument();
     expect(within(nav).getByText("Account")).toBeInTheDocument();
   });
 });
 
-describe("SystemInfoSection local address", () => {
+describe("Controller page: local address", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
   it("shows Local address row with link and copy button when mdns_hostname is set", async () => {
     mockAuthAndVersion(true, "taos-ab12.local");
-    render(<SettingsApp windowId="w1" />);
+    render(<SettingsApp windowId="w1" section="controller" />);
 
     await waitFor(() => {
-      // System Information is the default section, so the link should appear
+      // it stands on the Controller page
       expect(screen.getByText(/^http:\/\/taos-ab12\.local:/)).toBeInTheDocument();
     });
     expect(screen.getByRole("button", { name: "Copy local address" })).toBeInTheDocument();
@@ -121,7 +123,7 @@ describe("SystemInfoSection local address", () => {
     Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
     const execCommandSpy = vi.fn(() => true);
     document.execCommand = execCommandSpy;
-    render(<SettingsApp windowId="w1" />);
+    render(<SettingsApp windowId="w1" section="controller" />);
 
     await waitFor(() => {
       expect(screen.getByText(/^http:\/\/taos-ab12\.local:/)).toBeInTheDocument();
@@ -140,7 +142,7 @@ describe("SystemInfoSection local address", () => {
     Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
     const execCommandSpy = vi.fn(() => false);
     document.execCommand = execCommandSpy;
-    render(<SettingsApp windowId="w1" />);
+    render(<SettingsApp windowId="w1" section="controller" />);
 
     await waitFor(() => {
       expect(screen.getByText(/^http:\/\/taos-ab12\.local:/)).toBeInTheDocument();
@@ -153,7 +155,7 @@ describe("SystemInfoSection local address", () => {
 
   it("does not render Local address row when mdns_hostname is null", async () => {
     const fetchSpy = mockAuthAndVersion(true, null);
-    render(<SettingsApp windowId="w1" />);
+    render(<SettingsApp windowId="w1" section="controller" />);
 
     await waitFor(() => {
       expect(fetchSpy.mock.calls.some(([u]) => String(u).includes("/api/version"))).toBe(true);
@@ -165,7 +167,7 @@ describe("SystemInfoSection local address", () => {
   });
 });
 
-describe("DesktopDockSection wallpaper entry", () => {
+describe("Wallpaper entry", () => {
   beforeEach(() => {
     useThemeStore.setState({
       wallpaperId: "graphite",
@@ -179,28 +181,28 @@ describe("DesktopDockSection wallpaper entry", () => {
   });
 
   it("shows the current wallpaper label", () => {
-    render(<DesktopDockSection />);
+    render(<WallpaperChoice />);
     expect(screen.getByText("Graphite")).toBeInTheDocument();
   });
 
-  it("shows a \"Change…\" button", () => {
-    render(<DesktopDockSection />);
+  it("shows a \"Choose a picture\" button", () => {
+    render(<WallpaperChoice />);
     expect(
-      screen.getByRole("button", { name: /change…/i }),
+      screen.getByRole("button", { name: "Choose a picture" }),
     ).toBeInTheDocument();
   });
 
-  it("opens the WallpaperPicker when \"Change…\" is clicked", () => {
-    render(<DesktopDockSection />);
-    fireEvent.click(screen.getByRole("button", { name: /change…/i }));
+  it("opens the WallpaperPicker when \"Choose a picture\" is clicked", () => {
+    render(<WallpaperChoice />);
+    fireEvent.click(screen.getByRole("button", { name: "Choose a picture" }));
     expect(
       screen.getByRole("dialog", { name: /change wallpaper/i }),
     ).toBeInTheDocument();
   });
 
   it("closes the WallpaperPicker when its close button is clicked", () => {
-    render(<DesktopDockSection />);
-    fireEvent.click(screen.getByRole("button", { name: /change…/i }));
+    render(<WallpaperChoice />);
+    fireEvent.click(screen.getByRole("button", { name: "Choose a picture" }));
     const dialog = screen.getByRole("dialog", { name: /change wallpaper/i });
     expect(dialog).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: /close/i }));
@@ -210,19 +212,17 @@ describe("DesktopDockSection wallpaper entry", () => {
   });
 
   it("updates the wallpaper label when the store wallpaperId changes", () => {
-    const { rerender } = render(<DesktopDockSection />);
+    const { rerender } = render(<WallpaperChoice />);
     expect(screen.getByText("Graphite")).toBeInTheDocument();
     act(() => {
       useThemeStore.setState({ wallpaperId: "aurora" });
     });
-    rerender(<DesktopDockSection />);
+    rerender(<WallpaperChoice />);
     expect(screen.getByText("Aurora")).toBeInTheDocument();
   });
 
   it("retains dock icon size and position controls", () => {
-    render(<DesktopDockSection />);
-    expect(screen.getByText("Dock icon size")).toBeInTheDocument();
-    expect(screen.getByText("Dock position")).toBeInTheDocument();
+    render(<DockSection />);
     expect(
       screen.getByRole("group", { name: "Dock icon size" }),
     ).toBeInTheDocument();
@@ -276,18 +276,20 @@ describe("BackupSection restore", () => {
     mockAuthAndRestore(true, { status: 200, body: { status: "restored" } });
     render(<SettingsApp windowId="w1" section="backup" />);
     await waitFor(() => {
-      expect(screen.getByText("Restore from Backup")).toBeInTheDocument();
+      expect(screen.getByText("Restore from backup")).toBeInTheDocument();
     });
     return screen.getByLabelText("Upload backup file");
   }
 
   it("uploads backup file on change, shows success message, and resets input", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     const input = await renderBackupSection();
 
     const file = new File(["backup content"], "backup.tar.gz", { type: "application/gzip" });
 
     fireEvent.change(input, { target: { files: [file] } });
+    const ask = screen.getByRole("dialog");
+    expect(ask).toHaveTextContent("Restore will overwrite config.yaml and installed data. Continue?");
+    fireEvent.click(within(ask).getByRole("button", { name: "Restore" }));
 
     await waitFor(() => {
       expect(fetch).toHaveBeenCalledWith("/api/restore", expect.objectContaining({ method: "POST" }));
@@ -307,21 +309,21 @@ describe("BackupSection restore", () => {
     });
 
     expect(input.value).toBe("");
-
-    confirmSpy.mockRestore();
   });
 
   it("shows error message on 400 response", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     mockAuthAndRestore(true, { status: 400, body: { error: "Invalid backup file: not a tar.gz" } });
     render(<SettingsApp windowId="w1" section="backup" />);
     await waitFor(() => {
-      expect(screen.getByText("Restore from Backup")).toBeInTheDocument();
+      expect(screen.getByText("Restore from backup")).toBeInTheDocument();
     });
     const input = screen.getByLabelText("Upload backup file");
     const file = new File(["bad content"], "backup.zip", { type: "application/zip" });
 
     fireEvent.change(input, { target: { files: [file] } });
+    const ask = screen.getByRole("dialog");
+    expect(ask).toHaveTextContent("Restore will overwrite config.yaml and installed data. Continue?");
+    fireEvent.click(within(ask).getByRole("button", { name: "Restore" }));
 
     await waitFor(() => {
       expect(fetch).toHaveBeenCalledWith("/api/restore", expect.objectContaining({ method: "POST" }));
@@ -332,36 +334,34 @@ describe("BackupSection restore", () => {
     });
 
     expect(input.value).toBe("");
-
-    confirmSpy.mockRestore();
   });
 
   it("does nothing when user cancels confirm dialog", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
     const fetchSpy = mockAuthAndRestore(true, { status: 200, body: { status: "restored" } });
     render(<SettingsApp windowId="w1" section="backup" />);
     await waitFor(() => {
-      expect(screen.getByText("Restore from Backup")).toBeInTheDocument();
+      expect(screen.getByText("Restore from backup")).toBeInTheDocument();
     });
     const input = screen.getByLabelText("Upload backup file");
     const file = new File(["backup content"], "backup.tar.gz", { type: "application/gzip" });
 
     fireEvent.change(input, { target: { files: [file] } });
+    const ask = screen.getByRole("dialog");
+    expect(ask).toHaveTextContent("Restore will overwrite config.yaml and installed data. Continue?");
+    fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
 
     await act(async () => { await Promise.resolve(); });
     const restoreCalls = fetchSpy.mock.calls.filter(([url]) => String(url).includes("/api/restore"));
     expect(restoreCalls).toHaveLength(0);
 
     expect(input.value).toBe("");
-
-    confirmSpy.mockRestore();
   });
 
   it("has accept attribute limited to .tar.gz and .tgz", async () => {
     mockAuthAndRestore(true, { status: 200, body: { status: "restored" } });
     render(<SettingsApp windowId="w1" section="backup" />);
     await waitFor(() => {
-      expect(screen.getByText("Restore from Backup")).toBeInTheDocument();
+      expect(screen.getByText("Restore from backup")).toBeInTheDocument();
     });
     const input = screen.getByLabelText("Upload backup file");
     expect(input.getAttribute("accept")).toBe(".tar.gz,.tgz");
@@ -373,7 +373,7 @@ describe("Users section reachable by a member", () => {
     vi.restoreAllMocks();
   });
 
-  it("shows the Users nav item and My Account card for a non-admin", async () => {
+  it("shows the Users nav item and the own profile for a non-admin", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
       const url = String(input);
       if (url.includes("/auth/status")) {
@@ -398,8 +398,8 @@ describe("Users section reachable by a member", () => {
     });
     fireEvent.click(within(nav).getByRole("button", { name: "Users" }));
 
-    expect(screen.getByRole("heading", { name: "My Account" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Your name and email" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Change password" })).toBeInTheDocument();
-    expect(screen.queryByText("Team Members")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add user" })).not.toBeInTheDocument();
   });
 });

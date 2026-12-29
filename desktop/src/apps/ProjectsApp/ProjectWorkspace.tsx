@@ -78,6 +78,7 @@ export function ProjectWorkspace({ project, onChanged, initialTab, filePath }: {
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
   const [openTaskId, setOpenTaskId] = useState<string | null>(() => readTaskParam());
+  const [taskRev, setTaskRev] = useState(0);
   const [createSheetOpen, setCreateSheetOpen] = useState(false);
   const [members, setMembers] = useState<ProjectMember[]>([]);
   const [agents, setAgents] = useState<AgentSummary[]>([]);
@@ -349,6 +350,7 @@ export function ProjectWorkspace({ project, onChanged, initialTab, filePath }: {
                 isLead={isLead}
                 elementId={scopedElementId}
                 onOpenTask={openTask}
+                onTaskEvent={() => setTaskRev((n) => n + 1)}
               />
             ) : (
               <div className="text-sm text-shell-text-secondary">Sign in required to view the board.</div>
@@ -357,6 +359,7 @@ export function ProjectWorkspace({ project, onChanged, initialTab, filePath }: {
               <TaskModal
                 projectId={project.id}
                 taskId={openTaskId}
+                liveRev={taskRev}
                 currentUserId={currentUserId}
                 onClose={closeTask}
               />

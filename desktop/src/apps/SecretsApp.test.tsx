@@ -159,44 +159,37 @@ describe("SecretsApp", () => {
   });
 
   it("adds a new secret through the dialog", async () => {
-    vi.stubGlobal(
-      "fetch",
-      mockFetch({
-        "/api/secrets": { ok: true, body: [] },
-      }),
-    );
+    let items: Array<Record<string, unknown>> = [];
+    const ok = (b: unknown) => Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: () => Promise.resolve(b) });
+    vi.stubGlobal("fetch", vi.fn((u: string, i?: RequestInit) => {
+      if (u === "/api/secrets" && (i?.method ?? "GET").toUpperCase() === "POST") { items = [{ id: 1, name: "ANTHROPIC_API_KEY", category: "api-key", description: "", agents: [] }]; return ok({ id: 1, status: "created" }); }
+      return ok(u === "/api/secrets" ? items : {});
+    }));
     render(<SecretsApp windowId="win-1" />);
     await flush();
-
     fireEvent.click(screen.getByLabelText(/add new secret/i));
-    fireEvent.change(screen.getByLabelText(/name/i), {
-      target: { value: "ANTHROPIC_API_KEY" },
-    });
-    fireEvent.change(screen.getByLabelText(/value/i), {
-      target: { value: "sk-ant" },
-    });
+    fireEvent.change(screen.getByLabelText(/name/i), { target: { value: "ANTHROPIC_API_KEY" } });
+    fireEvent.change(screen.getByLabelText(/value/i), { target: { value: "sk-ant" } });
     fireEvent.click(screen.getByRole("button", { name: /^add$/i }));
     await flush();
-
     await waitFor(() => expect(screen.getByText("ANTHROPIC_API_KEY")).toBeTruthy());
     expect(screen.getByText(/1 stored/i)).toBeTruthy();
   });
 
   it("deletes a secret", async () => {
-    vi.stubGlobal(
-      "fetch",
-      mockFetch({
-        "/api/secrets": { ok: true, body: [exampleSecret] },
-      }),
-    );
+    let items: Array<Record<string, unknown>> = [exampleSecret];
+    const ok = (b: unknown) => Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: () => Promise.resolve(b) });
+    vi.stubGlobal("fetch", vi.fn((u: string, i?: RequestInit) => {
+      if (u === "/api/secrets/OPENAI_API_KEY" && (i?.method ?? "GET").toUpperCase() === "DELETE") { items = []; return ok({ status: "deleted" }); }
+      return ok(u === "/api/secrets" ? items : {});
+    }));
     render(<SecretsApp windowId="win-1" />);
     await flush();
     await waitFor(() => expect(screen.getByText("OPENAI_API_KEY")).toBeTruthy());
-
     fireEvent.click(screen.getByLabelText(/delete openai_api_key/i));
+    fireEvent.click(screen.getByRole("button", { name: /^delete$/i }));
     await flush();
-
-    expect(screen.queryByText("OPENAI_API_KEY")).toBeNull();
+    await waitFor(() => expect(screen.queryByText("OPENAI_API_KEY")).toBeNull());
     expect(screen.getByText(/no secrets stored/i)).toBeTruthy();
   });
 
@@ -579,4 +572,5 @@ describe("SecretsApp", () => {
     expect(toggle).toBeChecked();
     expect(toggle).not.toBeDisabled();
   });
+
 });

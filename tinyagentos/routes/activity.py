@@ -6,6 +6,7 @@ from dataclasses import asdict
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from tinyagentos.cluster import identity
 from tinyagentos.routes.activity_models import router as models_router
 
 router = APIRouter()
@@ -164,6 +165,7 @@ async def activity(request: Request):
             })
 
     return JSONResponse({
+        **identity.controller_identity(request.app.state),  # whose numbers these are
         "timestamp": time.time(),
         "hardware": {
             "board": board,

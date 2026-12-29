@@ -16,7 +16,8 @@ if TYPE_CHECKING:
 # Import readability for extraction
 import html as _html_mod
 from readability import Document
-from tinyagentos.notification_recipient import owner_for_agent
+from tinyagentos.knowledge_qmd import clear_old_chunks
+from tinyagentos.notification_recipient import existing_person_or_admin, owner_for_agent
 
 logger = logging.getLogger(__name__)
 
@@ -501,29 +502,13 @@ class IngestPipeline:
     async def _embed(self, item_id: str, title: str, content: str) -> int:
         """Send content to QMD for vector embedding into the 'knowledge' collection.
 
-        Returns the number of chunks that failed to embed.
+        Returns the failed chunks, plus 1 when the old chunks were not cleared.
         """
         if not self._qmd_base_url or not content:
             return 0
         text_to_embed = f"{title}\n\n{content}"
         chunks = _chunk_text(text_to_embed, max_chars=2000, overlap_chars=200)
-        # Delete old chunks for this item before inserting new ones so that
-        # re-embedding (e.g. after an update or algorithm change) does not leave
-        # orphaned chunks from a previous run.
-        try:
-            resp = await self._http_client.post(
-                f"{self._qmd_base_url}/delete-chunk",
-                json={
-                    "collection": "knowledge",
-                    "path": f"knowledge/{item_id}",
-                },
-                timeout=30,
-            )
-            if not (200 <= resp.status_code < 300):
-                logger.warning("QMD delete-chunk failed for item %s: %s", item_id, resp.status_code)
-        except Exception as exc:
-            logger.warning("QMD delete-chunk failed for item %s: %s", item_id, exc)
-        failures = 0
+        failures = await clear_old_chunks(self._http_client, self._qmd_base_url, item_id)
         for seq, chunk in enumerate(chunks):
             try:
                 resp = await self._http_client.post(
@@ -547,18 +532,18 @@ class IngestPipeline:
     # ------------------------------------------------------------------
 
     async def _notify(self, item_id: str, title: str, categories: list[str]) -> None:
-        """Emit a notification for agents subscribed to the item's categories."""
-        subs = await self._store.subscribers_for_categories(categories)
-        if not subs:
-            await self._notifications.emit_event(
-                "knowledge.item.ready",
-                title=f"New knowledge item: {title}",
-                message=f"Item {item_id} is ready. Categories: {', '.join(categories) or 'none'}",
-            )
+        """Tell the person the item belongs to, once per subscribed agent of theirs."""
+        if (item := await self._store.get_item(item_id)) is None:  # deleted meanwhile: nobody is told
             return
-        for sub in subs:
-            await self._notifications.emit_event(
-                "knowledge.item.ready", title=f"New knowledge item for {sub['agent_name']}: {title}",
-                message=f"Item {item_id} matches subscribed category '{sub['category']}'. auto_ingest={sub['auto_ingest']}",
-                user_id=await owner_for_agent(sub["agent_name"], config=self._config, registry=self._registry, auth=self._auth),
-            )
+        person = existing_person_or_admin(item.get("user_id"), self._auth)
+        by_agent: dict[str, list[dict]] = {}  # an agent can subscribe to several of the item's categories
+        for sub in await self._store.subscribers_for_categories(categories):
+            by_agent.setdefault((sub["agent_name"] or "").strip(), []).append(sub)
+        for heading, message in [
+            (f"New knowledge item for {agent}: {title}",
+             f"Item {item_id} matches subscribed category {', '.join(repr(s['category']) for s in subs)}. "
+             f"auto_ingest={any(s['auto_ingest'] for s in subs)}")
+            for agent, subs in by_agent.items()
+            if person == await owner_for_agent(agent, config=self._config, registry=self._registry, auth=self._auth)
+        ] or [(f"New knowledge item: {title}", f"Item {item_id} is ready. Categories: {', '.join(categories) or 'none'}")]:
+            await self._notifications.emit_event("knowledge.item.ready", title=heading, message=message, user_id=person)

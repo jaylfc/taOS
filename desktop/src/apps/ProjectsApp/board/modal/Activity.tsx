@@ -6,9 +6,11 @@ export interface ActivityProps {
   projectId: string;
   taskId: string;
   currentUserId: string;
+  /** Goes up when a comment may have come from elsewhere in the card. */
+  rev?: number;
 }
 
-export function Activity({ projectId, taskId, currentUserId }: ActivityProps) {
+export function Activity({ projectId, taskId, currentUserId, rev = 0 }: ActivityProps) {
   const [comments, setComments] = useState<ProjectComment[]>([]);
   const [draft, setDraft] = useState("");
 
@@ -19,7 +21,7 @@ export function Activity({ projectId, taskId, currentUserId }: ActivityProps) {
       if (!cancelled) setComments(items);
     })();
     return () => { cancelled = true; };
-  }, [projectId, taskId]);
+  }, [projectId, taskId, rev]);
 
   const submit = async () => {
     const body = draft.trim();
