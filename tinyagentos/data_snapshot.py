@@ -151,11 +151,11 @@ def snapshot_data_dir_strict(data_dir: Path, prefix: str = "auto") -> Path:
     """
     if not data_dir.exists():
         raise SnapshotError(f"the data folder {data_dir} does not exist")
-    ts = time.strftime("%Y%m%dT%H%M%S", time.gmtime())
+    now = datetime.now(timezone.utc)  # one instant for both parts of the name
+    ts = now.strftime("%Y%m%dT%H%M%S")
     backups_root = data_dir / "data-backups"
     backups_root.mkdir(parents=True, exist_ok=True)
-    micro = datetime.now(timezone.utc).microsecond
-    dest = backups_root / f"{prefix}-{ts}-{micro:06d}-{uuid.uuid4().hex[:8]}"
+    dest = backups_root / f"{prefix}-{ts}-{now.microsecond:06d}-{uuid.uuid4().hex[:8]}"
     dest.mkdir(parents=True, exist_ok=False)
     for d in (backups_root, dest):
         try:

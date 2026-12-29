@@ -4658,7 +4658,8 @@ there cannot run.
   what really lacks an index, in stable pages, and record that it is done;
   it says so when there is nothing to do or the memory service is not set
   up; old entries that could not be cleared make the run fail, so it is
-  tried again). The index record is a hash of exactly the words embedded, so an item
+  tried again; a memory service too old to clear by path is only logged).
+  The index record is a hash of exactly the words embedded, so an item
   whose words changed is indexed again; the record is written in one
   statement (`json_set`) that touches no other metadata and no `updated_at`.
 - `GET /api/tasks` lists routines (optionally `?agent=`), each with

@@ -6,6 +6,7 @@ import asyncio
 import itertools
 import time
 import uuid
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -99,7 +100,14 @@ async def test_prune_goes_by_creation_order_within_one_second(state, monkeypatch
     counter = itertools.count(0xF0000000, -1)
     monkeypatch.setattr(data_snapshot.uuid, "uuid4",
                         lambda: uuid.UUID(int=next(counter) << 96))
-    monkeypatch.setattr(data_snapshot.time, "strftime", lambda *a: "20261229T120000")
+    micro = itertools.count(1)
+
+    class OneSecond(datetime):  # increasing instants inside one second
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 29, 12, 0, 0, next(micro), tzinfo=tz)
+
+    monkeypatch.setattr(data_snapshot, "datetime", OneSecond)
     made = [(await routine_actions._run_backup(state)).split("backed up to ")[1]
             for _ in range(8)]
     kept = {str(p) for p in (state.data_dir / "data-backups").glob("auto-*")}

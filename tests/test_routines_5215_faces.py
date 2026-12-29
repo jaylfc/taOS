@@ -79,6 +79,31 @@ async def test_a_failed_cleanup_is_not_recorded_as_done(tmp_path, answer):
         await store.close()
 
 
+@pytest.mark.parametrize("answer", [400, 404])
+async def test_a_qmd_that_cannot_clear_by_path_does_not_fail_every_run(tmp_path, answer):
+    # 404: no delete-chunk at all; 400: an older qmd that clears by hash only.
+    store = KnowledgeStore(tmp_path / "k.db", media_dir=tmp_path / "media")
+    await store.init()
+    try:
+        await store.add_item(
+            source_type="article", source_url="https://example.com/a", title="T",
+            author="", content="words", summary="", categories=[], tags=[],
+            metadata={}, status="ready", monitor={}, user_id="")
+
+        async def post(url, json=None, timeout=None):  # noqa: A002
+            code = answer if url.endswith("/delete-chunk") else 200
+            return SimpleNamespace(status_code=code, raise_for_status=lambda: None)
+
+        http = SimpleNamespace(post=post)
+        pipeline = IngestPipeline(
+            store=store, http_client=http, fetch_client=http, notifications=None,
+            category_engine=None, qmd_base_url="http://qmd", llm_base_url="")
+        out = await reindex_unindexed(pipeline, store)
+        assert out["status"] == "ok", out
+    finally:
+        await store.close()
+
+
 NEVER = "0 0 31 2 *"
 
 
