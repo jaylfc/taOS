@@ -15,6 +15,8 @@ export function useMemorySetup(deviceId: string | null, tierId: string | null, s
   const [error, setError] = useState<string | null>(null);
   const [misses, setMisses] = useState(0);
   const asked = useRef<{ device_id: string; tier_id: string } | null>(null);
+  /** A second press before the controller has answered must not start another. */
+  const asking = useRef(false);
   const ended = ENDED.includes(state);
 
   const reset = useCallback(() => {
@@ -62,7 +64,8 @@ export function useMemorySetup(deviceId: string | null, tierId: string | null, s
   }, [taskId, ended]);
 
   async function start() {
-    if (!deviceId || !tierId) return;
+    if (!deviceId || !tierId || asking.current) return;
+    asking.current = true;
     reset();
     setMsg("Queued…");
     const refused = (why: string) => {
@@ -87,6 +90,8 @@ export function useMemorySetup(deviceId: string | null, tierId: string | null, s
       setTaskId(task_id);
     } catch {
       refused("The controller could not be reached.");
+    } finally {
+      asking.current = false;
     }
   }
 

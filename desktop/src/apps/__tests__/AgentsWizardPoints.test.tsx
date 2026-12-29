@@ -97,6 +97,21 @@ describe("memory set-up", () => {
     expect(saved(calls)).toHaveLength(0);
   });
 
+  it("starts one set-up when the button is pressed twice", async () => {
+    let answer: (r: Response) => void = () => {};
+    const waiting = new Promise<Response>((done) => { answer = done; });
+    const calls = server({ "POST /api/taosmd/setup": () => waiting });
+    render(<Step />);
+    await pick();
+    const button = screen.getByRole("button", { name: "Set up memory layer" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(calls.filter((c) => c.url === "/api/taosmd/setup")).toHaveLength(1);
+    await act(async () => answer(await json({ error: "Busy" }, false, 503)));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(calls.filter((c) => c.url === "/api/taosmd/setup")).toHaveLength(2);
+  });
+
   async function started(status: Reply) {
     const calls = server({
       "POST /api/taosmd/setup": () => json({ task_id: "t1" }),
