@@ -70,6 +70,8 @@ def register_all_routers(app):
     from tinyagentos.routes.secrets import router as secrets_router  # noqa: F401
     from tinyagentos.routes.broker import router as broker_router  # noqa: F401
     from tinyagentos.routes.mail import router as mail_router  # noqa: F401
+    from tinyagentos.routes.calendar import router as calendar_router  # noqa: F401
+    from tinyagentos.routes.calendar_events import router as calendar_events_router  # noqa: F401
     from tinyagentos.routes.desktop_browser import router as desktop_browser_router  # noqa: F401
     from tinyagentos.routes.channels import router as channels_router  # noqa: F401
     from tinyagentos.routes.tasks import router as tasks_router  # noqa: F401
@@ -308,6 +310,9 @@ def register_all_routers(app):
     _mount(app, 'tinyagentos.routes.broker', _csrf)
 
     _mount(app, 'tinyagentos.routes.mail', _csrf)
+
+    _mount(app, 'tinyagentos.routes.calendar', _csrf)
+    _mount(app, 'tinyagentos.routes.calendar_events', _csrf)
 
     _mount(app, 'tinyagentos.routes.desktop_browser', _csrf)
 

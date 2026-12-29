@@ -39,6 +39,7 @@ httpx2==2.18.1
 httpx2-jsfetch==1.0
 huggingface-hub==2.8.0
 hyperframe==6.1.0
+icalendar==7.3.3
 idna==3.18
 ifaddr==0.2.0
 jinja2==3.1.6
@@ -74,6 +75,7 @@ python-socks==2.8.2
 pywebpush==2.5.0
 pyyaml==6.0.3
 readability-lxml==0.9
+recurring-ical-events==3.10.3
 referencing==0.37.0
 regex==2026.5.9
 requests==2.34.2
@@ -95,12 +97,14 @@ truststore==0.10.5
 typer==0.25.1
 typing-extensions==4.15.0
 typing-inspection==0.4.2
+tzdata==2026.6
 unpaddedbase64==2.1.0
 urllib3==2.8.0
 uvicorn==0.53.0
 uvloop==0.22.1
 watchfiles==1.2.0
 websockets==17.3
+x-wr-timezone==3.0.0
 yarl==1.25.1
 yt-dlp==2026.10.21
 zeroconf==0.151.5

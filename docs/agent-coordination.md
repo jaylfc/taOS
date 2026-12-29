@@ -4487,3 +4487,43 @@ Bearer. The key's agent decides the tool list; calls run the same code as
 is answering. Details and the per-framework table: `docs/agents/taos-skills-mcp.md`.
 
 - **Coding sessions collectors on paired workers** (`routes/coding_collector_workers.py`): `POST /api/cluster/coding-collector/containers|credential` (worker-signed) and, for a signed-in admin, `GET|POST /api/cluster/workers/{name}/containers`, `DELETE .../{id}`, `POST .../{id}/resume`. Agent tokens reach none of them. See `docs/coding-sessions-live.md`.
+
+## Calendar (`/api/calendar/*`)
+
+Calendars and events of the signed-in person, stored in `data/calendar.db`. Every route works only on the caller's own data; anyone else's calendar or event answers 404, and no route takes an account id. Agents have no calendar permission yet: a local agent token gets 403, a registry JWT 401, and neither is sent calendar frames on `/api/events/stream` or `/api/os/events`.
+
+Routes:
+
+- `GET`/`POST /api/calendar/calendars`, `GET`/`PATCH`/`DELETE /api/calendar/calendars/{id}`, `POST .../{id}/restore`
+- `GET /api/calendar/events?start=&end=` (optional `calendar_id`, `include_deleted`), `POST /api/calendar/events`
+- `GET`/`PATCH`/`DELETE /api/calendar/events/{id}`, `POST .../{id}/move` (`{"start","end"}` or `{"shift_days":7}`), `POST .../{id}/restore`
+- `GET /api/calendar/changes?calendar_id=&since=N`
+
+Calendar fields: `id`, `name`, `color`, `description`, `is_default`, `version`, `change_seq`, `deleted`, `deleted_at`, `created_at`, `updated_at`, `user_id`.
+
+Event fields: `id`, `ical_uid` (made when you give none; a changed occurrence has the one of its series, so `ical_uid` and `recurrence_id` together are unique in a calendar), `calendar_id`, `title`, `start`, `end`, `all_day`, `tzid`, `rrule`, `exdates`, `recurrence_id`, `parent_id`, `location`, `notes`, `attendees` (`name`, `email`, `status` = `pending|accepted|declined|tentative`), `raw_ics` (original text of an imported event; `""` here), `etag`, `version`, `change_seq`, `deleted`, `deleted_at`, `created_at`, `updated_at`, `user_id`. Unknown fields in a request are refused (422).
+
+Times:
+
+- A timed event takes `start`/`end` as ISO 8601 with an offset and needs `tzid` (IANA name). Answers give them in that zone. Stored in UTC.
+- An all-day event takes dates, `end` being the day after the last one, and has `tzid: ""`.
+- A range is `[start, end)` and returns every event that overlaps it. All-day events are matched against the dates of the offsets you send.
+- `shift_days` keeps the local clock time across summer time changes.
+
+Repeating events:
+
+- `rrule` (`""` = no repeat) takes `FREQ` (`DAILY|WEEKLY|MONTHLY|YEARLY`), `INTERVAL`, `COUNT` or `UNTIL`, `BYDAY`, `BYMONTHDAY`, `BYMONTH`, `BYSETPOS`, `WKST`. `UNTIL` is a date for all-day events, else a UTC time ending in `Z`. A rule that is wrong or could never end being worked out answers 400 with a sentence. `FREQ=DAILY` with `INTERVAL` above 1 takes no `BY` parts.
+- A range answer holds one entry per occurrence, each with its own `recurrence_id`. Unchanged ones have the series' `id`, `etag` and `version`; a changed one has its own, and `parent_id` names the series. More than 2000 occurrences in one answer is refused (400): ask for a shorter range.
+- To change, move or delete ONE occurrence, send its `recurrence_id` as `occurrence` (body field on `PATCH` and move, query on `DELETE` and restore) to the series' `id`. Without `occurrence` the whole series changes. A changed occurrence becomes an event of its own with `parent_id` and `recurrence_id`; use its `id` (no `occurrence`) from then on. It keeps its own time when the series moves.
+- `exdates` are occurrences left out, as `recurrence_id` values.
+
+Concurrency and sync:
+
+- `etag` changes on every write and is also sent as the `ETag` header. An event write with `If-Match` naming another one answers 412 (weak `W/` tags never match, `*` means any). Calendars have no `etag` and ignore `If-Match`: send `version`. A body or query `version` that is old answers 409 with `current`. A change to one occurrence also changes the series' `etag`.
+- A calendar's `change_seq` rises in the same transaction as every write in it. `changes` returns `{"calendar_id", "change_seq", "events", "removed"}`: events (series and changed occurrences as stored, deleted ones included) written after `since`, and the events that moved to another calendar. Keep `change_seq` and send it as the next `since`.
+
+Delete only marks. A calendar with live events is not deleted (409), and a calendar is restored before its events. Live frames are `calendar.event_created|updated|deleted` with `entity_type` (`calendars` or `events`) and `id` only.
+
+Errors: 400 bad time, rule or occurrence use; 404 not yours, gone, or no such occurrence; 409 version, calendar not empty or deleted, `ical_uid` taken; 412 old `etag`; 422 unknown field or over a limit (title 500, calendar name 200, location 500, description 2000, notes 20000, 200 attendees).
+
+CLI: `taosctl calendar list|create|list-events|create-event|update-event|move|delete|restore|delete-calendar|restore-calendar|changes|seed-demo`. `create-event` and `update-event` take `--tzid`, `--rrule` and `--exdate`; `move`, `delete`, `restore` and `update-event` take `--occurrence`.
