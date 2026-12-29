@@ -94,8 +94,15 @@ at the sign-in." or "It did not start at the sign-in, so the desktop went back t
 A second update before any sign-in keeps the way back to the version somebody did sign in to, both for the trial and
 for "Go back" (`previous.undos` in `installed.json` lists the changes in between; the oldest saved copy wins). The
 watch follows greetd's lines (`journalctl -f`, from the arming on) and runs only while `unconfirmed.json` exists; it
-counts only a session it saw open. A signed-in update is not watched and keeps its three starts. A trial is not the
-restart check: pieces that start and crash later count as started.
+counts only a session it saw open. A signed-in update is not watched and keeps its three starts.
+
+**Limit: the proof is the session start, not each piece.** A new version whose top bar (or any other single piece)
+stops at once is **kept**: the sign-in is confirmed as soon as the supervisors are started. The supervisor restarts
+the piece (after 1, 2 and 5 s, then every 30 s), gives up after 10 failures in 5 minutes and tries again 5 minutes
+later. It then sends "A part of the desktop stopped" with `notify-send`, which no taOS package installs: on a computer
+set up by `distro/setup.sh` **the person sees no message**, the piece is just missing. "Go back" is the way out
+(Settings > Software update, or `sudo /usr/lib/taos/update/taos-desktop-update back`). A session program that is
+broken does go back.
 
 A login screen that dies at once can use up greetd's restarts (five in 30 s) before the way back is over. The
 watcher then clears that and starts greetd again, only if systemd had given up on it.

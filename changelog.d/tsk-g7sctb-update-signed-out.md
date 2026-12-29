@@ -14,7 +14,10 @@
     in, and "Go back" does the same.
   - Limits: the first update of a computer still needs you signed in. An account without administrator rights cannot
     update while nobody is signed in, also not through a password window. A desktop that starts and breaks later counts
-    as started: use "Go back".
+    as started: use "Go back". The same goes for a single part: a new version whose top bar (or another one piece) stops
+    at once is kept, because what counts is that the desktop session started, not each part. The part is restarted
+    again and again and then left off for five minutes at a time. On a computer set up from the source tree no message
+    says so: it is just missing.
   - Upgrade: this is in the `taos-update` package (0.2.0), which a desktop update does not replace and which is not
     part of the download. Build it from the source tree with `sh distro/build-debs.sh --only taos-update`, copy it
     over and install it once: `sudo apt install ./taos-update_0.2.0_all.deb`.
