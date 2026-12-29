@@ -111,6 +111,24 @@ private slots:
         press(light);
         QTRY_COMPARE(theme.variant(), QStringLiteral("light"));
     }
+    // A refresh change is a trial: the question is asked with its countdown, Go back has the keyboard, Escape reverts.
+    void aDisplayTrialCountsDownAndEscapeGoesBack() {
+        const QString before = sway.log.join(',');
+        const int hz = display->outputs().value(0).toMap().value("refreshHz").toInt();
+        QQuickItem *other = item(hz == 100 ? "rate_120000" : "rate_100000");
+        QVERIFY(other);
+        press(other);
+        QTRY_VERIFY(display->trialActive());
+        QVERIFY2(sway.log.join(',') != before, "nothing was sent to the compositor");
+        QTRY_VERIFY(view->activeFocusItem()
+                    && view->activeFocusItem()->property("title").toString() == QStringLiteral("Go back"));
+        QCOMPARE(display->trialSecondsLeft(), 10);
+        QVERIFY(!item("displayBrightness"));
+        QTest::keyClick(view.get(), Qt::Key_Escape);
+        QTRY_VERIFY(!display->trialActive());
+        QCOMPARE(display->outputs().value(0).toMap().value("refreshHz").toInt(), hz);
+        QTRY_VERIFY(item("displayBrightness"));
+    }
 };
 QTEST_MAIN(TestPanels)
 #include "test_panels.moc"
