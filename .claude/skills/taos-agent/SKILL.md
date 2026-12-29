@@ -283,12 +283,14 @@ need `files_read`.
   running list of YOUR work, kept in taOS so the person watches it live. You are
   always the agent who is signed in -- identity comes from your credential, never
   from an argument, and a made-up extra argument is refused.
-  - `list_show(state?, project_id?)` reads it; `list_add(text, asked?, question_id?)`
+  - `list_show(state?)` reads it; `list_add(text, asked?, question_id?)`
     adds an item (`asked` is the person's own words).
-  - `list_change(item_id, base_version, state?, proof?, reason?, text?)`: pass the
+  - `list_change(item_id, base_version, state?, proof?, reason?, text?, question_id?)`: pass the
     version you read; `done` needs `proof`, `dropped` needs `reason`; `asked` never
-    changes.
-  - `list_order(items)` takes `id:position` pairs, top first.
+    changes. `question_id` links the item to a question you yourself asked; any
+    other id is refused as not found.
+  - `list_order(items)` takes the item ids in the order you want, top first
+    (the `taosctl lists order` command instead takes `id:position` pairs).
   - The rule: add every request, error and change request at once with the person's
     own words; check against the list and earlier decisions; ask on conflict; work
     from the top; done only with proof; never drop one silently. An item you moved

@@ -247,18 +247,21 @@ async def test_new_tools_take_no_agent_argument(store):
 
 @pytest.mark.asyncio
 async def test_new_tools_have_expected_arguments(store):
-    """list_add takes text+asked; list_change takes the change fields incl.
-    base_version; list_order takes items; list_show takes none."""
+    """list_show filters by state; list_add takes text+asked+question_id;
+    list_change takes the change fields incl. base_version and question_id;
+    list_order takes items."""
     rows = await _seed_rows(store)
 
     show_props = rows["list_show"]["tool_schema"]["input_schema"].get("properties", {})
-    assert show_props == {}, "list_show takes no arguments"
+    assert "state" in show_props, "list_show must filter by state"
 
     add_props = rows["list_add"]["tool_schema"]["input_schema"].get("properties", {})
     assert "text" in add_props and "asked" in add_props
+    assert "question_id" in add_props, "list_add must link a question"
 
     change_props = rows["list_change"]["tool_schema"]["input_schema"].get("properties", {})
-    for field in ("item_id", "state", "proof", "reason", "text", "base_version"):
+    for field in ("item_id", "state", "proof", "reason", "text", "base_version",
+                  "question_id"):
         assert field in change_props, f"list_change missing {field}"
 
     order_props = rows["list_order"]["tool_schema"]["input_schema"].get("properties", {})

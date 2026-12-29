@@ -25,7 +25,9 @@ credential, never from an argument, and a made-up extra argument is refused.
   that raised it. `question_id` links it to a question you asked.
 - `list_change`: change an item. Pass the `base_version` you read. `done` needs
   `proof`; `dropped` needs `reason`. The person's words (`asked`) never change.
-- `list_order`: set the order. Pass `id:position` pairs, top first.
+- `list_order`: set the order. Pass `items`, the item ids in the order you want,
+  top first. (The `taosctl lists order` command instead takes `id:position`
+  pairs; the tool itself does not.)
 
 The same list is reachable with `taosctl lists show|add|change|order`.
 

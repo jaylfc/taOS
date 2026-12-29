@@ -93,10 +93,12 @@ LIST_TOOL_DEFAULTS = [
         "description": "Show the items on this agent's own list",
         "tool_schema": {
             "name": "list_show",
-            "description": "Show the items on your own list (the agent who is signed in). You cannot name another agent: this is always your list. Returns each item's id, text, state, position and any proof or reason.",
+            "description": "Show the items on your own list (the agent who is signed in). You cannot name another agent: this is always your list. Filter with state to see only one state. Returns each item's id, text, state, position, the person's own words (asked) and any proof, reason, question_id, project_id or card_id.",
             "input_schema": {
                 "type": "object",
-                "properties": {},
+                "properties": {
+                    "state": {"type": "string", "description": "Show only items in this state.", "enum": ["open", "working", "asks", "done", "dropped"]}
+                },
             },
         },
         "frameworks": {
@@ -119,7 +121,8 @@ LIST_TOOL_DEFAULTS = [
                 "type": "object",
                 "properties": {
                     "text": {"type": "string", "description": "A short label for the item."},
-                    "asked": {"type": "string", "description": "The person's own words for this request, error or change request. Written once and never changed after."}
+                    "asked": {"type": "string", "description": "The person's own words for this request, error or change request. Written once and never changed after."},
+                    "question_id": {"type": "string", "description": "Link the item to a question you asked (a decision id). Only a question you yourself asked is accepted; any other id is refused as not found."}
                 },
                 "required": ["text"],
             },
@@ -148,6 +151,7 @@ LIST_TOOL_DEFAULTS = [
                     "text": {"type": "string", "description": "New text, when correcting the words of the item."},
                     "proof": {"type": "string", "description": "Proof the work is done. Required when the new state is done."},
                     "reason": {"type": "string", "description": "Why the item is dropped. Required when the new state is dropped."},
+                    "question_id": {"type": "string", "description": "Link the item to a question you asked (a decision id). Only a question you yourself asked is accepted; any other id is refused as not found."},
                     "base_version": {"type": "integer", "description": "The version you last read. If the item changed since, the change is refused."}
                 },
                 "required": ["item_id", "base_version"],

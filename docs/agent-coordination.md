@@ -4713,7 +4713,8 @@ own identity:
   REFUSED with an error, not ignored. `list_add` records the person's own words
   in `asked`; `list_change` passes `base_version` through (the version rule) and
   `done` needs proof, `dropped` needs a reason (the store refuses); `list_order`
-  takes `id:position` pairs, top first.
+  takes `items`, the item ids in the order you want, top first (the
+  `taosctl lists order` command instead takes `id:position` pairs).
 - `taosctl lists show|add|change|order` (`tinyagentos/cli/taosctl/commands/
   lists.py`) hits the same routes. `--agent` names the list to act on (the
   route authorises it against the caller's identity); no verb deletes.
