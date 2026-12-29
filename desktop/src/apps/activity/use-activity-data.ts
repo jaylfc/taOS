@@ -61,10 +61,9 @@ export function useActivityData() {
       if (late()) return;
       shown.current.data = turn;
       // fetch rejects with a TypeError when nothing answered
-      setFailure({
-        kind: e instanceof TypeError ? "offline" : "other",
-        message: e instanceof Error ? e.message : "Failed to load",
-      });
+      setFailure(e instanceof TypeError
+        ? { kind: "offline", message: "Check that it is switched on and on this network." }
+        : { kind: "other", message: e instanceof Error ? e.message : "Failed to load" });
     }
     setLoading(false);
   }, []);

@@ -55,8 +55,8 @@ export function WorkRow({ icon, tone, name, line, figure, extra, ...rest }: {
       <Avatar id={name} size={38} icon={icon} color={tone} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="min-w-0 truncate text-sm font-semibold" title={name}>{name}</span>
-          {extra}
+          <span className="min-w-0 max-w-full shrink-0 truncate text-sm font-semibold data-[crowded]:max-w-[65%]" data-crowded={extra ? "" : undefined} title={name}>{name}</span>
+          {extra && <span className="flex min-w-0 overflow-hidden">{extra}</span>}
         </div>
         {line && <div className={cn("truncate text-[13px] leading-[18px]", MUTED)} title={line}>{line}</div>}
       </div>

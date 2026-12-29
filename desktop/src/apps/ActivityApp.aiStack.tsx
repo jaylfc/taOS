@@ -103,7 +103,7 @@ export function AiStackRecovery({ onRecovered, trigger }: {
             aria-modal="true"
             aria-label="Restart AI services"
             tabIndex={-1}
-            className="max-h-full w-full max-w-md space-y-4 overflow-y-auto rounded-3xl border border-shell-border bg-shell-bg p-5 text-shell-text shadow-2xl outline-none"
+            className="flex max-h-full w-full max-w-md flex-col gap-4 overflow-y-auto rounded-3xl border border-shell-border bg-shell-bg p-5 text-shell-text shadow-2xl outline-none"
           >
             {phase === "confirm" && (
               <>

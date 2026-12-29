@@ -111,8 +111,10 @@ export function ActivityApp({ windowId: _windowId }: { windowId: string }) {
             <h1 className="m-0 truncate text-2xl font-bold leading-[30px] tracking-tight" title={controller}>{controller}</h1>
             <p className={`m-0 text-sm ${MUTED}`}>{hardwareLine(data)}</p>
           </div>
-          <PillButton icon={RotateCcw} onClick={ask}>Restart AI services</PillButton>
-          <RoundButton icon={RefreshCw} label="Refresh" onClick={refresh} />
+          <div className="flex items-center gap-3">
+            <PillButton icon={RotateCcw} onClick={ask}>Restart AI services</PillButton>
+            <RoundButton icon={RefreshCw} label="Refresh" onClick={refresh} />
+          </div>
         </header>
       )}
     />

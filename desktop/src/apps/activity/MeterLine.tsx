@@ -42,7 +42,7 @@ export function MeterLine({ title, detail, note, value, sub, chart, message, leg
       )}
     >
       <div className={cn("flex items-center", card ? "flex-wrap gap-3" : "gap-4 @3xl:gap-7")}>
-        <div className={cn("min-w-0", card ? "flex-1" : "w-28 shrink-0 @2xl:w-48")}>
+        <div className={cn("min-w-0", card ? "flex-1" : "w-28 shrink-0 @2xl:w-52")}>
           <h2 className="m-0">
             {note ? (
               <button
@@ -50,7 +50,7 @@ export function MeterLine({ title, detail, note, value, sub, chart, message, leg
                 aria-expanded={open}
                 aria-controls={noteId}
                 onClick={() => setOpen((o) => !o)}
-                className="flex min-h-6 items-center gap-1 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11"
+                className="flex min-h-6 items-center gap-1 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-accent max-md:-my-2.5 max-md:min-h-11"
               >
                 {name}
                 {open ? <ChevronUp aria-hidden="true" size={12} /> : <ChevronDown aria-hidden="true" size={12} />}
