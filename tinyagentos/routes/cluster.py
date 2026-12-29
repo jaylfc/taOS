@@ -5,8 +5,6 @@ import hashlib
 import logging
 import re
 import subprocess
-import time
-import uuid
 from dataclasses import asdict
 
 from fastapi import APIRouter, Depends, Request
@@ -32,7 +30,6 @@ from tinyagentos.routes.auth import _require_admin
 from tinyagentos.routes.cluster_body_checks import _bad_hardware, _bad_resources
 from tinyagentos.routes.cluster_identity import router as _identity_router
 from tinyagentos.routes.cluster_install_targets import router as _install_targets_router
-from tinyagentos.task_utils import _create_supervised_task
 from tinyagentos.trace_store import TraceWriteError
 
 logger = logging.getLogger(__name__)
@@ -40,8 +37,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 router.include_router(_install_targets_router)
 router.include_router(_identity_router)
-
-_update_jobs: dict[str, dict] = {}
 
 # Admin-only fleet mutations / worker execution (tsk-exyzu4).
 # _ADMIN = [Depends(require_admin)] accepts admin session cookie OR host
@@ -51,7 +46,7 @@ _update_jobs: dict[str, dict] = {}
 #   POST /api/cluster/promote-archived.
 # Individual handlers that use _require_admin (from routes.auth) —
 # admin-only, no local token: unregister_worker, revoke/block/unblock,
-# drain, cancel-drain, update-worker, update-all.
+# drain, cancel-drain, update-worker.
 _ADMIN = [Depends(require_admin)]
 
 
@@ -324,6 +319,9 @@ class HeartbeatBody(BaseModel):
     host_lan_ip: str | None = None
     url: str | None = None
     hardware: dict | None = None
+    # What the worker says about its version and the last update order it took
+    # (cluster_update/reports.py). Absent from older workers: then unknown.
+    update_state: dict | None = None
     # Worker-initiated state transitions (taOS #890 C2).
     # When the worker reports status="draining", the controller initiates
     # a graceful drain. status="update-available" signals an update is
@@ -749,6 +747,8 @@ async def worker_heartbeat(request: Request, body: HeartbeatBody):
         # hand a "re-run the benchmark" click to a worker: the worker starts
         # the suite and posts results back, which clears the queue entry.
         "benchmark_request": await _pending_benchmark_request(request, body.name),
+        # The order of the saved update plan, when it is this worker's turn.
+        "update_request": await request.app.state.cluster_updates.heartbeat(body),
     }
 
 
@@ -1731,15 +1731,15 @@ async def cancel_drain(request: Request, name: str):
     cluster = request.app.state.cluster_manager
     result = await cluster.cancel_drain(name)
     if "error" in result:
-        return JSONResponse(result, status_code=404)
+        return JSONResponse(result, status_code=409 if result.get("code") == "update_held" else 404)
     return result
 
 
 async def _do_single_worker_update(cluster, worker) -> dict:
     """Run one worker through the drain→deploy update sequence.
 
-    Shared helper called by both the single-worker ``update_worker`` route
-    and the rolling ``update_all_workers`` route (taOS #1876).
+    Called by the single-worker ``update_worker`` route. Updating every worker
+    goes through the saved plan instead (routes/cluster_update.py).
 
     Returns a dict with at least ``"success": bool``, ``"worker"``, and
     ``"drain_cancelled": bool`` (whether ``cancel_drain`` was actually called).
@@ -1818,8 +1818,7 @@ async def _do_single_worker_update_locked(cluster, worker) -> dict:
         # update was never delivered. Cancel the drain so it keeps serving.
         drain_cancelled = False
         try:
-            await cluster.cancel_drain(name)
-            drain_cancelled = True
+            drain_cancelled = "error" not in (await cluster.cancel_drain(name) or {})
         except Exception:
             logger.exception("cancel_drain('%s') raised after ConnectError", name)
         return {
@@ -1833,8 +1832,7 @@ async def _do_single_worker_update_locked(cluster, worker) -> dict:
         # error: real failure, cancel drain so worker can still serve traffic.
         drain_cancelled = False
         try:
-            await cluster.cancel_drain(name)
-            drain_cancelled = True
+            drain_cancelled = "error" not in (await cluster.cancel_drain(name) or {})
         except Exception:
             logger.exception("cancel_drain('%s') raised after deploy failure", name)
         return {
@@ -1891,133 +1889,6 @@ async def update_worker(request: Request, name: str):
             status_code=502,
         )
     return result
-
-
-@router.post("/api/cluster/workers/update-all")
-async def update_all_workers(request: Request):
-    """Rolling update of the entire worker fleet -- one at a time (taOS #1876).
-
-    Updates every online worker sequentially, draining and updating at most
-    one worker at any moment so the fleet never fully drains. Skips the
-    ``local`` worker (the controller itself) and any worker that is not
-    ``online``. Workers already ``draining`` are not counted as skipped -- they
-    are likely mid-update from a prior action.
-
-    If one worker's update fails, the roll continues to the remaining workers.
-    After a successful update, the route waits (with a timeout) for the worker
-    to re-register as ``online`` before proceeding to the next target.
-
-    Returns 202 with a ``job_id`` immediately; the actual roll runs as a
-    tracked background task. Poll ``GET /api/cluster/workers/update-all/<job_id>``
-    for progress and final results.
-    """
-    ok, err = _require_admin(request)
-    if not ok:
-        return err
-    cluster = request.app.state.cluster_manager
-
-    workers = cluster.get_workers()
-    targets = [w for w in workers if w.status == "online" and w.name != "local"]
-    skipped: list[str] = [
-        w.name for w in workers
-        if w.name == "local" or w.status not in ("online", "draining")
-    ]
-    if not targets:
-        return JSONResponse({
-            "updated": [],
-            "failed": [],
-            "skipped": skipped,
-            "total_targets": 0,
-            "message": "No online remote workers to update",
-        }, status_code=202)
-
-    job_id = uuid.uuid4().hex
-    _update_jobs[job_id] = {
-        "job_id": job_id,
-        "status": "running",
-        "updated": [],
-        "failed": [],
-        "skipped": skipped,
-        "total_targets": len(targets),
-        "created_at": time.time(),
-        "completed_at": None,
-    }
-
-    async def _run() -> None:
-        try:
-            await _run_update_all_job(cluster, targets, job_id)
-        except Exception:
-            logger.exception("update-all job %s crashed", job_id)
-            job = _update_jobs.get(job_id)
-            if job is not None:
-                job["status"] = "failed"
-                job["completed_at"] = time.time()
-
-    bg = getattr(request.app.state, "_background_tasks", None)
-    _create_supervised_task(_run(), bg)
-
-    return JSONResponse({"job_id": job_id, "status": "running"}, status_code=202)
-
-
-async def _run_update_all_job(cluster, targets, job_id: str) -> None:
-    """Execute the rolling update and record results in ``_update_jobs``."""
-    job = _update_jobs[job_id]
-    updated: list[str] = []
-    failed: list[dict] = []
-
-    RE_REGISTER_TIMEOUT = 300
-    RE_REGISTER_POLL = 5
-
-    for worker in targets:
-        try:
-            result = await _do_single_worker_update(cluster, worker)
-        except Exception as exc:
-            logger.exception(
-                "update-all: unexpected exception for worker '%s' (continuing roll)",
-                worker.name,
-            )
-            failed.append({"name": worker.name, "error": f"Unexpected error: {type(exc).__name__}: {exc}"})
-            continue
-
-        if result["success"]:
-            updated.append(worker.name)
-            waited = 0
-            while waited < RE_REGISTER_TIMEOUT:
-                await asyncio.sleep(RE_REGISTER_POLL)
-                waited += RE_REGISTER_POLL
-                w = cluster.get_worker(worker.name)
-                if w is not None and w.status == "online":
-                    logger.info(
-                        "update-all: worker '%s' re-registered online after %ds",
-                        worker.name, waited,
-                    )
-                    break
-            else:
-                logger.warning(
-                    "update-all: worker '%s' did not re-register within %ds timeout; "
-                    "continuing roll",
-                    worker.name, RE_REGISTER_TIMEOUT,
-                )
-        else:
-            failed.append({"name": worker.name, "error": result.get("error", "unknown")})
-            logger.warning(
-                "update-all: worker '%s' update failed (continuing roll): %s",
-                worker.name, result.get("error", "unknown"),
-            )
-
-    job["updated"] = updated
-    job["failed"] = failed
-    job["status"] = "completed"
-    job["completed_at"] = time.time()
-
-
-@router.get("/api/cluster/workers/update-all/{job_id}")
-async def get_update_all_job_status(request: Request, job_id: str):
-    """Poll the status of a fleet update started by POST /api/cluster/workers/update-all."""
-    job = _update_jobs.get(job_id)
-    if job is None:
-        return JSONResponse({"error": f"Job '{job_id}' not found"}, status_code=404)
-    return job
 
 
 # ── Worker self-update outcome reporting (taOS #890 C3) ──────────────────

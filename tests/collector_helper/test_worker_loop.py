@@ -170,7 +170,8 @@ async def test_a_write_that_keeps_failing_is_tried_less_often(monkeypatch):
     assert tried[:4] == [0, 1, 3, 7] and max(b - a for a, b in zip(tried, tried[1:])) == 15
 
 
-async def _loop(monkeypatch, tmp_path, helper_there=True, pin=None, key=b"k", rounds=0.08):
+async def _loop(monkeypatch, tmp_path, helper_there=True, pin=None, key=b"k", rounds=0.08, at_least=0):
+    """Runs for *rounds* seconds, and on until it asked *at_least* so often (a busy machine is slow)."""
     asked = []
 
     async def round_(*args, **kwargs):
@@ -185,6 +186,10 @@ async def _loop(monkeypatch, tmp_path, helper_there=True, pin=None, key=b"k", ro
     monkeypatch.setattr(cp, "load_pin", lambda d: pin)
     task = asyncio.ensure_future(cp.run_forever("http://c", "box", tmp_path))
     await asyncio.sleep(rounds)
+    for _ in range(1000):
+        if len(asked) >= at_least or task.done():
+            break
+        await asyncio.sleep(0.01)
     task.cancel()
     status = tmp_path / "collector-status.json"
     return asked, json.loads(status.read_text()) if status.exists() else None
@@ -199,7 +204,7 @@ async def test_without_the_installed_helper_the_loop_asks_nobody(monkeypatch, tm
 @pytest.mark.asyncio
 async def test_a_worker_without_a_pin_is_supplied_and_told_once(monkeypatch, tmp_path, caplog):
     caplog.set_level(logging.INFO)
-    asked, status = await _loop(monkeypatch, tmp_path, pin=None)
+    asked, status = await _loop(monkeypatch, tmp_path, pin=None, at_least=3)
     assert len(asked) > 2 and status["problems"] == []
     assert any("pin" in w for w in status["warnings"])
     told = [r for r in caplog.records
