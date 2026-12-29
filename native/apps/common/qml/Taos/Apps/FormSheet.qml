@@ -12,6 +12,7 @@ C.Popup {
     property string title: ""
     property real boxWidth: 480
     property bool busy: false
+    property string boxName: "sheetBox"    // the box's objectName
     readonly property bool compactLayout: parent ? Look.isCompact(parent.width) : false
 
     parent: C.Overlay.overlay
@@ -47,7 +48,7 @@ C.Popup {
         }
         Rectangle {
             id: box
-            objectName: "sheetBox"
+            objectName: root.boxName
             width: root.compactLayout ? parent.width : Math.min(root.boxWidth, parent.width - 2 * Look.space5)
             height: Math.min(column.implicitHeight + 2 * pad, parent.height - 2 * Look.space4)
             readonly property int pad: root.compactLayout ? Look.space4 : Look.space5
