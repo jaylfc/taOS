@@ -45,7 +45,7 @@ export function DetailsStep({
                     <>
                       <div className="text-xs opacity-60 mt-1">
                         Slug: <code>{slug || "none yet"}</code>{" "}
-                        {!slug && (
+                        {!slug && name.trim() && (
                           <span>
                             (this name has no Latin letters: click "edit" to
                             set a slug yourself, or the agent name will be

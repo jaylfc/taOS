@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, renderHook, act } from "@testing-library/react";
+import { render, screen, renderHook, act, fireEvent } from "@testing-library/react";
 import { json } from "./agents-look.setup";
 
 vi.mock("@/lib/framework-api", () => ({ fetchLatestFrameworks: async () => ({}) }));
 
 import { useAgentsData } from "../agents/use-agents-data";
 import { AgentTracesPanel } from "../agents/AgentTracesPanel";
+import { DetailsStep } from "../agents/import/DetailsStep";
 
 const full = { state: "soft", used_gib: 9, quota_gib: 10, percent: 90 };
 
@@ -49,5 +50,36 @@ describe("traces that cannot be read", () => {
     expect(screen.getByText(/traces could not be read/i)).toBeInTheDocument();
     expect(screen.queryByText("No traces yet")).toBeNull();
     expect(screen.getByText("1 event shown from before.")).toBeInTheDocument();
+  });
+});
+
+describe("traces while another filter loads", () => {
+  it("does not say there are none before the answer", async () => {
+    let first = true;
+    vi.stubGlobal("fetch", vi.fn(() => {
+      if (!first) return new Promise(() => {});
+      first = false;
+      return json({ events: [] });
+    }));
+    render(<AgentTracesPanel agentName="ada" />);
+    await screen.findByText("No traces yet");
+    fireEvent.change(screen.getByRole("combobox", { name: "Filter traces by kind" }), { target: { value: "llm_call" } });
+    expect(screen.queryByText("No traces yet")).toBeNull();
+  });
+});
+
+describe("the slug hint", () => {
+  const details = (name: string) =>
+    render(
+      <DetailsStep name={name} setName={() => {}} customSlug={null} setCustomSlug={() => {}} editingSlug={false}
+        setEditingSlug={() => {}} model="" setModel={() => {}} secrets={[]} setSecrets={() => {}} />,
+    );
+  it("does not complain about a name nobody has typed", () => {
+    details("");
+    expect(screen.queryByText(/no Latin letters/)).toBeNull();
+  });
+  it("still does for a typed name without Latin letters", () => {
+    details("\u65e5\u672c");
+    expect(screen.getByText(/no Latin letters/)).toBeInTheDocument();
   });
 });

@@ -20,6 +20,7 @@ export function AgentTracesPanel({ agentName }: { agentName: string }) {
   useEffect(() => {
     setEvents([]);
     setFailed(false);
+    setLoading(true);
   }, [agentName, kindFilter]);
 
   const loadEvents = useCallback(async () => {
