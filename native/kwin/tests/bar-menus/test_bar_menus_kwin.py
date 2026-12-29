@@ -113,7 +113,7 @@ def t_the_bar_draws_and_runs_a_real_qt_menu(s):
     bar.until(lambda st: focused(st) == window, "the keyboard back in the window")
     bar.ask("close")
 
-    state = bar.ask()
+    state = bar.until(lambda st: st["titles"] == ["File"] and st["rows"][0], "the rows after the menu closed")
     expect(bar.ask("press %d %s" % (state["serial"], row(state, "File", "New Window")))["ok"], "press refused")
     said(s, "app.log", "opened second")
     second = bar.until(lambda st: st["titles"] == ["Tools"] and st["rows"][0], "the second window's own menu")
