@@ -809,3 +809,30 @@ class TestLXCInstallerGenericService:
         assert result["success"] is True, (
             "generic manifest with no admin user should not require admin_password"
         )
+
+
+class TestGenericServiceProxyBind:
+    """A local generic service's proxy listens on loopback (both the
+    declared-ports and the ui_port-only paths)."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("config", [
+        GENERIC_INSTALL_CONFIG,
+        {k: v for k, v in GENERIC_INSTALL_CONFIG.items() if k != "ports"},
+    ])
+    async def test_local_generic_service_listens_on_loopback(self, config):
+        proxy = AsyncMock(return_value={"success": True})
+        with (
+            patch("tinyagentos.installers.lxc_installer.containers.container_exists",
+                  new_callable=AsyncMock, return_value=False),
+            patch("tinyagentos.installers.lxc_installer.containers.create_container",
+                  new_callable=AsyncMock, return_value={"success": True}),
+            patch("tinyagentos.installers.lxc_installer.containers.exec_in_container",
+                  new_callable=AsyncMock, return_value=(0, "10.0.0.2")),
+            patch("tinyagentos.installers.lxc_installer.containers.add_proxy_device", proxy),
+            patch("tinyagentos.installers.lxc_installer.allocate_host_port", return_value=31800),
+        ):
+            await LXCInstaller().install(
+                "taosr1", config, admin_password="pw", taos_username="jay",
+            )
+        assert proxy.await_args.kwargs["listen"] == "tcp:127.0.0.1:31800"
