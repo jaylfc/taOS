@@ -3,6 +3,7 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QtTest>
+#include <unistd.h>
 
 #include "thememanager.h"
 #include "testenv.h"
@@ -301,7 +302,7 @@ private slots:
         QVERIFY(m.start());
         QCOMPARE(m.themeId(), QStringLiteral("graphite"));
         QCOMPARE(m.variant(), QStringLiteral("dark"));
-        m.previewUser(1001);
+        m.previewUser(1001, getuid());
         QCOMPARE(m.themeId(), QStringLiteral("graphite-warm"));
         QCOMPARE(m.variant(), QStringLiteral("light"));
         m.previewUser(1002);  // no copy: the system default

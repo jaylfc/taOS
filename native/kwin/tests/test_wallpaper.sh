@@ -369,6 +369,46 @@ the_lock_screen_gets_the_picture_without_the_name() {
     rc=$?; rm -rf "$d"; return $rc
 }
 
+# The lock screen's own picture: taos-theme names it in "lockWallpaper"; "$d/look" is what it answers.
+lock_stand_ins() {
+    printf '#!/bin/sh\ncat "%s/look"\n' "$1" >"$1/bin/taos-theme"
+    printf '#!/bin/sh\nf="%s/$6-$3.jpg"; : >"$f"; echo "$f"\n' "$1" >"$1/bin/taos-wallpaper"
+    chmod 755 "$1/bin/taos-theme" "$1/bin/taos-wallpaper"
+}
+an_own_lock_picture_gets_its_own_link() {
+    local d rc; d=$(scratch); prepare "$d"; lock_stand_ins "$d"
+    draw() { env -u XDG_CACHE_HOME XDG_STATE_HOME="$d/state" HOME="$d/person" PATH="$d/bin:/usr/bin:/bin" timeout 20 "$d/bin/taos-kwin-wallpaper"; }
+    echo '{"variant": "light", "wallpaper": "dune", "lockWallpaper": "fjord"}' >"$d/look"; draw
+    [ "$(readlink "$d/state/taos/current-wallpaper-lock")" = "$d/fjord-dark.jpg" ] \
+        && [ "$(readlink "$d/state/taos/current-wallpaper")" = "$d/dune-dark.jpg" ] \
+        && grep -q "/dune-light.jpg" "$d/drawn" \
+        || { ls -l "$d/state/taos"; rm -rf "$d"; return 1; }
+    echo '{"variant": "light", "wallpaper": "dune", "lockWallpaper": ""}' >"$d/look"; draw
+    [ ! -L "$d/state/taos/current-wallpaper-lock" ] && [ "$(readlink "$d/state/taos/current-wallpaper")" = "$d/dune-dark.jpg" ]
+    rc=$?; rm -rf "$d"; return $rc
+}
+only_the_lock_picture_changing_moves_the_link_and_draws_nothing_anew() {
+    local d rc pid link; d=$(scratch); prepare "$d"; lock_stand_ins "$d"
+    mkdir -p "$d/cfg/taos" "$d/run"
+    printf '#!/bin/sh\necho x >>"%s/starts"\nexec sleep 60\n' "$d" >"$d/bin/taos-kwin-swaybg"
+    link="$d/state/taos/current-wallpaper-lock"
+    echo '{"variant": "dark", "wallpaper": "dune"}' >"$d/look"
+    env -u XDG_CACHE_HOME XDG_CONFIG_HOME="$d/cfg" XDG_STATE_HOME="$d/state" XDG_RUNTIME_DIR="$d/run" \
+        HOME="$d/person" PATH="$d/bin:/usr/bin:/bin" "$d/bin/taos-kwin-wallpaper" 2>"$d/err.log" &
+    pid=$!
+    for _ in $(seq 1 200); do [ -L "$d/state/taos/current-wallpaper" ] && break; sleep 0.05; done
+    change() { echo "$1" >"$d/look"; echo '{}' >"$d/cfg/taos/appearance.json.tmp"; mv -f "$d/cfg/taos/appearance.json.tmp" "$d/cfg/taos/appearance.json"; }
+    change '{"variant": "dark", "wallpaper": "dune", "lockWallpaper": "fjord"}'
+    for _ in $(seq 1 100); do [ -L "$link" ] && break; sleep 0.05; done
+    [ "$(readlink "$link")" = "$d/fjord-dark.jpg" ]; rc=$?
+    change '{"variant": "dark", "wallpaper": "dune"}'
+    for _ in $(seq 1 100); do [ -L "$link" ] || break; sleep 0.05; done
+    [ $rc -eq 0 ] && [ ! -L "$link" ] && [ "$(wc -l <"$d/starts")" -eq 1 ]
+    rc=$?
+    kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || true
+    [ $rc -eq 0 ] || { echo "link: $(readlink "$link") starts: $(wc -l <"$d/starts")"; cat "$d/err.log"; }; rm -rf "$d"; return $rc
+}
+
 check two_monitors_get_per_output_pictures two_monitors_get_per_output_pictures
 check rotated_monitor_swaps_width_and_height rotated_monitor_swaps_width_and_height
 check state_symlink_points_at_active_picture state_symlink_points_at_active_picture
@@ -380,4 +420,6 @@ check the_lock_screen_gets_the_picture_without_the_name the_lock_screen_gets_the
 check light_mode_symlink_points_at_dark_variant light_mode_symlink_points_at_dark_variant
 check own_theme_wallpaper_creates_and_removes_own_link own_theme_wallpaper_creates_and_removes_own_link
 check bridge_screens_changed_refuses_foreign_pid bridge_screens_changed_refuses_foreign_pid
+check an_own_lock_picture_gets_its_own_link an_own_lock_picture_gets_its_own_link
+check only_the_lock_picture_changing_moves_the_link_and_draws_nothing_anew only_the_lock_picture_changing_moves_the_link_and_draws_nothing_anew
 finish

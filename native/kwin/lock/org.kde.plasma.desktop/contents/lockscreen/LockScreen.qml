@@ -21,11 +21,16 @@ Item {
     property url wallpaperStateDir: StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/.local/state/taos"
     property url ownWallpaperLink: wallpaperStateDir + "/current-wallpaper-own"
     property url wallpaperLink: wallpaperStateDir + "/current-wallpaper"
+    // Only while the person chose a lock screen picture of their own; missing or unreadable, the desktop's shows.
+    property url lockWallpaperLink: wallpaperStateDir + "/current-wallpaper-lock"
+    property bool hasLockWallpaper: false
+    property bool lockLoadFailed: false
+    readonly property bool usingLockWallpaper: hasLockWallpaper && !lockLoadFailed
     property bool hasOwnWallpaper: false
     property bool hasWallpaperLink: false
     property bool ownLoadFailed: false
     property bool linkLoadFailed: false
-    readonly property bool usingOwnWallpaper: hasOwnWallpaper && !ownLoadFailed
+    readonly property bool usingOwnWallpaper: !usingLockWallpaper && hasOwnWallpaper && !ownLoadFailed
 
     FolderListModel {
         id: wpStateModel
@@ -33,18 +38,21 @@ Item {
         showDirs: false
         showDotAndDotDot: false
         showHidden: false
-        nameFilters: ["current-wallpaper", "current-wallpaper-own"]
+        nameFilters: ["current-wallpaper", "current-wallpaper-own", "current-wallpaper-lock"]
         function syncLinks() {
-            var own = false, cur = false
+            var own = false, cur = false, lock = false
             for (var i = 0; i < count; i++) {
                 var n = get(i, "fileName")
                 if (n === "current-wallpaper-own") own = true
                 else if (n === "current-wallpaper") cur = true
+                else if (n === "current-wallpaper-lock") lock = true
             }
             if (own !== root.hasOwnWallpaper) root.ownLoadFailed = false
             if (cur !== root.hasWallpaperLink) root.linkLoadFailed = false
             root.hasOwnWallpaper = own
             root.hasWallpaperLink = cur
+            if (lock !== root.hasLockWallpaper) root.lockLoadFailed = false
+            root.hasLockWallpaper = lock
         }
         onCountChanged: syncLinks()
         onStatusChanged: if (status === FolderListModel.Ready) syncLinks()
@@ -55,7 +63,8 @@ Item {
         id: wallpaperImage
         objectName: "lock-wallpaper"
         anchors.fill: parent
-        source: (root.hasOwnWallpaper && !root.ownLoadFailed) ? root.ownWallpaperLink
+        source: root.usingLockWallpaper ? root.lockWallpaperLink
+              : (root.hasOwnWallpaper && !root.ownLoadFailed) ? root.ownWallpaperLink
               : (root.hasWallpaperLink && !root.linkLoadFailed) ? root.wallpaperLink
               : root.defaultWallpaper
         fillMode: Image.PreserveAspectCrop
@@ -64,7 +73,8 @@ Item {
         opacity: 0.55
         onStatusChanged: {
             if (status === Image.Error) {
-                if (source === root.ownWallpaperLink) root.ownLoadFailed = true
+                if (source === root.lockWallpaperLink) root.lockLoadFailed = true
+                else if (source === root.ownWallpaperLink) root.ownLoadFailed = true
                 else if (source === root.wallpaperLink) root.linkLoadFailed = true
             }
         }

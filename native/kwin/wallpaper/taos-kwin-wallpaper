@@ -8,7 +8,8 @@
 # SIGHUP/SIGUSR1 (including monitor changes forwarded by taos-kwin-bridge). Keeps the previous surely-visible
 # swaybg alive underneath the new one for the overlap window so the desktop never flashes black, keeps the old
 # swaybg if a reload fails, and keeps $XDG_STATE_HOME/taos/current-wallpaper pointing at the dark variant of
-# the active picture for the lock screen.
+# the active picture for the lock screen. current-wallpaper-lock exists only while the person chose a lock screen
+# picture of their own; the lock screens show it before anything else.
 #
 # The session's supervisor starts this file. It then runs as a child of taos-piece-host, a small compiled program under
 # /opt/taos: the updaters already installed count a piece as running only while its executable lies there, and this
@@ -68,6 +69,11 @@ def state_link_path() -> str:
 def own_state_link_path() -> str:
     base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
     return os.path.join(base, "taos", "current-wallpaper-own")
+
+
+def lock_state_link_path() -> str:
+    base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(base, "taos", "current-wallpaper-lock")
 
 
 def config_dir_path() -> str:
@@ -248,6 +254,17 @@ def _atomic_symlink(link: str, target: str) -> None:
         pass
 
 
+def update_lock_link(target: str) -> None:
+    """The person's own lock screen picture, or "" when the lock screen follows the desktop."""
+    if target:
+        _atomic_symlink(lock_state_link_path(), target)
+        return
+    try:
+        os.unlink(lock_state_link_path())
+    except OSError:
+        pass
+
+
 def update_current_links(target: str, is_own: bool) -> None:
     if not target:
         return
@@ -282,6 +299,11 @@ def build_swaybg_args(bg: str) -> tuple[list[str], str, str, bool, float | None]
     wp_file = str(st.get("wallpaperFile") or "")
     is_own = (not wp_id) and bool(wp_file) and os.path.isfile(wp_file) and os.access(wp_file, os.R_OK)
     next_change_ts = parse_next_change(st.get("nextChange")) if mode == "auto" else None
+
+    # The person's own lock screen picture: the version they picked, dark for the same reason as below. It hangs on
+    # no drawing, so its link moves at once (and also when nothing about the desktop changed).
+    lock_id = str(st.get("lockWallpaper") or "")
+    update_lock_link(resolve_file("dark", fallback_size, lock_id, "") if lock_id else "")
 
     args = [bg]
     # Always pass a wildcard fallback first so a monitor plugged in later is never left blank.

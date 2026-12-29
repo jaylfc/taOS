@@ -21,7 +21,12 @@ Themes in 3 and 4 survive updates. Adding or removing one shows up in the picker
 
 `~/.config/taos/appearance.json`, written atomically:
 
-    {"theme": "graphite", "mode": "dark", "windowButtons": "left"}   // windowButtons is optional
+    {"theme": "graphite", "mode": "dark", "windowButtons": "left"}   // windowButtons and lockWallpaper are optional
+
+`lockWallpaper` is a wallpaper id for a lock screen picture of the person's own, one for all themes. Without the key
+the lock screen shows the desktop picture without the taOS name. An own picture is shown in its dark version (the lock
+screen's text is light), exactly as picked (with or without the name). If it is not installed or cannot be read, the
+desktop picture shows. It is an id, never a path.
 
 `mode` is `dark`, `light` or `auto`. `auto` is light from 07:00 to 19:00 local time (TODO: sunrise and sunset).
 A saved theme that no longer exists, or is refused, shows graphite; the file is left as it is.
@@ -29,14 +34,17 @@ A new person starts from `/etc/taos/appearance.json` if it exists, else graphite
 
 `taos-theme list [--json]`, `taos-theme get [--json]`, `taos-theme set <theme> [--mode dark|light|auto]`,
 `taos-theme wallpapers [--json]`, `taos-theme set-wallpaper <id>|theme`,
-`taos-theme set-buttons left|right|theme`
+`taos-theme set-buttons left|right|theme`, `taos-theme set-lock-wallpaper <id>|same`
 do the same from a terminal or over SSH; running components pick the change up at once.
 In `get --json`, `wallpaperFile` is the theme's own `skin.wallpaper` file or `""` when an index wallpaper is used,
 and `nextChange` gives the next local variant boundary when `mode` is `auto`.
 
 The greeter shows `/etc/taos/appearance.json` (else graphite dark) and, for the selected person, only
 `/var/lib/taos/appearance/<uid>.json`, a world-readable copy that person's session keeps up to date when
-that folder exists and is writable by them (for example mode 1777). It never reads a home folder.
+that folder exists and is writable by them (for example mode 1777). It never reads a home folder, and it takes that
+copy only when it is an ordinary file owned by that person (no link, no pipe, nobody else's file). From it the greeter
+also shows the person's lock screen picture: an id resolved in the system wallpaper folder, without the taOS name.
+No install step creates the folder yet, so on a standard install the sign-in screen shows the default picture.
 
 ## theme.json
 

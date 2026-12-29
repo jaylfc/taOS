@@ -5,6 +5,8 @@
    and 1080x2400 (mobile) behind the 25% #0B0B0C (#400B0B0C) scrim.
 2. Pure white (#FFFFFF) theme-own wallpaper behind the strong scrim (#A60B0B0C desktop,
    #AD0B0B0C mobile).
+3. The pictures with the taOS name, which a person's own lock picture may be: the name stands in the middle, so what
+   counts is the brightest 0.1% where the lock screens write (clock and date above, the hint below).
 """
 import math
 import os
@@ -64,6 +66,34 @@ def check_builtin() -> None:
             assert cr >= 4.5, f"{label} {wp} {size}: contrast {cr:.2f} < 4.5"
 
 
+# (left, top, right, bottom) as fractions of the screen: where each lock screen writes straight on the picture.
+TEXT_BANDS = {
+    "3840x2160": ((0.38, 0.15, 0.62, 0.31), (0.40, 0.73, 0.60, 0.80)),
+    "3840x1200": ((0.42, 0.15, 0.58, 0.31), (0.44, 0.73, 0.56, 0.80)),
+    "1080x2400": ((0.10, 0.08, 0.90, 0.19), (0.25, 0.93, 0.75, 0.99)),
+}
+
+
+def check_named_where_the_text_is() -> None:
+    for size, bands in TEXT_BANDS.items():
+        base = 0x14 if size == "1080x2400" else 0x0B
+        for wp in WALLPAPERS:
+            im = Image.open(os.path.join(WP_ROOT, wp, f"dark-{size}.jpg")).convert("RGB")
+            w, h = im.size
+            lums = []
+            for left, top, right, bottom in bands:
+                part = im.crop((int(left * w), int(top * h), int(right * w), int(bottom * h)))
+                part.thumbnail((640, 640))
+                lums += [rel_lum(r / 255.0, g / 255.0, b / 255.0) for r, g, b in part.getdata()]
+            lums.sort()
+            p999 = lums[min(len(lums) - 1, int(math.floor(len(lums) * 0.999)))]
+            c = p999 * 12.92 if p999 <= 0.0031308 else 1.055 * (p999 ** (1.0 / 2.4)) - 0.055
+            after_wp = composite((c, c, c), (base / 255.0,) * 3, 0.55)
+            cr = contrast(INK_RGB, composite(SCRIM_RGB, after_wp, 0x40 / 255.0))
+            print(f"ok   named   {wp:8s} {size} where the text is, contrast={cr:.2f}")
+            assert cr >= 4.5, f"named {wp} {size}: contrast {cr:.2f} < 4.5 behind the lock screen's text"
+
+
 def check_pure_white_own() -> None:
     for label, base_rgb, strong_alpha in (
         ("desktop", (0x0B / 255.0, 0x0B / 255.0, 0x0C / 255.0), 0xA6 / 255.0),
@@ -78,5 +108,6 @@ def check_pure_white_own() -> None:
 
 if __name__ == "__main__":
     check_builtin()
+    check_named_where_the_text_is()
     check_pure_white_own()
-    print("-- all 14 lock screen contrast checks passed")
+    print("-- all 32 lock screen contrast checks passed")

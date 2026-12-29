@@ -204,4 +204,35 @@ TestCase {
         compare(scrim.color, Qt.color("#400B0B0C"), "switching back restores 25% scrim")
         f.lock.destroy()
     }
+
+    // A one pixel picture, and a second one so the two can be told apart.
+    readonly property url dot: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+    readonly property url notAPicture: Qt.resolvedUrl("tst_lockscreen.qml")
+
+    function test_ownLockPictureElseTheDesktops() {
+        var f = createLock()
+        var l = f.lock
+        l.wallpaperStateDir = Qt.resolvedUrl("no-such-folder")
+        wait(300)   // the folder watch has looked; only the values set below count from here on
+        var wp = null, scrim = null
+        for (var i = 0; i < l.children.length; i++) {
+            if (l.children[i].objectName === "lock-wallpaper") wp = l.children[i]
+            if (l.children[i].objectName === "lock-wallpaper-scrim") scrim = l.children[i]
+        }
+        l.wallpaperLink = dot
+        l.ownWallpaperLink = dot + "#theme"
+        l.lockWallpaperLink = dot + "#lock"
+        l.hasWallpaperLink = true
+        l.hasOwnWallpaper = true
+        l.hasLockWallpaper = true
+        compare(wp.source, l.lockWallpaperLink, "the person's own lock picture comes first")
+        compare(scrim.color, Qt.color("#400B0B0C"), "it is a shipped picture: the light scrim")
+        l.hasLockWallpaper = false
+        compare(wp.source, l.ownWallpaperLink, "none: the desktop's")
+        l.hasOwnWallpaper = false
+        l.lockWallpaperLink = notAPicture
+        l.hasLockWallpaper = true
+        tryCompare(wp, "source", l.wallpaperLink, 3000, "unreadable: the desktop's")
+        l.destroy()
+    }
 }

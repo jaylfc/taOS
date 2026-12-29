@@ -5,6 +5,13 @@ The lock screen the KWin session uses, installed where kscreenlocker reads it:
 under the taOS kwin prefix (the package borrows the Plasma shell name; see
 `layout.tsv` and `manifest/host-listing.tsv`).
 
+## The picture behind it
+
+Both lock screens take the first of these that exists and loads, from `~/.local/state/taos/` (links kept by
+`../wallpaper/taos-kwin-wallpaper`): `current-wallpaper-lock` (only while the person chose a lock screen picture of
+their own), `current-wallpaper-own` (the theme's own file, under the strong scrim), `current-wallpaper` (the desktop
+picture without the taOS name), then the shipped default.
+
 ## The Plasma 6 authenticator contract
 
 kscreenlocker's greeter injects one context object, `authenticator`

@@ -39,42 +39,14 @@ PageFrame {
         settingId: "appearance.wallpaper"
         heading: qsTr("Wallpaper")
         plain: true
-        Item {
-            width: parent.width
-            implicitHeight: wpFlow.implicitHeight + 8
-            Flow {
-                id: wpFlow
-                objectName: "wallpaper-flow"
-                y: 4
-                width: parent.width
-                spacing: 12
-                // At phone width (< 420 px, covering 360 and 412), fit two tiles per row; on wider screens, 105 px tiles.
-                readonly property int tileWidth: width < 420 ? Math.max(100, Math.floor((width - spacing) / 2)) : 105
-                readonly property int tileHeight: Math.round(tileWidth * 66 / 105)
-
-                WallpaperTile {
-                    objectName: "wallpaper-tile-theme"
-                    width: wpFlow.tileWidth; height: wpFlow.tileHeight
-                    title: qsTr("Follow theme")
-                    badge: title
-                    detail: page.themes.themeWallpaperTitle
-                    picture: page.themes.themeWallpaperPreview
-                    chosen: page.themes.wallpaperChoice === "theme"
-                    onChose: page.setWallpaper("theme", qsTr("follow theme"))
-                }
-                Repeater {
-                    model: page.themes.wallpapers
-                    delegate: WallpaperTile {
-                        required property var modelData
-                        objectName: "wallpaper-tile-" + modelData.picture
-                        width: wpFlow.tileWidth; height: wpFlow.tileHeight
-                        title: modelData.title
-                        picture: modelData.preview
-                        chosen: modelData.current
-                        onChose: page.setWallpaper(modelData.id, modelData.title)
-                    }
-                }
-            }
+        WallpaperFlow {
+            label: qsTr("Wallpaper")
+            themeTile: true
+            themeDetail: page.themes.themeWallpaperTitle
+            themePicture: page.themes.themeWallpaperPreview
+            themeChosen: page.themes.wallpaperChoice === "theme"
+            pictures: page.themes.wallpapers
+            onChose: (id, words) => page.setWallpaper(id, words)
         }
     }
 
@@ -94,6 +66,8 @@ PageFrame {
             }
         }
     }
+
+    LockPictureGroup { announcer: page }
 
     SettingGroup {
         SettingRow {
