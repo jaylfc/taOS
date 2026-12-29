@@ -51,6 +51,21 @@ Data classes (C++, exposed to QML as singletons in module `Taos.Bar`):
 | `Theme` | `<themes dir>/<id>/theme.json`, see below | once |
 | `Launcher` | the command of the taOS button (on the phone `taos-home`, with `taos-launcher daemon --home` as the home screen under the apps) | on click |
 
+### The Window menu
+Every focused window has a **Window** menu in the bar: Minimise, Full Size (ticked while it fills the screen), Move
+to Desktop, Move to Screen, Close Window. Close asks the program, which may ask about unsaved work or stay open. A
+row the window does not allow is greyed and says why; so is a move when there is only one desktop or screen.
+
+A program with no `Window` menu gets one, before `Help` if it has that. A program with its own `Window` menu keeps
+its rows, with the bar's below a line. In taOS apps the bar's rows stand in place of the app's two (Minimise,
+Maximise or Restore), which they include. No window, a window that asks not to be captured, or a locked screen: no
+menu.
+
+The actions go through KWin's `org_kde_plasma_window_management`, which only `taos-bar` is granted
+(`native/kwin/grants/my.taos.bar.desktop`, `native/kwin/README.md`): `bar/src/appmenu/plasmawindows.cpp` (the
+protocol, on a connection of its own), `windowmenu.cpp` (the rows), `appmenutitles.cpp` (where they stand). Without
+the grant there is no Window menu of the bar's own. The phone session has none.
+
 ### App menus
 
 The focused window's menus stand in the bar after its app's name (`bar/src/appmenu`).
@@ -115,6 +130,7 @@ added to the end of the order; when 64 are kept, the oldest one that is not runn
     taos-bar menu list                       # JSON: app, serial, menus and their rows
     taos-bar menu press <serial> <row id>    # refused if another window has the focus since the list
     taos-bar menu focus                      # open the first menu on screen
+    # Window rows: win.minimise|maximise|close, win.desktop:<id>, win.screen:<name> (The Window menu, above)
     taos-bar status list | menu <id> | press <id> <row id> | activate <id> | secondary <id>
     taos-bar prefs [set global-menu|foreign-menus|status-icons on|off | set status-order a,b]
 

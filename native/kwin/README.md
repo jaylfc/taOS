@@ -267,6 +267,23 @@ above the lock screen (`kde_lockscreen_overlay_v1`). The grant is root-owned, bu
 person's own data folder, so it does not keep other programs of the same person from being granted the same.
 Only `taos-power` is meant to start the program; installing it starts nothing.
 
+## Window management for the top bar (`grants/my.taos.bar.desktop`)
+The grant gives `/opt/taos/shell/bin/taos-bar` the KWin interface `org_kde_plasma_window_management`, for the
+**Window** menu of the top bar (`native/shell/README.md`). KWin follows the link in `Exec` and compares the running
+program's real path, so a copy elsewhere, a script or another program gets nothing
+(`tests/bar-menus/test_window_menu_kwin.py` checks a copy). Apart from Spectacle, which carries the same interface
+in its own grant, no other program of taOS has it.
+
+What the right covers, and what the bar does with it: the interface can list every window with its title and act
+on any of them; the bar asks for one window at a time, the focused one, by the id the window bridge gives, keeps no
+titles, and acts only on a row the person or an agent pressed, never while the screen is locked. As with every
+KWin grant, a person's own programs could write a grant file in their data folder; the right protects against
+programs that do not.
+
+The bar and this file arrive through different packages (see the screensaver below). A bar without the grant, or
+under another compositor, shows no Window menu of its own; nothing else changes. To take the right back, remove
+the file and sign in again.
+
 ## Phone lock screen (`lock/mobile/`)
 
 `lock/mobile/org.taos.mobileshell/` is the taOS lock screen for phones: clock, tabs and a PIN keypad, drawn in plain
@@ -330,6 +347,7 @@ says why: `bin/taos-session-select` (it chose between sway and KWin; the login n
 `swaybg/build.sh` has been checked as far as the pinned download and the patch, not built end to end
 (no meson on the machine this was written on).
 
+`tests/bar-menus/test_window_menu_kwin.py` runs the Window menu in a real KWin with the shipped grant.
 `tests/bar-menus/` runs the top bar's menus with a real Qt Widgets program in a real KWin (CI job `kwin-window-fit`):
 the program registers its menu, the bar pairs it with the right window, a row runs, the keyboard returns, a second
 window has its own menu, and with no bar (or other programs' menus off) the menu stays in the window.

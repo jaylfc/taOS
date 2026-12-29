@@ -50,6 +50,17 @@ planted_screen_capture_is_refused() {
     only_window_pictures_are_asked_for "$d"; rc=$?; rm -rf "$d"; [ "$rc" -ne 0 ]
 }
 
+# Window management is a right over every window: it is held by the top bar (and, as before, Spectacle).
+window_management_is_held_by_the_bar_alone() {
+    local held
+    held=$(cd "$KWIN_DIR/grants" && grep -lE '^X-KDE-Wayland-Interfaces=.*org_kde_plasma_window_management' -- *.desktop | sort | tr '\n' ' ')
+    [ "$held" = "my.taos.bar.desktop org.kde.spectacle.desktop " ] || { echo "held by: $held"; return 1; }
+    [ "$(grep -c '^Exec=' "$KWIN_DIR/grants/my.taos.bar.desktop")" = 1 ] &&
+        grep -qx 'Exec=/opt/taos/shell/bin/taos-bar' "$KWIN_DIR/grants/my.taos.bar.desktop" &&
+        grep -qx 'X-KDE-Wayland-Interfaces=org_kde_plasma_window_management' "$KWIN_DIR/grants/my.taos.bar.desktop" &&
+        grep -q "grants/my.taos.bar.desktop	share/applications/my.taos.bar.desktop" "$KWIN_DIR/layout.tsv"
+}
+check window_management_is_held_by_the_bar_alone window_management_is_held_by_the_bar_alone
 check no_interpreter_is_granted no_interpreter_is_granted
 check planted_python_grant_is_refused planted_python_grant_is_refused
 check planted_env_grant_is_refused planted_env_grant_is_refused

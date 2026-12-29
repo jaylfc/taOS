@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The bar's menu side without a face, for test_bar_menus_kwin.py. One command a line on stdin:
-//   state | press <serial> <row id> | verb <name> <uuid> | open | close | giveback | foreign on|off
+//   state | press <serial> <row id> | verb <name> <uuid> | open | close | giveback | foreign on|off | lock on|off
 // Each command is answered by one line of JSON: what the bar would draw, and the windows it knows.
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "appmenucontroller.h"
+#include "plasmawindows.h"
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
@@ -19,7 +20,11 @@ int main(int argc, char **argv) {
     WindowTracker windows(bus);
     MenuRegistrar registrar(bus, QString());
     AppMenuController menu(&windows, &registrar, bus);
-    menu.setLockProbe([] { return false; });
+    bool locked = false;
+    menu.setLockProbe([&locked] { return locked; });
+    PlasmaWindows actions;
+    menu.setWindowActions(&actions);
+    actions.start();
     registrar.start();
     registrar.setForeign(true);
     registrar.setActive(true);
@@ -60,6 +65,10 @@ int main(int argc, char **argv) {
             else if (w.value(0) == "close") menu.setOpen(false);
             else if (w.value(0) == "giveback") menu.giveBackFocus();
             else if (w.value(0) == "foreign") registrar.setForeign(w.value(1) == "on");
+            else if (w.value(0) == "lock") {
+                locked = w.value(1) == "on";
+                menu.update();
+            }
             answer(ok);
         }
     });

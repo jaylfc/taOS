@@ -13,6 +13,10 @@ struct TrackedWindow {
     bool focused = false, dialog = false, isPrivate = false;
 };
 
+struct TrackedDesktop {
+    QString id, name;
+};
+
 class WindowTracker : public QObject {
     Q_OBJECT
 public:
@@ -21,9 +25,11 @@ public:
     bool known() const { return m_known; }
     const QList<TrackedWindow> &windows() const { return m_windows; }
     std::optional<TrackedWindow> focused() const;
+    const QList<TrackedDesktop> &desktops() const { return m_desktops; }
     // A bridge verb ("focus", "close", "minimise") on one window.
     void verb(const QString &name, const QString &uuid);
     static QList<TrackedWindow> parse(const QByteArray &json, bool *ok);
+    static QList<TrackedDesktop> parseDesktops(const QByteArray &json);
 
 signals:
     void changed();
@@ -36,6 +42,7 @@ private:
     void forget();
     QDBusConnection m_bus;
     QList<TrackedWindow> m_windows;
+    QList<TrackedDesktop> m_desktops;
     bool m_known = false;
     quint64 m_asked = 0;
 };

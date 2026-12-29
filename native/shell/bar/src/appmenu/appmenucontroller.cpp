@@ -7,10 +7,9 @@
 #include "applaunch.h"
 #include "dbusmenuclient.h"
 #include "menurows.h"
+#include "windowactions.h"
 
 namespace {
-constexpr int kMaxTitles = 24;
-constexpr int kMaxTitleChars = 40;
 constexpr int kMaxOthers = 4;
 
 // Row ids of the k-th unmatched menu: "o<k>:<number>".
@@ -61,6 +60,8 @@ void AppMenuController::clearTarget() {
     m_info = {};
     m_titles.clear();
     m_titleIds.clear();
+    m_windowAt = -1;
+    m_taos = false;
 }
 
 void AppMenuController::update() {
@@ -87,8 +88,15 @@ void AppMenuController::update() {
     }
 
     const bool same = uuid == m_uuid && service == m_service && path == m_path;
+    const bool moved = w && w->output != m_output;
     if (w) m_output = w->output;
+    QStringList desktops;
+    for (const TrackedDesktop &d : m_windows->desktops()) desktops << d.id + d.name;
+    const bool redrawn = moved || desktops != m_desktopsSeen;
+    m_desktopsSeen = desktops;
     if (same && !uuid.isEmpty()) {
+        if (m_actions) m_actions->watch(uuid);  // asks again if it was not there yet
+        if (redrawn) rebuild();
         followOthers();
         return;
     }
@@ -102,6 +110,7 @@ void AppMenuController::update() {
         m_uuid = uuid;
         m_pid = w->pid;
         m_location = w->location;
+        m_taos = w->appId.startsWith(QLatin1String("my.taos."));
         m_info = appinfo::lookup(w->appId, w->resClass);
         m_appName = m_info.name;
         m_service = service;
@@ -112,6 +121,8 @@ void AppMenuController::update() {
             m_client->getLayout(0, -1);
         }
     }
+    if (m_actions) m_actions->watch(m_uuid);
+    rebuild();
     followOthers();
     emit changed();
     ++m_revision;
@@ -153,40 +164,6 @@ QVariantList AppMenuController::otherRows() const {
                            {QStringLiteral("rows"), tagged(rows, k)}};
     }
     return out;
-}
-
-void AppMenuController::rebuild() {
-    if (!m_client) return;
-    QStringList titles;
-    QList<int> ids;
-    const QList<MenuModel::Item> top = m_client->model()->rows(0);
-    for (const MenuModel::Item &item : top) {
-        const QString text = appinfo::plain(item.label, kMaxTitleChars);
-        if (!item.visible || item.isSeparator || text.isEmpty()) continue;
-        titles << text;
-        ids << item.id;
-        if (titles.size() >= kMaxTitles) break;
-    }
-    ++m_revision;
-    if (titles != m_titles || ids != m_titleIds) {
-        m_titles = titles;
-        m_titleIds = ids;
-        emit changed();
-    }
-    emit rowsChanged();
-}
-
-QVariantList AppMenuController::rows(int menu) const {
-    if (menu == -1) return appRows();
-    if (!m_client || menu < 0 || menu >= m_titleIds.size()) return {};
-    return menurows::below(*m_client->model(), m_titleIds.at(menu));
-}
-
-void AppMenuController::aboutToShow(int menu) {
-    if (menu == -1)
-        for (const auto &other : m_others) other->aboutToShow(0);
-    if (!m_client || menu < 0 || menu >= m_titleIds.size()) return;
-    m_client->aboutToShow(m_titleIds.at(menu));
 }
 
 QStringList AppMenuController::windowsOfTarget() const {
@@ -251,6 +228,7 @@ bool AppMenuController::press(int serial, const QString &id) {
         m_others.at(k)->sendEvent(id.mid(colon + 1).toInt(), QStringLiteral("clicked"));
         return true;
     }
+    if (id.startsWith(QLatin1String("win."))) return pressWindowRow(id);
     if (!m_client) return false;
     bool there = false;
     for (int i = 0; i < m_titleIds.size() && !there; ++i) there = menurows::pressable(rows(i), id);

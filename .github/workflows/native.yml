@@ -164,7 +164,7 @@ jobs:
             python3-gi python3-pil chromium fonts-dejavu-core build-essential cmake ninja-build qt6-base-dev \
             qt6-declarative-dev qt6-declarative-dev-tools libgl1-mesa-dri libegl-mesa0 libgles2 qt6-svg-plugins \
             qml6-module-org-kde-kirigami qml6-module-qt-labs-folderlistmodel qml6-module-qtquick-controls \
-            qml6-module-qtquick-templates qml6-module-qttest
+            qml6-module-qtquick-templates qml6-module-qttest libwayland-dev pkg-config
       - name: Build org.taos.kwin.glassregion against Debian system Qt
         run: |
           cmake -S native/kwin/decoration/glassregion -B /tmp/build-glassregion -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -187,6 +187,8 @@ jobs:
           chmod -R a+rX /tmp/build-barmenus
           su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_BARMENUS_BUILD=/tmp/build-barmenus \
             timeout 180 python3 native/kwin/tests/bar-menus/test_bar_menus_kwin.py'
+          su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_BARMENUS_BUILD=/tmp/build-barmenus \
+            timeout 300 python3 native/kwin/tests/bar-menus/test_window_menu_kwin.py'
       - name: the title bar under a real pointer (Islands, Glass, hideInactive hover)
         run: |
           su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_TEST_REQUIRE_CHROMIUM=1 TAOS_TEST_CHROMIUM_ARGS=--no-sandbox \
