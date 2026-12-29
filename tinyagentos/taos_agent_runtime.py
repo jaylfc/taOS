@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tinyagentos import kilo_runtime as _kilo_runtime
+from tinyagentos.controller_address import local_base_url
 from tinyagentos.opencode_runtime import OpenCodeServer, OpenCodeServerConfig
 
 logger = logging.getLogger(__name__)
@@ -433,8 +434,7 @@ async def _ensure_taos_opencode_server_locked(app_state, model: str) -> OpenCode
         home = str(data_dir / f"taos-agent-opencode-{safe_model}") if data_dir else f"taos-agent-opencode-{safe_model}"
 
         config = getattr(app_state, "config", None)
-        taos_port = int((getattr(config, "server", None) or {}).get("port", 6969))
-        taos_api_base_url = f"http://127.0.0.1:{taos_port}"
+        taos_api_base_url = local_base_url(getattr(config, "server", None) or {})
 
         cfg = OpenCodeServerConfig(
             home=home,
@@ -521,8 +521,7 @@ async def _llm_base_url(app_state, models: list[str]) -> str:
         logger.warning("taos_agent_runtime: the LLM gateway cannot serve the taOS agent's models: %s",
                        problem)
     config = getattr(app_state, "config", None)
-    port = int((getattr(config, "server", None) or {}).get("port", 6969))
-    return f"http://127.0.0.1:{port}{PREFIX}"
+    return local_base_url(getattr(config, "server", None) or {}) + PREFIX
 
 
 async def stop_taos_opencode_server(app_state) -> None:
@@ -634,7 +633,7 @@ async def _provision_picoclaw_locked(app_state, models: list[str]):
         bound_to=PICOCLAW_PRINCIPAL, kind="agent", allowed_models=allow, data_dir=data_dir,
     )
     config = getattr(app_state, "config", None)
-    port = int((getattr(config, "server", None) or {}).get("port", 6969))
+    own_url = local_base_url(getattr(config, "server", None) or {})
 
     # Ensure the native agent identity exists and has the required API scopes.
     # Then rotate its token so the PicoClaw workspace gets a fresh credential.
@@ -675,12 +674,12 @@ async def _provision_picoclaw_locked(app_state, models: list[str]):
 
     harness = PicoClawHarness(
         home=home_for(data_dir),
-        api_base=f"http://127.0.0.1:{port}/api/llm/v1",
+        api_base=f"{own_url}/api/llm/v1",
         key=key,
         models=[m for m in models if m != DEFAULT_MODEL],
         binary=binary,
         credential=credential,
-        controller_base=f"http://127.0.0.1:{port}",
+        controller_base=own_url,
     )
     harness.write_config()
     app_state.taos_picoclaw_harness = harness

@@ -36,7 +36,11 @@ def controller_endpoint(data_dir: Path) -> tuple[str, int]:
 
     path = data_dir / "config.yaml"
     try:
-        host, port = bind_address((yaml.safe_load(path.read_text()) or {}).get("server") or {})
+        document = yaml.safe_load(path.read_text())
+        server = document.get("server", {}) if isinstance(document, dict) else None
+        if not isinstance(server, dict):  # emptied or damaged: the port in use is unknown
+            raise ConfigUnreadable(f"{path} does not say where the controller listens")
+        host, port = bind_address(server)
         return str(host), port
     except FileNotFoundError:
         return bind_address({})
@@ -44,9 +48,24 @@ def controller_endpoint(data_dir: Path) -> tuple[str, int]:
         raise ConfigUnreadable(f"cannot read the controller's address from {path}: {exc}") from exc
 
 
+def reachable_host(host: str) -> str:
+    """Where this machine reaches a controller bound to *host*. A wildcard answers on the
+    loopback of its own family (``::`` may be IPv6 only), any other host only at itself."""
+    return "::1" if host == "::" else "127.0.0.1" if host in WILDCARD_HOSTS else host
+
+
+def _url(host: str, port: int) -> str:
+    return f"http://{f'[{host}]' if ':' in host else host}:{port}"
+
+
+def local_base_url(server: dict) -> str:
+    """The controller's own address for its requests to itself. They carry the admin token,
+    so never an address it does not listen on: another program could be there."""
+    host, port = bind_address(server)
+    return _url(reachable_host(str(host)), port)
+
+
 def controller_url(data_dir: Path) -> str:
     """The URL a browser on this machine opens. A specific bind answers only at that address."""
     host, port = controller_endpoint(data_dir)
-    if host in WILDCARD_HOSTS or host in _LOOPBACK_HOSTS:
-        host = "localhost"
-    return f"http://{f'[{host}]' if ':' in host else host}:{port}"
+    return _url("localhost" if host in WILDCARD_HOSTS or host in _LOOPBACK_HOSTS else host, port)

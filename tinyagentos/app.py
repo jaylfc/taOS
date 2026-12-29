@@ -65,7 +65,7 @@ from tinyagentos.agent_messages import AgentMessageStore
 from tinyagentos.app_containers import AppContainersStore
 from tinyagentos.container_record import recorder
 from tinyagentos.containers import set_creation_recorder
-from tinyagentos.controller_address import ConfigUnreadable, bind_address, controller_url
+from tinyagentos.controller_address import ConfigUnreadable, bind_address, controller_url, local_base_url
 from tinyagentos.app_orchestrator import AppOrchestrator
 from tinyagentos.auth import AuthManager
 from tinyagentos.auth_context import current_user, require_owner_or_admin
@@ -1419,12 +1419,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         _span_registry = setup_receiver(app.state, data_dir)
         # Wire the emitter into each AgentTraceStore so record() → emit() works.
         # Emitter points at this process's own /v1/traces route (same port as the
-        # main app).  The port is read from config; default 6969.
-        _bind_port_for_emitter = controller_port
-        _otel_emitter = OTelEmitter(
-            receiver_url=f"http://localhost:{_bind_port_for_emitter}"
-        )
-        app.state.otel_emitter = _otel_emitter
+        # main app), at the address the controller really listens on.
+        _own_url = local_base_url(config.server)
+        app.state.otel_emitter = _otel_emitter = OTelEmitter(receiver_url=_own_url)
         # Inject the emitter into the trace registry so AgentTraceStore.record()
         # can call it after each write.
         app.state.trace_registry.set_emitter(_otel_emitter)
@@ -1433,7 +1430,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # The gateway on this controller, as the host (local token = the
         # admin kind). The gateway is always mounted (LiteLLM removal 2b-2a).
         _judge = ReasoningJudge(
-            litellm_base_url=f"http://127.0.0.1:{controller_port}/api/llm/v1",
+            litellm_base_url=f"{_own_url}/api/llm/v1",
             litellm_api_key=app.state.auth.get_local_token() or "",
         )
         app.state.trace_registry.set_judge(_judge)

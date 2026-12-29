@@ -16,19 +16,15 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from tinyagentos.controller_address import WILDCARD_HOSTS, ConfigUnreadable
+from tinyagentos.controller_address import ConfigUnreadable
 from tinyagentos.controller_address import controller_endpoint as _controller_endpoint
+from tinyagentos.controller_address import reachable_host as _probe_host
 
 # Account files (AuthManager): users, legacy password, sessions.
 ONBOARDING_FILES = (".auth_user.json", ".auth_password", ".auth_sessions")
 # Onboarding-adjacent SQLite stores (plus their -wal/-shm sidecars).
 ONBOARDING_DBS = ("auth_requests.db", "password_resets.db")
 _SIDECARS = ("", "-wal", "-shm")
-
-
-def _probe_host(host: str) -> str:
-    """A wildcard bind is reachable on loopback; a specific bind only at that address."""
-    return "127.0.0.1" if host in WILDCARD_HOSTS else host
 
 
 def _backup_stamp() -> str:
