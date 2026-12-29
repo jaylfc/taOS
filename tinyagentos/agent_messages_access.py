@@ -34,8 +34,9 @@ async def require_agent_messages_read(request: Request, name: str) -> None:
     """Route dependency: the caller may read the inbox named *name* or not.
 
     *name* is the path segment, matched to ``{name}`` in the route so FastAPI
-    injects it; it may be a canonical id, a configured name, a slug or a handle
-    (the resolver attributes it to exactly one record or to none).
+    injects it. An agent has to use its canonical id; a person may also use a
+    configured name, a slug or a handle (the resolver attributes it to exactly
+    one record or to none).
     """
     agent_id = name
     record = await resolve_agent_record(request, agent_id, canonical_first=True)
@@ -55,7 +56,10 @@ async def require_agent_messages_read(request: Request, name: str) -> None:
         if caller_canonical is None and bound:
             bound_record = await resolve_agent_record(request, bound)
             caller_canonical = bound_record.get("canonical_id") if bound_record else None
-        if record is None or caller_canonical is None or caller_canonical != canonical:
+        # The path has to BE the permanent id: messages are stored under the
+        # text they were sent to, so a handle taken over from another agent
+        # would open that agent's old messages.
+        if caller_canonical is None or caller_canonical != canonical or name != canonical:
             # Same answer an unknown id gets: no existence oracle.
             raise HTTPException(status_code=403, detail="forbidden")
         return

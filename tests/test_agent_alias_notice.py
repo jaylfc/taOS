@@ -123,8 +123,13 @@ async def test_handle_change_one_inbox_row_one_owner_publish_zero_broadcast(clie
 async def test_handle_change_no_owner_agent_inbox_only_no_broadcast(client, app):
     """A record with no owner: the notice lands in the agent inbox and is
     NOT broadcast (agent inbox only, still no broadcast)."""
-    rec = await _register(client, "@old", user_id="")
+    # Over the route a record always gets the signed-in person as its owner.
+    registry = app.state.agent_registry
+    rec = await registry.register(
+        framework="openclaw", display_name="Test Agent", handle="@old", user_id="",
+    )
     cid = rec["canonical_id"]
+    assert not (await registry.get(cid)).get("user_id")
 
     bus = app.state.event_bus
     agent_q = await bus.subscribe(cid)
@@ -313,6 +318,24 @@ async def test_registry_jwt_other_agent_id_is_refused(client, app):
             headers={"Authorization": f"Bearer {token}"},
         )
     assert resp.status_code in (401, 403, 404), resp.text
+
+
+@pytest.mark.asyncio
+async def test_a_handle_taken_over_does_not_open_the_old_mail(client, app):
+    """Messages stay stored under the text they were sent to, so the present
+    holder of a handle must not read what its former holder was sent."""
+    former = await _register(client, "@post")
+    await app.state.agent_messages.send(
+        from_agent="someone", to_agent="@post", message="for the former holder")
+    await client.patch(
+        f"/api/agents/registry/{former['canonical_id']}", json={"handle": "@moved"})
+    now = await _register(client, "@post", display_name="Newcomer")
+    token = _mint_registry_token(now["canonical_id"], app.state.agent_registry_keypair[0])
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as bare:
+        resp = await bare.get(
+            "/api/agents/@post/messages", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 403, resp.text
+    assert "former holder" not in resp.text
 
 
 @pytest.mark.asyncio
