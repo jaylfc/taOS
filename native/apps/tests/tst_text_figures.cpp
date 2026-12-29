@@ -15,7 +15,7 @@ private Q_SLOTS:
     void anAppsTextSpacesHyphensAsPlainTextDoes_data()
     {
         QTest::addColumn<QString>("file");
-        for (const char *f : {"settings/qml/Txt.qml", "setup/qml/Txt.qml"})
+        for (const char *f : {"settings/qml/BodyText.qml", "setup/qml/Txt.qml"})
             QTest::newRow(f) << QString::fromLatin1(f);
     }
     void anAppsTextSpacesHyphensAsPlainTextDoes()

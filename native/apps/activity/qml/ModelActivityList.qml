@@ -8,6 +8,7 @@ import Taos.Activity 1.0
 ListView {
     id: list
     property var feed
+    property var eng
     property double nowSec: 0
     property bool compact: false
     clip: true
@@ -32,10 +33,11 @@ ListView {
         required property var token_rate
         width: ListView.view.width
         height: 34
+        readonly property string where: list.eng ? (list.eng.controllerLabel, list.eng.place(worker)) : worker
         readonly property var ev: ({ tokens_out: tokens_out, token_rate: token_rate })
         readonly property var tones: ["neutral", "success", "warning", "danger", "accent"]
         Accessible.role: Accessible.ListItem
-        Accessible.name: (model || qsTr("unknown")) + ", " + Fmt.eventLabel(event) + ", " + worker + ", " + Fmt.relative(ts, list.nowSec)
+        Accessible.name: (model || qsTr("unknown")) + ", " + Fmt.eventLabel(event) + ", " + where + ", " + Fmt.relative(ts, list.nowSec)
         Rectangle {
             anchors.fill: parent
             radius: Look.radiusControl
@@ -46,7 +48,7 @@ ListView {
             spacing: Look.space3
             TaosText { text: row.model || qsTr("unknown"); font.pixelSize: Look.small; Layout.fillWidth: true
                        Layout.minimumWidth: 80; elide: Text.ElideRight }
-            TaosText { visible: !list.compact; text: row.worker; font.pixelSize: Look.small; color: Look.textTertiary
+            TaosText { visible: !list.compact; text: row.where; font.pixelSize: Look.small; color: Look.textTertiary
                        Layout.preferredWidth: 96; elide: Text.ElideRight }
             Chip { text: Fmt.eventLabel(row.event); tone: row.tones[Fmt.eventTone(row.event)] }
             TaosText {

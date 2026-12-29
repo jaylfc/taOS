@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
-import Taos.Style 1.0
+import Taos.Apps 1.0
 
 // One app, engine, model or app group in the list: its name, what it is, where it runs now. Opens its settings.
 C.AbstractButton {
@@ -17,42 +17,39 @@ C.AbstractButton {
     Keys.onReturnPressed: clicked()
     Keys.onSpacePressed: clicked()
 
-    background: Rectangle {
-        color: row.down ? TaosStyle.selection : (row.hovered ? TaosStyle.raised : "transparent")
-        border.width: row.visualFocus ? 2 : 0
-        border.color: TaosStyle.focusRing
-        Behavior on color { ColorAnimation { duration: TaosStyle.reduceMotion ? 0 : 120 } }
+    background: Item {
         Rectangle {
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 16 }
-            height: 1
-            color: TaosStyle.hairline
+            anchors { fill: parent; leftMargin: 6; rightMargin: 6; topMargin: 2; bottomMargin: 2 }
+            radius: Look.radiusRow
+            color: row.down ? Look.selection : (row.hovered ? Look.hover : "transparent")
+            border.width: row.visualFocus ? 2 : 0
+            border.color: Look.focusRing
         }
+        Rectangle { x: 18; width: parent.width - 36; height: 1; color: Look.hairline; visible: row.y > 0 }
     }
     contentItem: RowLayout {
-        anchors { fill: parent; leftMargin: 16; rightMargin: 12 }
-        spacing: 12
+        anchors { fill: parent; leftMargin: 18; rightMargin: 18 }
+        spacing: 14
+        Glyph { name: "cpu"; size: 20; stroke: 2 }
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 2
-            Txt { Layout.fillWidth: true; text: row.item.name || ""; elide: Text.ElideRight; wrapMode: Text.NoWrap; Accessible.ignored: true }
-            Txt {
+            spacing: 1
+            TaosText { Layout.fillWidth: true; text: row.item.name || ""; font.weight: Font.DemiBold; elide: Text.ElideRight }
+            TaosText {
                 Layout.fillWidth: true
                 text: row.item.kindLabel || ""
-                font.pixelSize: TaosStyle.smallSize
-                color: TaosStyle.textSecondary
-                wrapMode: Text.NoWrap
-                Accessible.ignored: true
+                font.pixelSize: Look.line
+                color: Look.textSecondary
+                elide: Text.ElideRight
             }
         }
-        Txt {
+        TaosText {
             Layout.maximumWidth: row.width * 0.45
             text: row.item.summary || ""
-            color: TaosStyle.textSecondary
+            color: Look.textSecondary
             elide: Text.ElideRight
-            wrapMode: Text.NoWrap
             horizontalAlignment: Text.AlignRight
-            Accessible.ignored: true
         }
-        Icon { name: "back"; rotation: 180; size: 14; color: TaosStyle.textTertiary }
+        Glyph { name: "chevron-right"; size: 14; stroke: 2; color: Look.textTertiary }
     }
 }

@@ -163,6 +163,9 @@ pub struct NewProvider {
     /// Name of the secret that holds the key.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub api_key_secret: Option<String>,
+    /// Routing priority, lower goes first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<i64>,
 }
 
 /// Reply of [`Providers::add`].
@@ -200,6 +203,9 @@ pub struct ProviderPatch {
     /// Name of the secret that holds the key.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub api_key_secret: Option<String>,
+    /// Routing priority, lower goes first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<i64>,
 }
 
 /// Provider calls. Obtain with [`Client::providers`].

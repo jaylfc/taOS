@@ -82,6 +82,9 @@ def hook(name, *args):
     return [getattr(p, name)(*args) for p in PLUGINS if hasattr(p, name)]
 
 lk = threading.RLock()
+# For send_json only, and never held while another lock is taken: the parts answer while they hold their own
+# lock, and the control route asks the parts while it holds lk. With lk in send_json the two stop each other.
+hold_lk = threading.Lock()
 P = {}
 replay = {}      # project id -> [(id, payload)] last 32
 streams = {}     # project id -> [queue]
@@ -267,7 +270,7 @@ class H(fc.H):
         return fc.H.r_POST(self, path, q)
 
     def send_json(self, obj, status=200, headers=()):
-        with lk:
+        with hold_lk:
             hold = P.get("hold")
             if hold and self.command == "GET" and hold["path"] in self.path:
                 hold["times"] = hold.get("times", 1) - 1

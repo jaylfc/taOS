@@ -12,6 +12,7 @@ class QScreen;
 class DockMetrics;
 class DockPresenceServer;
 class GlassRegion;
+class DockCard;
 class PillClient;
 class Theme;
 
@@ -50,6 +51,7 @@ private:
     QQmlEngine *m_engine;
     Theme *m_theme;
     PillClient *m_pill = nullptr;
+    DockCard *m_card = nullptr;
     DockMetrics *m_metrics = nullptr;
     QDBusConnection m_presenceBus = QDBusConnection::sessionBus();
     DockPresenceServer *m_presence = nullptr;

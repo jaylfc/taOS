@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
-import Taos.Style 1.0
 
 // A drop down of time choices [{value, text}]. A value that is not one of them (set with `taos-power set`) is added to
 // the list so the picker always tells the truth about what is in force.

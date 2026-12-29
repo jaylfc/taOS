@@ -22,6 +22,7 @@ use serde_json::Value;
 
 use crate::client::{Client, Req};
 use crate::error::Result;
+use crate::identity::Identity;
 use crate::models::{Worker, WorkerState};
 use crate::util::{encode_segment, lenient_vec, null_default, string_enum};
 
@@ -157,14 +158,20 @@ pub struct Device {
     /// `online`, `offline` or `unknown` (no worker row, or the cluster list was refused).
     #[serde(default)]
     pub reach: String,
+    /// Which machine this is about.
+    #[serde(flatten)]
+    pub ids: crate::identity::Identity,
 }
 
-fn device_of(remote: &str, workers: &HashMap<String, Worker>) -> Device {
+/// `ids` is what the agent's own row says about its machine; an older row says
+/// nothing and a worker's row is then asked.
+fn device_of(remote: &str, ids: &Identity, workers: &HashMap<String, Worker>) -> Device {
     if remote.is_empty() {
         return Device {
             local: true,
             kind: "controller".into(),
             reach: "online".into(),
+            ids: ids.clone(),
             ..Default::default()
         };
     }
@@ -179,6 +186,10 @@ fn device_of(remote: &str, workers: &HashMap<String, Worker>) -> Device {
         local: false,
         kind: w.and_then(|w| w.kind.clone()).unwrap_or_default(),
         reach: reach.into(),
+        ids: match w {
+            Some(w) if ids.device_id.is_none() => w.ids.clone(),
+            _ => ids.clone(),
+        },
     }
 }
 
@@ -252,6 +263,9 @@ pub struct Agent {
     /// True for the built-in taOS agent: no lifecycle, no delete.
     #[serde(default)]
     pub protected: bool,
+    /// Which machine this is about.
+    #[serde(flatten)]
+    pub ids: crate::identity::Identity,
 }
 
 fn stopped() -> StoredStatus {
@@ -375,7 +389,7 @@ impl Agents {
         let mut agents = agents?;
         for a in &mut agents {
             a.apply_live(live.get(&a.name));
-            a.device = device_of(&a.remote, &workers);
+            a.device = device_of(&a.remote, &a.ids, &workers);
             if !a.registry_canonical_id.is_empty() {
                 a.owner_id = owners.get(&a.registry_canonical_id).cloned();
             }
@@ -395,7 +409,7 @@ impl Agents {
         );
         let mut agent = agent?;
         agent.apply_live(live.get(&agent.name));
-        agent.device = device_of(&agent.remote, &workers);
+        agent.device = device_of(&agent.remote, &agent.ids, &workers);
         Ok(agent)
     }
 

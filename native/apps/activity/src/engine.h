@@ -14,6 +14,7 @@
 #include <QVariantMap>
 
 #include "taosqt/client.h"
+#include "taosqt/machines.h"
 
 namespace Taos::Activity {
 
@@ -37,6 +38,8 @@ class ActivityEngine : public QObject
     Q_PROPERTY(QVariantMap scheduler READ scheduler NOTIFY dataChanged)
     Q_PROPERTY(QVariantList tasks READ tasks NOTIFY dataChanged)
     Q_PROPERTY(QVariantList workers READ workers NOTIFY dataChanged)
+    /// The machine the figures on these pages are about.
+    Q_PROPERTY(QString controllerLabel READ controllerLabel NOTIFY dataChanged)
     /// The one live line of each section, "" until its data has arrived: models, jobs, devices, programs (and the
     /// short forms modelsShort, jobsShort, devicesShort, programsShort). See lines.cpp.
     Q_PROPERTY(QVariantMap lines READ lines NOTIFY dataChanged)
@@ -91,6 +94,9 @@ public:
 public Q_SLOTS:
     /// Manual refresh and refresh on window focus: the 2 s batch and the workers.
     void refresh();
+    QString controllerLabel() const;
+    /// Where a model event happened, by the name it carries.
+    Q_INVOKABLE QString place(const QString &worker) const;
     void refreshWorkers();
     /// The Restart AI services action: confirm -> running -> done | error.
     void askRestart();
@@ -115,6 +121,8 @@ private:
     void finishBatch();
     void pushHistory(const QString &key, double v);
     void rebuildWorkers();
+    void askMachines(Taos::Client *c);
+    void merge();
     void setPhase(Phase p);
     void setError(const QString &e, const QString &kind = {});
     void setRestart(RestartPhase p);
@@ -141,6 +149,7 @@ private:
     QVariantMap m_scheduler;
     QVariantList m_tasks;
     QVariantList m_workersRaw;
+    QPointer<Taos::Machines> m_machines; // the shared words for machines
     QVariantList m_workersView;
     QVariantMap m_history;
     RestartPhase m_restartPhase = RestartIdle;

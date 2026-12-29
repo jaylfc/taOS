@@ -197,6 +197,11 @@ private slots:
                     const QByteArray req = s->readAll();
                     const QByteArray firstLine = req.split('\n').value(0).trimmed();
                     const QString path = QString::fromUtf8(firstLine.split(' ').value(1));
+                    if (path == u"/api/ai-limits"_s) {   // its own poll, tested in test_dockailimits
+                        s->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        s->disconnectFromHost();
+                        return;
+                    }
                     if (!path.isEmpty()) paths << path;
                     if (mode == 1) {
                         held << s;

@@ -3,14 +3,24 @@
 Native app id `my.taos.settings`, binary `taos-settings`.
 Deep link: `taos-settings --section <id> [--setting <id>]` (second launch navigates the running window);
 `taos-settings --subject <kind>:<id>` opens one app, engine, model or app in an app group (`groupapp:<app id>`) on
-Graphics & memory; `appgroup:<group>` opens the group's app, or lists its apps when it has several.
+Graphics and memory; `appgroup:<group>` opens the group's app, or lists its apps when it has several.
+
+## How it is laid out
+
+The side list holds search and the sections in four groups: This desktop (Appearance, Displays, Dock, Desktop and
+windows, Lock and screen), Alerts (Notifications, Sound), Connections (Network and Bluetooth, Controller) and This
+computer (Apps, Graphics and memory, Software update, About). A narrow window shows the groups as cards, then the
+page with a button back. The group of a section is data in `src/catalog.cpp`; section and setting ids did not change.
+
+Not built, because no engine can do it yet: choosing your own picture as wallpaper, adding a Bluetooth device from a
+button (nearby devices are still listed and paired), and Reduce motion (shown, not switchable).
 
 | Web section | Native | State |
 | --- | --- | --- |
 | Account | planned (Accounts and people) | not started |
 | System info | About (device, OS, CPU, memory, storage, taOS version from /api/version, link to Activity) | working |
-| Wi-Fi | Network and Bluetooth (bar's NmClient: switch, join, forget, disconnect; honest status via `wifiMessage` and `reason`, disabled switch on hardware-off or unmanaged Wi-Fi) | working when NetworkManager runs |
-| Ethernet | Network and Bluetooth (bar's NmClient: `network.ethernet` switch across all wired ports, `autoconnect` persistence, sole-connection confirmation, unmanaged-cable "Let taOS manage it" button) | working when NetworkManager runs |
+| Wi-Fi | Network and Bluetooth (bar's NmClient: switch, join, forget, disconnect; honest status via `wifiMessage` and `reason`, disabled switch on hardware-off Wi-Fi; a card run elsewhere shows as connected, without a switch) | working when NetworkManager runs |
+| Ethernet | Network and Bluetooth (bar's NmClient: one row and switch per cable port under `network.ethernet`, off stays off after a restart, sole-connection confirmation; a separate `network.status` row only when nothing is connected or the settings cannot be reached) | working when NetworkManager runs |
 | Bluetooth | same page (bar's BluezClient: power, pair, connect, forget) | working when BlueZ runs |
 | Storage | About shows free/total only; full page planned | partial |
 | Memory | planned | not started |
@@ -31,7 +41,7 @@ Graphics & memory; `appgroup:<group>` opens the group's app, or lists its apps w
 | Lock and screen | Start screensaver after (saver_start in power.json; note shows real lock time when service counts it) | working |
 | Lock and screen | Screensaver, what it may show (per computer account from the hub's own rows: "Show my agents", and "While locked, show" Everything / Names and cards, no messages / Nothing readable; the row is the one of this computer and this account, else the person chooses the computer from a list; a refused save says so on the page) | working |
 | Native first: wallpaper, keyboard, navigation | planned | not started |
-| Native first: Graphics & memory | cards with live memory use; per app, engine, model and app in an app group: Any card or chosen cards, memory limit (models and apps in app groups), VRAM budget and Combine memory shown as coming later; applies through /api/gpu/placement or `taos-appgroups placement set\|clear <app-id>` after a confirm | working (apps in app groups need the taos-appgroups placement verb from #4837; cards are matched by uuid through `placement get --json`) |
+| Native first: Graphics and memory | cards with live memory use; per app, engine, model and app in an app group: Any card or chosen cards, memory limit (models and apps in app groups), VRAM budget and Combine memory shown as coming later; applies through /api/gpu/placement or `taos-appgroups placement set\|clear <app-id>` after a confirm | working (apps in app groups need the taos-appgroups placement verb from #4837; cards are matched by uuid through `placement get --json`) |
 
 Missing from other components: see the commit report (window buttons key in appearance.json, a persisted reduce
 motion key, a public resolution setter on DisplayController, a standalone shell models library).

@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
-import QtQuick.Layouts
+import Taos.Apps 1.0
 import Taos.Settings 1.0
 import Taos.Store 1.0
-import Taos.Style 1.0
 
 // Settings > Apps: every app on this device. Web apps (open, rename, clone with the sign-in, clear data, remove),
 // container apps (listed from the controller; removed in the Store) and taOS's own apps.
-PageBase {
+PageFrame {
     id: page
     sectionId: "apps"
 
@@ -26,92 +25,74 @@ PageBase {
     }
     Timer { id: toastTimer; interval: 4500; onTriggered: page.toast = "" }
 
-    Txt {
-        width: parent.width
-        visible: !ov.browserAvailable
+    Note {
         objectName: "noBrowser"
-        text: ov.browserText !== "" ? ov.browserText : qsTr("No browser engine installed. Web apps need Chromium.")
-        color: TaosStyle.warning
-        font.pixelSize: 12
-        Accessible.role: Accessible.AlertMessage
+        tone: "warning"
+        alert: true
+        text: ov.browserAvailable ? "" : ov.browserText !== "" ? ov.browserText : qsTr("No browser engine installed. Web apps need Chromium.")
     }
-    Txt {
-        width: parent.width
-        visible: page.toast !== ""
-        objectName: "appsToast"
-        text: page.toast
-        color: TaosStyle.textSecondary
-        font.pixelSize: 12
-        Accessible.role: Accessible.AlertMessage
-    }
+    Note { objectName: "appsToast"; alert: true; text: page.toast }
 
-    Group {
+    SettingGroup {
+        settingId: "apps.web"
         heading: qsTr("Web apps")
         footnote: qsTr("Each web app keeps its own storage and sign-in. Clear data signs it out; Remove deletes it.")
         Repeater {
             model: page.web
             delegate: WebAppRow { required property var modelData; overview: ov; inst: modelData }
         }
-        Item {
+        SettingRow {
             visible: page.web.length === 0
-            width: parent.width; height: 56
-            Txt { anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter } text: qsTr("No web apps yet.")
-                  color: TaosStyle.textSecondary }
-            Btn { objectName: "openStoreWeb"; anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
-                  text: qsTr("Add in the Store"); onClicked: ov.openStore("webapps") }
+            title: qsTr("No web apps yet.")
+            PillButton { objectName: "openStoreWeb"; big: true; text: qsTr("Add in the Store"); onClicked: ov.openStore("webapps") }
         }
     }
 
-    Group {
+    SettingGroup {
+        settingId: "apps.containers"
         heading: qsTr("Container apps")
         footnote: qsTr("Installed on the controller. Open the Store to update or remove them.")
         Repeater {
             model: page.containers
-            delegate: Item {
-                id: crow
+            delegate: SettingRow {
                 required property var modelData
-                width: parent.width; height: 56
                 objectName: "container-" + modelData.id
-                Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 16 } height: 1; color: TaosStyle.hairline }
+                title: modelData.name
+                description: modelData.subtitle
+                tileText: modelData.letter
                 Accessible.role: Accessible.ListItem
                 Accessible.name: modelData.name + ", " + modelData.subtitle
-                RowLayout {
-                    anchors { fill: parent; leftMargin: 16; rightMargin: 16 }
-                    spacing: 12
-                    Rectangle { width: 32; height: 32; radius: 8; color: TaosStyle.track
-                                Txt { anchors.centerIn: parent; text: crow.modelData.letter; color: TaosStyle.textSecondary
-                                      font.weight: Font.DemiBold; wrapMode: Text.NoWrap } }
-                    ColumnLayout {
-                        Layout.fillWidth: true; spacing: 1
-                        Txt { Layout.fillWidth: true; text: crow.modelData.name; font.weight: Font.DemiBold; elide: Text.ElideRight; wrapMode: Text.NoWrap; Accessible.ignored: true }
-                        Txt { Layout.fillWidth: true; text: crow.modelData.subtitle; font.pixelSize: 12; color: TaosStyle.textSecondary
-                              elide: Text.ElideRight; wrapMode: Text.NoWrap; Accessible.ignored: true }
-                    }
-                    Btn { text: qsTr("Manage in Store"); Accessible.name: qsTr("Manage %1 in the Store").arg(crow.modelData.name)
-                          onClicked: ov.openInStore(crow.modelData.id) }
+                PillButton {
+                    big: true
+                    text: qsTr("Manage in Store")
+                    accessibleName: qsTr("Manage %1 in the Store").arg(modelData.name)
+                    onClicked: ov.openInStore(modelData.id)
                 }
             }
         }
         Item {
             visible: page.containers.length === 0
-            width: parent.width; height: 56
-            Txt { anchors { left: parent.left; leftMargin: 16; right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
-                  objectName: "containersEmpty"
-                  text: ov.containersError !== "" ? ov.containersError : ov.containersLoaded ? qsTr("No container apps are installed.") : qsTr("Loading from the controller.")
-                  color: ov.containersError !== "" ? TaosStyle.danger : TaosStyle.textSecondary
-                  wrapMode: Text.NoWrap; elide: Text.ElideRight }
+            width: parent.width; height: Math.max(56, containersEmpty.implicitHeight + 24)
+            BodyText {
+                id: containersEmpty
+                objectName: "containersEmpty"
+                x: 18; width: parent.width - 36
+                anchors.verticalCenter: parent.verticalCenter
+                text: ov.containersError !== "" ? ov.containersError : ov.containersLoaded ? qsTr("No container apps are installed.") : qsTr("Loading from the controller.")
+                color: ov.containersError !== "" ? Look.danger : Look.textSecondary
+            }
         }
     }
 
     // Plugins you installed (from the Store or taos-plugins): switch one off, or remove it and its data.
-    Group {
+    SettingGroup {
         id: pluginsGroup
         objectName: "settingsPlugins"
         heading: qsTr("Plugins")
         visible: Settings.plugins.installed.length > 0
         Repeater {
             model: Settings.plugins.installed
-            delegate: SRow {
+            delegate: SettingRow {
                 required property var modelData
                 required property int index
                 settingId: index === 0 ? "apps.plugins" : ""
@@ -119,50 +100,41 @@ PageBase {
                 title: modelData.name
                 note: modelData.notice.length > 0 ? modelData.notice
                       : qsTr("Version %1%2").arg(modelData.version).arg(modelData.signature === "local" ? qsTr(", not signed") : "")
-                Toggle {
+                TaosSwitch {
                     label: qsTr("%1 on").arg(modelData.name)
                     checked: modelData.switchedOn && modelData.notice.length === 0
                     onFlipped: (on) => Settings.plugins.setEnabled(modelData.id, on)
                 }
-                Btn { text: qsTr("Remove"); kind: "danger"; onClicked: Settings.plugins.remove(modelData.id) }
+                PillButton { big: true; text: qsTr("Remove"); danger: true; onClicked: Settings.plugins.remove(modelData.id) }
             }
         }
     }
-    Group {
+    SettingGroup {
+        settingId: "apps.native"
         heading: qsTr("taOS apps")
         Repeater {
             model: page.taosApps
-            delegate: Item {
-                id: nrow
+            delegate: SettingRow {
                 required property var modelData
-                width: parent.width; height: 56
                 objectName: "native-" + modelData.id
-                Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 16 } height: 1; color: TaosStyle.hairline }
+                title: modelData.name
+                description: modelData.comment
+                tileText: modelData.letter
                 Accessible.role: Accessible.ListItem
                 Accessible.name: modelData.name + ", " + modelData.comment
-                RowLayout {
-                    anchors { fill: parent; leftMargin: 16; rightMargin: 16 }
-                    spacing: 12
-                    Rectangle { width: 32; height: 32; radius: 8; color: TaosStyle.track
-                                Txt { anchors.centerIn: parent; text: nrow.modelData.letter; color: TaosStyle.textSecondary
-                                      font.weight: Font.DemiBold; wrapMode: Text.NoWrap } }
-                    ColumnLayout {
-                        Layout.fillWidth: true; spacing: 1
-                        Txt { Layout.fillWidth: true; text: nrow.modelData.name; font.weight: Font.DemiBold; elide: Text.ElideRight; wrapMode: Text.NoWrap; Accessible.ignored: true }
-                        Txt { Layout.fillWidth: true; text: nrow.modelData.comment; font.pixelSize: 12; color: TaosStyle.textSecondary
-                              elide: Text.ElideRight; wrapMode: Text.NoWrap; Accessible.ignored: true }
-                    }
-                    Txt { text: qsTr("Part of taOS"); font.pixelSize: 12; color: TaosStyle.textTertiary; wrapMode: Text.NoWrap }
-                    Btn { text: qsTr("Open"); enabled: nrow.modelData.canOpen; Accessible.name: qsTr("Open %1").arg(nrow.modelData.name)
-                          onClicked: ov.openNative(nrow.modelData.id) }
+                BodyText { text: qsTr("Part of taOS"); font.pixelSize: Look.small; color: Look.textTertiary; wrapMode: Text.NoWrap }
+                PillButton {
+                    big: true
+                    text: qsTr("Open")
+                    enabled: modelData.canOpen
+                    accessibleName: qsTr("Open %1").arg(modelData.name)
+                    onClicked: ov.openNative(modelData.id)
                 }
             }
         }
-        Item {
+        SettingRow {
             visible: page.taosApps.length === 0
-            width: parent.width; height: 56
-            Txt { anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter } text: qsTr("No taOS apps were found on this device.")
-                  color: TaosStyle.textSecondary }
+            title: qsTr("No taOS apps were found on this device.")
         }
     }
 }

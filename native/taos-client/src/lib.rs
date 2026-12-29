@@ -39,6 +39,7 @@ pub mod dashboard;
 pub mod decisions;
 pub mod events;
 pub mod files;
+pub mod identity;
 pub mod memory;
 mod memory_types;
 pub mod models;

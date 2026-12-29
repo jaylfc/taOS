@@ -150,3 +150,13 @@ add ops to `taos-client-ffi/src/ops.rs` and the header).
 
 `Taos::Memory` (`taosqt/api.h`) wraps the `memory.*` ops of the C ABI: stats, the session catalog, sorting and
 rebuild, the service's settings, the memory model, the service address and each agent's memory settings.
+
+## Which machine a row is about
+
+Apps never compare `"local"`, `"controller"` or host names themselves. Rows carry
+`device_id`, `device_name` and `is_controller`; `Taos::Machines::of(client)` turns
+a row into words (`label(row)`, `isHere(row)`, `controller()`), from the
+controller's answer to `GET /api/cluster/this-computer`. The rules themselves are
+in `taosqt/machinewords.h`, header only, for shell parts that do not link
+`taosqt`. "this computer" is said only where the ids match; not known means names
+only.

@@ -249,8 +249,11 @@ The client half is `taos-client/src/memory.rs` (the `memory.*` operations of the
 Qt), tested against `testing/fake_memory.py`. A store the controller does not have is sent as `{}` and is
 `null` to the faces, never zero. No operation deletes a record.
 
-A failed read is said in the app's own words; the controller's error text, which can carry paths, is not
-shown.
+## Models and providers
+
+The native Models app (`apps/models`, `taos-models`) holds the models on your computers, the online AI services and the offline model; `taos-providers` still works and opens it on Cloud services. The provider engine (`ProvidersEngine`) holds what each row and page says and every change; the QML only shows and calls. `apps/PARITY-models.md` and `apps/PARITY-providers.md` list what it matches and the client operations behind each change, so an agent can do the same.
+
+A key is an argument of one call and is never a property or part of any text. Replacing a key that other providers use gives this provider its own unless the person asks to change it for all of them. A list request asks every provider and can take over ten seconds, so there is only one in flight, the last list stays on the screen, and what the controller has just taken is shown at once; the order of a provider is the exception, it is shown as the controller then reports it. A message about one provider is shown under that provider only. Tests: `ctest -R 'apps_tst_(models|providers)'`, against `apps/models/tests/fake_providers_controller.py`.
 
 ## Controller behaviours the typed API accounts for
 
@@ -425,7 +428,27 @@ field; it goes into the message, for the agent to send as `label` when it redeem
 controller's `require_owner_or_admin`). `taos-projects --project <id> --members` opens the panel, `--invite` opens
 it on the form. Logic is in `src/membersengine.*`; the shared `CopyField` is in `Taos.Apps`.
 
-### Settings > Graphics & memory (`native/apps/settings`, section `gpu`)
+### Settings: how the window is built (`native/apps/settings`)
+
+Settings is its own CMake project. It adds `native/apps/common` as a subdirectory and links the shared parts of the
+look into the binary (objects and embedded resources), so installing it needs no new library or QML file.
+
+One page frame (`PageFrame`: the title, a centred column, loading, error with Try again, deep links), one group
+(`SettingGroup`) and one row (`SettingRow`: a label, one short line, the control at the right, anything wide below)
+make every page. A row or group carries the `settingId` of the catalogue, which is how search and `--setting` find
+it. `Choice` is the shared `Segmented` showing what is stored. The side column is the shared `SideList` with
+`SectionList` in it; each section's group header comes from the catalogue (`groupTitle`).
+
+Appearance draws Dark, Light and Follow the day as small desktops from each variant's own colours and the current
+wallpaper (`SettingsContext::modePreview`, read only). Tests: `tests/tst_newlook.cpp` (`ctest -R settings_newlook`).
+Pictures of every page and state: `look_shots <outdir> [loading|offline]`.
+The picture programs draw with the software renderer; `TAOS_SHOTS_RHI=1` on a test X server of your own draws them with the
+graphics renderer, which clips and rounds as the desktop does. `TaosSwitch` never keeps a tap: it shows what
+`checked` is bound to, so the owner stores the choice and the switch follows.
+Its side column is `Look.sideShort`, its page column `Look.pageWidth` and its group corners `Look.radiusGroup`.
+The Wi-Fi and Bluetooth models give rows a `detail` role: `description` without the name, for a line under it.
+
+### Settings > Graphics and memory (`native/apps/settings`, section `gpu`)
 
 Per app, engine, model and app in an app group: which graphics cards it may use (Any card, the default, or the
 cards chosen) and a memory limit under Advanced. Cards, names and live memory use come from `/api/gpu/devices` (and
@@ -563,12 +586,15 @@ focus ring.
 | `GroupHeader` | `title`, `count`, `groupColor`, `open` (bind the list's `visible` to it). A heading for a screen reader. |
 | `PillButton { big: true }` | 36 px, 44 on a phone. Without `big` it is as before. `danger` writes a quiet pill's words and glyph in the danger colour. |
 | `RoundButton` | Icon only, 36 or 44 px. `accessibleName` is required and it warns without one. |
-| `SearchField` | 38 or 44 px, round, with a clear button and Escape. |
+| `SearchField` | 38 or 44 px, round, with a clear button and Escape; `escaped` says Escape was pressed. |
 | `AskCard` | `question`, `detail`, signals `reply`, `approve`, `reject`, `openRequest`. When the words need more than 4 lines there is no tick, only `Open`. |
 | `SideList` | The side column: `title`, a round action, search (`query`), an optional round filter (`filterActive` paints it solid; `filterItem` anchors its menu), then its children. `searchItem` is the box, `searchObjectName` renames it. 336 px, the whole window when narrow. |
 | `ListDetail` | A list beside one open item: `list`, `detail`, `detailOpen`, `detailTitle`, signal `backRequested` (the owner closes). It decides by its own width with `Look.isCompact`; narrow shows one pane with a back control, and the open item keeps its state. |
 | `ConfirmSheet` | A shared dialog that asks for confirmation with `title`, `detail`, `confirmText`, `destructive`, `busy` and `errorText`. Emits `accepted` and `rejected`. Regular and wider: a centred dialog up to 420 px. Compact: a sheet from the bottom, full width. Focus starts on Cancel when destructive. Tab stays inside, Escape and a press outside reject, and focus returns to the control that opened it. `accepted` does not close it: the owner sets `busy` while it works, then calls `close()` or sets `errorText`. |
 | `ColorLabel` | A dot and a word in one of `Look.hue()`'s colours. |
+| `TaosSwitch` | An on and off switch, 46 by 28. `label` is its spoken name, `flipped(on)` fires only when the person changes it. |
+| `Segmented { pill: true }` | Fully round, the choice on the window ground. `fill` shares the width and wraps long words; `held` leaves the choice to its binding, so a refused save never shows. |
+| `TaosField { pill: true }`, `TaosCombo { pill: true }` | Fully round on the quiet control fill. |
 
 ```qml
 SideList { title: qsTr("Agents"); actionGlyph: "plus"; actionName: qsTr("New agent")

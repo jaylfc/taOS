@@ -128,6 +128,13 @@ private Q_SLOTS:
         QCOMPARE(m[1].toMap().value(u"backend"_s).toString(), u"ollama:11434"_s);
         QCOMPARE(m[2].toMap().value(u"vram_mb"_s).toInt(), 4200);
     }
+
+    // a model on a worker called "controller" must still be known as a worker's
+    void mergeLoadedKeepsTheWorkersPlatform()
+    {
+        const QVariantList workers = QJsonDocument::fromJson(fix("[{'name':'controller','platform':'linux','backends':[{'type':'vllm','loaded_models':['llama3']}]}]")).array().toVariantList();
+        QCOMPARE(Fmt::mergeLoaded({}, workers).value(0).toMap().value(u"platform"_s).toString(), u"linux"_s);
+    }
 };
 
 QTEST_GUILESS_MAIN(TstFmt)

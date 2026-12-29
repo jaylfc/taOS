@@ -9,7 +9,9 @@
 #include <QStringList>
 #include <QTimer>
 #include <QVariantList>
+#include <functional>
 
+#include "ailimits.h"
 #include "localstats.h"
 #include "lockwatch.h"
 
@@ -17,7 +19,8 @@
 // Shares LocalStats with the overview desktop (/proc/stat, /proc/meminfo, mountedVolumes, 2 s) and the controller's
 // GET /api/agents/working route via desktopcreds.h (15 s + immediate on show, single in-flight request).
 // Uses common/lockwatch (fails closed) so polling runs ONLY while the dock is visible and unlocked.
-// AI limits keeps its face, setting, and test setters, staying hidden until a real source exists.
+// AI limits asks GET /api/ai-limits on the same poll (dockmetrics_limits.cpp; rules in ailimits.h): one ring per
+// plan, at most two, and hidden whenever there is no good answer.
 class DockMetrics : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool agentsAvailable READ agentsAvailable NOTIFY changed)
@@ -32,6 +35,7 @@ class DockMetrics : public QObject {
     Q_PROPERTY(bool limitsAvailable READ limitsAvailable NOTIFY changed)
     Q_PROPERTY(int limitsPrimaryPercent READ limitsPrimaryPercent NOTIFY changed)
     Q_PROPERTY(int limitsSecondaryPercent READ limitsSecondaryPercent NOTIFY changed)
+    Q_PROPERTY(QString limitsText READ limitsText NOTIFY changed)
     Q_PROPERTY(bool diskAvailable READ diskAvailable NOTIFY changed)
     Q_PROPERTY(QString diskFreeText READ diskFreeText NOTIFY changed)
 public:
@@ -68,6 +72,11 @@ public:
     int limitsPrimaryPercent() const { return m_limitsPrimary; }
     int limitsSecondaryPercent() const { return m_limitsSecondary; }
 
+    QString limitsText() const { return m_limitsText; }   // one line per plan: the tip and the spoken name
+    bool limitsRequestInFlight() const { return !m_limitsReply.isNull(); }
+    void setClock(std::function<qint64()> clock) { m_clock = std::move(clock); }   // epoch seconds, for tests
+    void applyLimitsAnswer(const QByteArray &body);   // the body of a good answer; anything else empties the island
+
     bool diskAvailable() const { return m_diskAvailable; }
     QString diskFreeText() const { return m_diskFreeText; }
 
@@ -86,6 +95,7 @@ public:
 
 public slots:
     void pollController();
+    void refreshLimits();   // drop what has passed by now and pick the rings again
 
 signals:
     void changed();
@@ -100,11 +110,22 @@ private:
     void syncActive();
     void checkLayoutChange();
     void fetchAgents(const QString &baseUrl, const QString &session, const QString &userAgent);
+    void fetchLimits(const QString &baseUrl, const QString &session, const QString &userAgent);
+    void dropLimits();
+    void dropAgents();
+    void clearAgents();
+    void dropReply(QPointer<QNetworkReply> &reply);
+    qint64 now() const;
 
     LocalStats m_local;
     Taos::Pairing::LockWatch m_lockWatch;
     QNetworkAccessManager m_net;
     QPointer<QNetworkReply> m_agentsReply;
+    QPointer<QNetworkReply> m_limitsReply;
+    QTimer m_limitsTimer;   // the next reset, between two polls
+    std::function<qint64()> m_clock;
+    QList<AiLimits::Plan> m_limitPlans;
+    QString m_limitsText;
     QTimer m_controllerTimer;
     QString m_runtimeDir;
     bool m_visible = false;

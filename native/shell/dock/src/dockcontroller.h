@@ -153,7 +153,7 @@ public:
     // Status island live indicators: widens the horizontal status slot when Bluetooth or Battery are shown.
     void setStatusIndicators(bool bluetoothOn, bool batteryPresent);
     // Pill island live state: widens and/or expands the pill island (height >= 60 px for agent questions).
-    void setPillGeometry(int widthPx, bool expanded);
+    void setPillGeometry(int widthPx, bool expanded, int expandedHeightPx = 64);
     void attachPill(PillClient *pill);
     void attachMetrics(DockMetrics *metrics);
     bool pillExpanded() const { return m_pillExpanded; }
@@ -215,6 +215,7 @@ private:
     bool m_statusBtOn = false, m_statusBatteryPresent = false;
     int m_pillWidthPx = 166;
     bool m_pillExpanded = false;
+    int m_pillHeightPx = 64;  // while expanded
     DockMetrics *m_metrics = nullptr;
     bool m_agentsCompact = false;
     bool m_inMetricFold = false;

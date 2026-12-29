@@ -145,97 +145,81 @@ Column {
     Rectangle { width: parent.width; height: 1; color: Theme.stroke; opacity: 0.8 }
 
     // ---- Ethernet ----
-    Item {
-        visible: Network.ethernetPresent || Wifi.ethernetSwitchVisible
-        width: parent.width
-        height: visible ? 32 : 0
-        Text {
-            anchors.left: parent.left; anchors.leftMargin: 10
-            anchors.verticalCenter: parent.verticalCenter
-            text: qsTr("Ethernet")
-            color: Theme.text
-            font.family: root.fontFamily; font.pixelSize: 13; font.weight: Font.Bold
-            Accessible.role: Accessible.Heading
-            Accessible.name: text
-        }
-        MenuSwitch {
-            visible: Wifi.ethernetSwitchVisible
-            enabled: Wifi.ethernetSwitchEnabled
-            anchors.right: parent.right; anchors.rightMargin: 10
-            anchors.verticalCenter: parent.verticalCenter
-            label: qsTr("Ethernet")
-            checked: Wifi.ethernetEnabled
-            onToggled: function (on) { Wifi.setEthernetEnabled(on) }
+    // One row and one switch per cable port. The row and its switch are separate targets.
+    Repeater {
+        model: Wifi.ethernetPorts
+        delegate: Item {
+            id: port
+            required property var modelData
+            width: parent.width
+            height: Math.max(40, portTexts.implicitHeight + 8)
+            Item {
+                id: portRow
+                objectName: "portRow-" + port.modelData.iface
+                anchors.left: parent.left; anchors.right: portSwitch.left; anchors.rightMargin: 10
+                anchors.top: parent.top; anchors.bottom: parent.bottom
+                activeFocusOnTab: true
+                Accessible.role: Accessible.StaticText
+                Accessible.name: port.modelData.title + ", " + port.modelData.text
+                Accessible.focusable: true
+                Rectangle {
+                    anchors.fill: parent; radius: 8
+                    color: portRow.activeFocus ? Theme.hover : "transparent"
+                }
+                Column {
+                    id: portTexts
+                    anchors.left: parent.left; anchors.right: parent.right; anchors.leftMargin: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 1
+                    Text { width: parent.width; text: port.modelData.title; textFormat: Text.PlainText; elide: Text.ElideRight; color: Theme.text; font.family: root.fontFamily; font.pixelSize: 13; font.weight: Font.Bold }
+                    Text { width: parent.width; text: port.modelData.text; textFormat: Text.PlainText; wrapMode: Text.WordWrap; color: Theme.textSecondary; font.family: root.fontFamily; font.pixelSize: 12 }
+                }
+            }
+            MenuSwitch {
+                id: portSwitch
+                objectName: "portSwitch-" + port.modelData.iface
+                anchors.right: parent.right; anchors.rightMargin: 10
+                anchors.verticalCenter: parent.verticalCenter
+                label: port.modelData.title
+                checked: port.modelData.on
+                onToggled: function (on) { Wifi.setPortEnabled(port.modelData.iface, on) }
+            }
         }
     }
+    // Without NetworkManager there is nothing to switch; the cable's state still shows.
     Text {
-        visible: (Network.ethernetPresent || Wifi.ethernetSwitchVisible) && Network.ethernetText.length > 0
+        visible: Wifi.ethernetPorts.length === 0 && Network.ethernetPresent && Network.ethernetText.length > 0
         width: parent.width
         leftPadding: 10; rightPadding: 10; bottomPadding: 4
         wrapMode: Text.WordWrap
-        text: Network.ethernetText
-        color: Theme.textSecondary
-        font.family: root.fontFamily; font.pixelSize: 12
-        Accessible.role: Accessible.StaticText
-        Accessible.name: qsTr("Ethernet, %1").arg(text)
-    }
-    Text {
-        visible: Wifi.ethernetMessage.length > 0
-        width: parent.width
-        leftPadding: 10; rightPadding: 10; bottomPadding: 4
-        wrapMode: Text.WordWrap
-        text: Wifi.ethernetMessage
-        color: Theme.textSecondary
-        font.family: root.fontFamily; font.pixelSize: 12
-        Accessible.role: Accessible.StaticText
-        Accessible.name: text
-    }
-    Item {
-        visible: Wifi.ethernetUnmanaged
-        width: parent.width
-        height: visible ? 34 : 0
-        PillButton {
-            anchors.left: parent.left; anchors.leftMargin: 10
-            anchors.verticalCenter: parent.verticalCenter
-            enabled: !Wifi.ethernetTakingOver
-            text: Wifi.ethernetTakingOver ? qsTr("Asking for permission") : qsTr("Let taOS manage it")
-            onActivated: Wifi.takeOverEthernet()
-        }
-    }
-    Text {
-        visible: Wifi.ethernetActionResult.length > 0
-        width: parent.width
-        leftPadding: 10; rightPadding: 10; bottomPadding: 4
-        wrapMode: Text.WordWrap
-        text: Wifi.ethernetActionResult
+        text: qsTr("Ethernet") + ": " + Network.ethernetText
         color: Theme.textSecondary
         font.family: root.fontFamily; font.pixelSize: 12
         Accessible.role: Accessible.StaticText
         Accessible.name: text
     }
+    // Turning off the only connection asks first.
     Column {
         visible: Wifi.ethernetConfirmPending
         width: parent.width
         spacing: 6
-        topPadding: 2; bottomPadding: 6
         Text {
             width: parent.width
             leftPadding: 10; rightPadding: 10
             wrapMode: Text.WordWrap
             text: Wifi.ethernetConfirmText
             color: Theme.text
-            font.family: root.fontFamily; font.pixelSize: 12
+            font.family: root.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold
             Accessible.role: Accessible.AlertMessage
             Accessible.name: text
         }
         Row {
-            x: 10
-            spacing: 8
-            PillButton { text: qsTr("Cancel"); onActivated: Wifi.cancelEthernetOff() }
-            PillButton { text: qsTr("Turn off"); onActivated: Wifi.confirmEthernetOff() }
+            x: 10; spacing: 8
+            PillButton { objectName: "ethernetCancel"; text: qsTr("Cancel"); onActivated: Wifi.cancelEthernetOff() }
+            PillButton { objectName: "ethernetConfirm"; text: qsTr("Turn off"); onActivated: Wifi.confirmEthernetOff() }
         }
     }
-    Rectangle { visible: Network.ethernetPresent || Wifi.ethernetSwitchVisible; width: parent.width; height: 1; color: Theme.stroke; opacity: 0.8 }
+    Rectangle { visible: Wifi.ethernetPorts.length > 0 || Network.ethernetPresent; width: parent.width; height: 1; color: Theme.stroke; opacity: 0.8 }
 
     // ---- Bluetooth ----
     Item {

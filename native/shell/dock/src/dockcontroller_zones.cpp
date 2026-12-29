@@ -29,11 +29,12 @@ void DockController::setStatusIndicators(bool bluetoothOn, bool batteryPresent) 
     relayout();
 }
 
-void DockController::setPillGeometry(int widthPx, bool expanded) {
+void DockController::setPillGeometry(int widthPx, bool expanded, int expandedHeightPx) {
     const int clamped = std::max(150, widthPx);
-    if (m_pillWidthPx == clamped && m_pillExpanded == expanded) return;
+    if (m_pillWidthPx == clamped && m_pillExpanded == expanded && m_pillHeightPx == expandedHeightPx) return;
     m_pillWidthPx = clamped;
     m_pillExpanded = expanded;
+    m_pillHeightPx = expandedHeightPx;
     relayout();
 }
 
@@ -43,7 +44,13 @@ void DockController::attachPill(PillClient *pill) {
         const QString k = pill->kind();
         int w = 166;
         bool exp = false;
-        if (k == QLatin1String("volume") || k == QLatin1String("brightness")) {
+        int h = 64;
+        if (pill->cardShown()) {
+            // The open card: music (when there is a player) over the timer row, 8 px around and between.
+            w = 440;
+            h = pill->media().isEmpty() ? 68 : 188;
+            exp = true;
+        } else if (k == QLatin1String("volume") || k == QLatin1String("brightness")) {
             w = 264;
         } else if (k == QLatin1String("code")) {
             w = 220;
@@ -55,10 +62,15 @@ void DockController::attachPill(PillClient *pill) {
             const int actCount = pill->actions().size();
             w = std::clamp(150 + textChars * 7 + actCount * 96, 360, 560);
             exp = true;
-        } else if (k == QLatin1String("media") || k == QLatin1String("timer") || k == QLatin1String("timer_end")) {
-            w = 240;
+        } else if (k == QLatin1String("media")) {
+            // cover, title over artist, bars, as wide as the words ask within limits
+            const int chars = std::max(pill->media().value(QStringLiteral("title")).toString().size(),
+                                       pill->media().value(QStringLiteral("artist")).toString().size());
+            w = pill->locked() ? 220 : std::clamp(125 + chars * 6, 200, 270);
+        } else if (k == QLatin1String("timer") || k == QLatin1String("timer_end")) {
+            w = 200;
         }
-        setPillGeometry(w, exp);
+        setPillGeometry(w, exp, h);
     };
     connect(pill, &PillClient::changed, this, sync);
     sync();
@@ -158,10 +170,12 @@ void DockController::syncMetricsFold() {
         probe.output = m_output;
         probe.zoneStyle = m_cells ? QStringLiteral("cells") : style;
         probe.pillWidthPx = m_pillWidthPx;
-        probe.pillExtraCross = m_pillExpanded ? std::max(0, 64 - nominalCross) : 0;
+        probe.pillExtraCross = m_pillExpanded ? std::max(0, m_pillHeightPx - nominalCross) : 0;
         probe.zones = beforeMetrics;
         for (const QString &mid : candidate)
             probe.zones << QVector<int>{dockItemHalves(mid, statusHalves, agentsSquares, isCompact, nominalCell, false)};
+        probe.roundZoneIndex = candidate.contains(QStringLiteral("limits"))
+            ? beforeMetrics.size() + candidate.indexOf(QStringLiteral("limits")) : -1;
         probe.pillZoneIndex = (pillIdxInAfter >= 0) ? (probe.zones.size() + pillIdxInAfter) : -1;
         for (const QVector<int> &z : afterMetrics)
             probe.zones << z;
@@ -203,12 +217,14 @@ void DockController::zoneInput(LayoutInput *in) {
     const int agentsSquares = m_metrics ? std::min(int(m_metrics->agentStates().size()), DockMetrics::kMaxAgentSquares) : 0;
     const auto &items = m_model.items();
     in->pillZoneIndex = -1;
+    in->roundZoneIndex = -1;
     in->pillWidthPx = m_pillWidthPx;
-    in->pillExtraCross = (!vertical && m_pillExpanded) ? std::max(0, 64 - nominalCross) : 0;
+    in->pillExtraCross = (!vertical && m_pillExpanded) ? std::max(0, m_pillHeightPx - nominalCross) : 0;
     const QVector<DockModel::ZoneRun> runs = m_model.zoneRuns();
     for (int zi = 0; zi < runs.size(); ++zi) {
         const DockModel::ZoneRun &run = runs[zi];
         if (run.zone == QLatin1String("pill")) in->pillZoneIndex = zi;
+        if (run.zone == QLatin1String("metric:limits")) in->roundZoneIndex = zi;   // the AI limits ring sits in a circle
         QVector<int> lengths;
         for (int i = run.first; i < run.first + run.count; ++i) {
             lengths << dockItemHalves(items[i].itemId, statusHalves, agentsSquares, m_agentsCompact, nominalCell, vertical);
