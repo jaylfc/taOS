@@ -52,6 +52,10 @@ bool read(const QString &path, DockConfig *out, QString *error) {
     out->size = DockValues::sizeToken(o.value(QStringLiteral("size")));
     out->magnify = DockValues::magnifyToken(o.value(QStringLiteral("magnify")));
     out->hideInTiling = o.value(QStringLiteral("hideInTiling")).toBool(true);
+    // Window previews: anything missing or broken means on, after the usual delay.
+    out->previews = o.value(QStringLiteral("previews")).toBool(true);
+    const QJsonValue delay = o.value(QStringLiteral("previewDelay"));
+    if (delay.isDouble() && delay.toDouble() >= 0 && delay.toDouble() <= 2000) out->previewDelay = delay.toInt(450);
     const QString outs = o.value(QStringLiteral("outputs")).toString();
     if (validOutputs(outs)) out->outputs = outs;
     if (o.value(QStringLiteral("gap")).isDouble()) out->gap = qBound(0, o.value(QStringLiteral("gap")).toInt(), 24);
@@ -121,6 +125,8 @@ bool write(const QString &path, const DockConfig &c, QString *error) {
     o[QStringLiteral("size")] = DockValues::sizeJson(c.size);
     o[QStringLiteral("magnify")] = DockValues::magnifyJson(c.magnify);
     o[QStringLiteral("hideInTiling")] = c.hideInTiling;
+    o[QStringLiteral("previews")] = c.previews;
+    o[QStringLiteral("previewDelay")] = c.previewDelay;
     if (c.pinnedSet) o[QStringLiteral("pinned")] = QJsonArray::fromStringList(c.pinned);
     o[QStringLiteral("outputs")] = c.outputs;
     if (c.gap >= 0) o[QStringLiteral("gap")] = c.gap;
@@ -167,6 +173,14 @@ bool setKey(DockConfig *c, const QString &key, const QString &value, QString *er
         if (key == QLatin1String("attached")) c->attached = b;
         else if (key == QLatin1String("autohide")) c->autohide = b;
         else c->hideInTiling = b;
+    } else if (key == QLatin1String("previews")) {
+        if (!parseBool(value, &b)) return fail(QStringLiteral("previews must be true or false"));
+        c->previews = b;
+    } else if (key == QLatin1String("previewDelay")) {
+        bool num = false;
+        const int ms = value.toInt(&num);
+        if (!num || ms < 0 || ms > 2000) return fail(QStringLiteral("previewDelay must be 0 to 2000 (milliseconds)"));
+        c->previewDelay = ms;
     } else if (key == QLatin1String("gap")) {
         bool num = false;
         const int g = value.toInt(&num);
@@ -197,7 +211,7 @@ bool setKey(DockConfig *c, const QString &key, const QString &value, QString *er
         c->zonesSet = true;
         if (moved) DockSections::followZones(c);
     } else {
-        return fail(QStringLiteral("unknown key '%1' (position, attached, autohide, size, magnify, hideInTiling, outputs, gap, zoneStyle, "
+        return fail(QStringLiteral("unknown key '%1' (position, attached, autohide, size, magnify, hideInTiling, previews, previewDelay, outputs, gap, zoneStyle, "
                                    "zones; use pin/unpin for the pinned list and `zone` for the zones' items)").arg(key));
     }
     return true;
@@ -212,6 +226,8 @@ QString getKey(const DockConfig &c, const QString &key, bool *ok) {
     if (key == QLatin1String("autohide")) return c.autohide ? QStringLiteral("true") : QStringLiteral("false");
     if (key == QLatin1String("hideInTiling")) return c.hideInTiling ? QStringLiteral("true") : QStringLiteral("false");
     if (key == QLatin1String("magnify")) return c.magnify;
+    if (key == QLatin1String("previews")) return c.previews ? QStringLiteral("true") : QStringLiteral("false");
+    if (key == QLatin1String("previewDelay")) return QString::number(c.previewDelay);
     if (key == QLatin1String("pinned")) return c.pinned.join(QLatin1Char(' '));
     if (key == QLatin1String("gap")) return c.gap < 0 ? QStringLiteral("default") : QString::number(c.gap);
     if (key == QLatin1String("zoneStyle")) return c.zoneStyle;

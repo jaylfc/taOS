@@ -13,6 +13,8 @@
 
 #include "dockcli.h"
 #include "dockipc.h"
+#include "windowpreviews.h"
+#include "windowpreviews_surface.h"
 #include "dockcontroller.h"
 #include "dockmanager.h"
 #include "dockmetrics.h"
@@ -63,6 +65,7 @@ int main(int argc, char **argv) {
                "keys: position (bottom|left|right) attached autohide size (20..64, small, medium, large)\n"
                "      magnify (true|false|0..100) hideInTiling outputs (primary|all)\n"
                "      gap (0..24|default) zoneStyle (theme|pills|dividers|gaps)\n"
+               "      previews (true|false) previewDelay (0..2000 ms)\n"
                "The setting is ~/.config/taos/dock.json; a running dock follows changes at once.\n");
         return 0;
     }
@@ -175,6 +178,10 @@ int main(int argc, char **argv) {
     QQmlEngine engine;
     engine.addImageProvider(QStringLiteral("dockicon"), new DockIconProvider(&theme));
     DockManager mgr(&dock, &engine, &theme, &pill, &metrics);
+    WindowPreviews previews(&dock, QDBusConnection::sessionBus());
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Previews", &previews);
+    engine.addImageProvider(QStringLiteral("dockpreview"), new PreviewImages(previews.store()));
+    PreviewSurface previewSurface(&previews, &dock, &engine, &theme);
     auto syncStatusSize = [&] {
         dock.setStatusIndicators(bluez.available() && bluez.powered(), battery.present());
     };

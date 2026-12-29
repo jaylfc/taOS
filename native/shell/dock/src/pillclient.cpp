@@ -180,7 +180,8 @@ void PillClient::applyItemsJson(const QString &json) {
         const QString key = ao.value(u"key"_s).toString();
         const QString label = ao.value(u"label"_s).toString();
         if (!key.isEmpty() || !label.isEmpty()) {
-            m_actions << QVariantMap{{u"key"_s, key}, {u"label"_s, label.isEmpty() ? key : label}};
+            // The question's id makes each question's buttons their own: the face reuses buttons for an equal list.
+            m_actions << QVariantMap{{u"key"_s, key}, {u"label"_s, label.isEmpty() ? key : label}, {u"notifyId"_s, m_notifyId}};
         }
     }
     if (m_itemId != prevId || m_notifyId != prevNotifyId || m_title != prevTitle || m_body != prevBody || m_actions != prevActions) {

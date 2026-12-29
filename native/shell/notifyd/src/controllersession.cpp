@@ -124,6 +124,7 @@ void ControllerFeed::disconnectAll()
     m_sse->stop();
     m_ws->close();
     m_chatRetry.stop();
+    m_recheck.stop();
     m_chatBackoff = m_o.reconnectMinMs;
     setChatting(false);
     m_channels.clear();
@@ -141,6 +142,9 @@ void ControllerFeed::forgetAccount()
     m_items.clear();
     m_byChannel.clear();
     m_byDecision.clear();
+    m_bellRows.clear();
+    m_closed.clear();
+    m_closedOrder.clear();
     m_pending.clear();
     m_held.clear();
     m_lastMessage.clear();

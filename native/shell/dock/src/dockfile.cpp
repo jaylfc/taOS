@@ -13,7 +13,8 @@ namespace DockFile {
 void keepUnknown(const QString &path, QJsonObject *next) {
     static const QStringList kOwn = {
         QStringLiteral("position"), QStringLiteral("attached"), QStringLiteral("autohide"), QStringLiteral("size"),
-        QStringLiteral("magnify"), QStringLiteral("hideInTiling"), QStringLiteral("pinned"), QStringLiteral("outputs"),
+        QStringLiteral("magnify"), QStringLiteral("hideInTiling"), QStringLiteral("previews"), QStringLiteral("previewDelay"),
+        QStringLiteral("pinned"), QStringLiteral("outputs"),
         QStringLiteral("gap"), QStringLiteral("zones"), QStringLiteral("statusMigrated"), QStringLiteral("appsFirstMigrated"),
         QStringLiteral("pillMigrated"), QStringLiteral("zoneStyle"), QStringLiteral("hiddenMetrics"), QStringLiteral("sections")};
     QFile f(path);

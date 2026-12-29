@@ -432,10 +432,9 @@ Item {
                         id: actBtn
                         required property var modelData
                         required property int index
-                        // Capture the notifyId once when this delegate is created (non-reactive) so a swap under
-                        // the pointer can never send an answer for the newly arrived question.
-                        property int boundNotifyId: 0
-                        Component.onCompleted: boundNotifyId = pf.hasPill ? Pill.notifyId : 0
+                        // The question these buttons were made for, from the model and not from the pill's present
+                        // item, so a swap under the pointer can never send an answer for the newly arrived question.
+                        readonly property int boundNotifyId: modelData.notifyId
                         readonly property bool isPrimary: index === pf.actions.length - 1
                         readonly property bool isKbdFocus: pf.keyboardFocused && pf.focusedActionIndex === index
                         objectName: "pillAction:" + modelData.key

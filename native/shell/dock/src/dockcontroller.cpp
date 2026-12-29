@@ -160,9 +160,9 @@ void DockController::relayout() {
 }
 
 void DockController::updateReveal() {
-    const bool want = !effectiveAutohide() || m_inside || m_menuOpen || m_kbd;
+    const bool want = !effectiveAutohide() || m_inside || m_menuOpen || m_kbd || m_held;
     if (want == m_revealed) return;
-    if (!want && (m_inside || m_menuOpen)) return;
+    if (!want && (m_inside || m_menuOpen || m_held)) return;
     m_revealed = want;
     if (want) {
         m_shrinkTimer.stop();

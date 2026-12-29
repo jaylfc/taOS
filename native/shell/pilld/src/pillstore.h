@@ -41,6 +41,7 @@ public:
                             const QString &sender = QString(), const QString &appKey = QString(),
                             const QString &urgency = QStringLiteral("normal"));
     void closeNotification(quint32 notifyId);
+    void expireNotification(quint32 notifyId);  // the pop-up's time ran out: the login code stays for its own time
     void pushMedia(const QString &playerId, const QString &title, const QString &artist,
                    const QString &artUrl, bool playing, bool canControl, const QString &sender = QString());
     void clearMedia(const QString &playerId);
