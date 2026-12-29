@@ -49,12 +49,31 @@ export function timestampToLocalInput(ts: number | null): string {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
-/** Convert a `YYYY-MM-DDTHH:MM` datetime-local value into ISO-8601 with explicit local timezone offset. */
+const LOCAL_DT_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
+
+/** Convert a `YYYY-MM-DDTHH:MM` datetime-local value into ISO-8601 with explicit local timezone offset.
+ *  Returns null if the wall time does not exist on that date (e.g. DST spring-forward gap or invalid date). */
 export function localInputToIsoOffset(value: string): string | null {
   const trimmed = value.trim();
-  if (!trimmed) return null;
-  const d = new Date(trimmed);
-  if (Number.isNaN(d.getTime())) return null;
+  const m = LOCAL_DT_RE.exec(trimmed);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const day = Number(m[3]);
+  const hr = Number(m[4]);
+  const min = Number(m[5]);
+  const sec = m[6] ? Number(m[6]) : 0;
+  const d = new Date(y, mo - 1, day, hr, min, sec);
+  if (
+    Number.isNaN(d.getTime()) ||
+    d.getFullYear() !== y ||
+    d.getMonth() + 1 !== mo ||
+    d.getDate() !== day ||
+    d.getHours() !== hr ||
+    d.getMinutes() !== min
+  ) {
+    return null;
+  }
   const offsetMins = -d.getTimezoneOffset();
   const sign = offsetMins >= 0 ? "+" : "-";
   const absMins = Math.abs(offsetMins);

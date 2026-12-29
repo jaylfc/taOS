@@ -18,6 +18,7 @@ vi.mock("@/components/ui", () => ({
 }));
 
 import { TodoApp } from "./TodoApp";
+import { localInputToIsoOffset } from "./todo/dateUtils";
 
 const NOW_TS = Math.floor(Date.now() / 1000);
 const ISO_WITH_OFFSET_RE =
@@ -182,5 +183,55 @@ describe("TodoApp due_at and remind_at fields", () => {
       expect(body.due_at).toBe("");
       expect(body.remind_at).toMatch(ISO_WITH_OFFSET_RE);
     });
+  });
+
+  it("preserves add-form draft typed while POST is in flight", async () => {
+    let resolvePost!: (val: unknown) => void;
+    const baseFetch = makeFetch();
+    global.fetch = vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/todo/tl-rem/items" && (init?.method ?? "GET").toUpperCase() === "POST") {
+        return new Promise((res) => {
+          resolvePost = res;
+        });
+      }
+      return baseFetch(url, init);
+    }) as typeof fetch;
+
+    render(<TodoApp windowId="w1" />);
+    await waitFor(() => expect(screen.getByText("Personal")).toBeDefined());
+    fireEvent.click(screen.getByText("Personal"));
+    await waitFor(() => expect(screen.getByText("Pay council tax")).toBeDefined());
+
+    const textInput = screen.getByLabelText("New task text") as HTMLInputElement;
+    fireEvent.change(textInput, { target: { value: "First task" } });
+    fireEvent.click(screen.getByLabelText("Add task"));
+
+    // User starts typing a second task while POST is still in flight.
+    fireEvent.change(textInput, { target: { value: "Second task draft" } });
+
+    resolvePost({
+      ok: true,
+      json: async () => ({
+        id: "ti-new",
+        list_id: "tl-rem",
+        text: "First task",
+        done: false,
+        position: 1,
+        due_at: null,
+        remind_at: null,
+        author: "user-1",
+        created_at: NOW_TS,
+        updated_at: NOW_TS,
+      }),
+    });
+
+    await waitFor(() => {
+      expect(textInput.value).toBe("Second task draft");
+    });
+  });
+
+  it("rejects nonexistent calendar dates in localInputToIsoOffset", () => {
+    expect(localInputToIsoOffset("2027-02-31T10:00")).toBeNull();
+    expect(localInputToIsoOffset("2027-01-15T14:30")).toMatch(ISO_WITH_OFFSET_RE);
   });
 });

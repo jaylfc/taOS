@@ -54,20 +54,23 @@ export function TodoItemRow({
   onDelete: (id: string) => void;
   onMove: (id: string, direction: -1 | 1) => void;
 }) {
-  const initialDue = timestampToLocalInput(item.due_at);
-  const initialRemind = timestampToLocalInput(item.remind_at);
-
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(item.text);
-  const [dueDraft, setDueDraft] = useState(initialDue);
-  const [remindDraft, setRemindDraft] = useState(initialRemind);
+  const [baseDue, setBaseDue] = useState(() => timestampToLocalInput(item.due_at));
+  const [baseRemind, setBaseRemind] = useState(() => timestampToLocalInput(item.remind_at));
+  const [dueDraft, setDueDraft] = useState(baseDue);
+  const [remindDraft, setRemindDraft] = useState(baseRemind);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   function openEdit() {
+    const due = timestampToLocalInput(item.due_at);
+    const rem = timestampToLocalInput(item.remind_at);
     setDraft(item.text);
-    setDueDraft(timestampToLocalInput(item.due_at));
-    setRemindDraft(timestampToLocalInput(item.remind_at));
+    setBaseDue(due);
+    setBaseRemind(rem);
+    setDueDraft(due);
+    setRemindDraft(rem);
     setSaveError(null);
     setEditing(true);
   }
@@ -83,25 +86,25 @@ export function TodoItemRow({
     if (trimmed !== item.text) {
       patch.text = trimmed;
     }
-    if (dueDraft !== initialDue) {
+    if (dueDraft !== baseDue) {
       if (dueDraft === "") {
         patch.due_at = "";
       } else {
         const iso = localInputToIsoOffset(dueDraft);
         if (!iso) {
-          setSaveError("Invalid due date.");
+          setSaveError("Invalid due date (that clock time does not exist on that day).");
           return;
         }
         patch.due_at = iso;
       }
     }
-    if (remindDraft !== initialRemind) {
+    if (remindDraft !== baseRemind) {
       if (remindDraft === "") {
         patch.remind_at = "";
       } else {
         const iso = localInputToIsoOffset(remindDraft);
         if (!iso) {
-          setSaveError("Invalid reminder time.");
+          setSaveError("Invalid reminder time (that clock time does not exist on that day).");
           return;
         }
         patch.remind_at = iso;
@@ -180,8 +183,8 @@ export function TodoItemRow({
                 size="sm"
                 onClick={() => {
                   setDraft(item.text);
-                  setDueDraft(initialDue);
-                  setRemindDraft(initialRemind);
+                  setDueDraft(baseDue);
+                  setRemindDraft(baseRemind);
                   setSaveError(null);
                   setEditing(false);
                 }}

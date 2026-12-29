@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS todo_items (
     position    INTEGER NOT NULL DEFAULT 0,
     due_at      REAL,
     remind_at   REAL,
+    claimed_at  REAL,
     reminded_at REAL,
     author      TEXT NOT NULL DEFAULT '',
     created_at  REAL NOT NULL,
@@ -64,20 +65,36 @@ _UNSET: object = object()
 
 class TodoStore(BaseStore):
     SCHEMA = TODO_SCHEMA
+    CLAIM_LEASE_S = 300.0
+
+    async def _backfill_reminded_at(self, now: float) -> None:
+        await self._db.execute(
+            "UPDATE todo_items SET reminded_at = ? "
+            "WHERE remind_at IS NOT NULL AND remind_at <= ?",
+            (now, now),
+        )
 
     async def _post_init(self) -> None:
         cur = await self._db.execute("PRAGMA table_info(todo_items)")
         cols = {row[1] for row in await cur.fetchall()}
-        if "reminded_at" not in cols:
-            await self._db.execute(
-                "ALTER TABLE todo_items ADD COLUMN reminded_at REAL"
-            )
-            now = time.time()
-            await self._db.execute(
-                "UPDATE todo_items SET reminded_at = ? "
-                "WHERE remind_at IS NOT NULL AND remind_at <= ?",
-                (now, now),
-            )
+        need_reminded = "reminded_at" not in cols
+        need_claimed = "claimed_at" not in cols
+        if need_reminded or need_claimed:
+            await self._db.execute("BEGIN IMMEDIATE")
+            try:
+                if need_reminded:
+                    await self._db.execute(
+                        "ALTER TABLE todo_items ADD COLUMN reminded_at REAL"
+                    )
+                    await self._backfill_reminded_at(time.time())
+                if need_claimed:
+                    await self._db.execute(
+                        "ALTER TABLE todo_items ADD COLUMN claimed_at REAL"
+                    )
+                await self._db.commit()
+            except Exception:
+                await self._db.execute("ROLLBACK")
+                raise
         await self._db.execute(
             "CREATE INDEX IF NOT EXISTS idx_todo_items_remind "
             "ON todo_items(remind_at, reminded_at) "
@@ -252,14 +269,17 @@ class TodoStore(BaseStore):
             await self._db.execute(
                 "UPDATE todo_items "
                 "SET reminded_at = CASE WHEN remind_at IS NOT ? THEN NULL ELSE reminded_at END, "
+                "    claimed_at = CASE WHEN remind_at IS NOT ? THEN NULL ELSE claimed_at END, "
                 "    remind_at = ?, updated_at = ? "
                 "WHERE id = ?",
-                (remind_at, remind_at, now, item_id),
+                (remind_at, remind_at, remind_at, now, item_id),
             )
         await self._db.commit()
         return await self.get_item(item_id)
 
-    async def list_due_reminders(self, now: float) -> list[dict]:
+    async def list_due_reminders(
+        self, now: float, *, lease_s: float = CLAIM_LEASE_S
+    ) -> list[dict]:
         """Return open, un-reminded items in active lists whose remind_at <= now."""
         cur = await self._db.execute(
             "SELECT i.*, l.owner_user_id, l.title AS list_title "
@@ -268,10 +288,11 @@ class TodoStore(BaseStore):
             "WHERE i.remind_at IS NOT NULL "
             "  AND i.remind_at <= ? "
             "  AND i.reminded_at IS NULL "
+            "  AND (i.claimed_at IS NULL OR i.claimed_at <= ?) "
             "  AND i.done = 0 "
             "  AND l.archived_at IS NULL "
             "ORDER BY i.remind_at ASC",
-            (now,),
+            (now, now - lease_s),
         )
         rows = await cur.fetchall()
         out = []
@@ -282,27 +303,56 @@ class TodoStore(BaseStore):
         return out
 
     async def claim_reminder(
-        self, item_id: str, expected_remind_at: float, reminded_at: float
+        self,
+        item_id: str,
+        expected_remind_at: float,
+        claimed_at: float,
+        *,
+        lease_s: float = CLAIM_LEASE_S,
     ) -> bool:
-        """Atomically mark an item's reminder as sent if still due and open.
-
-        Returns True iff this call claimed the reminder, guaranteeing
-        at-most-once delivery across concurrent ticks and restarts.
-        """
+        """Atomically claim a due reminder (5-minute lease) on an active list."""
         cur = await self._db.execute(
-            "UPDATE todo_items SET reminded_at = ? "
-            "WHERE id = ? AND remind_at = ? AND reminded_at IS NULL AND done = 0",
-            (reminded_at, item_id, expected_remind_at),
+            "UPDATE todo_items SET claimed_at = ? "
+            "WHERE id = ? AND remind_at = ? AND reminded_at IS NULL "
+            "  AND (claimed_at IS NULL OR claimed_at <= ?) "
+            "  AND done = 0 "
+            "  AND EXISTS (SELECT 1 FROM todo_lists l "
+            "              WHERE l.id = todo_items.list_id AND l.archived_at IS NULL)",
+            (claimed_at, item_id, expected_remind_at, claimed_at - lease_s),
         )
         await self._db.commit()
         return cur.rowcount > 0
 
-    async def unclaim_reminder(self, item_id: str, reminded_at: float) -> None:
+    async def is_reminder_still_eligible(
+        self, item_id: str, expected_remind_at: float
+    ) -> bool:
+        """Re-check right before notification insert that item is still due and active."""
+        cur = await self._db.execute(
+            "SELECT 1 FROM todo_items i "
+            "JOIN todo_lists l ON l.id = i.list_id "
+            "WHERE i.id = ? AND i.remind_at = ? AND i.reminded_at IS NULL "
+            "  AND i.done = 0 AND l.archived_at IS NULL",
+            (item_id, expected_remind_at),
+        )
+        return (await cur.fetchone()) is not None
+
+    async def mark_reminded(
+        self, item_id: str, expected_remind_at: float, reminded_at: float
+    ) -> None:
+        """Persist reminded_at after the notification row exists."""
+        await self._db.execute(
+            "UPDATE todo_items SET reminded_at = ?, claimed_at = NULL "
+            "WHERE id = ? AND remind_at = ?",
+            (reminded_at, item_id, expected_remind_at),
+        )
+        await self._db.commit()
+
+    async def unclaim_reminder(self, item_id: str, claimed_at: float) -> None:
         """Release a reminder claim if delivery failed so the next sweep retries."""
         await self._db.execute(
-            "UPDATE todo_items SET reminded_at = NULL "
-            "WHERE id = ? AND reminded_at = ?",
-            (item_id, reminded_at),
+            "UPDATE todo_items SET claimed_at = NULL "
+            "WHERE id = ? AND claimed_at = ? AND reminded_at IS NULL",
+            (item_id, claimed_at),
         )
         await self._db.commit()
 

@@ -75,20 +75,23 @@ function TodoDetailPane({
   }, [loadDoc]);
 
   async function addItem() {
-    if (!newText.trim() || !doc || adding) return;
-    const payload: Record<string, string> = { text: newText.trim() };
-    if (newDueAt.trim()) {
-      const dueIso = localInputToIsoOffset(newDueAt);
+    const submittedText = newText;
+    const submittedDue = newDueAt;
+    const submittedRemind = newRemindAt;
+    if (!submittedText.trim() || !doc || adding) return;
+    const payload: Record<string, string> = { text: submittedText.trim() };
+    if (submittedDue.trim()) {
+      const dueIso = localInputToIsoOffset(submittedDue);
       if (!dueIso) {
-        setError("Invalid due date.");
+        setError("Invalid due date (that clock time does not exist on that day).");
         return;
       }
       payload.due_at = dueIso;
     }
-    if (newRemindAt.trim()) {
-      const remindIso = localInputToIsoOffset(newRemindAt);
+    if (submittedRemind.trim()) {
+      const remindIso = localInputToIsoOffset(submittedRemind);
       if (!remindIso) {
-        setError("Invalid reminder time.");
+        setError("Invalid reminder time (that clock time does not exist on that day).");
         return;
       }
       payload.remind_at = remindIso;
@@ -104,9 +107,9 @@ function TodoDetailPane({
         }),
       );
       if (!r.ok) throw new Error("Could not add task.");
-      setNewText("");
-      setNewDueAt("");
-      setNewRemindAt("");
+      setNewText((cur) => (cur === submittedText ? "" : cur));
+      setNewDueAt((cur) => (cur === submittedDue ? "" : cur));
+      setNewRemindAt((cur) => (cur === submittedRemind ? "" : cur));
       setError(null);
       await loadDoc();
     } catch (e) {
@@ -151,9 +154,14 @@ function TodoDetailPane({
       prev
         ? {
             ...prev,
-            items: prev.items.map((i) =>
-              i.id === itemId ? { ...i, ...updated } : i,
-            ),
+            items: prev.items.map((i) => {
+              if (i.id !== itemId) return i;
+              const merged: TodoItem = { ...i, updated_at: updated.updated_at };
+              if (patch.text !== undefined) merged.text = updated.text;
+              if (patch.due_at !== undefined) merged.due_at = updated.due_at;
+              if (patch.remind_at !== undefined) merged.remind_at = updated.remind_at;
+              return merged;
+            }),
           }
         : prev,
     );

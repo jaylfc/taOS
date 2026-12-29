@@ -372,13 +372,19 @@ class NotificationStore(BaseStore):
         pref = await self._pref_for(user_id, source)
         if pref["muted"]:
             return None
+        deliver = pref["style"] != "none" and not (
+            user_id and await self.dnd_active(user_id)
+        )
+        if os_client_id is not None:
+            async with self._db.execute(
+                "SELECT notification_id FROM os_notification_ids WHERE user_id = ? AND client_id = ?",
+                (user_id or "", os_client_id),
+            ) as cur:
+                existing = await cur.fetchone()
+            if existing is not None:
+                return existing[0]
         ts = int(time.time()) if timestamp is None else int(timestamp)
         data_json = json.dumps(data) if data is not None else None
-        # show_centre off (#206): the row is STILL stored -- nothing is
-        # lost -- but marked show_centre = 0, and list() filters marked
-        # rows out of the owner's Centre view. The live toast below is
-        # unaffected. (OS-originated rows store either way: their
-        # idempotency record must commit in the same transaction.)
         cursor = await self._db.execute(
             "INSERT INTO notifications (timestamp, level, title, message, source, data, user_id, show_centre) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (ts, level, title, message, source, data_json, user_id, 1 if pref["show_centre"] else 0),
@@ -390,32 +396,18 @@ class NotificationStore(BaseStore):
                 (user_id or "", os_client_id, row_id, os_digest),
             )
         await self._db.commit()
-        # Fire webhook notifications in the background
         if webhook and self._webhook_notifier:
             try:
                 await self._webhook_notifier.notify(title, message, level)
             except Exception as e:
                 logger.warning(f"Webhook notification error: {e}")
-        # Fan out to the SSE emitter + web-push -- best-effort, never breaks add()
         row = {
-            "id": row_id,
-            "timestamp": ts,
-            "level": level,
-            "title": title,
-            "message": message,
-            "read": False,
-            "source": source,
-            "data": data,
-            "user_id": user_id,
-            "show_centre": pref["show_centre"],
+            "id": row_id, "timestamp": ts, "level": level, "title": title,
+            "message": message, "read": False, "source": source,
+            "data": data, "user_id": user_id, "show_centre": pref["show_centre"],
         }
         if pref["style"] == "alert":
             row["persistent"] = True
-        # Style "none" and an active Do Not Disturb window both mean: stored
-        # (above) but no live fan-out -- no toast, no web-push (#206).
-        deliver = pref["style"] != "none" and not (
-            user_id and await self.dnd_active(user_id)
-        )
         await self._publish(row, deliver=deliver)
         if self._on_mirror_add and not str(source or "").startswith("mirror:"):
             try:

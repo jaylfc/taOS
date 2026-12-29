@@ -281,3 +281,100 @@ async def test_patch_item_same_remind_at_does_not_rearm(env):
     assert await run_due_reminders_once(state, now=t0 + 60.0) == 0
     notifs = await state.notifications.list(user_id="user-alice")
     assert len(notifs) == 1
+
+
+@pytest.mark.asyncio
+async def test_cancelled_delivery_stays_recoverable_and_idempotent(env):
+    import asyncio
+
+    state, _todo_db, _notif_db = env
+    t0 = 1_800_000_000.0
+    doc = await state.todo_store.create_list("user-alice", "Cancel")
+    item = await state.todo_store.add_item(
+        doc["id"], "Check flight", author="user-alice", remind_at=t0 - 5.0
+    )
+
+    real_add = state.notifications.add
+
+    async def cancel_mid_add(*args, **kwargs):
+        raise asyncio.CancelledError
+
+    state.notifications.add = cancel_mid_add
+    with pytest.raises(asyncio.CancelledError):
+        await run_due_reminders_once(state, now=t0)
+
+    # Claim is held (reminded_at is still NULL), so within 5 min it is not re-claimed,
+    # and after the 5 min lease expires it is recovered and delivered once.
+    row = await state.todo_store.get_item(item["id"])
+    assert row["reminded_at"] is None
+    assert row["claimed_at"] == t0
+
+    state.notifications.add = real_add
+    assert await run_due_reminders_once(state, now=t0 + 60.0) == 0
+    assert await run_due_reminders_once(state, now=t0 + 301.0) == 1
+
+    # Even if notifications.add is called again with the same idempotency key, only 1 row exists.
+    key = f"todo-reminder:{item['id']}:{item['remind_at']}"
+    await state.notifications.add(
+        title="Dup", message="Dup", source="todo", user_id="user-alice", os_client_id=key
+    )
+    notifs = await state.notifications.list(user_id="user-alice")
+    assert len(notifs) == 1
+
+
+@pytest.mark.asyncio
+async def test_claim_rejects_archived_list(env):
+    state, _todo_db, _notif_db = env
+    now = 1_800_000_000.0
+    doc = await state.todo_store.create_list("user-alice", "ArchiveRace")
+    item = await state.todo_store.add_item(
+        doc["id"], "Old errand", author="user-alice", remind_at=now - 5.0
+    )
+    await state.todo_store.archive_list(doc["id"])
+    assert await state.todo_store.claim_reminder(item["id"], item["remind_at"], now) is False
+
+
+@pytest.mark.asyncio
+async def test_upgrade_rolls_back_on_interruption_between_alter_and_backfill(tmp_path):
+    """If upgrade fails after ALTER TABLE before backfill commits, both roll back."""
+    import aiosqlite
+
+    db_path = tmp_path / "rollback_todo.db"
+    async with aiosqlite.connect(db_path) as db:
+        await db.executescript(
+            """
+            CREATE TABLE todo_lists (
+                id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
+                migrated_from TEXT, migration_complete INTEGER NOT NULL DEFAULT 0,
+                created_at REAL NOT NULL, updated_at REAL NOT NULL, archived_at REAL
+            );
+            CREATE TABLE todo_items (
+                id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES todo_lists(id),
+                text TEXT NOT NULL DEFAULT '', done INTEGER NOT NULL DEFAULT 0,
+                position INTEGER NOT NULL DEFAULT 0, due_at REAL, remind_at REAL,
+                author TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL, updated_at REAL NOT NULL
+            );
+            INSERT INTO todo_lists VALUES ('tl-1', 'user-alice', 'Legacy', NULL, 0, 100, 100, NULL);
+            INSERT INTO todo_items VALUES ('ti-1', 'tl-1', 'Old task', 0, 0, NULL, 150.0, 'user-alice', 100, 100);
+            """
+        )
+        await db.commit()
+
+    class _InterruptStore(TodoStore):
+        async def _backfill_reminded_at(self, now: float) -> None:
+            raise RuntimeError("simulated crash during backfill")
+
+    broken = _InterruptStore(db_path)
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        await broken.init()
+    await broken.close()
+
+    # On next boot, normal TodoStore must still see the column absent and run the backfill.
+    recovered = TodoStore(db_path)
+    await recovered.init()
+    try:
+        assert await recovered.list_due_reminders(time.time()) == []
+        item = await recovered.get_item("ti-1")
+        assert item["reminded_at"] is not None
+    finally:
+        await recovered.close()

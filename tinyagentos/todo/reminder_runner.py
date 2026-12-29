@@ -39,16 +39,23 @@ async def run_due_reminders_once(app_state, now: float | None = None) -> int:
             )
             if not claimed:
                 continue
+            if not await todo_store.is_reminder_still_eligible(
+                item["id"], item["remind_at"]
+            ):
+                await todo_store.unclaim_reminder(item["id"], ts)
+                continue
             text = item.get("text", "")
             list_title = item.get("list_title") or ""
             title = f"Reminder: {text[:120]}" if text else "To do reminder"
             message = f"{text} ({list_title})" if list_title else text
+            dedupe_id = f"todo-reminder:{item['id']}:{item['remind_at']}"
             await notifications.add(
                 title=title,
                 message=message,
                 level="info",
                 source="todo",
                 user_id=item["owner_user_id"],
+                os_client_id=dedupe_id,
                 data={
                     "kind": "todo_reminder",
                     "list_id": item["list_id"],
@@ -57,7 +64,11 @@ async def run_due_reminders_once(app_state, now: float | None = None) -> int:
                     "due_at": item.get("due_at"),
                 },
             )
+            await todo_store.mark_reminded(item["id"], item["remind_at"], ts)
             sent += 1
+        except asyncio.CancelledError:
+            # Leave claimed_at recoverable (5-min lease) and propagate cancellation.
+            raise
         except Exception:
             if claimed:
                 try:
