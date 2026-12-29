@@ -247,15 +247,28 @@ pictures whole screens, and the grant holds for as long as the program runs. The
 | --- | --- | --- |
 | only while the preview panel is open | no request without an open panel, late answers dropped | `test_dockpreviews`, `test_grants.sh` (only `CaptureWindow`, from one file) |
 | in memory only | pixels come down a pipe into a store that is emptied on close | `test_dockpreviewslimits` |
-| never while the screen is locked | unknown lock state counts as locked; KWin's screenshot effect is also off then | `test_dockpreviews`, `test_dockpreviewslimits` |
+| never while the screen is locked | a lock counts from `AboutToLock`, an unknown state counts as locked | `test_dockpreviews`, `test_dockpreviewslimits` |
 | never a window that forbids it | the bridge's `no_capture`, also checked when the picture arrives | `test_dockpreviews`, `test_dockpreviewslimits` |
 
-**KWin 6.3.6 (Debian 13) has no way for a window to forbid capture**, so `no_capture` is always false there and the
-last limit has nothing to act on until KWin gains `excludeFromCapture`. Not proved by any test: that a real KWin
-honours the grant and refuses without it (the screenshot effect needs OpenGL compositing, and it was only tried
-where there is no render device). As for
-every grant here, KWin also reads grant files in a person's own data folder, and a program of the same person that can
-load code into `taos-dock` gets what the dock is allowed.
+**KWin 6.3.6 (Debian 13) has no way for a window to forbid capture**: its source has no `excludeFromCapture` or
+anything like it, so `no_capture` is always false there and the last limit has nothing to act on until KWin gains one.
+A window KWin cannot picture (it closed, or KWin cancels) keeps its icon or its last picture; a refusal of the dock
+itself stops the asking until the panel is opened again.
+
+Tried by hand on a real KWin 6.3.6 in a virtual machine (software OpenGL):
+
+- The grant is honoured for the dock, also where `/opt/taos/shell` is the updater's link into `versions/` (KWin
+  follows links on both sides). Refused: a plain script, a copy of the program elsewhere, and the program left in an
+  older version folder. Without the grant file the dock is refused once for each opening and shows icons.
+- The grant covers the whole interface: a process that is the dock may also call `CaptureScreen`, `CaptureArea`,
+  `CaptureWorkspace`, `CaptureActiveScreen` and `CaptureActiveWindow`.
+- It is no boundary against the person's own programs. KWin also reads grant files in a person's own data folder, so
+  any program of theirs can write one for itself (tried: it was then answered), and one that can load code into
+  `taos-dock` gets what the dock is allowed.
+- Pictures are released when the panel closes, not overwritten: parts can stay in the dock's freed memory.
+
+The dock asks only while it has not yet heard of a lock: a request sent in the milliseconds before `AboutToLock`
+reaches it is answered, and the answer is thrown away.
 
 ## Screensaver program (`grants/my.taos.saver.desktop`)
 
