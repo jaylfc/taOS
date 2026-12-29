@@ -207,6 +207,6 @@ def test_sockets_follow_the_same_rule(ws_client, extra, opens):
         assert upstream.seen["ws"]["origin"] == f"http://127.0.0.1:{upstream.port}"
         return
     with pytest.raises(WebSocketDisconnect):
-        with client.websocket_connect("/apps/svc/socket", headers={**headers, **extra}) as ws:
-            ws.receive_text()
+        with client.websocket_connect("/apps/svc/socket", headers={**headers, **extra}):
+            pass  # reading here would hang, not fail, if the socket opened
     assert upstream.ws_hits == 0

@@ -139,7 +139,7 @@ class Upstream:
         self._server = uvicorn.Server(config)
         self._thread = threading.Thread(target=self._server.run, daemon=True)
         self._thread.start()
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 60  # a busy machine is slow to start it
         while not self._server.started:
             if time.monotonic() > deadline:
                 raise RuntimeError("fake upstream did not start")
