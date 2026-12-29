@@ -99,6 +99,34 @@ private:
     Client *m_c;
 };
 
+/// Memory (`/api/memory/*`, taosmd). Stats and settings are admin only, the session
+/// catalog is not. A store the controller does not have is null, never zero.
+class TAOSQT_EXPORT Memory
+{
+public:
+    explicit Memory(Client *c) : m_c(c) {}
+    Reply *capabilities() const; ///< -> {name, version, capabilities}
+    Reply *stats() const;        ///< -> {kg, archive, vector, crystals}
+    Reply *catalogStats() const; ///< -> {total_sessions, days_cataloged, last_split_date}
+    Reply *sessionsOn(const QString &date) const;
+    Reply *search(const QString &query) const;
+    Reply *session(int id) const; ///< -> the session and its archive_lines
+    Reply *index(const QJsonObject &what) const; ///< {date} or {start_date, end_date}
+    Reply *rebuild() const;
+    Reply *settings() const;
+    Reply *settingsSchema() const;
+    Reply *setSettings(const QJsonObject &changes) const;
+    Reply *model() const; ///< -> {model, supported}
+    Reply *setModel(const QString &model) const; ///< empty: the built-in default
+    Reply *endpoint() const;                     ///< -> {url, is_local, reachable, tier}
+    Reply *setEndpoint(const QString &url) const;
+    Reply *agentConfig(const QString &name) const;
+    Reply *setAgentConfig(const QString &name, const QJsonObject &config) const;
+
+private:
+    Client *m_c;
+};
+
 /// The keys providers use (`/api/secrets`, admin only). Write only: there is no read.
 /// `value` is a key: clear the field and the string once the call returns its Reply.
 class TAOSQT_EXPORT Secrets

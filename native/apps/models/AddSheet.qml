@@ -7,7 +7,7 @@ import Taos.Style 1.0
 
 // Add a provider: choose what it is, then its key and name. The key leaves the
 // field as soon as it is sent.
-Sheet {
+FormSheet {
     id: root
     objectName: "addSheet"
     property var engine

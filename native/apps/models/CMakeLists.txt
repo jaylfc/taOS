@@ -14,8 +14,8 @@ target_link_libraries(taos_models_engine PUBLIC taosqt Qt6::Core Qt6::Gui Qt6::Q
 set_target_properties(taos_models_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 set(TAOS_MODELS_QML Main.qml ComputersPage.qml OfflineModelPage.qml ProviderMark.qml ProviderList.qml
-  ProviderRow.qml ProviderPage.qml ModelList.qml CardGroup.qml CardRow.qml NoteCard.qml
-  Sheet.qml AddSheet.qml EditSheet.qml RemoveSheet.qml qmldir)
+  ProviderRow.qml ProviderPage.qml ModelList.qml
+  AddSheet.qml EditSheet.qml RemoveSheet.qml qmldir)
 # the Store's artwork for the services that have it (see ../store/assets/NOTICE)
 set(TAOS_MODELS_LOGO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../store/assets/icons)
 set(TAOS_MODELS_LOGOS ${TAOS_MODELS_LOGO_DIR}/openai.png ${TAOS_MODELS_LOGO_DIR}/deepseek.png
@@ -26,7 +26,7 @@ taos_add_native_app(
   COMMENT "Local models, cloud AI services, and the offline model"
   QML_MAIN Main.qml
   QML_FILES ComputersPage.qml OfflineModelPage.qml ProviderMark.qml ProviderList.qml ProviderRow.qml
-  ProviderPage.qml ModelList.qml CardGroup.qml CardRow.qml NoteCard.qml Sheet.qml AddSheet.qml
+  ProviderPage.qml ModelList.qml AddSheet.qml
   EditSheet.qml RemoveSheet.qml qmldir
   LIBS Qt6::Quick Qt6::QuickControls2 taos_models_engine)
 taos_apps_use_common(taos-models)
