@@ -4648,27 +4648,39 @@ a shell: a command is a key into the action registry
 there cannot run.
 
 - `GET /api/tasks/actions` lists what a routine can do: `id`, plain `name`,
-  `description`. Starting actions: `create_backup` (snapshot the data dir and
-  prune the oldest automatic snapshots) and `memory_index` (bring the memory
-  index up to date through the ingest pipeline's own embed step).
+  `description`. Starting actions: `create_backup` (snapshot the data dir; a
+  failed copy or a missing data folder ends the run as failed and names what
+  is missing, and older good snapshots are kept, never pruned on a failure)
+  and `memory_index` (re-index only what really lacks an index, in stable
+  pages, and record that it is done; it says so when there is nothing to do
+  or the memory service is not set up).
 - `GET /api/tasks` lists routines (optionally `?agent=`), each with
   `cannot_run` (true when its stored command has no action) and `last_result`
   (`{started_at, duration_ms, ok, reason}`, `ok` null while a run is open).
 - `POST /api/tasks` and `PUT /api/tasks/{id}` refuse an invalid schedule, an
   unknown timezone, and a command nobody can run, each with a plain reason
   (400). `PUT` also changes `agent_name` and answers 404 for an unknown id.
+  Changing the schedule, time zone, or the on switch recomputes the next run
+  in the same write.
 - `POST /api/tasks/{id}/run` runs the routine now, once, also when it is
   disabled; the schedule does not move and the result is recorded. A routine
-  that cannot run is refused (400) and never marked as run.
-- `GET /api/tasks/{id}/runs` returns the run history (oldest first).
+  that cannot run is refused (400) and never marked as run. A routine has one
+  run at a time, held in the database: a run now while one is open answers
+  409 with a plain sentence. A run left open by a restart is closed at start
+  as failed, "taOS restarted during this run".
+- `GET /api/tasks/{id}/runs` returns the run history, newest first, with
+  `limit` and `cursor` (a run id) to page through it.
 - Scheduling is wall-clock: each routine carries a `timezone` (IANA name,
   default UTC), and the next due instant is computed in that zone, so a
   routine stays right across both changes of the clock.
 - Presets (`GET /api/tasks/presets`, `POST /api/tasks/presets/{id}/apply`)
   offer only commands that can run. Applying one twice for one agent changes
-  nothing the second time and says so (`already_applied`). Existing database
-  rows that hold an old, unrunnable command stay in the database and are
-  shown as "cannot run"; they are never marked as run.
+  nothing the second time and says so (`already_applied`); applying one skips
+  tasks that cannot run and says so (`skipped_cannot_run`). On an existing
+  install a default preset is replaced only while the stored tasks are
+  exactly the old default (an edited one stays). Existing database rows that
+  hold an old, unrunnable command stay in the database and are shown as
+  "cannot run"; they are never marked as run.
 
 The tick loop claims a due routine and opens its run row in one transaction
 (the claim stops a double run), then records the outcome; two ticks racing

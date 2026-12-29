@@ -10,12 +10,21 @@ import logging
 import os
 import shutil
 import time
+import uuid
 from pathlib import Path
 from typing import Optional
 
 logger = logging.getLogger(__name__)
 
 _EXCLUDE = {"models", "workspace", "data-backups"}
+
+
+class SnapshotError(RuntimeError):
+    """A backup could not be made: the data folder is missing, or a copy failed.
+
+    Raised by snapshot_data_dir_strict so a routine reports "failed" with the
+    plain reason instead of logging a failed copy and going on.
+    """
 
 
 def _harden_perms(root: Path) -> None:
@@ -85,4 +94,49 @@ def snapshot_data_dir(data_dir: Path, prefix: str = "pre-switch") -> Optional[Pa
     # Tighten copied contents — copytree/copy2 preserved their source modes.
     _harden_perms(dest)
     logger.info("snapshot_data_dir: backed up data/ to %s", dest)
+    return dest
+
+
+def snapshot_data_dir_strict(data_dir: Path, prefix: str = "auto") -> Path:
+    """Copy data_dir into data-backups/{prefix}-<ts>-<uniq>/, skipping _EXCLUDE.
+
+    The honest counterpart of snapshot_data_dir for a scheduled routine: a
+    missing data folder, or any copy failure, raises SnapshotError naming what
+    is missing or failed, so the run is recorded "failed" instead of "ok".
+    The destination name carries a unique suffix, so two backups taken in the
+    same wall-clock second never write into one folder.
+
+    Security is identical to snapshot_data_dir: owner-only (0o700), symlinks
+    preserved as links and never dereferenced.
+    """
+    if not data_dir.exists():
+        raise SnapshotError(f"the data folder {data_dir} does not exist")
+    ts = time.strftime("%Y%m%dT%H%M%S", time.gmtime())
+    backups_root = data_dir / "data-backups"
+    backups_root.mkdir(parents=True, exist_ok=True)
+    dest = backups_root / f"{prefix}-{ts}-{uuid.uuid4().hex[:8]}"
+    dest.mkdir(parents=True, exist_ok=False)
+    for d in (backups_root, dest):
+        try:
+            os.chmod(d, 0o700)
+        except OSError:
+            pass  # non-POSIX / no perms, best effort
+    failed: list[str] = []
+    for entry in data_dir.iterdir():
+        if entry.name in _EXCLUDE:
+            continue
+        try:
+            if entry.is_symlink():
+                os.symlink(os.readlink(entry), dest / entry.name)
+            elif entry.is_dir():
+                shutil.copytree(entry, dest / entry.name, dirs_exist_ok=True, symlinks=True)
+            else:
+                shutil.copy2(entry, dest / entry.name, follow_symlinks=False)
+        except OSError as exc:
+            failed.append(f"{entry.name}: {exc}")
+    _harden_perms(dest)
+    if failed:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise SnapshotError("the backup copy failed for: " + "; ".join(failed))
+    logger.info("snapshot_data_dir_strict: backed up data/ to %s", dest)
     return dest

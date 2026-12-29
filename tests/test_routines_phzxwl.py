@@ -447,18 +447,17 @@ async def test_old_database_with_old_presets_starts_and_shows_cannot_run(tmp_pat
         second = TaskScheduler(db_path)
         await second.init()
         await second.close()
-        # Presets still readable. The OLD presets (with commands nobody can
-        # run) say they cannot run; the new ones offered by a fresh database
-        # can. An existing database keeps its old preset rows untouched.
+        # Presets still readable. tsk-phzxwl repair 6: the OLD preset rows (exactly
+        # the old default, commands nobody can run) are REPLACED on open, so no
+        # preset offers a command that cannot run any more. The legacy task ROWS
+        # above still stay, shown "cannot run" (card point 2, unchanged). The new
+        # runnable defaults are offered.
         presets = await store.get_presets()
         by_name = {p["name"]: p for p in presets}
         assert "Daily Memory Maintenance" in by_name
-        assert "Health Checks" in by_name
-        assert by_name["Daily Memory Maintenance"]["can_run_all"] is False
-        assert by_name["Health Checks"]["can_run_all"] is False
+        assert by_name["Daily Memory Maintenance"]["can_run_all"] is True
+        assert "Health Checks" not in by_name  # the old curl preset has no runnable replacement
         for p in presets:
-            if p["name"] in ("Daily Memory Maintenance", "Health Checks"):
-                continue
             assert p["can_run_all"] is True
     finally:
         await store.close()

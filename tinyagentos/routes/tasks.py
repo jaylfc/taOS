@@ -130,6 +130,7 @@ async def apply_preset(request: Request, preset_id: int, body: PresetApply):
         "status": "applied",
         "tasks_created": result["tasks_created"],
         "skipped": result["skipped"],
+        "skipped_cannot_run": result.get("skipped_cannot_run", 0),
         "already_applied": result["already_applied"],
     }
 
@@ -190,23 +191,33 @@ async def toggle_task(request: Request, task_id: int):
 
 
 @router.get("/api/tasks/{task_id}/runs")
-async def list_task_runs(request: Request, task_id: int):
-    """The result of each run: when, how long, ok or failed, the reason."""
+async def list_task_runs(request: Request, task_id: int, limit: int | None = None,
+                         cursor: int | None = None):
+    """The result of each run: when, how long, ok or failed, the reason.
+
+    Newest first; *limit* caps the page and *cursor* (a run id) returns only
+    the runs older than it, so the desktop can page through the history.
+    """
     scheduler = request.app.state.scheduler
     task = await scheduler.get_task(task_id)
     if task is None:
         return JSONResponse({"error": "Task not found"}, status_code=404)
-    return await scheduler.list_runs(task_id)
+    return await scheduler.list_runs(task_id, limit=limit, cursor=cursor)
 
 
 @router.post("/api/tasks/{task_id}/run")
 async def run_task(request: Request, task_id: int):
     """Run the routine now, once, also when it is off. The schedule does not
-    move; the result is recorded."""
+    move; the result is recorded. While the routine already has a run open,
+    the answer is 409 with a plain sentence: one run at a time, held in the
+    database, never stacked."""
     scheduler = request.app.state.scheduler
     task = await scheduler.get_task(task_id)
     if task is None:
         return JSONResponse({"error": "Task not found"}, status_code=404)
     if not is_dispatchable(task["command"]):
         return _bad_command(task["command"])
-    return await run_task_now(request.app.state, task_id)
+    outcome = await run_task_now(request.app.state, task_id)
+    if outcome.get("status") == "already_running":
+        return JSONResponse({"error": outcome["reason"]}, status_code=409)
+    return outcome

@@ -4,15 +4,20 @@ A stored command is NEVER run in a shell. The runner dispatches only through
 this registry; a command that is not an action here cannot run. Rows that
 hold such a command stay in the database, are shown "cannot run", and are
 never marked as run.
+
+A handler that cannot do its thing raises: the runner records the run as
+failed with the plain reason. A handler never returns a silent success for
+work it did not do (tsk-phzxwl repair 3).
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import shutil
 from dataclasses import dataclass
 from typing import Awaitable, Callable
 
-from tinyagentos.data_snapshot import snapshot_data_dir
+from tinyagentos.data_snapshot import snapshot_data_dir_strict
 
 logger = logging.getLogger(__name__)
 
@@ -29,9 +34,15 @@ class RoutineAction:
 
 async def _run_backup(app_state) -> None:
     """Snapshot the data dir with the "auto" prefix, then prune old auto
-    snapshots down to the most recent _AUTO_BACKUP_KEEP."""
+    snapshots down to the most recent _AUTO_BACKUP_KEEP.
+
+    The copy runs off the event loop (asyncio.to_thread): a large data dir
+    must not stall the server. A missing data folder or a failed copy raises
+    SnapshotError, so the run is recorded "failed" naming what is missing;
+    older good backups are only pruned after a SUCCESSFUL snapshot.
+    """
     data_dir = app_state.data_dir
-    backup_path = snapshot_data_dir(data_dir, prefix="auto")
+    backup_path = await asyncio.to_thread(snapshot_data_dir_strict, data_dir, "auto")
     logger.info("scheduled backup: created %s", backup_path)
 
     backups_root = data_dir / "data-backups"
@@ -48,23 +59,17 @@ async def _run_backup(app_state) -> None:
 
 
 async def _run_memory_index(app_state) -> None:
-    """Bring the memory index up to date through the embed step the product
-    already has: re-embed every knowledge item that is not in the ready
-    state, via the ingest pipeline's own embed call. Never a shell, never a
-    second embedding path."""
+    """Bring the memory index up to date through the ingest pipeline's own
+    embed step. Raises when the memory service is not set up or a chunk
+    failed, so the run is recorded "failed", never a silent "ok"."""
+    from tinyagentos.memory_index import reindex_unindexed_pipeline
+
     pipeline = getattr(app_state, "ingest_pipeline", None)
-    store = getattr(app_state, "knowledge_store", None)
-    if pipeline is None or store is None:
-        raise RuntimeError("the memory index service is not available")
-    items = await store.list_items(limit=1000)
-    stale = [it for it in items if it.get("status") != "ready"]
-    failures = 0
-    for item in stale:
-        failures += await pipeline._embed(
-            item["id"], item.get("title") or "", item.get("content") or ""
-        )
-    if failures:
-        raise RuntimeError(f"{failures} chunk(s) failed to embed")
+    if pipeline is None:
+        raise RuntimeError("the memory service is not set up")
+    out = await reindex_unindexed_pipeline(pipeline)
+    if out["status"] != "ok":
+        raise RuntimeError(out["reason"])
 
 
 ACTIONS: dict[str, RoutineAction] = {

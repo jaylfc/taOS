@@ -13,6 +13,8 @@ from croniter import croniter
 
 from tinyagentos.base_store import BaseStore
 from tinyagentos.scheduler.routine_actions import is_dispatchable
+from tinyagentos.scheduler.task_presets import apply_preset as _apply_preset
+from tinyagentos.scheduler.task_presets import seed_presets as _seed_presets
 from tinyagentos.scheduler.task_schema import DEFAULT_PRESETS, SCHEDULER_SCHEMA
 
 _TASK_FIELDS = (
@@ -44,12 +46,9 @@ class TaskScheduler(BaseStore):
             await self._db.execute(
                 "ALTER TABLE scheduled_tasks ADD COLUMN last_started_at INTEGER")
         await self._db.commit()
-        # Seed default presets (INSERT OR IGNORE keeps an edited preset stable).
-        for preset in DEFAULT_PRESETS:
-            await self._db.execute(
-                "INSERT OR IGNORE INTO task_presets (name, description, tasks) VALUES (?, ?, ?)",
-                (preset["name"], preset["description"], json.dumps(preset["tasks"])),
-            )
+        # Seed the default presets, replacing an old-default preset row (the
+        # commands nobody can run) while an edited one stays (task_presets.py).
+        await _seed_presets(self._db, DEFAULT_PRESETS)
         await self._db.commit()
 
     # -- rows ---------------------------------------------------------------
@@ -59,10 +58,11 @@ class TaskScheduler(BaseStore):
         description: str = "", timezone: str = "",
     ) -> int:
         now = int(time.time())
+        next_run = self.next_after({"schedule": schedule, "timezone": timezone or ""}, now)
         cursor = await self._db.execute(
             "INSERT INTO scheduled_tasks (name, agent_name, schedule, command,"
-            " description, created_at, timezone) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (name, agent_name, schedule, command, description, now, timezone or ""),
+            " description, created_at, timezone, next_run) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (name, agent_name, schedule, command, description, now, timezone or "", next_run),
         )
         await self._db.commit()
         return cursor.lastrowid
@@ -106,13 +106,24 @@ class TaskScheduler(BaseStore):
             params.append(int(kwargs["enabled"]))
         if not sets:
             return False
+        # schedule/timezone/enabled changes make any stored next_run stale:
+        # recompute it in the SAME write (tsk-phzxwl repair 7).
+        recompute = bool({"schedule", "timezone", "enabled"} & kwargs.keys())
 
         async def work():
             cursor = await self._db.execute(
                 f"UPDATE scheduled_tasks SET {', '.join(sets)} WHERE id = ?",
                 (*params, task_id),
             )
-            return cursor.rowcount > 0
+            if cursor.rowcount == 0:
+                return False
+            if recompute:
+                task = await self.get_task(task_id)
+                await self._db.execute(
+                    "UPDATE scheduled_tasks SET next_run = ? WHERE id = ?",
+                    (self.next_after(task, time.time()), task_id),
+                )
+            return True
 
         return bool(await self._immediate_write(work, what="task update"))
 
@@ -158,27 +169,41 @@ class TaskScheduler(BaseStore):
             for r in rows
         }
 
-    async def list_runs(self, task_id: int) -> list[dict]:
-        async with self._db.execute(
-            "SELECT id, task_id, started_at, duration_ms, ok, reason FROM task_runs "
-            "WHERE task_id = ? ORDER BY id", (task_id,)
-        ) as cursor:
+    async def list_runs(self, task_id: int, limit: int | None = None,
+                        cursor: int | None = None) -> list[dict]:
+        """The run history, newest first; *limit* caps it, *cursor* pages older."""
+        sql = ("SELECT id, task_id, started_at, duration_ms, ok, reason FROM task_runs "
+               "WHERE task_id = ?")
+        params: list = [task_id]
+        if cursor is not None:
+            sql += " AND id < ?"
+            params.append(cursor)
+        sql += " ORDER BY id DESC"
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(limit)
+        async with self._db.execute(sql, params) as cur:
             return [
                 {"id": r[0], "task_id": r[1], "started_at": r[2],
                  "duration_ms": r[3], "ok": (None if r[4] is None else bool(r[4])),
                  "reason": r[5] or ""}
-                for r in await cursor.fetchall()
+                for r in await cur.fetchall()
             ]
 
     async def claim_run(self, task_id: int, prev_last_run, run_ts: int, next_run: int) -> int | None:
         """Atomically claim a due instant AND open its run row in ONE
-        transaction, so the claim that stops a double run and the history of
-        that run are never apart (lead lesson: history sits in the same
-        transaction as the change). Guarded on the previous last_run still
-        matching, so two concurrent ticks racing on the same due instant
-        cannot both fire it (the loser's UPDATE matches zero rows). Returns
-        the new run id, or None when the claim was lost."""
+        transaction (lead lesson: history sits in the same transaction as the
+        change). Guarded on the previous last_run still matching, so two
+        concurrent ticks cannot both fire a due instant; also refuses while a
+        run is already open (ok IS NULL), so a tick never stacks a second run.
+        Returns the new run id, or None when the claim was lost or one is open."""
         async def work():
+            open_row = await self._db.execute(
+                "SELECT 1 FROM task_runs WHERE task_id = ? AND ok IS NULL LIMIT 1",
+                (task_id,),
+            )
+            if await open_row.fetchone():
+                return None  # a run is already open: the database holds the lock
             cursor = await self._db.execute(
                 "UPDATE scheduled_tasks SET last_run = ?, next_run = ?, "
                 "last_started_at = ? "
@@ -267,33 +292,6 @@ class TaskScheduler(BaseStore):
         return out
 
     async def apply_preset(self, preset_id: int, agent_name: str) -> dict:
-        """Apply a preset to one agent. Applying it twice changes nothing the
-        second time: a task that already exists for that agent (same name,
-        schedule and command) is skipped, and the answer says so."""
-        async with self._db.execute(
-            "SELECT tasks FROM task_presets WHERE id = ?", (preset_id,)
-        ) as cursor:
-            row = await cursor.fetchone()
-        if not row:
-            return {"preset_found": False, "tasks_created": 0, "skipped": 0}
-        tasks = json.loads(row[0])
-        existing = {
-            (t["name"], t["schedule"], t["command"])
-            for t in await self.list_tasks(agent_name=agent_name)
-        }
-        created = 0
-        skipped = 0
-        for task in tasks:
-            key = (task["name"], task["schedule"], task.get("command", ""))
-            if key in existing:
-                skipped += 1
-                continue
-            await self.add_task(
-                task["name"], task["schedule"], task.get("command", ""),
-                agent_name, task.get("description", ""),
-            )
-            created += 1
-        return {
-            "preset_found": True, "tasks_created": created, "skipped": skipped,
-            "already_applied": created == 0 and skipped > 0,
-        }
+        """Apply a preset to one agent, skipping tasks that cannot run. The
+        body lives in task_presets.py (the skip and old-default rules)."""
+        return await _apply_preset(self, preset_id, agent_name)
