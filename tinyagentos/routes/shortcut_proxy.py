@@ -22,7 +22,7 @@ from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES
 
 from tinyagentos.shortcuts.tickets import validate_ticket, _GLOBAL_JTI_TRACKER
 from tinyagentos.cluster.worker_registry import get_local_worker
-from tinyagentos.proxy_http_client import new_proxy_client
+from tinyagentos.proxy_http_client import HOP_BY_HOP_HEADERS, new_proxy_client
 
 logger = logging.getLogger(__name__)
 
@@ -77,17 +77,7 @@ def _scope_to_path(scope: str, agent_id: str, shortcut_idx: int) -> str:
 # Proxy helpers — Task 17: basic HTTP forward
 # ---------------------------------------------------------------------------
 
-# Hop-by-hop headers that must not be forwarded (RFC 2616 §13.5.1).
-_HOP_BY_HOP_PROXY = frozenset({
-    "connection",
-    "keep-alive",
-    "proxy-authorization",
-    "te",
-    "trailer",
-    "transfer-encoding",
-    "upgrade",
-    "host",
-})
+_HOP_BY_HOP_PROXY = HOP_BY_HOP_HEADERS  # never forwarded (RFC 2616 13.5.1)
 
 # Controller cookies that must not leak to upstream containers. Imported from
 # the one shared set rather than restated here: this list named two of the five

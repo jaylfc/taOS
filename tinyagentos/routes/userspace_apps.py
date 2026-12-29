@@ -19,7 +19,7 @@ from starlette.background import BackgroundTask
 from tinyagentos.auth_context import require_admin
 from tinyagentos.code_analyzer import analyze_app_source, has_critical
 from tinyagentos.middleware.upload_body_limit import register_upload_cap
-from tinyagentos.proxy_http_client import new_proxy_client
+from tinyagentos.proxy_http_client import HOP_BY_HOP_HEADERS, new_proxy_client
 from tinyagentos.safe_archive import put_in_place, staging_dir
 from tinyagentos.userspace.broker import handle_capability, GATED_CAPS
 from tinyagentos.userspace.capabilities import capability_ceiling, default_provenance_for_trust
@@ -510,10 +510,7 @@ async def serve_bundle(request: Request, app_id: str, path: str):
 # cookie this origin issues is scrubbed out of Cookie -- an untrusted
 # container-app backend must never see the controller session credential, nor
 # the CSRF token that proves same-origin for this host.
-_PROXY_HOP_BY_HOP = frozenset({
-    "connection", "keep-alive", "proxy-authorization", "te",
-    "trailer", "transfer-encoding", "upgrade", "host",
-})
+_PROXY_HOP_BY_HOP = HOP_BY_HOP_HEADERS
 _PROXY_SENSITIVE_HEADERS = frozenset({"authorization"})
 _PROXY_STRIPPED_COOKIES = TAOS_ISSUED_COOKIES
 

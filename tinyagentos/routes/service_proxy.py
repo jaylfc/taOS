@@ -25,7 +25,7 @@ from starlette.background import BackgroundTask
 
 from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES
 from tinyagentos.origin_check import desktop_origin_ok
-from tinyagentos.proxy_http_client import new_proxy_client
+from tinyagentos.proxy_http_client import HOP_BY_HOP_HEADERS, new_proxy_client
 from tinyagentos.routes.service_proxy_rewrite import (
     APP_REFERRER_POLICY,
     MAX_REWRITE_BYTES,
@@ -62,18 +62,7 @@ def verify_same_origin(request: Request) -> None:
 
 router = APIRouter()
 
-# Hop-by-hop headers must not be forwarded between proxy and upstream/client.
-# RFC 2616 §13.5.1 + Proxy-Authorization added per security best practice.
-_HOP_BY_HOP = frozenset({
-    "connection",
-    "keep-alive",
-    "proxy-authorization",
-    "te",
-    "trailer",
-    "transfer-encoding",
-    "upgrade",
-    "host",
-})
+_HOP_BY_HOP = HOP_BY_HOP_HEADERS
 
 # Controller-scoped credentials must never leak to the upstream service
 # container. Every cookie this origin issues is stripped out of Cookie;
