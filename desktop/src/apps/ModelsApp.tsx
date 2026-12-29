@@ -16,6 +16,7 @@ import { useComputers, machineName } from "@/lib/machines";
 import { withCsrf } from "@/lib/csrf";
 import { getApp } from "@/registry/app-registry";
 import { openAndShow } from "@/lib/open-and-show";
+import { useProcessStore } from "@/stores/process-store";
 import { CloudServicesPage, ProviderDetailPanel } from "./models/CloudServicesPage";
 import { AddProviderDialog } from "./models/AddProviderDialog";
 import { DownloadsSection } from "./models/DownloadsSection";
@@ -64,6 +65,8 @@ export function ModelsApp({
 }) {
   const computers = useComputers();
   const controllerName = machineName({ is_controller: true }, computers);
+
+  const openWindow = useProcessStore((s) => s.openWindow);
 
   const [page, setPage] = useState<ModelsPageId>(initialPage);
   // Providers opened again: show its page without losing what this window holds.
@@ -422,7 +425,7 @@ export function ModelsApp({
                 variant="outline"
                 onClick={() => {
                   const app = getApp("cluster");
-                  if (app) openAndShow("cluster", app.defaultSize);
+                  if (app) openAndShow(openWindow, "cluster", app.defaultSize);
                 }}
               >
                 <Cpu size={13} />
