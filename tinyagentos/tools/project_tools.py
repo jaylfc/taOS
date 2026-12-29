@@ -118,7 +118,8 @@ async def execute_list_tasks(args: dict, request: Request) -> dict:
     store = request.app.state.project_task_store
     rows = await store.list_tasks(project_id, status=status or None)
     tasks = [
-        {"task_id": t.get("id"), "title": t.get("title"), "status": t.get("status")}
+        {"task_id": t.get("id"), "title": t.get("title"), "status": t.get("status"),
+         "status_note": t.get("status_note", "")}
         for t in rows
     ]
     return {"ok": True, "tasks": tasks, "count": len(tasks)}
