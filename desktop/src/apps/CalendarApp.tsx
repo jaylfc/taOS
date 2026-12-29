@@ -53,6 +53,11 @@ export function CalendarApp({ windowId: _windowId }: { windowId: string }) {
     if (writes.moved) setOpen((now) => (now?.key !== writes.moved!.from ? now : writes.moved!.to ? { ...now, key: writes.moved!.to } : null));
   }, [writes.moved]);
 
+  // what was focused may be gone after a change (a deleted event): keys must still reach the app
+  useEffect(() => {
+    if (writes.notice && document.activeElement === document.body) root.current?.focus({ preventScroll: true });
+  }, [writes.notice, data.events]);
+
   const close = () => {
     setOpen(null);
     const back = opener.current;
@@ -96,7 +101,7 @@ export function CalendarApp({ windowId: _windowId }: { windowId: string }) {
     else if (e.altKey || ((e.ctrlKey || e.metaKey) && key !== "n")) return;
     else if (key === "n" || key === "c") actions.create();
     else if (VIEW_KEYS[key] && !compact) data.setView(VIEW_KEYS[key]!);
-    else if (open) return;
+    else if (openEvent) return;
     else if (key === "t") data.goToday();
     else if (key === "arrowleft") data.step(-1);
     else if (key === "arrowright") data.step(1);
@@ -157,7 +162,7 @@ export function CalendarApp({ windowId: _windowId }: { windowId: string }) {
         <EventDetails
           event={openEvent}
           calendar={data.calendars.find((c) => c.id === openEvent.calendar_id)}
-          anchor={open!.anchor} root={root} compact={compact} saving={writes.saving}
+          anchor={open!.anchor} root={root} compact={compact} saving={writes.saving} covered={!!writes.question}
           onReschedule={(when) => writes.reschedule(open!.key, when)}
           onNextWeek={() => writes.nextWeek(open!.key)}
           onEdit={() => actions.edit(open!.key)}

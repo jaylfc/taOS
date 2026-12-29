@@ -22,6 +22,8 @@ interface Props {
   root: RefObject<HTMLElement | null>;
   compact: boolean;
   saving: boolean;
+  /** A question lies over it: Escape is the question's. */
+  covered: boolean;
   onReschedule: (when: { date: string; start: string; end: string; version: number }) => string;
   onNextWeek: () => void;
   onEdit: () => void;
@@ -69,10 +71,10 @@ export function EventDetails(p: Props) {
   }
 
   const close = useRef(p.onClose);
-  close.current = p.onClose;
+  close.current = p.covered ? () => {} : p.onClose;
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key !== "Escape" || ev.isComposing) return;
+      if (ev.key !== "Escape" || ev.isComposing || document.querySelector("[role='menu']")) return;
       ev.preventDefault();
       ev.stopPropagation();
       close.current();

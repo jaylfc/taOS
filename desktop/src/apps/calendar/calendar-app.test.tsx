@@ -216,6 +216,50 @@ describe("writing", () => {
     expect(items).toEqual(["Open", "Edit", "Move to next week", "Delete"]);
   });
 
+  it("keeps the keys after an event is deleted", async () => {
+    const engine = seeded();
+    app();
+    const event = await block();
+    event.focus();
+    fireEvent.keyDown(event, { key: "Delete" });
+    await screen.findByText('Deleted "Design sync".');
+    await waitFor(() => expect(document.activeElement).toBe(app_()));
+    fireEvent.keyDown(document.activeElement!, { key: "z", ctrlKey: true });
+    await screen.findByText('Undone: "Design sync".');
+    expect(engine.events[0]!.deleted).toBe(false);
+  });
+
+  it("opens only the menu on a long press, and the details on a tap", async () => {
+    seeded();
+    app();
+    const event = await block();
+    const finger = { pointerType: "touch", button: 0, clientX: 5, clientY: 5 };
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    fireEvent.pointerDown(event, finger);
+    act(() => void vi.advanceTimersByTime(600));
+    fireEvent.pointerUp(event, finger);
+    fireEvent.click(event, { detail: 1 });
+    expect(screen.getAllByRole("menuitem")).toHaveLength(4);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.pointerDown(event, finger);
+    fireEvent.pointerUp(event, finger);
+    fireEvent.click(event, { detail: 1 });
+    expect(screen.getByRole("dialog", { name: "Design sync" })).toBeInTheDocument();
+  });
+
+  it("closes only the question on Escape, not the event under it", async () => {
+    seeded([timed("evt-up", "Stand-up", "2026-12-29", "09:00", "09:30", {
+      rrule: "FREQ=DAILY", recurrence_id: "2026-12-29T09:00:00+00:00",
+    })]);
+    app();
+    fireEvent.click(await screen.findByTestId("cal-event-evt-up.20261229"));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Stand-up" })).getByRole("button", { name: "Delete" }));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Delete a repeating event" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Stand-up" })).toBeInTheDocument();
+  });
+
   it("asks which ones when a repeating event is changed", async () => {
     const series = () => timed("evt-up", "Stand-up", "2026-12-29", "09:00", "09:30", {
       rrule: "FREQ=DAILY", recurrence_id: "2026-12-29T09:00:00+00:00",

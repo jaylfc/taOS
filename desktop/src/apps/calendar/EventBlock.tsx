@@ -1,4 +1,4 @@
-import type { CSSProperties, KeyboardEvent } from "react";
+import { useRef, type CSSProperties, type KeyboardEvent } from "react";
 import { FOCUS_INSET } from "@/components/look/styles";
 import { cn } from "@/lib/utils";
 import type { Block } from "./grid-model";
@@ -18,6 +18,7 @@ interface Props {
 
 export function EventBlock({ block, rowHeight, selected, narrow, actions, drag, onMove, onResize }: Props) {
   const menu = useEventMenu(block.key, actions);
+  const finger = useRef(false);
   const moving = drag.drag?.seg === block.seg && drag.drag.moved ? drag.drag : null;
   const top = (block.top + (moving?.mode === "move" ? moving.rows : 0)) * rowHeight;
   const length = block.length + (moving?.mode === "resize" ? moving.rows : 0);
@@ -56,11 +57,11 @@ export function EventBlock({ block, rowHeight, selected, narrow, actions, drag, 
         aria-pressed={selected}
         aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Alt+Shift+ArrowDown Delete"
         onKeyDown={onKeyDown}
-        // a click that no pointer made (screen reader, program) opens it too
-        onClick={(e) => { if (e.detail === 0) actions.open(block.key, e.currentTarget); }}
-        onPointerDown={drag.start(block, "move")}
+        // a mouse opens through the drag; a finger, a screen reader or a program through the click
+        onClick={(e) => { if (e.detail === 0 || finger.current) actions.open(block.key, e.currentTarget); }}
+        onPointerDown={(e) => { finger.current = e.pointerType === "touch"; drag.start(block, "move")(e); }}
         onPointerMove={drag.move}
-        onPointerUp={(e) => { if (e.pointerType === "touch") actions.open(block.key, e.currentTarget); else drag.end(); }}
+        onPointerUp={drag.end}
         onPointerCancel={drag.cancel}
         onDoubleClick={(e) => e.stopPropagation()}
         style={toneStyle(block.tone, selected ? 38 : 22)}
