@@ -21,6 +21,8 @@ const HIDDEN: [string, string, string][] = [
   ["quoted twice, quote inside", `${B}"token${B}": ${B}"a${B}${B}${B}"${V}${B}"`, `${B}"token${B}": ${B}"[hidden]${B}"`],
   ["name in brackets", `env["${PW.toUpperCase()}"] = "${V}"`, `env["${PW.toUpperCase()}"] = "[hidden]"`],
   ["prefixed name", `db_${PW}: ${W}`, `db_${PW}: [hidden]`],
+  ["joined name", `{"client${"Secret"}": "${V}"}`, `{"client${"Secret"}": "[hidden]"}`],
+  ["joined name, bare", `access${"Token"}=${W}`, `access${"Token"}=[hidden]`],
   ["prefixed, quoted", `{"client_secret": "${V}"}`, `{"client_secret": "[hidden]"}`],
   ["arrow", `'api_key' => '${V}'`, `'api_key' => '[hidden]'`],
   ["walrus", `token := "${V}"`, `token := "[hidden]"`],

@@ -71,9 +71,9 @@ const WHOLE = new RegExp(
   + "|\\bxox[abprs]-[A-Za-z0-9\\-]{10,}|\\bAKIA[0-9A-Z]{16}\\b"
   + "|\\beyJ[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{4,}"
   + "|(?<=[Bb]earer )[A-Za-z0-9._\\-]{12,}", "g");
-// A secret's name, also at the end of a longer one (db_password), then what joins
+// A secret's name, also at the end of a longer one (db_password, clientSecret), then what joins
 // it to its value. The name may be quoted, also inside text quoted once more (\").
-const NAME = /(?<![a-z0-9])(?:password|passwd|passphrase|secret|token|api[_ -]?key)/;
+const NAME = /(?:password|passwd|passphrase|secret|token|api[_ -]?key)/;
 const JOIN = /(?:(?:\\*["'`])?\]?\s*(?::=|=>|[:=])\s*|\s+is\s+)(?:[rbuf]{1,2}(?=["']))?/;
 /** A quoted value goes whole, spaces too, up to the same quote, or to the end of
  *  the line when it never closes. A bare one ends at a space or a mark. */
