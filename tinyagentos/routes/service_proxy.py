@@ -14,9 +14,9 @@ fit an app's own forms, so unsafe methods must come from this origin instead.
 """
 from __future__ import annotations
 
-import logging
-
 import codecs
+import logging
+import re
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -25,7 +25,7 @@ from starlette.background import BackgroundTask
 
 from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES
 from tinyagentos.issued_cookies import strip_taos_cookies as _strip_taos_cookies
-from tinyagentos.origin_check import desktop_origin_ok
+from tinyagentos.origin_check import from_this_controller, same_origin_request
 from tinyagentos.proxy_http_client import HOP_BY_HOP_HEADERS, as_received, new_proxy_client
 from tinyagentos.routes.service_proxy_rewrite import (
     APP_REFERRER_POLICY,
@@ -46,18 +46,17 @@ def verify_same_origin(request: Request) -> None:
     """Refuse a state-changing request a browser sent from another origin.
 
     Stands in for the double-submit CSRF token on this router: an app's own
-    form or fetch cannot carry taOS's X-CSRF-Token header, but the browser
-    always names the origin of a POST. A missing Origin and Sec-Fetch-Site
-    means no browser sent it (an agent or script with its own credential).
+    form or fetch cannot carry taOS's X-CSRF-Token header. The rule is in
+    ``origin_check.same_origin_request``. It guards the session cookie, the
+    one credential a browser adds by itself; a caller signed in by a token
+    (desktop shell, phone bridge, script, agent) put it there on purpose and
+    is not asked for browser headers.
     """
     if request.method in _SAFE_METHODS:
         return
-    if request.headers.get("origin") is not None:
-        if not desktop_origin_ok(request):
-            raise HTTPException(status_code=403, detail="cross-origin request refused")
+    if getattr(request.state, "via", None) in ("local_token", "agent_token"):
         return
-    site = request.headers.get("sec-fetch-site")
-    if site and site not in ("same-origin", "none"):
+    if not same_origin_request(request):
         raise HTTPException(status_code=403, detail="cross-origin request refused")
 
 
@@ -134,21 +133,28 @@ def _upstream_headers(request: Request, prefix: str, upstream_base: str, ui_path
     # Tell the app where it is mounted; apps that honour this build correct URLs.
     headers["x-forwarded-prefix"] = prefix
     headers["x-script-name"] = prefix
-    # The browser's origin was checked above; the app sees a request from
-    # itself, so its own cross-site checks (Django, qBittorrent ...) pass.
-    if request.headers.get("origin") is not None:
-        headers["origin"] = upstream_base
+    # A request from this controller looks to the app like one from itself, so
+    # its own cross-site checks (Django, qBittorrent ...) pass. Any other
+    # origin is shown to the app as it is, reads included: they are let
+    # through above, and the app's own check must still be able to refuse.
+    origin = request.headers.get("origin")
+    if origin is not None:
+        headers["origin"] = upstream_base if from_this_controller(request, origin) else origin
     referer = request.headers.get("referer", "")
-    marker = referer.find(prefix + "/")
-    if marker != -1 and _is_own_origin(request, referer[:marker]):
-        headers["referer"] = upstream_base + ui_path + referer[marker + len(prefix):]
+    if referer and not from_this_controller(request, _origin_of(referer)):
+        headers["referer"] = referer
+    else:
+        # Ours: this app's page is translated, any other page is left out.
+        page = referer[len(_origin_of(referer)):]
+        if page.startswith(prefix + "/"):
+            headers["referer"] = upstream_base + ui_path + page[len(prefix):]
     return headers
 
 
-def _is_own_origin(request: Request, origin: str) -> bool:
-    """True when *origin* (``scheme://host[:port]``) is the host the browser addressed."""
-    host = request.headers.get("host", "")
-    return bool(host) and "://" in origin and origin.split("://", 1)[1].lower() == host.lower()
+def _origin_of(url: str) -> str:
+    """``scheme://host[:port]`` of *url*, exactly as written."""
+    match = re.match(r"[^/?#]*//[^/?#]*", url)
+    return match.group(0) if match else ""
 
 
 def _response_headers(upstream_resp, prefix: str, upstream_base: str, ui_path: str,

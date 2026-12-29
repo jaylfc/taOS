@@ -11,7 +11,7 @@ import fcntl
 import termios
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from tinyagentos.origin_check import desktop_origin_ok as _desktop_origin_ok
+from tinyagentos.origin_check import same_origin_request
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -98,7 +98,7 @@ async def _terminal_caller(websocket: WebSocket) -> str | None:
         # header on a WebSocket, and neither path reads the cookie.
         if not websocket.cookies.get("taos_session"):
             return None
-        if not _desktop_origin_ok(websocket):
+        if not same_origin_request(websocket):
             return None
         user_id = _ws_session_user_id(websocket)
         if not user_id:

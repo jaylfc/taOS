@@ -3,7 +3,8 @@
 The HTTP auth middleware never sees a WebSocket handshake, so this route
 checks the caller itself before it accepts and before it dials the app: a
 valid ``taos_session`` cookie (bound to the browser's User-Agent, as for
-HTTP) and an Origin that is this controller (a page on another port of the
+HTTP) and a request from this controller's own origin, by the same rule as
+writes (``origin_check.same_origin_request``; a page on another port of the
 same host is same-site, so the browser would still send the cookie).
 
 Limit: a socket URL the app's JavaScript builds from the site root (for
@@ -19,7 +20,7 @@ import logging
 import websockets
 from fastapi import APIRouter, WebSocket
 
-from tinyagentos.origin_check import desktop_origin_ok
+from tinyagentos.origin_check import from_this_controller, same_origin_request
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ _DROP = frozenset({
 
 def _signed_in(websocket: WebSocket) -> bool:
     token = websocket.cookies.get("taos_session", "")
-    if not token or not desktop_origin_ok(websocket):
+    if not token or not same_origin_request(websocket):
         return False
     auth = getattr(websocket.app.state, "auth", None)
     if auth is None:
@@ -55,8 +56,11 @@ def _upstream_headers(websocket: WebSocket, upstream_base: str) -> list[tuple[st
     cookie = _strip_taos_cookies(websocket.headers.get("cookie", ""))
     if cookie:
         headers.append(("cookie", cookie))
-    # The browser's origin was checked; the app sees a request from itself.
-    headers.append(("origin", upstream_base))
+    # Our own page looks to the app like its own, as in service_proxy.
+    origin = websocket.headers.get("origin")
+    if origin is not None:
+        ours = from_this_controller(websocket, origin)
+        headers.append(("origin", upstream_base if ours else origin))
     return headers
 
 
