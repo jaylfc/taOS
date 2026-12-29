@@ -26,7 +26,11 @@ import time
 from croniter import croniter
 
 from tinyagentos.scheduler.routine_actions import ACTIONS, is_dispatchable
-from tinyagentos.scheduler.task_locks import close_orphaned_runs, lock_open_run
+from tinyagentos.scheduler.task_locks import (
+    STOPPED_REASON,
+    close_orphaned_runs,
+    lock_open_run,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +60,18 @@ async def run_task_now(app_state, task_id: int) -> dict:
     action = ACTIONS[task["command"]]
     started = time.monotonic()
     try:
-        await action.handler(app_state)
+        note = await action.handler(app_state)
+    except asyncio.CancelledError:
+        # The run was stopped (a restart, a shutdown): close the row as failed
+        # under a shield so it never stays open and locks the routine, then
+        # let the cancellation through (tsk-phzxwl round 3, point 1).
+        duration_ms = int((time.monotonic() - started) * 1000)
+        await asyncio.shield(
+            scheduler.finish_run(
+                run_id, ok=False, reason=STOPPED_REASON, duration_ms=duration_ms
+            )
+        )
+        raise
     except Exception as exc:  # noqa: BLE001 - the result is what the person sees
         duration_ms = int((time.monotonic() - started) * 1000)
         reason = f"{type(exc).__name__}: {exc}"
@@ -65,8 +80,9 @@ async def run_task_now(app_state, task_id: int) -> dict:
         return {"status": "failed", "id": task_id, "ok": False, "reason": reason,
                 "duration_ms": duration_ms}
     duration_ms = int((time.monotonic() - started) * 1000)
-    await scheduler.finish_run(run_id, ok=True, duration_ms=duration_ms)
-    return {"status": "ok", "id": task_id, "ok": True, "reason": "",
+    reason = note if isinstance(note, str) else ""
+    await scheduler.finish_run(run_id, ok=True, reason=reason, duration_ms=duration_ms)
+    return {"status": "ok", "id": task_id, "ok": True, "reason": reason,
             "duration_ms": duration_ms}
 
 
@@ -94,8 +110,18 @@ async def run_due_once(app_state, now: float) -> int:
             schedule = task["schedule"]
             if not croniter.is_valid(schedule):
                 continue
-            base = task["last_run"] if task["last_run"] else task["created_at"]
-            due_at = scheduler.next_after(task, base)
+            # The tick trusts the stored next_run when there is one (tsk-phzxwl
+            # round 3, point 3): after a schedule change or a switch-on it says
+            # when the routine is really due, so it does not run within a minute
+            # while next_run says tomorrow. A due instant missed while taOS was
+            # off still runs once (next_run is past), and only once: the claim
+            # moves next_run on. NULL (an old row the upgrade could not compute)
+            # falls back to counting from last_run/created_at, as before.
+            if task.get("next_run") is not None:
+                due_at = int(task["next_run"])
+            else:
+                base = task["last_run"] if task["last_run"] else task["created_at"]
+                due_at = scheduler.next_after(task, base)
             if due_at > now:
                 continue
             next_run = scheduler.next_after(task, now)
@@ -109,7 +135,18 @@ async def run_due_once(app_state, now: float) -> int:
             action = ACTIONS[task["command"]]
             started = time.monotonic()
             try:
-                await action.handler(app_state)
+                note = await action.handler(app_state)
+            except asyncio.CancelledError:
+                # Stopped (a restart, a shutdown): close the row as failed under
+                # a shield so it never stays open, then let it through (point 1).
+                duration_ms = int((time.monotonic() - started) * 1000)
+                await asyncio.shield(
+                    scheduler.finish_run(
+                        run_id, ok=False, reason=STOPPED_REASON,
+                        duration_ms=duration_ms,
+                    )
+                )
+                raise
             except Exception as exc:  # noqa: BLE001 - recorded, never hidden
                 duration_ms = int((time.monotonic() - started) * 1000)
                 await scheduler.finish_run(
@@ -121,7 +158,11 @@ async def run_due_once(app_state, now: float) -> int:
                 )
                 continue
             duration_ms = int((time.monotonic() - started) * 1000)
-            await scheduler.finish_run(run_id, ok=True, duration_ms=duration_ms)
+            reason = note if isinstance(note, str) else ""
+            await scheduler.finish_run(run_id, ok=True, reason=reason,
+                                       duration_ms=duration_ms)
+        except asyncio.CancelledError:
+            raise
         except Exception:
             logger.exception(
                 "scheduled task tick: fire failed for task %s", task.get("id")

@@ -97,6 +97,38 @@ def snapshot_data_dir(data_dir: Path, prefix: str = "pre-switch") -> Optional[Pa
     return dest
 
 
+def _copy_entry_strict(src, dst) -> None:
+    """Copy one entry (a pathlib.Path) into *dst*. Raises SnapshotError on a real
+    failure (tsk-phzxwl round 3, point 4).
+
+    - symlinks are preserved as links and never dereferenced (security)
+    - directories are copied recursively
+    - regular files are copied with their metadata
+    - sockets, fifos and devices are SKIPPED: they cannot be meaningfully
+      copied, and one in a normal data folder must not sink the whole backup
+    - a file that vanishes between listing and copying (a SQLite -wal, -shm or
+      a temporary file) is NOT an error: it is simply gone
+    - everything else (no permission, disk full, read error) is a failure
+    """
+    try:
+        if src.is_symlink():
+            if dst.is_symlink() or dst.exists():
+                dst.unlink()
+            os.symlink(os.readlink(src), dst)
+        elif src.is_dir():
+            dst.mkdir(parents=True, exist_ok=True)
+            for child in os.scandir(src):
+                _copy_entry_strict(Path(child.path), dst / child.name)
+        elif src.is_file():
+            shutil.copy2(src, dst, follow_symlinks=False)
+        # else: socket / fifo / device -> skip, never a failure
+    except FileNotFoundError:
+        # Vanished between listing and copying: not an error.
+        return
+    except OSError as exc:
+        raise SnapshotError(f"{src}: {exc}") from exc
+
+
 def snapshot_data_dir_strict(data_dir: Path, prefix: str = "auto") -> Path:
     """Copy data_dir into data-backups/{prefix}-<ts>-<uniq>/, skipping _EXCLUDE.
 
@@ -107,7 +139,8 @@ def snapshot_data_dir_strict(data_dir: Path, prefix: str = "auto") -> Path:
     same wall-clock second never write into one folder.
 
     Security is identical to snapshot_data_dir: owner-only (0o700), symlinks
-    preserved as links and never dereferenced.
+    preserved as links and never dereferenced. A socket or a file that vanishes
+    mid-copy does not sink the backup (round 3, point 4); a real error does.
     """
     if not data_dir.exists():
         raise SnapshotError(f"the data folder {data_dir} does not exist")
@@ -126,14 +159,9 @@ def snapshot_data_dir_strict(data_dir: Path, prefix: str = "auto") -> Path:
         if entry.name in _EXCLUDE:
             continue
         try:
-            if entry.is_symlink():
-                os.symlink(os.readlink(entry), dest / entry.name)
-            elif entry.is_dir():
-                shutil.copytree(entry, dest / entry.name, dirs_exist_ok=True, symlinks=True)
-            else:
-                shutil.copy2(entry, dest / entry.name, follow_symlinks=False)
-        except OSError as exc:
-            failed.append(f"{entry.name}: {exc}")
+            _copy_entry_strict(entry, dest / entry.name)
+        except SnapshotError as exc:
+            failed.append(str(exc))
     _harden_perms(dest)
     if failed:
         shutil.rmtree(dest, ignore_errors=True)

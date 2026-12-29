@@ -4650,10 +4650,14 @@ there cannot run.
 - `GET /api/tasks/actions` lists what a routine can do: `id`, plain `name`,
   `description`. Starting actions: `create_backup` (snapshot the data dir; a
   failed copy or a missing data folder ends the run as failed and names what
-  is missing, and older good snapshots are kept, never pruned on a failure)
-  and `memory_index` (re-index only what really lacks an index, in stable
-  pages, and record that it is done; it says so when there is nothing to do
-  or the memory service is not set up).
+  is missing, and older good snapshots are kept, never pruned on a failure;
+  a socket or a file that vanishes mid-copy is not a failure, and the copy
+  and the prune run in a worker thread) and `memory_index` (re-index only
+  what really lacks an index, in stable pages, and record that it is done;
+  it says so when there is nothing to do or the memory service is not set
+  up). The index record is a hash of exactly the words embedded, so an item
+  whose words changed is indexed again; the record is written in one
+  statement (`json_set`) that touches no other metadata and no `updated_at`.
 - `GET /api/tasks` lists routines (optionally `?agent=`), each with
   `cannot_run` (true when its stored command has no action) and `last_result`
   (`{started_at, duration_ms, ok, reason}`, `ok` null while a run is open).
@@ -4667,9 +4671,14 @@ there cannot run.
   that cannot run is refused (400) and never marked as run. A routine has one
   run at a time, held in the database: a run now while one is open answers
   409 with a plain sentence. A run left open by a restart is closed at start
-  as failed, "taOS restarted during this run".
+  as failed, "taOS restarted during this run"; a run stopped by a cancellation
+  is closed as failed, "the run was stopped", so it never locks the routine.
+  A handler may return a sentence for the person; it is stored as the reason
+  of the good run ("nothing to do", "indexed 12 item(s)").
 - `GET /api/tasks/{id}/runs` returns the run history, newest first, with
-  `limit` and `cursor` (a run id) to page through it.
+  `limit` (default 50, 1 to 200; anything outside the range is 422) and
+  `cursor` (a run id) to page through it. A request without a limit never
+  returns the whole history.
 - Scheduling is wall-clock: each routine carries a `timezone` (IANA name,
   default UTC), and the next due instant is computed in that zone, so a
   routine stays right across both changes of the clock.
@@ -4684,4 +4693,10 @@ there cannot run.
 
 The tick loop claims a due routine and opens its run row in one transaction
 (the claim stops a double run), then records the outcome; two ticks racing
-the same due instant fire the routine once.
+the same due instant fire the routine once. The tick trusts the stored
+`next_run` when there is one, so a routine does not run within a minute of a
+schedule change or a switch-on while `next_run` says tomorrow; a due instant
+missed while taOS was off still runs once, and only once. Rows from an older
+version get their `next_run` recomputed once at the upgrade open; a row whose
+schedule is broken keeps `next_run` NULL and the tick skips it, so it can
+still be changed or switched off.

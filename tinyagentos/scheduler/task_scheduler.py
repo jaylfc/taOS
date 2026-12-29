@@ -16,6 +16,7 @@ from tinyagentos.scheduler.routine_actions import is_dispatchable
 from tinyagentos.scheduler.task_presets import apply_preset as _apply_preset
 from tinyagentos.scheduler.task_presets import seed_presets as _seed_presets
 from tinyagentos.scheduler.task_schema import DEFAULT_PRESETS, SCHEDULER_SCHEMA
+from tinyagentos.scheduler.task_upgrade import next_run_or_none, upgrade_schema
 
 _TASK_FIELDS = (
     "id, name, agent_name, schedule, command, description, enabled, "
@@ -37,15 +38,9 @@ class TaskScheduler(BaseStore):
     SCHEMA = SCHEDULER_SCHEMA
 
     async def _post_init(self) -> None:
-        cols = {row[1] for row in await (await self._db.execute(
-            "PRAGMA table_info(scheduled_tasks)")).fetchall()}
-        if "timezone" not in cols:
-            await self._db.execute(
-                "ALTER TABLE scheduled_tasks ADD COLUMN timezone TEXT NOT NULL DEFAULT ''")
-        if "last_started_at" not in cols:
-            await self._db.execute(
-                "ALTER TABLE scheduled_tasks ADD COLUMN last_started_at INTEGER")
-        await self._db.commit()
+        # Bring the table up (guarded ALTERs) and, on a pre-upgrade database,
+        # recompute every stale next_run once (task_upgrade.py, round 3).
+        await upgrade_schema(self._db, self.next_after)
         # Seed the default presets, replacing an old-default preset row (the
         # commands nobody can run) while an edited one stays (task_presets.py).
         await _seed_presets(self._db, DEFAULT_PRESETS)
@@ -119,9 +114,11 @@ class TaskScheduler(BaseStore):
                 return False
             if recompute:
                 task = await self.get_task(task_id)
+                # A broken schedule (an old row) stores NULL, never raises:
+                # the change or the switch-off goes through (round 3, point 2).
                 await self._db.execute(
                     "UPDATE scheduled_tasks SET next_run = ? WHERE id = ?",
-                    (self.next_after(task, time.time()), task_id),
+                    (next_run_or_none(self.next_after, task, time.time()), task_id),
                 )
             return True
 
@@ -139,13 +136,14 @@ class TaskScheduler(BaseStore):
 
     async def list_enabled(self) -> list[dict]:
         sql = (
-            "SELECT id, name, schedule, command, last_run, created_at, timezone "
-            "FROM scheduled_tasks WHERE enabled = 1"
+            "SELECT id, name, schedule, command, last_run, created_at, timezone,"
+            " next_run FROM scheduled_tasks WHERE enabled = 1"
         )
         async with self._db.execute(sql) as cursor:
             return [
                 {"id": r[0], "name": r[1], "schedule": r[2], "command": r[3],
-                 "last_run": r[4], "created_at": r[5], "timezone": r[6] or ""}
+                 "last_run": r[4], "created_at": r[5], "timezone": r[6] or "",
+                 "next_run": r[7]}
                 for r in await cursor.fetchall()
             ]
 

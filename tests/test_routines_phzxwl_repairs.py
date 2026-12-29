@@ -129,11 +129,14 @@ async def _add_item(store, status, content="some real content here", title="T", 
 
 
 async def test_memory_index_reindexes_unindexed_and_records_done(store):
-    from tinyagentos.memory_index import reindex_unindexed
+    from tinyagentos.memory_index import content_hash, reindex_unindexed
 
     a = await _add_item(store, "ready")                       # ready, never indexed
     b = await _add_item(store, "partial")                     # embed/summary failed
-    await _add_item(store, "ready", embedded_at=1.0)          # control: already indexed
+    # Control: already indexed for TODAY's words (hash matches), stays alone.
+    await _add_item(store, "ready",
+                    embedded_at=1.0,
+                    embedded_hash=content_hash("T", "some real content here"))
 
     out = await reindex_unindexed(_pipeline(store), store)
     assert out["status"] == "ok"
@@ -153,9 +156,11 @@ async def test_memory_index_leaves_processing_alone(store):
 
 
 async def test_memory_index_says_nothing_to_do_truthfully(store):
-    from tinyagentos.memory_index import reindex_unindexed
+    from tinyagentos.memory_index import content_hash, reindex_unindexed
 
-    await _add_item(store, "ready", embedded_at=1.0)
+    await _add_item(store, "ready",
+                    embedded_at=1.0,
+                    embedded_hash=content_hash("T", "some real content here"))
     out = await reindex_unindexed(_pipeline(store), store)
     assert out["status"] == "ok" and out["indexed"] == 0
     assert "nothing" in out["reason"].lower()

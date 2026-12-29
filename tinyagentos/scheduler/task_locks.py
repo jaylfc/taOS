@@ -20,6 +20,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 RESTART_REASON = "taOS restarted during this run"
+STOPPED_REASON = "the run was stopped"
 
 
 async def open_run_id(store, task_id: int) -> int | None:

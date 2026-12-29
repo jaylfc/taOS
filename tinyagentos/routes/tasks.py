@@ -9,7 +9,7 @@ also when it is off.
 from __future__ import annotations
 
 from croniter import croniter
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
@@ -191,12 +191,15 @@ async def toggle_task(request: Request, task_id: int):
 
 
 @router.get("/api/tasks/{task_id}/runs")
-async def list_task_runs(request: Request, task_id: int, limit: int | None = None,
+async def list_task_runs(request: Request, task_id: int,
+                         limit: int = Query(50, ge=1, le=200),
                          cursor: int | None = None):
     """The result of each run: when, how long, ok or failed, the reason.
 
-    Newest first; *limit* caps the page and *cursor* (a run id) returns only
-    the runs older than it, so the desktop can page through the history.
+    Newest first; *limit* caps the page (default 50, 1 to 200, anything
+    outside the range is refused with 422) and *cursor* (a run id) returns
+    only the runs older than it, so the desktop can page through the history.
+    A request without a limit never returns the whole history (round 3, b).
     """
     scheduler = request.app.state.scheduler
     task = await scheduler.get_task(task_id)
