@@ -108,7 +108,7 @@ describe("board", () => {
   it("says a changed field was not saved", async () => {
     await board({ "PATCH /api/projects/bakery/tasks/t1": fail(500) });
     await click(tile("Photos of the new bread"));
-    await click(within(screen.getByRole("dialog")).getByText("2"));
+    await click(within(screen.getByRole("dialog")).getByText("Normal"));
     fireEvent.change(screen.getByLabelText("Priority"), { target: { value: "1" } });
     fireEvent.keyDown(screen.getByLabelText("Priority"), { key: "Enter" });
     await flush();

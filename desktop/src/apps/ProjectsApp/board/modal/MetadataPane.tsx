@@ -11,6 +11,9 @@ export interface MetadataPaneProps {
 
 type FieldKey = "priority" | "assignee" | "labels";
 
+const STATUS_WORD: Record<string, string> = { open: "Ready", claimed: "Being worked on", closed: "Done" };
+const PRIORITY_WORD = ["Urgent", "High", "Normal", "Low"];
+
 export function MetadataPane({ projectId, task, onUpdated }: MetadataPaneProps) {
   const [editing, setEditing] = useState<FieldKey | null>(null);
   const [failed, setFailed] = useState(false);
@@ -30,10 +33,11 @@ export function MetadataPane({ projectId, task, onUpdated }: MetadataPaneProps) 
   return (
     <aside className="board-meta">
       {failed && <p role="alert">Could not save. The card shows what is saved.</p>}
-      <Field label="Status" value={task.status} />
+      <Field label="Status" value={STATUS_WORD[task.status] ?? task.status} />
       <Field
         label="Priority"
         value={String(task.priority)}
+        shown={PRIORITY_WORD[task.priority]}
         editing={editing === "priority"}
         onEdit={() => setEditing("priority")}
         onCancel={() => setEditing(null)}
@@ -66,13 +70,15 @@ export function MetadataPane({ projectId, task, onUpdated }: MetadataPaneProps) 
 interface FieldProps {
   label: string;
   value: string;
+  /** What reads on the card, when the edited value is a number. */
+  shown?: string;
   editing?: boolean;
   onEdit?: () => void;
   onCancel?: () => void;
   onSave?: (v: string) => void;
 }
 
-function Field({ label, value, editing, onEdit, onCancel, onSave }: FieldProps) {
+function Field({ label, value, shown, editing, onEdit, onCancel, onSave }: FieldProps) {
   const [draft, setDraft] = useState(value);
   const committedRef = useRef(false);
   const typedRef = useRef(false);
@@ -104,7 +110,7 @@ function Field({ label, value, editing, onEdit, onCancel, onSave }: FieldProps) 
           onClick={onEdit}
           onKeyDown={(e) => { if (onEdit && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onEdit(); } }}
         >
-          {value}
+          {shown ?? value}
         </span>
       )}
     </div>

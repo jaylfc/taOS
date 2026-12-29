@@ -1,4 +1,5 @@
 import type { ProjectListEntry } from "@/lib/projects";
+import { useMenu } from "@/components/look";
 
 const STATUS_STYLE: Record<string, string> = {
   new: "bg-shell-surface-active text-(--color-shell-hue-blue)",
@@ -16,8 +17,14 @@ export function ListEntryRow({ entry, showOriginal, onShowOriginal, onToggleDone
   onDelete: () => void;
 }) {
   const tidied = entry.text !== entry.original_text;
+  const menu = useMenu(() => [
+    { label: entry.done ? "Mark as not done" : "Mark as done", action: onToggleDone },
+    ...["new", "seen", "actioned", "discuss"].filter((v) => v !== entry.status).map((v) => ({ label: `Set to ${v}`, action: () => onStatus(v) })),
+    { label: "Delete", action: onDelete },
+  ]);
   return (
                       <li
+                        {...menu.bind}
                         className="flex flex-col gap-1.5 rounded-[20px] bg-shell-surface px-[18px] py-3"
                       >
                         <div className="flex flex-wrap items-center gap-2">
@@ -88,6 +95,7 @@ export function ListEntryRow({ entry, showOriginal, onShowOriginal, onToggleDone
                         <p className={`text-sm ${entry.done ? "line-through text-shell-text/70" : "text-shell-text"}`}>
                           {entry.text}
                         </p>
+                        {menu.node}
                       </li>
   );
 }

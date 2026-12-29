@@ -2,6 +2,7 @@ import { type Project } from "@/lib/projects";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CreateListDialog } from "./CreateListDialog";
 import { ListEntryRow } from "./lists/ListEntryRow";
+import { ListRow } from "./lists/ListRow";
 import { useLists } from "./lists/use-lists";
 import styles from "./ProjectsApp.module.css";
 
@@ -56,25 +57,13 @@ export function ProjectLists({ project }: { project: Project }) {
           ) : (
             <ul className="flex flex-col gap-1" role="listbox" aria-label="Project lists">
               {lists.map((lst) => (
-                <li
+                <ListRow
                   key={lst.id}
-                  role="option"
-                  aria-selected={lst.id === selectedListId}
-                  tabIndex={0}
-                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelectedListId(lst.id); } }}
-                  onClick={() => setSelectedListId(lst.id)}
-                  className={`flex items-center justify-between gap-2 rounded-[14px] min-h-11 px-3 py-2 text-sm font-semibold cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent transition-colors ${lst.id === selectedListId ? "bg-accent-soft text-shell-text" : "text-shell-text/70 hover:bg-shell-surface-hover hover:text-shell-text"}`}
-                >
-                  <span className="truncate">{lst.title || "Untitled list"}</span>
-                  <button
-                    type="button"
-                    aria-label={`Delete ${lst.title || "Untitled list"}`}
-                    onClick={(e) => { e.stopPropagation(); setDeleteConfirmId(lst.id); }}
-                    className="rounded p-0.5 text-shell-text/70 hover:text-shell-danger"
-                  >
-                    ×
-                  </button>
-                </li>
+                  list={lst}
+                  selected={lst.id === selectedListId}
+                  onSelect={() => setSelectedListId(lst.id)}
+                  onDelete={() => setDeleteConfirmId(lst.id)}
+                />
               ))}
             </ul>
           )}

@@ -239,6 +239,8 @@ export function MobileTaskModal({
   );
 }
 
+const SECTION_WORDS: Record<string, string> = { Hero: "Picture", Metadata: "Details", SubTasks: "Sub-tasks" };
+
 function Section({
   label,
   defaultOpen,
@@ -249,10 +251,10 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section aria-label={label} className="mx-3 mb-2 rounded-[20px] bg-shell-surface">
+    <section aria-label={label} className="mx-3 mb-2 rounded-[20px] bg-shell-surface [&:has(details>div:empty)]:hidden">
       <details open={defaultOpen}>
         <summary className="min-h-11 cursor-pointer list-none px-3 py-3 text-sm font-semibold">
-          {label}
+          {SECTION_WORDS[label] ?? label}
         </summary>
         <div className="px-3 pb-3">{children}</div>
       </details>

@@ -21,7 +21,8 @@ export function ProjectHeader({ project, members, userId, userName, nameOf, comp
   nameOf: (id: string) => string;
   compact?: boolean;
   onInvite: () => void;
-  onNewCard: () => void;
+  /** Left out where the round button already offers it. */
+  onNewCard?: () => void;
 }) {
   const others = (members ?? []).filter((m) => m.member_id !== userId);
   const humans = others.filter((m) => !isAgentMember(m));
@@ -49,7 +50,7 @@ export function ProjectHeader({ project, members, userId, userName, nameOf, comp
       )}
       <div className="flex gap-2.5">
         <PillButton icon={Plus} onClick={onInvite}>Invite</PillButton>
-        <PillButton icon={Plus} variant="primary" onClick={onNewCard}>New card</PillButton>
+        {onNewCard && <PillButton icon={Plus} variant="primary" onClick={onNewCard}>New card</PillButton>}
       </div>
     </header>
   );

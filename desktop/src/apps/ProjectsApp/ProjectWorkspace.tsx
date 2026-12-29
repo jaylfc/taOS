@@ -139,7 +139,7 @@ export function ProjectWorkspace({ project, onChanged, initialTab, filePath, dec
           nameOf={memberLabel}
           compact={isMobile}
           onInvite={openInvite}
-          onNewCard={() => setCreateSheetOpen(true)}
+          onNewCard={isMobile && (tab === "tasks" || tab === "board") ? undefined : () => setCreateSheetOpen(true)}
         />
         <ProjectTabs active={tab} onSelect={selectTab} phone={isMobile} />
         {scopedElement && (
