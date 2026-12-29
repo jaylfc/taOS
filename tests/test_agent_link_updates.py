@@ -12,6 +12,7 @@ from agent_link_container import FakeContainerHost
 from tinyagentos import agent_controller_listener, containers
 from tinyagentos.agent_link import forwarder
 from tinyagentos.agent_link import link as link_mod
+from tinyagentos.agent_link.updates import is_linked
 from tinyagentos.llm_gateway import cutover
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="SO_BINDTODEVICE is Linux")
@@ -159,6 +160,7 @@ async def test_saved_state_of_an_older_install_is_left_untouched(rig):
     old = [{"name": "new", "host": "10.0.0.5", "llm_key": "sk-x"},
            {"name": "far", "remote": "worker", "link": "network"},
            {"name": "native", "framework": "smolagents"}]
+    assert [a["name"] for a in old if is_linked(a)] == []
     rig.app.state.config.agents = copy.deepcopy(old)
     await rig.link.update_agents()
     await containers.start_container("taos-agent-new")
