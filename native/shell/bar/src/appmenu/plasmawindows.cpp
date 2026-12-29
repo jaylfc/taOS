@@ -78,7 +78,9 @@ void PlasmaWindows::release() {
 
 void PlasmaWindows::drop() {
     if (!m_display) return;
-    m_notifier.reset();
+    // drop() can run inside the notifier's own signal: it is only switched off here and deleted afterwards.
+    m_notifier->setEnabled(false);
+    m_notifier.release()->deleteLater();
     release();
     for (const auto &o : m_outputs) wl_output_destroy(o->proxy);
     m_outputs.clear();
