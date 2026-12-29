@@ -10,6 +10,5 @@
 
 - The top bar shows the mark without the word "taOS". The app launcher button appears beside it only on a screen without the floating dock.
 
-Upgrade notes: nothing to do. Agents have the same actions through `taos-window`, `taos-desktop-update`, `loginctl` and `systemctl`, and every button is in the accessibility tree.
-
-Known limits: the strip bar style keeps its text mark. Force quit needs the window list to give a process id.
+- Upgrade notes: nothing to do. Agents have the same actions through `taos-window`, `taos-desktop-update`, `loginctl` and `systemctl`, and every button is in the accessibility tree.
+- Known limits: the strip bar style keeps its text mark. Force quit needs the window list to give a process id.
