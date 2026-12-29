@@ -89,7 +89,8 @@ class TaskStatusLineMixin:
             if task["status_note"] == note:
                 return None
             return 429, f"The status line can change once every {NOTE_INTERVAL:.0f} seconds. Try again shortly."
-        patch = {"status_note": note, "status_note_at": now}
+        # From the row as it is now: the claim may have ended since the write.
+        patch = {"status_note": task["status_note"], "status_note_at": task["status_note_at"]}
         await self._publish(task["project_id"], "task.updated", {"id": task_id, "patch": patch})
         await self._record_audit(
             task_id, "task.status_note", actor, "claimed", "claimed", project_id=task["project_id"]

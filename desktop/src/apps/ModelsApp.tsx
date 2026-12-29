@@ -19,6 +19,7 @@ import {
   fetchCloudProviders,
 } from "@/lib/models";
 import { HostBadge } from "@/components/HostBadge";
+import { machineName, useComputers, type MachineRow } from "@/lib/machines";
 import { useProcessStore } from "@/stores/process-store";
 import { getApp } from "@/registry/app-registry";
 
@@ -34,6 +35,7 @@ interface DownloadedModel {
   quantization?: string;
   host: string;
   hostKind: "controller" | "worker" | "cloud";
+  hostRow?: MachineRow;
   backend?: string;
   /** Catalog manifest id — set when the backend could match this file to a
    *  manifest variant. Delete calls DELETE /api/models/{modelId} using this. */
@@ -79,6 +81,7 @@ function aggregatedToDownloaded(a: AggregatedModel): DownloadedModel {
     quantization: a.quantization,
     host: a.host,
     hostKind: a.hostKind,
+    hostRow: a.hostRow,
     backend: a.backend,
     modelId: a.modelId,
   };
@@ -248,6 +251,7 @@ export function ModelsApp({ windowId: _windowId }: { windowId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [source, setSource] = useState<SourceFilter>("all");
+  const computers = useComputers();
   const [subFilter, setSubFilter] = useState<string | null>(null);
   const [downloading, setDownloading] = useState<Record<string, DownloadState>>({});
 
@@ -666,7 +670,7 @@ export function ModelsApp({ windowId: _windowId }: { windowId: string }) {
             (src) => {
               const labels: Record<SourceFilter, string> = {
                 all: "All Sources",
-                local: "Local",
+                local: computers.controller?.device_name ?? "Local",
                 workers: "Workers",
                 cloud: "Cloud",
               };
@@ -702,7 +706,8 @@ export function ModelsApp({ windowId: _windowId }: { windowId: string }) {
                     : "bg-white/5 border-white/10 text-shell-text-secondary hover:bg-white/10"
                 }`}
               >
-                {opt}
+                {source === "cloud" ? opt : machineName(
+                  downloaded.find((m) => m.host === opt && m.hostKind === "worker")?.hostRow ?? { name: opt, is_controller: false }, computers, opt)}
               </button>
             ))}
           </div>
@@ -776,7 +781,7 @@ export function ModelsApp({ windowId: _windowId }: { windowId: string }) {
                                 <p className="text-sm font-medium truncate" title={model.filename}>
                                   {model.filename}
                                 </p>
-                                <HostBadge host={model.host} hostKind={model.hostKind} />
+                                <HostBadge host={model.host} hostKind={model.hostKind} row={model.hostRow} />
                               </div>
                             </div>
                             {isLocal && (

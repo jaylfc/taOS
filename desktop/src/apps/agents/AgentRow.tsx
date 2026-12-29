@@ -4,6 +4,7 @@ import { ScrollText, Trash2, Server, Wrench, MessageSquare, PauseCircle, RotateC
 import { LatestVersion } from "@/lib/framework-api";
 import { resolveAgentEmoji } from "@/lib/agent-emoji";
 import { Button, Card } from "@/components/ui";
+import { machineLabel, useComputers } from "@/lib/machines";
 import { type Agent, type DiskState } from "./types";
 
 /* ------------------------------------------------------------------ */
@@ -208,6 +209,9 @@ export function AgentRow({
   protected?: boolean;
 }) {
   const isMobile = useIsMobile();
+  const computers = useComputers();
+  // The machine it runs on; a row without identity (an older answer) keeps its host.
+  const hostName = agent.device_name || agent.is_controller ? machineLabel({ ...agent, name: undefined }, computers) : agent.host;
   const emoji = resolveAgentEmoji(agent.emoji, agent.framework);
   const latestForAgent = agent.framework ? latestByFramework[agent.framework] : undefined;
   const updateAvailable =
@@ -417,8 +421,8 @@ export function AgentRow({
         </div>
         {/* Row 2: host + vectors chips */}
         <div className="flex items-center gap-2 mt-2 min-w-0">
-          <MetricChip icon={Server} title={`Host: ${agent.host}`} className="min-w-0 flex-1">
-            <span className="font-mono tabular-nums truncate">{agent.host}</span>
+          <MetricChip icon={Server} title={`Host: ${hostName}`} className="min-w-0 flex-1">
+            <span className="font-mono tabular-nums truncate">{hostName}</span>
           </MetricChip>
           <MetricChip icon={Database} title={`${agent.vectors.toLocaleString()} vectors`}>
             <span className="tabular-nums">{agent.vectors.toLocaleString()}</span>
@@ -462,8 +466,8 @@ export function AgentRow({
 
       {/* Metadata chips: host + vectors */}
       <div className="hidden sm:flex items-center gap-2 shrink-0">
-        <MetricChip icon={Server} title={`Host: ${agent.host}`} className="max-w-44">
-          <span className="font-mono tabular-nums truncate">{agent.host}</span>
+        <MetricChip icon={Server} title={`Host: ${hostName}`} className="max-w-44">
+          <span className="font-mono tabular-nums truncate">{hostName}</span>
         </MetricChip>
         <MetricChip
           icon={Database}

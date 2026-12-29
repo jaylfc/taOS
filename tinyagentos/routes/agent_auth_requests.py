@@ -142,6 +142,10 @@ VALID_SCOPES = frozenset({
     # read+write surface for a lightweight persistent notes surface.
     "project_notes",
     "observatory_control",
+    # Render jobs on the graphics queue (POST /api/gpu/render-jobs): the agent
+    # submits, reads and cancels its OWN renders only. Identity comes from the
+    # token; no access to images, the queue or its settings.
+    "gpu_render",
     # Project lists: read/write a project's checklist lists (title, description,
     # status) and their entries (text, category, status, done, position) by a
     # session owner/admin or a project-bound project_lists grant holder. Mirrors

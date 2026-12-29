@@ -10,10 +10,12 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from tinyagentos.auth_context import require_admin
+from tinyagentos.cluster import identity
 from tinyagentos.backend_adapters import get_adapter
 from tinyagentos.config import VALID_BACKEND_TYPES, save_config_locked
 from tinyagentos.lifecycle_manager import LifecycleManager
 from tinyagentos.providers import CLOUD_TYPES, repoint
+from tinyagentos.routes.provider_category import _categorise
 
 logger = logging.getLogger(__name__)
 
@@ -311,20 +313,6 @@ async def _do_background_refresh(app_state) -> None:
         logger.exception("background refresh: failed")
 
 
-def _categorise(provider: dict) -> str:
-    """Return the UI category for a provider entry.
-
-    - ``cloud`` for managed API providers (OpenAI, Anthropic, etc.)
-    - ``network`` for backends reported by a remote cluster worker
-    - ``local`` for controller-local configured backends
-    """
-    if provider.get("source", "").startswith("worker:"):
-        return "network"
-    if provider.get("type", "") in CLOUD_TYPES:
-        return "cloud"
-    return "local"
-
-
 class ProviderCreate(BaseModel):
     name: str
     type: str
@@ -489,6 +477,7 @@ async def list_providers(request: Request):
                     "models": b.get("models", []),
                     "source": f"worker:{worker_name}",
                     "worker_name": worker_name,
+                    **await identity.name_identity(request.app.state, worker_name),
                     "worker_url": b.get("worker_url", ""),
                     "worker_platform": b.get("worker_platform", ""),
                 }

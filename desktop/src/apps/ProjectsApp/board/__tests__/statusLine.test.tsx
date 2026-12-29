@@ -71,6 +71,31 @@ describe("status line", () => {
     await waitFor(() => expect(screen.getByTestId("status-line")).toHaveTextContent(LINE));
   });
 
+  it.each([["desktop", 1280], ["phone", 390]])("follows live changes in open %s details", async (_name, width) => {
+    const before = window.innerWidth;
+    window.innerWidth = width;
+    const media = vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+      matches: width < 768, media: query, addEventListener: () => {}, removeEventListener: () => {},
+    }) as unknown as MediaQueryList);
+    try {
+      const list = vi.spyOn(projectsApi.tasks, "list").mockResolvedValue([seed()]);
+      const details = (rev: number) => (
+        <TaskModal projectId="p1" taskId="t1" currentUserId="u1" liveRev={rev} onClose={() => {}} />
+      );
+      const { rerender } = render(details(0));
+      await waitFor(() => expect(screen.getByTestId("status-line")).toHaveTextContent(LINE));
+      list.mockResolvedValue([seed({ status_note: "Baking it" })]);
+      rerender(details(1));
+      await waitFor(() => expect(screen.getByTestId("status-line")).toHaveTextContent("Baking it"));
+      list.mockResolvedValue([seed({ status: "open", claimed_by: null, status_note: "", status_note_at: null })]);
+      rerender(details(2));
+      await waitFor(() => expect(screen.queryByTestId("status-line")).toBeNull());
+    } finally {
+      window.innerWidth = before;
+      media.mockRestore();
+    }
+  });
+
   it("shows in the phone card details", () => {
     render(
       <MobileTaskModal

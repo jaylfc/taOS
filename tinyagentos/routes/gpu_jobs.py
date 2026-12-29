@@ -20,6 +20,7 @@ from tinyagentos.gpu_broker.bands import BANDS, LIVE, is_live_person, stored_ban
 from tinyagentos.gpu_broker.queue_view import config, placed
 from tinyagentos.gpu_broker.stream import frames
 from tinyagentos.routes.gpu_queue import _broker
+from tinyagentos.routes.gpu_render import render_caller
 
 router = APIRouter()
 _STATES = ("queued", "blocked", "starting", "unloading", "running", "freeing", "reloading", "done", "failed",
@@ -38,7 +39,7 @@ async def _views(broker, jobs: list[dict], viewer: str) -> list[dict]:
 
 async def _own_job(broker, job_id: str, user: CurrentUser) -> dict:
     job = await broker.store.get_job(job_id)
-    if job is None:
+    if job is None or (job["kind"] == "render" and not (user.is_admin or job["user_id"] == user.user_id)):
         raise HTTPException(404, "no such job")
     require_owner_or_admin(user, job["user_id"] or "")
     return job
@@ -68,10 +69,16 @@ async def get_job(request: Request, job_id: str, user: CurrentUser = Depends(cur
 
 
 @router.delete("/api/gpu/jobs/{job_id}")
-async def cancel_job(request: Request, job_id: str, user: CurrentUser = Depends(current_user)):
-    """Cancel a queued or blocked job (its owner or an admin)."""
+async def cancel_job(request: Request, job_id: str):
+    """Cancel a queued or blocked job, or a render that runs (its owner or an admin)."""
+    user = await render_caller(request)
     broker = await _broker(request)
-    job = await _own_job(broker, job_id, user)
+    if user.agent:  # an agent's token reaches its own renders and nothing else
+        job = await broker.store.get_job(job_id)
+        if job is None or job["kind"] != "render" or not user.may_see(job):
+            raise HTTPException(404, "no such job")
+    else:
+        job = await _own_job(broker, job_id, CurrentUser(user_id=user.user_id, is_admin=user.is_admin))
     if not await broker.cancel_job(job_id):
         raise HTTPException(409, f"job is {job['status']} and can no longer be cancelled")
     return (await _views(broker, [await broker.store.get_job(job_id)], user.user_id))[0]

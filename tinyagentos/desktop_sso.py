@@ -219,7 +219,8 @@ class DesktopSessionService:
         old = self._issued.pop(key, None)
         if old:
             self.auth.revoke_session(old)
-        token = self.auth.create_session(user_id=user["id"], long_lived=False, user_agent=DESKTOP_USER_AGENT)
+        token = self.auth.create_session(user_id=user["id"], long_lived=False,
+                                         user_agent=DESKTOP_USER_AGENT, on_controller=True)
         self._issued[key] = token
         return {
             "session": token,

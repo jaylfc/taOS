@@ -9,6 +9,8 @@ import { filterCatalog, compatFromResolver } from "./filter";
 import { AppIcon, StoreCover } from "./AppIcon";
 import { useGatedInstall } from "./useGatedInstall";
 import { HostBadge } from "@/components/HostBadge";
+import { MachineLabel } from "@/components/MachineLabel";
+import { machineName, useComputers } from "@/lib/machines";
 import { resolveRuntimeHostName } from "./runtime-host";
 
 /* ------------------------------------------------------------------
@@ -366,14 +368,15 @@ export function MobileStore({
     tab === "agents" ? "Agents" :
     tab === "search" ? "Search" : "Updates";
 
+  const computers = useComputers();
   const selectedDeviceLabel = useMemo(() => {
     if (selectedDevices.length === 0) return "All devices";
     if (selectedDevices.length === 1) {
       const d = installTargets.find((t) => t.name === selectedDevices[0]);
-      return d?.friendly_name ?? d?.label ?? "1 device";
+      return d ? machineName(d, computers, d.friendly_name ?? d.label) : "1 device";
     }
     return `${selectedDevices.length} devices`;
-  }, [selectedDevices, installTargets]);
+  }, [selectedDevices, installTargets, computers]);
 
   const goSearch = useCallback(() => setTab("search"), []);
 
@@ -617,7 +620,7 @@ function DeviceSheet({
                 style={{ background: on ? "var(--color-accent-soft)" : "transparent" }}
               >
                 <Cpu className="w-4 h-4 shrink-0" style={{ color: on ? "var(--color-accent-strong)" : "var(--color-shell-text-tertiary)" }} />
-                <span className="flex-1 text-left text-[15px] text-shell-text truncate">{d.friendly_name ?? d.label}</span>
+                <span className="flex-1 text-left text-[15px] text-shell-text truncate"><MachineLabel row={d} fallback={d.friendly_name ?? d.label} /></span>
                 {d.tier_id && d.hardware_known !== false && (
                   <span className="text-[11px] uppercase tracking-wide text-shell-text-tertiary">{d.tier_id.replace(/^arm-|^x86-|^apple-/, "")}</span>
                 )}

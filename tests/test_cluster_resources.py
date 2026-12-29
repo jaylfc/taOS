@@ -313,6 +313,7 @@ async def test_resources_row_keys_are_exact(client, app, monkeypatch):
     expected_keys = {
         "id", "type", "name", "worker", "project",
         "state", "cpu_cores", "memory_mb", "warnings",
+        "device_id", "device_name", "is_controller",
     }
     assert all(set(r.keys()) == expected_keys for r in data["resources"])
     assert isinstance(data["errors"], list)
