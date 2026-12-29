@@ -330,7 +330,8 @@ file and to those of its helpers for the name of the model and the time of each 
 `--no-activity` switches this off; the file is then not read for it. With `--session-text` it
 also answers for pages of session text, and with `--session-steps` for the command
 and output of one step, as described above. Any state it does not know
-is sent as `unknown`. The project is empty when the tool works in a home
+is sent as `unknown`. With the owner's [AI limits](#ai-limits-how-much-of-each-plan-is-left) switch
+on, the collector also changes the status line of the coding tools. The project is empty when the tool works in a home
 directory, and the tuiui instance is sent as a digest, not as its path. A line
 from tuiui that cannot be read is dropped and counted in the log. When tuiui
 stops answering, or sends nothing usable for 60 s, rows stay with state
@@ -404,7 +405,58 @@ after their reset. A session that ends keeps its reading.
 
 **Limits of this.** It moves only while a session of the tool gives answers. Two accounts of one
 tool on one machine show as one plan, and so do two accounts whose weeks reset within 5 minutes of
-each other. The collector does not send limits yet.
+each other.
+
+### How the collector reads them
+
+The numbers come from the JSON that Claude Code and Antigravity CLI give their own
+[status line command](https://code.claude.com/docs/en/statusline)
+([Antigravity](https://antigravity.google/docs/cli/statusline)). The collector sets everything up by
+itself, and only after an accepted sync answer whose `takes` names `limits`. No answer, an error or a
+restart changes nothing on disk.
+
+- It copies `limits_line.py` to `~/.local/share/taos/ai-limits/` and sets `statusLine` in
+  `~/.claude/settings.json` or `~/.gemini/antigravity-cli/settings.json`, where that tool is
+  installed. No other key changes, the file keeps its mode, and it is written through a temporary
+  file. To write Claude Code's file it takes the lock Claude Code takes (`settings.json.lock`; one older
+  than a minute is taken as left behind). On Linux the new file is swapped in, so that an edit made at
+  that very moment is seen and put back. A missing file is made only if nobody else made it meanwhile.
+  Where no swap is possible (macOS, some file systems) the old file is moved aside
+  (`settings.json.taos-moved`) and the new one linked into its place, so for that instant there is no
+  `settings.json`; a collector stopped right then puts the file back at its next try. A file system that
+  has no hard links either is left unchanged, and no missing file is made on one. When the file was
+  changed meanwhile it is read once more, else tried again at the next answer. Of two collectors for one
+  home, one writes and the other tries again later.
+- `settings.json.taos-kept-<number>` beside a settings file is a copy the collector did not want to
+  remove: what it replaced without a swap (one at each change), or an edit that landed while it was
+  writing. The log names it. Compare it with `settings.json`, take over what you miss, then delete it;
+  the collector never does. An edit written through a file handle held open across the swap itself can
+  still be lost on Linux.
+- A status line you had is kept whole in `before-claude.json` / `before-antigravity.json` beside the
+  script, and is run by ours with the same input; its output and exit code are passed on. Antigravity
+  keeps your `stack_with_default`; with no status line of yours it is set to `true`.
+- A file that is not valid JSON, is a symbolic link or belongs to another user is left alone and
+  named once in the collector's log.
+- Switched off, your old value comes back, only if the command is still exactly ours; then our files
+  go. Of the other fields only those we set, and that are still as we set them, are put back: your
+  own edits stay, except that in Claude Code's file a `statusLine` is not left without a command
+  where there was none before (Claude Code would ignore the whole file). If you changed the command it stays. If a script of yours calls ours, the script
+  and ours stay. Before rolling a collector back, switch off and keep it running until this is done.
+- The command keeps, per session, `~/.local/state/taos/ai-limits/<tool>-<hash>.json` (mode 600,
+  folder 700): tool, windows and time. No path, model, e-mail or session id, no network.
+- The collector sends the readings with a full list and when they changed: one entry per tool and
+  bucket, more only where several readings of a window still count, by the rule above. It sends at
+  most 16; a plan that does not fit goes as one entry with the highest use and the newest reset
+  (two, one for each window, where a 5-hour reading came without a weekly one). A 5-hour reading
+  whose session reported no week is never sent with one. A window that resets more than 8 days ahead is left out on its own. It removes readings
+  whose windows have all passed or that are older than 8 days; of the rest, the newest 500 files
+  count. An answer of 400 or 422 to a message with `limits` is followed by one full list without
+  them (a controller set back to an older version).
+- Needs `python3` on the `PATH` the tool runs its status line with.
+
+A project folder with its own status line hides ours there, the tool's setting that disables hooks
+switches it off, and print mode (`claude -p`) has no status line. The numbers move only while a
+session gives answers.
 
 ## A machine asks to be added
 

@@ -524,6 +524,7 @@ class WorkerAgent:
         # reaches this worker's services through. Started after registration.
         self._link_task: asyncio.Task | None = None
         self._link_offered = False
+        self._service_gate = None
 
     async def detect_backends(self) -> list[dict]:
         """Discover locally running inference backends via live probing.
@@ -1238,6 +1239,7 @@ class WorkerAgent:
                 "status": status,
                 "drain_reason": drain_reason,
                 "generation": self._generation,
+                "services": self._load_service_gate().heartbeat_services() if self._link_offered else [],
             }
             # Attach worker update-check state so the controller surfaces it
             # in the Resource Manager / cluster view.
@@ -1604,10 +1606,20 @@ class WorkerAgent:
         finally:
             collectors.cancel()
             await self._cancel_post_update_hook()
+            if self._service_gate is not None:
+                self._service_gate.stop()
             if self._link_task is not None:
                 self._link_task.cancel()
             if self._update_service is not None:
                 await self._update_service.stop()
+
+    def _load_service_gate(self):
+        if self._service_gate is None:
+            from tinyagentos.worker.service_gate import ServiceGate, build_service_handler
+            services_dir = Path(os.environ.get("TAOS_WORKER_SERVICES_DIR", str(self._state_dir / "services")))
+            self._service_gate = ServiceGate([], worker_name=self.name, state_dir=self._state_dir, services_dir=services_dir)
+            self._service_handler = build_service_handler(self._service_gate)
+        return self._service_gate
 
     def _ensure_link(self) -> None:
         """Start the worker link once; it reconnects on its own backoff and the
@@ -1617,10 +1629,16 @@ class WorkerAgent:
             return
         from tinyagentos.worker.link import WorkerLink
         from tinyagentos.worker.pairing import load_signing_key
-        link = WorkerLink(self.controller_url, self.name, lambda: load_signing_key(self._state_dir), self._state_dir)
+        gate = self._load_service_gate()
+        handler = getattr(self, "_service_handler", None)
+        link = WorkerLink(self.controller_url, self.name, lambda: load_signing_key(self._state_dir), self._state_dir,
+                          handler=handler, service_gate=gate)
+        self._service_gate = gate
         self._link_task = asyncio.create_task(link.run())
 
     def stop(self):
         self._running = False
+        if self._service_gate is not None:
+            self._service_gate.stop()
         if self._update_service is not None:
             self._update_service._stop_event.set()

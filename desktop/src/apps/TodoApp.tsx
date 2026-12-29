@@ -3,19 +3,13 @@ import {
   ListChecks,
   Plus,
   Clock,
-  Square,
-  CheckSquare,
   ChevronLeft,
-  Pencil,
-  Trash2,
-  Check,
-  X,
-  ChevronUp,
-  ChevronDown,
   AlertCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui";
 import { withCsrf } from "@/lib/csrf";
+import { localInputToIsoOffset, relativeTime } from "./todo/dateUtils";
+import { TodoItemRow, type TodoItem, type TodoItemPatch } from "./todo/TodoItemRow";
 
 // ---- Types ----
 
@@ -28,259 +22,8 @@ interface TodoList {
   archived_at: number | null;
 }
 
-interface TodoItem {
-  id: string;
-  list_id: string;
-  text: string;
-  done: boolean;
-  position: number;
-  due_at: number | null;
-  remind_at: number | null;
-  author: string;
-  created_at: number;
-  updated_at: number;
-}
-
 interface TodoDetail extends TodoList {
   items: TodoItem[];
-}
-
-// ---- Helpers ----
-
-function relativeTime(ts: number): string {
-  const diff = Date.now() - ts * 1000;
-  const mins = Math.floor(diff / 60_000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.floor(hrs / 24);
-  return `${days}d ago`;
-}
-
-function formatDueDate(ts: number): string {
-  const d = new Date(ts * 1000);
-  const now = new Date();
-  const isToday =
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate();
-  const tomorrow = new Date(now);
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  const isTomorrow =
-    d.getFullYear() === tomorrow.getFullYear() &&
-    d.getMonth() === tomorrow.getMonth() &&
-    d.getDate() === tomorrow.getDate();
-
-  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  if (isToday) return `Today ${time}`;
-  if (isTomorrow) return `Tomorrow ${time}`;
-  return d.toLocaleDateString([], {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function isOverdue(ts: number): boolean {
-  return ts * 1000 < Date.now();
-}
-
-// ---- TodoItemRow ----
-
-function TodoItemRow({
-  item,
-  sectionItems,
-  onToggleDone,
-  onEditSave,
-  onDelete,
-  onMove,
-}: {
-  item: TodoItem;
-  sectionItems: TodoItem[];
-  onToggleDone: (id: string, done: boolean) => void;
-  onEditSave: (id: string, text: string) => Promise<void>;
-  onDelete: (id: string) => void;
-  onMove: (id: string, direction: -1 | 1) => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(item.text);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-
-  async function save() {
-    if (!draft.trim() || draft === item.text) {
-      setEditing(false);
-      return;
-    }
-    setSaving(true);
-    setSaveError(null);
-    try {
-      await onEditSave(item.id, draft.trim());
-      setEditing(false);
-    } catch (e) {
-      setSaveError(
-        e instanceof Error ? e.message : "Could not save the edit.",
-      );
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const overdue = item.due_at && isOverdue(item.due_at) && !item.done;
-  const sectionIdx = sectionItems.findIndex((i) => i.id === item.id);
-
-  return (
-    <li className="group flex flex-col gap-1">
-      <div
-        className={[
-          "flex items-start gap-2 rounded-lg border px-3 py-2.5",
-          overdue
-            ? "border-red-500/30 bg-red-500/5"
-            : "border-shell-border bg-shell-surface",
-        ].join(" ")}
-      >
-        {editing ? (
-          <div className="flex flex-1 flex-col gap-2">
-            <textarea
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              rows={2}
-              maxLength={20000}
-              aria-label="Edit task text"
-              autoFocus
-              className="resize-none rounded-lg border border-shell-border bg-shell-bg-deep px-3 py-2 text-sm text-shell-text placeholder:text-shell-text-tertiary focus:outline-none focus:ring-2 focus:ring-accent/40"
-            />
-            <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setDraft(item.text);
-                  setSaveError(null);
-                  setEditing(false);
-                }}
-                disabled={saving}
-                aria-label="Cancel edit"
-              >
-                <X size={13} />
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={save}
-                disabled={saving || !draft.trim()}
-                aria-label="Save edit"
-              >
-                <Check size={13} />
-                {saving ? "Saving..." : "Save"}
-              </Button>
-            </div>
-            {saveError && (
-              <p className="text-xs text-red-400" role="alert">
-                {saveError}
-              </p>
-            )}
-          </div>
-        ) : (
-          <>
-            {/* Checkbox */}
-            <button
-              type="button"
-              onClick={() => onToggleDone(item.id, !item.done)}
-              aria-label={item.done ? "Mark task not done" : "Mark task done"}
-              aria-pressed={item.done}
-              className="mt-0.5 shrink-0 text-shell-text-tertiary transition-colors hover:text-accent"
-            >
-              {item.done ? (
-                <CheckSquare size={16} className="text-accent" />
-              ) : (
-                <Square size={16} />
-              )}
-            </button>
-
-            {/* Text + due date */}
-            <div className="min-w-0 flex-1">
-              <p
-                className={[
-                  "whitespace-pre-wrap text-sm",
-                  item.done
-                    ? "text-shell-text-tertiary line-through"
-                    : "text-shell-text",
-                ].join(" ")}
-              >
-                {item.text}
-              </p>
-              {item.due_at && (
-                <span
-                  className={[
-                    "mt-0.5 inline-flex items-center gap-1 text-xs",
-                    overdue
-                      ? "font-medium text-red-400"
-                      : "text-shell-text-tertiary",
-                  ].join(" ")}
-                >
-                  <Clock size={10} className="shrink-0" />
-                  {formatDueDate(item.due_at)}
-                  {overdue && " · Overdue"}
-                </span>
-              )}
-            </div>
-
-            {/* Action buttons (visible on hover) */}
-            <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-              {/* Move up */}
-              <button
-                type="button"
-                onClick={() => onMove(item.id, -1)}
-                disabled={sectionIdx <= 0}
-                aria-label="Move task up"
-                className="rounded p-1 text-shell-text-tertiary transition-colors hover:text-shell-text disabled:opacity-30"
-              >
-                <ChevronUp size={14} />
-              </button>
-              {/* Move down */}
-              <button
-                type="button"
-                onClick={() => onMove(item.id, 1)}
-                disabled={sectionIdx < 0 || sectionIdx >= sectionItems.length - 1}
-                aria-label="Move task down"
-                className="rounded p-1 text-shell-text-tertiary transition-colors hover:text-shell-text disabled:opacity-30"
-              >
-                <ChevronDown size={14} />
-              </button>
-              {/* Edit */}
-              <button
-                type="button"
-                onClick={() => setEditing(true)}
-                aria-label="Edit task"
-                className="rounded-md p-1 text-shell-text-tertiary transition-colors hover:text-shell-text"
-              >
-                <Pencil size={14} />
-              </button>
-              {/* Delete */}
-              <button
-                type="button"
-                onClick={() => onDelete(item.id)}
-                aria-label="Delete task"
-                className="rounded-md p-1 text-shell-text-tertiary transition-colors hover:text-red-400"
-              >
-                <Trash2 size={14} />
-              </button>
-            </div>
-          </>
-        )}
-      </div>
-      {item.author && (
-        <span className="pl-1 text-[11px] text-shell-text-tertiary">
-          {item.author} · {relativeTime(item.created_at)}
-        </span>
-      )}
-    </li>
-  );
 }
 
 // ---- TodoDetailPane ----
@@ -296,6 +39,8 @@ function TodoDetailPane({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [newText, setNewText] = useState("");
+  const [newDueAt, setNewDueAt] = useState("");
+  const [newRemindAt, setNewRemindAt] = useState("");
   const [adding, setAdding] = useState(false);
   const pendingToggles = useRef<Set<string>>(new Set());
 
@@ -330,7 +75,27 @@ function TodoDetailPane({
   }, [loadDoc]);
 
   async function addItem() {
-    if (!newText.trim() || !doc || adding) return;
+    const submittedText = newText;
+    const submittedDue = newDueAt;
+    const submittedRemind = newRemindAt;
+    if (!submittedText.trim() || !doc || adding) return;
+    const payload: Record<string, string> = { text: submittedText.trim() };
+    if (submittedDue.trim()) {
+      const dueIso = localInputToIsoOffset(submittedDue);
+      if (!dueIso) {
+        setError("Invalid due date (that clock time does not exist on that day).");
+        return;
+      }
+      payload.due_at = dueIso;
+    }
+    if (submittedRemind.trim()) {
+      const remindIso = localInputToIsoOffset(submittedRemind);
+      if (!remindIso) {
+        setError("Invalid reminder time (that clock time does not exist on that day).");
+        return;
+      }
+      payload.remind_at = remindIso;
+    }
     setAdding(true);
     try {
       const r = await fetch(
@@ -338,11 +103,13 @@ function TodoDetailPane({
         withCsrf({
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: newText.trim() }),
+          body: JSON.stringify(payload),
         }),
       );
       if (!r.ok) throw new Error("Could not add task.");
-      setNewText("");
+      setNewText((cur) => (cur === submittedText ? "" : cur));
+      setNewDueAt((cur) => (cur === submittedDue ? "" : cur));
+      setNewRemindAt((cur) => (cur === submittedRemind ? "" : cur));
       setError(null);
       await loadDoc();
     } catch (e) {
@@ -371,24 +138,30 @@ function TodoDetailPane({
     }
   }
 
-  async function editItem(itemId: string, text: string) {
+  async function editItem(itemId: string, patch: TodoItemPatch) {
     if (!doc) return;
     const r = await fetch(
       `/api/todo/${doc.id}/items/${itemId}`,
       withCsrf({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify(patch),
       }),
     );
     if (!r.ok) throw new Error("Could not edit task.");
+    const updated: TodoItem = await r.json();
     setDoc((prev) =>
       prev
         ? {
             ...prev,
-            items: prev.items.map((i) =>
-              i.id === itemId ? { ...i, text } : i,
-            ),
+            items: prev.items.map((i) => {
+              if (i.id !== itemId) return i;
+              const merged: TodoItem = { ...i, updated_at: updated.updated_at };
+              if (patch.text !== undefined) merged.text = updated.text;
+              if (patch.due_at !== undefined) merged.due_at = updated.due_at;
+              if (patch.remind_at !== undefined) merged.remind_at = updated.remind_at;
+              return merged;
+            }),
           }
         : prev,
     );
@@ -548,32 +321,56 @@ function TodoDetailPane({
           )}
 
           {/* Add task input */}
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={newText}
-              onChange={(e) => setNewText(e.target.value)}
-              placeholder="Add a task..."
-              aria-label="New task text"
-              maxLength={20000}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  void addItem();
-                }
-              }}
-              className="flex-1 rounded-lg border border-shell-border bg-shell-surface px-3 py-2 text-sm text-shell-text placeholder:text-shell-text-tertiary focus:outline-none focus:ring-2 focus:ring-accent/40"
-            />
-            <Button
-              type="button"
-              size="sm"
-              onClick={addItem}
-              disabled={adding || !newText.trim()}
-              aria-label="Add task"
-            >
-              <Plus size={13} />
-              {adding ? "Adding..." : "Add"}
-            </Button>
+          <div className="flex flex-col gap-2">
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={newText}
+                onChange={(e) => setNewText(e.target.value)}
+                placeholder="Add a task..."
+                aria-label="New task text"
+                maxLength={20000}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void addItem();
+                  }
+                }}
+                className="flex-1 rounded-lg border border-shell-border bg-shell-surface px-3 py-2 text-sm text-shell-text placeholder:text-shell-text-tertiary focus:outline-none focus:ring-2 focus:ring-accent/40"
+              />
+              <Button
+                type="button"
+                size="sm"
+                onClick={addItem}
+                disabled={adding || !newText.trim()}
+                aria-label="Add task"
+              >
+                <Plus size={13} />
+                {adding ? "Adding..." : "Add"}
+              </Button>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="flex flex-col gap-1 text-xs text-shell-text-secondary">
+                <span>Due</span>
+                <input
+                  type="datetime-local"
+                  value={newDueAt}
+                  onChange={(e) => setNewDueAt(e.target.value)}
+                  aria-label="New task due date"
+                  className="w-full rounded-lg border border-shell-border bg-shell-surface px-2.5 py-1.5 text-xs text-shell-text focus:outline-none focus:ring-2 focus:ring-accent/40"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-xs text-shell-text-secondary">
+                <span>Remind</span>
+                <input
+                  type="datetime-local"
+                  value={newRemindAt}
+                  onChange={(e) => setNewRemindAt(e.target.value)}
+                  aria-label="New task reminder"
+                  className="w-full rounded-lg border border-shell-border bg-shell-surface px-2.5 py-1.5 text-xs text-shell-text focus:outline-none focus:ring-2 focus:ring-accent/40"
+                />
+              </label>
+            </div>
           </div>
 
           {/* Incomplete items */}

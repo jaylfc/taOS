@@ -28,6 +28,8 @@ from fastapi import APIRouter
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from tinyagentos.auth_context import is_agent_caller
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
@@ -67,6 +69,9 @@ async def events_stream(request: Request):
         asyncio.create_task(_relay(bcast_q), name="sse-relay-bcast"),
     ]
 
+    # The calendar is the person's own: there is no agent permission for it.
+    agent = is_agent_caller(request)
+
     async def gen():
         seq = 0
         try:
@@ -77,6 +82,8 @@ async def events_stream(request: Request):
                     event = await asyncio.wait_for(merged.get(), timeout=10.0)
                 except asyncio.TimeoutError:
                     yield ":keepalive\n\n"
+                    continue
+                if agent and event.source == "calendar":
                     continue
                 payload = event.payload
                 if (

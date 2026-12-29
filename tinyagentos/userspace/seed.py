@@ -85,3 +85,11 @@ async def seed_bundled_apps(store, apps_root: Path, seed_dir: Path | None = None
             logger.info("seeded bundled app %s v%s", app_id, version)
         except Exception:
             logger.warning("failed to seed bundled app in %s", app_dir, exc_info=True)
+
+
+async def seed_at_boot(store, apps_root: Path) -> None:
+    """Seed the bundled apps; a failure is logged and never stops the start."""
+    try:
+        await seed_bundled_apps(store, apps_root)
+    except Exception:
+        logger.warning("bundled app seeding failed", exc_info=True)
