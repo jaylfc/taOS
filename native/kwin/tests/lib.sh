@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Tiny test helpers shared by the native/kwin shell tests.
+# In another shell BASH_SOURCE is empty and KWIN_DIR would be "/": tree_copy then copied the whole computer.
+[ -n "${BASH_VERSION:-}" ] || { echo "run this test with bash, not sh" >&2; exit 2; }
 KWIN_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+[ -f "$KWIN_DIR/check-static.sh" ] || { echo "native/kwin not found from $0" >&2; exit 2; }
 FAILED=0
 PASSED=0
 pass() { PASSED=$((PASSED + 1)); echo "ok   $1"; }

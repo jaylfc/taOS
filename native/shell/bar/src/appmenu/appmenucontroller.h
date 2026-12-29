@@ -6,6 +6,9 @@
 //
 // A press is only sent when the window it was drawn for is still the focused one. One menu client per window,
 // deleted on a change of window, so a late answer can never show under another app's name.
+//
+// With WindowActions set, every window has a "Window" menu (windowmenu.h): the app's own if it brings one, else
+// one added by the bar (appmenutitles.cpp).
 #include <QDBusConnection>
 #include <QObject>
 #include <QStringList>
@@ -19,6 +22,7 @@
 #include "windowtracker.h"
 
 class DBusMenuClient;
+class WindowActions;
 
 class AppMenuController : public QObject {
     Q_OBJECT
@@ -40,6 +44,8 @@ public:
     // Changes with the window the menus belong to; a face hands it back with a press.
     int serial() const { return m_serial; }
     int revision() const { return m_revision; }
+    // Who may act on the focused window; without it there are no window rows.
+    void setWindowActions(WindowActions *actions);
     // Asked on every update; the default says locked, so nothing shows until someone answers.
     void setLockProbe(std::function<bool()> locked) { m_locked = std::move(locked); update(); }
 
@@ -73,7 +79,10 @@ signals:
 
 private:
     void clearTarget();
+    // appmenutitles.cpp: the titles and rows of the bar, the Window menu among them.
     void rebuild();
+    QVariantList ownWindowRows() const;
+    bool pressWindowRow(const QString &id);
     bool targetStillFocused() const;
     QVariantList appRows() const;
     bool pressAppRow(const QString &id);
@@ -97,6 +106,10 @@ private:
     QString m_location;
     QStringList m_titles;
     QList<int> m_titleIds;
+    WindowActions *m_actions = nullptr;
+    int m_windowAt = -1;   // where the Window menu stands in m_titles
+    bool m_taos = false;   // a taOS app: its Window rows are the bar's, not beside them
+    QStringList m_desktopsSeen;
     int m_serial = 0, m_revision = 0;
     bool m_open = false;
 };

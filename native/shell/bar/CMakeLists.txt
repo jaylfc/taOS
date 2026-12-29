@@ -2,6 +2,7 @@
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
 
+include(windows.cmake)  # taos_plasma_windows
 # taos-bar: the status bar. The data classes live in a static library so the
 # unit tests link the very same code the binary uses.
 add_library(taosbar_core STATIC
@@ -23,10 +24,11 @@ add_library(taosbar_core STATIC
     src/workspaces.cpp src/workspaces.h
     src/appmenu/windowtracker.cpp src/appmenu/windowtracker.h src/appmenu/appinfo.cpp src/appmenu/appinfo.h
     src/appmenu/appmenucontroller.cpp src/appmenu/appmenucontroller.h
+    src/appmenu/appmenutitles.cpp src/appmenu/windowmenu.cpp src/appmenu/windowmenu.h
     src/appmenu/menuregistrar.cpp src/appmenu/menuregistrar.h src/appmenu/menupairing.cpp src/appmenu/menupairing.h src/appmenu/menurows.cpp src/appmenu/menurows.h
     src/tray/statusicons.cpp src/tray/statusicons.h src/tray/statusimages.h src/tray/sniitem.cpp src/tray/sniitem.h)
 target_include_directories(taosbar_core PUBLIC src)
-target_link_libraries(taosbar_core PUBLIC taos_common taos_menu_core taosdisplay_core Qt6::Core Qt6::Gui Qt6::DBus Qt6::Network PkgConfig::PULSE)
+target_link_libraries(taosbar_core PUBLIC taos_plasma_windows taos_common taos_menu_core taosdisplay_core Qt6::Core Qt6::Gui Qt6::DBus Qt6::Network PkgConfig::PULSE)
 target_compile_definitions(taosbar_core PUBLIC TAOS_BAR_VERSION="${PROJECT_VERSION}")
 
 qt_add_executable(taos-bar src/main.cpp src/barshell.cpp src/barshell.h src/barmanager.cpp src/barmanager.h src/menuhost.cpp src/menuhost.h)
@@ -157,6 +159,14 @@ taos_bar_test(test_appmenu)
 target_link_libraries(test_appmenu PRIVATE Qt6::DBus)
 target_include_directories(test_appmenu PRIVATE ${TAOS_COMMON_DIR}/menu/tests ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_compile_definitions(test_appmenu PRIVATE TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}")
+# The Window rows as a screen reader hears them, in the real AppMenuList.qml.
+taos_bar_test(test_windowmenu_qml)
+target_link_libraries(test_windowmenu_qml PRIVATE Qt6::Quick Qt6::Qml)
+target_compile_definitions(test_windowmenu_qml PRIVATE TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+taos_bar_test(test_windowmenu)
+target_link_libraries(test_windowmenu PRIVATE Qt6::DBus)
+target_include_directories(test_windowmenu PRIVATE ${TAOS_COMMON_DIR}/menu/tests ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_compile_definitions(test_windowmenu PRIVATE TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}")
 
 # The real SystemMenu.qml over faked system calls.
 qt_add_executable(test_systemmenu_qml tests/test_systemmenu_qml.cpp tests/fakeaudio.h src/menuhost.cpp src/menuhost.h)
