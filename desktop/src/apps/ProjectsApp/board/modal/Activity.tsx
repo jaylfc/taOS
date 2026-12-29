@@ -13,12 +13,17 @@ export interface ActivityProps {
 export function Activity({ projectId, taskId, currentUserId, rev = 0 }: ActivityProps) {
   const [comments, setComments] = useState<ProjectComment[]>([]);
   const [draft, setDraft] = useState("");
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const items = await projectsApi.tasks.listComments(projectId, taskId);
-      if (!cancelled) setComments(items);
+      try {
+        const items = await projectsApi.tasks.listComments(projectId, taskId);
+        if (!cancelled) setComments(items);
+      } catch (err) {
+        console.error("loading comments failed", err);
+      }
     })();
     return () => { cancelled = true; };
   }, [projectId, taskId, rev]);
@@ -26,9 +31,15 @@ export function Activity({ projectId, taskId, currentUserId, rev = 0 }: Activity
   const submit = async () => {
     const body = draft.trim();
     if (!body || !currentUserId) return;
-    const c = await projectsApi.tasks.addComment(projectId, taskId, { body, author_id: currentUserId });
-    setComments(prev => [...prev, c]);
-    setDraft("");
+    setFailed(false);
+    try {
+      const c = await projectsApi.tasks.addComment(projectId, taskId, { body, author_id: currentUserId });
+      setComments(prev => [...prev, c]);
+      setDraft("");
+    } catch (err) {
+      console.error("comment failed", err);
+      setFailed(true);
+    }
   };
 
   return (
@@ -39,6 +50,7 @@ export function Activity({ projectId, taskId, currentUserId, rev = 0 }: Activity
           <li key={c.id}><b>{c.author_id}</b>: {c.body}</li>
         ))}
       </ul>
+      {failed && <p role="alert">Could not send. Your text is still here.</p>}
       <form onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <input
           value={draft}
@@ -46,7 +58,7 @@ export function Activity({ projectId, taskId, currentUserId, rev = 0 }: Activity
           placeholder="Comment…"
           aria-label="Comment composer"
         />
-        <button type="submit" disabled={!currentUserId || !draft.trim()}>↵ Send</button>
+        <button type="submit" disabled={!currentUserId || !draft.trim()}>Send</button>
       </form>
     </section>
   );

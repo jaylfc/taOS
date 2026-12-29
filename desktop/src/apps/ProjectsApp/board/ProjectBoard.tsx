@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
-import type { DragEvent } from "react";
+import type { DragEvent, ReactNode } from "react";
 import styles from "./ProjectBoard.module.css";
 import { BoardToolbar } from "./BoardToolbar";
 import { BoardColumn } from "./BoardColumn";
 import { BoardLane } from "./BoardLane";
-import { isWaiting } from "./checkApi";
 import { TaskCard } from "./TaskCard";
 import { useBoardData } from "./useBoardData";
 import { useBoardLive } from "./useBoardLive";
 import { applyFilters } from "./boardFiltering";
 import { groupByAssignee, groupByLabel, groupByParent, groupByPriority } from "./boardGrouping";
-import { MOBILE_COLUMNS, MOVE_LABEL, PERSIST_KEY, VALID_GROUPS, VALID_VIEWS, columnOf, type ColStatus } from "./columns";
+import { COLUMN_NAME, MOVE_TARGETS, PERSIST_KEY, VALID_GROUPS, VALID_VIEWS, columnOf, shownColumns, type ColStatus } from "./columns";
+import { dndAction } from "./boardDnd";
+import { PillButton } from "@/components/look";
 import { useBoardMoves } from "./use-board-moves";
 import { EMPTY_FILTERS } from "./types";
 import type { Filters, GroupBy, Task, ViewMode } from "./types";
@@ -26,17 +27,20 @@ export interface ProjectBoardProps {
   /** Called on every live task change. The board holds the only live connection. */
   onTaskEvent?: () => void;
   isLead?: boolean;
+  /** A holder's name for an agent or person id. */
+  nameOf?: (id: string) => string;
+  openTaskId?: string | null;
   /** When set, the board is scoped to this element and the element filter bar
    *  is hidden (the element is the active filter). Used by element drill-in. */
   elementId?: string | null;
 }
 
-export function ProjectBoard({ projectId, currentUserId, onOpenTask, onTaskEvent, isLead, elementId }: ProjectBoardProps) {
-  const [viewMode, setViewMode] = useState<ViewMode>("lanes");
+export function ProjectBoard({ projectId, currentUserId, onOpenTask, onTaskEvent, isLead, elementId, nameOf, openTaskId }: ProjectBoardProps) {
+  const [viewMode, setViewMode] = useState<ViewMode>("kanban");
   const [groupBy, setGroupBy] = useState<GroupBy>("assignee");
   const [filters, setFilters] = useState<Filters>({ ...EMPTY_FILTERS, elementId: elementId ?? null });
   const [justClaimed, setJustClaimed] = useState<string | null>(null);
-  const [movePopover, setMovePopover] = useState<string | null>(null);
+  const [problem, setProblem] = useState<{ project: string; text: string } | null>(null);
   const [announcement, setAnnouncement] = useState("");
 
   // Keep the board scoped to the drilled-in element when the prop changes.
@@ -59,7 +63,7 @@ export function ProjectBoard({ projectId, currentUserId, onOpenTask, onTaskEvent
     localStorage.setItem(PERSIST_KEY(projectId), JSON.stringify({ viewMode, groupBy }));
   }, [projectId, viewMode, groupBy]);
 
-  const { tasks, elements, applyEvent, setTasks, refresh } = useBoardData(projectId);
+  const { tasks, elements, loading, failed, applyEvent, refresh } = useBoardData(projectId);
   const { connected } = useBoardLive(projectId, (e) => {
     if (e.kind === "task.claimed") {
       const id = String((e.payload as { id?: string }).id ?? "");
@@ -79,29 +83,18 @@ export function ProjectBoard({ projectId, currentUserId, onOpenTask, onTaskEvent
 
   const isMobile = useIsMobile();
 
-  const tasksByColumn = useMemo<Record<string, BoardTask[]>>(() => ({
-    ready: filtered.filter((t) => t.status === "open"),
-    claimed: filtered.filter((t) => columnOf(t) === "claimed"),
-    check: filtered.filter(isWaiting),
-    closed: filtered.filter((t) => t.status === "closed"),
-    quarantined: filtered.filter((t) => t.status === "quarantined"),
-    parked: filtered.filter((t) => t.status === "parked"),
-  }), [filtered]);
+  const count = (col: ColStatus) => filtered.filter((t) => columnOf(t) === col).length;
+  const columns = shownColumns(count);
+
+  const tasksByColumn: Record<string, BoardTask[]> = Object.fromEntries(
+    columns.map((col) => [col, filtered.filter((t) => columnOf(t) === col)]),
+  );
 
   const lanes = useMemo(() => {
     if (viewMode !== "lanes") return null;
     const fn = { assignee: groupByAssignee, parent: groupByParent, label: groupByLabel, priority: groupByPriority }[groupBy];
     return fn(filtered);
   }, [viewMode, groupBy, filtered]);
-
-  const counts = useMemo(() => ({
-    ready: filtered.filter(t => t.status === "open").length,
-    claimed: filtered.filter(t => columnOf(t) === "claimed").length,
-    check: filtered.filter(isWaiting).length,
-    closed: filtered.filter(t => t.status === "closed").length,
-    quarantined: filtered.filter(t => t.status === "quarantined").length,
-    parked: filtered.filter(t => t.status === "parked").length,
-  }), [filtered]);
 
   const elementNameById = useMemo(
     () => Object.fromEntries(elements.map(e => [e.id, e.name])),
@@ -113,57 +106,96 @@ export function ProjectBoard({ projectId, currentUserId, onOpenTask, onTaskEvent
     e.dataTransfer.setData("text/plain", task.id);
   };
 
-  const dispatchDnd = useBoardMoves({ projectId, currentUserId, tasks, setTasks, viewMode, groupBy, announce: setAnnouncement });
+  const dispatchDnd = useBoardMoves({
+    projectId, currentUserId, tasks, refresh, viewMode, groupBy, announce: setAnnouncement,
+    fail: (text) => setProblem(text ? { project: projectId, text } : null),
+  });
+
+  // the same rule as dragging: only what the board would accept is offered
+  const movesFor = (t: Task) =>
+    t.status === "quarantined" || t.status === "parked" ? [] : MOVE_TARGETS.filter((col) => {
+      const result = dndAction({ task: t, target: { columnStatus: col }, viewMode: "kanban", currentUserId });
+      return !("blocked" in result) && result.calls.length > 0;
+    }).map((col) => ({ label: `Move to ${COLUMN_NAME[col]}`, run: () => void dispatchDnd(t.id, col) }));
+
+  const unquarantine = async (t: Task) => {
+    if (t.status !== "quarantined" || !isLead) return;
+    setProblem(null);
+    try {
+      await projectsApi.tasks.unquarantine(projectId, t.id);
+      refresh();
+    } catch (err) {
+      console.error("Unquarantine failed", err);
+      const gone = err instanceof Error && err.message.includes("409");
+      setProblem({ project: projectId, text: gone ? "This task is no longer quarantined." : "Could not unquarantine task." });
+      if (gone) refresh();
+    }
+  };
 
   const renderCard = (t: Task, drag = true) => {
-    const handleUnquarantine = async () => {
-      if (t.status !== "quarantined" || !isLead) return;
-      try {
-        await projectsApi.tasks.unquarantine(projectId, t.id);
-      } catch (err) {
-        console.error("Unquarantine failed", err);
-        if (err instanceof Error && err.message.includes("409")) {
-          window.alert("This task is no longer quarantined.");
-        } else {
-          window.alert("Could not unquarantine task.");
-        }
-      }
-    };
+    const movable = drag && t.status !== "quarantined" && t.status !== "parked";
     return (
       <TaskCard
         key={t.id}
         task={t}
         onOpen={(id) => onOpenTask?.(id)}
-        onMove={t.status === "quarantined" || t.status === "parked" ? undefined : (id) => setMovePopover(id)}
+        moves={movesFor(t)}
+        holderName={t.claimed_by ? (t.claimed_by === currentUserId ? "You" : nameOf?.(t.claimed_by) ?? t.claimed_by) : null}
+        person={t.claimed_by === currentUserId}
+        selected={openTaskId === t.id}
         justClaimed={justClaimed === t.id}
-        draggable={drag && t.status !== "quarantined" && t.status !== "parked"}
+        draggable={movable}
         elementName={showElementBadge && t.element_id ? (elementNameById[t.element_id] ?? null) : null}
-        onDragStart={drag && t.status !== "quarantined" && t.status !== "parked" ? onCardDragStart : undefined}
+        onDragStart={movable ? onCardDragStart : undefined}
         isLead={isLead}
-        onUnquarantine={t.status === "quarantined" && isLead ? handleUnquarantine : undefined}
+        onUnquarantine={t.status === "quarantined" && isLead ? () => void unquarantine(t) : undefined}
       />
     );
   };
 
+  const toolbar = (
+    <BoardToolbar
+      viewMode={viewMode}
+      groupBy={groupBy}
+      filters={filters}
+      elements={elements}
+      live={connected}
+      onChangeView={setViewMode}
+      onChangeGroup={setGroupBy}
+      onChangeFilters={setFilters}
+      hideElementFilter={elementId != null}
+    />
+  );
+  const notices = (
+    <>
+      {problem?.project === projectId && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 py-2 text-sm text-shell-danger">
+          {problem.text}
+          <PillButton onClick={() => setProblem(null)}>Dismiss</PillButton>
+        </div>
+      )}
+      {failed && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 py-2 text-sm text-shell-danger">
+          The cards could not be loaded.
+          <PillButton onClick={refresh}>Try again</PillButton>
+        </div>
+      )}
+      {loading && tasks.length === 0 && <p className="m-0 py-2 text-sm text-shell-text/70">Loading cards...</p>}
+    </>
+  );
+
   if (isMobile) {
     return (
       <div className={styles.frame}>
-        <BoardToolbar
-          viewMode={viewMode}
-          groupBy={groupBy}
-          filters={filters}
-          elements={elements}
-          live={connected}
-          onChangeView={setViewMode}
-          onChangeGroup={setGroupBy}
-          onChangeFilters={setFilters}
-          hideElementFilter={elementId != null}
-        />
+        {toolbar}
+        {notices}
         <MobileBoardCarousel
-          columns={MOBILE_COLUMNS}
+          columns={columns.map((col) => ({ id: col, label: COLUMN_NAME[col] }))}
           tasksByColumn={tasksByColumn}
           groupBy={groupBy}
           onOpenTask={(id) => onOpenTask?.(id)}
+          movesFor={(id) => { const t = tasks.find((x) => x.id === id); return t ? movesFor(t) : []; }}
+          nameOf={nameOf}
         />
       </div>
     );
@@ -172,73 +204,31 @@ export function ProjectBoard({ projectId, currentUserId, onOpenTask, onTaskEvent
   return (
     <div className={styles.frame}>
       <div role="status" aria-live="polite" className={styles.sr}>{announcement}</div>
-      <BoardToolbar
-        viewMode={viewMode}
-        groupBy={groupBy}
-        filters={filters}
-        elements={elements}
-        live={connected}
-        onChangeView={setViewMode}
-        onChangeGroup={setGroupBy}
-        onChangeFilters={setFilters}
-        hideElementFilter={elementId != null}
-      />
+      {toolbar}
+      {notices}
       {viewMode === "kanban" ? (
         <div className={styles.cols}>
-          {(["ready", "claimed", "check", "closed", "quarantined", "parked"] as ColStatus[]).map(s => {
-            const cards = filtered.filter(t => columnOf(t) === s);
-            return (
-              <BoardColumn key={s} status={s} count={cards.length} onDropTask={s === "quarantined" || s === "parked" ? undefined : (id) => dispatchDnd(id, s)}>
-                {cards.map(t => renderCard(t))}
-              </BoardColumn>
-            );
-          })}
+          {columns.map((col) => (
+            <BoardColumn key={col} status={col} count={count(col)} onDropTask={col === "quarantined" || col === "parked" ? undefined : (id) => dispatchDnd(id, col)}>
+              {filtered.filter((t) => columnOf(t) === col).map((t) => renderCard(t))}
+            </BoardColumn>
+          ))}
         </div>
       ) : (
         <div className={styles.lanes}>
-          <div className={styles.colsHeader}>
+          <div className={styles.colsHeader} style={{ gridTemplateColumns: `180px repeat(${columns.length}, minmax(200px, 1fr))` }}>
             <span />
-            <span>Ready · {counts.ready}</span>
-            <span>Claimed · {counts.claimed}</span>
-            <span>To check · {counts.check}</span>
-            <span>Closed · {counts.closed}</span>
-            <span>Quarantined · {counts.quarantined}</span>
-            <span>Parked · {counts.parked}</span>
+            {columns.map((col) => <span key={col}>{COLUMN_NAME[col]} · {count(col)}</span>)}
           </div>
-          {lanes!.map(lane => (
+          {lanes!.map((lane) => (
             <BoardLane
               key={lane.header.key}
-              header={lane.header}
-              cells={{
-                ready: lane.cards.filter(t => t.status === "open").map(t => renderCard(t)),
-                claimed: lane.cards.filter(t => columnOf(t) === "claimed").map(t => renderCard(t)),
-                check: lane.cards.filter(isWaiting).map(t => renderCard(t)),
-                closed: lane.cards.filter(t => t.status === "closed").map(t => renderCard(t, false)),
-                quarantined: lane.cards.filter(t => t.status === "quarantined").map(t => renderCard(t, false)),
-                parked: lane.cards.filter(t => t.status === "parked").map(t => renderCard(t, false)),
-              }}
+              header={groupBy === "assignee" && lane.header.key !== "__unassigned__" ? { ...lane.header, title: nameOf?.(lane.header.key) ?? lane.header.title } : lane.header}
+              columns={columns}
+              cells={Object.fromEntries(columns.map((col) => [col, lane.cards.filter((t) => columnOf(t) === col).map((t) => renderCard(t, col !== "closed"))])) as unknown as Record<ColStatus, ReactNode>}
               onDropTask={(id, status, laneKey) => dispatchDnd(id, status, laneKey)}
             />
           ))}
-        </div>
-      )}
-      {movePopover && (
-        <div role="dialog" aria-label="Move task" className={styles.movePop}>
-          <p>Move to:</p>
-          {(["ready", "claimed", "check", "closed"] as ColStatus[]).map(s => (
-            <button
-              key={s}
-              type="button"
-              onClick={() => {
-                const id = movePopover;
-                setMovePopover(null);
-                void dispatchDnd(id, s);
-              }}
-            >
-              {MOVE_LABEL[s] ?? s}
-            </button>
-          ))}
-          <button type="button" onClick={() => setMovePopover(null)}>Cancel</button>
         </div>
       )}
     </div>

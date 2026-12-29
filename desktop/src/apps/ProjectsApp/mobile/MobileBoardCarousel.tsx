@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { Avatar, useMenu } from "@/components/look";
+import type { CardMove } from "../board/TaskCard";
 
 export interface BoardColumn {
   id: string;
@@ -23,13 +26,16 @@ interface Props {
   tasksByColumn: Record<string, BoardTask[]>;
   groupBy: GroupBy;
   onOpenTask: (id: string) => void;
+  /** What a long press on a card offers besides opening it. */
+  movesFor?: (id: string) => CardMove[];
+  nameOf?: (id: string) => string;
 }
 
 /**
  * Mobile board shell — sticky pill strip + horizontally paged columns.
  * When `groupBy` is set, each column renders collapsible swimlane sections.
  */
-export function MobileBoardCarousel({ columns, tasksByColumn, groupBy, onOpenTask }: Props) {
+export function MobileBoardCarousel({ columns, tasksByColumn, groupBy, onOpenTask, movesFor, nameOf }: Props) {
   const [activeIdx, setActiveIdx] = useState(0);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const paneRefs = useRef<Array<HTMLDivElement | null>>([]);
@@ -61,7 +67,8 @@ export function MobileBoardCarousel({ columns, tasksByColumn, groupBy, onOpenTas
       {/* Sticky column pill strip — role=tablist */}
       <div
         role="tablist"
-        className="sticky top-0 z-10 flex gap-2 overflow-x-auto bg-zinc-900/95 px-3 py-2 backdrop-blur"
+        aria-label="Columns"
+        className="sticky top-0 z-10 flex shrink-0 gap-2 overflow-x-auto bg-shell-bg py-1 [scrollbar-width:none]"
       >
         {columns.map((c, i) => {
           const count = (tasksByColumn[c.id] ?? []).length;
@@ -73,10 +80,10 @@ export function MobileBoardCarousel({ columns, tasksByColumn, groupBy, onOpenTas
               aria-selected={isActive}
               onClick={() => goToColumn(i)}
               className={
-                "shrink-0 rounded-full px-3 py-1.5 text-sm transition-colors " +
+                "h-11 shrink-0 rounded-full px-4 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-accent " +
                 (isActive
-                  ? "bg-blue-600 text-white"
-                  : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700")
+                  ? "bg-accent text-on-accent"
+                  : "bg-shell-surface-active text-shell-text")
               }
             >
               {c.label} ({count})
@@ -100,13 +107,13 @@ export function MobileBoardCarousel({ columns, tasksByColumn, groupBy, onOpenTas
               ref={(el) => {
                 paneRefs.current[i] = el;
               }}
-              className="h-full w-screen shrink-0 overflow-y-auto"
+              className="h-full w-full shrink-0 overflow-y-auto"
               style={{ scrollSnapAlign: "start" }}
             >
               {tasks.length === 0 ? (
                 <EmptyColumn label={c.label} />
               ) : (
-                <ColumnContent tasks={tasks} groupBy={groupBy} onOpenTask={onOpenTask} />
+                <ColumnContent tasks={tasks} groupBy={groupBy} onOpenTask={onOpenTask} movesFor={movesFor} nameOf={nameOf} />
               )}
             </div>
           );
@@ -118,59 +125,47 @@ export function MobileBoardCarousel({ columns, tasksByColumn, groupBy, onOpenTas
 
 function EmptyColumn({ label }: { label: string }) {
   return (
-    <div className="flex h-full items-center justify-center p-6 text-center text-sm text-zinc-500">
-      No {label.toLowerCase()} tasks
+    <div className="flex h-full items-center justify-center p-6 text-center text-sm text-shell-text/70">
+      No {label.toLowerCase()} cards
     </div>
   );
 }
 
-function ColumnContent({
-  tasks,
-  groupBy,
-  onOpenTask,
-}: {
-  tasks: BoardTask[];
-  groupBy: GroupBy;
+type ItemProps = {
   onOpenTask: (id: string) => void;
-}) {
+  movesFor?: (id: string) => CardMove[];
+  nameOf?: (id: string) => string;
+};
+
+function ColumnContent({ tasks, groupBy, ...item }: { tasks: BoardTask[]; groupBy: GroupBy } & ItemProps) {
   const groups = groupTasks(tasks, groupBy);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const list = (rows: BoardTask[]) => (
+    <ul className="m-0 flex list-none flex-col gap-2 py-3">
+      {rows.map((t) => <TaskListItem key={t.id} task={t} {...item} />)}
+    </ul>
+  );
 
-  if (groups.length === 1 && groups[0]?.key === "_all") {
-    return (
-      <ul className="flex flex-col gap-2 p-3">
-        {tasks.map((t) => (
-          <TaskListItem key={t.id} task={t} onOpen={onOpenTask} />
-        ))}
-      </ul>
-    );
-  }
+  if (groups.length === 1 && groups[0]?.key === "_all") return list(tasks);
 
   return (
     <div className="flex flex-col">
       {groups.map((g) => {
         const isCollapsed = collapsed[g.key] ?? false;
+        const Chevron = isCollapsed ? ChevronRight : ChevronDown;
+        const name = groupBy === "assignee" && g.key !== "_unassigned" ? item.nameOf?.(g.key) ?? g.label : g.label;
         return (
           <section key={g.key}>
             <button
               type="button"
               aria-expanded={!isCollapsed}
-              onClick={() =>
-                setCollapsed((c) => ({ ...c, [g.key]: !isCollapsed }))
-              }
-              className="sticky top-0 z-[1] flex w-full items-center justify-between bg-zinc-900/95 px-3 py-2 text-left text-sm font-medium text-zinc-200 backdrop-blur"
+              onClick={() => setCollapsed((c) => ({ ...c, [g.key]: !isCollapsed }))}
+              className="sticky top-0 z-[1] flex min-h-11 w-full items-center gap-2 bg-shell-bg text-left text-[13px] font-semibold text-shell-text/70"
             >
-              <span>
-                {isCollapsed ? "▸" : "▾"} {g.label} ({g.tasks.length})
-              </span>
+              <Chevron aria-hidden="true" size={14} />
+              <span>{name} ({g.tasks.length})</span>
             </button>
-            {!isCollapsed && (
-              <ul className="flex flex-col gap-2 p-3">
-                {g.tasks.map((t) => (
-                  <TaskListItem key={t.id} task={t} onOpen={onOpenTask} />
-                ))}
-              </ul>
-            )}
+            {!isCollapsed && list(g.tasks)}
           </section>
         );
       })}
@@ -178,31 +173,31 @@ function ColumnContent({
   );
 }
 
-function TaskListItem({
-  task,
-  onOpen,
-}: {
-  task: BoardTask;
-  onOpen: (id: string) => void;
-}) {
+function TaskListItem({ task, onOpenTask, movesFor, nameOf }: { task: BoardTask } & ItemProps) {
+  const menu = useMenu(() => [
+    { label: "Open", action: () => onOpenTask(task.id) },
+    ...(movesFor?.(task.id) ?? []).map((m) => ({ label: m.label, action: m.run })),
+  ]);
   return (
-    <li>
+    <li {...menu.bind}>
       <button
         type="button"
         data-testid="task-card"
-        onClick={() => onOpen(task.id)}
-        className="w-full rounded-lg border border-zinc-800 bg-zinc-900 p-3 text-left text-sm hover:bg-zinc-800"
+        onClick={() => onOpenTask(task.id)}
+        className="flex min-h-11 w-full items-center gap-3 rounded-2xl bg-shell-surface p-3.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
       >
-        <div className="truncate font-medium">{task.title}</div>
-        {task.status_note && (
-          <div className="mt-1 break-words text-[13px] leading-[18px] text-zinc-400" data-testid="status-line">
-            {task.status_note}
-          </div>
-        )}
-        {task.assignee_id && (
-          <div className="mt-1 text-xs text-zinc-500">{task.assignee_id}</div>
-        )}
+        <span className="min-w-0 flex-1">
+          <span className="block font-semibold [overflow-wrap:anywhere]">{task.title}</span>
+          {task.status_note && (
+            <span className="mt-1 block text-[13px] leading-[18px] text-shell-text/70 [overflow-wrap:anywhere]" data-testid="status-line">
+              {task.status_note}
+            </span>
+          )}
+          {task.assignee_id && <span className="mt-1 block text-xs text-shell-text/70">{nameOf?.(task.assignee_id) ?? task.assignee_id}</span>}
+        </span>
+        {task.assignee_id && <Avatar id={task.assignee_id} size={32} />}
       </button>
+      {menu.node}
     </li>
   );
 }

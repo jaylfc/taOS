@@ -43,7 +43,7 @@ describe("MobileBoardCarousel — shell", () => {
         onOpenTask={() => {}}
       />
     );
-    expect(screen.getByText(/no closed tasks/i)).toBeInTheDocument();
+    expect(screen.getByText(/no closed cards/i)).toBeInTheDocument();
   });
 
   it("calls onOpenTask when a card is tapped", () => {

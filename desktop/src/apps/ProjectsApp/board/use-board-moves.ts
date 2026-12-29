@@ -1,18 +1,19 @@
 import { dndAction } from "./boardDnd";
 import { checkApi } from "./checkApi";
-import { MOVE_LABEL, type ColStatus } from "./columns";
+import { COLUMN_NAME, type ColStatus } from "./columns";
 import type { GroupBy, Task, ViewMode } from "./types";
 import { projectsApi } from "../../../lib/projects";
 import type { ProjectTask } from "../../../lib/projects";
 
-export function useBoardMoves({ projectId, currentUserId, tasks, setTasks, viewMode, groupBy, announce }: {
+export function useBoardMoves({ projectId, currentUserId, tasks, refresh, viewMode, groupBy, announce, fail }: {
   projectId: string;
   currentUserId: string;
   tasks: Task[];
-  setTasks: (tasks: Task[]) => void;
+  refresh: () => void;
   viewMode: ViewMode;
   groupBy: GroupBy;
   announce: (text: string) => void;
+  fail: (text: string) => void;
 }) {
   const dispatchDnd = async (taskId: string, columnStatus: ColStatus, laneKey?: string) => {
     if (columnStatus === "quarantined" || columnStatus === "parked") return;
@@ -25,10 +26,10 @@ export function useBoardMoves({ projectId, currentUserId, tasks, setTasks, viewM
       currentUserId,
     });
     if ("blocked" in result) {
-      window.alert(result.blocked);
+      fail(result.blocked);
       return;
     }
-    const snapshot = tasks;
+    fail("");
     for (const c of result.calls) {
       try {
         switch (c.kind) {
@@ -41,13 +42,14 @@ export function useBoardMoves({ projectId, currentUserId, tasks, setTasks, viewM
         }
       } catch (err) {
         console.error("DnD call failed", err);
-        setTasks(snapshot);
-        window.alert("Could not move card: reverted.");
+        // part of a move may have been saved: only the server knows the true state
+        fail(`Could not move "${task.title}". The board shows what was saved.`);
+        refresh();
         return;
       }
     }
     const moved = tasks.find(t => t.id === taskId);
-    if (moved) announce(`Moved ${moved.title} to ${MOVE_LABEL[columnStatus] ?? columnStatus}`);
+    if (moved) announce(`Moved ${moved.title} to ${COLUMN_NAME[columnStatus]}`);
   };
 
   return dispatchDnd;

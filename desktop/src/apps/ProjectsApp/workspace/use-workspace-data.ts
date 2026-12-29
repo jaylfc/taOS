@@ -5,6 +5,9 @@ import { readElementParam, type AgentSummary } from "./url";
 export function useWorkspaceData(projectId: string, onDeepElement: (el: ProjectElement) => void) {
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
+  const [userName, setUserName] = useState("");
+  const [membersKnown, setMembersKnown] = useState(false);
+  const [membersRev, setMembersRev] = useState(0);
   const [members, setMembers] = useState<ProjectMember[]>([]);
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [elements, setElements] = useState<ProjectElement[]>([]);
@@ -13,7 +16,7 @@ export function useWorkspaceData(projectId: string, onDeepElement: (el: ProjectE
     let cancelled = false;
     fetch("/auth/me")
       .then((r) => (r.ok ? r.json() : null))
-      .then((u) => { if (!cancelled) { if (u?.user?.id) setCurrentUserId(u.user.id); setAuthResolved(true); } })
+      .then((u) => { if (!cancelled) { if (u?.user?.id) { setCurrentUserId(u.user.id); setUserName(u.user.full_name || u.user.username || "You"); } setAuthResolved(true); } })
       .catch(() => { if (!cancelled) setAuthResolved(true); });
     return () => { cancelled = true; };
   }, []);
@@ -24,10 +27,10 @@ export function useWorkspaceData(projectId: string, onDeepElement: (el: ProjectE
     let cancelled = false;
     projectsApi.members
       .list(projectId)
-      .then((rows) => { if (!cancelled) setMembers(Array.isArray(rows) ? rows : []); })
-      .catch(() => { if (!cancelled) setMembers([]); });
+      .then((rows) => { if (!cancelled) { setMembers(Array.isArray(rows) ? rows : []); setMembersKnown(true); } })
+      .catch(() => { if (!cancelled) { setMembers([]); setMembersKnown(false); } });
     return () => { cancelled = true; };
-  }, [projectId]);
+  }, [projectId, membersRev]);
 
   useEffect(() => {
     let cancelled = false;
@@ -80,5 +83,7 @@ export function useWorkspaceData(projectId: string, onDeepElement: (el: ProjectE
     [members, memberLabel],
   );
 
-  return { currentUserId, authResolved, members, elements, setElements, agentName, memberLabel, memberOptions };
+  const reloadMembers = () => setMembersRev((n) => n + 1);
+
+  return { userName, membersKnown, reloadMembers, currentUserId, authResolved, members, elements, setElements, memberLabel, memberOptions };
 }

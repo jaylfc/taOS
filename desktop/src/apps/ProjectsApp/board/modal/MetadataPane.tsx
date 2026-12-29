@@ -13,15 +13,23 @@ type FieldKey = "priority" | "assignee" | "labels";
 
 export function MetadataPane({ projectId, task, onUpdated }: MetadataPaneProps) {
   const [editing, setEditing] = useState<FieldKey | null>(null);
+  const [failed, setFailed] = useState(false);
 
   const save = async (patch: Partial<ProjectTask>) => {
-    const updated = await projectsApi.tasks.update(projectId, task.id, patch);
-    onUpdated(updated as unknown as Task);
+    setFailed(false);
+    try {
+      const updated = await projectsApi.tasks.update(projectId, task.id, patch);
+      onUpdated(updated as unknown as Task);
+    } catch (err) {
+      console.error("saving the field failed", err);
+      setFailed(true);
+    }
     setEditing(null);
   };
 
   return (
     <aside className="board-meta">
+      {failed && <p role="alert">Could not save. The card shows what is saved.</p>}
       <Field label="Status" value={task.status} />
       <Field
         label="Priority"

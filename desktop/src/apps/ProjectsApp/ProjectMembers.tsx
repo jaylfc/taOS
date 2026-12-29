@@ -12,12 +12,13 @@ import { MemberRow } from "./members/MemberRow";
 import { useExternalRegistry } from "./members/use-external-registry";
 import { formatExternalMemberLabel, formatMemberLabel, type AgentSummary, type ExternalAgentSummary } from "./members/names";
 
-export function ProjectMembers({ project, onChanged }: { project: Project; onChanged: () => void }) {
+export function ProjectMembers({ project, onChanged, invite = 0 }: { project: Project; onChanged: () => void; /** goes up when the header asks to invite */ invite?: number }) {
   const [members, setMembers] = useState<ProjectMember[]>([]);
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const { externalAgents, externalRegistryLoaded, reloadExternalRegistry } = useExternalRegistry();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
+  useEffect(() => { if (invite > 0) setInviteOpen(true); }, [invite]);
   const [pendingInvites, setPendingInvites] = useState<PendingInvite[]>([]);
   // D7: the Lead is an exclusive, project-level designation. We keep a local
   // mirror of project.lead_member_id so the selector reflects changes instantly

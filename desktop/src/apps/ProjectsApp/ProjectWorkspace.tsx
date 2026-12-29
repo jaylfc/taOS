@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { projectsApi, type Project } from "@/lib/projects";
 import { useWorkspaceData } from "./workspace/use-workspace-data";
-import { dirOf, isTab, readElementParam, readTaskParam, setElementParam, setTaskParam, TABS, type Tab } from "./workspace/url";
+import { dirOf, isTab, readElementParam, readTaskParam, setElementParam, setTaskParam, type Tab } from "./workspace/url";
 export type { Tab };
 import { ProjectTaskList } from "./ProjectTaskList";
 import { ProjectMembers } from "./ProjectMembers";
@@ -13,21 +13,21 @@ import { TaskModal } from "./board/TaskModal";
 import { FilesApp } from "@/apps/FilesApp";
 import { MessagesApp } from "@/apps/MessagesApp";
 import { CanvasView } from "./canvas/CanvasView";
-import { ProjectWorkspacePane } from "./ProjectWorkspacePane";
-import { derivePresence } from "./presence";
 import { useIsMobile } from "../../hooks/use-is-mobile";
-import { WorkspaceTabPills } from "../../components/mobile/WorkspaceTabPills";
 import { ProjectFab } from "./mobile/ProjectFab";
 import { TaskCreateSheet } from "./mobile/TaskCreateSheet";
 import { defaultTabForType } from "./elements/types";
 import { ElementGrid } from "./elements/ElementGrid";
 import { ElementCreateDialog } from "./elements/ElementCreateDialog";
-import styles from "./ProjectsApp.module.css";
 
+import { Overview } from "./overview/Overview";
+import { ProjectHeader } from "./workspace/ProjectHeader";
+import { ProjectTabs } from "./workspace/ProjectTabs";
+import type { PendingDecision } from "./shell/use-pending-decisions";
 import { CommunityView } from "./CommunityView";
 import { ProjectLists } from "./ProjectLists";
 
-export function ProjectWorkspace({ project, onChanged, initialTab, filePath }: { project: Project; onChanged: () => void; initialTab?: string; filePath?: string }) {
+export function ProjectWorkspace({ project, onChanged, initialTab, filePath, decisions = null }: { project: Project; onChanged: () => void; initialTab?: string; filePath?: string; decisions?: PendingDecision[] | null }) {
   const isMobile = useIsMobile();
   const [tab, setTab] = useState<Tab>(() => (isTab(initialTab) ? initialTab : "workspace"));
   const [openTaskId, setOpenTaskId] = useState<string | null>(() => readTaskParam());
@@ -35,7 +35,7 @@ export function ProjectWorkspace({ project, onChanged, initialTab, filePath }: {
   const [createSheetOpen, setCreateSheetOpen] = useState(false);
   const [activeElementId, setActiveElementId] = useState<string | null>(() => readElementParam());
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
-  const { currentUserId, authResolved, members, elements, setElements, agentName, memberLabel, memberOptions } = useWorkspaceData(
+  const { userName, membersKnown, reloadMembers, currentUserId, authResolved, members, elements, setElements, memberLabel, memberOptions } = useWorkspaceData(
     project.id,
     (el) => { setTab(defaultTabForType(el.type)); },
   );
@@ -58,15 +58,6 @@ export function ProjectWorkspace({ project, onChanged, initialTab, filePath }: {
     );
   };
 
-  // Mobile pill order: surface Messages right after Workspace so it is reachable
-  // without scrolling (on mobile Messages is its own full page, not a squeezed
-  // pane inside Workspace).
-  const mobileTabOrder: Tab[] = ["workspace", "messages", "board", "tasks", "canvas", "files", "members", "activity", "decisions", "routines", "community", "lists"];
-  const tabPills = mobileTabOrder.map((t) => ({
-    id: t,
-    label: t.charAt(0).toUpperCase() + t.slice(1),
-  }));
-
   useEffect(() => {
     const onPop = () => {
       setOpenTaskId(readTaskParam());
@@ -81,15 +72,16 @@ export function ProjectWorkspace({ project, onChanged, initialTab, filePath }: {
     return () => window.removeEventListener("popstate", onPop);
   }, [elements]);
 
-  const presence = useMemo(
-    () => derivePresence({ ownerInitial: "Y", members, agentName }),
-    [members, agentName],
-  );
-
   const isLead = useMemo(() => {
     if (!currentUserId) return false;
     return members.some(m => m.member_id === currentUserId && (m.is_lead === 1 || m.member_id === project.lead_member_id));
   }, [members, currentUserId, project.lead_member_id]);
+
+  // "New card" and "Invite" from the header, on any tab.
+  const [invite, setInvite] = useState(0);
+  const openInvite = () => { setInvite((n) => n + 1); selectTab("members"); };
+  const shownProject = useRef(project.id);
+  shownProject.current = project.id;
 
   const openTask = (id: string) => { setTaskParam(id); setOpenTaskId(id); };
   const closeTask = () => { setTaskParam(null); setOpenTaskId(null); };
@@ -111,7 +103,7 @@ export function ProjectWorkspace({ project, onChanged, initialTab, filePath }: {
   const refreshElements = () => {
     projectsApi.elements
       .list(project.id)
-      .then((rows) => setElements(Array.isArray(rows) ? rows : []))
+      .then((rows) => { if (shownProject.current === project.id) setElements(Array.isArray(rows) ? rows : []); })
       .catch(() => {});
   };
 
@@ -134,106 +126,80 @@ export function ProjectWorkspace({ project, onChanged, initialTab, filePath }: {
   const scopedElementId = scopedElement ? scopedElement.id : null;
 
   return (
-    <div className="flex flex-col h-full min-h-0">
-      <header className={styles.header}>
-        <div className={styles.titleRow}>
-          <h1 title={project.name}>{project.name}</h1>
-          {!isMobile && presence.length > 0 && (
-            <div className={styles.presence}>
-              <div className={styles.stack}>
-                {presence.map((f) => (
-                  <span
-                    key={f.id}
-                    className={`${styles.av} ${f.kind === "agent" ? styles.avAgent : styles.avHuman}`}
-                    title={f.title}
-                  >
-                    {f.initial}
-                    <span className={styles.avRing} aria-hidden />
-                  </span>
-                ))}
-              </div>
-              <span className={styles.presenceLbl}>
-                {presence.length} {presence.length === 1 ? "here" : "here now"}
-              </span>
-            </div>
-          )}
-        </div>
-        {project.description && (
-          <p className={styles.desc} title={project.description}>{project.description}</p>
-        )}
-        {isMobile ? (
-          <WorkspaceTabPills
-            tabs={tabPills}
-            active={tab}
-            onSelect={(id) => selectTab(id as Tab)}
-          />
-        ) : (
-          <nav className={styles.tabs} role="tablist">
-            {TABS.map((t) => (
-              <button
-                key={t}
-                type="button"
-                role="tab"
-                id={`workspace-tab-${t}`}
-                aria-selected={tab === t}
-                aria-controls={`workspace-tabpanel-${t}`}
-                onClick={() => selectTab(t)}
-                className={`${styles.tab} ${tab === t ? styles.tabOn : ""}`}
-              >
-                {t}
-              </button>
-            ))}
+    <div className="relative flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 flex-col gap-4 px-8 pt-6 max-md:gap-3 max-md:px-4 max-md:pt-3">
+        <ProjectHeader
+          project={project}
+          members={membersKnown ? members : null}
+          userId={currentUserId}
+          userName={userName}
+          nameOf={memberLabel}
+          compact={isMobile}
+          onInvite={openInvite}
+          onNewCard={() => setCreateSheetOpen(true)}
+        />
+        <ProjectTabs active={tab} onSelect={selectTab} phone={isMobile} />
+        {scopedElement && (
+          <nav className="flex items-center gap-2 text-sm" aria-label="Breadcrumb">
+            <button type="button" className="rounded-full px-2 py-1 font-semibold text-shell-text/70 outline-none hover:text-shell-text focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11" onClick={openProjectView}>
+              {project.name}
+            </button>
+            <span className="text-shell-text/70" aria-hidden>/</span>
+            <span className="font-semibold" aria-current="page">{scopedElement.name}</span>
           </nav>
         )}
-      </header>
+      </div>
 
-      {scopedElement && (
-        <nav className={styles.breadcrumb} aria-label="Breadcrumb">
-          <button type="button" className={styles.crumb} onClick={openProjectView}>
-            {project.name}
-          </button>
-          <span className={styles.crumbSep} aria-hidden>/</span>
-          <span className={`${styles.crumb} ${styles.crumbOn}`} aria-current="page">
-            {scopedElement.name}
-          </span>
-        </nav>
-      )}
-
+      {/* keyed by project: nothing on a tab outlives its project */}
       <div
-        className={tab === "workspace" ? styles.panel : styles.panelPad}
+        key={project.id}
+        className="flex min-h-0 flex-1 flex-col overflow-auto px-8 py-4 max-md:px-4"
         role="tabpanel"
         id={`workspace-tabpanel-${tab}`}
         aria-labelledby={`workspace-tab-${tab}`}
       >
         {tab === "workspace" && (
-          elements.length > 0 ? (
-            <ElementGrid
+          <div className="flex flex-col gap-6">
+            <Overview
               project={project}
-              elements={elements}
-              assigneeName={memberLabel}
-              onOpenElement={openElement}
-              onAddElement={() => setCreateDialogOpen(true)}
-              onOpenProject={openProjectView}
+              decisions={decisions}
+              nameOf={memberLabel}
+              onOpenCard={(id) => { openTask(id); setTab("board"); }}
+              onOpenFiles={() => setTab("files")}
             />
-          ) : (
-            <ProjectWorkspacePane project={project} />
-          )
+            {elements.length > 0 ? (
+              <ElementGrid
+                project={project}
+                elements={elements}
+                assigneeName={memberLabel}
+                onOpenElement={openElement}
+                onAddElement={() => setCreateDialogOpen(true)}
+                onOpenProject={() => selectTab("board")}
+              />
+            ) : (
+              <button type="button" onClick={() => setCreateDialogOpen(true)} className="self-start rounded-full bg-shell-surface-active px-4 py-2 text-[13px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11">
+                + Add element
+              </button>
+            )}
+          </div>
         )}
         {tab === "board" && (
           <>
             {!authResolved ? (
-              <div className="text-sm text-shell-text-secondary">Loading board…</div>
+              <div className="text-sm text-shell-text/70">Loading board…</div>
             ) : currentUserId ? (
               <ProjectBoard
                 projectId={project.id}
                 currentUserId={currentUserId}
                 isLead={isLead}
                 elementId={scopedElementId}
+                nameOf={memberLabel}
+                openTaskId={openTaskId}
                 onOpenTask={openTask}
                 onTaskEvent={() => setTaskRev((n) => n + 1)}
               />
             ) : (
-              <div className="text-sm text-shell-text-secondary">Sign in required to view the board.</div>
+              <div className="text-sm text-shell-text/70">Sign in required to view the board.</div>
             )}
             {currentUserId && (
               <TaskModal
@@ -275,7 +241,7 @@ export function ProjectWorkspace({ project, onChanged, initialTab, filePath }: {
             scope={{ projectId: project.id }}
           />
         )}
-        {tab === "members" && <ProjectMembers project={project} onChanged={onChanged} />}
+        {tab === "members" && <ProjectMembers project={project} onChanged={() => { reloadMembers(); onChanged(); }} invite={invite} />}
         {tab === "activity" && <ProjectActivity projectId={project.id} />}
         {tab === "decisions" && <ProjectDecisions projectId={project.id} />}
         {tab === "routines" && <ProjectRoutines project={project} />}
@@ -286,13 +252,14 @@ export function ProjectWorkspace({ project, onChanged, initialTab, filePath }: {
       {isMobile && (tab === "tasks" || tab === "board") && (
         <>
           <ProjectFab onClick={() => setCreateSheetOpen(true)} />
-          <TaskCreateSheet
-            open={createSheetOpen}
-            onClose={() => setCreateSheetOpen(false)}
-            onSubmit={handleCreateTask}
-          />
         </>
       )}
+
+      <TaskCreateSheet
+        open={createSheetOpen}
+        onClose={() => setCreateSheetOpen(false)}
+        onSubmit={handleCreateTask}
+      />
 
       {createDialogOpen && (
         <ElementCreateDialog

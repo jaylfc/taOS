@@ -19,6 +19,7 @@ export function useBoardData(projectId: string) {
   const [elements, setElements] = useState<ProjectElement[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [failed, setFailed] = useState(false);
 
   const refresh = useCallback(() => {
     setRefreshKey((k) => k + 1);
@@ -28,6 +29,7 @@ export function useBoardData(projectId: string) {
     let cancelled = false;
     setLoading(true);
     (async () => {
+      try {
       const [open, claimed, closed, quarantined, parked, els] = await Promise.all([
         projectsApi.tasks.list(projectId, "open"),
         projectsApi.tasks.list(projectId, "claimed"),
@@ -46,6 +48,12 @@ export function useBoardData(projectId: string) {
         setTasks(all as unknown as Task[]);
         setElements(els);
         setLoading(false);
+        setFailed(false);
+      }
+      } catch (err) {
+        console.error("loading the board failed", err);
+        // what was loaded before stays on screen
+        if (!cancelled) { setLoading(false); setFailed(true); }
       }
     })();
     return () => { cancelled = true; };
@@ -88,5 +96,5 @@ export function useBoardData(projectId: string) {
     });
   }, []);
 
-  return { tasks, elements, loading, setTasks, applyEvent, refresh };
+  return { tasks, elements, loading, failed, setTasks, applyEvent, refresh };
 }
