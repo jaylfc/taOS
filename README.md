@@ -115,6 +115,11 @@ Node 22 is installed by the script itself (NodeSource); it is not in these lists
 
 Run without `sudo` to install as a user-mode systemd unit instead. The script is idempotent, safe to re-run on an existing install. Supports env-var overrides for install path, branch, and port. It also runs without a terminal, for example from a setup script. On systems that do not start Incus after installing it or that give root no ID range (Fedora does neither), the script does both; an Incus you set up yourself is left as it is.
 
+Agents reach the controller over the machine's own Incus bridge, so the
+installer asks for no extra Incus permission for the `taos` user. If ufw or
+firewalld is already active it allows the two agent ports (7838 and 6972) on
+that bridge only; it never turns a firewall on.
+
 ### Verified installs
 
 Platforms where a clean controller install has been verified end to end. Ran it somewhere else? Open an issue with your install log (the installer prints an environment banner for exactly this) and it gets added here.

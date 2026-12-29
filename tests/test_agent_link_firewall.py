@@ -1,7 +1,6 @@
 """The installer's firewall step: two ports on the agents' card, or nothing."""
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 import sys

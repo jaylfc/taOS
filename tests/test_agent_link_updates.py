@@ -1,7 +1,6 @@
 """Linked agents after a restart or a new bridge address; older agents untouched."""
 from __future__ import annotations
 
-import asyncio
 import copy
 import socket
 import sys

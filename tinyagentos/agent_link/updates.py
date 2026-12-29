@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from tinyagentos import containers
 from tinyagentos.agent_link import forwarder
-from tinyagentos.agent_link.directory import container_of
 
 
 def is_linked(agent) -> bool:
