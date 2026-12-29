@@ -21,121 +21,6 @@ does, not to a handle.
 from __future__ import annotations
 
 import pytest
-import pytest_asyncio
-import yaml
-from httpx import ASGITransport, AsyncClient
-from taos_test_csrf import bound_csrf_token
-
-from tinyagentos.app import create_app
-from tinyagentos.agent_registry_store import mint_registry_token
-
-
-def _make_config(tmp_path) -> dict:
-    return {
-        "server": {"host": "0.0.0.0", "port": 6969},
-        "backends": [],
-        "qmd": {"url": "http://localhost:7832"},
-        "agents": [],
-        "metrics": {"poll_interval": 30, "retention_days": 30},
-    }
-
-
-async def _bound_agent_client(app, name: str, canonical_id: str) -> AsyncClient:
-    """A client presenting *name*'s OWN bound local token (its sign-in).
-
-    Minted WITH the canonical id, bound to the CONFIGURED name: the path the
-    middleware takes for a configured agent (``find_agent`` + the canonical-id
-    binding), exactly as deploy binds a seat.
-    """
-    token = app.state.auth.mint_agent_local_token(name, canonical_id=canonical_id)
-    return AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://test",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-
-
-async def _registry_client(app, canonical_id: str) -> AsyncClient:
-    """A client presenting *canonical_id*'s registry JWT (our own seats)."""
-    priv, _pub = app.state.agent_registry_keypair
-    token = mint_registry_token(canonical_id, priv, framework="none")
-    return AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://test",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-
-
-@pytest_asyncio.fixture
-async def env(tmp_path):
-    """A fresh app run through its REAL lifespan, with two owned agents and a
-    project.
-
-    The lifespan opens the agent list store (point 1 of the fix round), so this
-    fixture does not init the store by hand. Each agent is a CONFIGURED agent
-    (config.agents entry) with a ``registry_canonical_id``, and its local token
-    is bound to the configured name + canonical id (the deploy path), not to a
-    handle (point 2).
-    """
-    config = _make_config(tmp_path)
-    (tmp_path / "config.yaml").write_text(yaml.dump(config))
-    (tmp_path / ".setup_complete").touch()
-
-    app = create_app(data_dir=tmp_path)
-
-    registry = app.state.agent_registry
-    auth = app.state.auth
-
-    async with app.router.lifespan_context(app):
-        auth.setup_user("owner", "Owner", "", "ownerpass")
-        owner = auth.find_user("owner")
-        owner_token = auth.create_session(user_id=owner["id"], long_lived=True)
-
-        # Two agents owned by 'owner'; the registry mints each canonical id.
-        agent_a = await registry.register(
-            framework="none", display_name="Agent A", user_id=owner["id"],
-        )
-        agent_b = await registry.register(
-            framework="none", display_name="Agent B", user_id=owner["id"],
-        )
-        cid_a = agent_a["canonical_id"]
-        cid_b = agent_b["canonical_id"]
-
-        # Configure both agents (the deploy path): a config entry per agent with
-        # its registry_canonical_id, so identity resolves through the canonical
-        # id only.
-        app.state.config.agents.append(
-            {"name": "agent-a", "registry_canonical_id": cid_a, "user_id": owner["id"]}
-        )
-        app.state.config.agents.append(
-            {"name": "agent-b", "registry_canonical_id": cid_b, "user_id": owner["id"]}
-        )
-
-        # A project owned by 'owner'.
-        pstore = app.state.project_store
-        project = await pstore.create_project("Alpha", "alpha", owner["id"], user_id=owner["id"])
-
-        app.state._startup_complete = True
-
-        owner_csrf = bound_csrf_token(app, owner_token)
-        transport = ASGITransport(app=app)
-
-        owner_client = AsyncClient(
-            transport=transport, base_url="http://test",
-            cookies={"taos_session": owner_token, "csrf_token": owner_csrf},
-            headers={"X-CSRF-Token": owner_csrf},
-        )
-        client_a = await _bound_agent_client(app, "agent-a", cid_a)
-        client_b = await _bound_agent_client(app, "agent-b", cid_b)
-
-        async with owner_client, client_a, client_b:
-            yield {
-                "owner_client": owner_client, "a": client_a, "b": client_b,
-                "app": app, "store": app.state.agent_list_store,
-                "owner_user": owner,
-                "agent_a": agent_a, "agent_b": agent_b, "project": project,
-                "cid_a": cid_a, "cid_b": cid_b,
-            }
 
 
 # --------------------------------------------------------------- agent fencing
@@ -154,6 +39,7 @@ async def test_agent_a_can_write_its_own_list(env):
 @pytest.mark.asyncio
 async def test_agent_b_cannot_read_agent_as_list(env):
     cid = env["cid_a"]
+    assert (await env["a"].get(f"/api/agents/{cid}/list")).status_code == 200
     resp = await env["b"].get(f"/api/agents/{cid}/list")
     assert resp.status_code == 404, resp.text
 
@@ -165,11 +51,11 @@ async def test_agent_b_cannot_change_agent_as_item(env):
         f"/api/agents/{cid}/list/items", json={"text": "task", "asked": "a"}
     )
     item_id = created.json()["id"]
-    resp = await env["b"].patch(
-        f"/api/agents/{cid}/list/items/{item_id}",
-        json={"state": "done", "proof": "ok"},
-    )
+    change = {"state": "done", "proof": "ok", "base_version": 1}
+    resp = await env["b"].patch(f"/api/agents/{cid}/list/items/{item_id}", json=change)
     assert resp.status_code == 404, resp.text
+    resp = await env["a"].patch(f"/api/agents/{cid}/list/items/{item_id}", json=change)
+    assert resp.status_code == 200, resp.text
 
 
 @pytest.mark.asyncio
@@ -192,10 +78,16 @@ async def test_done_without_proof_is_422(env):
         f"/api/agents/{cid}/list/items", json={"text": "task", "asked": "a"}
     )
     item_id = created.json()["id"]
-    resp = await env["a"].patch(
-        f"/api/agents/{cid}/list/items/{item_id}", json={"state": "done"}
-    )
+    change = {"state": "done", "base_version": created.json()["version"]}
+    resp = await env["a"].patch(f"/api/agents/{cid}/list/items/{item_id}", json=change)
     assert resp.status_code == 422, resp.text
+    assert "proof" in resp.json()["error"]
+    listing = await env["a"].get(f"/api/agents/{cid}/list")
+    assert listing.json()["items"] == [created.json()]
+    resp = await env["a"].patch(
+        f"/api/agents/{cid}/list/items/{item_id}", json={**change, "proof": "said"}
+    )
+    assert resp.status_code == 200, resp.text
 
 
 @pytest.mark.asyncio
@@ -205,10 +97,16 @@ async def test_dropped_without_reason_is_422(env):
         f"/api/agents/{cid}/list/items", json={"text": "task", "asked": "a"}
     )
     item_id = created.json()["id"]
-    resp = await env["a"].patch(
-        f"/api/agents/{cid}/list/items/{item_id}", json={"state": "dropped"}
-    )
+    change = {"state": "dropped", "base_version": created.json()["version"]}
+    resp = await env["a"].patch(f"/api/agents/{cid}/list/items/{item_id}", json=change)
     assert resp.status_code == 422, resp.text
+    assert "reason" in resp.json()["error"]
+    listing = await env["a"].get(f"/api/agents/{cid}/list")
+    assert listing.json()["items"] == [created.json()]
+    resp = await env["a"].patch(
+        f"/api/agents/{cid}/list/items/{item_id}", json={**change, "reason": "said"}
+    )
+    assert resp.status_code == 200, resp.text
 
 
 @pytest.mark.asyncio
@@ -258,9 +156,14 @@ async def test_agent_cannot_change_asked(env):
     )
     item_id = created.json()["id"]
     resp = await env["a"].patch(
-        f"/api/agents/{cid}/list/items/{item_id}", json={"asked": "new words"}
+        f"/api/agents/{cid}/list/items/{item_id}",
+        json={"asked": "new words", "text": "new task", "base_version": 1},
     )
     assert resp.status_code == 403, resp.text
+    resp = await env["a"].patch(
+        f"/api/agents/{cid}/list/items/{item_id}", json={"text": "new task", "base_version": 1}
+    )
+    assert (resp.status_code, resp.json()["asked"]) == (200, "the person's words")
 
 
 # ---------------------------------------------------------------- all-or-none
@@ -405,6 +308,8 @@ async def test_an_agent_cannot_read_the_project_view(env):
     resp = await env["b"].get(f"/api/projects/{pid}/agent-lists")
     assert resp.status_code == 404, resp.text
     assert "of agent a" not in resp.text
+    allowed = await env["owner_client"].get(f"/api/projects/{pid}/agent-lists")
+    assert [i["text"] for i in allowed.json()["items"]] == ["of agent a"]
 
 
 @pytest.mark.asyncio
@@ -433,3 +338,8 @@ async def test_reorder_without_a_version_is_422(env):
         f"/api/agents/{cid}/list/items/reorder", json={"items": [{"id": one["id"], "position": 3}]}
     )
     assert resp.status_code == 422, resp.text
+    resp = await env["a"].put(
+        f"/api/agents/{cid}/list/items/reorder",
+        json={"items": [{"id": one["id"], "position": 3, "base_version": 1}]},
+    )
+    assert resp.status_code == 200, resp.text
