@@ -50,6 +50,8 @@ def seed():
     fc.state["install_delay_ms"] = 0
     fc.state["catalog_fail"] = 0
     fc.state["hide_type"] = None
+    fc.state["installed_late"] = None
+    fc.state["late_answer"] = "none"
     fc.state["progress"] = {}
     fc.state["installed_ids"] = {"uptime-kuma": "1.0.0", "smolagents": "1.0.0"}
     fc.state["accepted"] = set()
@@ -118,6 +120,13 @@ class H(fc.H):
             rows = [dict(app_id=i, installed_at=1760000000.0, version=v, metadata={}, runtime_host="127.0.0.1" if i == "uptime-kuma" else None,
                          runtime_port=3001 if i == "uptime-kuma" else None, runtime_backend="docker" if i == "uptime-kuma" else None)
                     for i, v in st["installed_ids"].items()]
+            # the first answer that has this app in it is made now and arrives late
+            late = st.get("installed_late") or {}
+            if late.get("app") in st["installed_ids"]:
+                st["installed_late"] = None
+                st["late_answer"] = "waiting"
+                time.sleep(late["ms"] / 1000.0)
+                st["late_answer"] = "sent"
             return self.send_json({"installed": rows})
         if path == "/api/hardware":
             return self.send_json({"profile_id": "cpu-only", "recommended_framework": "smolagents"})
@@ -180,13 +189,15 @@ _orig_control = fc.H.control
 
 
 def control(self, verb, path):
+    if path == "/__fake/late-answer":
+        return self.send_json([fc.state.get("late_answer")])
     if path == "/__fake/calls":
         return self.send_json(fc.state.get("store_calls", []))
     body = self.body()
     with fc.lock:
         if body.get("store") == "seed":
             seed()
-        for k in ("admin", "outcome", "install_delay_ms", "catalog_fail", "hide_type"):
+        for k in ("admin", "outcome", "install_delay_ms", "catalog_fail", "hide_type", "installed_late"):
             if k in body:
                 fc.state[k] = body[k]
     return _orig_control(self, verb, path)
