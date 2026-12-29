@@ -119,7 +119,9 @@ const MOCK_AGENT = {
   paused: false,
 };
 
-describe("AgentsApp — taOS system agent rendered as standard AgentRow", () => {
+const taos = () => screen.findByRole("button", { name: "taOS Agent" });
+
+describe("AgentsApp — the taOS system agent in the list", () => {
   beforeEach(() => {
     vi.stubGlobal("fetch", makeFetch([MOCK_AGENT]));
   });
@@ -128,53 +130,28 @@ describe("AgentsApp — taOS system agent rendered as standard AgentRow", () => 
     vi.unstubAllGlobals();
   });
 
-  it("renders the 'System agent' section header", async () => {
+  it("is named as the system agent", async () => {
     render(<AgentsApp windowId="test" />);
-    await waitFor(() =>
-      expect(screen.getByText(/system agent/i)).toBeInTheDocument()
-    );
+    expect(await taos()).toHaveAccessibleDescription(/system agent/i);
   });
 
-  it("renders the taOS agent name in the same card structure as regular agents", async () => {
+  it("is a row like the other agents", async () => {
     render(<AgentsApp windowId="test" />);
-    await waitFor(() =>
-      expect(screen.getByText(/taOS Agent/i)).toBeInTheDocument()
-    );
+    expect((await taos()).className).toBe((await screen.findByRole("button", { name: "Agent Alpha" })).className);
   });
 
-  it("does NOT render a Delete button for the taOS system agent", async () => {
+  it("offers only Open in its menu: no delete, no lifecycle", async () => {
     render(<AgentsApp windowId="test" />);
-    // Wait for agents to load
-    await screen.findByText(/taOS Agent/i);
-    // Delete button for the system agent must not exist
-    expect(screen.queryByRole("button", { name: /delete taos-agent/i })).toBeNull();
+    fireEvent.contextMenu(await taos());
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Open"]);
   });
 
-  it("DOES render a Delete button for a regular deployed agent", async () => {
+  it("opens the taOS agent's own page", async () => {
     render(<AgentsApp windowId="test" />);
-    const deleteBtn = await screen.findByRole("button", { name: /delete agent-alpha/i });
-    expect(deleteBtn).toBeInTheDocument();
-  });
-
-  it("the taOS agent's logs button opens TaosAgentDetailPanel (not regular detail panel)", async () => {
-    render(<AgentsApp windowId="test" />);
-    // System agent is always running so the logs button is enabled
-    const logsBtn = await screen.findByRole("button", {
-      name: /view logs for taos-agent/i,
-    });
-    expect(logsBtn).not.toBeDisabled();
-    fireEvent.click(logsBtn);
-    // The taOS detail panel has a close button
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: /close detail panel/i })).toBeInTheDocument()
-    );
-  });
-
-  it("does NOT show a Resume button for the taOS system agent even when paused would normally show it", async () => {
-    render(<AgentsApp windowId="test" />);
-    await screen.findByText(/taOS Agent/i);
-    // No resume button scoped to the system agent
-    expect(screen.queryByRole("button", { name: /resume taos-agent/i })).toBeNull();
+    fireEvent.click(await taos());
+    expect(await screen.findByRole("tab", { name: /shell/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /close detail panel/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /pause|stop|resume/i })).toBeNull();
   });
 });
 
@@ -187,18 +164,9 @@ describe("AgentsApp — taOS agent when no deployed agents exist", () => {
     vi.unstubAllGlobals();
   });
 
-  it("still renders the taOS agent card in the empty-state view", async () => {
+  it("still lists the taOS agent beside the empty state", async () => {
     render(<AgentsApp windowId="test" />);
-    await waitFor(() =>
-      expect(screen.getByText(/taOS Agent/i)).toBeInTheDocument()
-    );
-    // Confirm no deployed count text says something useful
-    expect(screen.getByText("0 deployed")).toBeInTheDocument();
-  });
-
-  it("delete is absent for taOS agent in empty-state view", async () => {
-    render(<AgentsApp windowId="test" />);
-    await screen.findByText(/taOS Agent/i);
-    expect(screen.queryByRole("button", { name: /delete taos-agent/i })).toBeNull();
+    expect(await taos()).toBeInTheDocument();
+    expect(await screen.findByText("No agents of your own yet")).toBeInTheDocument();
   });
 });

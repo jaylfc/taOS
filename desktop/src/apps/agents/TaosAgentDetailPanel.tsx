@@ -1,33 +1,27 @@
 import { useState } from "react";
-import { Activity, Bot, Settings, TerminalSquare, X } from "lucide-react";
+import { X } from "lucide-react";
 import { ModelPickerModal } from "@/components/ModelPickerModal";
+import { Avatar, PillTabs, RoundButton } from "@/components/look";
 import { TaosAgentShellTab } from "./TaosAgentShellTab";
 import { TaosAgentActivity } from "./TaosAgentActivity";
 import { useTaosAgent } from "./taos/use-taos-agent";
 import { SettingsTab } from "./taos/SettingsTab";
 import { PersonaPane } from "./taos/PersonaPane";
-import {
-  Button,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@/components/ui";
-
-/* ------------------------------------------------------------------ */
-/*  TaosAgentDetailPanel                                               */
-/*  Same chrome as AgentDetailPanel but wired to /api/taos-agent/*    */
-/* ------------------------------------------------------------------ */
+import { agentPicture } from "./agent-picture";
+import { COLUMN, QUIET_TEXT } from "./look";
 
 type TaosDetailTab = "settings" | "persona" | "activity" | "shell";
 
-export function TaosAgentDetailPanel({
-  onClose,
-  fullHeight = false,
-}: {
-  onClose: () => void;
-  fullHeight?: boolean;
-}) {
+const TABS = [
+  { id: "settings", label: "Settings", panelId: "taos-agent-panel" },
+  { id: "persona", label: "Persona", panelId: "taos-agent-panel" },
+  { id: "activity", label: "Activity", panelId: "taos-agent-panel" },
+  { id: "shell", label: "Shell", panelId: "taos-agent-panel" },
+];
+
+/** The built-in agent's page: the same shape as any agent's, wired to
+ *  /api/taos-agent. */
+export function TaosAgentDetailPanel({ onClose, fullHeight = false }: { onClose: () => void; fullHeight?: boolean }) {
   const [tab, setTab] = useState<TaosDetailTab>("settings");
   const t = useTaosAgent();
   const {
@@ -35,84 +29,36 @@ export function TaosAgentDetailPanel({
   } = t;
 
   return (
-    <Tabs
-      value={tab}
-      onValueChange={(v) => setTab(v as TaosDetailTab)}
-      className={
-        fullHeight
-          ? "border-t border-white/5 bg-shell-bg-deep flex flex-1 min-h-0 flex-col"
-          : "border-t border-white/5 bg-shell-bg-deep flex flex-col"
-      }
-      style={fullHeight ? undefined : { height: "22rem" }}
-    >
-      <div className="flex items-center justify-between px-4 py-2 border-b border-white/5 shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 text-sm">
-            <span className="text-base leading-none" aria-hidden="true">🤖</span>
-            <span className="font-medium">taOS Agent</span>
-            <span
-              className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium lowercase shrink-0 bg-white/5 text-shell-text-secondary border border-white/10"
-              aria-label="System agent"
-            >
-              system
-            </span>
+    <div className={`flex min-h-0 flex-col overflow-auto px-6 py-5 max-md:px-4 ${fullHeight ? "h-full" : "h-[22rem]"}`}>
+      <div className={`${COLUMN} flex min-h-full flex-col gap-4`}>
+        <header className="flex items-center gap-4">
+          <Avatar id="taos-agent" size={64} color="#06b6d4" picture={agentPicture("🤖", "opencode")} />
+          <div className="min-w-0 flex-1">
+            <h2 className="m-0 truncate text-2xl font-bold leading-8 max-md:text-[22px]">taOS Agent</h2>
+            <p aria-label="System agent" className={`m-0 text-sm ${QUIET_TEXT}`}>Running, built into taOS</p>
           </div>
-          <TabsList aria-label="taOS Agent detail tabs">
-            <TabsTrigger value="settings">
-              <Settings size={13} className="mr-1.5" />
-              Settings
-            </TabsTrigger>
-            <TabsTrigger value="persona">
-              <Bot size={13} className="mr-1.5" />
-              Persona
-            </TabsTrigger>
-            <TabsTrigger value="activity">
-              <Activity size={13} className="mr-1.5" />
-              Activity
-            </TabsTrigger>
-            <TabsTrigger value="shell">
-              <TerminalSquare size={13} className="mr-1.5" />
-              Shell
-            </TabsTrigger>
-          </TabsList>
-        </div>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
-          onClick={onClose}
-          aria-label="Close detail panel"
+          <RoundButton icon={X} label="Close detail panel" onClick={onClose} />
+        </header>
+        <PillTabs
+          id="taos-agent-tabs"
+          label="taOS Agent detail tabs"
+          tabs={TABS}
+          active={tab}
+          onSelect={(id) => setTab(id as TaosDetailTab)}
+        />
+        <div
+          id="taos-agent-panel"
+          role="tabpanel"
+          aria-labelledby={`taos-agent-tabs-tab-${tab}`}
+          className="min-h-[22rem] flex-1 basis-0 overflow-hidden rounded-[20px] bg-shell-bg-deep"
         >
-          <X size={14} />
-        </Button>
+          {tab === "settings" && <SettingsTab t={t} />}
+          {tab === "persona" && <PersonaPane t={t} />}
+          {tab === "activity" && <div className="h-full overflow-auto p-4"><TaosAgentActivity /></div>}
+          {tab === "shell" && <div className="h-full overflow-auto p-4"><TaosAgentShellTab /></div>}
+        </div>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-hidden">
-        {/* Settings tab: model + permitted models */}
-        <TabsContent value="settings" className="h-full mt-0">
-          <SettingsTab t={t} />
-        </TabsContent>
-
-        {/* Persona tab */}
-        <TabsContent value="persona" className="h-full mt-0">
-          <PersonaPane t={t} />
-        </TabsContent>
-
-        {/* Activity tab: external writes and local fixes */}
-        <TabsContent value="activity" className="h-full mt-0">
-          <div className="h-full overflow-auto p-4">
-            {tab === "activity" && <TaosAgentActivity />}
-          </div>
-        </TabsContent>
-        {/* Shell tab: the allow/deny profile for the agent's shell */}
-        <TabsContent value="shell" className="h-full mt-0">
-          <div className="h-full overflow-auto p-4">
-            {tab === "shell" && <TaosAgentShellTab />}
-          </div>
-        </TabsContent>
-      </div>
-
-      {/* Model picker modals */}
       <ModelPickerModal
         open={pickerOpen}
         onClose={() => setPickerOpen(false)}
@@ -129,6 +75,6 @@ export function TaosAgentDetailPanel({
         onSelect={(modelId) => addToPermitted(modelId)}
         title="Add permitted model"
       />
-    </Tabs>
+    </div>
   );
 }

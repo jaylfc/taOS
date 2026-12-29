@@ -4,6 +4,7 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useNotificationStore } from "@/stores/notification-store";
 import { launchAgentShortcut } from "../agent-actions";
 import type { AgentsData } from "./use-agents-data";
+import type { Question } from "./Ask";
 
 /** Lifecycle actions, each a POST /api/agents/{name}/{action}. */
 export type LifecycleAction = "start" | "stop" | "restart" | "pause" | "resume";
@@ -16,46 +17,45 @@ export const LIFECYCLE_LABEL: Record<LifecycleAction, string> = {
   resume: "Resume",
 };
 
+const said = async (res: Response) => ((await res.json().catch(() => ({}))) as { error?: string }).error;
+const threw = (e: unknown) => (e instanceof Error ? e.message : "Network error");
+
 export function useAgentActions(data: AgentsData, onDeleted: (name: string) => void) {
   const { fetchAgents, fetchArchived, fetchDiskStates } = data;
   const isMobile = useIsMobile();
   const [quotaErrors, setQuotaErrors] = useState<Record<string, string>>({});
-
   // Agents with a lifecycle request in flight (their controls are disabled).
   const [busyAgents, setBusyAgents] = useState<Record<string, boolean>>({});
-  // Stop and Restart ask first.
-  const [pendingConfirm, setPendingConfirm] = useState<
-    { name: string; action: "stop" | "restart" } | null
-  >(null);
+  const [question, setQuestion] = useState<Question | null>(null);
 
-  async function runLifecycle(name: string, action: LifecycleAction) {
+  async function runLifecycle(name: string, action: LifecycleAction): Promise<string | null> {
     const label = LIFECYCLE_LABEL[action];
-    const fail = (body: string) =>
+    const fail = (body: string) => {
       useNotificationStore.getState().addNotification({
         source: name, title: `${label} failed`, body, level: "error",
       });
+      return body;
+    };
     setBusyAgents((prev) => ({ ...prev, [name]: true }));
     try {
       const res = await fetch(`/api/agents/${encodeURIComponent(name)}/${action}`, {
         method: "POST",
         headers: { Accept: "application/json" },
       });
-      let data: Record<string, unknown> | null = null;
+      let body: Record<string, unknown> | null = null;
       try {
-        data = await res.json();
+        body = await res.json();
       } catch { /* non-JSON body */ }
-      if (!res.ok) {
-        fail(data?.error ? String(data.error) : `${label} failed (${res.status})`);
-        return;
-      }
+      if (!res.ok) return fail(body?.error ? String(body.error) : `${label} failed (${res.status})`);
       // Stop answers 200 with the incus result; a failed stop that the
       // force-kill did not rescue is still a failure.
-      const stopResult = data?.stop_result as { success?: boolean; output?: string } | undefined;
-      if (action === "stop" && stopResult && stopResult.success === false && !data?.force_killed) {
-        fail(stopResult.output ? String(stopResult.output) : "The container did not stop.");
+      const stopResult = body?.stop_result as { success?: boolean; output?: string } | undefined;
+      if (action === "stop" && stopResult && stopResult.success === false && !body?.force_killed) {
+        return fail(stopResult.output ? String(stopResult.output) : "The container did not stop.");
       }
+      return null;
     } catch (e) {
-      fail(e instanceof Error ? e.message : "Network error");
+      return fail(threw(e));
     } finally {
       // Refresh first so the row's controls come back already reflecting the
       // new state (fetchAgents handles its own errors).
@@ -68,69 +68,84 @@ export function useAgentActions(data: AgentsData, onDeleted: (name: string) => v
     }
   }
 
-  function handleResume(name: string) {
-    void runLifecycle(name, "resume");
+  function askLifecycle(name: string, action: "stop" | "restart") {
+    setQuestion({
+      title: `${LIFECYCLE_LABEL[action]} ${name}?`,
+      message: action === "stop"
+        ? "The agent's container shuts down and the agent stops answering until you start it again."
+        : "The agent's container restarts. Work in progress may be interrupted.",
+      confirm: LIFECYCLE_LABEL[action],
+      danger: action === "stop",
+      run: () => runLifecycle(name, action),
+    });
   }
 
-
-  async function handleDelete(name: string) {
-    if (!window.confirm(`Archive "${name}"? It can be restored later from the Archived section.`)) return;
-    try {
-      const res = await fetch(`/api/agents/${encodeURIComponent(name)}`, {
-        method: "DELETE",
-        headers: { Accept: "application/json" },
-      });
-      if (!res.ok) {
-        let msg = `Delete failed (${res.status})`;
+  function askDelete(name: string) {
+    setQuestion({
+      title: `Archive "${name}"?`,
+      message: "It can be restored later from the Archived section.",
+      confirm: "Archive",
+      danger: true,
+      run: async () => {
         try {
-          const err = await res.json();
-          if (err?.error) msg = String(err.error);
-        } catch { /* ignore */ }
-        window.alert(msg);
-        return;
-      }
-      onDeleted(name);
-      fetchAgents();
-      fetchArchived();
-    } catch (e) {
-      window.alert(e instanceof Error ? e.message : "Network error");
-    }
+          const res = await fetch(`/api/agents/${encodeURIComponent(name)}`, {
+            method: "DELETE",
+            headers: { Accept: "application/json" },
+          });
+          if (!res.ok) return (await said(res)) ?? `Delete failed (${res.status})`;
+          onDeleted(name);
+          void fetchAgents();
+          void fetchArchived();
+          return null;
+        } catch (e) {
+          return threw(e);
+        }
+      },
+    });
   }
 
-  async function handleRestore(id: string, name: string) {
-    if (!window.confirm(`Restore "${name}"?`)) return;
-    try {
-      const res = await fetch(`/api/agents/archived/${id}/restore`, { method: "POST" });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        window.alert(`Restore failed: ${(err as { error?: string }).error ?? res.status}`);
-        return;
-      }
-      await fetchAgents();
-      await fetchArchived();
-    } catch (e) {
-      window.alert(`Network error: ${String(e)}`);
-    }
+  function askRestore(id: string, name: string) {
+    setQuestion({
+      title: `Restore "${name}"?`,
+      message: "The agent comes back to your list.",
+      confirm: "Restore",
+      run: async () => {
+        try {
+          const res = await fetch(`/api/agents/archived/${id}/restore`, { method: "POST" });
+          if (!res.ok) return `Restore failed: ${(await said(res)) ?? res.status}`;
+          await fetchAgents();
+          await fetchArchived();
+          return null;
+        } catch (e) {
+          return `Network error: ${String(e)}`;
+        }
+      },
+    });
   }
 
-  async function handlePurge(id: string, name: string) {
-    if (!window.confirm(`Permanently delete "${name}"? This cannot be undone.`)) return;
-    try {
-      const res = await fetch(`/api/agents/archived/${id}`, { method: "DELETE" });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        window.alert(`Permanent delete failed: ${(err as { error?: string }).error ?? res.status}`);
-        return;
-      }
-      await fetchArchived();
-    } catch (e) {
-      window.alert(`Network error: ${String(e)}`);
-    }
+  function askPurge(id: string, name: string) {
+    setQuestion({
+      title: `Permanently delete "${name}"?`,
+      message: "This cannot be undone.",
+      confirm: "Delete permanently",
+      danger: true,
+      run: async () => {
+        try {
+          const res = await fetch(`/api/agents/archived/${id}`, { method: "DELETE" });
+          if (!res.ok) return `Permanent delete failed: ${(await said(res)) ?? res.status}`;
+          await fetchArchived();
+          return null;
+        } catch (e) {
+          return `Network error: ${String(e)}`;
+        }
+      },
+    });
   }
 
   async function handleExpandQuota(name: string, currentGib: number) {
     const newGib = currentGib + 10;
     setQuotaErrors((prev) => { const next = { ...prev }; delete next[name]; return next; });
+    const failed = (msg: string) => setQuotaErrors((prev) => ({ ...prev, [name]: msg }));
     try {
       const res = await fetch(`/api/agents/${encodeURIComponent(name)}/quota`, {
         method: "POST",
@@ -138,35 +153,26 @@ export function useAgentActions(data: AgentsData, onDeleted: (name: string) => v
         body: JSON.stringify({ size_gib: newGib }),
       });
       if (res.status === 409) {
-        setQuotaErrors((prev) => ({
-          ...prev,
-          [name]: "Cannot resize on this storage backend — run install-time migration to btrfs",
-        }));
+        failed("Cannot resize on this storage backend. Run the install-time migration to btrfs.");
         return;
       }
       if (!res.ok) {
-        let msg = `Expand failed (${res.status})`;
-        try { const e = await res.json(); if (e?.error) msg = String(e.error); } catch { /* ignore */ }
-        setQuotaErrors((prev) => ({ ...prev, [name]: msg }));
+        failed((await said(res)) ?? `Expand failed (${res.status})`);
         return;
       }
       await fetchDiskStates([name]);
     } catch (e) {
-      setQuotaErrors((prev) => ({ ...prev, [name]: e instanceof Error ? e.message : "Network error" }));
+      failed(threw(e));
     }
   }
 
   function handleAuditWithAgent(name: string) {
     // Find the agent's DM channel by convention (agent name is the channel id or name)
-    // Dispatch cross-app navigation event — MessagesApp listens for taos:open-messages
+    // Dispatch cross-app navigation event; MessagesApp listens for taos:open-messages
     window.dispatchEvent(
       new CustomEvent("taos:open-messages", {
-        detail: {
-          channelId: name,
-          prefillPromptName: "disk-audit",
-          prefillAgent: name,
-        },
-      })
+        detail: { channelId: name, prefillPromptName: "disk-audit", prefillAgent: name },
+      }),
     );
   }
 
@@ -175,9 +181,8 @@ export function useAgentActions(data: AgentsData, onDeleted: (name: string) => v
     [isMobile],
   );
 
-
   return {
-    quotaErrors, busyAgents, pendingConfirm, setPendingConfirm, runLifecycle, handleResume,
-    handleDelete, handleRestore, handlePurge, handleExpandQuota, handleAuditWithAgent, handleShortcutLaunch,
+    quotaErrors, busyAgents, question, setQuestion, runLifecycle, askLifecycle, askDelete, askRestore,
+    askPurge, handleExpandQuota, handleAuditWithAgent, handleShortcutLaunch,
   };
 }

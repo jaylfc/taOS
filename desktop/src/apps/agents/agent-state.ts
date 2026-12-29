@@ -1,0 +1,22 @@
+import { type Agent } from "./types";
+
+export type AgentState = "running" | "stopped" | "error" | "deploying" | "paused";
+
+export const STATE_WORD: Record<AgentState, string> = {
+  running: "Running",
+  stopped: "Stopped",
+  error: "Error",
+  deploying: "Deploying",
+  paused: "Paused",
+};
+
+/** The one reading of an agent's state. A stopped container wins over a stale
+ *  paused flag (Start clears it); otherwise a frozen container or the flag
+ *  reads as paused. */
+export function agentState(agent: Agent): AgentState {
+  if (agent.status === "stopped") return "stopped";
+  if (agent.paused || agent.frozen) return "paused";
+  return agent.status in STATE_WORD ? (agent.status as AgentState) : "stopped";
+}
+
+export const agentName = (agent: Agent) => agent.display_name || agent.name;

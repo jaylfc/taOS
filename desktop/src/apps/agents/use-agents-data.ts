@@ -25,14 +25,14 @@ export function useAgentsData() {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [archived, setArchived] = useState<ArchivedAgent[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [diskStates, setDiskStates] = useState<Record<string, DiskState>>({});
   const [latestByFramework, setLatestByFramework] = useState<Record<string, LatestVersion>>({});
   // Hydrate the taOS agent stub with live model info (display only; the detail
   // panel fetches its own config on open). Shown as the model indicator line on
   // the system agent's card; failures are silently ignored.
   const [taosModel, setTaosModel] = useState<string | undefined>(undefined);
-  const [contentTab, setContentTab] = useState<"registry" | "requests">("registry");
-  const [pendingRequestCount, setPendingRequestCount] = useState(0);
+    const [pendingRequestCount, setPendingRequestCount] = useState(0);
   const [isAdmin, setIsAdmin] = useState(false);
   const [ownsAgent, setOwnsAgent] = useState(false);
 
@@ -73,12 +73,14 @@ export function useAgentsData() {
               })).map((agent: Agent) => applyLiveState(agent, live[agent.name]))
             );
             setLoading(false);
+            setFailed(false);
             return;
           }
         }
       }
     } catch { /* fall through */ }
-    setAgents([]);
+    // Unknown is not empty: keep the list from before and say what happened.
+    setFailed(true);
     setLoading(false);
   }, []);
 
@@ -241,16 +243,11 @@ export function useAgentsData() {
 
   useRefreshOnFocus(fetchPendingRequestCount);
 
-  useEffect(() => {
-    if (contentTab === "requests" && !isAdmin && !ownsAgent) {
-      setContentTab("registry");
-    }
-  }, [contentTab, isAdmin, ownsAgent]);
 
 
   return {
-    agents, archived, loading, diskStates, latestByFramework, taosModel,
-    contentTab, setContentTab, pendingRequestCount, isAdmin, ownsAgent,
+    agents, archived, loading, failed, diskStates, latestByFramework, taosModel,
+    pendingRequestCount, isAdmin, ownsAgent,
     fetchAgents, fetchArchived, fetchDiskStates,
   };
 }

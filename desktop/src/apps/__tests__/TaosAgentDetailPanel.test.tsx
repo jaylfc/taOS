@@ -93,6 +93,7 @@ describe("<TaosAgentDetailPanel />", () => {
 
   it("persona textarea pre-fills with config persona", async () => {
     render(<TaosAgentDetailPanel onClose={onClose} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Persona" }));
     await waitFor(() => {
       const ta = screen.getByLabelText("taOS Agent persona — system-prompt override");
       expect((ta as HTMLTextAreaElement).value).toBe("Be helpful.");
@@ -101,6 +102,7 @@ describe("<TaosAgentDetailPanel />", () => {
 
   it("Save (persona) button appears only after editing persona", async () => {
     render(<TaosAgentDetailPanel onClose={onClose} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Persona" }));
     await waitFor(() =>
       screen.getByLabelText("taOS Agent persona — system-prompt override")
     );
@@ -118,6 +120,7 @@ describe("<TaosAgentDetailPanel />", () => {
   it("calls setTaosAgentPersona when Save (persona) is clicked", async () => {
     vi.mocked(setTaosAgentPersona).mockResolvedValue({ persona: "Be terse." });
     render(<TaosAgentDetailPanel onClose={onClose} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Persona" }));
     await waitFor(() =>
       screen.getByLabelText("taOS Agent persona — system-prompt override")
     );

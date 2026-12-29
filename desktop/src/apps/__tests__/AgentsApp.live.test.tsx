@@ -161,7 +161,7 @@ describe("AgentsApp - live status via the OS event stream (tsk-g4ad2b)", () => {
     // agent and beta both read Running). Scope to the stopped count so the
     // always-running system stub doesn't make the assertion ambiguous.
     await waitFor(() =>
-      expect(screen.queryAllByLabelText("Status: Stopped").length).toBe(1),
+      expect(screen.queryAllByRole("button", { description: /Stopped/ }).length).toBe(1),
     );
     const initialAgentsCalls = agentsCalls;
 
@@ -178,7 +178,7 @@ describe("AgentsApp - live status via the OS event stream (tsk-g4ad2b)", () => {
     // The list re-fetched and alpha now reads Running, WITHOUT a remount: the
     // stopped agent is gone and the fetch count went up on the same instance.
     await waitFor(() =>
-      expect(screen.queryAllByLabelText("Status: Stopped").length).toBe(0),
+      expect(screen.queryAllByRole("button", { description: /Stopped/ }).length).toBe(0),
     );
     expect(agentsCalls).toBeGreaterThan(initialAgentsCalls);
   });

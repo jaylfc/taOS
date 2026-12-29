@@ -90,6 +90,9 @@ function mockFetch(
   return fetchMock;
 }
 
+/** The controls of an agent are on its page: choose it in the list first. */
+const open = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }));
+
 function posts(fetchMock: ReturnType<typeof vi.fn>): string[] {
   return fetchMock.mock.calls
     .filter(([, init]) => (init as RequestInit | undefined)?.method === "POST")
@@ -108,6 +111,7 @@ describe("AgentsApp lifecycle controls", () => {
     // Stored says running, incus says Stopped: the row must offer Start.
     mockFetch([agent("alpha", "running")], { alpha: "Stopped" });
     render(<AgentsApp windowId="test" />);
+    await open("alpha");
     expect(await screen.findByRole("button", { name: "Start alpha" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Stop alpha" })).toBeNull();
   });
@@ -115,6 +119,7 @@ describe("AgentsApp lifecycle controls", () => {
   it("shows Resume for a frozen container", async () => {
     mockFetch([agent("alpha", "running")], { alpha: "Frozen" });
     render(<AgentsApp windowId="test" />);
+    await open("alpha");
     expect(await screen.findByRole("button", { name: "Resume alpha" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Pause alpha" })).toBeNull();
     expect(screen.getByLabelText("Status: Paused")).toBeInTheDocument();
@@ -123,6 +128,7 @@ describe("AgentsApp lifecycle controls", () => {
   it("Stop asks for confirmation before it POSTs", async () => {
     const fetchMock = mockFetch([agent("alpha", "running")], { alpha: "Running" });
     render(<AgentsApp windowId="test" />);
+    await open("alpha");
     fireEvent.click(await screen.findByRole("button", { name: "Stop alpha" }));
 
     const dialog = screen.getByRole("dialog", { name: "Stop alpha?" });
@@ -135,6 +141,7 @@ describe("AgentsApp lifecycle controls", () => {
   it("cancelling the Stop confirmation sends nothing", async () => {
     const fetchMock = mockFetch([agent("alpha", "running")], { alpha: "Running" });
     render(<AgentsApp windowId="test" />);
+    await open("alpha");
     fireEvent.click(await screen.findByRole("button", { name: "Stop alpha" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -144,6 +151,7 @@ describe("AgentsApp lifecycle controls", () => {
   it("Restart asks for confirmation, then POSTs to /restart", async () => {
     const fetchMock = mockFetch([agent("alpha", "running")], { alpha: "Running" });
     render(<AgentsApp windowId="test" />);
+    await open("alpha");
     fireEvent.click(await screen.findByRole("button", { name: "Restart alpha" }));
     expect(posts(fetchMock)).toEqual([]);
     fireEvent.click(
@@ -155,6 +163,7 @@ describe("AgentsApp lifecycle controls", () => {
   it("Pause POSTs to /pause", async () => {
     const fetchMock = mockFetch([agent("alpha", "running")], { alpha: "Running" });
     render(<AgentsApp windowId="test" />);
+    await open("alpha");
     fireEvent.click(await screen.findByRole("button", { name: "Pause alpha" }));
     await waitFor(() => expect(posts(fetchMock)).toEqual(["/api/agents/alpha/pause"]));
   });
@@ -162,6 +171,7 @@ describe("AgentsApp lifecycle controls", () => {
   it("Start POSTs to /start", async () => {
     const fetchMock = mockFetch([agent("alpha", "stopped")], { alpha: "Stopped" });
     render(<AgentsApp windowId="test" />);
+    await open("alpha");
     fireEvent.click(await screen.findByRole("button", { name: "Start alpha" }));
     await waitFor(() => expect(posts(fetchMock)).toEqual(["/api/agents/alpha/start"]));
   });
@@ -169,6 +179,7 @@ describe("AgentsApp lifecycle controls", () => {
   it("Resume POSTs to /resume", async () => {
     const fetchMock = mockFetch([agent("alpha", "running", true)], { alpha: "Frozen" });
     render(<AgentsApp windowId="test" />);
+    await open("alpha");
     fireEvent.click(await screen.findByRole("button", { name: "Resume alpha" }));
     await waitFor(() => expect(posts(fetchMock)).toEqual(["/api/agents/alpha/resume"]));
   });
@@ -192,6 +203,7 @@ describe("AgentsApp lifecycle controls", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     render(<AgentsApp windowId="test" />);
+    await open("alpha");
     fireEvent.click(await screen.findByRole("button", { name: "Pause alpha" }));
     await waitFor(() => expect(posts(fetchMock)).toEqual(["/api/agents/alpha/pause"]));
     await waitFor(() => expect(getCount).toBe(2));
@@ -209,6 +221,7 @@ describe("AgentsApp lifecycle controls", () => {
       () => json({ error: "Could not freeze agent 'alpha': boom" }, false, 500),
     );
     render(<AgentsApp windowId="test" />);
+    await open("alpha");
     fireEvent.click(await screen.findByRole("button", { name: "Pause alpha" }));
     await waitFor(() => {
       const n = useNotificationStore.getState().notifications;

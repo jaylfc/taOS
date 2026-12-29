@@ -22,8 +22,8 @@ export {
 /*  RegistryPanel                                                       */
 /* ------------------------------------------------------------------ */
 
-export function RegistryPanel() {
-  const [expanded, setExpanded] = useState(false);
+export function RegistryPanel({ page = false }: { page?: boolean } = {}) {
+  const [expanded, setExpanded] = useState(page);
   const { entries, isAdmin, currentUserId, loading, err, handlePatchHandle, handleAction, handleGrantRevoked } =
     useRegistry(expanded);
   // Invite / assign dialogs (Feature: invite + assign external agents to projects).
@@ -50,7 +50,8 @@ export function RegistryPanel() {
   const [retiredExpanded, setRetiredExpanded] = useState(false);
 
   return (
-    <section className="mt-4" aria-label="Agent registry">
+    <section className={page ? "" : "mt-4"} aria-label="Agent registry">
+      {!page && (
       <button
         onClick={() => setExpanded((v) => !v)}
         className="flex items-center gap-2 text-xs text-shell-text-secondary hover:text-shell-text transition-colors mb-2 w-full"
@@ -76,6 +77,7 @@ export function RegistryPanel() {
           </span>
         )}
       </button>
+      )}
 
       <div
         id="agent-registry-panel"

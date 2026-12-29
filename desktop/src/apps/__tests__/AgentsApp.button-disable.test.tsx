@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import React from "react";
 
 // Stub heavy deps (same pattern as AgentsApp.test.tsx)
@@ -127,30 +127,21 @@ describe("AgentsApp — button disable for non-running agents (PR #469)", () => 
     vi.unstubAllGlobals();
   });
 
-  it("disables logs/skills/messages buttons when agent is stopped", async () => {
+  it("offers no logs, skills or messages when the agent is stopped", async () => {
     render(<AgentsApp windowId="test" />);
-
-    const logsBtn = await screen.findByRole("button", { name: /view logs for agent-stopped/i });
-    expect(logsBtn).toBeDisabled();
-    expect(logsBtn.className).toContain("cursor-not-allowed");
-    expect(logsBtn.getAttribute("aria-label")).toContain("Agent is not running");
-    expect(logsBtn.getAttribute("title")).toBe("Agent must be running to view logs");
-
-    const skillsBtn = screen.getByRole("button", { name: /manage skills for agent-stopped/i });
-    expect(skillsBtn).toBeDisabled();
-    expect(skillsBtn.getAttribute("title")).toBe("Agent must be running to manage skills");
-
-    const msgsBtn = screen.getByRole("button", { name: /view messages for agent-stopped/i });
-    expect(msgsBtn).toBeDisabled();
-    expect(msgsBtn.getAttribute("title")).toBe("Agent must be running to view messages");
+    fireEvent.click(await screen.findByRole("button", { name: "Stopped Agent" }));
+    for (const name of ["Logs", "Skills", "Messages"]) {
+      expect(screen.queryByRole("tab", { name })).toBeNull();
+    }
+    expect(screen.queryByRole("button", { name: /view messages for agent-stopped/i })).toBeNull();
+    expect(screen.getByText(/are available while the agent runs/i)).toBeInTheDocument();
   });
 
-  it("delete button stays enabled when agent is stopped", async () => {
+  it("delete stays enabled when agent is stopped", async () => {
     render(<AgentsApp windowId="test" />);
-
-    const deleteBtn = await screen.findByRole("button", { name: /delete agent-stopped/i });
-    expect(deleteBtn).not.toBeDisabled();
-    expect(deleteBtn.className).not.toContain("cursor-not-allowed");
+    fireEvent.click(await screen.findByRole("button", { name: "Stopped Agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "More actions for agent-stopped" }));
+    expect(screen.getByRole("menuitem", { name: "Delete" })).not.toBeDisabled();
   });
 });
 
@@ -183,20 +174,12 @@ describe("AgentsApp — buttons enabled for running agents", () => {
     vi.unstubAllGlobals();
   });
 
-  it("enables logs/skills/messages buttons when agent is running", async () => {
+  it("offers logs, skills and messages when the agent is running", async () => {
     render(<AgentsApp windowId="test" />);
-
-    const logsBtn = await screen.findByRole("button", { name: /view logs for agent-running/i });
-    expect(logsBtn).not.toBeDisabled();
-    expect(logsBtn.getAttribute("title")).toBe("View Logs");
-    expect(logsBtn.getAttribute("aria-label")).not.toContain("Agent is not running");
-
-    const skillsBtn = screen.getByRole("button", { name: /manage skills for agent-running/i });
-    expect(skillsBtn).not.toBeDisabled();
-    expect(skillsBtn.getAttribute("title")).toBe("Skills");
-
-    const msgsBtn = screen.getByRole("button", { name: /view messages for agent-running/i });
-    expect(msgsBtn).not.toBeDisabled();
-    expect(msgsBtn.getAttribute("title")).toBe("Messages");
+    fireEvent.click(await screen.findByRole("button", { name: "Running Agent" }));
+    for (const name of ["Logs", "Skills", "Messages"]) {
+      expect(screen.getByRole("tab", { name })).not.toBeDisabled();
+    }
+    expect(screen.getByRole("button", { name: /view messages for agent-running/i })).not.toBeDisabled();
   });
 });

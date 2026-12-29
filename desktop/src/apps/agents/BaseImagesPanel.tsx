@@ -33,8 +33,8 @@ const EMPTY_VIEW: BaseImagesView = {
 };
 
 
-export function BaseImagesPanel() {
-  const [expanded, setExpanded] = useState(false);
+export function BaseImagesPanel({ page = false }: { page?: boolean } = {}) {
+  const [expanded, setExpanded] = useState(page);
   const [view, setView] = useState<BaseImagesView>(EMPTY_VIEW);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -150,7 +150,8 @@ export function BaseImagesPanel() {
   }
 
   return (
-    <section className="mt-4" aria-label="Base images">
+    <section className={page ? "" : "mt-4"} aria-label="Base images">
+      {!page && (
       <button
         onClick={() => setExpanded((v) => !v)}
         className="flex items-center gap-2 text-xs text-shell-text-secondary hover:text-shell-text transition-colors mb-2 w-full"
@@ -166,6 +167,7 @@ export function BaseImagesPanel() {
         <span>Base Images</span>
         <span className="text-shell-text-tertiary">(advanced)</span>
       </button>
+      )}
 
       <div id="base-images-panel" className={`space-y-3 ${expanded ? "" : "hidden"}`}>
         <p className="text-[11px] text-shell-text-tertiary">

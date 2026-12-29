@@ -130,15 +130,19 @@ export function ArchivedAgentsPanel({
   archived,
   onRestore,
   onPurge,
+  page = false,
 }: {
+  /** Shown as a page of its own: open, with no header of its own. */
+  page?: boolean;
   archived: ArchivedAgent[];
   onRestore: (id: string, name: string) => void;
   onPurge: (id: string, name: string) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
-  if (archived.length === 0) return null;
+  const [expanded, setExpanded] = useState(page);
+  if (archived.length === 0) return page ? <p className="m-0 text-sm text-shell-text/70">Nothing is archived.</p> : null;
   return (
-    <section className="mt-4" aria-label="Archived agents">
+    <section className={page ? "" : "mt-4"} aria-label="Archived agents">
+      {!page && (
       <button
         onClick={() => setExpanded(v => !v)}
         className="flex items-center gap-2 text-xs text-shell-text-secondary hover:text-shell-text transition-colors mb-2"
@@ -149,6 +153,7 @@ export function ArchivedAgentsPanel({
         <Archive size={13} />
         Archived ({archived.length})
       </button>
+      )}
       <div
         id="archived-agents-panel"
         className={`space-y-2 ${expanded ? "" : "hidden"}`}
