@@ -8,7 +8,7 @@ export function SpanWaterfall({ spans }: { spans: OtelSpan[] }) {
 
   return (
     <div className="mt-2 space-y-0.5">
-      <p className="text-xs text-shell-text-tertiary uppercase tracking-wide mb-1">
+      <p className="m-0 mb-1 text-xs font-semibold text-shell-text/70">
         OTel spans ({spans.length})
       </p>
       {sorted.map((span) => {

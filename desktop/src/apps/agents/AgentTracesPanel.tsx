@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { Activity, Bug, Cpu, Loader2, Shield } from "lucide-react";
-import { Button } from "@/components/ui";
+import { PillButton } from "@/components/look";
+import { FIELD } from "./look";
 import { KIND_FILTERS, fmtCost, fmtMs, type TraceEvent, type OtelSpan } from "./traces/format";
 import { TraceRow } from "./traces/TraceRow";
 
@@ -90,7 +91,7 @@ export function AgentTracesPanel({ agentName }: { agentName: string }) {
   return (
     <div className="flex flex-col h-full">
       {/* Summary strip */}
-      <div className="flex items-center gap-3 px-3 py-1.5 border-b border-shell-border bg-shell-surface/20 shrink-0 text-xs text-shell-text-secondary">
+      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-shell-border px-3 py-2 text-xs text-shell-text/70">
         <span className="flex items-center gap-1">
           <Cpu size={10} className="text-accent-strong" />
           {llmCalls.length} calls
@@ -118,23 +119,22 @@ export function AgentTracesPanel({ agentName }: { agentName: string }) {
           value={kindFilter}
           onChange={(e) => setKindFilter(e.target.value)}
           aria-label="Filter traces by kind"
-          className="ml-auto bg-shell-bg border border-shell-border rounded px-1 py-0.5 text-xs text-shell-text-secondary"
+          className={`${FIELD} ml-auto !w-40`}
         >
           {KIND_FILTERS.map((f) => (
             <option key={f.value} value={f.value}>{f.label}</option>
           ))}
         </select>
-        <Button
-          variant="ghost"
-          size="icon"
-          className={`h-5 w-5 ${debug ? "text-[var(--color-shell-hue-orange)]" : "text-shell-text-tertiary"}`}
+        <PillButton
+          icon={Bug}
+          className={debug ? "text-[var(--color-shell-hue-orange)]" : ""}
           onClick={() => setDebug((d) => !d)}
           title="Toggle debug mode"
-          aria-label="Toggle debug mode"
+          accessibleName="Toggle debug mode"
           aria-pressed={debug}
         >
-          <Bug size={11} />
-        </Button>
+          Debug
+        </PillButton>
       </div>
 
       {/* Event list */}

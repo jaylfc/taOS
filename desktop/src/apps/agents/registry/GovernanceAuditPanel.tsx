@@ -59,7 +59,7 @@ export function GovernanceAuditPanel({ isAdmin }: { isAdmin: boolean }) {
     <section className="mt-3" aria-label="History of changes to agents">
       <button
         onClick={() => setExpanded((v) => !v)}
-        className="flex items-center gap-2 text-xs text-shell-text-tertiary hover:text-shell-text-secondary transition-colors mb-2 w-full"
+        className="mb-2 flex min-h-9 w-full items-center gap-2 rounded-full px-2 text-left text-[13px] font-semibold text-shell-text/70 outline-none hover:text-shell-text focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11"
         aria-expanded={expanded}
         aria-controls="governance-audit-panel"
       >
@@ -98,7 +98,7 @@ export function GovernanceAuditPanel({ isAdmin }: { isAdmin: boolean }) {
             return (
               <div
                 key={ev.id}
-                className="flex items-start gap-2 px-3 py-2 rounded bg-shell-surface border border-shell-border text-xs"
+                className="flex items-start gap-2 rounded-[14px] bg-shell-surface px-4 py-2.5 text-xs"
                 role="listitem"
               >
                 <div className="flex-1 min-w-0">

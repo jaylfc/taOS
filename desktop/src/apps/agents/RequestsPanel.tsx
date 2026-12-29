@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { RefreshCw, AlertCircle, Clock } from "lucide-react";
 import { capital } from "./agent-state";
-import { Button } from "@/components/ui";
+import { PillButton, PillTabs, RoundButton } from "@/components/look";
 import { ConsentActions } from "@/components/ConsentActions";
 
 /* ------------------------------------------------------------------ */
@@ -89,37 +89,22 @@ export function RequestsPanel() {
     <section aria-label="Scope requests" className="flex flex-col h-full min-h-0">
       {/* Header with filter tabs */}
       <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-shell-border select-none">
-        <div className="flex items-center gap-3" role="tablist" aria-label="Request filters">
-          {FILTER_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              role="tab"
-              aria-selected={filter === opt.value}
-              onClick={() => setFilter(opt.value)}
-              className={`text-xs font-medium px-2.5 py-1 rounded-md transition-colors ${
-                filter === opt.value
-                  ? "bg-shell-surface-active text-shell-text"
-                  : "text-shell-text-secondary hover:text-shell-text hover:bg-shell-surface-active"
-              }`}
-            >
-              {opt.label}
-              {opt.value === "pending" && pendingCount > 0 && (
-                <span className="ml-1.5 inline-flex items-center justify-center rounded-full bg-[var(--color-shell-hue-orange)]/20 text-[var(--color-shell-hue-orange)] text-xs px-1.5 py-0.5 min-w-[18px]">
-                  {pendingCount}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
+        <PillTabs
+          label="Request filters"
+          tabs={FILTER_OPTIONS.map((o) => ({
+            id: o.value,
+            label: o.value === "pending" && pendingCount > 0 ? `${o.label} ${pendingCount}` : o.label,
+          }))}
+          active={filter}
+          onSelect={(id) => setFilter(id as Filter)}
+        />
+        <RoundButton
+          icon={RefreshCw}
+          label="Refresh requests"
           onClick={load}
           disabled={loading}
-          className="text-shell-text-secondary hover:text-shell-text disabled:opacity-50"
-          aria-label="Refresh requests"
-        >
-          <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-        </button>
+          className={loading ? "[&_svg]:animate-spin" : ""}
+        />
       </div>
 
       {/* Content */}
@@ -135,14 +120,7 @@ export function RequestsPanel() {
                 <p className="text-sm text-[var(--color-shell-hue-red)] font-medium">Failed to load requests</p>
                 <p className="text-xs text-[var(--color-shell-hue-red)] mt-1">{err}</p>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={load}
-                className="border-shell-danger/30 hover:bg-shell-danger/10 shrink-0"
-              >
-                Retry
-              </Button>
+              <PillButton onClick={load}>Retry</PillButton>
             </div>
           </div>
         ) : loading ? (
@@ -170,14 +148,14 @@ export function RequestsPanel() {
           </div>
         ) : (
           <>
-            <ul className="divide-y divide-shell-border" role="list" aria-label="Scope request list">
+            <ul className="m-0 flex list-none flex-col gap-2 p-3" role="list" aria-label="Scope request list">
             {requests.map((req) => {
               const isPending = req.status === "pending";
               const age = relativeTime(req.created_ts);
               return (
                 <li
                   key={req.id}
-                  className="px-4 py-3 hover:bg-shell-surface transition-colors"
+                  className="rounded-[20px] bg-shell-surface px-4 py-3"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex-1 min-w-0">

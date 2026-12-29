@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
-import { Wrench, Check, Loader2, Info } from "lucide-react";
+import { Wrench, Loader2, Info } from "lucide-react";
+import { GroupCard, Toggle } from "@/components/look";
+import { HEADING, QUIET_TEXT } from "./agents/look";
 
 interface Skill {
   id: string;
@@ -14,17 +16,6 @@ interface Props {
   agentId: string;
   framework: string;
 }
-
-const CATEGORY_COLORS: Record<string, string> = {
-  search: "bg-accent/20 text-accent-strong",
-  files: "bg-[var(--color-shell-hue-orange)]/20 text-[var(--color-shell-hue-orange)]",
-  code: "bg-slate-500/20 text-slate-400",
-  media: "bg-pink-500/20 text-pink-400",
-  browser: "bg-accent/20 text-accent-strong",
-  data: "bg-[var(--color-shell-hue-green)]/20 text-[var(--color-shell-hue-green)]",
-  comms: "bg-accent/20 text-accent-strong",
-  system: "bg-slate-500/20 text-slate-400",
-};
 
 export function AgentSkillsPanel({ agentId, framework }: Props) {
   const [allSkills, setAllSkills] = useState<Skill[]>([]);
@@ -95,21 +86,16 @@ export function AgentSkillsPanel({ agentId, framework }: Props) {
     const level = getLevel(skill);
     const isBusy = busy.has(skill.id);
     return (
-      <div
-        key={skill.id}
-        className={`flex items-start gap-3 p-3 rounded-xl border border-shell-border bg-shell-surface-active hover:bg-shell-surface-active transition-colors ${isGreyed ? "opacity-40" : ""}`}
-      >
-        <div className="w-8 h-8 rounded-lg bg-shell-surface-active flex items-center justify-center shrink-0">
-          <Wrench size={14} className="text-shell-text-secondary" />
-        </div>
+      <div key={skill.id} className="flex w-full min-w-0 items-center gap-3">
+        <Wrench size={16} aria-hidden="true" className={`shrink-0 ${QUIET_TEXT}`} />
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 mb-1">
+          <div className="mb-1 flex flex-wrap items-center gap-2">
             <span className="text-sm font-medium text-shell-text">{skill.name}</span>
-            <span className={`text-xs px-1.5 py-0.5 rounded-full ${CATEGORY_COLORS[skill.category] ?? "bg-shell-surface-active text-on-accent/60"}`}>
+            <span className={`rounded-full bg-shell-surface-active px-2 py-0.5 text-xs ${QUIET_TEXT}`}>
               {skill.category}
             </span>
             {!isGreyed && (
-              <span className="text-xs px-1.5 py-0.5 rounded-full bg-shell-surface-active text-on-accent/50">
+              <span className={`rounded-full bg-shell-surface-active px-2 py-0.5 text-xs ${QUIET_TEXT}`}>
                 {level}
               </span>
             )}
@@ -128,16 +114,12 @@ export function AgentSkillsPanel({ agentId, framework }: Props) {
           )}
         </div>
         {!isGreyed && (
-          <button
-            onClick={() => toggle(skill, !isEnabled)}
+          <Toggle
+            label={isEnabled ? "Disable skill" : "Enable skill"}
+            checked={isEnabled}
+            onChange={() => toggle(skill, !isEnabled)}
             disabled={isBusy}
-            className={`relative w-10 h-6 rounded-full transition-colors ${isEnabled ? "bg-accent" : "bg-shell-surface-active"} disabled:opacity-50`}
-            aria-label={isEnabled ? "Disable skill" : "Enable skill"}
-          >
-            <div
-              className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${isEnabled ? "translate-x-4" : "translate-x-0.5"}`}
-            />
-          </button>
+          />
         )}
       </div>
     );
@@ -146,36 +128,29 @@ export function AgentSkillsPanel({ agentId, framework }: Props) {
   return (
     <div className="flex flex-col gap-4 p-4 overflow-y-auto h-full">
       {enabled.length > 0 && (
-        <section>
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-shell-text-tertiary mb-2 flex items-center gap-1.5">
-            <Check size={12} className="text-[var(--color-shell-hue-green)]" />
-            Enabled ({enabled.length})
-          </h3>
-          <div className="flex flex-col gap-2">
+        <section className="flex flex-col gap-2">
+          <h3 className={HEADING}>Enabled ({enabled.length})</h3>
+          <GroupCard label="Enabled skills">
             {enabled.map(s => renderSkill(s, true))}
-          </div>
+          </GroupCard>
         </section>
       )}
 
       {available.length > 0 && (
-        <section>
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-shell-text-tertiary mb-2">
-            Available ({available.length})
-          </h3>
-          <div className="flex flex-col gap-2">
+        <section className="flex flex-col gap-2">
+          <h3 className={HEADING}>Available ({available.length})</h3>
+          <GroupCard label="Available skills">
             {available.map(s => renderSkill(s, false))}
-          </div>
+          </GroupCard>
         </section>
       )}
 
       {incompatible.length > 0 && (
-        <section>
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-shell-text-tertiary mb-2">
-            Incompatible ({incompatible.length})
-          </h3>
-          <div className="flex flex-col gap-2">
+        <section className="flex flex-col gap-2">
+          <h3 className={HEADING}>Incompatible ({incompatible.length})</h3>
+          <GroupCard label="Incompatible skills">
             {incompatible.map(s => renderSkill(s, false, true))}
-          </div>
+          </GroupCard>
         </section>
       )}
 

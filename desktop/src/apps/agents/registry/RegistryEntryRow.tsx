@@ -1,9 +1,8 @@
 import { useState, useEffect } from "react";
 import { CheckCircle, XCircle, PauseCircle, PlayCircle, ShieldOff, ScrollText, UserPlus, Pencil } from "lucide-react";
-import { Input } from "@/components/ui";
 import { PillButton, useMenu } from "@/components/look";
 import { capital } from "../agent-state";
-import { CARD, DANGER_TEXT, QUIET_TEXT } from "../look";
+import { FIELD, CARD, DANGER_TEXT, QUIET_TEXT } from "../look";
 import { stripAt, relativeTime, STATUS_STYLES, type RegistryEntry } from "./types";
 import { PendingScopeRequests } from "./PendingScopeRequests";
 import { ProjectGrantsPanel } from "./ProjectGrantsPanel";
@@ -122,11 +121,11 @@ export function RegistryEntryRow({
           {canEditHandle && (
             editingHandle ? (
               <>
-                <Input
+                <input
                   value={handleDraft}
                   aria-label="Agent handle"
                   onChange={(e) => setHandleDraft(e.target.value)}
-                  className="h-9 w-48 text-sm max-md:h-11"
+                  className={`${FIELD} !w-48`}
                   autoFocus
                   onKeyDown={(e) => {
                     // A key that ends or cancels a text composition is not ours.

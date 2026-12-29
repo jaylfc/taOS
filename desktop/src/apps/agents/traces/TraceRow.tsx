@@ -23,10 +23,8 @@ export function TraceRow({
 
   return (
               <div
-                className={`rounded border px-2 py-1.5 cursor-pointer transition-colors ${
-                  isSelected
-                    ? "border-accent/40 bg-accent/10"
-                    : "border-shell-border bg-shell-surface/20 hover:bg-shell-surface/40"
+                className={`cursor-pointer rounded-[14px] px-3 py-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${
+                  isSelected ? "bg-accent/15" : "bg-shell-surface hover:bg-shell-surface-hover"
                 }`}
                 onClick={() => select(evt)}
                 role="button"
@@ -72,7 +70,7 @@ export function TraceRow({
                     {fmtTime(evt.created_at)}
                   </span>
                   <button
-                    className="shrink-0 text-shell-text-tertiary hover:text-shell-text"
+                    className="flex size-7 shrink-0 items-center justify-center rounded-full text-shell-text/70 outline-none hover:bg-shell-surface-active focus-visible:ring-2 focus-visible:ring-accent max-md:size-11"
                     onClick={(e) => toggleExpand(evt.id, e)}
                     aria-label={isOpen ? "Collapse" : "Expand"}
                   >

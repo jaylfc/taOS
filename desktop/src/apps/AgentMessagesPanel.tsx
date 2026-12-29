@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { Send, Loader2, ArrowRightLeft, Copy, Check } from "lucide-react";
-import { Button, Card, Input, Textarea, Label } from "@/components/ui";
+import { PillButton } from "@/components/look";
+import { AREA, CARD, FIELD, HEADING } from "./agents/look";
 import { copyText } from "@/lib/clipboard";
 
 interface AgentMessageRaw {
@@ -71,7 +72,7 @@ function PreBlock({ content, label }: { content: unknown; label: string }) {
   return (
     <div className="mt-2">
       <div className="flex items-center justify-between mb-0.5">
-        <p className="text-xs text-shell-text-tertiary uppercase tracking-wide">{label}</p>
+        <p className={HEADING}>{label}</p>
         <button
           onClick={(e) => { e.stopPropagation(); handleCopy(); }}
           aria-label={copied ? "Copied" : `Copy ${label.toLowerCase()}`}
@@ -171,9 +172,9 @@ export function AgentMessagesPanel({ agentName }: Props) {
               (msg.tool_results && msg.tool_results.length > 0) ||
               (msg.reasoning && msg.reasoning.length > 0);
             return (
-              <Card
+              <div
                 key={msg.id}
-                className="p-3 cursor-pointer hover:bg-shell-surface/40 transition-colors"
+                className={`${CARD} cursor-pointer p-3`}
                 onClick={() => hasDetails && toggleExpand(msg.id)}
               >
                 <div className="flex items-center justify-between mb-1">
@@ -198,7 +199,7 @@ export function AgentMessagesPanel({ agentName }: Props) {
                 </p>
                 {isOpen && msg.reasoning && (
                   <div className="mt-2">
-                    <p className="text-xs text-shell-text-tertiary uppercase tracking-wide mb-0.5">
+                    <p className={`${HEADING} mb-0.5`}>
                       Reasoning
                     </p>
                     <p className="text-xs text-shell-text-secondary pl-2 border-l border-shell-border whitespace-pre-wrap select-text">
@@ -214,7 +215,7 @@ export function AgentMessagesPanel({ agentName }: Props) {
                   msg.tool_results.length > 0 && (
                     <PreBlock content={msg.tool_results} label="Tool Results" />
                   )}
-              </Card>
+              </div>
             );
           })
         )}
@@ -224,11 +225,12 @@ export function AgentMessagesPanel({ agentName }: Props) {
       <div className="border-t border-shell-border p-3 space-y-2 bg-shell-surface/30 shrink-0">
         <div className="flex gap-2">
           <div className="flex-1">
-            <Label htmlFor="from-agent" className="text-xs mb-0.5 block">
+            <label htmlFor="from-agent" className={`${HEADING} mb-1 block`}>
               From
-            </Label>
-            <Input
+            </label>
+            <input
               id="from-agent"
+              className={FIELD}
               value={fromAgent}
               onChange={(e) => setFromAgent(e.target.value)}
               placeholder="user"
@@ -236,22 +238,23 @@ export function AgentMessagesPanel({ agentName }: Props) {
           </div>
         </div>
         <div>
-          <Label htmlFor="msg-content" className="text-xs mb-0.5 block">
+          <label htmlFor="msg-content" className={`${HEADING} mb-1 block`}>
             Message
-          </Label>
-          <Textarea
+          </label>
+          <textarea
             id="msg-content"
+            className={AREA}
             value={content}
             onChange={(e) => setContent(e.target.value)}
             placeholder={`Send a message to ${agentName}...`}
             rows={3}
           />
         </div>
-        <Button
+        <PillButton
+          variant="primary"
+          className="w-full"
           onClick={send}
           disabled={sending || !content.trim()}
-          size="sm"
-          className="w-full"
         >
           {sending ? (
             <Loader2 size={14} className="animate-spin" />
@@ -259,7 +262,7 @@ export function AgentMessagesPanel({ agentName }: Props) {
             <Send size={14} />
           )}
           Send to {agentName}
-        </Button>
+        </PillButton>
       </div>
     </div>
   );
