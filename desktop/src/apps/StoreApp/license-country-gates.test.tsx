@@ -151,8 +151,6 @@ describe("phone Store (MobileStore): country then licence", () => {
     global.fetch = vi.fn(async (u: string, init?: RequestInit) => {
       // the phone Store also asks which computer this is: not an install request
       if (String(u) === "/api/cluster/this-computer") return new Response(null, { status: 404 });
-      // nor is the progress question asked while an install runs
-      if (String(u).startsWith("/api/store/install-progress/")) return new Response(null, { status: 404 });
       calls.push(JSON.parse(String(init?.body ?? "{}")));
       return new Response(JSON.stringify({
         needs_license_acceptance: true, license_name: "CC-BY-NC 4.0", name: "Hunyuan Video",

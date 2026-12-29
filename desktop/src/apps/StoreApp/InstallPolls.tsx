@@ -8,6 +8,8 @@ export function ProgressPoll({ appId, onSnap }: { appId: string; onSnap: (id: st
   useEffect(() => {
     let cancelled = false;
     void (async () => {
+      // an install that only asks a question is over before the first look
+      await wait();
       while (!cancelled) {
         try {
           const r = await fetch(`/api/store/install-progress/by-app/${encodeURIComponent(appId)}`, { headers: { Accept: "application/json" } });

@@ -149,7 +149,10 @@ export function AppIcon({
   useEffect(() => { setStage(0); }, [candidateKey]);
 
   const url = candidates[stage];
-  const showMonogram = stage >= candidates.length;
+  // The initials stand until a picture has really arrived: a slow or blocked
+  // source must not leave an empty plate.
+  const [loaded, setLoaded] = useState<string | null>(null);
+  const showMonogram = !url || loaded !== url;
 
   return (
     <div
@@ -157,16 +160,18 @@ export function AppIcon({
       className={`relative flex shrink-0 items-center justify-center overflow-hidden ${showMonogram ? "text-shell-fill-ink" : "bg-shell-fill-ink ring-1 ring-inset ring-shell-border"} ${className}`}
       style={{ width: size, height: size, borderRadius: radius, ...(showMonogram ? { background: fill(app) } : {}) }}
     >
-      {showMonogram ? (
+      {showMonogram && (
         <span className="font-bold leading-none" style={{ fontSize: Math.round(size * 0.4) }}>{monogramText(app.name)}</span>
-      ) : (
+      )}
+      {url && (
         <img
           key={url}
           src={url}
           alt=""
-          className="h-full w-full object-contain"
+          className={`h-full w-full object-contain ${showMonogram ? "absolute inset-0 opacity-0" : ""}`}
           style={{ padding: Math.round(size * 0.15) }}
           loading="lazy"
+          onLoad={() => setLoaded(url)}
           onError={() => setStage((s) => s + 1)}
         />
       )}

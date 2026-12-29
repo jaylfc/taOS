@@ -12,6 +12,8 @@
 - Store (web): the machine filter is labelled "Show what runs on", and an app's page says whether it runs well on the chosen machine when the catalogue knows.
 - Store (web), phone: the bottom tab bar and its Search tab are replaced by a search field and a row of section pills above the list, and an app opens as a page with a way back. The Installed button sits at the top. Tap targets in the pill bar are 44 px high.
 - Store (web), desktop: the side column lists the sections with their counts and shows the controller at its foot; in a wide window the lists run in two or three columns.
+- Store (web): limitations. There is no "Web apps" section, and no Open or Update button for an installed service, because the web desktop has no way to do either yet; Installed says "Installed" and Updates lists the newer version. On a phone a framework row says "Installed" and "Deploy in Agents" is on the app's page. The right-click and long-press menu uses the shared menu, whose entries are smaller than a comfortable finger target.
+- Store (web): upgrading needs nothing: installed apps, remembered device and backend filters and accepted licences are kept. Installing still goes through the same controller routes, so agents and scripts that use them are unaffected; no new action was added for agents.
 
 ### Removed
 
@@ -19,4 +21,4 @@
 
 ### Fixed
 
-- Store (web): an app without a picture shows its initials instead of an empty or broken image.
+- Store (web): an app without a picture shows its initials instead of an empty or broken image, also while its icon is still loading.
