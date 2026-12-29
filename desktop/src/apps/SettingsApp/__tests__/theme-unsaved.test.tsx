@@ -164,6 +164,23 @@ describe("what is on the page is not always what was not saved", () => {
     expect(accent()).not.toBe(indigo);
   });
 
+  it("Go back from the other preview leaves the warning about the one underneath", async () => {
+    await open();
+    pickTile("taOS Indigo");
+    const indigo = accent();
+    press("Keep");
+    pickTile("Mine");
+    await saves[0]!.answer(403);
+    press("Revert");
+    expect(accent()).toBe(indigo);
+    expect(alert()).toHaveTextContent(/not saved/i);
+    expect(bar()).toBeInTheDocument();
+    press("Revert");
+    expect(useThemeStore.getState().activeThemeId).toBe("graphite-dark");
+    expect(accent()).not.toBe(indigo);
+    expect(alert()).toBeNull();
+  });
+
   it("back on the page, Keep shows what it keeps", async () => {
     await open();
     pickTile("taOS Indigo");

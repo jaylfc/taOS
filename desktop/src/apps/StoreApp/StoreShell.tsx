@@ -81,10 +81,11 @@ export function StoreShell(props: StoreProps & { phone?: boolean }) {
   // a phone's Discover is filtered too, so one chosen device is where Get installs
   const discoverTarget = phone && only ? only : first;
 
-  // The machine the footer names, for the page on show (a search shows a list).
-  // Studios and themes are the controller's own, whatever the filter says.
-  const goesTo = query.trim() || (section !== "discover" && section !== "studios" && section !== "themes") ? listTarget
-    : section === "discover" ? discoverTarget : first;
+  // The machine the footer names, for the page on show: as StorePages, a search
+  // turns Discover and Studios into a list. Studios and themes are the
+  // controller's own, whatever the filter says.
+  const shown = query.trim() && (section === "discover" || section === "studios") ? "apps" : section;
+  const goesTo = shown === "discover" ? discoverTarget : shown === "studios" || shown === "themes" ? first : listTarget;
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     // dialogs and menus sit outside this box and deal with their own Escape

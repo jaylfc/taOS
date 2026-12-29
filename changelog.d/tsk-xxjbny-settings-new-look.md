@@ -69,7 +69,8 @@
 - The search finds "accounts", and a link to a page that does not exist opens
   Appearance instead of breaking the window.
 - Choosing again a theme that could not be saved shows it, even after you looked
-  at another one, and Go back still returns to the theme from before.
+  at another one, and Go back still returns to the theme from before. Going back
+  from another preview keeps the warning about the one that was not saved.
 - A theme you choose while the desktop is still loading stays chosen.
 - An older answer no longer undoes an update setting you just saved, hides a
   newer version check, or brings back a finished start or conversion (Offline

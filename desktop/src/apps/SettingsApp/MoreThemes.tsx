@@ -101,9 +101,12 @@ export function MoreThemes({ saving, previewId, onPreview }: { saving: ThemeSave
   };
   const revert = () => {
     preview.current += 1;
-    // the bar may speak of a theme that another preview has covered since
-    if (failed && shown === failed.id) saving.showUnsaved();
-    saving.clear();
+    // Only the unsaved theme's own bar gives it up, also when another preview has
+    // covered it since. Going back from another one lands on it: still unsaved.
+    if (failed && shown === failed.id) {
+      saving.showUnsaved();
+      saving.clear();
+    }
     revertPreview();
     onPreview(null);
   };

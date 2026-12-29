@@ -125,6 +125,13 @@ describe("where the footer says installs go", () => {
     expect(footer()).toHaveTextContent("gpu-box");
   });
 
+  it("stays the controller on a search of the themes, which lists no apps", () => {
+    const footer = open();
+    fireEvent.click(screen.getByRole("button", { name: "Themes" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search the Store" }), { target: { value: "sea" } });
+    expect(footer()).toHaveTextContent("Controller");
+  });
+
   it("is the machine picked on an app's page", () => {
     const footer = open();
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
