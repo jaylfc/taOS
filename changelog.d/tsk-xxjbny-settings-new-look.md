@@ -37,3 +37,16 @@
 - "Restart server" in the taOS menu opens the page with the Restart button.
 - Disconnecting a taOS account that did not work no longer looks as if it had.
 - A restart that was refused no longer shows the restart progress.
+- Appearance shows "not saved" only for the last choice: a slow answer about an
+  earlier one no longer sets or clears it.
+- Keeping a theme that could not be saved leaves the Keep / Go back bar open, and
+  Go back returns to the theme and wallpaper from before.
+- Dark, Light and Follow the day, and the wallpaper tiles, show each wallpaper in
+  the right scheme, from small files instead of full-size ones.
+- Going from another theme such as Indigo back to a colour set brings back the
+  wallpaper that set had.
+- Words on accent buttons and counters in GitHub, Mail and Projects can be read in
+  all colour sets, dark and light.
+- With reduced effects, light colour sets keep their own background colour instead
+  of a cool white.
+- The chosen tab in pill-shaped tab bars has a line round it, so it shows in light.

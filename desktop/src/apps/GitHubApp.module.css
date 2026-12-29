@@ -22,10 +22,9 @@
   --gh-accent: var(--color-accent);
   --gh-accent-soft: color-mix(in srgb, var(--color-accent) 16%, transparent);
   --gh-accent-border: color-mix(in srgb, var(--color-accent) 32%, transparent);
-  /* Foreground that sits on the filled slate accent. The accent is the same
-     mid-grey in both schemes, so this stays white in dark and light (it must
-     NOT auto-invert). Single declared anchor, used by every on-accent chip. */
-  --gh-on-accent: #ffffff;
+  /* Words on a filled accent: dark on the light accents, light on the dark ones,
+     so the theme gives it. Used by every on-accent chip. */
+  --gh-on-accent: var(--color-on-accent);
   /* Open / pre-release are semantic status hues with no shell token; declared
      once here (the mock + tokens.css carry their own status anchors the same
      way) and softened against the live text token so both schemes read well. */

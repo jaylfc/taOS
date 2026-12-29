@@ -32,10 +32,17 @@ export interface Wallpaper {
   // the Settings thumbnail pick the file that fits the viewport with
   // pickWallpaperFile() instead of using the single `image`/`lightImage`. The
   // six shapes on disk: 1080x2400, 3440x1440, 3840x1200, 3840x2160, 3840x2400,
-  // 5120x1440, plus a 480px-wide thumb.jpg for the picker tiles.
+  // 5120x1440, plus thumb.jpg and thumb-light.jpg, 480px wide, for the small pictures.
   files?: { dark: Record<string, string>; light: Record<string, string> };
-  thumb?: string; // small picture for the picker tile (never the 4K file)
+  // Small pictures (480px) for tiles and previews, never the full-size file.
+  thumb?: string;
+  lightThumb?: string;
 }
+
+/** The small picture of a wallpaper in one scheme. A wallpaper without small
+ *  files (a gradient, a picture from the web) is drawn as it is. */
+export const wallpaperPreview = (wp: Wallpaper, light: boolean): string =>
+  (light && (wp.lightThumb ?? wp.lightImage)) || (wp.thumb ?? wp.image);
 
 // The six picture shapes on disk per wallpaper. Spelled once here; the files()
 // helper below expands them into the per-size map.
@@ -64,6 +71,7 @@ function wallpaperFiles(id: string, fallbackDark: string, fallbackLight: string)
     fallback: fallbackDark,
     lightFallback: fallbackLight,
     thumb: `url('/static/wallpapers/${id}/thumb.jpg')`,
+    lightThumb: `url('/static/wallpapers/${id}/thumb-light.jpg')`,
   };
 }
 

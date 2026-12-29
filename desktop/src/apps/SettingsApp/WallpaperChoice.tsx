@@ -3,6 +3,7 @@ import { Image, Check } from "lucide-react";
 import { PillButton, useMenu } from "@/components/look";
 import { WallpaperPicker } from "@/components/WallpaperPicker";
 import { useThemeStore, type Wallpaper } from "@/stores/theme-store";
+import { wallpaperPreview } from "@/stores/builtin-wallpapers";
 import { Spot } from "./parts";
 
 const SHOWN = 6;
@@ -23,7 +24,7 @@ function Thumb({ wallpaper, chosen, onUse, onMore }: { wallpaper: Wallpaper; cho
         onClick={onUse}
         className={`block aspect-[8/5] w-full rounded-xl bg-cover bg-center outline-none ring-offset-2 ring-offset-shell-bg focus-visible:ring-2 focus-visible:ring-accent ${chosen ? "ring-2 ring-accent" : ""}`}
         style={{
-          backgroundImage: (wallpaper.thumb ?? ((light && wallpaper.lightImage) || wallpaper.image)) || undefined,
+          backgroundImage: wallpaperPreview(wallpaper, light) || undefined,
           backgroundColor: (light && wallpaper.lightFallback) || wallpaper.fallback,
         }}
       />

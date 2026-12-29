@@ -11,7 +11,9 @@
   --set-bar-close: var(--color-shell-danger);
   --set-bar-min: var(--color-warning-text);
 }
-:root[data-colour-set][data-perf="reduced"] {
+/* names the scheme so that it outweighs the light rule in tokens.css, which
+   comes later and would put its cool white here */
+:root[data-colour-set][data-scheme][data-perf="reduced"] {
   --color-shell-bg-glass: var(--color-shell-bg);
 }
 

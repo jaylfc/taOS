@@ -6,6 +6,7 @@ import { MoreThemes } from "./MoreThemes";
 import { Row } from "./parts";
 import { RadioRow } from "./RadioRow";
 import { ReduceMotionRow } from "./ReduceMotionRow";
+import { useThemeSave } from "./use-theme-save";
 import { WallpaperChoice } from "./WallpaperChoice";
 
 const FITS = WALLPAPER_FIT_OPTIONS.map((id) => ({ id, label: id.charAt(0).toUpperCase() + id.slice(1) }));
@@ -14,6 +15,7 @@ const INDICATORS = APP_TYPE_INDICATOR_OPTIONS.map((id) => ({ id, label: INDICATO
 
 export function ThemesPanel() {
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const saving = useThemeSave();
   const fit = useThemeStore((s) => s.wallpaperFit);
   const setFit = useThemeStore((s) => s.setWallpaperFit);
   const indicator = useThemeStore((s) => s.appTypeIndicator);
@@ -21,7 +23,7 @@ export function ThemesPanel() {
 
   return (
     <section aria-label="Appearance">
-      <AppearanceChoice onChoose={() => setPreviewId(null)} between={<WallpaperChoice />}>
+      <AppearanceChoice saving={saving} onChoose={() => setPreviewId(null)} between={<WallpaperChoice />}>
         <Row title="Wallpaper fit" setting="appearance.fit" hint="How the picture fills the screen">
           <Segmented label="Wallpaper fit" options={FITS} value={fit} onPick={setFit} />
         </Row>
@@ -41,7 +43,7 @@ export function ThemesPanel() {
           />
         </Row>
       </AppearanceChoice>
-      <MoreThemes previewId={previewId} onPreview={setPreviewId} />
+      <MoreThemes saving={saving} previewId={previewId} onPreview={setPreviewId} />
     </section>
   );
 }

@@ -1,12 +1,13 @@
 /** Appearance, the theme part: Dark / Light / Follow the day as pictures, and
  *  the four colour sets as circles. */
-import { useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { Check } from "lucide-react";
-import { useThemeStore, keepTheme } from "@/stores/theme-store";
+import { useThemeStore } from "@/stores/theme-store";
 import { COLOUR_SETS, colourThemeId, parseColourThemeId, type SchemeChoice } from "@/theme/colour-sets";
 import { Group, Problem, Row, Spot } from "./parts";
 import { RadioRow } from "./RadioRow";
 import { SchemePicture } from "./SchemePicture";
+import { NOT_SAVED, type ThemeSave } from "./use-theme-save";
 
 const SCHEMES: { id: SchemeChoice; label: string }[] = [
   { id: "dark", label: "Dark" },
@@ -14,10 +15,8 @@ const SCHEMES: { id: SchemeChoice; label: string }[] = [
   { id: "auto", label: "Follow the day" },
 ];
 
-export const NOT_SAVED =
-  "Shown on this screen but not saved: only an administrator can save it, or the controller did not answer.";
-
-export function AppearanceChoice({ onChoose, between, children }: {
+export function AppearanceChoice({ saving, onChoose, between, children }: {
+  saving: ThemeSave;
   onChoose: () => void;
   /** Stands between the pictures and the group. */
   between?: ReactNode;
@@ -26,14 +25,12 @@ export function AppearanceChoice({ onChoose, between, children }: {
 }) {
   const activeThemeId = useThemeStore((s) => s.activeThemeId);
   const scheme = useThemeStore((s) => s.scheme);
-  const [unsaved, setUnsaved] = useState(false);
   const chosen = parseColourThemeId(activeThemeId);
   const set = chosen?.set ?? COLOUR_SETS[0]!.id;
 
   const choose = (nextSet: string, choice: SchemeChoice) => {
     onChoose();
-    setUnsaved(false);
-    void keepTheme(colourThemeId(nextSet, choice)).then((saved) => setUnsaved(!saved));
+    void saving.save("colours", colourThemeId(nextSet, choice));
   };
 
   return (
@@ -58,7 +55,7 @@ export function AppearanceChoice({ onChoose, between, children }: {
           )}
         />
       </Spot>
-      {unsaved && <Problem>{NOT_SAVED}</Problem>}
+      {saving.unsaved === "colours" && <Problem>{NOT_SAVED}</Problem>}
       {between}
       <Group label="Theme">
         <Row title="Colours" hint="For the whole web desktop" setting="appearance.theme">

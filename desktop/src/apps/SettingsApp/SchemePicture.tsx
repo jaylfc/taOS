@@ -1,16 +1,18 @@
 /** A small drawing of the desktop in one scheme: the wallpaper in use, a window
  *  and the dock, painted with the colour set's own tokens. */
 import { useThemeStore } from "@/stores/theme-store";
+import { wallpaperPreview } from "@/stores/builtin-wallpapers";
 import { COLOUR_THEMES, colourThemeId, type SchemeChoice, type SchemeName } from "@/theme/colour-sets";
 
 function Scene({ set, scheme }: { set: string; scheme: SchemeName }) {
   const t = COLOUR_THEMES.find((x) => x.theme_id === colourThemeId(set, scheme))!.config.tokens;
-  const thumb = useThemeStore((s) => s.getWallpapers().find((w) => w.id === s.wallpaperId)?.thumb);
-  const dark = useThemeStore((s) => s.wallpaperImage);
-  const light = useThemeStore((s) => s.wallpaperLightImage);
+  // a picture from the web is in use but not in the list
+  const image = useThemeStore((s) => {
+    const listed = s.getWallpapers().find((w) => w.id === s.wallpaperId);
+    return wallpaperPreview(listed ?? { id: s.wallpaperId, label: "", image: s.wallpaperImage, lightImage: s.wallpaperLightImage, fallback: "" }, scheme === "light");
+  });
   const fallback = useThemeStore((s) =>
     scheme === "light" ? s.wallpaperLightFallback : s.wallpaperFallback);
-  const image = thumb ?? (scheme === "light" && light ? light : dark);
   const line = { background: t["--color-shell-surface-active"] };
   return (
     <span

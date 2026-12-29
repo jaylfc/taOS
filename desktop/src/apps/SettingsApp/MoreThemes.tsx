@@ -1,14 +1,14 @@
-import { useState } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 import { Eye, Sparkles } from "lucide-react";
 import { PillButton, useMenu } from "@/components/look";
 import type { ThemeConfig } from "@/theme/theme-config";
 import { BUILTIN_THEMES } from "@/theme/builtin-themes";
 import { COLOUR_SETS, parseColourThemeId } from "@/theme/colour-sets";
-import { useThemeStore, previewTheme, revertPreview, keepTheme, builtinConfig } from "@/stores/theme-store";
+import { useThemeStore, previewTheme, revertPreview, builtinConfig } from "@/stores/theme-store";
 import { useTaosAgentStore } from "@/stores/taos-agent-store";
-import { NOT_SAVED } from "./AppearanceChoice";
 import { Nothing, Problem, Spot } from "./parts";
 import { useRead } from "./use-read";
+import { NOT_SAVED, type ThemeSave } from "./use-theme-save";
 
 interface InstalledTheme {
   theme_id: string;
@@ -47,9 +47,9 @@ function ThemeTile({ theme, active, previewing, onPreview }: { theme: InstalledT
 }
 
 /** Themes beyond the colour sets: look at one live, then keep it or go back. */
-export function MoreThemes({ previewId, onPreview }: { previewId: string | null; onPreview: (id: string | null) => void }) {
+export function MoreThemes({ saving, previewId, onPreview }: { saving: ThemeSave; previewId: string | null; onPreview: Dispatch<SetStateAction<string | null>> }) {
   const { data, failed, reload } = useRead("/api/themes", (b) => (Array.isArray(b) ? (b as InstalledTheme[]) : null));
-  const [unsaved, setUnsaved] = useState(false);
+  const [asking, setAsking] = useState(false);
   const activeThemeId = useThemeStore((s) => s.activeThemeId);
   const openPanel = useTaosAgentStore((s) => s.openPanel);
 
@@ -60,16 +60,22 @@ export function MoreThemes({ previewId, onPreview }: { previewId: string | null;
   const select = (theme: InstalledTheme) => {
     // Go back returns to the theme in use, not to whatever was previewed last.
     const inUse = builtinConfig(activeThemeId) ?? themes.find((t) => t.theme_id === activeThemeId)?.config ?? EMPTY_CONFIG;
-    setUnsaved(false);
+    if (saving.unsaved === "more") saving.clear();
     previewTheme(theme.config, inUse);
     onPreview(theme.theme_id);
   };
-  const keep = () => {
+  // the bar stays until the theme is saved, so Keep can be pressed again
+  const keep = async () => {
     const theme = themes.find((t) => t.theme_id === previewId);
-    if (theme) void keepTheme(theme.theme_id, theme.config).then((saved) => setUnsaved(!saved));
-    onPreview(null);
+    if (!theme) return;
+    setAsking(true);
+    const saved = await saving.save("more", theme.theme_id, theme.config);
+    setAsking(false);
+    // another theme may be on show by now: its bar stays
+    if (saved) onPreview((shown) => (shown === theme.theme_id ? null : shown));
   };
   const revert = () => {
+    saving.clear();
     revertPreview();
     onPreview(null);
   };
@@ -81,7 +87,7 @@ export function MoreThemes({ previewId, onPreview }: { previewId: string | null;
         <PillButton icon={Sparkles} onClick={openPanel} accessibleName="Ask the assistant to design a theme">Ask the assistant</PillButton>
       </div>
       {failed && <Problem onRetry={reload}>Could not load installed themes. Showing built-in themes.</Problem>}
-      {unsaved && <Problem>{NOT_SAVED}</Problem>}
+      {saving.unsaved === "more" && <Problem>{NOT_SAVED}</Problem>}
       <div role="group" aria-label="More themes" className="grid grid-cols-2 gap-3 @xl:grid-cols-3">
         {themes.map((theme) => (
           <ThemeTile key={theme.theme_id} theme={theme} active={theme.theme_id === activeThemeId} previewing={theme.theme_id === previewId}
@@ -92,8 +98,8 @@ export function MoreThemes({ previewId, onPreview }: { previewId: string | null;
       {previewId && (
         <div role="region" aria-label="Theme preview controls" className="sticky bottom-3 mt-4 flex flex-wrap items-center gap-3 rounded-[20px] bg-shell-bg px-[18px] py-3 shadow-lg ring-1 ring-shell-border-strong">
           <span role="status" className="min-w-0 flex-1 text-sm">This is a preview. Keep this theme?</span>
-          <PillButton onClick={revert} accessibleName="Revert">Go back</PillButton>
-          <PillButton variant="primary" onClick={keep}>Keep</PillButton>
+          <PillButton disabled={asking} onClick={revert} accessibleName="Revert">Go back</PillButton>
+          <PillButton variant="primary" disabled={asking} onClick={() => void keep()}>Keep</PillButton>
         </div>
       )}
     </Spot>

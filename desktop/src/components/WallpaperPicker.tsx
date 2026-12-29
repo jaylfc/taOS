@@ -1,5 +1,6 @@
 import { useThemeStore } from "@/stores/theme-store";
 import type { Wallpaper } from "@/stores/theme-store";
+import { wallpaperPreview } from "@/stores/builtin-wallpapers";
 import { Check, Globe } from "lucide-react";
 import { Dialog, PillButton, Toggle } from "./look";
 import { WallhavenBrowser } from "./WallhavenBrowser";
@@ -27,6 +28,7 @@ function WallpaperTile({
   onClick: () => void;
   showBadge?: string;
 }) {
+  const light = useThemeStore((s) => s.scheme) === "light";
   return (
     <button
       onClick={onClick}
@@ -44,11 +46,10 @@ function WallpaperTile({
           wp.kind === "animated"
             ? { background: wp.fallback }
             : {
-                // tsk-eklkjk: prefer the small thumb.jpg for the tile (the 4K
-                // file is far heavier than a 96px-tall tile needs); fall back to
-                // the plain image for the single-image wallpapers.
-                backgroundImage: wp.thumb ?? wp.image,
-                backgroundColor: wp.fallback,
+                // tsk-eklkjk: the small picture for the tile (the 4K file is far
+                // heavier than a 96px-tall tile needs), in the scheme in use.
+                backgroundImage: wallpaperPreview(wp, light),
+                backgroundColor: (light && wp.lightFallback) || wp.fallback,
                 backgroundSize: "cover",
                 backgroundPosition: "center",
                 backgroundRepeat: "no-repeat",
