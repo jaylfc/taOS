@@ -292,6 +292,8 @@ time, so patching the module attribute AFTER `create_app` does nothing.
   (cmake's `file(RPATH_SET)` cannot grow an entry), so the `native-bundle`, `apps` and
   `kwin-component` jobs install `patchelf`. A native change that touches the runpath rewrite
   or those jobs must keep `patchelf` in their package list, or the bundle install fails loudly.
+  Every job that builds `native/shell` needs a Rust toolchain too: `taos-dock` links the controller
+  client from `native/taos-client-ffi`.
   The `apps-musl-aarch64` job compiles the same app trees in `alpine:edge` on an arm64 runner,
   because the phone runs postmarketOS (musl, aarch64): include what you use, since musl does not
   pull in the headers glibc includes transitively (`timeval` needs `<sys/time.h>`).
