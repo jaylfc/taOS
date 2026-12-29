@@ -25,7 +25,8 @@ DESIGN RULES, each of which is load-bearing:
 from __future__ import annotations
 
 #: Minimum touch target. 44px is the smallest reliably-hittable target for a
-#: finger; the keys below are larger, and this is the floor they must not cross.
+#: finger; the keys below are larger, and this is the floor they must not cross
+#: (but in width on a phone, where ten of them do not fit: see OSK_STYLE).
 _MIN_TOUCH_PX = 44
 
 OSK_STYLE = """

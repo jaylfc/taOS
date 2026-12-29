@@ -111,10 +111,7 @@ export async function restoreActiveTheme(): Promise<void> {
         cfg = themes.find((t) => t.theme_id === themeId)?.config;
       }
     }
-    if (!cfg) return;
-    // the page's scheme is the person's from here on
-    useSchemeKnown.setState({ themeKnown: true });
-    if (asked !== _choice) return;
+    if (!cfg || asked !== _choice) return;
 
     show(cfg);
     useThemeStore.setState({
@@ -135,6 +132,9 @@ export async function restoreActiveTheme(): Promise<void> {
     // The theme default was already persisted when the theme was selected.
   } catch {
     // best-effort: ignore
+  } finally {
+    // read or not, what the page shows now is the person's desktop
+    useSchemeKnown.setState({ themeKnown: true });
   }
 }
 

@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { useSchemeSync, useSchemeKnown } from "../use-scheme-sync";
-import { useThemeStore } from "@/stores/theme-store";
+import { useThemeStore, restoreActiveTheme } from "@/stores/theme-store";
 
 const puts: unknown[] = [];
 beforeEach(() => {
@@ -51,4 +51,14 @@ it("says nothing before sign-in", async () => {
   renderHook(() => useSchemeSync(false));
   await known("light");
   expect(puts).toEqual([]);
+});
+
+it.each([
+  ["cannot be read", () => Promise.reject(new Error("offline"))],
+  ["answers with an error", () => Promise.resolve(new Response("", { status: 500 }))],
+  ["names no theme that exists", async () => new Response(JSON.stringify({ active_theme_id: "gone" }))],
+])("still speaks up when the saved theme %s", async (_, answer) => {
+  vi.stubGlobal("fetch", vi.fn(answer));
+  await restoreActiveTheme();
+  expect(useSchemeKnown.getState().themeKnown).toBe(true);
 });

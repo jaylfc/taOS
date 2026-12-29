@@ -59,7 +59,8 @@ next time it loads.
   on a light one. The band where the name stands is left alone.
 - When the shown picture carries the name (`*-taos`, Graphite, Classic and the
   earlier Flow, Mesh and Terrain), the agent list ends above it and scrolls inside
-  itself. The other lock screen tabs are not cut. The PIN keypad covers part of
+  itself (`tinyagentos/lock_list.py`; on very small or very wide screens there is
+  no room for a card above the name). The other lock screen tabs are not cut. The PIN keypad covers part of
   the name while it is open.
 - The settings are the controller's one set, whoever saves them. With a second
   account there is no lock screen at all.

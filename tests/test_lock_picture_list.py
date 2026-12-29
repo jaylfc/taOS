@@ -2,6 +2,8 @@
 fits a narrow screen, and the settings the lock screen reads are the
 controller's one set, whoever else has an account on it.
 """
+# The fixtures are taken from test_lock_picture and used by name.
+# ruff: noqa: F811
 from __future__ import annotations
 
 import re
@@ -10,7 +12,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from taos_test_csrf import bound_csrf_token
-from tests.test_lock_picture import UA, _page, _save, app, owner  # noqa: F401
+from test_lock_picture import UA, _page, _save, app, owner  # noqa: F401
 from tinyagentos.routes.onscreen_keyboard import OSK_STYLE
 
 CAP = '.ls-head:has(> .ls-feed[data-view="agents"])'

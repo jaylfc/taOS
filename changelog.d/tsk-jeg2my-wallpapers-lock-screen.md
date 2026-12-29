@@ -15,9 +15,9 @@
   the password field so both stay readable (dark text on light pictures), and on
   this screen the password, "Sign in" and "Stay signed in" sit in one low row.
 - Choosing the Dune, Dune Light, Fjord or Fjord Light theme now brings its
-  picture with the taOS name. A wallpaper you picked yourself stays. If one of
-  these themes is already on, your picture does not change until you choose the
-  theme again or pick "taOS name: With".
+  picture with the taOS name. A wallpaper you picked yourself stays. If you
+  already use one of these themes, your picture does not change: pick
+  "taOS name: With" in Appearance to get the name.
 - On the lock screen, when the picture carries the name, the agent list ends
   above it and scrolls inside itself; the clock and weather sit a little tighter
   on phones and short screens to make room.
@@ -35,8 +35,11 @@
 ### Known limitations
 
 - The PIN keypad covers part of the name while it is open.
-- On screens much wider than 16:9 the Graphite and Classic pictures are cropped,
-  so the agent list can reach into their name.
+- The agent list still reaches into the name where there is no room for one card
+  above it: Graphite and Classic on very wide screens (3840x1200), 1024x600
+  panels, and phones about 640 px tall (by a few pixels).
+- On phones narrower than 514 px the keyboard's keys are narrower than 44 px
+  (31 px at 360 px wide); their height is unchanged.
 
 - The sign-in card seen from other computers has no picture.
 - Animated wallpapers and pictures from the web are not drawn on the lock screen.
