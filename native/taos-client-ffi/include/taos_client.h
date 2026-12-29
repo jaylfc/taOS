@@ -128,6 +128,11 @@ int taos_client_free(TaosClient *c);
  *   secrets.create {name, value, description?} | .replace {name, value} | .delete {name}
  *     (`value` is a key: it is sent and never comes back, and a refusal of these two
  *     calls carries no text from the controller)
+ *   memory.capabilities | .stats | .catalog_stats | .settings | .settings_schema | .model | .endpoint
+ *   memory.sessions_on {date} | .search {query} | .session {id} -> {..., archive_lines}
+ *   memory.index {date} or {start_date, end_date} | .rebuild -> [day results]; both can take minutes
+ *   memory.set_settings {changes} | .set_model {model} or {clear: true} | .set_endpoint {url}
+ *   memory.agent_config {name} | .set_agent_config {name, config} (the whole object is replaced)
  *   chat.channels {archived?, project_id?} | chat.unread | chat.messages {channel_id, limit?, before?}
  *   chat.send {channel_id, content, thread_id?} | chat.mark_read {channel_id, message_id?}
  *   chat.agents | chat.archived_agents | chat.typing {channel_id} | chat.join {channel_ids}
