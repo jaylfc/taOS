@@ -1655,9 +1655,10 @@ Route modules `tinyagentos/routes/service_proxy.py` (HTTP),
   its prefix (`X-Forwarded-Prefix` and `X-Script-Name: /apps/{id}`) and moves
   every root-relative URL it can see under the prefix: HTML attributes
   (`href`, `src`, `action`, `srcset`, ...), CSS `url()`, meta refresh,
-  `Location` and `Set-Cookie` `Path`. Rewrites are idempotent. HTML and CSS
-  bodies up to 8 MB are rewritten; everything else streams unchanged in its
-  own `Content-Encoding`.
+  `Location` and `Set-Cookie` `Path` (a cookie `Domain` is removed). Script
+  text is not touched. Rewrites are idempotent. HTML and CSS bodies up to
+  8 MB are rewritten, never a download (`Content-Disposition: attachment`);
+  everything else streams unchanged in its own `Content-Encoding`.
 - A URL the app's JavaScript builds (`fetch("/api/x")`) reaches the
   controller root. App pages are served with `Referrer-Policy: same-origin`,
   so such a request names its app page in `Referer` and is answered `307` to

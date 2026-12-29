@@ -126,13 +126,16 @@ def rewrite_location(location: str, upstream_base: str, ui_path: str, prefix: st
 
 
 _COOKIE_PATH_RE = re.compile(r"(;[ \t]*path[ \t]*=[ \t]*)([^;]*)", re.IGNORECASE)
+_COOKIE_DOMAIN_RE = re.compile(r";[ \t]*domain[ \t]*=[^;]*", re.IGNORECASE)
 
 
 def rewrite_set_cookie(value: str, prefix: str) -> str | None:
     """Scope an app cookie to the app; None for a cookie named like a taOS one.
 
     A taOS-named cookie from an app could replace the signed-in session (or
-    the CSRF token) for the whole controller, so it is dropped.
+    the CSRF token) for the whole controller, so it is dropped. A Domain
+    attribute names the app's own host, not the one the browser addressed,
+    so it is removed (the browser would refuse the cookie).
     """
     name = value.split("=", 1)[0].strip()
     if name in TAOS_ISSUED_COOKIES:
@@ -144,4 +147,4 @@ def rewrite_set_cookie(value: str, prefix: str) -> str | None:
             return m.group(1) + prefix + "/"
         return m.group(1) + prefix_path(path, prefix)
 
-    return _COOKIE_PATH_RE.sub(_path, value)
+    return _COOKIE_PATH_RE.sub(_path, _COOKIE_DOMAIN_RE.sub("", value))

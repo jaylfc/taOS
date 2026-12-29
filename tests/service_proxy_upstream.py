@@ -82,6 +82,17 @@ class Upstream:
             body = (await request.body()).decode()
             return JSONResponse({"method": request.method, "body": body})
 
+        async def download(request: Request):
+            self._record(request)
+            return Response('<a href="/x">user file</a>', media_type="text/html",
+                            headers={"Content-Disposition": 'attachment; filename="page.html"'})
+
+        async def domain_cookie(request: Request):
+            self._record(request)
+            resp = Response("ok")
+            resp.raw_headers.append((b"set-cookie", b"dc=1; Domain=127.0.0.1; Path=/"))
+            return resp
+
         async def redirect_prefixed(request: Request):
             self._record(request)
             return Response(status_code=302, headers={"Location": "/apps/svc/landing"})
@@ -115,6 +126,8 @@ class Upstream:
             Route("/static/app.js", js),
             Route("/search", search, methods=["GET", "POST"]),
             Route("/go-prefixed", redirect_prefixed),
+            Route("/download", download),
+            Route("/domain-cookie", domain_cookie),
             WebSocketRoute("/socket", echo),
             WebSocketRoute("/deep/ws/path", ws_headers),
         ])

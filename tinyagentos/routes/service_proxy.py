@@ -208,6 +208,8 @@ def _rewrite_charset(upstream_resp) -> str | None:
     content_type = upstream_resp.headers.get("content-type", "").lower()
     if not content_type.startswith(REWRITE_TYPES):
         return None
+    if upstream_resp.headers.get("content-disposition", "").lower().startswith("attachment"):
+        return None  # a file being downloaded is handed over byte for byte
     length = upstream_resp.headers.get("content-length")
     if length and length.isdigit() and int(length) > MAX_REWRITE_BYTES:
         return None

@@ -248,3 +248,40 @@ async def test_app_basic_auth_reaches_the_app_but_taos_tokens_do_not(proxied):
     assert upstream.seen["/search"]["authorization"] == "Basic dXNlcjpwYXNz"
     await client.get("/apps/svc/search", headers={"Authorization": "Bearer taos-local-token"})
     assert "authorization" not in upstream.seen["/search"]
+
+
+@pytest.mark.asyncio
+async def test_script_text_is_left_alone(proxied):
+    # Strings inside scripts are not markup; requests built from them are
+    # routed back by Referer instead (see the 307 tests above).
+    client, _, _ = proxied
+    html = (await client.get("/apps/svc/")).text
+    assert 'var u = "/api/data"; el.href="/js-built";' in html
+
+
+@pytest.mark.asyncio
+async def test_downloaded_files_are_not_rewritten(proxied):
+    # A file app (File Browser, code-server) serving someone's .html file as
+    # a download must hand it over byte for byte.
+    client, _, _ = proxied
+    resp = await client.get("/apps/svc/download")
+    assert resp.text == '<a href="/x">user file</a>'
+
+
+@pytest.mark.asyncio
+async def test_app_cookie_domain_is_dropped(proxied):
+    # The browser addressed the controller, not the app's loopback host; a
+    # Domain naming the app's host would make the browser refuse the cookie.
+    client, _, _ = proxied
+    resp = await client.get("/apps/svc/domain-cookie")
+    assert resp.headers.get_list("set-cookie")[0] == "dc=1; Path=/apps/svc/"
+
+
+@pytest.mark.asyncio
+async def test_signed_out_requests_never_reach_the_app(proxied):
+    _, anonymous, upstream = proxied
+    for method in ("GET", "OPTIONS", "POST"):
+        resp = await anonymous.request(method, "/apps/svc/search",
+                                       headers={"Origin": "http://test", "X-Forwarded-Host": "test"})
+        assert resp.status_code in (303, 401), method
+    assert upstream.hits == []
