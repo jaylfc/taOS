@@ -1646,8 +1646,18 @@ cookie plus the CSRF double-submit on writes; no registry scope reaches them.
 - `GET /api/config` -- `{"yaml": "<serialised AppConfig>"}`.
 - `PUT /api/config` -- body `{"yaml": "..."}`, optional `?validate_only=true` to
   check without saving. Answers `400` with `details` when validation fails.
+- `POST /api/backup` -- downloads a tar.gz of `config.yaml`, `installed.json`,
+  `hardware.json` and the app catalogue. The `config.yaml` inside has every
+  secret value replaced with `[REDACTED]`: secret-named keys (`api_key`,
+  `token`, `llm_key`, `password` ...), `env` values other than locale,
+  timezone and terminal names, webhook URLs, and credential shapes in any
+  string (`tinyagentos/backup_redaction.py`).
 - `POST /api/restore` -- multipart `file`, restores a backup tarball into the
-  data dir. **The path is `/api/restore`, NOT `/api/settings/restore`**, even
+  data dir. Wherever the backup's `config.yaml` holds `[REDACTED]`, the
+  install's current value is kept (list entries matched by `name`/`id`). A
+  secret the install does not have is left empty and its path is listed in
+  the response's `secrets_to_reenter`. Older backups carrying real values
+  restore unchanged. **The path is `/api/restore`, NOT `/api/settings/restore`**, even
   though the handler sits in `routes/settings.py` beside the `/api/settings/*`
   routes. The upload is capped at 64 MB and the tarball goes
   through `tinyagentos/safe_archive.py`: over the shared bomb caps (256 MB

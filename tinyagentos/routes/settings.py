@@ -18,6 +18,7 @@ import yaml
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
+from tinyagentos.backup_redaction import merge_restored_config, redacted_config_bytes
 from tinyagentos.config import AppConfig, save_config_locked, validate_config
 from tinyagentos.hardware import _detect_device_class
 from tinyagentos.auto_update import resolve_tracked_branch, is_valid_branch_name, PREF_NAMESPACE
@@ -311,7 +312,18 @@ async def create_backup(request: Request):
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for name in ["config.yaml", "installed.json", "hardware.json"]:
             path = data_dir / name
-            if path.exists():
+            if not path.exists():
+                continue
+            if name == "config.yaml":
+                # The download leaves the box: secrets are replaced by the
+                # redaction marker, and restore puts the live values back.
+                raw = redacted_config_bytes(path)
+                info = tarfile.TarInfo(f"backup/{name}")
+                info.size = len(raw)
+                info.mode = 0o600
+                info.mtime = int(time.time())
+                tar.addfile(info, io.BytesIO(raw))
+            else:
                 tar.add(str(path), arcname=f"backup/{name}")
         catalog_dir = data_dir.parent / "app-catalog"
         if catalog_dir.exists():
@@ -343,6 +355,7 @@ async def restore_backup(request: Request, file: UploadFile):
     if len(content) > _MAX_BACKUP_BYTES:
         return JSONResponse({"error": "backup file too large (64 MB max)"}, status_code=413)
     buf = io.BytesIO(content)
+    secrets_to_reenter: list[str] = []
     try:
         with tarfile.open(fileobj=buf, mode="r:gz") as tar:
             # Stage inside data_dir (same filesystem, so the moves are renames).
@@ -354,6 +367,11 @@ async def restore_backup(request: Request, file: UploadFile):
             try:
                 extract_tar_safely(tar, staging, kind="backup")
                 root = staging / "backup"
+                staged_config = root / "config.yaml"
+                if staged_config.is_file() and not staged_config.is_symlink():
+                    secrets_to_reenter = merge_restored_config(
+                        staged_config, request.app.state.config_path,
+                    )
                 if root.is_dir():
                     for src in sorted(root.rglob("*")):
                         if src.is_symlink() or not src.is_file():
@@ -367,6 +385,8 @@ async def restore_backup(request: Request, file: UploadFile):
         return JSONResponse({"error": f"Invalid backup file: {e}"}, status_code=400)
     except tarfile.TarError as e:
         return JSONResponse({"error": f"Invalid backup file: {e}"}, status_code=400)
+    except yaml.YAMLError as e:
+        return JSONResponse({"error": f"Invalid backup file: config.yaml: {e}"}, status_code=400)
     # Reload config if config.yaml was restored
     config_path = request.app.state.config_path
     if config_path.exists():
@@ -394,7 +414,13 @@ async def restore_backup(request: Request, file: UploadFile):
                 del request.app.state.taosmd_url
         except Exception:
             pass
-    return {"status": "restored", "message": "Backup restored successfully"}
+    return {
+        "status": "restored",
+        "message": "Backup restored successfully",
+        # Secrets the backup left out and this install did not have: they
+        # are empty now and need entering again.
+        "secrets_to_reenter": secrets_to_reenter,
+    }
 
 
 class BackupSchedule(BaseModel):
