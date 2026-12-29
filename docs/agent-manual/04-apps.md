@@ -41,3 +41,4 @@ cannot press Approve. The web shows the same request: answering there takes
 the window off the desktop, with nothing left to do. A device without a camera shows a PIN there instead of the code.
 "Start again on the device" means the request cannot be answered any more (for example too many wrong tries).
 
+Native Files has no window yet, only its engine: use the web Files app or the file routes.

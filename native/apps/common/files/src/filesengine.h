@@ -33,7 +33,7 @@ class FilesEngine : public QObject
     Q_PROPERTY(bool live READ live NOTIFY liveChanged)
     /// The folder shown, "" for the root.
     Q_PROPERTY(QString path READ path NOTIFY pathChanged)
-    /// Rows {name, path, isDir, size, modified, sizeText, dateText, glyph}, folders first.
+    /// Rows {name, path, isDir, size, modified, sizeText, dateText, glyph, isLink, hidden}, folders first.
     Q_PROPERTY(Taos::JsonListModel *rows READ rows CONSTANT)
     Q_PROPERTY(QStringList names READ names NOTIFY rowsChanged)
     Q_PROPERTY(int count READ count NOTIFY rowsChanged)
@@ -102,19 +102,24 @@ Q_SIGNALS:
     void statsChanged();
     void openWanted(const QVariantMap &entry);
 
-private:
+protected:
+    // A place the controller's three routes do not describe (the Files app: this computer, pictures, shared
+    // folders) is a subclass that replaces how the folder is read, watched and counted. Everything else, the
+    // rows, the order, the selection, the breadcrumb and the dropping of late answers, stays here.
     Taos::Client *client() const;
-    void setState(const QString &s, const QString &err = {});
+    virtual void setState(const QString &s, const QString &err = {});
     void setLive(bool on);
     void setStats(const QString &s);
-    void load();
-    void list();
-    void watch();
-    void unwatch();
+    virtual void load();
+    virtual void list();
+    virtual void watch();
+    virtual void unwatch();
     void apply(const QJsonArray &rows);
+    void adopt(const QJsonArray &entries, const QJsonArray *ordered = nullptr);
     void showRows();
+    void present(const QJsonArray &ordered);
     void vanished();
-    void fetchStats();
+    virtual void fetchStats();
     void openPending();
     void enter(const QString &path, const QString &select);
 

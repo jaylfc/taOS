@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "filesengine.h"
 
-#include <QCollator>
 #include <QCoreApplication>
-#include <QDateTime>
 #include <QJsonObject>
 #include <QLocale>
 #include <QtQml/qqml.h>
 #include <algorithm>
+
+#include "filerows.h"
 
 #include "taosqt/api.h"
 
@@ -16,48 +16,18 @@ using namespace Qt::StringLiterals;
 namespace Taos::FileParts {
 
 namespace {
-// A name the app will use: one path segment, nothing that climbs.
-bool plainName(const QString &n)
-{
-    return !n.isEmpty() && n != "."_L1 && n != ".."_L1 && !n.contains(u'/') && !n.contains(QChar(0));
-}
-
 QString parentOf(const QString &path)
 {
     const int slash = int(path.lastIndexOf(u'/'));
     return slash < 0 ? QString() : path.left(slash);
 }
-
 QString leafOf(const QString &path) { return path.mid(path.lastIndexOf(u'/') + 1); }
-
-QString sizeText(double bytes)
-{
-    return bytes < 0 ? u"Unknown"_s : QLocale().formattedDataSize(qint64(bytes), 1, QLocale::DataSizeSIFormat);
-}
-
-QString dateText(double secs)
-{
-    if (secs <= 0)
-        return u"Unknown"_s;
-    const QDateTime when = QDateTime::fromSecsSinceEpoch(qint64(secs));
-    const QDate today = QDate::currentDate();
-    if (when.date() == today)
-        return u"Today, "_s + QLocale().toString(when.time(), u"HH:mm"_s);
-    return QLocale().toString(when.date(), when.date().year() == today.year() ? u"d MMM"_s : u"d MMM yyyy"_s);
-}
-
-QString glyphFor(const QString &name, bool dir)
-{
-    if (dir)
-        return u"folder"_s;
-    static const QStringList pictures{u"png"_s, u"jpg"_s, u"jpeg"_s, u"gif"_s, u"webp"_s, u"svg"_s, u"bmp"_s};
-    return pictures.contains(name.section(u'.', -1).toLower()) ? u"image"_s : u"file"_s;
-}
 } // namespace
 
 FilesEngine::FilesEngine(QObject *parent)
     : QObject(parent),
-      m_rows({u"name"_s, u"path"_s, u"isDir"_s, u"size"_s, u"modified"_s, u"sizeText"_s, u"dateText"_s, u"glyph"_s}, u"path"_s)
+      m_rows({u"name"_s, u"path"_s, u"isDir"_s, u"size"_s, u"modified"_s, u"sizeText"_s, u"dateText"_s, u"glyph"_s,
+              u"isLink"_s, u"hidden"_s}, u"path"_s)
 {
 }
 
@@ -148,7 +118,7 @@ void FilesEngine::openFolder(const QString &path)
 {
     QStringList parts;
     for (const QString &p : path.split(u'/', Qt::SkipEmptyParts)) {
-        if (!plainName(p))
+        if (!Rows::plainName(p))
             return;
         parts << p;
     }
@@ -276,29 +246,17 @@ void FilesEngine::vanished()
     enter(parent, {});   // if the parent is gone too, this goes up again
 }
 
-void FilesEngine::apply(const QJsonArray &rows)
+void FilesEngine::apply(const QJsonArray &rows) { adopt(Rows::build(rows, m_path)); }
+
+/// `entries` are built rows; `ordered` is the same in the order now wanted, when that was already done.
+void FilesEngine::adopt(const QJsonArray &entries, const QJsonArray *ordered)
 {
-    QJsonArray out;
-    for (const QJsonValue &v : rows) {
-        const QJsonObject o = v.toObject();
-        const QString name = o.value(u"name"_s).toString();
-        if (!plainName(name))
-            continue;
-        const bool dir = o.value(u"is_dir"_s).toBool();
-        const double size = o.value(u"size"_s).toDouble(-1);
-        const double modified = o.value(u"modified"_s).toDouble(0);
-        out.append(QJsonObject{{u"name"_s, name},
-                               {u"path"_s, m_path.isEmpty() ? name : m_path + u'/' + name},
-                               {u"isDir"_s, dir},
-                               {u"size"_s, size},
-                               {u"modified"_s, modified},
-                               {u"sizeText"_s, dir ? QString() : sizeText(size)},
-                               {u"dateText"_s, dateText(modified)},
-                               {u"glyph"_s, glyphFor(name, dir)}});
-    }
-    const bool changed = out != m_entries;
-    m_entries = out;
-    showRows();
+    const bool changed = entries != m_entries;
+    m_entries = entries;
+    if (ordered)
+        present(*ordered);
+    else
+        showRows();
     m_gone.clear();
     setState(u"ready"_s);
     if (changed)
@@ -306,32 +264,11 @@ void FilesEngine::apply(const QJsonArray &rows)
     openPending();
 }
 
-void FilesEngine::showRows()
+void FilesEngine::showRows() { present(Rows::sorted(m_entries, m_sortKey, m_ascending)); }
+
+void FilesEngine::present(const QJsonArray &ordered)
 {
-    QList<QJsonObject> sorted;
-    for (const QJsonValue &v : std::as_const(m_entries))
-        sorted << v.toObject();
-    QCollator words;
-    words.setNumericMode(true);
-    words.setCaseSensitivity(Qt::CaseInsensitive);
-    std::stable_sort(sorted.begin(), sorted.end(), [&](const QJsonObject &a, const QJsonObject &b) {
-        const bool da = a.value(u"isDir"_s).toBool(), db = b.value(u"isDir"_s).toBool();
-        if (da != db)
-            return da;
-        // size and date run largest and newest first while `ascending`: what people look for
-        if (m_sortKey != u"name"_s) {
-            const QString k = m_sortKey == u"size"_s ? u"size"_s : u"modified"_s;
-            const double x = a.value(k).toDouble(), y = b.value(k).toDouble();
-            if (x != y)
-                return m_ascending ? x > y : x < y;
-        }
-        const int c = words.compare(a.value(u"name"_s).toString(), b.value(u"name"_s).toString());
-        return m_sortKey == u"name"_s && !m_ascending ? c > 0 : c < 0;
-    });
-    QJsonArray out;
-    for (const QJsonObject &o : std::as_const(sorted))
-        out.append(o);
-    m_rows.setRows(out);
+    m_rows.setRows(ordered);
     Q_EMIT rowsChanged();
     // a selected file that is gone is not selected any more
     if (!m_selected.isEmpty() && selectedRow() < 0 && !m_entries.isEmpty())
@@ -414,7 +351,7 @@ void FilesEngine::fetchStats()
         }
         const int n = o.value(u"total_files"_s).toInt();
         setStats(u"%1 in %2, %3"_s.arg(n == 1 ? u"1 file"_s : u"%1 files"_s.arg(n), m_placeName,
-                                       sizeText(o.value(u"total_size"_s).toDouble())));
+                                       Rows::sizeText(o.value(u"total_size"_s).toDouble())));
     });
 }
 
@@ -432,7 +369,7 @@ void FilesEngine::takeArguments(const QStringList &args)
     }
     QStringList parts;
     for (const QString &p : file.split(u'/', Qt::SkipEmptyParts)) {
-        if (!plainName(p))
+        if (!Rows::plainName(p))
             return;
         parts << p;
     }
