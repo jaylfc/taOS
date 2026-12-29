@@ -128,25 +128,23 @@ def rebind_compose_file(compose_path: Path, bind: str) -> bool:
 
 
 
-def _running_publishers(ps_json: str) -> tuple[int, list[dict]] | None:
-    """(running container count, published ports) from ``compose ps --format json``.
+def _container_rows(ps_json: str) -> list[dict] | None:
+    """Rows from ``compose ps -a --format json``; None when unreadable.
 
-    Compose prints either one JSON array or one JSON object per line.
+    Compose prints one JSON array or one JSON object per line, and run_cmd
+    merges stderr in, so non-JSON lines (warnings) are skipped.
     """
-    text = ps_json.strip()
-    if not text:
-        return 0, []
-    try:
-        rows = json.loads(text) if text.startswith("[") else [
-            json.loads(line) for line in text.splitlines() if line.strip()
-        ]
-    except ValueError:
-        return None
-    pubs = [
-        p for r in rows if isinstance(r, dict)
-        for p in (r.get("Publishers") or []) if isinstance(p, dict) and p.get("PublishedPort")
-    ]
-    return len(rows), pubs
+    rows: list[dict] = []
+    for line in ps_json.splitlines():
+        line = line.strip()
+        if not line.startswith(("{", "[")):
+            continue
+        try:
+            data = json.loads(line)
+        except ValueError:
+            return None
+        rows.extend(d for d in (data if isinstance(data, list) else [data]) if isinstance(d, dict))
+    return rows
 
 
 def _live_bind_differs(bind: str, pubs: list[dict]) -> bool:
@@ -163,7 +161,9 @@ async def apply_network_exposure(apps_dir: Path, app_id: str) -> dict:
     containers actually publish: a container still on the old address is
     recreated with ``up -d --pull never`` (no image upgrade, volumes kept),
     even when the file was already rewritten by an earlier, failed attempt.
-    A stopped app stays stopped and picks the change up on its next start.
+    An app with no containers stays as it is and picks the change up on its
+    next start; one whose containers exist but are not running is reported
+    ``pending`` so the caller can check again.
     """
     app_dir = apps_dir / app_id
     compose_path = app_dir / "docker-compose.yaml"
@@ -173,14 +173,18 @@ async def apply_network_exposure(apps_dir: Path, app_id: str) -> dict:
     changed = rebind_compose_file(compose_path, bind)
     result = {"changed": changed, "bind": bind, "recreated": False}
     base = ["docker", "compose", "-f", str(compose_path)]
-    code, output = await run_cmd(
-        base + ["ps", "--format", "json", "--status", "running"], cwd=str(app_dir),
-    )
-    live = _running_publishers(output) if code == 0 else None
-    if live is None:
+    code, output = await run_cmd(base + ["ps", "-a", "--format", "json"], cwd=str(app_dir))
+    rows = _container_rows(output) if code == 0 else None
+    if rows is None:
         return {**result, "success": False, "error": f"could not read app state: {output[:200]}"}
-    running, pubs = live
-    if running == 0 or (not changed and not _live_bind_differs(bind, pubs)):
+    running = [r for r in rows if str(r.get("State", "")).lower() == "running"]
+    if rows and not running:
+        # Containers exist but none runs yet (Docker still starting them at
+        # boot would bring them up on the old address): check again later.
+        return {**result, "success": False, "pending": True, "error": "app not running yet"}
+    pubs = [p for r in running for p in (r.get("Publishers") or [])
+            if isinstance(p, dict) and p.get("PublishedPort")]
+    if not running or (not changed and not _live_bind_differs(bind, pubs)):
         return {**result, "success": True}
     code, output = await run_cmd(base + ["up", "-d", "--pull", "never"], cwd=str(app_dir))
     if code != 0 and "unknown flag" in output:

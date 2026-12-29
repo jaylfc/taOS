@@ -1640,8 +1640,9 @@ Route module `tinyagentos/routes/app_network.py` (mounted through
   files are rewritten with the same host ports. A running container whose
   live published address differs from the choice is recreated with
   `up -d --pull never` (no image upgrade); a stopped app stays stopped.
-  Apps whose state cannot be read (Docker not up yet) are retried with
-  backoff. Local LXC proxy devices move to the chosen address. Each change
+  Apps whose state cannot be read (Docker not up yet), or whose containers
+  exist but have not started, are retried with backoff. `PUT` on a stopped
+  app answers `applies_on_next_start: true`. Local LXC proxy devices move to the chosen address. Each change
   is logged per app.
 
 ## Config save and restore (`/api/config`, session-only)

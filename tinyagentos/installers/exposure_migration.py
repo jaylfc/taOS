@@ -71,6 +71,8 @@ async def narrow_docker_apps(apps_dir: Path, only: set[str] | None = None) -> li
                 "port exposure: %s now listens on %s (recreated=%s, ok=%s)",
                 app_id, res.get("bind"), res.get("recreated"), res.get("success"),
             )
+        elif res.get("pending"):
+            logger.info("port exposure: %s not running; checked again later", app_id)
         elif not res.get("success"):
             logger.error("port exposure: %s: %s", app_id, res.get("error"))
         results.append({"app_id": app_id, **res})

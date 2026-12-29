@@ -152,23 +152,29 @@ def _first_bind(compose_path: str) -> str:
 
 
 class _DockerCli:
-    """Stands in for the docker CLI. ``url`` is what the RUNNING container
-    publishes; ``up`` recreates it from the compose file on disk."""
+    """Stands in for the docker CLI (stderr merged into stdout, like run_cmd).
 
-    def __init__(self, running=True, url="0.0.0.0", fail_up=0):
-        self.running, self.url, self.fail_up = running, url, fail_up
+    ``states`` is the container state each ``ps`` call reports, last one
+    repeating; ``url`` is what a running container publishes; ``up``
+    recreates it from the compose file on disk."""
+
+    def __init__(self, states=("running",), url="0.0.0.0", fail_up=0):
+        self.states, self.url, self.fail_up = list(states), url, fail_up
         self.calls: list[list[str]] = []
 
     async def __call__(self, cmd, cwd=None, **_):
         self.calls.append(cmd)
         if "ps" in cmd:
-            if not self.running:
+            state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
+            if state == "none":
                 return 0, ""
-            row = {"Service": "app", "State": "running", "Publishers": [
+            pubs = [
                 {"URL": self.url, "TargetPort": 8080, "PublishedPort": 36130, "Protocol": "tcp"},
                 {"URL": "", "TargetPort": 5432, "PublishedPort": 0, "Protocol": "tcp"},
-            ]}
-            return 0, json.dumps(row) + "\n"
+            ] if state == "running" else []
+            row = {"Service": "app", "State": state, "Publishers": pubs}
+            warning = 'time="x" level=warning msg="a compose warning on stderr"\n'
+            return 0, warning + json.dumps(row) + "\n"
         if "up" in cmd:
             if self.fail_up:
                 self.fail_up -= 1
@@ -188,7 +194,7 @@ def _which():
 async def test_upgrade_moves_running_old_install_to_loopback_same_port(tmp_path):
     apps_dir = tmp_path / "apps"
     path = _old_install(apps_dir)
-    cli = _DockerCli(running=True)
+    cli = _DockerCli()
     state = SimpleNamespace(apps_dir=apps_dir, installed_apps=None)
     with patch("tinyagentos.installers.port_exposure.run_cmd", new=cli), _which():
         report = await exposure_migration.run_port_exposure_migration(state)
@@ -217,7 +223,7 @@ async def test_a_failed_recreate_is_retried_from_the_live_state(tmp_path):
     and recreate it, not trust the already-rewritten file."""
     apps_dir = tmp_path / "apps"
     _old_install(apps_dir)
-    cli = _DockerCli(running=True, fail_up=1)
+    cli = _DockerCli(fail_up=1)
     state = SimpleNamespace(apps_dir=apps_dir, installed_apps=None)
     with patch("tinyagentos.installers.port_exposure.run_cmd", new=cli), _which(), \
          patch("tinyagentos.installers.exposure_migration.DOCKER_RETRY_DELAYS", (0,)):
@@ -231,11 +237,28 @@ async def test_a_failed_recreate_is_retried_from_the_live_state(tmp_path):
 async def test_upgrade_leaves_a_stopped_app_stopped(tmp_path):
     apps_dir = tmp_path / "apps"
     path = _old_install(apps_dir)
-    cli = _DockerCli(running=False)
+    cli = _DockerCli(states=("exited",))
     with patch("tinyagentos.installers.port_exposure.run_cmd", new=cli), _which():
-        await exposure_migration.narrow_docker_apps(apps_dir)
+        results = await exposure_migration.narrow_docker_apps(apps_dir)
     assert yaml.safe_load(path.read_text())["services"]["searxng"]["ports"] == ["127.0.0.1:36130:8080"]
     assert cli.ups() == []
+    assert results[0]["pending"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_container_docker_starts_late_is_still_recreated(tmp_path):
+    """At boot the container exists but Docker has not started it yet; when
+    it comes up on the old address the retry must recreate it."""
+    apps_dir = tmp_path / "apps"
+    _old_install(apps_dir)
+    cli = _DockerCli(states=("created", "running"))
+    state = SimpleNamespace(apps_dir=apps_dir, installed_apps=None)
+    with patch("tinyagentos.installers.port_exposure.run_cmd", new=cli), _which(), \
+         patch("tinyagentos.installers.exposure_migration.DOCKER_RETRY_DELAYS", (0,)):
+        report = await exposure_migration.run_port_exposure_migration(state)
+    assert len(cli.ups()) == 1
+    assert cli.url == "127.0.0.1"
+    assert report["docker"][0]["recreated"] is True
 
 
 @pytest.mark.asyncio
@@ -243,7 +266,7 @@ async def test_upgrade_keeps_an_app_the_owner_opened(tmp_path):
     apps_dir = tmp_path / "apps"
     path = _old_install(apps_dir, app_id="jellyfin", ports=("31000:8096",))
     set_lan_exposed(apps_dir / "jellyfin", True)
-    cli = _DockerCli(running=True, url="0.0.0.0")
+    cli = _DockerCli(url="0.0.0.0")
     with patch("tinyagentos.installers.port_exposure.run_cmd", new=cli), _which():
         await exposure_migration.narrow_docker_apps(apps_dir)
     assert yaml.safe_load(path.read_text())["services"]["jellyfin"]["ports"] == ["31000:8096"]
@@ -311,7 +334,7 @@ async def test_owner_can_open_and_close_an_app(client, tmp_path):
     apps_dir = tmp_path / "apps"
     app.state.apps_dir = apps_dir
     path = _old_install(apps_dir, ports=("127.0.0.1:36130:8080",))
-    cli = _DockerCli(running=True, url="127.0.0.1")
+    cli = _DockerCli(url="127.0.0.1")
 
     with patch("tinyagentos.installers.port_exposure.run_cmd", new=cli):
         r = await client.get("/api/apps/searxng/network")

@@ -93,6 +93,10 @@ async def put_app_network(app_id: str, request: Request):
     previous = lan_exposed(app_dir)
     set_lan_exposed(app_dir, body["lan"])
     result = await apply_network_exposure(app_dir.parent, app_id)
+    if result.get("pending"):
+        # Stopped app: the file is rewritten, the next start uses it.
+        return {"app_id": app_id, "lan": body["lan"], **result, "success": True,
+                "applies_on_next_start": True}
     if not result.get("success"):
         if not result.get("changed"):
             # Nothing on disk moved: put the stored choice back.
