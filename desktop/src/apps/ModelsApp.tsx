@@ -17,7 +17,10 @@ import { withCsrf } from "@/lib/csrf";
 import { getApp } from "@/registry/app-registry";
 import { useProcessStore } from "@/stores/process-store";
 import { CloudServicesPage, ProviderDetailPanel } from "./models/CloudServicesPage";
-import { AddProviderDialog } from "./models/ProviderDialogs";
+import { AddProviderDialog } from "./models/AddProviderDialog";
+import { DownloadProgressRow } from "./models/DownloadProgressRow";
+import { EngineList } from "./models/EngineList";
+import { loadRunningDownloads } from "./models/runningDownloads";
 import {
   FALLBACK_CLOUD_TYPES,
   FALLBACK_LOCAL_TYPES,
@@ -50,123 +53,6 @@ const COMPAT_STYLES: Record<string, { dot: string; label: string }> = {
   yellow: { dot: "bg-amber-400", label: "May be slow" },
   red: { dot: "bg-red-400", label: "Too large" },
 };
-
-function DownloadProgressRow({
-  name,
-  state,
-  onUpdate,
-  onComplete,
-  onRetry,
-  canRetry,
-}: {
-  name: string;
-  state: DownloadState;
-  onUpdate: (next: DownloadState) => void;
-  onComplete: () => void;
-  onRetry: () => void;
-  canRetry: boolean;
-}) {
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const { downloadId, status } = state;
-
-  useEffect(() => {
-    if (!downloadId || status === "complete" || status === "error") return undefined;
-    let failures = 0;
-    let cancelled = false;
-    const controller = new AbortController();
-
-    const schedule = () => {
-      timer.current = setTimeout(() => void poll(), 1000);
-    };
-
-    const poll = async () => {
-      if (cancelled) return;
-      try {
-        const res = await fetch(`/api/models/downloads/${downloadId}`, {
-          credentials: "include",
-          signal: controller.signal,
-        });
-        const data = await res.json().catch(() => null);
-        if (!res.ok || !data || typeof data !== "object") throw new Error("invalid poll");
-        failures = 0;
-        if (cancelled) return;
-        if (data.status === "complete") {
-          onUpdate({ ...state, downloadId, percent: 100, status: "complete" });
-          onComplete();
-        } else if (data.status === "error") {
-          onUpdate({
-            ...state,
-            downloadId,
-            percent: data.percent ?? state.percent,
-            status: "error",
-            error: data.error || "Download failed",
-          });
-        } else {
-          onUpdate({
-            ...state,
-            downloadId,
-            percent: data.percent ?? state.percent,
-            status: "downloading",
-          });
-          schedule();
-        }
-      } catch (e) {
-        if (cancelled || (e as { name?: string })?.name === "AbortError") return;
-        if (++failures >= 3) {
-          onUpdate({
-            ...state,
-            downloadId,
-            status: "error",
-            error: "Lost contact with the download; retry to continue",
-          });
-          return;
-        }
-        schedule();
-      }
-    };
-
-    void poll();
-    return () => {
-      cancelled = true;
-      controller.abort();
-      if (timer.current) clearTimeout(timer.current);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [downloadId, status]);
-
-  const progress = Math.min(100, Math.round(state.percent));
-  if (state.status === "error") {
-    return (
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-red-400 truncate" role="alert">
-          {name}: {state.error || "Download failed"}
-        </span>
-        {canRetry && (
-          <Button variant="outline" size="sm" onClick={onRetry}>
-            Retry
-          </Button>
-        )}
-      </div>
-    );
-  }
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between text-xs">
-        <span className="text-shell-text-secondary truncate">{name}</span>
-        <span className="tabular-nums text-shell-text-tertiary">{progress}%</span>
-      </div>
-      <div
-        className="h-1.5 w-full rounded-full bg-white/5"
-        role="progressbar"
-        aria-valuenow={progress}
-        aria-valuemin={0}
-        aria-valuemax={100}
-      >
-        <div className="h-full rounded-full bg-accent transition-all duration-300" style={{ width: `${progress}%` }} />
-      </div>
-    </div>
-  );
-}
 
 export function ModelsApp({
   windowId: _windowId,
@@ -293,34 +179,9 @@ export function ModelsApp({
   }, [controllerName]);
 
   const fetchRunningDownloads = useCallback(async () => {
-    try {
-      const res = await fetch("/api/models/downloads", { credentials: "include", headers: { Accept: "application/json" } });
-      if (!res.ok) return;
-      const data = await res.json().catch(() => null);
-      const list: Array<Record<string, unknown>> = Array.isArray(data)
-        ? data
-        : Array.isArray(data?.downloads)
-          ? data.downloads
-          : [];
-      const active: Record<string, DownloadState> = {};
-      for (const d of list) {
-        const st = String(d.status ?? "");
-        if (st !== "starting" && st !== "downloading") continue;
-        const dlId = String(d.download_id ?? d.id ?? "");
-        const key = String(d.app_id ?? d.model_id ?? dlId);
-        if (!key) continue;
-        active[key] = {
-          downloadId: dlId,
-          name: String(d.name ?? key),
-          percent: Number(d.percent ?? 0),
-          status: st as "starting" | "downloading",
-        };
-      }
-      if (Object.keys(active).length > 0) {
-        setDownloading((prev) => ({ ...active, ...prev }));
-      }
-    } catch {
-      /* ignore */
+    const active = await loadRunningDownloads();
+    if (Object.keys(active).length > 0) {
+      setDownloading((prev) => ({ ...active, ...prev }));
     }
   }, []);
 
@@ -732,31 +593,7 @@ export function ModelsApp({
                   )}
                 </section>
 
-                {computerProviders.length > 0 && (
-                  <section aria-label="Engines on your computers" className="space-y-2">
-                    <h2 className="text-sm font-semibold">Engines on your computers ({computerProviders.length})</h2>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {computerProviders.map((p) => (
-                        <button
-                          key={p.name}
-                          type="button"
-                          onClick={() => setSelectedLocalEngine(p.name)}
-                          className="text-left p-3 rounded-lg border border-white/10 bg-white/[0.02] hover:bg-white/[0.05] transition-colors flex items-center justify-between gap-2"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold truncate">{p.worker_name || p.name}</p>
-                            <p className="text-[11px] text-shell-text-tertiary">
-                              {p.type} · {p.models?.length ?? 0} models
-                            </p>
-                          </div>
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/5 text-shell-text-secondary">
-                            {p.enabled === false ? "Switched off" : p.status === "ok" || p.status === "online" ? "Answered" : "Not answering"}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </section>
-                )}
+                <EngineList engines={computerProviders} onOpen={setSelectedLocalEngine} />
 
                 <section aria-label="Available models" className="space-y-2">
                   <div className="flex items-center gap-2">

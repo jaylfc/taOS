@@ -3,7 +3,8 @@ import { Cloud, Plus } from "lucide-react";
 import { Button, Input } from "@/components/ui";
 import { MobileSplitView } from "@/components/mobile/MobileSplitView";
 import { useIsMobile } from "@/hooks/use-is-mobile";
-import { ProviderDetailPanel, statusText } from "./ProviderDetailPanel";
+import { ProviderDetailPanel } from "./ProviderDetailPanel";
+import { statusText } from "./providerStatus";
 import type { AgentSummary, Provider } from "./types";
 
 export { ProviderDetailPanel };

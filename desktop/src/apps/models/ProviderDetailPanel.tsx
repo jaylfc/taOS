@@ -1,26 +1,21 @@
 import { useState } from "react";
-import { Check, Copy, Edit, ExternalLink, RefreshCw, Trash2 } from "lucide-react";
-import { Button, Card, CardContent, Input } from "@/components/ui";
+import { Check, Copy, Edit, RefreshCw, Trash2 } from "lucide-react";
+import { Button, Card, CardContent } from "@/components/ui";
 import { copyText } from "@/lib/clipboard";
 import { withCsrf } from "@/lib/csrf";
-import { getApp } from "@/registry/app-registry";
-import { useProcessStore } from "@/stores/process-store";
 import {
   agentsUsingProvider,
   otherProvidersUsingSecret,
   patchProvider,
   testProvider,
 } from "./providerApi";
-import { EditProviderDialog, RemoveProviderDialog } from "./ProviderDialogs";
+import { EditProviderDialog } from "./EditProviderDialog";
+import { ProviderKeyAndPriority } from "./ProviderKeyAndPriority";
+import { ProviderLifecycleCard } from "./ProviderLifecycleCard";
+import { ProviderModelsCard } from "./ProviderModelsCard";
+import { statusText } from "./providerStatus";
+import { RemoveProviderDialog } from "./RemoveProviderDialog";
 import type { AgentSummary, Provider, TestResult } from "./types";
-
-export function statusText(p: Provider): { label: string; cls: string } {
-  if (p.enabled === false) return { label: "Switched off", cls: "bg-zinc-500/20 text-zinc-400" };
-  if (p.status === "ok" || p.status === "online") return { label: "Answered", cls: "bg-emerald-500/20 text-emerald-400" };
-  if (p.status === "slow") return { label: "Slow", cls: "bg-amber-500/20 text-amber-400" };
-  if (p.status === "error" || p.status === "offline") return { label: "Not answering", cls: "bg-red-500/20 text-red-400" };
-  return { label: "Not checked", cls: "bg-zinc-500/20 text-zinc-400" };
-}
 
 export function ProviderDetailPanel({
   provider,
@@ -42,14 +37,11 @@ export function ProviderDetailPanel({
   const [copied, setCopied] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TestResult>(null);
-  const [modelSearch, setModelSearch] = useState("");
   const [editMode, setEditMode] = useState<"address" | "key" | "priority" | null>(null);
   const [showRemove, setShowRemove] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [keepAlive, setKeepAlive] = useState(provider.keep_alive_minutes ?? 10);
 
-  const openWindow = useProcessStore((s) => s.openWindow);
   const isWorker = Boolean(provider.source?.startsWith("worker:"));
   const editable = isAdmin && !isWorker;
   const lifecycle = provider.lifecycle_state ?? "running";
@@ -57,11 +49,6 @@ export function ProviderDetailPanel({
   const usedBy = agentsUsingProvider(provider, agents);
   const sharedWith = otherProvidersUsingSecret(allProviders, provider.api_key_secret, provider.name);
   const st = statusText(provider);
-
-  const filteredModels = (provider.models ?? []).filter((m) => {
-    const label = String(m.name ?? m.id ?? "");
-    return !modelSearch.trim() || label.toLowerCase().includes(modelSearch.trim().toLowerCase());
-  });
 
   async function handleCopy() {
     if (await copyText(provider.url)) {
@@ -262,61 +249,7 @@ export function ProviderDetailPanel({
           </CardContent>
         </Card>
 
-        <Card className="p-3">
-          <CardContent className="p-0 space-y-1">
-            <span className="text-[10px] uppercase tracking-wide text-shell-text-tertiary">API Key</span>
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-xs text-shell-text-secondary">
-                {provider.api_key_secret
-                  ? "Saved on the controller, never shown"
-                  : provider.has_inline_key
-                    ? "Key saved in the settings file"
-                    : !isCloud
-                      ? "Not required"
-                      : "No key"}
-              </span>
-              <div className="flex items-center gap-1.5">
-                {editable && (
-                  <Button size="sm" variant="outline" onClick={() => setEditMode("key")}>
-                    Replace key
-                  </Button>
-                )}
-                {provider.api_key_secret && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      const app = getApp("secrets");
-                      if (app) openWindow("secrets", app.defaultSize);
-                    }}
-                  >
-                    <ExternalLink size={11} />
-                    Secrets
-                  </Button>
-                )}
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="p-3">
-          <CardContent className="p-0 space-y-1">
-            <span className="text-[10px] uppercase tracking-wide text-shell-text-tertiary">Priority</span>
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div>
-                <span className="text-xs font-medium">{provider.priority ?? 99}</span>
-                <p className="text-[11px] text-shell-text-tertiary">
-                  Order when several services can answer, lower goes first.
-                </p>
-              </div>
-              {editable && (
-                <Button size="sm" variant="outline" onClick={() => setEditMode("priority")}>
-                  Change
-                </Button>
-              )}
-            </div>
-          </CardContent>
-        </Card>
+        <ProviderKeyAndPriority provider={provider} isCloud={isCloud} editable={editable} onEdit={setEditMode} />
 
         <Card className="p-3">
           <CardContent className="p-0 space-y-1">
@@ -328,88 +261,10 @@ export function ProviderDetailPanel({
         </Card>
 
         {!isCloud && !isWorker && provider.auto_manage !== undefined && (
-          <Card className="p-3">
-            <CardContent className="p-0 space-y-2.5">
-              <span className="text-[10px] uppercase tracking-wide text-shell-text-tertiary">Lifecycle</span>
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-shell-text-secondary">Auto manage</span>
-                {editable ? (
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={provider.auto_manage ?? false}
-                    aria-label="Toggle auto manage"
-                    disabled={busy}
-                    onClick={() => void handlePatch({ auto_manage: !(provider.auto_manage ?? false) })}
-                    className={`w-8 h-4 rounded-full transition-colors relative ${
-                      (provider.auto_manage ?? false) ? "bg-emerald-500" : "bg-zinc-600"
-                    }`}
-                  >
-                    <span
-                      className={`absolute left-0.5 top-0.5 w-3 h-3 rounded-full bg-white transition-transform ${
-                        (provider.auto_manage ?? false) ? "translate-x-4" : "translate-x-0.5"
-                      }`}
-                    />
-                  </button>
-                ) : (
-                  <span className="text-xs text-shell-text-tertiary">
-                    {provider.auto_manage ? "On" : "Off"}
-                  </span>
-                )}
-              </div>
-              {provider.auto_manage && editable && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs text-shell-text-secondary">Keep alive (minutes, 0 = always on)</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={60}
-                    value={keepAlive}
-                    onChange={(e) => setKeepAlive(Number(e.target.value))}
-                    onBlur={(e) => void handlePatch({ keep_alive_minutes: Number(e.target.value) })}
-                    className="w-16 text-xs bg-white/5 border border-white/10 rounded px-2 py-1 text-right"
-                  />
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          <ProviderLifecycleCard provider={provider} editable={editable} busy={busy} onPatch={handlePatch} />
         )}
 
-        <Card className="p-3">
-          <CardContent className="p-0 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] uppercase tracking-wide text-shell-text-tertiary">
-                Models ({provider.models?.length ?? 0})
-              </span>
-              {(provider.models?.length ?? 0) > 4 && (
-                <Input
-                  value={modelSearch}
-                  onChange={(e) => setModelSearch(e.target.value)}
-                  placeholder="Filter models..."
-                  className="h-7 max-w-[180px] text-xs"
-                  aria-label="Filter provider models"
-                />
-              )}
-            </div>
-            {filteredModels.length === 0 ? (
-              <p className="text-xs text-shell-text-tertiary italic">No models listed</p>
-            ) : (
-              <div className="flex flex-wrap gap-1">
-                {filteredModels.slice(0, 60).map((m, i) => {
-                  const label = String(m.name ?? m.id ?? i);
-                  return (
-                    <span
-                      key={`${label}-${i}`}
-                      className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-200 font-medium"
-                    >
-                      {label}
-                    </span>
-                  );
-                })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+        <ProviderModelsCard models={provider.models ?? []} />
       </div>
 
       {editMode && (
@@ -439,4 +294,3 @@ export function ProviderDetailPanel({
     </div>
   );
 }
-
