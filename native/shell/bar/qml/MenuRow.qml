@@ -97,7 +97,7 @@ Item {
             elide: Text.ElideRight
             color: Theme.text
             font.family: row.fontFamily
-            font.pixelSize: row.plain ? 12 : Theme.fontSize + 1
+            font.pixelSize: Theme.fontSize + (row.plain ? 0 : 1)
             font.weight: (row.plain ? row.emphasized : row.subtitle.length > 0) ? Font.DemiBold : Font.Medium
         }
         Text {
@@ -109,7 +109,7 @@ Item {
             wrapMode: row.wrapSubtitle ? Text.WordWrap : Text.NoWrap
             color: Theme.textSecondary
             font.family: row.fontFamily
-            font.pixelSize: row.plain ? 11 : Theme.fontSize - 1
+            font.pixelSize: Theme.fontSize - 1
             font.features: { "tnum": 1 }
         }
     }
