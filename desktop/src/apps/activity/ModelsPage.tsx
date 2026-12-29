@@ -50,7 +50,7 @@ export function ModelsPage({ models, failed, feed, states, now, menu, onBack }: 
                   extra={m.host && <ModelHostBadge host={m.host} row={m as MachineRow} />}
                   tabIndex={0}
                   {...menu.bind(() => [
-                    { label: "Show its activity", action: () => feed.setModel(m.name) },
+                    { label: "Show its activity", action: () => feed.showOnly({ model: m.name }) },
                     ...copyItem("Copy name", m.name),
                   ])}
                 />

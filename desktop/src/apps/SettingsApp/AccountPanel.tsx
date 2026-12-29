@@ -42,7 +42,7 @@ export function AccountSection() {
   const load = useCallback(async () => {
     const newest = take();
     const next = await fetchAccount();
-    if (!mounted.current || !newest()) return null;
+    if (!mounted.current || !newest(next.kind !== "unavailable")) return null;
     setState(next);
     return next;
   }, [take]);
@@ -55,6 +55,8 @@ export function AccountSection() {
   const handleSignOut = () => signingOut.run("out", async () => {
     setStillIn(false);
     await logout();
+    // what was asked before this says who was signed in then
+    take()();
     // what is really true now: the service may not have done it
     const now = await load();
     if (mounted.current && now) setStillIn(now.kind === "signed-in");

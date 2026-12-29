@@ -527,4 +527,4 @@ export function resolveWallpaper(): string {
 }
 
 // Choosing, previewing and restoring a theme (theme-choice.ts).
-export { previewTheme, revertPreview, restoreActiveTheme, keepTheme, builtinConfig, onThemeKept, useUnsavedTheme, dismissUnsavedTheme } from "@/stores/theme-choice";
+export { previewTheme, revertPreview, restoreActiveTheme, keepTheme, builtinConfig, onThemeKept, useUnsavedTheme, dismissUnsavedTheme, showUnsaved } from "@/stores/theme-choice";

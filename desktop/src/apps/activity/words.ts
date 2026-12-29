@@ -102,6 +102,7 @@ export function sectionLines(a: Activity, states: ModelStates, now: number) {
   if (a.scheduler) {
     const text = a.scheduler.active ? `${a.scheduler.active} running` : "Nothing running";
     lines.jobs = { long: text, short: text };
+    if (a.jobsFailed) lines.jobs = stale(lines.jobs);
   }
   if (a.workers) {
     const all = a.workers.map((w) => workerStatus(w));

@@ -64,9 +64,9 @@ function workerCards(w: ClusterWorker, controllerTiers: Set<number>) {
     });
 }
 
-export function JobsPage({ data, scheduler, noScheduler, tasks, workers, menu, onBack }: {
+export function JobsPage({ data, scheduler, noScheduler, tasks, outOfDate, workers, menu, onBack }: {
   data: ActivityData; scheduler: SchedulerStats | null; noScheduler: boolean; tasks: SchedulerTask[];
-  workers: ClusterWorker[]; menu: Menu; onBack?: () => void;
+  outOfDate: boolean; workers: ClusterWorker[]; menu: Menu; onBack?: () => void;
 }) {
   if (!scheduler) {
     return (
@@ -86,6 +86,9 @@ export function JobsPage({ data, scheduler, noScheduler, tasks, workers, menu, o
   return (
     <>
       <PageHeader title="Jobs" onBack={onBack} />
+      {outOfDate && (
+        <p role="status" className={`m-0 text-sm ${MUTED}`}>The jobs could not be read again. What is here may be out of date.</p>
+      )}
       <ul aria-label="Job counts" className="m-0 flex list-none flex-wrap gap-x-8 gap-y-2 p-0">
         {counts.map(([word, n, tone]) => (
           <li key={word} aria-label={`${n} ${word}`}>

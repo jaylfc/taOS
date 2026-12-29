@@ -1,8 +1,7 @@
-import { dismissUnsavedTheme, keepTheme, useUnsavedTheme } from "@/stores/theme-store";
+import { dismissUnsavedTheme, keepTheme, showUnsaved, useUnsavedTheme } from "@/stores/theme-store";
 import { parseColourThemeId } from "@/theme/colour-sets";
 
-export const NOT_SAVED =
-  "Shown on this screen but not saved: only an administrator can save it, or the controller did not answer.";
+const WHY = "only an administrator can save it, or the controller did not answer.";
 
 export type ThemeSave = ReturnType<typeof useThemeSave>;
 
@@ -12,5 +11,7 @@ export type ThemeSave = ReturnType<typeof useThemeSave>;
 export function useThemeSave() {
   const failed = useUnsavedTheme((s) => s.unsaved);
   const unsaved = failed ? (parseColourThemeId(failed.id) ? "colours" : "more") : null;
-  return { unsaved, failed, save: keepTheme, clear: dismissUnsavedTheme };
+  const covered = useUnsavedTheme((s) => s.covered);
+  const warning = covered ? `The theme chosen last was not saved: ${WHY}` : `Shown on this screen but not saved: ${WHY}`;
+  return { unsaved, failed, warning, save: keepTheme, clear: dismissUnsavedTheme, showUnsaved };
 }

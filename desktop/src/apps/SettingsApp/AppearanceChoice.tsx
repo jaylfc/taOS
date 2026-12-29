@@ -7,7 +7,7 @@ import { COLOUR_SETS, colourThemeId, parseColourThemeId, type SchemeChoice } fro
 import { Group, Problem, Row, Spot } from "./parts";
 import { RadioRow } from "./RadioRow";
 import { SchemePicture } from "./SchemePicture";
-import { NOT_SAVED, type ThemeSave } from "./use-theme-save";
+import type { ThemeSave } from "./use-theme-save";
 
 const SCHEMES: { id: SchemeChoice; label: string }[] = [
   { id: "dark", label: "Dark" },
@@ -55,7 +55,7 @@ export function AppearanceChoice({ saving, onChoose, between, children }: {
           )}
         />
       </Spot>
-      {saving.unsaved === "colours" && <Problem>{NOT_SAVED}</Problem>}
+      {saving.unsaved === "colours" && <Problem>{saving.warning}</Problem>}
       {between}
       <Group label="Theme">
         <Row title="Colours" hint="For the whole web desktop" setting="appearance.theme">

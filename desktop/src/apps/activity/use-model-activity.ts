@@ -121,6 +121,12 @@ export function useModelActivity() {
 
   return {
     worker, model, event, setWorker, setModel, setEvent,
+    /** "Show its activity": that one thing, whatever was filtered before. */
+    showOnly: (only: { worker?: string; model?: string }) => {
+      setWorker(only.worker ?? "");
+      setModel(only.model ?? "");
+      setEvent("");
+    },
     events, workers, models, eventTypes, loading, live, error,
     reload: () => setReloadKey((k) => k + 1),
   };

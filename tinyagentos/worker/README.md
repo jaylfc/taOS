@@ -324,13 +324,22 @@ already begun on it has ended.
 
 ## Self-update (taOS #890 C3)
 
-The worker can update itself without manual SSH. The controller drives the
-flow via the deploy route below; a local trigger file is a second entry
-point (see "Local trigger" after the flow). Either way the worker executes
-the same lifecycle:
+The worker can update itself without manual SSH. The controller's update plan
+starts it (`docs/agent-coordination.md`, "Update everything"); a local trigger
+file is a second entry point (see "Local trigger" after the flow). Either way
+the worker executes the same lifecycle:
 
-1. **Install** — the controller calls `POST /api/cluster/workers/{name}/deploy`
-   (admin-only); the worker runs the install via `taos-deploy-helper.sh`.
+1. **Order**: the worker opens no port, so the order comes in the answer to its
+   heartbeat: `update_request` `{id, commit, branch, timestamp, signature}`
+   (`update_requests.py`), signed with this worker's own key. An order that is
+   unsigned, meant for another worker, too old or already ended is refused. It
+   is kept in `update-request.json` in the state dir and carried out once; one
+   that was kept but not started before a stop is started after it. When its
+   end cannot be written (full disk), the claimed trigger is renamed to
+   `update-trigger.ended.json`, so that a restart does not run it again. The
+   worker installs exactly that commit and refuses one that is older than
+   what it has. Every heartbeat says which commit runs and how the last order
+   ended, so a lost report is not lost for good.
 2. **Restart** — the worker restarts itself after install.
 3. **Health-check** — post-restart, the worker runs its health-check hook
    (`tinyagentos.worker.self_update.post_update_startup`) as a fire-and-forget
@@ -364,7 +373,14 @@ sudo taos-deploy-helper.sh trigger-update <target_ref> [--no-graceful]
 This atomically writes `update-trigger.json` (`target_ref`, `graceful`)
 into the worker's state dir (`$TAOS_WORKER_STATE_DIR`); the worker's
 heartbeat loop claims it and runs the full lifecycle. It is the only
-writer of that file.
+writer of that file besides the order above.
+
+The installed helper knows the worker's folder (`WORKER_DIR`, written in by
+`install-worker.sh`). `checkpoint`, `rollback`, `update-worker` and
+`trigger-update` do their work in that folder as its owner; root only restarts
+the service. macOS and in-place workers have no helper: an order ends as failed.
+
+`storage_backup_marker.py` reads the installer's note about a kept storage pool.
 
 Rollback is deliberately narrow: `taos-deploy-helper.sh rollback <tag>`
 only accepts the helper's own pre-update checkpoint tags
