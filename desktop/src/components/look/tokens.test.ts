@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import * as look from "./index";
 import { LABEL_ON_CHOSEN } from "./styles";
+import { lightValue, readColour, type Ink } from "./css-tokens.test.util";
 import { BUILTIN_THEMES } from "../../theme/builtin-themes";
 
 const dir = path.resolve(__dirname);
@@ -48,13 +49,18 @@ describe("the look folder", () => {
     expect(weak.map(([, name]) => name)).toEqual([]);
   });
 
+  it("refuses a colour it cannot read, so it can never pass a contrast check unmeasured", () => {
+    expect(() => readColour("#777")).toThrow();
+    expect(() => readColour("rebeccapurple")).toThrow();
+    expect(readColour("#102030")).toEqual([16, 32, 48, 1]);
+  });
+
+  it("takes a light theme's missing colour from the light block, not the dark one", () => {
+    const sheet = readFileSync(path.resolve(dir, "../../theme/tokens.css"), "utf8");
+    expect(lightValue(sheet, "--color-accent-soft")).toBe("rgba(107, 114, 128, 0.13)");
+  });
+
   it("keeps a chosen row's labels readable in every built-in theme, also inside a card", () => {
-    type Ink = [number, number, number, number];
-    const read = (v: string): Ink => {
-      if (v.startsWith("#")) return [...[1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16)), 1] as Ink;
-      const n = v.match(/[\d.]+/g)!.map(Number);
-      return [n[0]!, n[1]!, n[2]!, n[3] ?? 1];
-    };
     const over = (top: Ink, under: Ink): Ink =>
       [0, 1, 2].map((i) => top[i]! * top[3] + under[i]! * (1 - top[3])).concat(1) as Ink;
     const lum = (c: Ink) =>
@@ -69,22 +75,15 @@ describe("the look folder", () => {
     };
     const share = Number(LABEL_ON_CHOSEN.match(/_(\d+)%/)?.[1] ?? 100) / 100;
     const css = ["look-tokens.css", "tokens.css"].map((f) => readFileSync(path.resolve(dir, "../../theme", f), "utf8"));
-    const block = (sheet: string, light: boolean) => {
-      const at = sheet.indexOf(':root[data-scheme="light"] {');
-      return light ? sheet.slice(at, sheet.indexOf("}", at)) : sheet;
-    };
-    const lightTokens = css[1]!.slice(css[1]!.indexOf("/* Slate accent fills"));
     const weak: string[] = [];
     for (const theme of BUILTIN_THEMES) {
       const own = theme.config.tokens;
       const light = (own["--color-shell-bg"] ?? "#000").toLowerCase().startsWith("#f");
       const token = (name: string) => {
-        if (own[name]) return read(own[name]!);
-        const sheets = light ? [block(css[0]!, true), lightTokens, css[1]!] : css;
-        for (const sheet of sheets) {
-          const found = sheet.match(new RegExp(`${name}: ([^;]+);`));
-          if (found) return read(found[1]!);
-        }
+        if (own[name]) return readColour(own[name]!);
+        const value = (light ? (lightValue(css[0]!, name) ?? lightValue(css[1]!, name)) : undefined)
+          ?? css.map((sheet) => sheet.match(new RegExp(`${name}: ([^;]+);`))?.[1]).find(Boolean);
+        if (value) return readColour(value);
         throw new Error(`no token ${name}`);
       };
       for (const base of ["--color-shell-bg", "--color-shell-bg-deep"]) {
