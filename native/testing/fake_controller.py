@@ -4,8 +4,8 @@
 Serves the routes the first native apps use, from the fixtures of
 native/taos-client/tests/fixtures: auth, notifications (list, read, read-all,
 archive, clear via archive), the OS event stream (SSE), decisions (list, get,
-answer), the dashboard reads, models reads, and providers and secrets
-(fake_providers.py).
+answer), the dashboard reads, models reads, providers and secrets
+(fake_providers.py), and the calendar (fake_calendar.py).
 
 It enforces what the real controller enforces and the clients must get right:
   * a request needs the `taos_session` cookie or `Authorization: Bearer <token>`;
@@ -47,6 +47,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import fake_calendar  # noqa: E402
 import fake_providers  # noqa: E402
 import fake_transfers  # noqa: E402
 
@@ -87,6 +88,7 @@ def reset():
         )
         fake_transfers.reset(state)
         fake_providers.reset(state)
+        fake_calendar.reset(state)
 
 
 def fx(name):
@@ -209,6 +211,8 @@ class H(BaseHTTPRequestHandler):
             return
         if fake_providers.handle(self, state, path):
             return
+        if fake_calendar.handle(self, state, verb, path, query):
+            return
         getattr(self, "r_" + verb)(path, q)
 
     def do_GET(self):
@@ -226,7 +230,7 @@ class H(BaseHTTPRequestHandler):
     def control(self, verb, path):
         if path == "/__fake/stats":
             with lock:
-                return self.send_json({**fake_transfers.stats(state), **fake_providers.stats(state), "sse_open": live["sse_open"], "sse_total": state["sse_total"], "requests": state["requests"],
+                return self.send_json({**fake_transfers.stats(state), **fake_providers.stats(state), **fake_calendar.stats(state), "sse_open": live["sse_open"], "sse_total": state["sse_total"], "requests": state["requests"],
                                        "os_posts": state["os_posts"],
                                        "os_rows": [r for r in state["notifications"] if str(r.get("source", "")).startswith("os:")]})
         b = self.body()
@@ -254,6 +258,7 @@ class H(BaseHTTPRequestHandler):
             if b.get("drop_sse"):
                 live["drop_epoch"] += 1
             qs = list(state["sse_queues"])
+            fake_calendar.control(state, b, qs)
         if "add_notification" in b:
             with lock:
                 row = dict(id=max([r["id"] for r in state["notifications"]] + [0]) + 1,
