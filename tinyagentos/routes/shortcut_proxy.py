@@ -12,17 +12,16 @@ import json
 import logging
 import secrets
 import time
-from http.cookies import SimpleCookie
 from typing import Any, Optional
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request, WebSocket
 from fastapi.responses import RedirectResponse, StreamingResponse
-from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES
+from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES, strip_taos_cookies
 
 from tinyagentos.shortcuts.tickets import validate_ticket, _GLOBAL_JTI_TRACKER
 from tinyagentos.cluster.worker_registry import get_local_worker
-from tinyagentos.proxy_http_client import HOP_BY_HOP_HEADERS, new_proxy_client
+from tinyagentos.proxy_http_client import HOP_BY_HOP_HEADERS, as_received, new_proxy_client
 
 logger = logging.getLogger(__name__)
 
@@ -93,15 +92,7 @@ def _filter_proxy_headers(headers: dict[str, str]) -> dict[str, str]:
         if kl in _HOP_BY_HOP_PROXY:
             continue
         if kl == "cookie":
-            jar = SimpleCookie()
-            try:
-                jar.load(v)
-            except Exception:
-                filtered[k] = v
-                continue
-            for name in _STRIPPED_PROXY_COOKIES:
-                jar.pop(name, None)
-            stripped = "; ".join(f"{ck}={m.value}" for ck, m in jar.items())
+            stripped = strip_taos_cookies(v)
             if stripped:
                 filtered[k] = stripped
             # If all cookies were controller-owned, drop the header entirely.
@@ -260,7 +251,7 @@ async def proxy_dashboard(
         req = _proxy_client.build_request(
             method=request.method,
             url=upstream_url,
-            headers=fwd_headers,
+            headers=as_received(fwd_headers),
             content=_stream_body(),
         )
         upstream_resp = await _proxy_client.send(req, stream=True, follow_redirects=False)

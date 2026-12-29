@@ -18,8 +18,9 @@ from starlette.background import BackgroundTask
 
 from tinyagentos.auth_context import require_admin
 from tinyagentos.code_analyzer import analyze_app_source, has_critical
+from tinyagentos.issued_cookies import strip_taos_cookies as _strip_taos_session_cookie
 from tinyagentos.middleware.upload_body_limit import register_upload_cap
-from tinyagentos.proxy_http_client import HOP_BY_HOP_HEADERS, new_proxy_client
+from tinyagentos.proxy_http_client import HOP_BY_HOP_HEADERS, as_received, new_proxy_client
 from tinyagentos.safe_archive import put_in_place, staging_dir
 from tinyagentos.userspace.broker import handle_capability, GATED_CAPS
 from tinyagentos.userspace.capabilities import capability_ceiling, default_provenance_for_trust
@@ -519,24 +520,6 @@ _PROXY_STRIPPED_COOKIES = TAOS_ISSUED_COOKIES
 _container_proxy_client = new_proxy_client(timeout=60.0)
 
 
-def _strip_taos_session_cookie(cookie_header: str) -> str:
-    # Textual scrub that does not depend on SimpleCookie's grammar: a
-    # malformed Cookie header must still have taos_session removed, never
-    # forwarded whole (SimpleCookie.load could raise and leak the credential).
-    if not cookie_header:
-        return ""
-    kept = []
-    for part in cookie_header.split(";"):
-        stripped = part.strip()
-        if not stripped:
-            continue
-        name = stripped.split("=", 1)[0].strip()
-        if name in _PROXY_STRIPPED_COOKIES:
-            continue
-        kept.append(stripped)
-    return "; ".join(kept)
-
-
 def _filter_proxy_headers(headers: dict) -> dict:
     filtered: dict[str, str] = {}
     for k, v in headers.items():
@@ -595,7 +578,7 @@ async def proxy_container_app(request: Request, app_id: str, path: str):
 
     try:
         req = _container_proxy_client.build_request(
-            method=request.method, url=upstream, headers=fwd_headers, content=_stream_body(),
+            method=request.method, url=upstream, headers=as_received(fwd_headers), content=_stream_body(),
         )
         upstream_resp = await _container_proxy_client.send(req, stream=True, follow_redirects=False)
     except httpx.ConnectError:

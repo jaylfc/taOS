@@ -31,3 +31,12 @@ def new_proxy_client(timeout: float = 60.0) -> httpx.AsyncClient:
         timeout=timeout,
         cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=[])),
     )
+
+
+def as_received(headers: dict[str, str]) -> dict[str, str | bytes]:
+    """Request headers as the bytes the browser sent.
+
+    httpx encodes text as ASCII and raises on anything else, so one cookie
+    with an accent in it would break every request to the app.
+    """
+    return {k: v if v.isascii() else v.encode("latin-1") for k, v in headers.items()}

@@ -39,3 +39,19 @@ TAOS_ISSUED_COOKIES = frozenset({
     # every future call site, and that is what drifted.
     "taos_cs",
 })
+
+
+def strip_taos_cookies(cookie_header: str) -> str:
+    """Return *cookie_header* without the cookies taOS issues; the rest as sent.
+
+    The one scrub every proxy uses. It works on the text and never parses:
+    ``http.cookies`` raises on, or stops at, a name such as ``a/b``, which an
+    app can set itself, and a proxy that then passed the header on whole would
+    hand that app the session. The names are compared without regard to case.
+    """
+    kept = []
+    for part in cookie_header.split(";"):
+        part = part.strip()
+        if part and part.split("=", 1)[0].strip().lower() not in TAOS_ISSUED_COOKIES:
+            kept.append(part)
+    return "; ".join(kept)

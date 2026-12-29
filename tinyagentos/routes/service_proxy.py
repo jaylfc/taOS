@@ -24,8 +24,9 @@ from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
 from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES
+from tinyagentos.issued_cookies import strip_taos_cookies as _strip_taos_cookies
 from tinyagentos.origin_check import desktop_origin_ok
-from tinyagentos.proxy_http_client import HOP_BY_HOP_HEADERS, new_proxy_client
+from tinyagentos.proxy_http_client import HOP_BY_HOP_HEADERS, as_received, new_proxy_client
 from tinyagentos.routes.service_proxy_rewrite import (
     APP_REFERRER_POLICY,
     MAX_REWRITE_BYTES,
@@ -81,21 +82,6 @@ def _new_http_client() -> httpx.AsyncClient:
 # Module-level HTTP client for proxying — avoids per-request connection churn
 # and allows send(stream=True) with BackgroundTask cleanup.
 _http_client = _new_http_client()
-
-
-def _strip_taos_cookies(cookie_header: str) -> str:
-    """Remove controller-owned cookies from a Cookie header, keep the rest."""
-    if not cookie_header:
-        return ""
-    from http.cookies import SimpleCookie
-    jar = SimpleCookie()
-    try:
-        jar.load(cookie_header)
-    except Exception:
-        return cookie_header
-    for name in _STRIPPED_COOKIES:
-        jar.pop(name, None)
-    return "; ".join(f"{k}={m.value}" for k, m in jar.items())
 
 
 def _filter_headers(headers: dict) -> dict:
@@ -278,7 +264,7 @@ async def service_proxy(app_id: str, path: str, request: Request):
         req = _http_client.build_request(
             method=request.method,
             url=upstream,
-            headers=_upstream_headers(request, prefix, upstream_base, ui_path),
+            headers=as_received(_upstream_headers(request, prefix, upstream_base, ui_path)),
             content=_stream_body() if has_body else None,
         )
         upstream_resp = await _http_client.send(req, stream=True, follow_redirects=False)
