@@ -399,7 +399,7 @@ _GENERIC = {"method": "lxc", "image": "images:debian/bookworm", "service_name": 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("config", [_GENERIC, {k: v for k, v in _GENERIC.items() if k != "ports"}])
 async def test_local_generic_lxc_service_listens_on_loopback(config):
-    """Both generic-service paths (declared ports, ui_port only)."""
+    """A generic service manifest, with and without declared ports."""
     proxy = AsyncMock(return_value={"success": True})
     p = _lxc_patches(proxy)
     with p[0], p[1], p[2], p[3], p[4]:
