@@ -14,7 +14,6 @@ from test_running import process
 
 from taos_update import layout, restart
 
-pytestmark = process
 OLD_WALLPAPER = pieces.FIXTURE / "taos-kwin-wallpaper"
 NEW_WALLPAPER = pieces.script_pieces()[pieces.WALLPAPER]
 NEW_LIST = pieces.listed(pieces.NATIVE / "kwin/profiles/desktop/shell.env")
@@ -65,6 +64,7 @@ def judged(desk, judge):
 
 
 def test_the_fixture_is_the_published_code():
+    """Ends no process, so it runs wherever the history is there."""
     found = subprocess.run(["git", "-C", str(pieces.NATIVE), "cat-file", "-e", "d621bf0"], capture_output=True)
     if found.returncode:
         pytest.skip("a shallow checkout has no d621bf0")
@@ -75,6 +75,7 @@ def test_the_fixture_is_the_published_code():
         assert (pieces.FIXTURE / name).read_bytes() == published
 
 
+@process
 def test_what_went_wrong_is_seen_here_too(desk):
     """The same update without the program that stands in for the script: the message of 28 December."""
     version(desk, "one", OLD_LIST, OLD_WALLPAPER, host=False)
@@ -84,6 +85,7 @@ def test_what_went_wrong_is_seen_here_too(desk):
     assert "python" in desk.exe(pieces.WALLPAPER), "and it was running all the time"
 
 
+@process
 def test_from_d621bf0_forward_back_and_forward_again(desk, judge):
     version(desk, "one", OLD_LIST, OLD_WALLPAPER, host=False)
     first = signed_in(desk, OLD_LIST)
@@ -111,6 +113,7 @@ def test_from_d621bf0_forward_back_and_forward_again(desk, judge):
     assert desk.exe(pieces.WALLPAPER) == f"/opt/taos/versions/two{HOSTED}"
 
 
+@process
 def test_from_a_version_whose_wallpaper_is_a_plain_script(desk, judge):
     """ffcf68c, and a d621bf0 computer after the update that went back: the wallpaper runs as Python."""
     version(desk, "one", NEW_LIST, NEW_WALLPAPER, host=False)
@@ -122,6 +125,7 @@ def test_from_a_version_whose_wallpaper_is_a_plain_script(desk, judge):
         assert desk.exe(pieces.WALLPAPER) == f"/opt/taos/versions/two{HOSTED}"
 
 
+@process
 def test_a_fresh_install_takes_its_next_update(desk, judge, monkeypatch):
     """Plain folders and no version yet, as the installer leaves them; then the first update from there."""
     desk.programs(desk.cfg.opt, NEW_LIST, host=True)
