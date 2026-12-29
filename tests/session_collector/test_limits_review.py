@@ -50,8 +50,9 @@ def test_a_reading_without_a_week_gets_none_in_the_fallback_either(home):
     got = read_folder(home, now)
     assert len(got) <= 16
     claude = [e["windows"] for e in got if e["tool"] == "claude"]
-    assert claude == [[{"kind": "5h", "used": 99, "resets_at": five + 90}],
-                      [{"kind": "week", "used": 1, "resets_at": week}]]
+    assert claude == [[{"kind": "5h", "used": 49, "resets_at": five + 90},
+                       {"kind": "week", "used": 1, "resets_at": week}],
+                      [{"kind": "5h", "used": 99, "resets_at": five}]]
     assert [e["tool"] for e in got[:3]] == ["antigravity", "antigravity", "claude"]
 
 
@@ -255,3 +256,66 @@ async def test_what_an_answer_says_is_noted_on_the_event_loop(home, fake_tuiui, 
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
     assert set(events) - {"disk"} == {threading.get_ident()}
+
+
+def test_the_short_form_keeps_the_week_of_a_week_tagged_reading(home, monkeypatch):
+    now = time.time()
+    week, five = now + DAY, now + 3600
+    _file(home, _n(1), ("main", "5h", 10, five))
+    _file(home, _n(2), ("main", "5h", 80, five), ("main", "week", 20, week))
+    _file(home, _n(3), ("main", "5h", 70, five + 100), ("main", "week", 20, week))
+    monkeypatch.setattr(limits_send, "_MOST_ENTRIES", 2)  # no room: the short form
+    sent = read_folder(home, now)
+    assert len(sent) == 2
+    entries = [(e["tool"], e["bucket"],
+                {w["kind"]: (w["used"], w["resets_at"]) for w in e["windows"]}) for e in sent]
+    sessions, = ai_limits._by_plan(entries, now).values()
+    # The controller already holds a newer week: only the reading with none counts.
+    assert ai_limits._current(sessions, week + 600, now) == {"5h": [(10, five, now)]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [200, 400])
+async def test_an_answer_to_the_old_credential_says_nothing_of_limits(
+        home, fake_tuiui, monkeypatch, status):
+    from .conftest import READY, hello
+
+    applied, bodies = [], []
+    monkeypatch.setattr(limits_send, "set_up", lambda h: applied.append("set_up"))
+    monkeypatch.setattr(limits_send, "take_away", lambda h: applied.append("take_away"))
+    _file(home, _n(1), ("main", "week", 1, time.time() + DAY))
+    fake_tuiui.say(hello(), READY)
+    held, release = asyncio.Event(), asyncio.Event()
+
+    async def controller(request):
+        bodies.append(json.loads(request.content))
+        if len(bodies) == 1:
+            held.set()
+            await release.wait()
+            return httpx.Response(status, json={"ok": True, "takes": ["limits"]})
+        return httpx.Response(200, json={"ok": True, "takes": []})
+
+    limits = Limits(home)
+    refused = []
+    monkeypatch.setattr(limits, "refused", lambda: refused.append(1))
+    if status == 400:
+        limits.accepted({}, ["limits"])  # so the held message carries them
+        applied.clear()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(controller),
+                                 base_url="http://testserver") as http:
+        collector = Collector(http, tuiui=str(fake_tuiui.path), limits=limits,
+                              min_gap=0.02, heartbeat=0.05, retry_after=0.05)
+        task = asyncio.ensure_future(collector.run())
+        try:
+            await asyncio.wait_for(held.wait(), 10)
+            collector.renewed()
+            release.set()
+            end = time.monotonic() + 10
+            while len(bodies) < 2:
+                assert time.monotonic() < end
+                await asyncio.sleep(0.02)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    assert "limits" not in bodies[1] and not refused
+    assert "set_up" not in applied

@@ -48,6 +48,7 @@ class Collector:
         ]
         self._sent: dict[tuple, dict] | None = None  # None: the next message is full
         self._generations: list[int] = []
+        self._credential_no = 0  # counts renewals: an older answer says nothing of limits
         self.activity: dict[tuple, dict] = {}  # by row key, of sessions that work
         self.answers: dict[tuple, list[dict]] = {}  # by row key: which model answered, and when
         self._takes_activity = self._takes_answers = False  # an older controller refuses a field it does not know
@@ -161,6 +162,7 @@ class Collector:
                 http.base_url = self._url
             self.http = http
         self._sent = None
+        self._credential_no += 1
         if self.limits is not None:
             self.limits.forget()  # this credential has not been asked yet
         self._fresh.set()
@@ -196,6 +198,7 @@ class Collector:
         if built is None:
             return self.min_gap, True
         body, now = built
+        asked_as = self._credential_no
         try:
             response = await self.http.post(SYNC_PATH, json=body, follow_redirects=False)
         except httpx.HTTPError as exc:
@@ -218,7 +221,8 @@ class Collector:
                 takes, answers = "activity" in names, "answers" in names
             except (ValueError, AttributeError, TypeError):
                 names, takes, answers = None, False, False
-            if self.limits is not None and await self.limits.answered(body, names):
+            if (self.limits is not None and asked_as == self._credential_no
+                    and await self.limits.answered(body, names)):
                 self._news.set()
             if (takes, answers) != (self._takes_activity, self._takes_answers):
                 self._takes_activity, self._takes_answers = takes, answers
@@ -229,7 +233,8 @@ class Collector:
         self._sent = None
         self._takes_activity = self._takes_answers = False  # asked anew: it may be another version now
         if status in (400, 422) and "limits" in body:
-            self.limits.refused()
+            if asked_as == self._credential_no:
+                self.limits.refused()
             return await self._send_once()  # once more without: it may be a controller set back
         if self.limits is not None:
             self.limits.forget()

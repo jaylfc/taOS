@@ -419,9 +419,18 @@ restart changes nothing on disk.
   `~/.claude/settings.json` or `~/.gemini/antigravity-cli/settings.json`, where that tool is
   installed. No other key changes, the file keeps its mode, and it is written through a temporary
   file. To write Claude Code's file it takes the lock Claude Code takes (`settings.json.lock`; one older
-  than a minute is taken as left behind). On Linux the new file is swapped in, so that an edit made at that
-  very moment is seen and put back. When the file was changed meanwhile it is read once more, else
-  tried again at the next answer.
+  than a minute is taken as left behind). On Linux the new file is swapped in, so that an edit made at
+  that very moment is seen and put back. A missing file is made only if nobody else made it meanwhile.
+  Where no swap is possible (macOS, some file systems) the old file is moved aside
+  (`settings.json.taos-moved`) and the new one linked into its place, so for that instant there is no
+  `settings.json`; a collector stopped right then puts the file back at its next try. A file system that
+  has no hard links either is left unchanged, and no missing file is made on one. When the file was
+  changed meanwhile it is read once more, else tried again at the next answer.
+- `settings.json.taos-kept-<number>` beside a settings file is a copy the collector did not want to
+  remove: what it replaced without a swap (one at each change), or an edit that landed while it was
+  writing. The log names it. Compare it with `settings.json`, take over what you miss, then delete it;
+  the collector never does. An edit written through a file handle held open across the swap itself can
+  still be lost on Linux.
 - A status line you had is kept whole in `before-claude.json` / `before-antigravity.json` beside the
   script, and is run by ours with the same input; its output and exit code are passed on. Antigravity
   keeps your `stack_with_default`; with no status line of yours it is set to `true`.

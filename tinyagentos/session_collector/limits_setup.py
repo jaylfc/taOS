@@ -20,6 +20,7 @@ from tinyagentos.atomic_io import atomic_write_bytes
 from tinyagentos.session_collector import limits_line
 from tinyagentos.session_collector.settings_write import (
     _Leave,
+    _restore,
     _write_unless_changed,
 )
 
@@ -130,6 +131,7 @@ def _json(data: dict) -> bytes:
 def _change(path: Path, change, lock: bool) -> None:
     """*change* turns the settings read into new ones, or None for no change.
     The tool writes this file too: when it did so meanwhile, once more."""
+    _restore(path)
     for _ in range(2):
         data, stamp, mode = _read(path)
         new = change(data)

@@ -14,6 +14,9 @@
     address of the tools' makers is called, and no path, model, e-mail or session id is stored.
   - A settings file that is not valid JSON, is a link or belongs to someone else is never touched;
     the collector's log says so once.
+  - An edit another program makes to a settings file while the collector writes it is not written
+    over. A `settings.json.taos-kept-<number>` file beside it is a copy the collector kept (on macOS,
+    one at each change); compare it, take over what you miss and delete it.
   - Upgrading: update and restart the collector on each machine. It needs `python3` on the `PATH` of
     the tool. Older controllers and older collectors keep working with each other. Before rolling a
     collector back, switch AI limits off and keep the new collector running until your earlier

@@ -94,9 +94,12 @@ def _of_plan(sessions: list, now: float) -> tuple[list[dict], list[dict]]:
         short["5h"] = most(fives)
     if weeks:
         short["week"] = most(weeks)
-    if alone and weeks:
+    if not (alone and weeks):
+        return full, [short]
+    if not dated:
         return full, [{"5h": short["5h"]}, {"week": short["week"]}]
-    return full, [short]
+    # Kept apart: the controller leaves the tagged one out with its week.
+    return full, [{"5h": most(dated), "week": short["week"]}, {"5h": most(alone)}]
 
 
 def _entries(found: dict, now: float) -> list[dict]:
