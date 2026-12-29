@@ -20,6 +20,10 @@ Usage (the loop your 30-min cron runs):
 
     taos_agent.py check       # print any A2A mentions + the next claimable card
     taos_agent.py claim  <id> # claim a card as yourself
+    taos_agent.py line <id> "<text>"    # one line under the card: what you are
+                                        # doing now ("" clears it). Set it when
+                                        # you start a new step, not more than
+                                        # about once a minute. No secrets or paths.
     taos_agent.py comment <id> "<text>"
     taos_agent.py close  <id> "<reason>"
     taos_agent.py release <id>
@@ -182,6 +186,10 @@ def cmd_release(tid):
     print(_req(API, f"/api/projects/{PROJECT}/tasks/{tid}/release", {"releaser_id": ME}))
 
 
+def cmd_line(tid, text):
+    print(_req(API, f"/api/projects/{PROJECT}/tasks/{tid}/status-line", {"note": text}))
+
+
 def cmd_comment(tid, text):
     print(_req(API, f"/api/projects/{PROJECT}/tasks/{tid}/comments", {"author_id": ME, "body": text}))
 
@@ -205,6 +213,7 @@ def main():
             "check": lambda: cmd_check(),
             "claim": lambda: cmd_claim(args[0]),
             "release": lambda: cmd_release(args[0]),
+            "line": lambda: cmd_line(args[0], args[1]),
             "comment": lambda: cmd_comment(args[0], args[1]),
             "close": lambda: cmd_close(args[0], args[1] if len(args) > 1 else ""),
             "say": lambda: cmd_say(args[0], args[1]),

@@ -80,6 +80,9 @@ Rules for a collector:
   below, never text of the session. Another word is dropped, the row stays. The answer to a
   sync names the optional fields this controller takes (`"takes": ["activity", "answers"]`); a collector
   sends them only then, because an older controller refuses a field it does not know.
+- `limits` (optional, next to `sessions`): how much of each AI plan is used, see
+  [AI limits](#ai-limits-how-much-of-each-plan-is-left). `takes` names `"limits"` only while the
+  owner's switch is on.
 - `state_since` is UTC as ISO 8601 with a zone, or `null`. `0` is read as
   `null`. Any other number is refused: convert milliseconds first. A time in the
   future is cut to the controller's now.
@@ -88,7 +91,8 @@ Rules for a collector:
   (another tool started in the same shell) the row and its `id` stay, and
   `state_since` is taken from the new message.
 - Any other field is refused. Nothing of a refused message is stored, and the
-  error names the field, not its value.
+  error names the field, not its value. Inside `limits` nothing is ever refused:
+  what is wrong there is dropped on its own.
 
 | Status | `error` | Meaning |
 |---|---|---|
@@ -341,6 +345,66 @@ of that folder accepts the same collectors and devices. The live rows are only
 the last report: they may be lost or out of date after a restore, and the next
 full list from each collector rebuilds them. `POST /api/backup` does not include
 either file today; copy the data folder itself.
+
+## AI limits: how much of each plan is left
+
+The controller keeps what the collectors report about the usage limits of a person's AI plans and
+shows it to that person. It holds numbers only: no sign-in token, account, path or model, and
+nothing is asked of the maker of a tool. It is **off** until the person switches it on.
+
+**Switch and reading** (no agent identity can use either):
+
+- `PUT /api/ai-limits/switch` with `{"on": true}` or `false`. Signed-in person (session cookie and
+  `X-CSRF-Token`); any other field is refused. Off removes the stored readings at once.
+- `GET /api/ai-limits`: the same callers as `GET /api/agents/working`, own plans only (an admin's
+  too), `Cache-Control: no-store`.
+
+```json
+{"on": true, "plans": [
+  {"tool": "claude", "bucket": "main", "name": "Claude", "left_percent": 63,
+   "window": "week", "resets_at": 1798941600, "seen_at": 1798460000,
+   "windows": [{"kind": "5h", "left_percent": 88, "resets_at": 1798470600},
+               {"kind": "week", "left_percent": 63, "resets_at": 1798941600}]}
+]}
+```
+
+`left_percent`, `window`, `resets_at` and `seen_at` are those of the window with the least left,
+rounded down. `seen_at` is when the controller first took that value. Order: Claude, Codex,
+Antigravity, then bucket `main`, `gemini`, `other`. No plan known: an empty list.
+
+**In the sync message**, at most 16 entries are looked at:
+
+```json
+"limits": [{"tool": "claude", "bucket": "main", "windows": [
+  {"kind": "5h", "used": 12, "resets_at": 1798470600},
+  {"kind": "week", "used": 37.0, "resets_at": 1798941600}]}]
+```
+
+`tool` is `claude`, `codex` or `antigravity`; `bucket` `main`, `gemini` or `other`; `kind` `5h` or
+`week`, one of each per entry. `used` is a number, held to 0 to 100. `resets_at` is in epoch
+seconds, at most 8 days ahead. A bad entry or window is dropped on its own. No `limits`, an empty
+list or anything that is no list changes nothing.
+
+**Which reading counts.** Of one plan and window the newest reset marks the current window.
+Readings that reset at most 5 minutes before it belong to that window and the highest use among
+them counts; anything older does not. The window then lasts until the newest of those resets. A
+window that has run out only counts when no other reading of that window is still running. The same
+rule holds for the entries of one message and for readings sent one after another: what is stored
+are the readings that can still count, never an answer made from them. At most 16 are kept for one
+machine, plan and window; past that the two with the closest resets count as one, with the higher
+use and the later reset. An entry
+whose weekly reset is more than 5 minutes behind the newest week, sent or stored, is left out whole. Two machines of one person whose weekly resets are at most 5 minutes
+apart are one plan; further apart, two. Without a weekly window each machine is its own plan. A
+later weekly reset from one machine replaces that machine's earlier reading, both windows; an
+earlier one arriving after it is ignored. A window whose reset has passed is not shown; when the
+week has passed, the whole plan is gone until the next reading.
+
+Readings are removed with the machine's credential, with the person, by switching off, and 8 days
+after their reset. A session that ends keeps its reading.
+
+**Limits of this.** It moves only while a session of the tool gives answers. Two accounts of one
+tool on one machine show as one plan, and so do two accounts whose weeks reset within 5 minutes of
+each other. The collector does not send limits yet.
 
 ## A machine asks to be added
 

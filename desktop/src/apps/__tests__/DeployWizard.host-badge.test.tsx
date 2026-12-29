@@ -10,6 +10,7 @@ import React from "react";
 
 vi.mock("@/hooks/use-is-mobile", () => ({ useIsMobile: () => false }));
 vi.mock("@/lib/framework-api", () => ({ fetchLatestFrameworks: async () => ({}) }));
+const worker = vi.hoisted(() => ({ name: "gpu-box" }));
 vi.mock("@/lib/models", () => ({
   fetchClusterWorkers: async () => [{ name: "gpu-box" }],
   fetchClusterWorkersDetailed: async () => ({ workers: [{ name: "gpu-box" }], failed: false }),
@@ -18,8 +19,9 @@ vi.mock("@/lib/models", () => ({
       key: "worker:gpu-box:ollama:worker-model",
       id: "worker-model",
       name: "Worker Model",
-      host: "gpu-box",
+      host: worker.name,
       hostKind: "worker",
+      hostRow: { name: worker.name, device_name: worker.name, device_id: `worker:${worker.name}:1`, is_controller: false },
       backend: "ollama",
     },
   ],
@@ -176,12 +178,19 @@ describe("DeployWizard — host badge (#760)", () => {
   });
 
   afterEach(() => {
+    worker.name = "gpu-box";
     vi.restoreAllMocks();
   });
 
   it("badges the worker-hosted model on the step-3 summary card", async () => {
     await advanceToModelSummary();
     expect(screen.getByRole("img", { name: "Hosted on gpu-box" })).toBeTruthy();
+  });
+
+  it("badges a model on a worker that is itself called local", async () => {
+    worker.name = "local";
+    await advanceToModelSummary();
+    expect(screen.getByRole("img", { name: "Hosted on local" })).toBeTruthy();
   });
 
   it("badges the worker-hosted model on the step-7 review step", async () => {

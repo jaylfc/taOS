@@ -67,7 +67,12 @@ interface FieldProps {
 function Field({ label, value, editing, onEdit, onCancel, onSave }: FieldProps) {
   const [draft, setDraft] = useState(value);
   const committedRef = useRef(false);
-  useEffect(() => { setDraft(value); }, [value]);
+  const typedRef = useRef(false);
+  // A live change shows at once, but never replaces what somebody is typing.
+  useEffect(() => {
+    if (!editing) typedRef.current = false;
+    if (!typedRef.current) setDraft(value);
+  }, [value, editing]);
   useEffect(() => { if (editing) committedRef.current = false; }, [editing]);
   return (
     <div>
@@ -76,7 +81,7 @@ function Field({ label, value, editing, onEdit, onCancel, onSave }: FieldProps) 
         <input
           autoFocus
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => { typedRef.current = true; setDraft(e.target.value); }}
           onBlur={() => { if (committedRef.current) return; committedRef.current = true; onSave?.(draft); }}
           onKeyDown={(e) => {
             if (e.key === "Enter") { committedRef.current = true; onSave?.(draft); }

@@ -87,6 +87,50 @@ class TaosClient:
         except ValueError:
             return raw.decode(errors="replace")
 
+    def upload(self, path: str, params: dict, file) -> Any:
+        """POST a file as the request body, read from disk in blocks; *params* go in the query."""
+        source = Path(file)
+
+        def body():
+            with open(source, "rb") as f:
+                while block := f.read(1024 * 1024):
+                    yield block
+
+        headers = {"Accept": "application/json", "Content-Type": "application/octet-stream",
+                   "Content-Length": str(source.stat().st_size)}
+        url = f"{self.base_url}{path}?{urllib.parse.urlencode(params)}"
+        with self._open(urllib.request.Request(url, data=body(), method="POST", headers=headers)) as resp:
+            return json.loads(resp.read() or b"null")
+
+    def download(self, path: str, dest) -> None:
+        """Save what *path* answers to *dest*, whole or not at all."""
+        part = Path(f"{dest}.part")
+        try:
+            with self._open(urllib.request.Request(self.base_url + path, method="GET")) as resp, open(part, "wb") as out:
+                expected_hdr = resp.headers.get("Content-Length") if getattr(resp, "headers", None) else None
+                expected = int(expected_hdr) if expected_hdr and str(expected_hdr).isdigit() else None
+                received = 0
+                while block := resp.read(1024 * 1024):
+                    out.write(block)
+                    received += len(block)
+                if expected is not None and received != expected:
+                    raise TransportError(f"truncated download for {path}: got {received} of {expected} bytes")
+            os.replace(part, dest)
+        except Exception:
+            part.unlink(missing_ok=True)
+            raise
+
+    def _open(self, req):
+        if self.token:
+            req.add_header("Authorization", f"Bearer {self.token}")
+        try:
+            return urllib.request.urlopen(req, timeout=max(self.timeout, 600))
+        except urllib.error.HTTPError as exc:
+            raw = exc.read() if exc.fp else b""
+            raise ApiError(exc.code, _extract_error(raw, exc.code)) from None
+        except urllib.error.URLError as exc:
+            raise TransportError(f"cannot reach {self.base_url}: {exc.reason}") from None
+
     def get(self, path: str, params: Optional[dict] = None) -> Any:
         return self.request("GET", path, params=params)
 

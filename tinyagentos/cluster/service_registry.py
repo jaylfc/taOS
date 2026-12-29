@@ -268,8 +268,11 @@ def bind_offline_hook(app, cluster_manager) -> None:
     cluster_manager._offline_hook = _on_offline
 
 
-def init_cluster_services(app, data_dir) -> ClusterServiceStore:
-    """Create ClusterServiceStore, attach to app.state, and bind offline hook."""
+def init_cluster_services(app, data_dir, server=None) -> ClusterServiceStore:
+    """Attach the worker links and the ClusterServiceStore to app.state, and bind the offline hook."""
+    from tinyagentos.cluster.worker_link import install_registry
+
+    app.state.worker_links = install_registry(server)
     store = ClusterServiceStore(data_dir / "cluster_services.db")
     app.state.cluster_service_store = store
     mgr = getattr(app.state, "cluster_manager", None)

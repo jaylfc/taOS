@@ -31,6 +31,7 @@ import time
 
 from fastapi import APIRouter, Request
 
+from tinyagentos.cluster import identity
 from tinyagentos.cluster.capabilities import potential_capabilities, worker_tier_id
 from tinyagentos.cluster.worker_protocol import canonical_capability
 from tinyagentos.routes.auth import _require_admin
@@ -344,6 +345,7 @@ async def cluster_map(request: Request):
             "potential_nodes": sorted(potential_nodes),
         })
 
+    nodes = await identity.with_identity(request.app.state, nodes, "name")
     return {
         "generated_at": now,
         "nodes": nodes,

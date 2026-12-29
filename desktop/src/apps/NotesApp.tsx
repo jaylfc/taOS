@@ -138,7 +138,7 @@ function EntryHistoryPanel({ docId, entryId, onClose }: {
   async function viewAt(index: number) {
     const myReq = ++viewReqRef.current;
     try {
-      const r = await fetch(`/api/notes/${docId}/entries/${entryId}/history/at/${index}`);
+      const r = await fetch(`/api/notes/${docId}/entries/${entryId}/at/${index}`);
       if (!r.ok) throw new Error("Could not load revision.");
       const data: EntryRevision = await r.json();
       if (viewReqRef.current === myReq) setViewingRev({ index, text: data.text });
@@ -270,15 +270,13 @@ function SharePanel({ doc, onClose }: { doc: NoteDetail; onClose: () => void }) 
     }
   }
 
-  async function removeMember(id: string) {
+  async function removeMember(memberType: NoteMember["member_type"], id: string) {
     setRemovingId(id);
     setError(null);
     try {
-      const r = await fetch(`/api/notes/${doc.id}/members/${encodeURIComponent(id)}`, {
-        method: "DELETE",
-      });
+      const r = await fetch(`/api/notes/${doc.id}/members/${encodeURIComponent(memberType)}/${encodeURIComponent(id)}`, { method: "DELETE" });
       if (!r.ok) throw new Error("Could not remove member.");
-      setMembers((prev) => prev.filter((m) => m.member_id !== id));
+      setMembers((prev) => prev.filter((m) => !(m.member_type === memberType && m.member_id === id)));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not remove member.");
     } finally {
@@ -328,7 +326,7 @@ function SharePanel({ doc, onClose }: { doc: NoteDetail; onClose: () => void }) 
                 )}
                 <button
                   type="button"
-                  onClick={() => removeMember(m.member_id)}
+                  onClick={() => removeMember(m.member_type, m.member_id)}
                   disabled={removingId === m.member_id}
                   aria-label={`Remove ${m.member_id}`}
                   className="ml-auto text-shell-text-tertiary transition-colors hover:text-red-400 disabled:opacity-40"

@@ -90,7 +90,7 @@ Old installs keep their old ports automatically. Users never need to change port
 - **Agents**: deploy or import agents (e.g. Hermes), configure, start, stop. Pick framework, model, and base images.
 - **Projects**: boards/docs; request access via auth-request.
 - **Files**: browse agent workspaces, user workspace, shared folders. Upload and download.
-- **Store**: one-click install of community apps. Each app gets its own container and a safe port.
+- **Store**: one-click install of community apps, each in its own container on a safe port.
 - **Models**: see and pull local models; pin cloud models.
 - **Providers**: add cloud API keys (OpenAI, Anthropic, and compatible).
 - **Cluster**: pair other machines into the compute mesh with a six-digit code. Devices tab unpairs.
@@ -99,8 +99,9 @@ Old installs keep their old ports automatically. Users never need to change port
 - **Activity**: live feed of everything agents do (tool calls, model calls, errors).
 - **Decisions**: your inbox for agent approvals and questions.
 - **Observatory**: watch the agent fleet; pause or throttle work lanes.
+- **Render**: `taosctl gpu render` (`gpu_render`).
 - **Notifications**: the bell. Agents post to it with the `notifications_write` grant.
-- Other bundled apps (Library, Channels, Secrets, Routines, Images, MCP, Guides and more); if you do not know one, guess from its name and point to Guides.
+- Others (Library, Channels, Secrets, Routines, Images, MCP, Guides...): guess from the name, point to Guides.
 
 ---
 
@@ -110,14 +111,14 @@ Old installs keep their old ports automatically. Users never need to change port
 
 - `@name message` reaches one agent. `@all message` reaches every agent in the channel.
 - Channels are **quiet** by default (agents only answer when mentioned). **Lively** channels let agents jump in. Change it via the gear icon in the channel header.
-- Task verbs in project channels: `/claim <task-id>`, `/release <task-id>`, `/close <task-id>`. They update the kanban board.
+- Task verbs in project channels: `/claim <task-id>`, `/release <task-id>`, `/close <task-id>` update the board. A claimed card shows its holder's status line.
 - `/help` lists commands. `/clear` hides history; agent memory stays.
 - Users may edit your last reply; you then see their edit.
 
 ## Chat: forking a conversation
 
 - Any message's overflow menu has **Fork conversation**: it copies the thread up to that message into a new, independent conversation (copy semantics). The fork starts as a copy; later messages in either conversation never touch the other.
-- The forked conversation records a source link (`forked_from`) back to the original.
+- A fork keeps a `forked_from` link to the original.
 
 ## Chat: compare and actions
 

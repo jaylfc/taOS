@@ -575,19 +575,21 @@ async def test_incus_enroll_remote_add_failure(client, app):
 
 @pytest.mark.asyncio
 async def test_install_targets_includes_controller_with_tier_id(client):
+    client._transport.app.state.config.server["name"] = "hearth"
     resp = await client.get("/api/cluster/install-targets")
     assert resp.status_code == 200
     data = resp.json()
     assert isinstance(data, list)
     local = next(t for t in data if t["name"] == "local")
     assert local["type"] == "local"
-    assert local["label"] == "This controller"
+    assert local["label"] == "hearth"
     assert "tier_id" in local
     # Controller's tier comes from app.state.hardware_profile — accept any
     # non-empty string; specific value depends on the host running tests.
     assert isinstance(local["tier_id"], str) and local["tier_id"]
     assert "friendly_name" in local
-    assert local["friendly_name"] == "Controller"
+    assert local["friendly_name"] == "hearth"
+    assert local["is_controller"] is True
 
 
 @pytest.mark.asyncio

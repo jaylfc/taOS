@@ -43,13 +43,27 @@ function rowNames(): string[] {
 describe("ClusterResourcesPanel", () => {
   it("renders one row per resource with warnings as badges", () => {
     const { container } = render(<ClusterResourcesPanel data={makeData()} loading={false} />);
-    expect(rowNames()).toEqual(["alice", "bob", "llama-cpp", "local"]);
+    expect(rowNames()).toEqual(["alice", "bob", "llama-cpp", "Controller"]);
     expect(screen.getByRole("table").querySelector("caption")?.textContent).toContain("4 of 4");
     expect(screen.getByLabelText("Warning: container not found")).toBeInTheDocument();
     expect(screen.getByLabelText("Warning: worker offline")).toBeInTheDocument();
     expect(screen.getByText("2 cores")).toBeInTheDocument();
     expect(screen.getByText("2.0 GB")).toBeInTheDocument();
     expect(container.textContent).not.toContain(EM_DASH);
+  });
+
+  it("shows each row's own machine beside a worker that is called local", () => {
+    const data = makeData();
+    data.resources = [
+      row({ type: "backend", name: "ollama", worker: "local", device_id: "worker:local:1", device_name: "local", is_controller: false }),
+      row({ type: "controller", name: "local", worker: "local", device_id: "dl-1", device_name: "hearth", is_controller: true }),
+    ];
+    render(<ClusterResourcesPanel data={data} loading={false} />);
+    const cells = within(screen.getByRole("table")).getAllByRole("row").slice(1)
+      .map((r) => within(r).getAllByRole("cell")[2].textContent);
+    expect(cells).toEqual(["local", "hearth, Controller"]);
+    const option = Array.from((screen.getByLabelText("Worker") as HTMLSelectElement).options).find((o) => o.value === "local");
+    expect(option?.textContent).toBe("local / hearth, Controller");
   });
 
   it("type filter narrows the rows", () => {
@@ -72,13 +86,13 @@ describe("ClusterResourcesPanel", () => {
     const none = Array.from(select.options).find((o) => o.textContent === "(none)");
     expect(none).toBeDefined();
     fireEvent.change(select, { target: { value: none!.value } });
-    expect(rowNames()).toEqual(["llama-cpp", "local"]);
+    expect(rowNames()).toEqual(["llama-cpp", "Controller"]);
   });
 
   it("state filter narrows the rows", () => {
     render(<ClusterResourcesPanel data={makeData()} loading={false} />);
     fireEvent.change(screen.getByLabelText("State"), { target: { value: "running" } });
-    expect(rowNames()).toEqual(["alice", "local"]);
+    expect(rowNames()).toEqual(["alice", "Controller"]);
   });
 
   it("search box narrows by name", () => {
@@ -122,7 +136,7 @@ describe("ClusterResourcesPanel", () => {
 
     // Filter must reset to All and the remaining rows must render.
     expect((screen.getByLabelText("Type") as HTMLSelectElement).value).toBe("__all__");
-    expect(rowNames()).toEqual(["alice", "bob", "local"]);
+    expect(rowNames()).toEqual(["alice", "bob", "Controller"]);
   });
 
   it("resets a selected worker filter whose value vanished after a refresh", () => {
@@ -139,7 +153,7 @@ describe("ClusterResourcesPanel", () => {
     rerender(<ClusterResourcesPanel data={second} loading={false} />);
 
     expect((screen.getByLabelText("Worker") as HTMLSelectElement).value).toBe("__all__");
-    expect(rowNames()).toEqual(["alice", "bob", "local"]);
+    expect(rowNames()).toEqual(["alice", "bob", "Controller"]);
   });
 
   it("resets a selected state filter whose value vanished after a refresh", () => {
@@ -156,7 +170,7 @@ describe("ClusterResourcesPanel", () => {
     rerender(<ClusterResourcesPanel data={second} loading={false} />);
 
     expect((screen.getByLabelText("State") as HTMLSelectElement).value).toBe("__all__");
-    expect(rowNames()).toEqual(["alice", "bob", "local"]);
+    expect(rowNames()).toEqual(["alice", "bob", "Controller"]);
   });
 
   it("keeps a filter selection whose value still exists after a refresh", () => {

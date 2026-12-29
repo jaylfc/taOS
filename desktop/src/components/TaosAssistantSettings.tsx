@@ -35,7 +35,7 @@ export function TaosAssistantSettings({ open, onClose }: Props) {
         const { models: aggregated, failedSources } = await loadAgentModelsWithStatus();
         if (cancelled) return;
         setModels(aggregated.map((m) => ({
-          id: m.id, name: m.name, host: m.host, hostKind: m.hostKind,
+          id: m.id, name: m.name, host: m.host, hostKind: m.hostKind, hostRow: m.hostRow,
         })));
         setModelsComplete(failedSources.length === 0);
       } catch {
@@ -89,7 +89,7 @@ export function TaosAssistantSettings({ open, onClose }: Props) {
               <span className="truncate max-w-[120px]">{model}</span>
               {(() => {
                 const h = modelsComplete ? uniqueModelHost(models, model) : null;
-                return h ? <HostBadge host={h.host} hostKind={h.hostKind} /> : null;
+                return h ? <HostBadge host={h.host} hostKind={h.hostKind} row={h.hostRow} /> : null;
               })()}
             </span>
           )}

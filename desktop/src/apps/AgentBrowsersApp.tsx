@@ -1,3 +1,4 @@
+import { MachineLabel } from "@/components/MachineLabel";
 import { useState, useEffect, useCallback } from "react";
 import {
   Globe,
@@ -642,7 +643,7 @@ export function AgentBrowsersApp({ windowId: _windowId }: { windowId: string }) 
                   onChange={(e) => setNodeValue(e.target.value)}
                   className="flex-1 h-8 rounded-md border border-white/10 bg-shell-surface/50 px-2 text-xs text-shell-text focus:outline-none focus:ring-1 focus:ring-accent"
                 >
-                  <option value="local">local</option>
+                  <option value="local"><MachineLabel row={{ name: "local" }} /></option>
                 </select>
                 <Button
                   variant="secondary"

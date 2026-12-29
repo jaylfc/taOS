@@ -22,6 +22,8 @@ export interface ProjectBoardProps {
   projectId: string;
   currentUserId: string;
   onOpenTask?: (id: string) => void;
+  /** Called on every live task change. The board holds the only live connection. */
+  onTaskEvent?: () => void;
   isLead?: boolean;
   /** When set, the board is scoped to this element and the element filter bar
    *  is hidden (the element is the active filter). Used by element drill-in. */
@@ -42,7 +44,7 @@ const MOBILE_COLUMNS: ReadonlyArray<MobileBoardColumn> = [
 ];
 type ColStatus = "ready" | "claimed" | "closed" | "quarantined" | "parked";
 
-export function ProjectBoard({ projectId, currentUserId, onOpenTask, isLead, elementId }: ProjectBoardProps) {
+export function ProjectBoard({ projectId, currentUserId, onOpenTask, onTaskEvent, isLead, elementId }: ProjectBoardProps) {
   const [viewMode, setViewMode] = useState<ViewMode>("lanes");
   const [groupBy, setGroupBy] = useState<GroupBy>("assignee");
   const [filters, setFilters] = useState<Filters>({ ...EMPTY_FILTERS, elementId: elementId ?? null });
@@ -82,6 +84,7 @@ export function ProjectBoard({ projectId, currentUserId, onOpenTask, isLead, ele
     applyEvent(e);
     if (e.kind.startsWith("task.")) {
       void refresh();
+      onTaskEvent?.();
     }
   });
 

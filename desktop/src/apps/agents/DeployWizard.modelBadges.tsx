@@ -12,7 +12,7 @@ export function ModelHostBadge({ models, modelId, modelsComplete = true }: { mod
   // No badge until every source answered: a missing source can hide a
   // second host for the same id, so a "unique" host may not be unique.
   const h = modelsComplete ? uniqueModelHost(models, modelId) : null;
-  return h ? <HostBadge host={h.host} hostKind={h.hostKind} /> : null;
+  return h ? <HostBadge host={h.host} hostKind={h.hostKind} row={h.hostRow} /> : null;
 }
 
 /** One row of the fallback-models list in the failure-policy step. */

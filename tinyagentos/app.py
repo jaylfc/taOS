@@ -1916,6 +1916,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # Bind lazy proxies last. Ports were chosen earlier so callers
         # already use them. start_lazy_proxies never raises.
         await start_lazy_proxies(getattr(app.state, "lazy_backend_proxies", {}))
+        from tinyagentos.gpu_broker.service import resume_renders, stop_gpu_broker
+        app.state.render_resume = asyncio.create_task(resume_renders(app))  # renders a restart cut off
 
         yield
         if _sso is not None:
@@ -1940,6 +1942,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         if _hb_task is not None:
             _bg.add(_hb_task)
         await cancel_and_wait(_bg, timeout=5.0)
+        await stop_gpu_broker(app)
 
         # Unregister mDNS first so the goodbye packet goes out before other
         # services start tearing down (and potentially blocking the loop).
@@ -2444,10 +2447,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.gpu_placement_store = gpu_placement_store
     app.state.gpu_queue_store = gpu_queue_store
     app.state.cluster_pairing = cluster_pairing_store
-    from tinyagentos.cluster.worker_link import install_registry
-    app.state.worker_links = install_registry(config.server)
     from tinyagentos.cluster.service_registry import init_cluster_services
-    cluster_service_store = init_cluster_services(app, data_dir)
+    cluster_service_store = init_cluster_services(app, data_dir, config.server)
     app.state.ble_pairing = ble_pairing_manager
     app.state.capability_map = capability_map_store
     app.state.council_roles = council_role_registry
