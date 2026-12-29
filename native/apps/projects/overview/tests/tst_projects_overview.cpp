@@ -361,15 +361,15 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return o->property("state").toString() == u"ready"_s && o->property("waitingKnown").toBool(); }, 10000));
         QVERIFY(waitFor([&] { return shown(w, u"overviewTiles"_s) != nullptr; }, 10000));
         QVERIFY(shown(w, u"overviewStale"_s) == nullptr);
-        control({{u"fail_next"_s, QJsonObject{{u"status"_s, 500}, {u"error"_s, u"boom"_s}, {u"path"_s, u"/api/projects/prj-taos"_s}, {u"times"_s, 1}}}});
+        control({{u"fail_next"_s, QJsonObject{{u"status"_s, 500}, {u"error"_s, u"boom"_s}, {u"path"_s, u"/api/projects/prj-taos"_s}, {u"times"_s, 50}}}});
         QMetaObject::invokeMethod(o, "refresh");
-        QVERIFY(waitFor([&] { return o->property("state").toString() != u"loading"_s; }, 10000));
-        QTest::qWait(500);
+        // A loaded page never goes back to "loading", so wait for the line itself. The refusal stays on, because a
+        // request of another tab under the same path could use up a single one.
+        QVERIFY2(waitFor([&] { return shown(w, u"overviewStale"_s) != nullptr; }, 10000), "no Last updated line after a failed refresh");
         QVERIFY2(shown(w, u"overviewTiles"_s) != nullptr, "the tiles went away after a failed refresh");
         QVERIFY2(shown(w, u"overviewHeader"_s) != nullptr, "the header went away after a failed refresh");
         QCOMPARE(shown(w, u"overviewName"_s)->property("text").toString(), u"taOS"_s);
         QVERIFY2(shown(w, u"overviewError"_s) == nullptr, "the big error page shows over the loaded page");
-        QVERIFY2(shown(w, u"overviewStale"_s) != nullptr, "no Last updated line after a failed refresh");
         QVERIFY(shown(w, u"overviewStale"_s)->property("text").toString().startsWith(u"Last updated"_s));
     }
 

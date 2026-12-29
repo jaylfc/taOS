@@ -97,7 +97,24 @@ QStringList shownIds(QQuickWindow *w, const QString &prefix)
 }
 
     QPoint centre(QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); }
-void clickItem(QQuickWindow *w, QQuickItem *i) { QTest::mouseClick(w, Qt::LeftButton, {}, centre(i)); }
+// Clicks an item once it has stopped moving: a page or sheet that slides in shows its buttons before they are in place.
+// Taking a picture first runs the layout that is still waiting for a frame.
+void clickItem(QQuickWindow *w, QQuickItem *i)
+{
+    const QString name = i->objectName();
+    QPoint last(-1, -1);
+    const bool still = waitFor([&] {
+        w->grabWindow();
+        i = shown(w, name);
+        const QPoint now = i ? centre(i) : QPoint(-1, -1);
+        const bool same = i && now == last;
+        last = now;
+        QTest::qWait(60);
+        return same;
+    }, 5000);
+    QVERIFY2(still, qPrintable(name + u" did not come to rest"_s));
+    QTest::mouseClick(w, Qt::LeftButton, {}, last);
+}
 bool pick(QQuickWindow *w, const QString &id)
 {
     QObject *reg = w->findChild<QObject *>(u"tabRegistry"_s);
