@@ -40,9 +40,9 @@ from tinyagentos.agent_registry_store import (
     mint_registry_token,
 )
 from tinyagentos.agent_grants_store import shelf_grant_active
+from tinyagentos.agent_registry_notify import notify_after_patch
 from tinyagentos.agent_token_auth import check_agent_identity, check_agent_scope
 from tinyagentos.auth_context import CurrentUser, current_user, require_admin
-from tinyagentos.notification_recipient import existing_person_or_admin
 from tinyagentos.routes.agent_registry_transfer import moved_answer
 
 logger = logging.getLogger(__name__)
@@ -935,6 +935,7 @@ async def patch_registry_entry(
         logger.info("registry patch 404-not-owner for %s by %s", canonical_id, user.user_id)
         return JSONResponse({"error": "not found"}, status_code=404)
     old_name = record.get("display_name") or ""
+    old_handle = record.get("handle") or ""
     try:
         updated = await store.update(
             canonical_id,
@@ -953,22 +954,15 @@ async def patch_registry_entry(
         # The entry was revoked/removed between the get and the update; do not
         # emit a rename notification for a row that no longer exists.
         return JSONResponse({"error": "not found"}, status_code=404)
-    new_name = body.display_name
-    if new_name is not None and new_name != old_name:
-        notif_store = getattr(request.app.state, "notifications", None)
-        if notif_store is not None:
-            # Best effort: the rename has already persisted, so a notification
-            # failure must not turn a successful update into a 500.
-            try:
-                await notif_store.add(
-                    title="Agent renamed",
-                    message=f"Agent {canonical_id} renamed from {old_name!r} to {new_name!r}",
-                    level="info",
-                    source="agent_registry",
-                    user_id=existing_person_or_admin(record.get("user_id"), getattr(request.app.state, "auth", None)),
-                )
-            except Exception:
-                logger.warning("rename notification failed for %s", canonical_id, exc_info=True)
+    await notify_after_patch(
+        request,
+        canonical_id=canonical_id,
+        old_name=old_name,
+        new_name=body.display_name,
+        old_handle=old_handle,
+        new_handle=body.handle,
+        record_user_id=record.get("user_id"),
+    )
     return updated
 
 

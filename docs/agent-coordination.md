@@ -1273,6 +1273,19 @@ rules keep it trustworthy:
 Reading the directory needs a human session or any active agent's registry
 JWT (identity only). There is no anonymous read.
 
+### Handle change notifies the agent (`PATCH /api/agents/registry/{id}`, tsk-mqkv4c)
+
+When a registry entry's `handle` (its readable alias, e.g. `@taOS-dev`) changes
+through `PATCH /api/agents/registry/{canonical_id}`, the controller emits one
+agent-targeted `agent.alias.changed` event on the EventBus addressed to the
+agent's canonical id. `EventBus.emit` routes it into `agent_messages`, so the
+agent picks the event up on its next poll and adopts its new alias; the payload
+carries `canonical_id`, `old_handle` and `new_handle`. A display-name change
+still raises the human "Agent renamed" notification instead. Both are
+best-effort: the patch has already persisted, so a notification or event failure
+is logged and never turns a successful update into a 500, and a no-op patch
+(same handle) emits nothing.
+
 ### Recovering a user's drawing
 
 When a user accidentally deletes a canvas element, the row is soft-deleted
