@@ -64,6 +64,8 @@ Security release cut from beta.64.
 ### Known limitations
 
 - Household members are not yet fully separated from each other. Do not treat a member account as isolated.
+- On a fresh Linux install, creating an agent can still fail with "Proxy devices are forbidden", and removing one with "Project doesn't allow for snapshot creation". The notes of beta.64 announced the repair for this version; we have put the security repairs first, and it follows in the next release. Agents you already have keep working.
+- After an update an agent can still be shown as "Paused" in the Agents app although it runs and answers. Press Resume to clear it.
 
 ## [1.0.0-beta.64] - 2026-12-29
 
