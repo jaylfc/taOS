@@ -127,7 +127,7 @@ describe("Memory settings", () => {
     await go("Settings");
     await set("Retention hot threshold", "0.1");
     await press(save());
-    expect(screen.getByRole("alert").textContent).toContain("Not saved");
+    expect(screen.getByRole("status").textContent).toContain("Shown now is what the controller has.");
     expect((screen.getByLabelText("Retention hot threshold") as HTMLInputElement).value).toBe("0.8");
   });
 

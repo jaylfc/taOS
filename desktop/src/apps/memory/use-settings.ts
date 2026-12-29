@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { call, list, unsure, whyOf } from "./api";
 import type { Said } from "./PageFrame";
 import type { Endpoint, Schema, SchemaProperty, Values } from "./types";
@@ -48,11 +48,21 @@ export function useSettings(showing: boolean, admin: boolean, data: MemoryData, 
   const values = useRead<Values>(showing && admin ? "settings" : null,
     () => call<Values>("/api/memory/settings"), onRefused);
   const choices = useRead<string[]>(picking ? "providers" : null, async () => {
-    const providers = await list<{ models?: { id?: string; name?: string }[] }>("/api/providers");
-    const ids = providers.flatMap((p) => (p.models ?? []).map((m) => m.id || m.name || ""));
+    const providers = await list<{ models?: (string | { id?: string; name?: string })[] }>("/api/providers");
+    const ids = providers.flatMap((p) => (p.models ?? []).map((m) => (typeof m === "string" ? m : m.id || m.name || "")));
     return [...new Set(ids.filter(Boolean))].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" }));
   });
 
+  // the change nobody confirmed, until what it touched has been read again
+  const [doubt, setDoubt] = useState<"" | "settings" | "model" | "service">("");
+  const reread = doubt === "settings" ? values : doubt === "model" ? data.model
+    : doubt === "service" ? data.endpoint : null;
+  const settled = !!reread && !reread.loading && !reread.error && reread.data !== undefined;
+  useEffect(() => {
+    if (!settled) return;
+    setDoubt("");
+    setSaid({ error: "", notice: "Shown now is what the controller has." });
+  }, [settled]);
   const props = schema.data?.properties ?? {};
   const loaded = !!schema.data && !!values.data;
   const keys = [...ORDER.filter((k) => k in props), ...Object.keys(props).filter((k) => !ORDER.includes(k))];
@@ -72,7 +82,10 @@ export function useSettings(showing: boolean, admin: boolean, data: MemoryData, 
   const dirty = Object.keys(edits).length > 0;
   const canSave = loaded && dirty && !busy && admin && fields.every((f) => !f.problem);
 
-  const quiet = () => setSaid({ error: "", notice: "" });
+  const quiet = () => {
+    setDoubt("");
+    setSaid({ error: "", notice: "" });
+  };
 
   const edit = (key: string, value: unknown) => {
     const stored = values.data?.[key];
@@ -87,7 +100,7 @@ export function useSettings(showing: boolean, admin: boolean, data: MemoryData, 
   };
 
   /** Runs one change; says what happened; the guard is taken at the door. */
-  const change = async <T,>(op: string, send: () => Promise<T>, done: (value: T) => string, failed: () => void) => {
+  const change = async <T,>(op: "settings" | "model" | "service", send: () => Promise<T>, done: (value: T) => string, failed: () => void) => {
     if (running.current) return false;
     running.current = true;
     setBusy(op);
@@ -100,8 +113,9 @@ export function useSettings(showing: boolean, admin: boolean, data: MemoryData, 
     } catch (e) {
       if (whyOf(e) === "refused") onRefused();
       setSaid({ notice: "", error: whyOf(e) === "refused" ? "Only an administrator can change this."
-        : unsure(e) ? "Not saved: the controller did not answer. Look again before trying once more."
+        : unsure(e) ? "Could not confirm whether the change was saved. Look again before trying once more."
         : "Not saved: the controller did not accept this change." });
+      if (unsure(e)) setDoubt(op);
       failed();
     }
     running.current = false;
