@@ -18,6 +18,9 @@ native/qt/check.sh                 # cmake + ninja -j2 + ctest, offscreen
 cmake -S native/qt -B build -DTAOS_CARGO_OFFLINE=ON   # use the cached crates
 ```
 
+Every test here carries the label `foundation`; a build that pulls this folder in without building it
+runs `ctest -LE '^foundation$'`.
+
 The tests run against `native/testing/fake_controller.py`, a stdlib Python
 server that enforces the session cookie (or bearer token), the CSRF header on
 mutations and the constant `User-Agent`, and can delay, fail, expire sessions,

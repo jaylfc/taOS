@@ -11,6 +11,17 @@ PageFrame {
     Note { text: page.dock.dockInstalled ? "" : qsTr("The dock is not installed on this device. Your choices are saved and apply when it is.") }
     Note { tone: "danger"; text: page.dock.errorText }
     SettingGroup {
+        heading: qsTr("Sections")
+        SettingRow {
+            id: sections
+            property bool silent: false      // the last press reached no dock
+            settingId: "dock.sections"
+            note: silent ? qsTr("The dock is not running.") : ""
+            noteTone: silent ? "danger" : "neutral"
+            PillButton { text: qsTr("Customise"); onClicked: sections.silent = !page.dock.customise() }
+        }
+    }
+    SettingGroup {
         heading: qsTr("Placement")
         SettingRow {
             settingId: "dock.position"
@@ -38,16 +49,11 @@ PageFrame {
         heading: qsTr("Icons")
         SettingRow {
             settingId: "dock.size"
-            Choice {
-                label: qsTr("Icon size")
-                options: [{ value: "small", label: qsTr("Small") }, { value: "medium", label: qsTr("Medium") }, { value: "large", label: qsTr("Large") }]
-                current: page.dock.size
-                onPicked: (v) => page.dock.set("size", v)
-            }
+            DockSlider { key: "size"; label: qsTr("Icon size"); from: 20; to: 64; value: page.dock.size; lowText: qsTr("Small"); highText: qsTr("Large") }
         }
         SettingRow {
             settingId: "dock.magnify"
-            TaosSwitch { label: qsTr("Magnification"); checked: page.dock.magnify; onFlipped: (on) => page.dock.set("magnify", on) }
+            DockSlider { key: "magnify"; label: qsTr("Magnification"); value: page.dock.magnify; lowText: qsTr("Off"); highText: qsTr("Large") }
         }
     }
 }

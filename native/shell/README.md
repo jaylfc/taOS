@@ -608,16 +608,34 @@ Deny and Approve ignore presses for 0.8 s after the swap, so that a click aimed 
 - Test: `ctest -R test_pairing` (with `zbar-tools` installed it also decodes the drawn code at scales 1, 1.25, 1.5
   and 2 in dark and light), and `pairing/tests/test_pairing_kwin.py` runs the built bar in a real KWin.
 
+## The panel pages (network, Bluetooth, sound, display)
+
+One set of bodies, used by the bar's menus and by the dock's quick settings, so both look and behave alike. A panel is
+392 px wide (a phone screen: the screen less 8 px on each side) with a 28 px corner radius (times the theme's radius
+scale) and 16 px padding; a long list scrolls inside it, and a row that takes the keyboard is scrolled into view.
+
+* **Top line** (`PanelHeader.qml`): back button (in quick settings, and from the bar's Bluetooth page), name, and the
+  page's switch (Wi-Fi or Bluetooth).
+* **Rows** (`MenuRow.qml`) are rounded tiles with a round icon, name and state; the chosen one has the accent tint, a
+  filled icon and a tick.
+* **Sliders** (`ThickSlider.qml`, `PanelSlider.qml` with the mute button on the fill) and **choices of a few values**
+  (`Choice.qml`, one segmented control; values that do not fit one line become pills that wrap).
+* **A control shows only when the machine has it.** Brightness needs a screen or backlight that can be set; scale and
+  refresh rate need a compositor the display controller can set (sway). There is no Night light switch: nothing in the
+  shell drives one yet.
+* The bar has one network icon, so its network page has a "Bluetooth" row that opens the Bluetooth page.
+
 ## Sound menu and volume keys
 
 The volume icon opens a panel under it (same window kind, look and keys as the
 network menu; one menu at a time). Top to bottom: output volume with a mute
-switch; the outputs that are actually available, named for people ("USB
+button on the slider; "Play through" with the Bluetooth switch: the outputs that are actually available, named for people ("USB
 headset", "Headphones (Sony WH-1000XM4)", "Monitor speakers (HDMI 2)",
 "Speakers", "Line out (rear jack)") with a tick on the current one; a mode
 choice where it matters ("High quality music" or "Headset with microphone"
-for Bluetooth, analog or HDMI on one card); then the microphone with a live
-level meter, its volume and mute, and the input list. The icon shows none
+for Bluetooth, analog or HDMI on one card); then the microphone with its
+volume and mute, a live level meter, and the input list; last "Pair a new
+device". The icon shows none
 (no output), muted, or one to three waves.
 
 Backend: libpulse, which PipeWire serves through `pipewire-pulse` (Debian's
@@ -663,18 +681,18 @@ scale the compositor chose (sway only: on KWin the bar leaves the scale alone, a
 
 ## Bluetooth headphones and speakers (`shell/bluetooth`)
 
-The sound menu has a "Bluetooth devices" part under the wired outputs: the
-paired headphones, headsets and speakers, each shown once (connected first;
+The sound menu lists under "Play through" the
+paired headphones, headsets and speakers above the wired outputs, each shown once (connected first;
 Enter connects, or makes a connected one the sound output; Delete disconnects),
 and a Bluetooth switch. A Bluetooth output is not repeated in the output list.
 The device that is playing opens with its details under its row (the chevron
-opens and closes them): music or calls (A2DP or HFP) as one segmented choice.
+opens and closes them): Music or Calls (A2DP or HFP) as one segmented choice.
 Extras for particular devices are not in the core: a plugin whose
 `audio.device` matcher takes the device adds its section under the device's
 row (see `plugins/README.md`; the first is AirPods, `../plugins/org.taos.airpods`,
 offered in the Store and installed per person).
 
-"Pair new device..." is the only time the bar is the BlueZ pairing agent: it
+"Pair a new device" is the only time the bar is the BlueZ pairing agent: it
 registers the agent and looks for devices until Done (or the menu closes).
 Pairing questions (code to confirm, PIN, permission) are answered in the menu,
 and the focus starts on Cancel, so Return never pairs by accident.
@@ -709,6 +727,7 @@ about other devices or other actions stay.
 
 ## Network menu (Wi-Fi, Ethernet, Bluetooth)
 
+Two pages, each with its switch at the top: Wi-Fi (with Ethernet) and Bluetooth (your devices, then what is nearby).
 Clicking the network icon opens a frosted panel under it (a layer-shell surface
 on the OVERLAY layer covering the output, so a click outside, or Escape, closes
 it; Tab and the arrow keys move between rows, Enter or Space activates, Delete
@@ -789,7 +808,8 @@ time. A first-run mode change is left to the bar, which subscribes to sway's
 `output` events, applies on hotplug and asks the Keep question; `taos-display
 apply --now` applies it at once with the same verify and undo, for a session
 without a bar. Also: `taos-display status`, `taos-display scale <output>
-<percent>`, `taos-display watch`.
+<percent>`, `taos-display watch`, `taos-display brightness [percent]` (see
+"Dock status island and Quick settings").
 
 Tests: `test_displaymodel` (mode choice from fixture `get_outputs` JSON: the
 ultrawide, a laptop panel, two outputs, no preferred information; scale from
@@ -798,7 +818,9 @@ atomic, idempotent), `test_displaycontroller` (a scripted compositor: revert on
 refusal, on a mode that is ignored, on a blanked output, the 10 second trial on
 a fake clock, scale commands, hotplug echo, the real `swaymsg` runner and the
 output watcher). Menu renders with fake data: `qmlshot display out.png
-[--fixture two.json] [--confirm] [--xwayland] [--set-scale 1.1]`.
+[--fixture two.json] [--confirm] [--xwayland] [--set-scale 1.1]`; `test_panels` (the real `DisplayMenu.qml`:
+brightness and the segmented choices). `qmlshot net|bt|audio|display out.png --mock` draws the panels with the made-up
+house of the approved picture.
 
 ## Stubbed or not done yet
 
@@ -829,7 +851,7 @@ runs it at start (`taos-kwin-session`), so a reboot heals the groups without a p
 
 The application dock: a layer-shell strip with pinned apps, running apps and minimised windows. Settings
 live in `~/.config/taos/dock.json` (`position` bottom|left|right, `attached`, `autohide`, `size`
-small|medium|large, `magnify`, `hideInTiling` (default true), `pinned`, `outputs` primary|all, `gap`, `zones`,
+small|medium|large or 20 to 64, `magnify` true|false or 0 to 100, `hideInTiling` (default true), `pinned`, `outputs` primary|all, `gap`, `zones`,
 `zoneStyle`) and a running dock follows the file live.
 `taos-dock get|set <key> <value>|pin <id>|unpin <id>|list` edits it. Apps come from `.desktop` files; a window
 belongs to an app by its app_id (file id or StartupWMClass). Every item knows where its app runs, derived from all
@@ -890,7 +912,7 @@ renders them offscreen.
 | `custom` | widgets | `downloads` (opens the Downloads folder; the tooltip shows the count and the newest file, no badge: a count of every file would sit there for good), `clock` |
 
 `dock.json` keeps them as `"zones": [{"id": "system", "show": true, "items": [...]}, ...]`. With no `zones` key the
-dock shows the four defaults (System with all four items, Custom with Downloads) and writes nothing; the first zone edit
+dock shows the four defaults (System with the live activity and Quick settings, Custom empty) and writes nothing; the first zone edit
 writes the key. A hidden zone is not drawn, and an empty zone (Custom with no items, Open with nothing running) is not
 drawn either. A hidden Pinned zone sends running pinned apps to Open, so no window loses its icon. A pinned
 Notifications app (`my.taos.notifications`) is the bell: it carries the unread badge and count, and the System zone's
@@ -924,8 +946,8 @@ file says), and otherwise only while the app is running and its launcher file do
 foot: the dock starts it again from its launcher line). A container app marked single-window in its manifest, such as
 ComfyUI, gets that line. The app menu never carries dock options. The dock's own menu is on a right click of empty dock
 space or the gap between two zones, on Ctrl+Menu (or Ctrl+Shift+F10) while the dock has the keyboard, and on
-`taos-dock menu`: Zones (a switch per zone), Zone style, Position, Size, Magnify icons, Hide automatically, Dock
-settings. A System or Custom item's own menu is Open and Remove from Dock.
+`taos-dock menu`: Zones (a switch per zone), Zone style, Position, Size, Magnify icons, Hide automatically, Customise
+the dock. A System or Custom item's own menu is Open and Remove from Dock.
 
 **Keyboard.** Super+D gives the dock the keyboard (`taos-dock focus` over the socket). Left and Right (Up and Down on a
 side dock) move through every item and cross zones; Ctrl with an arrow, or Page Up and Page Down, jumps to the first
@@ -934,6 +956,54 @@ its menu; Escape gives the keyboard back. Every item has an accessible name ("No
 4 items, newest report.pdf", "Overview, show all windows and desktops"), the button role (the clock is static text
 with the time), its zone as the description, and a stable `objectName` (`dock-item:<key>`; pills are
 `dock-zone:<id>`).
+
+**Customise the dock.** One screen over the dock in edit mode, opened from the dock menu's "Customise the dock", from
+Settings > Dock, or with `taos-dock customise`. It replaces the old dock settings panel.
+
+Each section of the dock gets a dashed outline and a minus. Drag a section to move it; the others make room and
+`dock.json` is written once, on the drop. "Add a section" lists what is away: click one to put it back, or drag it to
+the place you want on the dock. While the screen is open nothing on the dock starts or opens, magnification is off, and
+window changes are applied when it closes. A section with nothing to show (no music playing) is still there, so it can
+be moved or removed. Escape or Done closes. Reset asks first, then offers Undo while the screen stays open
+(`taos-dock section undo` works later). Reset puts back the sections and the look; pinned apps are never touched.
+
+The sections are `apps` (launcher, pinned, open and minimised apps; it can be moved, never removed, so the launcher and
+the pins cannot be lost), `agents`, `cpu`, `memory`, `limits`, `disk`, `status` (Quick settings), `pill` (Live
+activity), `search`, `overview`, `notifications`, `downloads` and `clock`. A measuring section is offered only where
+it can be read on this computer. Inside the apps section, the Look column's "Apps shown" switches Pinned and Open.
+
+| Old settings panel | On the Customise screen |
+| --- | --- |
+| Position | Look > Place |
+| Floating or attached | Look > Edge |
+| Size, Magnification | Look > the same sliders |
+| Hide automatically, Hide while tiling | Look > Hide: Never, When tiling (the default), Always |
+| Show on | Look > Screens: Main, All |
+| Zone style | Look > Sections: Theme, Islands, Lines, Gaps |
+| Pinned and Open zone switches | Look > Apps shown |
+| System, Custom and measuring island switches | add or remove that section |
+
+By keyboard: the first stop is the sections of the dock. Tab and Shift+Tab go through them, the arrows move the one in
+focus, Delete removes it, then Tab reaches the cards, the Look rows and the buttons. Each section, minus, card and
+choice has a name; moves, adds and removals are announced to a screen reader. With reduced motion nothing slides.
+
+The order is `"sections": [...]` in `dock.json`. It holds order only; which sections are on stays in `zones` and
+`hiddenMetrics`, so the zone commands keep working (moving a zone moves its sections together). A file without the key
+looks as before and is not rewritten until something is changed; after the first change each section is its own
+island. Names this version does not know are kept in the file. The same engine serves the command line:
+
+```
+taos-dock sections [--json]            # id, on/off, label
+taos-dock section add <id> [position]
+taos-dock section remove <id>
+taos-dock section move <id> <position>  # 0 = first
+taos-dock section reset
+taos-dock section undo
+taos-dock customise                    # opens the screen in the running dock
+```
+
+On a screen too narrow for every section at the smallest icon size (1024 px wide with all of them on), the ends of the
+row are cut off while customising; the keyboard and the command line still reach them.
 
 **Live readouts.** The Downloads item watches the XDG download folder (QFileSystemWatcher, debounced). The
 notification badge polls `GET /api/notifications/count` on the controller every 30 s with the desktop's session file
@@ -947,7 +1017,31 @@ something changed and every 30 s, so an answer given on the web, a device or ano
 The icon's accessible name says it ("Decisions, running, 1 window, 2 waiting"). With no session or no answer the number
 is unknown and no badge shows. `TAOS_DOCK_NOTIFY_COUNT=off` turns this off too.
 
-**Fit.** A dock longer than its screen shrinks its icons two pixels at a time until it fits (never below 28 px).
+**Size and magnification.** `size` is the icon size in pixels, 20 to 64, or a word: `small` (28), `medium` (36),
+`large` (48). `magnify` is how far the icon under the pointer grows, in percent, 0 (off) to 100; `true` is 55 and
+`false` is 0. A word in the file stays a word: nothing is rewritten on upgrade. Everything in the dock is the 28 px
+drawing scaled by size / 28 (islands, gaps, padding, badges, island text); text is never under 10 px. The open pill
+card keeps its own size. A `cells` theme keeps its fixed cells.
+
+Both are sliders on the Customise the dock screen and in Settings, and dragging the empty space between two sections away
+from the screen edge (or towards it) changes the size too. The dock follows while the pointer moves; the file is
+written once, on release. From a terminal or an agent:
+
+```
+taos-dock set size 24            taos-dock get size
+taos-dock set magnify 30         taos-dock get magnify
+taos-dock preview size 40        # shown by the running dock, not written
+taos-dock preview magnify 80
+taos-dock preview end            # back to the file (also happens by itself after 20 s)
+```
+
+The accessibility tree has them as sliders: `Size` and `Magnification` (`dock-settings-size`, `dock-settings-magnify`;
+`setting-dock.size`, `setting-dock.magnify` in Settings) and `Dock size` on the dock itself (`dockSizeHandle`).
+
+**Fit.** On a screen too narrow for the row, the measuring islands fold away first, in the usual order. A dock still
+longer than its screen then shrinks its icons two pixels at a time until it fits (never below 20 px). The chosen
+number stays in the file. Above 28 px the island card keeps room for a short title, and the icons give up size before
+it is squeezed further. With the dock on several screens it is laid out for the smallest of them.
 `dockshot` renders every look offscreen: `--zone-style`, `--clock`, `--notify N`, `--decisions N`, `--downloads N`,
 `--pinned-from <dock.json>`, `--scene strip-menu [--sub]`.
 
@@ -975,6 +1069,36 @@ vanishes or switches to taskbar mode, a 2-second grace timer expires and `taos-b
 controls never disappear. Inside the dock's System zone, the `status` item (`StatusFace.qml`) shows network state,
 volume and battery and opens the blurred `QuickSettings.qml` panel (radius 28, `glassPanel`), backed by the shared
 `taosbar_core` `NmClient`, `Network`, `BluezClient`, `Audio` and `Battery` singletons.
+
+**The first page** (`QsMain.qml`, 392 px wide):
+
+* **Tiles**, two by two: Wi-Fi, Ethernet, Bluetooth, Sound. Pressing a tile switches it; its arrow opens the page.
+  Hardware that is not there has no tile, and a tile left over at the end takes the whole row. One cable port: the tile
+  switches it (turning off the only connection asks first). More than one: the tile says how many and how many are
+  connected, and opens the network page, which lists each with its own switch.
+* **Sliders** (`bar/qml/ThickSlider.qml`, the shared thick slider of the panels): brightness and output volume. Brightness
+  shows only when the screen can do it (below). The icon sits on the fill, the number at the far end; Left and Right
+  move by 5, PageUp and PageDown by 10, Home and End go to the ends.
+* **Pages** (the network, Bluetooth, sound and display bodies of the bar's menus, `bar/qml/*MenuBody.qml`; see "The
+  panel pages" below): the Wi-Fi and Ethernet tiles and their arrows open the network page, the Bluetooth arrow the
+  Bluetooth page, the Sound arrow the sound page, the Display button the display page. Each has a back button.
+* **Buttons**, four to a row, only ones that work here: Quiet (Do Not Disturb, the same `dnd` setting as Settings and
+  `taos-toasts dnd`), Dark, Screenshot (only with Spectacle installed), Display.
+* **Bottom line:** the person's picture and name, Settings, Lock and the power choices Sleep, Restart and Shut down
+  (the last two take a second press).
+
+While the screen is locked, or before the lock has answered (`common/lockwatch`, fails closed), the panel names no
+person, network or device, the pages cannot be opened, and Screenshot, Settings and the power choices are hidden.
+
+**Brightness** (`display/src/brightness.*`): read and written only through child processes, so nothing waits on the
+screen. First the compositor's control (`kscreen-doctor -o`, then `output.<name>.brightness.<n>`; KWin, Plasma 6.3),
+preferring the screen the panel is on; else the machine's backlight (`/sys/class/backlight`, set through logind's
+`SetBrightness`). Never below 5 %. The same from a terminal or an agent: `taos-display brightness [percent]`. Not yet
+checked on a real screen, and the idle dimming of `taos-power` still returns to 100 % afterwards, whatever was chosen
+here.
+
+Tests: `test_quicksettings` (the real `QuickSettings.qml` over fake NetworkManager, BlueZ, sound, screen and lock;
+`TAOS_QS_SHOTS_DIR=<dir>` saves pictures of its states) and `test_brightness`.
 
 ## Dock AI limits island
 

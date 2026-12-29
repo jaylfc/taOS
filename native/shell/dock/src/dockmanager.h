@@ -40,6 +40,7 @@ private:
                      const QVariantMap &extraProps = {});
     void addScreen(QScreen *s);
     void removeScreen(QScreen *s);
+    void fitScreens(const QScreen *leaving = nullptr);
     void configure(QQuickView *v, QScreen *s);
     void updateBlur(QQuickView *v);
     bool showsStatusIsland() const;

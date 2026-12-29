@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Dev tool: renders the dock (and its menu or settings popover) offscreen with fixture windows.
-//   dockshot out.png [--scene dock|menu|taskbar-menu|settings] [--position bottom|left|right] [--attached] [--size small|medium|large]
+//   dockshot out.png [--scene dock|menu|taskbar-menu|customise] [--position bottom|left|right] [--attached] [--size small|medium|large|20..64]
 //            [--light] [--theme id] [--magnify] [--size-px WxH]
 //            [--app key]            the menu of this dock item (default: Activity), found by key, not by position
 //            [--windows single|several]   Activity with one window or with two (default several)
@@ -10,6 +10,7 @@
 //   --limits answer.json  the body of GET /api/ai-limits, read as the dock reads it; --now <epoch s> fixes the clock,
 //                         --locale en_GB the words and order of its day and time
 //   --apps dir             an extra applications directory, searched before the fixtures (tests/fixtures/appgroup-applications)
+//   --scene customise      Customise the dock: the dock in edit mode under its panel; --drag <section> [--drag-by px]
 //   --zone-style pills|dividers|gaps   the dock.json zoneStyle (default: the theme's)
 //   --clock                the clock widget in the Custom zone too;  --notify N  the unread count;  --downloads N  the folder
 //   strip-menu             the dock's own menu (right click on empty dock space), --sub opens its Zones submenu
@@ -78,6 +79,8 @@ static WindowInfo win(int id, const QString &app, const QString &title, bool foc
 
 using namespace Qt::StringLiterals;
 
+#include "customise_shots.inc"
+
 int main(int argc, char **argv) {
     qputenv("QT_QPA_PLATFORM", qgetenv("QT_QPA_PLATFORM").isEmpty() ? QByteArray("offscreen") : qgetenv("QT_QPA_PLATFORM"));
     if (qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND")) qputenv("QT_QUICK_BACKEND", "software");
@@ -110,7 +113,9 @@ int main(int argc, char **argv) {
     cfg.position = opt("--position", QStringLiteral("bottom"));
     cfg.attached = a.contains(QLatin1String("--attached"));
     cfg.size = opt("--size", QStringLiteral("small"));
-    cfg.magnify = a.contains(QLatin1String("--magnify"));
+    // --magnify alone is `true`; --magnify 0..100 the level.  --pointer 0..1 rests the pointer that far along the strip
+    cfg.magnify = !a.contains(QLatin1String("--magnify")) ? QStringLiteral("false")
+                  : DockValues::magnifyLevel(opt("--magnify", QString())) >= 0 ? opt("--magnify", QString()) : QStringLiteral("true");
     if (const QString zs = opt("--zone-style", QString()); !zs.isEmpty()) cfg.zoneStyle = zs;
     if (a.contains(QLatin1String("--clock"))) { DockZones::addItem(&cfg.zones, QStringLiteral("custom"), QStringLiteral("clock"), -1, nullptr); cfg.zonesSet = true; }
     DockConfigFile::write(tmp.path() + QStringLiteral("/dock.json"), cfg);
@@ -211,6 +216,7 @@ int main(int argc, char **argv) {
             {u"id"_s, u"own-timer"_s}, {u"kind"_s, done ? u"timer_end"_s : u"timer"_s}, {u"title"_s, u"Timer"_s},
             {u"ended"_s, done}, {u"remainingMs"_s, done ? 0 : 299000}, {u"paused"_s, !done}}}).toJson()));
     }
+    if (scene == QLatin1String("customise")) dock.beginEdit();
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", &dock);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "DockSettings", dock.settings());
@@ -278,6 +284,8 @@ int main(int argc, char **argv) {
         return 1;
     }
     v.show();
+    if (const QString id = opt("--drag", QString()); !id.isEmpty())
+        QTimer::singleShot(500, [&, id] { shotDrag(&v, id, opt("--drag-by", QStringLiteral("-200")).toInt(), dock.vertical()); });
     if (tipRow >= 0) {   // centre the tip on the item's delegate, as DockItem.qml asks for it (slot.centre())
         QTimer::singleShot(400, [&] {
             std::function<QQuickItem *(QQuickItem *)> find = [&](QQuickItem *i) -> QQuickItem * {
@@ -296,6 +304,14 @@ int main(int argc, char **argv) {
             return false;
         };
         if (!ring(v.rootObject())) fprintf(stderr, "no position bar to focus\n");
+    });
+    if (const QString at = opt("--pointer", QString()); !at.isEmpty()) QTimer::singleShot(400, [&, at] {
+        std::function<QQuickItem *(QQuickItem *)> find = [&](QQuickItem *i) -> QQuickItem * {
+            if (i->objectName() == QLatin1String("dock")) return i;
+            for (QQuickItem *c : i->childItems()) if (QQuickItem *f = find(c)) return f;
+            return nullptr;
+        };
+        if (QQuickItem *d = find(v.rootObject())) d->setProperty("ptrMain", at.toDouble() * dock.layout().stripMain);
     });
     QTimer::singleShot(900, [&] {
         const QImage img = v.grabWindow();

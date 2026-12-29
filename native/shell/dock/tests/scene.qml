@@ -46,7 +46,7 @@ Item {
     }
     Loader {
         anchors.fill: parent
-        source: scene.overlay === "menu" || scene.overlay === "taskbar-menu" ? "../qml/DockMenu.qml" : scene.overlay === "settings" ? "../qml/DockSettings.qml" : ""
+        source: scene.overlay === "menu" || scene.overlay === "taskbar-menu" ? "../qml/DockMenu.qml" : scene.overlay === "customise" ? "../qml/DockCustomise.qml" : ""
         onLoaded: {
             item.anchorX = Qt.binding(() => scene.ax); item.anchorY = Qt.binding(() => scene.ay)
             if (scene.overlay === "taskbar-menu") { item.edge = Theme.dockEdge; item.clearance = Theme.taskbarHeight / 2 + 6 }

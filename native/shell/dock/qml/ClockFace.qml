@@ -28,7 +28,7 @@ Item {
                 text: modelData
                 color: Theme.text
                 font.family: Theme.fontDataStack
-                font.pixelSize: Math.round(Dock.iconSize * (face.vertical ? 0.36 : 0.34))
+                font.pixelSize: Math.max(10, Math.round(Dock.iconSize * (face.vertical ? 0.36 : 0.34)))
                 font.weight: Font.DemiBold
                 font.features: { "tnum": 1 }
             }

@@ -12,10 +12,11 @@
 // layer-shell protocol uses); Layout::physical() gives device pixels for an output scale.
 struct LayoutInput {
     QString position = QStringLiteral("bottom");   // bottom | left | right
-    QString size = QStringLiteral("small");        // small | medium | large
+    QString size = QStringLiteral("small");        // small | medium | large | pixels (dockvalues.h)
     bool attached = false;
     bool autohide = false;
     bool magnify = false;
+    int magnifyLevel = 55;                         // percent an icon grows under the pointer, when `magnify`
     int items = 0;                                 // application and minimised slots
     int separators = 0;
     // The zones, in order, each a list of item lengths in half cells (2 = one cell, 3 = a cell and a half). When set,
@@ -28,6 +29,7 @@ struct LayoutInput {
     int roundZoneIndex = -1;                       // pills: this one-item zone is a circle as long as the strip is thick
     int pillWidthPx = 150;                         // desired outer width of the pill island in horizontal mode (>= 150)
     int pillExtraCross = 0;                        // extra height above stripCross when pill is expanded (question)
+    int minBand = 0;                               // transparent room beside the strip that is needed anyway
 };
 
 struct Layout {
@@ -79,7 +81,9 @@ struct Layout {
 };
 
 namespace DockLayout {
-int iconFor(const QString &size);   // 28 / 36 / 48, unknown gives small
+int iconFor(const QString &size);   // 28 / 36 / 48 or the number, unknown gives small
+// The one screen the shared layout is made for: the narrowest and lowest of them, so the dock fits every one.
+QSize fitSize(const QVector<QSize> &screens);
 Layout compute(const LayoutInput &in);
 // dock.json "gap" (0..24, -1 unset) wins; else the session default $TAOS_DOCK_GAP (the KWin session sets 14); else 14.
 int resolveGap(int configured);

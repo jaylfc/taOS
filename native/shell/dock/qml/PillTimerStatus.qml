@@ -36,7 +36,7 @@ Item {
             timer: ts.timer
             ticking: ts.ticking && !ts.ended
             font.family: Theme.fontStack
-            font.pixelSize: Math.max(11, Math.round(Theme.fontSize * 14 / 13))
+            font.pixelSize: Math.max(Dock.minText, 11, Math.round(Theme.fontSize * 14 / 13))
             font.weight: Font.DemiBold
             color: Theme.text
         }
@@ -47,7 +47,7 @@ Item {
             textFormat: Text.PlainText
             elide: Text.ElideRight
             font.family: Theme.fontStack
-            font.pixelSize: Math.max(11, Math.round(Theme.fontSize * 14 / 13))
+            font.pixelSize: Math.max(Dock.minText, 11, Math.round(Theme.fontSize * 14 / 13))
             font.weight: ts.ended ? Font.DemiBold : Font.Normal
             color: ts.ended ? Theme.text : Theme.textSecondary
         }

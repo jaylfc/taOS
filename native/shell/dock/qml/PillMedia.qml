@@ -52,7 +52,7 @@ Item {
                     elide: Text.ElideRight
                     maximumLineCount: 1
                     font.family: Theme.fontStack
-                    font.pixelSize: Math.max(11, Math.round(Theme.fontSize))
+                    font.pixelSize: Math.max(Dock.minText, 11, Math.round(Theme.fontSize))
                     font.weight: Font.DemiBold
                     lineHeight: 0.95
                     color: Theme.text
@@ -66,7 +66,7 @@ Item {
                     elide: Text.ElideRight
                     maximumLineCount: 1
                     font.family: Theme.fontStack
-                    font.pixelSize: Math.max(10, Math.round(Theme.fontSize * 12 / 13))
+                    font.pixelSize: Math.max(Dock.minText, Math.round(Theme.fontSize * 12 / 13))
                     lineHeight: 0.95
                     color: Theme.textSecondary
                 }
@@ -92,7 +92,7 @@ Item {
             textFormat: Text.PlainText
             elide: Text.ElideRight
             font.family: Theme.fontStack
-            font.pixelSize: Math.max(11, Math.round(Theme.fontSize * 14 / 13))
+            font.pixelSize: Math.max(Dock.minText, 11, Math.round(Theme.fontSize * 14 / 13))
             font.weight: Font.DemiBold
             color: Theme.text
         }

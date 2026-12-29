@@ -21,6 +21,10 @@ Item {
     // Pointer position along the strip (in the strip's coordinates), for magnification, and hovered island for 2 px lift.
     property real ptrMain: -10000
     property string hoveredZone: ""
+    // Customise the dock: how far a section being dragged stands from its place (by the island it is drawn in).
+    function sectionOfIsland(island) { return island.startsWith("metric:") ? island.substring(7) : island }
+    function editOffsetX(island) { return editLayer.item ? editLayer.item.offsetX(sectionOfIsland(island)) : 0 }
+    function editOffsetY(island) { return editLayer.item ? editLayer.item.offsetY(sectionOfIsland(island)) : 0 }
     onHoveredZoneChanged: Dock.setHoveredZone(hoveredZone)
     HoverHandler {
         id: hover
@@ -56,6 +60,7 @@ Item {
     }
     Connections {
         target: Dock
+        function onEditingChanged() { if (Dock.editing && typeof Pill !== "undefined" && Pill && Pill.cardShown) Pill.setOpen(false) }
         function onKeyboardActiveChanged() {
             if (Dock.keyboardActive) { root.forceActiveFocus(); root.focusIndex = 0 }
             else root.focusIndex = -1
@@ -133,13 +138,67 @@ Item {
             onClicked: (m) => { var c = mapToItem(root, m.x, m.y); Dock.hideTip(); Dock.openStripMenu(c.x, c.y) }
             Accessible.ignored: true
         }
+        // empty space between two sections: dragged away from the screen edge the dock grows, towards it it shrinks
+        MouseArea {
+            id: sizeHandle
+            objectName: "dockSizeHandle"
+            enabled: !Dock.editing
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton
+            hoverEnabled: true
+            property bool overGap: false
+            property real startDistance: 0
+            property int startSize: 0
+            property int size: 0
+            function inGap(x, y) {
+                var z = Dock.zoneRects
+                var p = Dock.vertical ? y : x
+                for (var i = 0; i + 1 < z.length; ++i) {
+                    var end = Dock.vertical ? z[i].y + z[i].height : z[i].x + z[i].width
+                    if (p >= end && p < (Dock.vertical ? z[i + 1].y : z[i + 1].x)) return true
+                }
+                return false
+            }
+            // from the screen edge, which stays put while the surface grows
+            function edgeDistance(m) {
+                var p = mapToItem(root, m.x, m.y)
+                return Dock.position === "left" ? p.x : Dock.position === "right" ? root.width - p.x : root.height - p.y
+            }
+            function step(d) { Dock.commitSetting("size", Math.max(20, Math.min(64, Dock.sizePx + d))) }
+            cursorShape: overGap || pressed ? (Dock.vertical ? Qt.SizeHorCursor : Qt.SizeVerCursor) : Qt.ArrowCursor
+            onPressed: (m) => {
+                if (!inGap(m.x, m.y)) { m.accepted = false; return }
+                Dock.hideTip()
+                startDistance = edgeDistance(m)
+                startSize = size = Dock.sizePx
+            }
+            onPositionChanged: (m) => {
+                if (!pressed) { overGap = inGap(m.x, m.y); return }
+                // half a pixel of icon per pixel of pointer: the strip's edge stays near the pointer
+                var next = Math.max(20, Math.min(64, startSize + Math.round((edgeDistance(m) - startDistance) / 2)))
+                if (next !== size) { size = next; Dock.previewSetting("size", size) }
+            }
+            onExited: overGap = false
+            onReleased: Dock.commitSetting("size", size)
+            onCanceled: Dock.endPreview()
+            Accessible.role: Accessible.Slider
+            Accessible.name: qsTr("Dock size")
+            Accessible.description: qsTr("%1 pixels. Drag the space between two sections, or use Customise the dock").arg(Dock.sizePx)
+            Accessible.onIncreaseAction: step(2)
+            Accessible.onDecreaseAction: step(-2)
+        }
         // one strip (dividers, gaps)
         DockGlass { visible: !root.pills && !root.cells; anchors.fill: parent }
         // one pill per zone (glass, content, islands and KWin blur stay locked together with no split jump)
         Repeater {
-            model: root.pills ? Dock.zoneRects : []
+            model: root.pills ? Dock.zoneRects.length : 0
             delegate: DockGlass {
-                required property var modelData
+                required property int index
+                readonly property var modelData: Dock.zoneRects[index] || ({ zone: "", x: 0, y: 0, width: 0, height: 0 })
+                // while customising, sections slide to make room, under the one in the hand
+                z: root.editOffsetX(modelData.zone) !== 0 || root.editOffsetY(modelData.zone) !== 0 ? 1 : 0
+                Behavior on x { enabled: Dock.editing && !Theme.reduceMotion && root.editOffsetX(modelData.zone) === 0; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                Behavior on y { enabled: Dock.editing && !Theme.reduceMotion && root.editOffsetY(modelData.zone) === 0; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
                 readonly property bool isPillZone: modelData.zone === "pill"
                 objectName: "dock-zone:" + modelData.zone
                 x: modelData.x; y: modelData.y; width: modelData.width; height: modelData.height
@@ -150,8 +209,8 @@ Item {
                     NumberAnimation { duration: 350; easing.type: Easing.OutBack; easing.overshoot: 1.5 }
                 }
                 transform: Translate {
-                    x: Dock.position === "left" ? islandLift : Dock.position === "right" ? -islandLift : 0
-                    y: Dock.position === "bottom" ? -islandLift : 0
+                    x: (Dock.position === "left" ? islandLift : Dock.position === "right" ? -islandLift : 0) + root.editOffsetX(modelData.zone)
+                    y: (Dock.position === "bottom" ? -islandLift : 0) + root.editOffsetY(modelData.zone)
                 }
             }
         }
@@ -173,6 +232,7 @@ Item {
             id: itemsLayer
             z: 1
             anchors.fill: parent
+            enabled: !Dock.editing       // nothing starts and nothing opens while the dock is customised
             Repeater {
                 id: items
                 model: Dock.model
@@ -181,6 +241,13 @@ Item {
                     flowItem: itemsLayer
                 }
             }
+        }
+        Loader {
+            id: editLayer
+            z: 3
+            anchors.fill: parent
+            active: Dock.editing
+            sourceComponent: DockEditLayer {}
         }
     }
 }

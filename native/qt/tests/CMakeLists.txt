@@ -68,3 +68,7 @@ add_test(NAME apps-drop-shell-env
          COMMAND ${CMAKE_COMMAND}
                  "-DFILES=${CMAKE_CURRENT_SOURCE_DIR}/../taosqt/qmlapp.cpp;${CMAKE_CURRENT_SOURCE_DIR}/../../apps/settings/src/main.cpp"
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/check_apps_drop_shell_env.cmake)
+
+# Standalone app builds (Activity, Settings) pull this folder in without building it: they leave out this label.
+get_property(foundation_tests DIRECTORY PROPERTY TESTS)
+set_tests_properties(${foundation_tests} PROPERTIES LABELS foundation)
