@@ -13,3 +13,5 @@
 
 - Known limits, all from the controller: saving a channel does not start it; no last problem is
   recorded and there is no test; only an administrator can save a token or set a secret field; a replaced token stays in Secrets.
+  A kind that needs a new secret is therefore closed to a member; their page says
+  "Only an administrator can set this".

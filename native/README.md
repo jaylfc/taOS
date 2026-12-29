@@ -232,6 +232,12 @@ The Machines page, reached with the same segmented control, lists each cluster m
 
 Covered by `apps_tst_cluster_logic`, `apps_tst_cluster_ui` and `apps_tst_cluster_touch`.
 
+## Channels
+
+The native Channels app (`apps/channels`, `taos-channels`) is where an agent's channels are looked after. Its engine (`ChannelsEngine`) holds the rows, the form of each kind and every change. A token typed there is saved as a secret and the channel holds its name; no secret value goes back to the window. `apps/PARITY-channels.md` lists what it matches and what the controller does not do.
+
+Tests: `ctest -R channels`, against `apps/channels/tests/fake_channels_controller.py`; pictures: `apps/channels/tests/shots.sh <build> <out>`.
+
 ## Controller behaviours the typed API accounts for
 
 * `GET /api/notifications` returns every pinned grant row plus at most 20
