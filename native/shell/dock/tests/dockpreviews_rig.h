@@ -172,6 +172,7 @@ struct PreviewRig {
         saver->set(false, service);
         shot->refuse = false;
         shot->delayMs = 0;
+        shot->cut = 0;
         setConfig("\"previewDelay\":120");
         setWindows(usual());
         QTest::qWait(80);

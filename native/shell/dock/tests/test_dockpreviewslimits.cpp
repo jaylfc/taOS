@@ -96,6 +96,20 @@ private slots:
         QTRY_VERIFY(watch.locked());
         QTRY_VERIFY_WITH_TIMEOUT(!watch.locked(), 3000);   // GetActive still says no: the lock failed
     }
+    // KWin 6.3.6 writes through a buffer it does not flush onto a full pipe, so the last bytes (16 KiB at most) of
+    // a picture can be lost. The rows that came are the picture; a picture that lost more than that is none.
+    void aPictureThatLostItsLastRowsIsStillShown() {
+        shot->cut = 4 * 960 * 4;   // four rows of the 960 wide picture
+        openOn(QStringLiteral("foot"));
+        QTRY_COMPARE_WITH_TIMEOUT(previews->pictures().size(), 3, 5000);
+    }
+    void aPictureCutShorterThanThatIsNone() {
+        shot->cut = 200 * 960 * 4;
+        openOn(QStringLiteral("foot"));
+        QTest::qWait(800);
+        QCOMPARE(shot->asked.size(), 3);
+        QVERIFY(previews->pictures().isEmpty());
+    }
     void anUnknownLockStateAsksForNoPicture() {
         QVERIFY(service.unregisterService(QStringLiteral("org.freedesktop.ScreenSaver")));
         QTest::qWait(200);

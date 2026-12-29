@@ -17,6 +17,9 @@ namespace {
 
 constexpr int kCallMs = 3000, kReadMs = 3000;
 constexpr int kMaxSide = 16384;
+// KWin 6.3.6 writes the pixels through a 16 KiB buffer onto a non-blocking pipe and loses what is left in it when the
+// pipe is full at the end: the last rows of a picture then never come.
+constexpr qint64 kMayBeLost = 16384;
 constexpr qint64 kMaxBytes = 256 * 1024 * 1024;
 
 // Exactly `n` bytes, or false after `kReadMs` without them.
@@ -49,10 +52,14 @@ QImage fromPipe(int fd, int w, int h, int stride, int format) {
     if (full.isNull() || full.depth() != 32 || stride < w * 4) return {};
     QByteArray row(stride, Qt::Uninitialized);
     for (int y = 0; y < h; ++y) {
-        if (!readAll(fd, row.data(), stride)) return {};
+        if (!readAll(fd, row.data(), stride)) {
+            if (y <= h / 2 || qint64(h - y) * stride > kMayBeLost + stride) return {};
+            full = full.copy(0, 0, w, y);   // the rows that came are the picture
+            break;
+        }
         memcpy(full.scanLine(y), row.constData(), size_t(w) * 4);
     }
-    const QImage small = w > kMaxWidth || h > kMaxHeight
+    const QImage small = w > kMaxWidth || full.height() > kMaxHeight
         ? full.scaled(kMaxWidth, kMaxHeight, Qt::KeepAspectRatio, Qt::SmoothTransformation) : full;
     return anything(small) ? small : QImage();
 }
