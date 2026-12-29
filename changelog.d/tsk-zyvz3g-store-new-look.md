@@ -32,7 +32,9 @@
 - Store (web): "See all" under Popular shows everything the shelf showed (the shelf now lists apps only), and going back from a page opened with "Look closer" returns the focus to that row.
 - Store (web): an app you just installed or removed keeps its new state when a list asked for earlier arrives late, and an older list no longer replaces a newer one.
 - Store (web): the warning about a theme that could not be saved, and its Apply, are still there after you look at another page; an older Apply that fails late no longer replaces it.
-- Store (web): the side column names the machine that Get installs on for the page you are on, and a filter you set while the Store was still loading is not put back.
+- Store (web): the side column names the machine that Get installs on for the page you are on (on an app's page the one picked there; on Studios and Themes the controller), and a filter you set while the Store was still loading is not put back.
 - Store (web): a late answer no longer replaces the one "Try again" brought.
 - Store (web), phone: after "Clear" in the device filter, Escape still closes the sheet.
 - Store (web): installing a framework whose base image is already there no longer keeps asking about a download; after a minute without news it stops.
+- Store (web): where an app runs is no longer filled in from an answer asked before you installed or removed it.
+- Store (web): a picture from the web that you chose for a theme comes back when you return to that theme, as long as the page has not been reloaded meanwhile.

@@ -1,9 +1,10 @@
 import { Server } from "lucide-react";
 import { SideItem, SideList } from "@/components/look";
 import { SECTIONS, inSection, type SectionId } from "./sections";
+import { useInstallEngine } from "./install-engine";
 import type { CatalogApp, InstallTarget } from "./types";
 
-export function StoreSide({ apps, current, query, onQuery, onGoto, controller, target, offline }: {
+export function StoreSide({ apps, current, query, onQuery, onGoto, controller, target, page, targets, offline }: {
   apps: CatalogApp[];
   current: SectionId;
   query: string;
@@ -12,10 +13,15 @@ export function StoreSide({ apps, current, query, onQuery, onGoto, controller, t
   controller: InstallTarget | undefined;
   /** Where Get installs on the page that is shown. */
   target: InstallTarget | undefined;
+  /** The app's page that is open: the machine picked there counts. */
+  page: { id: string; target: string } | null;
+  targets: InstallTarget[];
   offline: boolean;
 }) {
   const state = offline ? "Cannot reach the controller" : "Installs go here";
-  const machine = offline ? controller : target ?? controller;
+  const engine = useInstallEngine();
+  const onPage = page && targets.find((t) => t.name === (engine.choice(page.id).target ?? page.target));
+  const machine = offline ? controller : onPage || (target ?? controller);
   const name = machine?.friendly_name ?? machine?.label ?? "Controller";
   // With no answer the counts would be of the built-in list, not of this house.
   const count = (id: SectionId) => (offline || id === "discover" ? undefined : apps.filter((a) => inSection(a, id)).length);

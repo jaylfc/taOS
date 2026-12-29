@@ -81,8 +81,10 @@ export function StoreShell(props: StoreProps & { phone?: boolean }) {
   // a phone's Discover is filtered too, so one chosen device is where Get installs
   const discoverTarget = phone && only ? only : first;
 
-  // the machine the footer names: a search on Discover shows a list
-  const goesTo = section === "discover" && !query.trim() ? discoverTarget : listTarget;
+  // The machine the footer names, for the page on show (a search shows a list).
+  // Studios and themes are the controller's own, whatever the filter says.
+  const goesTo = query.trim() || (section !== "discover" && section !== "studios" && section !== "themes") ? listTarget
+    : section === "discover" ? discoverTarget : first;
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     // dialogs and menus sit outside this box and deal with their own Escape
@@ -101,7 +103,7 @@ export function StoreShell(props: StoreProps & { phone?: boolean }) {
       <StoreContext.Provider value={info}>
         <div onKeyDown={onKeyDown} className="@container relative flex h-full overflow-hidden bg-shell-bg text-shell-text">
           {!phone && (
-            <StoreSide apps={apps} current={section} query={query} onQuery={search} onGoto={goto} controller={installTargets[0]} target={installTargets.find((t) => t.name === goesTo)} offline={offline} />
+            <StoreSide apps={apps} current={section} query={query} onQuery={search} onGoto={goto} controller={installTargets[0]} target={installTargets.find((t) => t.name === goesTo)} page={opened && detail ? opened : null} targets={installTargets} offline={offline} />
           )}
           <div className="flex min-w-0 flex-1 flex-col">
             {phone && !detail && (
