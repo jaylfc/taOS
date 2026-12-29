@@ -13,7 +13,7 @@ Security release cut from beta.64.
 
 ### Security
 
-- Household members and agent tokens can no longer connect or disconnect chat bots, install or change apps, or use the taOS Agent chat and its shell rules. These are administrator actions. On a single-password install the signed-in owner keeps them, and can read notifications and dashboard activity again.
+- Connecting or disconnecting a chat bot needs the owner of that agent or an administrator. Household members and agent tokens can no longer install or change apps, or use the taOS Agent chat and its shell rules; these are administrator actions. On a single-password install the signed-in owner keeps them, and can read notifications and dashboard activity again.
 - An agent token can no longer approve or deny a request for more access, or answer a card in Decisions. A grant on a project is approved only by the project's owner or an administrator. Pairing a new taOSc device is approved from a signed-in screen.
 - The live chat connection now follows the same membership rule as the rest of chat. Only the author or an administrator can delete a message there.
 - Agent tokens can no longer use Mail, including `taosctl mail` run with an agent's token. A grant for agents will come separately.
