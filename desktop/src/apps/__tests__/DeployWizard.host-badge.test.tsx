@@ -169,7 +169,7 @@ async function advanceToModelSummary() {
   fireEvent.click(screen.getByRole("button", { name: /next/i }));
 
   // Step 3: ModelPickerFlow auto-selects the worker model → summary card
-  await waitFor(() => screen.getByText("Selected Model"));
+  await waitFor(() => screen.getByRole("group", { name: "Selected Model" }));
 }
 
 describe("DeployWizard — host badge (#760)", () => {
@@ -198,17 +198,17 @@ describe("DeployWizard — host badge (#760)", () => {
 
     // Step 3 → 4 (Memory)
     fireEvent.click(screen.getByRole("button", { name: /next/i }));
-    await waitFor(() => screen.getByText("Memory Mode"));
+    await waitFor(() => screen.getByRole("group", { name: "Memory mode" }));
     // Step 4 → 5 (Permissions)
     fireEvent.click(screen.getByRole("button", { name: /next/i }));
     // Step 5 → 6 (Failure Policy)
     await waitFor(() => screen.getByRole("button", { name: /next/i }));
     fireEvent.click(screen.getByRole("button", { name: /next/i }));
     // Step 6 → 7 (Review)
-    await waitFor(() => screen.getByText("Worker Failure Policy"));
+    await waitFor(() => screen.getByRole("group", { name: "Worker Failure Policy" }));
     fireEvent.click(screen.getByRole("button", { name: /next/i }));
 
-    await waitFor(() => screen.getByText("Review Configuration"));
+    await waitFor(() => screen.getByRole("group", { name: "Review Configuration" }));
     expect(screen.getByRole("img", { name: "Hosted on gpu-box" })).toBeTruthy();
   });
 });

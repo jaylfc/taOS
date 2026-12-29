@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
-import { Wrench, Check, Loader2, Info } from "lucide-react";
+import { Wrench, Loader2, Info } from "lucide-react";
+import { GroupCard, Toggle } from "@/components/look";
+import { HEADING, QUIET_TEXT } from "./agents/look";
 
 interface Skill {
   id: string;
@@ -14,17 +16,6 @@ interface Props {
   agentId: string;
   framework: string;
 }
-
-const CATEGORY_COLORS: Record<string, string> = {
-  search: "bg-blue-500/20 text-blue-400",
-  files: "bg-amber-500/20 text-amber-400",
-  code: "bg-slate-500/20 text-slate-400",
-  media: "bg-pink-500/20 text-pink-400",
-  browser: "bg-cyan-500/20 text-cyan-400",
-  data: "bg-emerald-500/20 text-emerald-400",
-  comms: "bg-cyan-500/20 text-cyan-400",
-  system: "bg-slate-500/20 text-slate-400",
-};
 
 export function AgentSkillsPanel({ agentId, framework }: Props) {
   const [allSkills, setAllSkills] = useState<Skill[]>([]);
@@ -95,49 +86,40 @@ export function AgentSkillsPanel({ agentId, framework }: Props) {
     const level = getLevel(skill);
     const isBusy = busy.has(skill.id);
     return (
-      <div
-        key={skill.id}
-        className={`flex items-start gap-3 p-3 rounded-xl border border-white/5 bg-white/[0.02] hover:bg-white/[0.04] transition-colors ${isGreyed ? "opacity-40" : ""}`}
-      >
-        <div className="w-8 h-8 rounded-lg bg-white/5 flex items-center justify-center shrink-0">
-          <Wrench size={14} className="text-shell-text-secondary" />
-        </div>
+      <div key={skill.id} className="flex w-full min-w-0 items-center gap-3">
+        <Wrench size={16} aria-hidden="true" className={`shrink-0 ${QUIET_TEXT}`} />
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 mb-1">
+          <div className="mb-1 flex flex-wrap items-center gap-2">
             <span className="text-sm font-medium text-shell-text">{skill.name}</span>
-            <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${CATEGORY_COLORS[skill.category] ?? "bg-white/10 text-white/60"}`}>
+            <span className={`rounded-full bg-shell-surface-active px-2 py-0.5 text-xs ${QUIET_TEXT}`}>
               {skill.category}
             </span>
             {!isGreyed && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/5 text-white/50">
+              <span className={`rounded-full bg-shell-surface-active px-2 py-0.5 text-xs ${QUIET_TEXT}`}>
                 {level}
               </span>
             )}
           </div>
           <p className="text-xs text-shell-text-secondary">{skill.description}</p>
           {isGreyed && (
-            <p className="text-[10px] text-shell-text-tertiary mt-1 italic">
+            <p className="text-xs text-shell-text-tertiary mt-1 italic">
               Not supported by {framework}
             </p>
           )}
           {skill.requires_services && skill.requires_services.length > 0 && (
-            <div className="flex items-center gap-1 mt-1 text-[10px] text-shell-text-tertiary">
+            <div className="flex items-center gap-1 mt-1 text-xs text-shell-text-tertiary">
               <Info size={10} />
               <span>Requires: {skill.requires_services.join(", ")}</span>
             </div>
           )}
         </div>
         {!isGreyed && (
-          <button
-            onClick={() => toggle(skill, !isEnabled)}
+          <Toggle
+            label={isEnabled ? "Disable skill" : "Enable skill"}
+            checked={isEnabled}
+            onChange={() => toggle(skill, !isEnabled)}
             disabled={isBusy}
-            className={`relative w-10 h-6 rounded-full transition-colors ${isEnabled ? "bg-accent" : "bg-white/10"} disabled:opacity-50`}
-            aria-label={isEnabled ? "Disable skill" : "Enable skill"}
-          >
-            <div
-              className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${isEnabled ? "translate-x-4" : "translate-x-0.5"}`}
-            />
-          </button>
+          />
         )}
       </div>
     );
@@ -146,36 +128,29 @@ export function AgentSkillsPanel({ agentId, framework }: Props) {
   return (
     <div className="flex flex-col gap-4 p-4 overflow-y-auto h-full">
       {enabled.length > 0 && (
-        <section>
-          <h3 className="text-[10px] font-semibold uppercase tracking-wider text-shell-text-tertiary mb-2 flex items-center gap-1.5">
-            <Check size={12} className="text-emerald-400" />
-            Enabled ({enabled.length})
-          </h3>
-          <div className="flex flex-col gap-2">
+        <section className="flex flex-col gap-2">
+          <h3 className={HEADING}>Enabled ({enabled.length})</h3>
+          <GroupCard label="Enabled skills">
             {enabled.map(s => renderSkill(s, true))}
-          </div>
+          </GroupCard>
         </section>
       )}
 
       {available.length > 0 && (
-        <section>
-          <h3 className="text-[10px] font-semibold uppercase tracking-wider text-shell-text-tertiary mb-2">
-            Available ({available.length})
-          </h3>
-          <div className="flex flex-col gap-2">
+        <section className="flex flex-col gap-2">
+          <h3 className={HEADING}>Available ({available.length})</h3>
+          <GroupCard label="Available skills">
             {available.map(s => renderSkill(s, false))}
-          </div>
+          </GroupCard>
         </section>
       )}
 
       {incompatible.length > 0 && (
-        <section>
-          <h3 className="text-[10px] font-semibold uppercase tracking-wider text-shell-text-tertiary mb-2">
-            Incompatible ({incompatible.length})
-          </h3>
-          <div className="flex flex-col gap-2">
+        <section className="flex flex-col gap-2">
+          <h3 className={HEADING}>Incompatible ({incompatible.length})</h3>
+          <GroupCard label="Incompatible skills">
             {incompatible.map(s => renderSkill(s, false, true))}
-          </div>
+          </GroupCard>
         </section>
       )}
 

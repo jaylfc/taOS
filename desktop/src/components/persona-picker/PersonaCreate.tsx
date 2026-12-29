@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { PillButton, Toggle } from "@/components/look";
+import { AREA, FIELD, HEADING } from "@/apps/agents/look";
 import type { PersonaSelection } from "./types";
 
 export function PersonaCreate({ onSelect }: { onSelect: (s: PersonaSelection) => void }) {
@@ -10,45 +12,43 @@ export function PersonaCreate({ onSelect }: { onSelect: (s: PersonaSelection) =>
   return (
     <div className="flex flex-col gap-3">
       <label className="flex flex-col gap-1">
-        <span className="text-xs uppercase opacity-60">Soul (identity)</span>
+        <span className={HEADING}>Soul (identity)</span>
         <textarea
           aria-label="Soul (identity)"
           value={soul}
           onChange={(e) => setSoul(e.target.value)}
           rows={6}
-          className="rounded border border-white/20 bg-white/5 px-2 py-1 font-mono text-sm focus:outline-none focus:ring-1 focus:ring-blue-400"
+          className={`${AREA} font-mono`}
           placeholder="You are…"
         />
       </label>
       <label className="flex flex-col gap-1">
-        <span className="text-xs uppercase opacity-60">Agent.md (operational rules)</span>
+        <span className={HEADING}>Agent.md (operational rules)</span>
         <textarea
           aria-label="Agent.md (operational rules)"
           value={agentMd}
           onChange={(e) => setAgentMd(e.target.value)}
           rows={5}
-          className="rounded border border-white/20 bg-white/5 px-2 py-1 font-mono text-sm focus:outline-none focus:ring-1 focus:ring-blue-400"
+          className={`${AREA} font-mono`}
           placeholder="Guardrails, project context, tool guidance…"
         />
       </label>
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={save}
-          onChange={(e) => setSave(e.target.checked)}
-        />
-        Save to my persona library for reuse
-      </label>
+      <div className="flex items-center justify-between gap-3 text-sm">
+        <span>Save to my persona library for reuse</span>
+        <Toggle label="Save to my persona library for reuse" checked={save} onChange={setSave} />
+      </div>
       {save && (
         <input
           aria-label="Persona library name"
           value={saveName}
           onChange={(e) => setSaveName(e.target.value)}
           placeholder="Name for your library entry"
-          className="rounded border border-white/20 bg-white/5 px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400"
+          className={FIELD}
         />
       )}
-      <button
+      <PillButton
+        variant="primary"
+        className="self-start"
         disabled={!soul.trim() && !agentMd.trim()}
         onClick={() =>
           onSelect({
@@ -58,10 +58,9 @@ export function PersonaCreate({ onSelect }: { onSelect: (s: PersonaSelection) =>
             save_to_library: save ? { name: saveName || "Untitled" } : undefined,
           })
         }
-        className="self-start rounded bg-blue-600 px-3 py-1.5 text-sm font-medium hover:bg-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:opacity-50"
       >
         Use this persona
-      </button>
+      </PillButton>
     </div>
   );
 }

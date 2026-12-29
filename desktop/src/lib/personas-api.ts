@@ -12,7 +12,11 @@ export async function fetchLibrary(opts: {
   if (opts.limit) qs.set("limit", String(opts.limit));
   if (opts.offset) qs.set("offset", String(opts.offset));
   const res = await fetch(`/api/personas/library?${qs}`);
-  const j = await res.json();
+  const j = await res.json().catch(() => null);
+  if (!res.ok || !Array.isArray(j?.personas)) {
+    const said = typeof j?.error === "string" ? `${j.error} ` : "";
+    throw new Error(`${said}The personas could not be loaded.`);
+  }
   return j.personas as PersonaSummary[];
 }
 

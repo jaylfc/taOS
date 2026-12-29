@@ -1041,10 +1041,10 @@ describe("RegistryPanel project grants", () => {
     ).toBeInTheDocument();
   }, 10_000);
 
+  const confirmRevoke = () => act(async () => screen.getByRole("button", { name: "Revoke" }).click());
   it("revokes one named scope on one project and reloads the panel", async () => {
     const mockFetch = makeGrantsFetch([projectGrant]);
     vi.stubGlobal("fetch", mockFetch);
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
 
     render(<RegistryPanel />);
     const toggle = screen.getByRole("button", { name: /agent registry/i });
@@ -1060,8 +1060,8 @@ describe("RegistryPanel project grants", () => {
     await act(async () => {
       revokeBtn.click();
     });
+    await confirmRevoke();
 
-    expect(confirmSpy).toHaveBeenCalled();
     const revokeCalls = mockFetch.mock.calls.filter((c: unknown[]) =>
       String(c[0]).includes("/members/revoke-agent"),
     );
@@ -1139,7 +1139,6 @@ describe("RegistryPanel project grants", () => {
         revoke: { ok: false, status: 403, body: { detail: "forbidden" } },
       }),
     );
-    vi.spyOn(window, "confirm").mockReturnValue(true);
 
     render(<RegistryPanel />);
     const toggle = screen.getByRole("button", { name: /agent registry/i });
@@ -1155,6 +1154,7 @@ describe("RegistryPanel project grants", () => {
     await act(async () => {
       revokeBtn.click();
     });
+    await confirmRevoke();
 
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent("forbidden");
@@ -1179,7 +1179,6 @@ describe("RegistryPanel project grants", () => {
       return baseFetch(url, init);
     });
     vi.stubGlobal("fetch", mockFetch);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
 
     render(<RegistryPanel />);
     const toggle = screen.getByRole("button", { name: /agent registry/i });
@@ -1198,6 +1197,7 @@ describe("RegistryPanel project grants", () => {
     await act(async () => {
       btnA.click();
     });
+    await confirmRevoke();
 
     expect(btnA).toBeDisabled();
     expect(btnB).toBeEnabled();

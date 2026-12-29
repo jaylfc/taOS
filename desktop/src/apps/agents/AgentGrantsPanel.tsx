@@ -167,7 +167,7 @@ export function AgentGrantsPanel({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-shell-bg-deep/70 p-4"
       onClick={onClose}
     >
       <div
@@ -175,16 +175,16 @@ export function AgentGrantsPanel({
         role="dialog"
         aria-modal="true"
         aria-label={`Manage grants for ${agentLabel(target)}`}
-        className="relative bg-zinc-900 rounded-md shadow-xl border border-white/10 w-[560px] max-w-full max-h-[80vh] flex flex-col"
+        className="relative bg-shell-bg text-shell-text rounded-3xl shadow-xl border border-shell-border w-[560px] max-w-full max-h-[80vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        <header className="flex items-center justify-between px-4 py-3 border-b border-white/10 shrink-0">
+        <header className="flex items-center justify-between px-4 py-3 border-b border-shell-border shrink-0">
           <h2 className="text-sm font-medium">Active grants for {agentLabel(target)}</h2>
           <button
             type="button"
             aria-label="Close grants"
             onClick={onClose}
-            className="p-1 rounded hover:bg-white/10 text-shell-text-secondary"
+            className="p-1 rounded hover:bg-shell-surface-active text-shell-text-secondary"
           >
             <X size={16} />
           </button>
@@ -192,7 +192,7 @@ export function AgentGrantsPanel({
 
         {error && (
           <div
-            className="mx-4 mt-3 px-3 py-2 rounded bg-red-500/10 border border-red-500/30 text-red-400 text-xs"
+            className="mx-4 mt-3 px-3 py-2 rounded bg-shell-danger/10 border border-shell-danger/30 text-[var(--color-shell-hue-red)] text-xs"
             role="alert"
           >
             {error}
@@ -210,10 +210,10 @@ export function AgentGrantsPanel({
                 <section
                   key={group.key}
                   aria-label={`Grants on ${group.label}`}
-                  className="rounded-md border border-white/10 p-3"
+                  className="rounded-[20px] bg-shell-surface p-3"
                 >
                   <div className="flex items-center justify-between mb-2 gap-2">
-                    <h3 className="text-xs font-medium uppercase tracking-wide text-shell-text-secondary truncate">
+                    <h3 className="truncate text-[13px] font-semibold text-shell-text/70">
                       {group.label}
                     </h3>
                     {!group.isGlobal && (
@@ -222,7 +222,7 @@ export function AgentGrantsPanel({
                         onClick={() => doRevoke(group.projectId!, [], `all:${group.key}`)}
                         disabled={busyKey !== null}
                         aria-label={`Revoke all on ${group.label}`}
-                        className="shrink-0 px-2 py-1 rounded bg-red-500/20 text-red-300 hover:bg-red-500/30 disabled:opacity-50 text-[11px]"
+                        className="shrink-0 px-2 py-1 rounded bg-shell-danger/20 text-[var(--color-shell-hue-red)] hover:bg-shell-danger/30 disabled:opacity-50 text-xs"
                       >
                         {busyKey === `all:${group.key}` ? "Revoking…" : "Revoke all"}
                       </button>
@@ -230,7 +230,7 @@ export function AgentGrantsPanel({
                   </div>
 
                   {group.isGlobal && (
-                    <p className="text-[10px] text-shell-text-tertiary mb-2">
+                    <p className="text-xs text-shell-text-tertiary mb-2">
                       Global scopes are not project-bound. Revoke via the registry&apos;s identity Revoke.
                     </p>
                   )}
@@ -241,7 +241,7 @@ export function AgentGrantsPanel({
                       return (
                         <li
                           key={scopeKey}
-                          className="flex items-center gap-1 bg-white/10 rounded px-2 py-0.5 text-[11px]"
+                          className="flex items-center gap-1 bg-shell-surface-active rounded px-2 py-0.5 text-xs"
                         >
                           <code>{g.scope}</code>
                           {!group.isGlobal && (
@@ -251,7 +251,7 @@ export function AgentGrantsPanel({
                               disabled={busyKey !== null}
                               aria-label={`Revoke ${g.scope}`}
                               title={`Revoke ${g.scope} on ${group.label}`}
-                              className="opacity-60 hover:opacity-100 hover:text-red-400 disabled:opacity-20 leading-none"
+                              className="opacity-60 hover:opacity-100 hover:text-[var(--color-shell-hue-red)] disabled:opacity-20 leading-none"
                             >
                               ×
                             </button>

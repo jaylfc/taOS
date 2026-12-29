@@ -2203,8 +2203,8 @@ therefore indistinguishable from a successful one, and a retry meant minting a
 duplicate request that pushed the agent closer to locking itself out. Agents
 should poll the list route rather than re-requesting a scope they cannot see.
 The desktop Agents app renders each active agent's pending requests inline
-(`PendingScopeRequests` in `desktop/src/apps/agents/RegistryPanel.tsx`, reusing
-the same `ConsentActions` Allow/Deny control the notification renders), so
+(Registry page, `PendingScopeRequests` in
+`desktop/src/apps/agents/registry/PendingScopeRequests.tsx`, reusing the same `ConsentActions` Allow/Deny control the notification renders), so
 approval no longer depends on an ephemeral toast. The Decisions app lists every
 pending scope request the caller may decide (`GET /api/agents/scope-requests?status=pending`)
 in a "Scope requests" section beside access requests (tsk-6ghcrv): each row
