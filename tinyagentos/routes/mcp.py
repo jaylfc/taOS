@@ -187,6 +187,10 @@ async def delete_permission(server_id: str, attachment_id: int, request: Request
 async def get_config(server_id: str, request: Request):
     store = request.app.state.mcp_store
     config = await store.get_config(server_id)
+    # An administrator edits this and saves it back, so only they get the
+    # environment values; everyone else gets the names.
+    if not getattr(request.state, "is_admin", False):
+        config = redact_config_env(config)
     return JSONResponse({"server_id": server_id, "config": config})
 
 

@@ -24,5 +24,9 @@ async def test_listing_redacts_environment_values(w):
         assert r.status_code == 200, who
         assert "ENV-VALUE" not in r.text, who
         assert r.json()["servers"][0]["config"]["env"] == {"API_KEY": "[redacted]"}
+    for who in ("alice", "alice_tok"):
+        r = await c[who].get("/api/mcp/servers/made-up/config")
+        assert r.status_code == 200 and "ENV-VALUE" not in r.text, who
+    assert "ENV-VALUE" in (await c["admin"].get("/api/mcp/servers/made-up/config")).text
     stored = await app.state.mcp_store.get_config("made-up")
     assert stored["env"] == {"API_KEY": "ENV-VALUE"}
