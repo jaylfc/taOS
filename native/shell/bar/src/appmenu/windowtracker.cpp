@@ -79,7 +79,8 @@ QList<TrackedWindow> WindowTracker::parse(const QByteArray &json, bool *ok) {
         w.pid = o.value(QStringLiteral("pid")).toInteger();
         w.focused = o.value(QStringLiteral("focused")).toBool();
         w.dialog = o.value(QStringLiteral("dialog")).toBool();
-        w.isPrivate = o.value(QStringLiteral("private")).toBool();
+        // "no_capture" is the bridge's name for a window that asks not to be captured (KWin's excludeFromCapture).
+        w.isPrivate = o.value(QStringLiteral("private")).toBool() || o.value(QStringLiteral("no_capture")).toBool();
         out.append(w);
         if (out.size() >= kMaxWindows) break;
     }

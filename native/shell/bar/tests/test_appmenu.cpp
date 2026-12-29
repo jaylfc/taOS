@@ -52,6 +52,13 @@ private slots:
         secret.insert(QStringLiteral("private"), true);
         r->show({secret});
         QTRY_COMPARE(r->menu->appName(), QString());
+        // The bridge's mark for a window that asks not to be captured.
+        r->show({win("a", "org.example.Writer", 11, true)});
+        QTRY_COMPARE(r->menu->appName(), QStringLiteral("Writer"));
+        secret = win("a", "org.example.Writer", 11, true);
+        secret.insert(QStringLiteral("no_capture"), true);
+        r->show({secret});
+        QTRY_COMPARE(r->menu->appName(), QString());
     }
     void pairingNeverGuesses() {
         QList<MenuRegistration> regs{{":1.1", "/a", 5, 1, 1000, {}}};
