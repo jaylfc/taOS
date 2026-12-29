@@ -90,30 +90,39 @@ export function useUpdates() {
   const savePrefs = useCallback((next: AutoUpdatePrefs) => saving.run("prefs", async () => {
     const prev = prefs;
     const merged = { ...fullPrefsRef.current, ...next };
+    // a read asked before this save says what was true before it
+    take("prefs")();
     setPrefs(next);
     const problem = await send(URLS.prefs, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(merged),
     });
+    // nor one asked while it ran
+    take("prefs")();
     setPrefsError(problem);
     if (problem) setPrefs(prev); // the true value again
-    else fullPrefsRef.current = merged;
-  }), [prefs, saving]);
+    else {
+      fullPrefsRef.current = merged;
+      setPrefs(next);
+    }
+  }), [prefs, saving, take]);
 
   const checkUpdates = async () => {
     setChecking(true);
     setStatus(null);
     setError(null);
+    // its place among the reads is when it was asked, not when it answers
+    const newest = take("info");
     try {
       const res = await fetch("/api/settings/update-check");
       if (res.ok) {
         const data = (await res.json()) as UpdateInfo;
-        // newer than a read still on its way
-        take("info")();
-        setInfo(data);
-        setFailed((now) => ({ ...now, info: false }));
-        setStatus(data.has_updates ? "A new version is available." : "You are up to date.");
+        if (newest()) {
+          setInfo(data);
+          setFailed((now) => ({ ...now, info: false }));
+          setStatus(data.has_updates ? "A new version is available." : "You are up to date.");
+        }
         // Clear any previous error on success
         setError(null);
       } else {

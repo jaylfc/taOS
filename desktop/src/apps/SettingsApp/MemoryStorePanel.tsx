@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2 } from "lucide-react";
 import { PillButton } from "@/components/look";
 import { Group, Loading, Problem, Row, Spot } from "./parts";
+import { useLatest } from "@/hooks/use-overlap";
 import { withCsrf } from "@/lib/csrf";
 
 interface StoreStatus {
@@ -46,11 +47,14 @@ export function MemoryStorePanel() {
     return () => { mounted.current = false; };
   }, []);
 
+  // polls overlap: an older answer must not bring a finished conversion back
+  const take = useLatest();
   const load = useCallback(async () => {
+    const newest = take();
     try {
       const res = await fetch("/api/memory-store", { credentials: "include" });
       const body = await res.json().catch(() => null);
-      if (!mounted.current) return;
+      if (!mounted.current || !newest()) return;
       if (!res.ok || !body || typeof body.converting !== "boolean") {
         setError("Could not load the memory store status.");
         return;
@@ -60,7 +64,7 @@ export function MemoryStorePanel() {
     } catch {
       if (mounted.current) setError("Could not reach taOS.");
     }
-  }, []);
+  }, [take]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -89,6 +93,8 @@ export function MemoryStorePanel() {
         setError("Approval is needed first. Open Decisions to approve it.");
       }
       setConfirming(false);
+      // what was asked before the conversion was taken on says nothing now
+      take()();
       await load();
     } catch {
       if (mounted.current) setError("Could not reach taOS.");

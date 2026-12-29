@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { PillButton, Toggle } from "@/components/look";
+import { useLatest } from "@/hooks/use-overlap";
 import { withCsrf } from "@/lib/csrf";
 import { formatSize, isPending, PLAIN_ERROR, POLL_MS, type OfflineModelData, type PanelError } from "./offline-model-types";
 import { Group, Loading, Problem, Row } from "./parts";
@@ -26,13 +27,16 @@ export function OfflineModelPanel() {
     return () => { mounted.current = false; };
   }, []);
 
+  // polls overlap, and a change makes what was asked before it old
+  const take = useLatest();
   const load = async (): Promise<OfflineModelData | null> => {
+    const newest = take();
     try {
       const res = await fetch("/api/system/offline-model", {
         credentials: "include",
       });
       const body = await res.json().catch(() => null);
-      if (!mounted.current) return null;
+      if (!mounted.current || !newest()) return null;
       if (
         !res.ok ||
         !body ||
@@ -91,6 +95,7 @@ export function OfflineModelPanel() {
         });
         return;
       }
+      take()();
       setData({ ...data, licence_accepted: true });
     } catch {
       if (mounted.current) setError({ message: "Could not reach taOS." });
@@ -120,6 +125,7 @@ export function OfflineModelPanel() {
         });
         return;
       }
+      take()();
       if (res.status === 202 || body.status === "starting") {
         // The controller keeps the start running; poll for progress.
         if (data) setData({ ...data, state: "starting" });

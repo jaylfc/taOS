@@ -2,7 +2,7 @@
  *  and leaving the page. */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ThemesPanel } from "../ThemesPanel";
-import { keepTheme, useThemeStore } from "@/stores/theme-store";
+import { builtinConfig, keepTheme, useThemeStore } from "@/stores/theme-store";
 
 const MINE = { theme_id: "mine", name: "Mine", config: { tokens: { "--color-accent": "rgb(1, 2, 3)" }, structure: {}, effects: [], requires: [] } };
 const root = document.documentElement;
@@ -134,5 +134,59 @@ describe("an installed theme is in use", () => {
     await open();
     expect(screen.getByRole("button", { name: "Preview taOS Indigo theme" })).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent(/previews wait/i);
+  });
+});
+
+const pickTile = (name: string) => press(`Preview ${name} theme`);
+const accent = () => root.style.getPropertyValue("--color-accent");
+
+describe("what is on the page is not always what was not saved", () => {
+  /** Keep Indigo, look at Mine while that is on its way, then the save fails. */
+  const failBehindAnotherPreview = async () => {
+    await open();
+    pickTile("taOS Indigo");
+    const indigo = accent();
+    press("Keep");
+    pickTile("Mine");
+    await saves[0]!.answer(403);
+    expect(accent()).toBe("rgb(1, 2, 3)");
+    return indigo;
+  };
+
+  it("choosing it again shows it, and Go back returns to the theme before", async () => {
+    const indigo = await failBehindAnotherPreview();
+    pickTile("taOS Indigo");
+    expect(accent()).toBe(indigo);
+    press("Revert");
+    expect(useThemeStore.getState().activeThemeId).toBe("graphite-dark");
+    // Graphite's own accent again: neither Indigo's nor the preview's
+    expect(accent()).toBe(builtinConfig("graphite-dark")!.tokens!["--color-accent"]);
+    expect(accent()).not.toBe(indigo);
+  });
+
+  it("back on the page, Keep shows what it keeps", async () => {
+    await open();
+    pickTile("taOS Indigo");
+    const indigo = accent();
+    press("Keep");
+    pickTile("Mine");
+    cleanup();
+    await saves[0]!.answer(403);
+    await open();
+    press("Keep");
+    expect(accent()).toBe(indigo);
+  });
+
+  it("back on the page, Go back returns to the theme before", async () => {
+    await open();
+    pickTile("taOS Indigo");
+    press("Keep");
+    pickTile("Mine");
+    cleanup();
+    await saves[0]!.answer(403);
+    await open();
+    press("Revert");
+    expect(useThemeStore.getState().activeThemeId).toBe("graphite-dark");
+    expect(accent()).not.toBe("rgb(1, 2, 3)");
   });
 });

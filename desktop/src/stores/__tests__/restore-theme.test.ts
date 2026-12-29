@@ -124,3 +124,17 @@ describe("restoreActiveTheme does not clobber the persisted wallpaper", () => {
     expect(useThemeStore.getState().wallpaperId).toBe("ocean");
   });
 });
+
+it("does not undo a theme chosen while the saved one was still being read", async () => {
+  let answer!: (res: Response) => void;
+  vi.spyOn(globalThis, "fetch").mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "PUT") return Promise.resolve(new Response("{}"));
+    if (String(input).includes("/api/preferences/themes")) return new Promise<Response>((done) => { answer = done; });
+    return Promise.resolve(new Response("[]"));
+  });
+  const restoring = restoreActiveTheme();
+  await keepTheme("indigo");
+  answer(new Response(JSON.stringify({ active_theme_id: "light" })));
+  await restoring;
+  expect(useThemeStore.getState().activeThemeId).toBe("indigo");
+});

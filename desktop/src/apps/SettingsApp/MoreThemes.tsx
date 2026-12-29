@@ -76,8 +76,9 @@ export function MoreThemes({ saving, previewId, onPreview }: { saving: ThemeSave
 
   const select = (theme: InstalledTheme) => {
     preview.current += 1;
-    // the one that was not saved is on the page already, and its way back with it
-    if (theme.theme_id !== failed?.id) {
+    // the one that was not saved keeps its way back
+    if (theme.theme_id === failed?.id) saving.showUnsaved();
+    else {
       if (failed) saving.clear();
       previewTheme(theme.config, inUse ?? EMPTY_CONFIG);
     }
@@ -100,6 +101,8 @@ export function MoreThemes({ saving, previewId, onPreview }: { saving: ThemeSave
   };
   const revert = () => {
     preview.current += 1;
+    // the bar may speak of a theme that another preview has covered since
+    if (failed && shown === failed.id) saving.showUnsaved();
     saving.clear();
     revertPreview();
     onPreview(null);

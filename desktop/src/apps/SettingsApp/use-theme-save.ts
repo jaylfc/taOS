@@ -1,4 +1,4 @@
-import { dismissUnsavedTheme, keepTheme, useUnsavedTheme } from "@/stores/theme-store";
+import { dismissUnsavedTheme, keepTheme, showUnsaved, useUnsavedTheme } from "@/stores/theme-store";
 import { parseColourThemeId } from "@/theme/colour-sets";
 
 export const NOT_SAVED =
@@ -12,5 +12,5 @@ export type ThemeSave = ReturnType<typeof useThemeSave>;
 export function useThemeSave() {
   const failed = useUnsavedTheme((s) => s.unsaved);
   const unsaved = failed ? (parseColourThemeId(failed.id) ? "colours" : "more") : null;
-  return { unsaved, failed, save: keepTheme, clear: dismissUnsavedTheme };
+  return { unsaved, failed, save: keepTheme, clear: dismissUnsavedTheme, showUnsaved };
 }
