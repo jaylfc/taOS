@@ -1347,9 +1347,6 @@ class WorkerAgent:
         # an earlier process.
         if claimed_path.exists():
             await self._recover_claimed_trigger(trigger_path, claimed_path)
-        # It ended, but only its name could say so: recover() reports it as failed.
-        ended_path = self._state_dir / update_requests.ENDED_FILE
-        ended_path.unlink(missing_ok=True)
         await update_requests.recover(self._state_dir)
         if not trigger_path.exists():
             return False
@@ -1404,7 +1401,6 @@ class WorkerAgent:
         # The update reached a terminal state. A cancellation skips this on
         # purpose, so shutting down mid-update resumes it on the next start.
         claimed_path.unlink(missing_ok=True)
-        ended_path.unlink(missing_ok=True)
         return True
 
     async def _recover_claimed_trigger(self, trigger_path: Path, claimed_path: Path) -> None:

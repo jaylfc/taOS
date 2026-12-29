@@ -31,6 +31,7 @@ WAITING_FILE = "update-trigger.waiting.json"
 CLAIMED_FILE = "update-trigger.claimed.json"
 #: The claimed trigger of an order that has ended, though its end could not be written.
 ENDED_FILE = "update-trigger.ended.json"
+LOST = "how the update ended could not be kept"
 #: One value per start of the worker: the controller sees a restart by it.
 BOOT = uuid.uuid4().hex
 
@@ -134,6 +135,8 @@ def finish(state_dir: Path, state: str, reason: str = "") -> None:
     a restart; one that has ended must not be."""
     state_dir, kept = Path(state_dir), _read(state_dir)
     if kept and kept.get("state") == ACCEPTED:
+        if (state_dir / ENDED_FILE).exists():   # it ended before this start of the worker
+            state, reason = "failed", LOST
         kept = _unsaved[state_dir] = {**kept, "state": state, "reason": reason[:500]}
         try:
             atomic_write_text(state_dir / REQUEST_FILE, json.dumps(kept))
@@ -142,6 +145,7 @@ def finish(state_dir: Path, state: str, reason: str = "") -> None:
                 durable_replace(state_dir / CLAIMED_FILE, state_dir / ENDED_FILE)
             raise
         del _unsaved[state_dir]
+        (state_dir / ENDED_FILE).unlink(missing_ok=True)
 
 
 def settled(state_dir: Path) -> bool:
@@ -158,6 +162,20 @@ def _left_open(state_dir: Path) -> dict | None:
     return None if (state_dir / TRIGGER_FILE).exists() or _under_way(state_dir) else kept
 
 
+def _keep_end(state_dir: Path) -> None:
+    """The last order has ended, but only the name of its trigger could say so."""
+    state_dir, kept = Path(state_dir), _read(state_dir)
+    if kept and kept.get("state") == ACCEPTED:
+        finish(state_dir, "failed", LOST)
+    elif state_dir in _unsaved:
+        try:
+            atomic_write_text(state_dir / REQUEST_FILE, json.dumps(kept))
+        except OSError:
+            return   # logged the first time; asked again every few seconds
+        del _unsaved[state_dir]
+    (state_dir / ENDED_FILE).unlink(missing_ok=True)
+
+
 def _recover(state_dir: Path) -> None:
     state_dir, kept = Path(state_dir), _left_open(state_dir)   # looked at again, behind every earlier write
     if kept is None:
@@ -166,7 +184,7 @@ def _recover(state_dir: Path) -> None:
         durable_replace(state_dir / WAITING_FILE, state_dir / TRIGGER_FILE)
         return
     if kept.get("started"):   # never run it a second time on a guess
-        finish(state_dir, "failed", "how the update ended could not be kept")
+        finish(state_dir, "failed", LOST)
         return
     logger.warning("update order %s was kept but not started; starting it now", kept["id"])
     _start(state_dir, kept)
@@ -200,5 +218,7 @@ async def settle(state_dir: Path, state: str, reason: str = "") -> None:
 async def recover(state_dir: Path) -> None:
     """Start an order that was kept, but whose trigger was never written. One that
     ran without leaving its end is reported as failed."""
+    if (Path(state_dir) / ENDED_FILE).exists():
+        await _write("how the update ended", _keep_end, state_dir)
     if _left_open(state_dir) is not None:   # asked every few seconds: nearly always there is none
         await _write("the saved order", _recover, state_dir)

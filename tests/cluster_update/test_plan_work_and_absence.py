@@ -234,7 +234,7 @@ async def test_draining_cannot_be_cancelled_during_the_update(farm_factory, repo
 
 
 @pytest.mark.parametrize("taken", [False, True])
-async def test_a_new_computer_under_an_old_name_never_gets_its_order(farm_factory, repo, taken):
+async def test_a_new_computer_under_an_old_name_never_gets_its_order(farm_factory, repo, monkeypatch, taken):
     """Removed during its update, then another computer is paired with the same name."""
     async with farm_factory(current=True) as farm:
         updates, manager = farm.app.state.cluster_updates, farm.app.state.cluster_manager
@@ -243,13 +243,21 @@ async def test_a_new_computer_under_an_old_name_never_gets_its_order(farm_factor
         order = await old.order()
         if taken:
             await old.take(order)
-        updates.interval = 3600   # the heartbeat must hold it back by itself, before the next look
-        await asyncio.sleep(0.1)
+        # The heartbeat must hold it back by itself: from here on no look of the loop is on its way.
+        looks, looked = [], runner.tick
+
+        async def no_look(_updates):
+            looks.append(1)
+
+        monkeypatch.setattr(runner, "tick", no_look)
+        while len(looks) < 2:
+            await asyncio.sleep(0.01)
         assert (await farm.client.delete("/api/cluster/workers/one")).status_code == 200
         new = await farm.worker("one")
         assert new.key != old.key
         assert await new.beat() is None and new.orders == []
-        await runner.tick(updates)
+        assert (await farm.row("one"))["state"] in ("updating", "finishing its work"), "nobody closed the row yet"
+        await looked(updates)
         row = await farm.row("one")
         assert row["state"] == "left out", row
         assert "one" not in manager.update_holds

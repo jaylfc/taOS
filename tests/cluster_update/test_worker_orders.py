@@ -235,6 +235,45 @@ async def test_a_stop_while_it_is_undone_does_not_run_it_again(agent, monkeypatc
         assert not list(agent._state_dir.glob("update-trigger*")), "nothing stands in the way of the next order"
 
 
+@pytest.mark.parametrize("first", ["the look for orders", "the check after the start"])
+async def test_an_ended_update_is_never_reported_as_a_success(agent, steps, monkeypatch, first):
+    """It failed, that could not be kept, and the worker stopped before the way
+    back: the marker is still there and the new version even runs well."""
+    assert await _hand_over(agent, order("b" * 40))
+    (agent._state_dir / TRIGGER).replace(agent._state_dir / "update-trigger.claimed.json")
+    su._write_update_marker(agent._state_dir, "tag", "a" * 40, "b" * 40)
+    _full_disk(monkeypatch)
+    await update_requests.settle(agent._state_dir, "failed", "restart")
+    monkeypatch.setattr(update_requests, "atomic_write_text", atomic_write_text)
+    update_requests._unsaved.clear()   # the restart
+
+    async def look():
+        await agent._check_update_trigger()
+
+    async def check():
+        await su.post_update_startup("http://controller.invalid:1", agent, agent._state_dir)
+
+    for step in (look, check) if first == "the look for orders" else (check, look):
+        await step()
+    assert update_requests.report(agent._state_dir)["request"]["state"] == "failed"
+    assert not (agent._state_dir / update_requests.ENDED_FILE).exists()
+
+
+async def test_an_end_that_could_not_be_kept_is_kept_when_there_is_room_again(agent, monkeypatch):
+    assert await _hand_over(agent, order())
+    (agent._state_dir / TRIGGER).replace(agent._state_dir / "update-trigger.claimed.json")
+    _full_disk(monkeypatch)
+    await update_requests.settle(agent._state_dir, "rollback", "why")
+    await update_requests.recover(agent._state_dir)   # still no room: said from memory
+    assert update_requests.report(agent._state_dir)["request"]["state"] == "rollback"
+    monkeypatch.setattr(update_requests, "atomic_write_text", atomic_write_text)
+    await update_requests.recover(agent._state_dir)
+    update_requests._unsaved.clear()
+    kept = update_requests.report(agent._state_dir)["request"]
+    assert (kept["state"], kept["reason"]) == ("rollback", "why")
+    assert not list(agent._state_dir.glob("update-trigger*"))
+
+
 # -- writing to disk -------------------------------------------------------------
 
 async def test_writes_leave_the_loop_alone_and_keep_their_order(agent, monkeypatch):
