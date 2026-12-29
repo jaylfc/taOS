@@ -8,7 +8,7 @@ export function ModelStep({ w }: { w: DeployWizardState }) {
   return (
             <div className="space-y-2">
               {selectedModel ? (
-                /* Summary card — shown after a model is picked */
+                /* Summary card, shown after a model is picked */
                 <div>
                   <span className="block text-xs text-shell-text-secondary mb-2">Selected Model</span>
                   <div className="px-4 py-3 rounded-lg border border-accent/30 bg-accent/5 flex items-start justify-between gap-2">
@@ -30,14 +30,14 @@ export function ModelStep({ w }: { w: DeployWizardState }) {
                   </div>
                 </div>
               ) : (
-                /* Tiered picker — source → provider → list */
+                /* Tiered picker, source → provider → list */
                 <>
                   {modelsLoaded && models.length === 0 && (
                     <div className="mb-3 px-3 py-2.5 rounded-lg border border-[var(--color-shell-hue-orange)]/20 bg-[var(--color-shell-hue-orange)]/5 flex items-start gap-2.5">
                       <span className="text-[var(--color-shell-hue-orange)] shrink-0 mt-0.5 text-xs leading-none">!</span>
                       <div className="flex-1 min-w-0">
                         <p className="text-xs text-shell-text-secondary">
-                          You haven't added a provider yet — models appear here once a provider is configured.
+                          You haven't added a provider yet, models appear here once a provider is configured.
                         </p>
                       </div>
                       <Button

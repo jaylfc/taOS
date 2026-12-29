@@ -110,7 +110,7 @@ export function PersonaTab({ agent, onUpdated }: PersonaTabProps) {
       {/* Swap persona modal */}
       {showPicker && (
         <div
-          className="fixed inset-0 bg-black/60 flex items-center justify-center z-50"
+          className="fixed inset-0 bg-shell-bg-deep/70 flex items-center justify-center z-50"
           onClick={() => { setPendingSelection(null); setShowPicker(false); }}
         >
           <div
@@ -135,7 +135,7 @@ export function PersonaTab({ agent, onUpdated }: PersonaTabProps) {
       {/* Confirmation dialog */}
       {pendingSelection && (
         <div
-          className="fixed inset-0 bg-black/70 flex items-center justify-center z-60"
+          className="fixed inset-0 bg-shell-bg-deep/70 flex items-center justify-center z-60"
           onClick={() => setPendingSelection(null)}
         >
           <div

@@ -20,7 +20,7 @@ export function useDeployCatalog(
   const [modelsRefreshing, setModelsRefreshing] = useState(false);
   const [modelsCachedAt, setModelsCachedAt] = useState<number>(0);
 
-  // KV cache quantization — split K / V / boundary controls.  Visible only
+  // KV cache quantization, split K / V / boundary controls.  Visible only
   // when the cluster advertises more than fp16 for the respective axis.
   // Fetched once when the wizard opens from /api/cluster/kv-quant-options.
   const [kvQuantOptions, setKvQuantOptions] = useState<KvQuantOptions>({

@@ -170,7 +170,7 @@ export function AssignAgentToProjectDialog({
       role="dialog"
       aria-modal="true"
       aria-label="Assign agent to project"
-      className="fixed inset-0 z-[10001] bg-black/50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-[10001] bg-shell-bg-deep/70 flex items-center justify-center p-4"
     >
       <form
         onSubmit={onSubmit}
@@ -228,7 +228,7 @@ export function AssignAgentToProjectDialog({
                   />
                   <span>{s.label}</span>
                   {s.disabled && s.hint && (
-                    <span className="text-[10px] text-shell-text/70">({s.hint})</span>
+                    <span className="text-xs text-shell-text/70">({s.hint})</span>
                   )}
                 </label>
               ))}
@@ -242,10 +242,10 @@ export function AssignAgentToProjectDialog({
                 <span>Lead</span>
               </label>
               {heldLoading && (
-                <p className="text-[10px] text-shell-text/70 mt-1">Loading current scopes…</p>
+                <p className="text-xs text-shell-text/70 mt-1">Loading current scopes…</p>
               )}
               {heldErr && (
-                <p className="text-[var(--color-shell-hue-red)] text-[10px] mt-1">
+                <p className="text-[var(--color-shell-hue-red)] text-xs mt-1">
                   Could not load this agent&apos;s current scopes ({heldErr}); assigning is
                   disabled, because a scope it already holds and does not see here would be
                   revoked. Reopen the dialog to retry.
@@ -261,7 +261,7 @@ export function AssignAgentToProjectDialog({
                     aria-label={`Scope ${s}`}
                   />
                   <span>{s}</span>
-                  <span className="text-[10px] text-shell-text/70">(current grant — kept)</span>
+                  <span className="text-xs text-shell-text/70">(current grant, kept)</span>
                 </label>
               ))}
             </fieldset>

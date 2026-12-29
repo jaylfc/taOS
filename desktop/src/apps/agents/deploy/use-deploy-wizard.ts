@@ -12,7 +12,7 @@ export const STEPS = ["Persona", "Name & Color", "Framework", "Model", "Memory",
 export function useDeployWizard(open: boolean, onClose: (deployed?: boolean) => void) {
   const [step, setStep] = useState(0);
 
-  // Step 0 — Persona
+  // Step 0, Persona
   const [persona, setPersona] = useState<PersonaSelection | null>(null);
 
   // Step 1
@@ -25,7 +25,7 @@ export function useDeployWizard(open: boolean, onClose: (deployed?: boolean) => 
   const [selectedFramework, setSelectedFramework] = useState<string>("");
   const [experimentalAcknowledged, setExperimentalAcknowledged] = useState(false);
 
-  // Dev mode — loaded from localStorage on mount, bypasses experimental click-through
+  // Dev mode, loaded from localStorage on mount, bypasses experimental click-through
   const [devMode, setDevMode] = useState(() => {
     try {
       return localStorage.getItem("taos-dev-mode") === "1";
@@ -35,7 +35,7 @@ export function useDeployWizard(open: boolean, onClose: (deployed?: boolean) => 
   });
   const [selectedModel, setSelectedModel] = useState<string>("");
 
-  // Advanced (no wizard step — defaults to unlimited)
+  // Advanced (no wizard step, defaults to unlimited)
   const [memory, setMemory] = useState("");
   const [cpus, setCpus] = useState("");
 
@@ -44,7 +44,7 @@ export function useDeployWizard(open: boolean, onClose: (deployed?: boolean) => 
     const app = getApp("providers");
     if (app) openWindow("providers", app.defaultSize);
   };
-  // Step 4 — Memory layer
+  // Step 4, Memory layer
   // null = no choice yet (show picker); "taosmd" = enabled; null plugin = skipped
   const [memoryPlugin, setMemoryPlugin] = useState<"taosmd" | null>("taosmd");
   const [memoryMode, setMemoryMode] = useState<"both" | "framework" | "taosmd">("both");
@@ -78,10 +78,10 @@ export function useDeployWizard(open: boolean, onClose: (deployed?: boolean) => 
     }
   }, [memoryMode]);
 
-  // Step 5 — Permissions
+  // Step 5, Permissions
   const [canReadUserMemory, setCanReadUserMemory] = useState(false);
 
-  // Step 6 — Worker failure policy
+  // Step 6, Worker failure policy
   const [onWorkerFailure, setOnWorkerFailure] = useState<"pause" | "fallback" | "escalate-immediately">("pause");
   const [fallbackModels, setFallbackModels] = useState<string[]>([]);
   const [fallbackModelOpen, setFallbackModelOpen] = useState(false);
@@ -157,7 +157,7 @@ export function useDeployWizard(open: boolean, onClose: (deployed?: boolean) => 
     }
     if (step === 2) return selectedFramework.length > 0;
     if (step === 3) return selectedModel.length > 0;
-    // Step 4 (Memory): always advanceable — user can skip
+    // Step 4 (Memory): always advanceable, user can skip
     if (step === 4) {
       // Block only while a setup task is actively running
       if (memorySetupTaskId && memorySetupState !== "done" && memorySetupState !== "failed") return false;

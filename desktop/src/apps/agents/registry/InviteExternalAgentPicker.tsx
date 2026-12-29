@@ -103,7 +103,7 @@ export function InviteExternalAgentPicker({
       role="dialog"
       aria-modal="true"
       aria-label="Invite external agent"
-      className="fixed inset-0 z-[10001] bg-black/50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-[10001] bg-shell-bg-deep/70 flex items-center justify-center p-4"
     >
       {result ? (
         <section
@@ -195,7 +195,7 @@ export function InviteExternalAgentPicker({
                 className="w-full mt-1 px-2 py-1 bg-shell-surface-active rounded"
                 aria-label="Project to invite into"
               >
-                <option value="">None — available in chat, assign to projects later</option>
+                <option value="">None, available in chat, assign to projects later</option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name || p.slug}

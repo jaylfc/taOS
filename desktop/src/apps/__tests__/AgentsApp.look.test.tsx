@@ -4,6 +4,7 @@ import { agent, serve, json } from "./agents-look.setup";
 
 vi.mock("@/hooks/use-is-mobile", () => ({ useIsMobile: vi.fn(() => false) }));
 vi.mock("@/lib/framework-api", () => ({ fetchLatestFrameworks: async () => ({}) }));
+vi.mock("@/components/persona-picker/PersonaPicker", () => ({ PersonaPicker: () => null }));
 
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { AgentsApp } from "../AgentsApp";

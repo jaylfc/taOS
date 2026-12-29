@@ -71,7 +71,7 @@ function PreBlock({ content, label }: { content: unknown; label: string }) {
   return (
     <div className="mt-2">
       <div className="flex items-center justify-between mb-0.5">
-        <p className="text-[10px] text-shell-text-tertiary uppercase tracking-wide">{label}</p>
+        <p className="text-xs text-shell-text-tertiary uppercase tracking-wide">{label}</p>
         <button
           onClick={(e) => { e.stopPropagation(); handleCopy(); }}
           aria-label={copied ? "Copied" : `Copy ${label.toLowerCase()}`}
@@ -80,7 +80,7 @@ function PreBlock({ content, label }: { content: unknown; label: string }) {
           {copied ? <Check size={10} /> : <Copy size={10} />}
         </button>
       </div>
-      <pre className="text-[10px] text-shell-text-secondary p-2 rounded bg-shell-bg-deep border border-shell-border overflow-x-auto select-text whitespace-pre-wrap break-all">
+      <pre className="text-xs text-shell-text-secondary p-2 rounded bg-shell-bg-deep border border-shell-border overflow-x-auto select-text whitespace-pre-wrap break-all">
         {text}
       </pre>
     </div>
@@ -181,10 +181,10 @@ export function AgentMessagesPanel({ agentName }: Props) {
                     {msg.from_agent} &rarr; {msg.to_agent}
                   </span>
                   <div className="flex items-center gap-2">
-                    <span className="text-[10px] text-shell-text-tertiary">
+                    <span className="text-xs text-shell-text-tertiary">
                       depth {msg.depth}
                     </span>
-                    <span className="text-[10px] text-shell-text-tertiary">
+                    <span className="text-xs text-shell-text-tertiary">
                       {formatTime(msg.created_at)}
                     </span>
                   </div>
@@ -198,7 +198,7 @@ export function AgentMessagesPanel({ agentName }: Props) {
                 </p>
                 {isOpen && msg.reasoning && (
                   <div className="mt-2">
-                    <p className="text-[10px] text-shell-text-tertiary uppercase tracking-wide mb-0.5">
+                    <p className="text-xs text-shell-text-tertiary uppercase tracking-wide mb-0.5">
                       Reasoning
                     </p>
                     <p className="text-xs text-shell-text-secondary pl-2 border-l border-shell-border whitespace-pre-wrap select-text">
@@ -224,7 +224,7 @@ export function AgentMessagesPanel({ agentName }: Props) {
       <div className="border-t border-shell-border p-3 space-y-2 bg-shell-surface/30 shrink-0">
         <div className="flex gap-2">
           <div className="flex-1">
-            <Label htmlFor="from-agent" className="text-[10px] mb-0.5 block">
+            <Label htmlFor="from-agent" className="text-xs mb-0.5 block">
               From
             </Label>
             <Input
@@ -236,7 +236,7 @@ export function AgentMessagesPanel({ agentName }: Props) {
           </div>
         </div>
         <div>
-          <Label htmlFor="msg-content" className="text-[10px] mb-0.5 block">
+          <Label htmlFor="msg-content" className="text-xs mb-0.5 block">
             Message
           </Label>
           <Textarea

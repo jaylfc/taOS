@@ -51,22 +51,22 @@ export function FrameworkStep({ w }: { w: DeployWizardState }) {
                               {fw.name}
                             </span>
                             {isBeta && (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[var(--color-shell-hue-orange)]/20 text-[var(--color-shell-hue-orange)] leading-none">
+                              <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-[var(--color-shell-hue-orange)]/20 text-[var(--color-shell-hue-orange)] leading-none">
                                 Beta
                               </span>
                             )}
                             {isExperimental && (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-shell-surface-active text-shell-text/70 leading-none">
+                              <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-shell-surface-active text-shell-text/70 leading-none">
                                 Experimental
                               </span>
                             )}
                              {isTested && (
-                               <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[var(--color-shell-hue-green)]/20 text-[var(--color-shell-hue-green)] leading-none">
+                               <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-[var(--color-shell-hue-green)]/20 text-[var(--color-shell-hue-green)] leading-none">
                                  Tested
                                </span>
                              )}
                              {recommendedFramework === fw.id && (
-                               <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[var(--color-shell-hue-green)]/20 text-[var(--color-shell-hue-green)] leading-none">
+                               <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-[var(--color-shell-hue-green)]/20 text-[var(--color-shell-hue-green)] leading-none">
                                  Recommended for this device
                                </span>
                              )}
@@ -93,7 +93,7 @@ export function FrameworkStep({ w }: { w: DeployWizardState }) {
                               target="_blank"
                               rel="noopener noreferrer"
                               onClick={(e) => e.stopPropagation()}
-                              className="inline-block mt-1 text-[10px] text-accent/70 hover:text-accent underline"
+                              className="inline-block mt-1 text-xs text-accent/70 hover:text-accent underline"
                             >
                               Tracking issue →
                             </a>
@@ -129,7 +129,7 @@ export function FrameworkStep({ w }: { w: DeployWizardState }) {
                       className="accent-accent"
                     />
                     <span className="text-xs text-shell-text-secondary">
-                      I understand — enable experimental frameworks
+                      I understand, enable experimental frameworks
                     </span>
                   </label>
                   <label

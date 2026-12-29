@@ -64,7 +64,7 @@ export function registryEntriesEqual(a: RegistryEntry[], b: RegistryEntry[]): bo
 }
 
 export function relativeTime(ts: string | null): string {
-  if (!ts) return "—";
+  if (!ts) return "unknown";
   const d = new Date(ts);
   if (isNaN(d.getTime())) return ts;
   const diff = Date.now() - d.getTime();

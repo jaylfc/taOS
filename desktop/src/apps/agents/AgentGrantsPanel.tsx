@@ -167,7 +167,7 @@ export function AgentGrantsPanel({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-shell-bg-deep/70 p-4"
       onClick={onClose}
     >
       <div
@@ -222,7 +222,7 @@ export function AgentGrantsPanel({
                         onClick={() => doRevoke(group.projectId!, [], `all:${group.key}`)}
                         disabled={busyKey !== null}
                         aria-label={`Revoke all on ${group.label}`}
-                        className="shrink-0 px-2 py-1 rounded bg-shell-danger/20 text-[var(--color-shell-hue-red)] hover:bg-shell-danger/30 disabled:opacity-50 text-[11px]"
+                        className="shrink-0 px-2 py-1 rounded bg-shell-danger/20 text-[var(--color-shell-hue-red)] hover:bg-shell-danger/30 disabled:opacity-50 text-xs"
                       >
                         {busyKey === `all:${group.key}` ? "Revoking…" : "Revoke all"}
                       </button>
@@ -230,7 +230,7 @@ export function AgentGrantsPanel({
                   </div>
 
                   {group.isGlobal && (
-                    <p className="text-[10px] text-shell-text-tertiary mb-2">
+                    <p className="text-xs text-shell-text-tertiary mb-2">
                       Global scopes are not project-bound. Revoke via the registry&apos;s identity Revoke.
                     </p>
                   )}
@@ -241,7 +241,7 @@ export function AgentGrantsPanel({
                       return (
                         <li
                           key={scopeKey}
-                          className="flex items-center gap-1 bg-shell-surface-active rounded px-2 py-0.5 text-[11px]"
+                          className="flex items-center gap-1 bg-shell-surface-active rounded px-2 py-0.5 text-xs"
                         >
                           <code>{g.scope}</code>
                           {!group.isGlobal && (

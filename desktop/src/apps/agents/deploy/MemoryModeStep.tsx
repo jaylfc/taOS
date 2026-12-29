@@ -31,7 +31,7 @@ export function MemoryModeStep({ w }: { w: DeployWizardState }) {
                       }`}
                     >
                       <div className="text-xs font-semibold">{label}</div>
-                      <p className="text-[10px] text-shell-text-tertiary leading-tight mt-0.5">{desc}</p>
+                      <p className="text-xs text-shell-text-tertiary leading-tight mt-0.5">{desc}</p>
                     </button>
                   );
                 })}

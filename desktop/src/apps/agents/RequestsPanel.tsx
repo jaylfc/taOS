@@ -103,7 +103,7 @@ export function RequestsPanel() {
             >
               {opt.label}
               {opt.value === "pending" && pendingCount > 0 && (
-                <span className="ml-1.5 inline-flex items-center justify-center rounded-full bg-[var(--color-shell-hue-orange)]/20 text-[var(--color-shell-hue-orange)] text-[10px] px-1.5 py-0.5 min-w-[18px]">
+                <span className="ml-1.5 inline-flex items-center justify-center rounded-full bg-[var(--color-shell-hue-orange)]/20 text-[var(--color-shell-hue-orange)] text-xs px-1.5 py-0.5 min-w-[18px]">
                   {pendingCount}
                 </span>
               )}
@@ -185,7 +185,7 @@ export function RequestsPanel() {
                           {req.agent_display_name || req.canonical_id}
                         </span>
                         <span
-                          className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                          className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
                             isPending
                               ? "bg-[var(--color-shell-hue-orange)]/20 text-[var(--color-shell-hue-orange)]"
                               : req.status === "accepted"
@@ -209,14 +209,14 @@ export function RequestsPanel() {
                           {req.requested_scopes.map((scope) => (
                             <code
                               key={scope}
-                              className="text-[10px] font-mono bg-shell-surface-active border border-shell-border rounded px-1.5 py-0.5 text-shell-text-secondary"
+                              className="text-xs font-mono bg-shell-surface-active border border-shell-border rounded px-1.5 py-0.5 text-shell-text-secondary"
                             >
                               {scope}
                             </code>
                           ))}
                         </div>
                       )}
-                      <div className="flex items-center gap-3 mt-1.5 text-[10px] text-shell-text-tertiary">
+                      <div className="flex items-center gap-3 mt-1.5 text-xs text-shell-text-tertiary">
                         <span>Requested {age}</span>
                         {!isPending && req.project_id && (
                           <span className="truncate">Project: {req.project_id}</span>

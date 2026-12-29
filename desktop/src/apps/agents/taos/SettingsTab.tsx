@@ -62,7 +62,7 @@ export function SettingsTab({ t }: { t: TaosAgentState }) {
                             {savedModelBadge(m)}
                             {isCurrent && (
                               <span
-                                className="bg-accent/50 text-blue-200 px-1.5 py-0.5 rounded text-[10px] leading-none"
+                                className="bg-accent/50 text-blue-200 px-1.5 py-0.5 rounded text-xs leading-none"
                                 aria-label="current primary model"
                               >
                                 current

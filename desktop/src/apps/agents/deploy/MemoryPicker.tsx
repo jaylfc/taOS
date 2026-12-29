@@ -61,7 +61,7 @@ export function MemoryPicker({
         </div>
       </div>
 
-      {/* Tier picker — only shown once device is selected */}
+      {/* Tier picker, only shown once device is selected */}
       {memoryDeviceId && (
         <div>
           <Label className="mb-1.5 block text-xs">Memory tier</Label>
@@ -83,12 +83,12 @@ export function MemoryPicker({
                   <div className="flex items-center gap-1 mb-0.5">
                     <span className="text-xs font-semibold">{info.label}</span>
                     {isRecommended && !selected && (
-                      <span className="px-1 py-0.5 rounded text-[9px] font-medium bg-[var(--color-shell-hue-green)]/20 text-[var(--color-shell-hue-green)] leading-none">
+                      <span className="px-1 py-0.5 rounded text-xs font-medium bg-[var(--color-shell-hue-green)]/20 text-[var(--color-shell-hue-green)] leading-none">
                         recommended
                       </span>
                     )}
                   </div>
-                  <p className="text-[10px] text-shell-text-tertiary leading-tight">{info.description}</p>
+                  <p className="text-xs text-shell-text-tertiary leading-tight">{info.description}</p>
                 </button>
               );
             })}

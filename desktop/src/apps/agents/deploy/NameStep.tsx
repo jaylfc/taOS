@@ -27,7 +27,7 @@ export function NameStep({ w }: { w: DeployWizardState }) {
                   return (
                     <>
                       <div className="text-xs opacity-60 mt-1">
-                        Slug: <code>{slug || "—"}</code>{" "}
+                        Slug: <code>{slug || "unknown"}</code>{" "}
                         {!slug && (
                           <span>
                             (this name has no Latin letters -- click "edit" to

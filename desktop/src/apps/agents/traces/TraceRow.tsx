@@ -41,23 +41,23 @@ export function TraceRow({
                     {kindLabel(evt)}
                   </span>
                   {evt.duration_ms !== null && (
-                    <span className="text-[10px] text-shell-text-tertiary shrink-0">
+                    <span className="text-xs text-shell-text-tertiary shrink-0">
                       {fmtMs(evt.duration_ms)}
                     </span>
                   )}
                   {evt.tokens_in !== null && (
-                    <span className="text-[10px] text-shell-text-tertiary shrink-0">
+                    <span className="text-xs text-shell-text-tertiary shrink-0">
                       {((evt.tokens_in ?? 0) + (evt.tokens_out ?? 0)).toLocaleString()}t
                     </span>
                   )}
                   {evt.cost_usd ? (
-                    <span className="text-[10px] text-shell-text-tertiary shrink-0">
+                    <span className="text-xs text-shell-text-tertiary shrink-0">
                       {fmtCost(evt.cost_usd)}
                     </span>
                   ) : null}
                   {auditVerdictRow && (
                     <span
-                      className={`text-[10px] px-1 rounded shrink-0 ${
+                      className={`text-xs px-1 rounded shrink-0 ${
                         auditVerdictRow === "pass"
                           ? "bg-[var(--color-shell-hue-green)]/20 text-[var(--color-shell-hue-green)]"
                           : auditVerdictRow === "warn"
@@ -68,7 +68,7 @@ export function TraceRow({
                       {auditVerdictRow}
                     </span>
                   )}
-                  <span className="text-[10px] text-shell-text-tertiary shrink-0">
+                  <span className="text-xs text-shell-text-tertiary shrink-0">
                     {fmtTime(evt.created_at)}
                   </span>
                   <button
@@ -82,7 +82,7 @@ export function TraceRow({
 
                 {/* Inline error */}
                 {evt.error && (
-                  <p className="mt-0.5 text-[10px] text-[var(--color-shell-hue-red)] truncate pl-4">
+                  <p className="mt-0.5 text-xs text-[var(--color-shell-hue-red)] truncate pl-4">
                     {evt.error}
                   </p>
                 )}
@@ -108,18 +108,18 @@ export function TraceRow({
                       <p className="text-xs text-shell-text-secondary">
                         {String((evt.payload as { event?: string }).event ?? "")}
                         {(evt.payload as { reason?: string }).reason
-                          ? ` — ${(evt.payload as { reason?: string }).reason}`
+                          ? `, ${(evt.payload as { reason?: string }).reason}`
                           : ""}
                       </p>
                     )}
                     {evt.kind === "reasoning_audit" &&
                       ((evt.payload as { flags?: string[] }).flags ?? []).map((f, i) => (
-                        <p key={i} className="text-[10px] text-[var(--color-shell-hue-orange)]">
+                        <p key={i} className="text-xs text-[var(--color-shell-hue-orange)]">
                           • {f}
                         </p>
                       ))}
                     {debug && (
-                      <pre className="text-[10px] text-shell-text-tertiary p-1.5 rounded bg-shell-bg-deep border border-shell-border overflow-x-auto max-h-40">
+                      <pre className="text-xs text-shell-text-tertiary p-1.5 rounded bg-shell-bg-deep border border-shell-border overflow-x-auto max-h-40">
                         {JSON.stringify(evt.payload, null, 2)}
                       </pre>
                     )}
@@ -130,14 +130,14 @@ export function TraceRow({
                 {isSelected && (
                   <div className="mt-2 pl-4">
                     {spansLoading ? (
-                      <div className="flex items-center gap-1 text-[10px] text-shell-text-tertiary">
+                      <div className="flex items-center gap-1 text-xs text-shell-text-tertiary">
                         <Loader2 size={9} className="animate-spin" />
                         loading spans…
                       </div>
                     ) : spans.length > 0 ? (
                       <SpanWaterfall spans={spans} />
                     ) : (
-                      <p className="text-[10px] text-shell-text-tertiary">
+                      <p className="text-xs text-shell-text-tertiary">
                         No OTel spans for this trace
                       </p>
                     )}

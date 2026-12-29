@@ -177,7 +177,7 @@ export function BaseImagesPanel({ page = false }: { page?: boolean } = {}) {
       )}
 
       <div id="base-images-panel" className={`space-y-3 ${expanded ? "" : "hidden"}`}>
-        <p className="text-[11px] text-shell-text-tertiary">
+        <p className="text-xs text-shell-text-tertiary">
           Prebuilt base images let fresh deploys skip the cold setup run. Most users never
           need to touch these.
         </p>
@@ -190,13 +190,13 @@ export function BaseImagesPanel({ page = false }: { page?: boolean } = {}) {
               <div className="text-sm font-semibold">
                 {formatBytes(view.totalSizeBytes)}
               </div>
-              <div className="text-[11px] text-shell-text-tertiary">
+              <div className="text-xs text-shell-text-tertiary">
                 total base-image disk usage
               </div>
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <span className="text-[11px] text-shell-text-secondary">Prefetch on boot</span>
+            <span className="text-xs text-shell-text-secondary">Prefetch on boot</span>
             <Button
               variant="outline"
               size="sm"
@@ -213,10 +213,10 @@ export function BaseImagesPanel({ page = false }: { page?: boolean } = {}) {
         </Card>
 
         {notice && (
-          <p className="text-[11px] text-[var(--color-shell-hue-green)]" role="status">{notice}</p>
+          <p className="text-xs text-[var(--color-shell-hue-green)]" role="status">{notice}</p>
         )}
         {err && (
-          <p className="text-[11px] text-[var(--color-shell-hue-red)]" role="alert">{err}</p>
+          <p className="text-xs text-[var(--color-shell-hue-red)]" role="alert">{err}</p>
         )}
 
         {loading ? (

@@ -105,23 +105,23 @@ export function AgentSkillsPanel({ agentId, framework }: Props) {
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-1">
             <span className="text-sm font-medium text-shell-text">{skill.name}</span>
-            <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${CATEGORY_COLORS[skill.category] ?? "bg-shell-surface-active text-white/60"}`}>
+            <span className={`text-xs px-1.5 py-0.5 rounded-full ${CATEGORY_COLORS[skill.category] ?? "bg-shell-surface-active text-on-accent/60"}`}>
               {skill.category}
             </span>
             {!isGreyed && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-shell-surface-active text-white/50">
+              <span className="text-xs px-1.5 py-0.5 rounded-full bg-shell-surface-active text-on-accent/50">
                 {level}
               </span>
             )}
           </div>
           <p className="text-xs text-shell-text-secondary">{skill.description}</p>
           {isGreyed && (
-            <p className="text-[10px] text-shell-text-tertiary mt-1 italic">
+            <p className="text-xs text-shell-text-tertiary mt-1 italic">
               Not supported by {framework}
             </p>
           )}
           {skill.requires_services && skill.requires_services.length > 0 && (
-            <div className="flex items-center gap-1 mt-1 text-[10px] text-shell-text-tertiary">
+            <div className="flex items-center gap-1 mt-1 text-xs text-shell-text-tertiary">
               <Info size={10} />
               <span>Requires: {skill.requires_services.join(", ")}</span>
             </div>
@@ -147,7 +147,7 @@ export function AgentSkillsPanel({ agentId, framework }: Props) {
     <div className="flex flex-col gap-4 p-4 overflow-y-auto h-full">
       {enabled.length > 0 && (
         <section>
-          <h3 className="text-[10px] font-semibold uppercase tracking-wider text-shell-text-tertiary mb-2 flex items-center gap-1.5">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-shell-text-tertiary mb-2 flex items-center gap-1.5">
             <Check size={12} className="text-[var(--color-shell-hue-green)]" />
             Enabled ({enabled.length})
           </h3>
@@ -159,7 +159,7 @@ export function AgentSkillsPanel({ agentId, framework }: Props) {
 
       {available.length > 0 && (
         <section>
-          <h3 className="text-[10px] font-semibold uppercase tracking-wider text-shell-text-tertiary mb-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-shell-text-tertiary mb-2">
             Available ({available.length})
           </h3>
           <div className="flex flex-col gap-2">
@@ -170,7 +170,7 @@ export function AgentSkillsPanel({ agentId, framework }: Props) {
 
       {incompatible.length > 0 && (
         <section>
-          <h3 className="text-[10px] font-semibold uppercase tracking-wider text-shell-text-tertiary mb-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-shell-text-tertiary mb-2">
             Incompatible ({incompatible.length})
           </h3>
           <div className="flex flex-col gap-2">

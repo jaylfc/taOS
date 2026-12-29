@@ -71,7 +71,7 @@ export function RegistryPanel({ page = false }: { page?: boolean } = {}) {
         )}
         {pendingCount > 0 && (
           <span
-            className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-[var(--color-shell-hue-orange)]/25 text-[var(--color-shell-hue-orange)] border border-[var(--color-shell-hue-orange)]/30"
+            className="ml-1 px-1.5 py-0.5 rounded-full text-xs font-medium bg-[var(--color-shell-hue-orange)]/25 text-[var(--color-shell-hue-orange)] border border-[var(--color-shell-hue-orange)]/30"
             aria-label={`${pendingCount} pending approval`}
           >
             {pendingCount} pending

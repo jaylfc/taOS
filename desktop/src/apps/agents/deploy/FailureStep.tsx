@@ -60,7 +60,7 @@ export function FailureStep({ w }: { w: DeployWizardState }) {
                   onSelect={(id) => setFallbackModels(prev => [...prev, id])}
                 />
               </div>
-              {/* KV cache quant — split K / V / boundary controls.
+              {/* KV cache quant, split K / V / boundary controls.
                   Each sub-control is only rendered when its axis has more than
                   the fp16 baseline. If the cluster has no TurboQuant-capable
                   workers, this whole section is absent from the DOM. */}

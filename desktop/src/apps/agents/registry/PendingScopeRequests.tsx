@@ -74,7 +74,7 @@ export function PendingScopeRequests({
 
   if (err) {
     return (
-      <p className="text-[11px] text-[var(--color-shell-hue-red)]" role="alert">
+      <p className="text-xs text-[var(--color-shell-hue-red)]" role="alert">
         {err}
       </p>
     );
@@ -86,7 +86,7 @@ export function PendingScopeRequests({
       className="mt-1 rounded-md border border-[var(--color-shell-hue-orange)]/20 bg-[var(--color-shell-hue-orange)]/[0.06] px-3 py-2"
       aria-label={`Pending scope requests for ${agentLabel}`}
     >
-      <h4 className="text-[11px] font-medium uppercase tracking-wide text-[var(--color-shell-hue-orange)]">
+      <h4 className="text-xs font-medium uppercase tracking-wide text-[var(--color-shell-hue-orange)]">
         {requests.length === 1
           ? "1 pending scope request"
           : `${requests.length} pending scope requests`}
@@ -95,9 +95,9 @@ export function PendingScopeRequests({
         {requests.map((req) => (
           <li key={req.id}>
             {req.reason && (
-              <p className="text-[11px] text-shell-text-secondary">{req.reason}</p>
+              <p className="text-xs text-shell-text-secondary">{req.reason}</p>
             )}
-            <p className="text-[10px] text-shell-text-tertiary">
+            <p className="text-xs text-shell-text-tertiary">
               requested {relativeTime(req.created_ts)}
               {" \u00b7 "}
               <code className="font-mono">{req.id}</code>

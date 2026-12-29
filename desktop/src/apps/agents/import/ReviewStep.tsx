@@ -15,8 +15,8 @@ export function ReviewStep({
               <div className="rounded-lg bg-shell-bg-deep border border-shell-border divide-y divide-shell-border">
                 {[
                   ["Framework", "Hermes"],
-                  ["Bundle", bundle ? `${bundle.name} (${formatBundleSize(bundle.size)})` : "—"],
-                  ["Name", customSlug || name.trim() || "—"],
+                  ["Bundle", bundle ? `${bundle.name} (${formatBundleSize(bundle.size)})` : "unknown"],
+                  ["Name", customSlug || name.trim() || "unknown"],
                   ["Model", model.trim() || "From bundle"],
                   ["Secrets", `${secrets.filter((r) => r.key.trim()).length} provided`],
                 ].map(([label, value]) => (

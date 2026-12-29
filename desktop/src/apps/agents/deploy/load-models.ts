@@ -39,7 +39,7 @@ export async function loadDeployModels(
 
       // Union in cluster-worker-hosted models. Each worker reports its
       // backends[].models[] via heartbeat; any of them is a valid deploy
-      // target as far as the wizard is concerned — the user can pick it
+      // target as far as the wizard is concerned, the user can pick it
       // and the controller-side scheduler/copy will route accordingly.
       const workerModels: Model[] = [];
       try {
@@ -64,7 +64,7 @@ export async function loadDeployModels(
         });
       } catch { complete = false; }
 
-      // Fetch cloud provider models from LiteLLM's /v1/models passthrough —
+      // Fetch cloud provider models from LiteLLM's /v1/models passthrough unknown
       // this is the authoritative list of what the proxy actually routes,
       // so it stays in sync with provider config reloads and catches models
       // that /api/providers misses (e.g. kilocode's "kilo-auto/free" alias
@@ -84,17 +84,17 @@ export async function loadDeployModels(
 
         // Build id → (provider-name, kind) map. We classify providers
         // into 'cloud' (CLOUD_PROVIDER_TYPES e.g. openai / anthropic /
-        // openrouter / kilocode / openai-compatible) and 'network' —
+        // openrouter / kilocode / openai-compatible) and 'network' unknown
         // anything whose `source` field starts with `worker:` is a
         // remote worker / network-attached backend (remote ollama,
         // remote llama.cpp, etc., per ProvidersApp's classification).
         // Network providers map onto the picker's 'worker' source tab
-        // since that's what they conceptually are. Filed as #356 —
+        // since that's what they conceptually are. Filed as #356 unknown
         // network providers were silently dropped before.
         // Three lanes: cloud, worker (network-attached, source starts
-        // with "worker:"), and controller (everything else — backends
+        // with "worker:"), and controller (everything else, backends
         // configured directly on this controller, e.g. a local ollama
-        // or llama-cpp). Filed under #356 — johny reported (2026-05-08)
+        // or llama-cpp). Filed under #356, johny reported (2026-05-08)
         // that local-provider models were still being dropped after the
         // network fix in #422. Surface them in the picker's local lane
         // alongside catalog-installed models.
@@ -136,10 +136,10 @@ export async function loadDeployModels(
             const mid = entry?.id;
             if (!mid || typeof mid !== "string") continue;
             // Skip the internal alias entries LiteLLM exposes for routing
-            // defaults — they'd show up as a confusing "default" entry.
+            // defaults, they'd show up as a confusing "default" entry.
             if (mid === "default" || mid === "taos-embedding-default") continue;
             const provider = providerByModelId.get(mid);
-            if (!provider) continue; // not a known provider — LiteLLM internal alias
+            if (!provider) continue; // not a known provider, LiteLLM internal alias
             const key = `${provider.kind}:${provider.name}:${mid}`;
             if (seen.has(key)) continue;
             seen.add(key);

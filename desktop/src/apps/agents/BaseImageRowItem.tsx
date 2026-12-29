@@ -27,7 +27,7 @@ export function BaseImageRowItem({
           <span className={`text-xs ${QUIET_TEXT}`}>{row.architecture}, on this machine</span>
         </p>
         <p className={`m-0 flex min-w-0 flex-wrap gap-x-3 text-xs ${QUIET_TEXT}`}>
-          <code className="max-w-full truncate font-mono text-[11px]" title={row.alias}>{row.alias}</code>
+          <code className="max-w-full truncate font-mono text-xs" title={row.alias}>{row.alias}</code>
           <span>{row.size || formatBytes(row.sizeBytes)}</span>
           {row.uploadedAt && <span>built {row.uploadedAt}</span>}
         </p>

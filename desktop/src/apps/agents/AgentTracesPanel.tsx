@@ -102,7 +102,7 @@ export function AgentTracesPanel({ agentName }: { agentName: string }) {
         {avgLatency !== null && <span>avg {fmtMs(avgLatency)}</span>}
         {auditVerdict && (
           <span
-            className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium ${
+            className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded text-xs font-medium ${
               auditVerdict === "pass"
                 ? "bg-[var(--color-shell-hue-green)]/20 text-[var(--color-shell-hue-green)]"
                 : auditVerdict === "warn"
@@ -118,7 +118,7 @@ export function AgentTracesPanel({ agentName }: { agentName: string }) {
           value={kindFilter}
           onChange={(e) => setKindFilter(e.target.value)}
           aria-label="Filter traces by kind"
-          className="ml-auto bg-shell-bg border border-shell-border rounded px-1 py-0.5 text-[11px] text-shell-text-secondary"
+          className="ml-auto bg-shell-bg border border-shell-border rounded px-1 py-0.5 text-xs text-shell-text-secondary"
         >
           {KIND_FILTERS.map((f) => (
             <option key={f.value} value={f.value}>{f.label}</option>

@@ -5,7 +5,7 @@ export function FrameworkStep() {
               <div className="w-full text-left px-4 py-3 rounded-lg border border-accent bg-accent/10">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-medium">Hermes</span>
-                  <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[var(--color-shell-hue-orange)]/20 text-[var(--color-shell-hue-orange)] leading-none">
+                  <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-[var(--color-shell-hue-orange)]/20 text-[var(--color-shell-hue-orange)] leading-none">
                     Beta
                   </span>
                 </div>

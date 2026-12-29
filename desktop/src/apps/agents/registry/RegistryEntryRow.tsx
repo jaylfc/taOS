@@ -100,7 +100,7 @@ export function RegistryEntryRow({
             {stripAt(entry.display_name || entry.handle || entry.framework)}
           </span>
           <span
-            className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${STATUS_STYLES[entry.status] ?? ""}`}
+            className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold ${STATUS_STYLES[entry.status] ?? ""}`}
             aria-label={`Status: ${entry.status}`}
           >
             {entry.status}
@@ -108,7 +108,7 @@ export function RegistryEntryRow({
           <span className={`text-xs ${QUIET_TEXT}`}>{entry.framework}</span>
         </div>
         <div className={`mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 text-xs ${QUIET_TEXT}`}>
-          <code className="max-w-full truncate font-mono text-[11px]" title={entry.canonical_id}>
+          <code className="max-w-full truncate font-mono text-xs" title={entry.canonical_id}>
             {entry.canonical_id}
           </code>
           <span>registered {relativeTime(entry.registered_at)}</span>

@@ -208,7 +208,7 @@ export function FrameworkTab(
                     <code>{m}</code>
                     {isCurrent && (
                       <span
-                        className="bg-accent/50 text-blue-200 px-1.5 py-0.5 rounded text-[10px] leading-none"
+                        className="bg-accent/50 text-blue-200 px-1.5 py-0.5 rounded text-xs leading-none"
                         aria-label="current primary model"
                       >
                         current
@@ -288,7 +288,7 @@ export function FrameworkTab(
       )}
 
       {confirming && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
+        <div className="fixed inset-0 bg-shell-bg-deep/70 flex items-center justify-center z-50">
           <div className="bg-shell-bg border border-shell-border rounded p-4 max-w-sm">
             <p className="text-sm mb-3">
               Update {agent.name}'s {state.framework} to <code>{state.latest?.tag ?? "latest"}</code>?

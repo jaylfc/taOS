@@ -104,7 +104,7 @@ export function MemoryTab({ agent, onUpdated }: MemoryTabProps) {
           ).map((s) => (
             <div key={s.label} className="bg-blue-950/30 rounded p-2">
               <div className="text-lg font-semibold">{s.value}</div>
-              <div className="text-[10px] uppercase opacity-60">{s.label}</div>
+              <div className="text-xs uppercase opacity-60">{s.label}</div>
             </div>
           ))}
         </section>

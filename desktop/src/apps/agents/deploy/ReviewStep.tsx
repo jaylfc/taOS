@@ -11,7 +11,7 @@ export function ReviewStep({ w }: { w: DeployWizardState }) {
                 {[
                   ["Name", name],
                   ["Color", color],
-                  ["Emoji", emoji.trim() || "—"],
+                  ["Emoji", emoji.trim() || "unknown"],
                   ["Framework", frameworks.find((f) => f.id === selectedFramework)?.name ?? selectedFramework],
                   ["Model", models.find((m) => m.id === selectedModel)?.name ?? selectedModel],
                   ["Memory layer", memoryPlugin === null ? "Skipped" : memoryTierId ? `taOSmd · ${memoryTierId} on ${memoryDeviceId}` : "taOSmd (global default)"],
@@ -22,7 +22,7 @@ export function ReviewStep({ w }: { w: DeployWizardState }) {
                   ["On failure", onWorkerFailure],
                   ["Fallbacks", fallbackModels.filter(Boolean).join(", ") || "none"],
                   // Only include KV quant rows in the review when the cluster
-                  // actually offered a choice — avoids surfacing fp16-only
+                  // actually offered a choice, avoids surfacing fp16-only
                   // entries that would confuse users who never saw the controls.
                   ...(kvQuantOptions.k.length > 1 ? [["K cache bits", kvCacheQuantK]] : []),
                   ...(kvQuantOptions.v.length > 1 ? [["V cache bits", kvCacheQuantV]] : []),

@@ -97,7 +97,7 @@ export function GovernanceAuditPanel({ isAdmin }: { isAdmin: boolean }) {
             return (
               <div
                 key={ev.id}
-                className="flex items-start gap-2 px-3 py-2 rounded bg-shell-surface border border-shell-border text-[11px]"
+                className="flex items-start gap-2 px-3 py-2 rounded bg-shell-surface border border-shell-border text-xs"
                 role="listitem"
               >
                 <div className="flex-1 min-w-0">

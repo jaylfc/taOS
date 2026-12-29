@@ -21,7 +21,7 @@ export function PersonaPane({ t }: { t: TaosAgentState }) {
                       setPersonaDirty(e.target.value !== (config.persona ?? ""));
                     }}
                     rows={10}
-                    aria-label="taOS Agent persona — system-prompt override"
+                    aria-label="taOS Agent persona, system-prompt override"
                     placeholder="Leave empty to use the built-in manual as the system prompt."
                     className="border border-shell-border rounded bg-shell-bg px-2 py-1 font-mono text-xs text-shell-text-secondary resize-none focus:outline-none focus:ring-1 focus:ring-accent"
                   />

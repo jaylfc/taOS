@@ -136,7 +136,7 @@ export function MemoryWizardStep(props: MemoryWizardStepProps) {
             <div>
               <div className="text-sm font-medium">Models deferred</div>
               <div className="text-xs text-shell-text-secondary mt-0.5">
-                {def.tier_name} on {def.device_id} — download now to enable memory search
+                {def.tier_name} on {def.device_id}, download now to enable memory search
               </div>
             </div>
             <div className="flex flex-col items-end gap-1 shrink-0">
@@ -190,7 +190,7 @@ export function MemoryWizardStep(props: MemoryWizardStepProps) {
     );
   }
 
-  // "Skipped" mode — user pressed "Skip"
+  // "Skipped" mode, user pressed "Skip"
   if (memoryPlugin === null) {
     return (
       <div className="space-y-3">

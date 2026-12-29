@@ -121,7 +121,7 @@ const MOCK_AGENT = {
 
 const taos = () => screen.findByRole("button", { name: "taOS Agent" });
 
-describe("AgentsApp — the taOS system agent in the list", () => {
+describe("AgentsApp, the taOS system agent in the list", () => {
   beforeEach(() => {
     vi.stubGlobal("fetch", makeFetch([MOCK_AGENT]));
   });

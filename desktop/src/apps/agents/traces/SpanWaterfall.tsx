@@ -8,7 +8,7 @@ export function SpanWaterfall({ spans }: { spans: OtelSpan[] }) {
 
   return (
     <div className="mt-2 space-y-0.5">
-      <p className="text-[10px] text-shell-text-tertiary uppercase tracking-wide mb-1">
+      <p className="text-xs text-shell-text-tertiary uppercase tracking-wide mb-1">
         OTel spans ({spans.length})
       </p>
       {sorted.map((span) => {
@@ -16,9 +16,9 @@ export function SpanWaterfall({ spans }: { spans: OtelSpan[] }) {
         const width = Math.max(((span.end_time_ns - span.start_time_ns) / totalNs) * 100, 1);
         const dMs = Math.round((span.end_time_ns - span.start_time_ns) / 1e6);
         return (
-          <div key={span.span_id} title={`${span.name} — ${dMs}ms`}>
+          <div key={span.span_id} title={`${span.name}, ${dMs}ms`}>
             <div className="flex items-center gap-2">
-              <span className="text-[10px] text-shell-text-tertiary w-28 shrink-0 truncate">
+              <span className="text-xs text-shell-text-tertiary w-28 shrink-0 truncate">
                 {span.name}
               </span>
               <div className="relative flex-1 h-3 rounded-sm overflow-hidden bg-shell-surface-active">
@@ -27,7 +27,7 @@ export function SpanWaterfall({ spans }: { spans: OtelSpan[] }) {
                   style={{ left: `${left}%`, width: `${width}%` }}
                 />
               </div>
-              <span className="text-[10px] text-shell-text-tertiary w-12 text-right shrink-0">
+              <span className="text-xs text-shell-text-tertiary w-12 text-right shrink-0">
                 {dMs}ms
               </span>
             </div>

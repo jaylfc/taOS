@@ -57,7 +57,7 @@ export function useTaosAgent() {
 
   // Request counter for ensureModelsLoaded: the mount prefetch and a
   // picker-open load can be in flight at once, and whichever STARTED last
-  // holds the fresher view — a completion from an older request must not
+  // holds the fresher view, a completion from an older request must not
   // overwrite it (or its loaded flag).
   const modelsRequestRef = useRef(0);
 

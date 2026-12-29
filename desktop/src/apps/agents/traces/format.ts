@@ -97,7 +97,7 @@ export function kindLabel(evt: TraceEvent): string {
   }
   if (evt.kind === "tool_call" || evt.kind === "tool_result") {
     const tool = (evt.payload as { tool?: string }).tool;
-    return tool ? `${evt.kind.replace("_", " ")} — ${tool}` : evt.kind.replace("_", " ");
+    return tool ? `${evt.kind.replace("_", " ")}, ${tool}` : evt.kind.replace("_", " ");
   }
   return evt.kind.replace("_", " ");
 }

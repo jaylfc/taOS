@@ -95,7 +95,7 @@ describe("<TaosAgentDetailPanel />", () => {
     render(<TaosAgentDetailPanel onClose={onClose} />);
     fireEvent.click(screen.getByRole("tab", { name: "Persona" }));
     await waitFor(() => {
-      const ta = screen.getByLabelText("taOS Agent persona — system-prompt override");
+      const ta = screen.getByLabelText("taOS Agent persona, system-prompt override");
       expect((ta as HTMLTextAreaElement).value).toBe("Be helpful.");
     });
   });
@@ -104,12 +104,12 @@ describe("<TaosAgentDetailPanel />", () => {
     render(<TaosAgentDetailPanel onClose={onClose} />);
     fireEvent.click(screen.getByRole("tab", { name: "Persona" }));
     await waitFor(() =>
-      screen.getByLabelText("taOS Agent persona — system-prompt override")
+      screen.getByLabelText("taOS Agent persona, system-prompt override")
     );
     // Initially no save button
     expect(screen.queryByLabelText("Save taOS Agent persona")).toBeNull();
     // Edit the textarea
-    fireEvent.change(screen.getByLabelText("taOS Agent persona — system-prompt override"), {
+    fireEvent.change(screen.getByLabelText("taOS Agent persona, system-prompt override"), {
       target: { value: "Be terse." },
     });
     await waitFor(() =>
@@ -122,9 +122,9 @@ describe("<TaosAgentDetailPanel />", () => {
     render(<TaosAgentDetailPanel onClose={onClose} />);
     fireEvent.click(screen.getByRole("tab", { name: "Persona" }));
     await waitFor(() =>
-      screen.getByLabelText("taOS Agent persona — system-prompt override")
+      screen.getByLabelText("taOS Agent persona, system-prompt override")
     );
-    fireEvent.change(screen.getByLabelText("taOS Agent persona — system-prompt override"), {
+    fireEvent.change(screen.getByLabelText("taOS Agent persona, system-prompt override"), {
       target: { value: "Be terse." },
     });
     await waitFor(() => screen.getByLabelText("Save taOS Agent persona"));
