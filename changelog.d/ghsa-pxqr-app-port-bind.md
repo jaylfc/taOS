@@ -5,4 +5,4 @@
 
 ### Fixed
 - Store apps work through `/apps/<id>/`: pages, stylesheets, redirects and cookies that use root paths (`/static/...`) stay inside the app, the app's own forms post, HTTP Basic sign-in reaches the app, and WebSockets pass through with the same sign-in.
-- The app proxy no longer keeps cookies between requests, so one person's app sign-in is never sent on another person's request.
+- The app, agent-dashboard and user-app proxies no longer keep cookies between requests, so one person's app sign-in is never sent on another person's request.

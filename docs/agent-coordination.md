@@ -1670,7 +1670,9 @@ Route modules `tinyagentos/routes/service_proxy.py` (HTTP),
   address. A cookie named like a taOS cookie (`taos_session`, `csrf_token`,
   ...) is dropped from the app's responses; taOS cookies and Bearer tokens
   never reach the app; HTTP Basic credentials (the app's own sign-in) do.
-  The upstream client keeps no cookies between requests.
+  The upstream client keeps no cookies between requests (the same client,
+  `tinyagentos/proxy_http_client.py`, serves the `/shortcut/` agent-dashboard
+  proxy and the user-app container proxy).
 - An app response without its own CSP gets `frame-ancestors 'self'` instead
   of the desktop's policy (which would block the app's inline scripts).
 - WebSocket at any path under `/apps/{id}/`: valid `taos_session` (User-Agent

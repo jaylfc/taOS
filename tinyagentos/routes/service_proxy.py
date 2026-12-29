@@ -17,7 +17,6 @@ from __future__ import annotations
 import logging
 
 import codecs
-from http.cookiejar import CookieJar, DefaultCookiePolicy
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -26,6 +25,7 @@ from starlette.background import BackgroundTask
 
 from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES
 from tinyagentos.origin_check import desktop_origin_ok
+from tinyagentos.proxy_http_client import new_proxy_client
 from tinyagentos.routes.service_proxy_rewrite import (
     APP_REFERRER_POLICY,
     MAX_REWRITE_BYTES,
@@ -85,13 +85,8 @@ _STRIPPED_COOKIES = TAOS_ISSUED_COOKIES
 
 
 def _new_http_client() -> httpx.AsyncClient:
-    """The upstream client. It is shared by every user and every app, so it
-    must never keep a cookie: one person's app sign-in would otherwise be
-    sent on everyone's requests (and to every app on the same host)."""
-    return httpx.AsyncClient(
-        timeout=60.0,
-        cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=[])),
-    )
+    """The shared upstream client; it never keeps a cookie (see proxy_http_client)."""
+    return new_proxy_client(timeout=60.0)
 
 
 # Module-level HTTP client for proxying — avoids per-request connection churn

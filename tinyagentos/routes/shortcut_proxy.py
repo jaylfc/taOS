@@ -22,6 +22,7 @@ from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES
 
 from tinyagentos.shortcuts.tickets import validate_ticket, _GLOBAL_JTI_TRACKER
 from tinyagentos.cluster.worker_registry import get_local_worker
+from tinyagentos.proxy_http_client import new_proxy_client
 
 logger = logging.getLogger(__name__)
 
@@ -189,7 +190,7 @@ def _get_shortcut_from_cookie(
 
 
 # Module-level async HTTP client — reused across requests.
-_proxy_client = httpx.AsyncClient(timeout=60.0)
+_proxy_client = new_proxy_client(timeout=60.0)
 
 
 async def _build_auth_header(

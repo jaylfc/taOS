@@ -19,6 +19,7 @@ from starlette.background import BackgroundTask
 from tinyagentos.auth_context import require_admin
 from tinyagentos.code_analyzer import analyze_app_source, has_critical
 from tinyagentos.middleware.upload_body_limit import register_upload_cap
+from tinyagentos.proxy_http_client import new_proxy_client
 from tinyagentos.safe_archive import put_in_place, staging_dir
 from tinyagentos.userspace.broker import handle_capability, GATED_CAPS
 from tinyagentos.userspace.capabilities import capability_ceiling, default_provenance_for_trust
@@ -518,7 +519,7 @@ _PROXY_STRIPPED_COOKIES = TAOS_ISSUED_COOKIES
 
 # Module-level HTTP client for the container-app proxy -- avoids per-request
 # connection churn, mirrors service_proxy.py's pattern.
-_container_proxy_client = httpx.AsyncClient(timeout=60.0)
+_container_proxy_client = new_proxy_client(timeout=60.0)
 
 
 def _strip_taos_session_cookie(cookie_header: str) -> str:
