@@ -313,8 +313,12 @@ async def test_cancelled_delivery_stays_recoverable_and_idempotent(env):
     assert await run_due_reminders_once(state, now=t0 + 60.0) == 0
     assert await run_due_reminders_once(state, now=t0 + 301.0) == 1
 
-    # Even if notifications.add is called again with the same idempotency key, only 1 row exists.
-    key = f"todo-reminder:{item['id']}:{item['remind_at']}"
+    # Even if notifications.add is called again with the same idempotency key
+    # the runner builds (item id + remind_at + remind_gen), only 1 row exists.
+    key = (
+        f"todo-reminder:{item['id']}:{item['remind_at']}"
+        f":{row.get('remind_gen', 0)}"
+    )
     await state.notifications.add(
         title="Dup", message="Dup", source="todo", user_id="user-alice", os_client_id=key
     )

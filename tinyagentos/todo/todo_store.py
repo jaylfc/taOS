@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS todo_items (
     remind_at   REAL,
     claimed_at  REAL,
     reminded_at REAL,
+    remind_gen  INTEGER NOT NULL DEFAULT 0,
     author      TEXT NOT NULL DEFAULT '',
     created_at  REAL NOT NULL,
     updated_at  REAL NOT NULL
@@ -79,7 +80,11 @@ class TodoStore(BaseStore):
         cols = {row[1] for row in await cur.fetchall()}
         need_reminded = "reminded_at" not in cols
         need_claimed = "claimed_at" not in cols
-        if need_reminded or need_claimed:
+        need_gen = "remind_gen" not in cols
+        if need_reminded or need_claimed or need_gen:
+            # All schema additions and the backfill land in ONE transaction:
+            # a crash mid-upgrade rolls every column back together, so a
+            # retry can never skip the backfill behind a half-applied ALTER.
             await self._db.execute("BEGIN IMMEDIATE")
             try:
                 if need_reminded:
@@ -90,6 +95,10 @@ class TodoStore(BaseStore):
                 if need_claimed:
                     await self._db.execute(
                         "ALTER TABLE todo_items ADD COLUMN claimed_at REAL"
+                    )
+                if need_gen:
+                    await self._db.execute(
+                        "ALTER TABLE todo_items ADD COLUMN remind_gen INTEGER NOT NULL DEFAULT 0"
                     )
                 await self._db.commit()
             except Exception:
@@ -266,13 +275,19 @@ class TodoStore(BaseStore):
                 (due_at, now, item_id),
             )
         if remind_at is not _UNSET:
+            # remind_gen advances ONLY when remind_at really changes (IS NOT
+            # is NULL-safe: NULL -> T and T -> NULL both count, T -> T does
+            # not). The runner folds it into the dedupe key so a reminder
+            # cleared and set to the same time again delivers a new
+            # notification, while retries and same-value edits stay idempotent.
             await self._db.execute(
                 "UPDATE todo_items "
                 "SET reminded_at = CASE WHEN remind_at IS NOT ? THEN NULL ELSE reminded_at END, "
                 "    claimed_at = CASE WHEN remind_at IS NOT ? THEN NULL ELSE claimed_at END, "
+                "    remind_gen = remind_gen + CASE WHEN remind_at IS NOT ? THEN 1 ELSE 0 END, "
                 "    remind_at = ?, updated_at = ? "
                 "WHERE id = ?",
-                (remind_at, remind_at, remind_at, now, item_id),
+                (remind_at, remind_at, remind_at, remind_at, now, item_id),
             )
         await self._db.commit()
         return await self.get_item(item_id)

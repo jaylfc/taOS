@@ -152,6 +152,7 @@ export function TodoItemRow({
               maxLength={20000}
               aria-label="Edit task text"
               autoFocus
+              disabled={saving}
               className="resize-none rounded-lg border border-shell-border bg-shell-bg-deep px-3 py-2 text-sm text-shell-text placeholder:text-shell-text-tertiary focus:outline-none focus:ring-2 focus:ring-accent/40"
             />
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -162,6 +163,7 @@ export function TodoItemRow({
                   value={dueDraft}
                   onChange={(e) => setDueDraft(e.target.value)}
                   aria-label="Edit task due date"
+                  disabled={saving}
                   className="w-full rounded-lg border border-shell-border bg-shell-bg-deep px-2.5 py-1.5 text-xs text-shell-text focus:outline-none focus:ring-2 focus:ring-accent/40"
                 />
               </label>
@@ -172,6 +174,7 @@ export function TodoItemRow({
                   value={remindDraft}
                   onChange={(e) => setRemindDraft(e.target.value)}
                   aria-label="Edit task reminder"
+                  disabled={saving}
                   className="w-full rounded-lg border border-shell-border bg-shell-bg-deep px-2.5 py-1.5 text-xs text-shell-text focus:outline-none focus:ring-2 focus:ring-accent/40"
                 />
               </label>

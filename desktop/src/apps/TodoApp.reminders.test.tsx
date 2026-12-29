@@ -209,6 +209,11 @@ describe("TodoApp due_at and remind_at fields", () => {
     // User starts typing a second task while POST is still in flight.
     fireEvent.change(textInput, { target: { value: "Second task draft" } });
 
+    // Let the POST finish. The Add button label flips from "Adding..." to
+    // "Add" only when the request is fully done (the finally block), which
+    // runs AFTER the draft cleanup, so waiting on the label (not the
+    // disabled prop, a cleared draft also disables it) guarantees the
+    // cleanup has run before the draft is checked.
     resolvePost({
       ok: true,
       json: async () => ({
@@ -224,9 +229,66 @@ describe("TodoApp due_at and remind_at fields", () => {
         updated_at: NOW_TS,
       }),
     });
-
     await waitFor(() => {
-      expect(textInput.value).toBe("Second task draft");
+      expect(screen.getByLabelText("Add task").textContent).not.toContain("Adding");
+    });
+
+    // The draft typed during the request survives the POST completing.
+    expect(textInput.value).toBe("Second task draft");
+  });
+
+  it("disables edit inputs while a save is in flight", async () => {
+    let resolvePatch!: (val: unknown) => void;
+    const baseFetch = makeFetch();
+    global.fetch = vi.fn((url: string, init?: RequestInit) => {
+      if (
+        url === "/api/todo/tl-rem/items/ti-1" &&
+        (init?.method ?? "GET").toUpperCase() === "PATCH"
+      ) {
+        return new Promise((res) => {
+          resolvePatch = res;
+        });
+      }
+      return baseFetch(url, init);
+    }) as typeof fetch;
+
+    render(<TodoApp windowId="w1" />);
+    await waitFor(() => expect(screen.getByText("Personal")).toBeDefined());
+    fireEvent.click(screen.getByText("Personal"));
+    await waitFor(() => expect(screen.getByText("Pay council tax")).toBeDefined());
+
+    fireEvent.click(screen.getByLabelText("Edit task"));
+    const editDue = screen.getByLabelText("Edit task due date") as HTMLInputElement;
+    const editRemind = screen.getByLabelText("Edit task reminder") as HTMLInputElement;
+    fireEvent.change(editRemind, { target: { value: "2027-02-01T08:15" } });
+    fireEvent.click(screen.getByLabelText("Save edit"));
+
+    // While the PATCH is in flight the text, due and reminder inputs are
+    // disabled, so a draft typed during the save cannot be lost when the
+    // editor closes on success.
+    await waitFor(() => {
+      expect(screen.getByLabelText("Save edit").textContent).toContain("Saving...");
+    });
+    expect(screen.getByLabelText("Edit task text")).toHaveProperty("disabled", true);
+    expect(editDue).toHaveProperty("disabled", true);
+    expect(editRemind).toHaveProperty("disabled", true);
+
+    resolvePatch({
+      ok: true,
+      json: async () => ({
+        ...LIST_DETAIL.items[0],
+        remind_at: Date.parse("2027-02-01T08:15") / 1000,
+      }),
+    });
+
+    // After the save finishes the editor closes (inputs are gone).
+    await waitFor(() => {
+      expect(screen.queryByLabelText("Edit task text")).toBeNull();
+    });
+    // A later edit starts with the inputs enabled again.
+    fireEvent.click(screen.getByLabelText("Edit task"));
+    await waitFor(() => {
+      expect(screen.getByLabelText("Edit task text")).not.toHaveProperty("disabled", true);
     });
   });
 

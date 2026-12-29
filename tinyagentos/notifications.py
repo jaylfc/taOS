@@ -9,6 +9,10 @@ from datetime import timezone as dt_timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from tinyagentos.base_store import BaseStore
+from tinyagentos.notification_delivery import (
+    initial_delivery_decision,
+    refresh_delivery_decision,
+)
 
 # Canonical notification level vocabulary — single source of truth.
 # The notify_user tool schema, the POST /api/notifications route, and the
@@ -372,9 +376,7 @@ class NotificationStore(BaseStore):
         pref = await self._pref_for(user_id, source)
         if pref["muted"]:
             return None
-        deliver = pref["style"] != "none" and not (
-            user_id and await self.dnd_active(user_id)
-        )
+        deliver_initial = await initial_delivery_decision(self, pref, user_id)
         if os_client_id is not None:
             async with self._db.execute(
                 "SELECT notification_id FROM os_notification_ids WHERE user_id = ? AND client_id = ?",
@@ -385,6 +387,8 @@ class NotificationStore(BaseStore):
                 return existing[0]
         ts = int(time.time()) if timestamp is None else int(timestamp)
         data_json = json.dumps(data) if data is not None else None
+        # show_centre off (#206): the row is STILL stored, marked
+        # show_centre = 0, and list() filters it from the Centre view.
         cursor = await self._db.execute(
             "INSERT INTO notifications (timestamp, level, title, message, source, data, user_id, show_centre) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (ts, level, title, message, source, data_json, user_id, 1 if pref["show_centre"] else 0),
@@ -396,11 +400,14 @@ class NotificationStore(BaseStore):
                 (user_id or "", os_client_id, row_id, os_digest),
             )
         await self._db.commit()
+        # Fire webhook notifications in the background
         if webhook and self._webhook_notifier:
             try:
                 await self._webhook_notifier.notify(title, message, level)
             except Exception as e:
                 logger.warning(f"Webhook notification error: {e}")
+        # Re-read DND after the awaited webhook, before the fan-out (#206).
+        deliver = await refresh_delivery_decision(self, pref, user_id, deliver_initial)
         row = {
             "id": row_id, "timestamp": ts, "level": level, "title": title,
             "message": message, "read": False, "source": source,
@@ -408,6 +415,7 @@ class NotificationStore(BaseStore):
         }
         if pref["style"] == "alert":
             row["persistent"] = True
+        # Fan out to the SSE emitter + web-push -- best-effort, never breaks add()
         await self._publish(row, deliver=deliver)
         if self._on_mirror_add and not str(source or "").startswith("mirror:"):
             try:

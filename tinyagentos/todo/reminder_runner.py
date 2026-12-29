@@ -48,7 +48,15 @@ async def run_due_reminders_once(app_state, now: float | None = None) -> int:
             list_title = item.get("list_title") or ""
             title = f"Reminder: {text[:120]}" if text else "To do reminder"
             message = f"{text} ({list_title})" if list_title else text
-            dedupe_id = f"todo-reminder:{item['id']}:{item['remind_at']}"
+            # The dedupe key carries the reminder generation: retries of the
+            # same schedule stay idempotent (same gen), while clearing a
+            # reminder and setting the same time again advances the gen and
+            # delivers a new notification instead of hitting the stale
+            # os_client_id idempotency row.
+            dedupe_id = (
+                f"todo-reminder:{item['id']}:{item['remind_at']}"
+                f":{item.get('remind_gen', 0)}"
+            )
             await notifications.add(
                 title=title,
                 message=message,
