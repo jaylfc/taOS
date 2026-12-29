@@ -27,6 +27,10 @@
 set -euo pipefail
 
 INSTALL_DIR="${TAOS_INSTALL_DIR:-$HOME/.local/share/tinyagentos-worker}"
+# The worker's own folder, for the self-update commands only. install-worker.sh
+# writes the real path into the installed copy: sudo hands over neither the
+# worker's environment nor its home, so it could not be found from there.
+WORKER_DIR="${TAOS_INSTALL_DIR:-$INSTALL_DIR}"
 REPO="${TAOS_REPO:-https://github.com/jaylfc/taOS}"
 BRANCH="${TAOS_BRANCH:-master}"
 
@@ -222,16 +226,20 @@ cmd_install_rknpu() {
 }
 
 cmd_update_worker() {
+    _as_worker_user update-worker-files
+    systemctl restart tinyagentos-worker.service 2>/dev/null || true
+    log "worker updated and restarted"
+}
+
+cmd_update_worker_files() {
     log "updating worker from $BRANCH"
-    local repo_dir="$INSTALL_DIR/tinyagentos"
+    local repo_dir; repo_dir="$(_worker_repo)"
     if [[ -d "$repo_dir" ]]; then
         cd "$repo_dir" && git pull --ff-only origin "$BRANCH"
-        "$INSTALL_DIR/.venv/bin/pip" install -q -e ".[worker]"
+        "$WORKER_DIR/.venv/bin/pip" install -q -e ".[worker]"
     else
         die "worker repo not found at $repo_dir"
     fi
-    systemctl restart tinyagentos-worker.service 2>/dev/null || true
-    log "worker updated and restarted"
 }
 
 cmd_status() {
@@ -250,10 +258,42 @@ cmd_status() {
 
 # ── Worker self-update subcommands (taOS #890 C3) ─────────────────────────
 
-cmd_checkpoint() {
-    local manifest_file="${TAOS_CHECKPOINT_MANIFEST:-$INSTALL_DIR/rollback-manifest.json}"
-    local repo_dir="$INSTALL_DIR/tinyagentos"
-    local venv="${TAOS_VENV:-$INSTALL_DIR/.venv}"
+# The worker's git checkout: install-worker.sh clones into the folder itself;
+# older installs had it one folder below.
+_worker_repo() {
+    if [[ -e "$WORKER_DIR/.git" ]]; then
+        printf '%s' "$WORKER_DIR"
+    else
+        printf '%s' "$WORKER_DIR/tinyagentos"
+    fi
+}
+
+# Run one of the *-files commands with the rights of whoever owns the worker's
+# folder. That user can write its git config, its venv and its state dir, so
+# root must never run or write anything in there: it would hand root to every
+# program of that user. Only restarting the service stays with root.
+_as_worker_user() {
+    local command="$1"; shift
+    if [[ "$(id -u)" == "0" && -e "$WORKER_DIR" ]]; then
+        local owner
+        owner="$(stat -c %U "$WORKER_DIR" 2>/dev/null || stat -f %Su "$WORKER_DIR")" \
+            || die "cannot tell who owns $WORKER_DIR"
+        if [[ "$owner" != "root" ]]; then
+            local pass=("TAOS_INSTALL_DIR=$WORKER_DIR" "TAOS_BRANCH=$BRANCH") var
+            for var in TAOS_CHECKPOINT_MANIFEST TAOS_VENV TAOS_WORKER_STATE_DIR; do
+                if [[ -n "${!var:-}" ]]; then pass+=("$var=${!var}"); fi
+            done
+            sudo -H -u "$owner" -- env "${pass[@]}" "$SELF_PATH" "$command" "$@"
+            return
+        fi
+    fi
+    "cmd_${command//-/_}" "$@"
+}
+
+cmd_checkpoint_files() {
+    local manifest_file="${TAOS_CHECKPOINT_MANIFEST:-$WORKER_DIR/rollback-manifest.json}"
+    local repo_dir; repo_dir="$(_worker_repo)"
+    local venv="${TAOS_VENV:-$WORKER_DIR/.venv}"
 
     log "creating pre-update checkpoint at $manifest_file"
 
@@ -309,7 +349,7 @@ MANIFEST
     echo "$tag"  # stdout = checkpoint tag for the caller to record
 }
 
-cmd_trigger_update() {
+cmd_trigger_update_files() {
     # Write the self-update trigger the worker's heartbeat loop polls for
     # (tinyagentos.worker.agent._check_update_trigger).  This is the writer
     # for update-trigger.json: an operator or cron job on the worker host
@@ -328,7 +368,7 @@ cmd_trigger_update() {
     # TAOS_WORKER_STATE_DIR=$INSTALL_DIR/.taos-worker-state
     # (scripts/install-worker.sh), and the worker's own default honours the
     # same variable.
-    local state_dir="${TAOS_WORKER_STATE_DIR:-$INSTALL_DIR/.taos-worker-state}"
+    local state_dir="${TAOS_WORKER_STATE_DIR:-$WORKER_DIR/.taos-worker-state}"
     mkdir -p "$state_dir"
     local trigger_file="$state_dir/update-trigger.json"
     local tmp_file="$state_dir/.update-trigger.json.tmp.$$"
@@ -340,12 +380,8 @@ cmd_trigger_update() {
   "requested_by": "taos-deploy-helper"
 }
 TRIGGER
+    # Written as the owner of the folder, so the worker can claim (rename) it.
     mv "$tmp_file" "$trigger_file"
-    # The helper runs as root via sudo; the worker runs as the invoking user
-    # and must be able to claim (rename) and replace the trigger file.
-    if [[ -n "${SUDO_USER:-}" ]]; then
-        chown "$SUDO_USER" "$trigger_file" 2>/dev/null || true
-    fi
     log "self-update trigger written: target=$target_ref graceful=$graceful"
     echo "$trigger_file"
 }
@@ -436,7 +472,7 @@ _detached_restart_worker() {
 # otherwise a worker on a non-default install dir or with health-check
 # tuning would be probed (and rolled back) against the wrong target.
 _worker_env_prefix() {
-    local prefix="TAOS_INSTALL_DIR=$(printf '%q' "$INSTALL_DIR")"
+    local prefix="TAOS_INSTALL_DIR=$(printf '%q' "$WORKER_DIR")"
     local var
     for var in TAOS_CHECKPOINT_MANIFEST TAOS_VENV TAOS_HEALTH_MIN_UPTIME_S TAOS_HEALTH_HEARTBEAT_MAX_AGE_S; do
         if [[ -n "${!var:-}" ]]; then
@@ -447,10 +483,17 @@ _worker_env_prefix() {
 }
 
 cmd_rollback() {
+    _as_worker_user rollback-files "$@"
+    # Detached restart so the cgroup teardown doesn't kill us mid-rollback.
+    _detached_restart_worker
+    log "rollback complete: worker restart initiated"
+}
+
+cmd_rollback_files() {
     local checkpoint_tag="${1:-}"
-    local manifest_file="${TAOS_CHECKPOINT_MANIFEST:-$INSTALL_DIR/rollback-manifest.json}"
-    local repo_dir="$INSTALL_DIR/tinyagentos"
-    local venv="${TAOS_VENV:-$INSTALL_DIR/.venv}"
+    local manifest_file="${TAOS_CHECKPOINT_MANIFEST:-$WORKER_DIR/rollback-manifest.json}"
+    local repo_dir; repo_dir="$(_worker_repo)"
+    local venv="${TAOS_VENV:-$WORKER_DIR/.venv}"
 
     if [[ -z "$checkpoint_tag" ]]; then
         # Read the tag from the manifest if not provided
@@ -521,10 +564,6 @@ cmd_rollback() {
             fi
         fi
     fi
-
-    # Detached restart so the cgroup teardown doesn't kill us mid-rollback.
-    _detached_restart_worker
-    log "rollback complete — worker restart initiated from $checkpoint_tag"
 }
 
 cmd_restart_self() {
@@ -626,7 +665,7 @@ _check_worker_process() {
 # while one that has stopped landing heartbeats is caught within a
 # minute.  Override with TAOS_HEALTH_HEARTBEAT_MAX_AGE_S.
 _check_heartbeat_freshness() {
-    local state_dir="${TAOS_WORKER_STATE_DIR:-$INSTALL_DIR/.taos-worker-state}"
+    local state_dir="${TAOS_WORKER_STATE_DIR:-$WORKER_DIR/.taos-worker-state}"
     local hb_file="$state_dir/last-heartbeat-ok"
     local max_age="${TAOS_HEALTH_HEARTBEAT_MAX_AGE_S:-60}"
     [[ "$max_age" =~ ^[0-9]+$ ]] || max_age=60
@@ -657,7 +696,7 @@ _check_heartbeat_freshness() {
 }
 
 cmd_health_check() {
-    local manifest_file="${TAOS_CHECKPOINT_MANIFEST:-$INSTALL_DIR/rollback-manifest.json}"
+    local manifest_file="${TAOS_CHECKPOINT_MANIFEST:-$WORKER_DIR/rollback-manifest.json}"
 
     local ok=true
     local failures=()
@@ -739,12 +778,14 @@ case "${1:-help}" in
     install-rknpu)    cmd_install_rknpu ;;
     update-worker)    cmd_update_worker ;;
     status)           cmd_status ;;
-    checkpoint)       cmd_checkpoint ;;
+    checkpoint)       _as_worker_user checkpoint-files ;;
+    update-worker-files|checkpoint-files|rollback-files|trigger-update-files)
+                      _as_worker_user "$@" ;;
     rollback)         shift; cmd_rollback "$@" ;;
     restart-self)     cmd_restart_self ;;
     restart-and-verify) shift; cmd_restart_and_verify "$@" ;;
     health-check)     shift; cmd_health_check "$@" ;;
-    trigger-update)   shift; cmd_trigger_update "$@" ;;
+    trigger-update)   shift; _as_worker_user trigger-update-files "$@" ;;
     help|*)
         echo "usage: taos-deploy-helper.sh <command>"
         echo "commands: install-ollama, install-exo, install-llama-cpp [--cuda],"

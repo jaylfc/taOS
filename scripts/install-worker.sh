@@ -863,6 +863,7 @@ install_worker_service_root() {
     local helper_src="$INSTALL_DIR/scripts/taos-deploy-helper.sh"
     if [[ -f "$helper_src" ]]; then
         cp "$helper_src" /usr/local/bin/taos-deploy-helper
+        tell_helper_worker_dir /usr/local/bin/taos-deploy-helper
         chmod 755 /usr/local/bin/taos-deploy-helper
         log "installed /usr/local/bin/taos-deploy-helper"
     else
@@ -883,6 +884,7 @@ Restart=always
 RestartSec=5
 Environment=PYTHONUNBUFFERED=1
 Environment=TAOS_WORKER_STATE_DIR=$INSTALL_DIR/.taos-worker-state
+Environment=TAOS_INSTALL_DIR=$INSTALL_DIR
 Environment=TAOS_ADVERTISE_IP=${TAOS_ADVERTISE_IP:-}
 
 [Install]
@@ -2202,6 +2204,19 @@ _unused_have_root_or_sudo() {
     return 1
 }
 
+# sudo gives the helper root's home and none of the worker's environment, so the
+# installed copy has to know by itself where this worker lives. Without it the
+# helper looked in root's home and no worker could make its update checkpoint.
+tell_helper_worker_dir() {
+    local helper="$1" sudo_cmd="${2:-}"
+    if [[ ! "$INSTALL_DIR" =~ ^/[A-Za-z0-9._/@+-]+$ ]]; then
+        warn "install dir $INSTALL_DIR has unusual characters; this worker cannot update itself"
+        return 0
+    fi
+    $sudo_cmd sed -i.orig "s|^WORKER_DIR=.*|WORKER_DIR=\"\${TAOS_INSTALL_DIR:-$INSTALL_DIR}\"|" "$helper"
+    $sudo_cmd rm -f "$helper.orig"
+}
+
 install_deploy_helper() {
     local sudo_cmd=""
     if [[ "$(id -u)" != "0" ]]; then sudo_cmd="sudo"; fi
@@ -2211,6 +2226,7 @@ install_deploy_helper() {
 
     if [[ -f "$helper_src" ]]; then
         $sudo_cmd cp "$helper_src" "$helper_dst"
+        tell_helper_worker_dir "$helper_dst" "$sudo_cmd"
         $sudo_cmd chmod 755 "$helper_dst"
         log "installed $helper_dst"
     else
@@ -2266,6 +2282,7 @@ Restart=always
 RestartSec=5
 Environment=PYTHONUNBUFFERED=1
 Environment=TAOS_WORKER_STATE_DIR=$WORKER_STATE_DIR
+Environment=TAOS_INSTALL_DIR=$INSTALL_DIR
 
 [Install]
 WantedBy=multi-user.target
@@ -2316,6 +2333,7 @@ Restart=always
 RestartSec=5
 Environment=PYTHONUNBUFFERED=1
 Environment=TAOS_WORKER_STATE_DIR=$INSTALL_DIR/.taos-worker-state
+Environment=TAOS_INSTALL_DIR=$INSTALL_DIR
 
 [Install]
 WantedBy=multi-user.target
@@ -2348,6 +2366,7 @@ Restart=always
 RestartSec=5
 Environment=PYTHONUNBUFFERED=1
 Environment=TAOS_WORKER_STATE_DIR=$INSTALL_DIR/.taos-worker-state
+Environment=TAOS_INSTALL_DIR=$INSTALL_DIR
 
 [Install]
 WantedBy=default.target
@@ -2420,6 +2439,7 @@ install_macos_launchd() {
     <dict>
         <key>PYTHONUNBUFFERED</key><string>1</string>
         <key>TAOS_WORKER_STATE_DIR</key><string>$INSTALL_DIR/.taos-worker-state</string>
+        <key>TAOS_INSTALL_DIR</key><string>$INSTALL_DIR</string>
         <key>TAOS_WORKER_RESOURCES</key><string>$resources</string>
     </dict>
     <key>RunAtLoad</key><true/>
