@@ -53,7 +53,7 @@ import { detectHwClass, type HwClass } from "@/lib/hw-detect";
 import { WifiPanel } from "@/apps/SettingsApp/WifiPanel";
 import { BluetoothPanel } from "@/apps/SettingsApp/BluetoothPanel";
 import { getApp } from "@/registry/app-registry";
-import { useProcessStore } from "@/stores/process-store";
+import { openAndShow } from "@/lib/open-and-show";
 import { MemoryStorePanel } from "@/apps/SettingsApp/MemoryStorePanel";
 import { BackupSection } from "@/apps/SettingsApp/BackupPanel";
 import { copyText } from "@/lib/clipboard";
@@ -1089,7 +1089,7 @@ export function SettingsApp({ windowId: _windowId, section: initialSection }: { 
           size="sm"
           onClick={() => {
             const app = getApp("models");
-            if (app) useProcessStore.getState().openWindow("models", app.defaultSize, { initialPage: "offline" });
+            if (app) openAndShow("models", app.defaultSize, { initialPage: "offline" });
           }}
         >
           Open in Models

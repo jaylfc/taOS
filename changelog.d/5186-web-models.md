@@ -15,3 +15,4 @@
 - Fixed: two downloads of one model each keep their own progress row. Running downloads are still shown when the model catalogue cannot be read, and if the first question about them fails it is asked again.
 - Fixed: after the whole configuration is saved or restored, a priority change still reorders the fallback and the live backend list without a restart.
 - Fixed: a check result in the add dialog goes away once the address or kind changes. Escape in another app no longer closes a dialog left open in Models. Engines on one computer are told apart by name, the model filter stays while it holds text, and a model on the computer you are using says so again.
+- Fixed: on a phone, "Add a computer" in Models and "Open in Models" in Settings now bring that app to the front. Opening Providers again shows Cloud services, also when the window was left on another page.

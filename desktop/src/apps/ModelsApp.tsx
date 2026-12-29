@@ -15,7 +15,7 @@ import {
 import { useComputers, machineName } from "@/lib/machines";
 import { withCsrf } from "@/lib/csrf";
 import { getApp } from "@/registry/app-registry";
-import { useProcessStore } from "@/stores/process-store";
+import { openAndShow } from "@/lib/open-and-show";
 import { CloudServicesPage, ProviderDetailPanel } from "./models/CloudServicesPage";
 import { AddProviderDialog } from "./models/AddProviderDialog";
 import { DownloadsSection } from "./models/DownloadsSection";
@@ -56,7 +56,7 @@ const COMPAT_STYLES: Record<string, { dot: string; label: string }> = {
 };
 
 export function ModelsApp({
-  windowId: _windowId,
+  windowId,
   initialPage = "computers",
 }: {
   windowId: string;
@@ -64,9 +64,16 @@ export function ModelsApp({
 }) {
   const computers = useComputers();
   const controllerName = machineName({ is_controller: true }, computers);
-  const openWindow = useProcessStore((s) => s.openWindow);
 
   const [page, setPage] = useState<ModelsPageId>(initialPage);
+  // Providers opened again: show its page without losing what this window holds.
+  useEffect(() => {
+    const show = (e: Event) => {
+      if ((e as CustomEvent<{ windowId?: string }>).detail?.windowId === windowId) setPage("cloud");
+    };
+    window.addEventListener("taos:show-cloud-services", show);
+    return () => window.removeEventListener("taos:show-cloud-services", show);
+  }, [windowId]);
   const [isAdmin, setIsAdmin] = useState(true);
   const [downloaded, setDownloaded] = useState<DownloadedModel[]>([]);
   const [available, setAvailable] = useState<AvailableModel[]>([]);
@@ -408,7 +415,7 @@ export function ModelsApp({
                 variant="outline"
                 onClick={() => {
                   const app = getApp("cluster");
-                  if (app) openWindow("cluster", app.defaultSize);
+                  if (app) openAndShow("cluster", app.defaultSize);
                 }}
               >
                 <Cpu size={13} />

@@ -148,6 +148,10 @@ export const useProcessStore = create<ProcessStore>((set, get) => ({
       ? undefined
       : get().windows.find((w) => w.appId === appId);
     if (existing) {
+      // Providers opens on Cloud services every time, also when it was left elsewhere.
+      if (appId === "providers") {
+        window.dispatchEvent(new CustomEvent("taos:show-cloud-services", { detail: { windowId: existing.id } }));
+      }
       if (props) {
         set((s) => ({
           windows: s.windows.map((w) =>
