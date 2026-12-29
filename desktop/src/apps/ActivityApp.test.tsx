@@ -1,4 +1,4 @@
-import { render, screen, act, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, act, waitFor, fireEvent, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ActivityApp } from "./ActivityApp";
 
@@ -21,6 +21,17 @@ async function flush() {
     await new Promise((r) => setTimeout(r, 0));
   });
 }
+
+/** Opens one of the app's five sections from the side column. */
+function go(name: "Models" | "Jobs" | "Devices") {
+  const nav = screen.getByRole("navigation", { name: "Activity sections" });
+  fireEvent.click(within(nav).getByRole("button", { name: new RegExp(`^${name}`) }));
+}
+
+/** Opens a meter's "show more". */
+const more = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+const meter = (name: string) => within(screen.getByRole("region", { name }));
 
 function makeActivity(overrides: Record<string, unknown> = {}) {
   return {
@@ -88,16 +99,16 @@ function baseResponses(activity = makeActivity(), overrides: Record<string, { ok
 describe("ActivityApp", () => {
   beforeEach(() => vi.restoreAllMocks());
 
-  it("shows a loading spinner until activity data arrives", async () => {
+  it("shows the shapes of what is coming until activity data arrives", async () => {
     vi.stubGlobal("fetch", mockFetch(baseResponses()));
-    const { container } = render(<ActivityApp windowId="win-1" />);
-    expect(container.querySelector(".animate-spin")).not.toBeNull();
-    expect(screen.queryByRole("heading", { name: "Activity" })).toBeNull();
+    render(<ActivityApp windowId="win-1" />);
+    expect(screen.getByRole("status", { name: "Loading activity" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
 
     await flush();
 
-    expect(screen.getByRole("heading", { name: "Activity" })).toBeTruthy();
-    expect(container.querySelector(".animate-spin")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Controller" })).toBeTruthy();
+    expect(screen.queryByRole("status", { name: "Loading activity" })).toBeNull();
   });
 
   it("fetches all mount endpoints and renders the header with hardware info", async () => {
@@ -114,12 +125,13 @@ describe("ActivityApp", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/scheduler/stats", expect.anything());
     expect(fetchMock).toHaveBeenCalledWith("/api/scheduler/tasks?limit=8", expect.anything());
     expect(fetchMock).toHaveBeenCalledWith("/api/cluster/workers", expect.anything());
-    expect(
-      screen.getByText(/Raspberry Pi 5.*aarch64.*8 GB RAM/i),
-    ).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Scheduler" })).toBeTruthy();
-    expect(screen.getByText(/active 3/i)).toBeTruthy();
-    expect(screen.getByText(/err 2/i)).toBeTruthy();
+    expect(screen.getByText("2 cores, 8 GB memory")).toBeTruthy();
+    more("Processor");
+    expect(screen.getByText(/Raspberry Pi 5.*aarch64/)).toBeTruthy();
+    go("Jobs");
+    expect(screen.getByRole("heading", { name: "Jobs" })).toBeTruthy();
+    expect(screen.getByRole("listitem", { name: "3 active" })).toBeTruthy();
+    expect(screen.getByRole("listitem", { name: "2 errors" })).toBeTruthy();
   });
 
   it("renders CPU per-core load bars and the overall load", async () => {
@@ -127,11 +139,11 @@ describe("ActivityApp", () => {
     render(<ActivityApp windowId="win-1" />);
     await flush();
 
-    expect(screen.getByRole("heading", { name: "CPU" })).toBeTruthy();
-    expect(screen.getByText(/45% overall/i)).toBeTruthy();
-    expect(screen.getByText(/0\.42 0\.35 0\.30/i)).toBeTruthy();
-    expect(screen.getByText("C0 2.4G")).toBeTruthy();
-    expect(screen.getByText("C1 2.4G")).toBeTruthy();
+    expect(meter("Processor").getByText("45 %")).toBeTruthy();
+    expect(meter("Processor").getByRole("listitem", { name: "core 0: 13 %, 2.4 GHz" })).toBeTruthy();
+    expect(meter("Processor").getByRole("listitem", { name: "core 1: 80 %, 2.4 GHz" })).toBeTruthy();
+    more("Processor");
+    expect(meter("Processor").getByText(/load 0\.42 0\.35 0\.30/)).toBeTruthy();
   });
 
   it("renders the NPU card with TOPS and clock when a non-none NPU is reported", async () => {
@@ -139,9 +151,10 @@ describe("ActivityApp", () => {
     render(<ActivityApp windowId="win-1" />);
     await flush();
 
-    expect(screen.getByRole("heading", { name: "NPU" })).toBeTruthy();
-    expect(screen.getByText(/rknpu.*6 TOPS.*0\.60 GHz/i)).toBeTruthy();
-    expect(screen.getByText("Core 0")).toBeTruthy();
+    expect(meter("NPU").getByText(/rknpu.*6 TOPS/)).toBeTruthy();
+    more("NPU");
+    expect(meter("NPU").getByText("0.60 GHz")).toBeTruthy();
+    expect(meter("NPU").getByRole("listitem", { name: "core 0: 0 %" })).toBeTruthy();
   });
 
   it("renders the GPU card with load and VRAM when an NVIDIA GPU is reported", async () => {
@@ -159,10 +172,10 @@ describe("ActivityApp", () => {
     render(<ActivityApp windowId="win-1" />);
     await flush();
 
-    expect(screen.getByRole("heading", { name: "GPU" })).toBeTruthy();
-    expect(screen.getByText("Load", { exact: true })).toBeTruthy();
-    expect(screen.getByText("VRAM", { exact: true })).toBeTruthy();
-    expect(screen.getByText(/7\.8 GB \/ 11\.7 GB/i)).toBeTruthy();
+    expect(meter("Graphics card").getByText("65 %")).toBeTruthy();
+    expect(meter("Graphics card").getByText("Load", { exact: true })).toBeTruthy();
+    expect(meter("Graphics card").getByText("Memory", { exact: true })).toBeTruthy();
+    expect(meter("Graphics card").getByText("7.8 of 11.7 GB")).toBeTruthy();
   });
 
   it("hides the GPU card when the GPU type is none", async () => {
@@ -170,7 +183,7 @@ describe("ActivityApp", () => {
     render(<ActivityApp windowId="win-1" />);
     await flush();
 
-    expect(screen.queryByRole("heading", { name: "GPU" })).toBeNull();
+    expect(screen.queryByRole("region", { name: /graphics card/i })).toBeNull();
     expect(screen.queryByText("Stats unavailable")).toBeNull();
   });
 
@@ -208,24 +221,17 @@ describe("ActivityApp", () => {
     render(<ActivityApp windowId="win-1" />);
     await flush();
 
-    // Should render 3 GPU cards
-    expect(screen.getByRole("heading", { name: "GPU 1" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "GPU 2" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "GPU 3" })).toBeTruthy();
-
-    // Check first GPU (RTX 3090) - text may be split across elements
-    expect(screen.getByText((content) => content.includes("RTX 3090"))).toBeTruthy();
-    expect(screen.getAllByText("Load")).toHaveLength(2); // Two GPUs have load
-    expect(screen.getAllByText("VRAM")).toHaveLength(2); // Two GPUs have VRAM
-    expect(screen.getByText(/12\.0 GB \/ 24\.0 GB/i)).toBeTruthy();
-
-    // Check second GPU (RTX 3060)
-    expect(screen.getByText((content) => content.includes("RTX 3060"))).toBeTruthy();
-    expect(screen.getByText(/4\.0 GB \/ 12\.0 GB/i)).toBeTruthy();
-
-    // Check third GPU (Intel UHD 770) - no stats available
-    expect(screen.getByText((content) => content.includes("UHD 770"))).toBeTruthy();
-    expect(screen.getByText("Stats unavailable")).toBeTruthy();
+    // one line for each of the three cards
+    const [first, second, third] = [1, 2, 3].map((n) => meter(`Graphics card ${n}`));
+    expect(first!.getByText(/RTX 3090/)).toBeTruthy();
+    expect(first!.getByText("Load")).toBeTruthy();
+    expect(first!.getByText("12 of 24 GB")).toBeTruthy();
+    expect(second!.getByText(/RTX 3060/)).toBeTruthy();
+    expect(second!.getByText("Load")).toBeTruthy();
+    expect(second!.getByText("4 of 12 GB")).toBeTruthy();
+    // no stats for the Intel card
+    expect(third!.getByText(/UHD 770/)).toBeTruthy();
+    expect(third!.getByText("Stats unavailable")).toBeTruthy();
   });
 
   it("shows load, frequency and 'Shares system memory' for an Intel iGPU", async () => {
@@ -247,11 +253,10 @@ describe("ActivityApp", () => {
     render(<ActivityApp windowId="win-1" />);
     await flush();
 
-    expect(screen.getByRole("heading", { name: "GPU" })).toBeTruthy();
-    expect(screen.getByText((content) => String(content).includes("UHD Graphics 750"))).toBeTruthy();
-    expect(screen.getAllByText("Load")).toHaveLength(1);
-    expect(screen.getByText((content) => String(content).includes("1100 MHz"))).toBeTruthy();
-    expect(screen.getByText("Shares system memory")).toBeTruthy();
+    expect(meter("Graphics card").getByText(/UHD Graphics 750/)).toBeTruthy();
+    expect(meter("Graphics card").getByText("5 %")).toBeTruthy();
+    more("Graphics card");
+    expect(meter("Graphics card").getByText(/1100 MHz, max 1200 MHz, Shares system memory/)).toBeTruthy();
     expect(screen.queryByText("Stats unavailable")).toBeNull();
   });
 
@@ -275,13 +280,13 @@ describe("ActivityApp", () => {
     render(<ActivityApp windowId="win-1" />);
     await flush();
 
-    expect(screen.getByRole("heading", { name: "GPU" })).toBeTruthy();
-    expect(screen.getByText((content) => String(content).includes("UHD Graphics 750"))).toBeTruthy();
-    // Load bar should not render when load_percent is null
-    expect(screen.queryAllByText("Load")).toHaveLength(0);
-    // But frequency should still be displayed
-    expect(screen.getByText((content) => String(content).includes("1100 MHz"))).toBeTruthy();
-    expect(screen.getByText("Shares system memory")).toBeTruthy();
+    expect(meter("Graphics card").getByText(/UHD Graphics 750/)).toBeTruthy();
+    // no load figure and no load chart when load_percent is null
+    expect(meter("Graphics card").queryByRole("img", { name: /load/i })).toBeNull();
+    expect(meter("Graphics card").getByText("Shares system memory")).toBeTruthy();
+    // but the frequency is still there
+    more("Graphics card");
+    expect(meter("Graphics card").getByText(/1100 MHz/)).toBeTruthy();
     expect(screen.queryByText("Stats unavailable")).toBeNull();
   });
 
@@ -306,9 +311,8 @@ describe("ActivityApp", () => {
     render(<ActivityApp windowId="win-1" />);
     await flush();
 
-    expect(screen.getByRole("heading", { name: "GPU" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "GPU 1" })).toBeNull();
-    expect(screen.getByText((content) => content.includes("RTX 3060"))).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Graphics card 1" })).toBeNull();
+    expect(meter("Graphics card").getByText(/RTX 3060/)).toBeTruthy();
   });
 
   it("renders the memory bar with RAM usage and the disk transfer rates", async () => {
@@ -316,14 +320,11 @@ describe("ActivityApp", () => {
     render(<ActivityApp windowId="win-1" />);
     await flush();
 
-    expect(screen.getByRole("heading", { name: "Memory" })).toBeTruthy();
-    expect(screen.getByText("RAM")).toBeTruthy();
-    expect(screen.getByText(/4\.0 GB \/ 8\.0 GB/i)).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Disk" })).toBeTruthy();
-    expect(screen.getByText("Read")).toBeTruthy();
-    expect(screen.getByText("Write")).toBeTruthy();
-    expect(screen.getByText(/1\.0 MB\/s/i)).toBeTruthy();
-    expect(screen.getByText(/512\.0 KB\/s/i)).toBeTruthy();
+    expect(meter("Memory").getByText("50 %")).toBeTruthy();
+    expect(meter("Memory").getByText("4 of 8 GB")).toBeTruthy();
+    expect(meter("Drives").getByText("56 % full")).toBeTruthy();
+    more("Drives");
+    expect(meter("Drives").getByText(/read 1 MB\/s, written 512 KB\/s/)).toBeTruthy();
   });
 
   it("renders loaded models from the controller by name", async () => {
@@ -346,10 +347,11 @@ describe("ActivityApp", () => {
     render(<ActivityApp windowId="win-1" />);
     await flush();
 
-    expect(screen.getByText("Loaded Models (1)")).toBeTruthy();
+    go("Models");
+    expect(screen.getByRole("heading", { name: "In memory now (1)" })).toBeTruthy();
     expect(screen.getByText("phi3")).toBeTruthy();
-    expect(screen.getByText("chat")).toBeTruthy();
-    expect(screen.getByText("1.5 GB")).toBeTruthy();
+    expect(screen.getByText("chat, llama.cpp, 1.5 GB memory")).toBeTruthy();
+    expect(screen.getByText("2 GB")).toBeTruthy();
   });
 
   it("shows the loaded-models empty state when nothing is loaded", async () => {
@@ -357,7 +359,8 @@ describe("ActivityApp", () => {
     render(<ActivityApp windowId="win-1" />);
     await flush();
 
-    expect(screen.getByText("Loaded Models (0)")).toBeTruthy();
+    go("Models");
+    expect(screen.getByRole("heading", { name: "In memory now (0)" })).toBeTruthy();
     expect(screen.getByText(/no models currently loaded/i)).toBeTruthy();
   });
 
@@ -377,12 +380,14 @@ describe("ActivityApp", () => {
     render(<ActivityApp windowId="win-1" />);
     await flush();
 
-    expect(screen.getByText("Cluster (1 worker)")).toBeTruthy();
+    go("Devices");
+    expect(screen.getByText("1 worker")).toBeTruthy();
     expect(screen.getByText("fedora-lxc-test")).toBeTruthy();
     expect(screen.getByLabelText("Status: online")).toBeTruthy();
-    // The worker's backends and capabilities are each rendered once in the
-    // Cluster panel and once in the Scheduler's hardware view.
-    expect(screen.getAllByText("llama.cpp").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByLabelText("Current capability: llama.cpp")).toBeTruthy();
+    go("Jobs");
+    // the worker's hardware is listed among what jobs can run on
+    expect(screen.getByRole("list", { name: "What jobs can run on" })).toHaveTextContent("llama.cpp");
   });
 
   it("shows the cluster empty state when no workers are registered", async () => {
@@ -390,7 +395,7 @@ describe("ActivityApp", () => {
     render(<ActivityApp windowId="win-1" />);
     await flush();
 
-    expect(screen.getByText("Cluster (0 workers)")).toBeTruthy();
+    go("Devices");
     expect(screen.getByText(/no workers registered yet/i)).toBeTruthy();
     expect(screen.getByText(/how to add a worker/i)).toBeTruthy();
   });
@@ -429,7 +434,7 @@ describe("ActivityApp", () => {
     expect(activityCallsAfter).toBe(activityCallsBefore + 1);
   });
 
-  it("renders the Model Activity header with wrap classes for mobile responsiveness", async () => {
+  it("renders the Model activity header with wrap classes for mobile responsiveness", async () => {
     vi.stubGlobal("fetch", mockFetch(baseResponses()));
     render(<ActivityApp windowId="win-1" />);
     await flush();
@@ -438,13 +443,11 @@ describe("ActivityApp", () => {
       expect(screen.getByRole("heading", { name: "Activity" })).toBeTruthy(),
     );
 
-    const header = screen.getByRole("heading", { name: "Model Activity" });
+    go("Models");
+    const header = screen.getByRole("heading", { name: "Model activity" });
     expect(header).toHaveClass("whitespace-nowrap");
 
-    // Find the filter group by looking for the select's parent div
-    // The filter group has flex-wrap class
     const select = screen.getByLabelText("Filter by worker");
-    const filterGroup = select.closest("div[class*=\"flex flex-wrap\"]");
-    expect(filterGroup).toHaveClass("flex-wrap");
+    expect(select.parentElement).toHaveClass("flex-wrap");
   });
 });

@@ -1,8 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
-  HeartPulse, RefreshCw, ChevronRight, CheckCircle2, AlertTriangle, XCircle, HelpCircle,
+  RefreshCw, ChevronRight, CheckCircle2, AlertTriangle, XCircle, HelpCircle,
 } from "lucide-react";
-import { Card, CardContent, Button } from "@/components/ui";
+import { RoundButton } from "@/components/look";
+import { Chip, Heading, MUTED, type ChipTone } from "./activity/parts";
+import type { Menu } from "./activity/use-menu";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { useOnBackendRecovered } from "@/hooks/use-on-backend-recovered";
 import { useProcessStore } from "@/stores/process-store";
@@ -27,11 +29,11 @@ import {
 // dedicated cards below and are not duplicated here. Every unhealthy row
 // is a button into the app that owns the fix.
 
-const PILL_CLASS: Record<HealthStatus, string> = {
-  ok: "bg-emerald-500/20 text-emerald-300",
-  degraded: "bg-amber-500/20 text-amber-300",
-  error: "bg-red-500/20 text-red-300",
-  unavailable: "bg-white/10 text-shell-text-tertiary",
+const PILL_TONE: Record<HealthStatus, ChipTone> = {
+  ok: "good",
+  degraded: "warn",
+  error: "bad",
+  unavailable: "plain",
 };
 
 const PILL_LABEL: Record<HealthStatus, string> = {
@@ -56,10 +58,10 @@ const STATUS_ICON: Record<HealthStatus, typeof CheckCircle2> = {
 };
 
 const ICON_CLASS: Record<HealthStatus, string> = {
-  ok: "text-emerald-400",
-  degraded: "text-amber-400",
-  error: "text-red-400",
-  unavailable: "text-shell-text-tertiary",
+  ok: "text-(--color-shell-hue-green)",
+  degraded: "text-(--color-shell-hue-yellow)",
+  error: "text-shell-danger",
+  unavailable: "text-shell-text/70",
 };
 
 const APP_LABEL: Record<string, string> = {
@@ -98,36 +100,36 @@ async function fetchJsonOrNull(url: string): Promise<unknown> {
 function HealthRowItem({
   row,
   onOpen,
+  menu,
 }: {
   row: HealthRow;
   onOpen: (appId: string) => void;
+  menu?: Menu;
 }) {
   const Icon = STATUS_ICON[row.status];
   const content = (
     <>
-      <span className="flex items-center gap-2 min-w-0">
-        <Icon size={14} className={`shrink-0 ${ICON_CLASS[row.status]}`} aria-hidden="true" />
-        <span className="text-xs font-medium text-shell-text shrink-0">{row.label}</span>
-        <span className="text-xs text-shell-text-tertiary truncate">{row.detail}</span>
+      <span className="flex min-w-0 flex-1 items-center gap-2.5">
+        <Icon size={16} className={`shrink-0 ${ICON_CLASS[row.status]}`} aria-hidden="true" />
+        <span className="shrink-0 text-sm font-semibold">{row.label}</span>
+        <span className={`truncate text-[13px] ${MUTED}`} title={row.detail}>{row.detail}</span>
       </span>
-      <span className="flex items-center gap-1 shrink-0">
-        <span className={`text-[11px] px-1.5 py-0.5 rounded ${PILL_CLASS[row.status]}`}>
-          {PILL_LABEL[row.status]}
-        </span>
-        {row.appId && (
-          <ChevronRight size={14} className="text-shell-text-tertiary" aria-hidden="true" />
-        )}
+      <span className="flex shrink-0 items-center gap-1">
+        <Chip tone={PILL_TONE[row.status]}>{PILL_LABEL[row.status]}</Chip>
+        {row.appId && <ChevronRight size={14} className={MUTED} aria-hidden="true" />}
       </span>
     </>
   );
   if (row.appId) {
+    const app = APP_LABEL[row.appId] ?? row.appId;
     return (
       <li>
         <button
           type="button"
+          {...menu?.bind(() => [{ label: `Open ${app}`, action: () => onOpen(row.appId!) }])}
           onClick={() => onOpen(row.appId!)}
-          aria-label={`${row.label}: ${PILL_LABEL[row.status]} — open ${APP_LABEL[row.appId] ?? row.appId} app`}
-          className="w-full flex items-center justify-between gap-3 py-2 px-1 -mx-1 rounded text-left hover:bg-white/[0.03]"
+          aria-label={`${row.label}: ${PILL_LABEL[row.status]}, open ${app} app`}
+          className="flex min-h-11 w-full items-center justify-between gap-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
         >
           {content}
         </button>
@@ -135,11 +137,11 @@ function HealthRowItem({
     );
   }
   return (
-    <li className="flex items-center justify-between gap-3 py-2 px-1 -mx-1">{content}</li>
+    <li className="flex min-h-11 items-center justify-between gap-3 py-2">{content}</li>
   );
 }
 
-export function SystemHealthCard() {
+export function SystemHealthCard({ menu }: { menu?: Menu } = {}) {
   const [rows, setRows] = useState<HealthRow[] | null>(null);
   const [busy, setBusy] = useState(true);
   const openWindow = useProcessStore((s) => s.openWindow);
@@ -201,37 +203,29 @@ export function SystemHealthCard() {
   const overall = rows ? overallHealthStatus(rows) : null;
 
   return (
-    <Card className="col-span-12 p-4">
-      <CardContent className="p-0">
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-2 min-w-0">
-            <HeartPulse size={14} className="text-rose-400 shrink-0" aria-hidden="true" />
-            <h3 className="text-xs font-semibold text-shell-text">System health</h3>
-            {overall && (
-              <span className={`text-[11px] px-1.5 py-0.5 rounded ${PILL_CLASS[overall]}`}>
-                {VERDICT_TEXT[overall]}
-              </span>
-            )}
-          </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => void load()}
-            aria-label="Refresh system health"
-          >
-            <RefreshCw size={14} className={busy ? "animate-spin" : ""} />
-          </Button>
-        </div>
+    <section aria-label="System health">
+      <div className="mb-2 flex items-center gap-2">
+        <Heading>System health</Heading>
+        {overall && <Chip tone={PILL_TONE[overall]}>{VERDICT_TEXT[overall]}</Chip>}
+        <span className="flex-1" />
+        <RoundButton
+          icon={RefreshCw}
+          label="Refresh system health"
+          onClick={() => void load()}
+          className={busy ? "[&>svg]:animate-spin motion-reduce:[&>svg]:animate-none" : ""}
+        />
+      </div>
+      <div className="rounded-[20px] bg-shell-surface px-4 py-1">
         {rows === null ? (
-          <p className="text-xs text-shell-text-tertiary">Checking system health…</p>
+          <p className={`my-2 text-[13px] ${MUTED}`}>Checking system health…</p>
         ) : (
-          <ul className="divide-y divide-white/5" aria-label="System health checks">
+          <ul className="m-0 list-none divide-y divide-shell-border p-0" aria-label="System health checks">
             {rows.map((row) => (
-              <HealthRowItem key={row.id} row={row} onOpen={openApp} />
+              <HealthRowItem key={row.id} row={row} onOpen={openApp} menu={menu} />
             ))}
           </ul>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 }
