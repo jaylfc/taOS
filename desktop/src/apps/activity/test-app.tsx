@@ -27,10 +27,14 @@ const BASE: Record<string, unknown> = {
   "/api/activity/models?limit=200": { events: [], count: 0, event_types: [] },
 };
 
+/** An answer that arrives cut off: a good status, no readable JSON. */
+export const BROKEN = new Error("cut off");
+
 export function stub(over: Record<string, unknown> = {}) {
   const table: Record<string, unknown> = { ...BASE, ...over };
   const mock = vi.fn(async (url: string, _init?: RequestInit) => {
     const body = table[url];
+    if (body === BROKEN) return { ok: true, status: 200, json: async () => { throw new SyntaxError("cut off"); } };
     if (body instanceof Error) throw body;
     if (typeof body === "number") return { ok: false, status: body, json: async () => ({}) };
     return { ok: true, status: 200, json: async () => body ?? {} };

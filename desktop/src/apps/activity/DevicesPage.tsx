@@ -2,6 +2,7 @@ import { ExternalLink, RefreshCw, Server } from "lucide-react";
 import { Avatar, PillButton, RoundButton } from "@/components/look";
 import { MachineLabel } from "@/components/MachineLabel";
 import type { MachineRow } from "@/lib/machines";
+import { feedWorker } from "./loaded-models";
 import {
   normalizeBackendName, STATUS_LABEL, workerHardwareSummary, workerShortIp, workerStatus,
   type ClusterWorker, type WorkerStatus,
@@ -23,7 +24,7 @@ function Device({ w, menu, onActivity }: { w: ClusterWorker; menu: Menu; onActiv
       aria-label={w.name}
       tabIndex={0}
       {...menu.bind(() => [
-        { label: "Show its model activity", action: () => onActivity(w.name) },
+        { label: "Show its model activity", action: () => onActivity(feedWorker(w)) },
         ...copyItem("Copy name", w.name),
         ...copyItem("Copy address", address),
       ])}

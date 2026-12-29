@@ -3,8 +3,8 @@ import type { Tone } from "@/components/look";
 import type { MachineRow } from "@/lib/machines";
 import { ModelHostBadge } from "../ActivityApp.hostBadge";
 import { formatMb } from "./format";
-import { Heading, WorkRow } from "./parts";
-import { ago, doing, job, type JobKind, type ModelState } from "./words";
+import { Heading, MUTED, WorkRow } from "./parts";
+import { ago, doing, job, stateOf, type JobKind, type ModelStates } from "./words";
 import { copyItem, type Menu } from "./use-menu";
 import type { LoadedModel, SchedulerTask } from "./types";
 
@@ -27,8 +27,8 @@ function elapsed(t: SchedulerTask, now: number): string {
 }
 
 /** "In memory now" and "Working on", each gone when it has nothing to show. */
-export function NowLists({ models, tasks, states, now, menu, onModel }: {
-  models: LoadedModel[]; tasks: SchedulerTask[]; states: Record<string, ModelState>; now: number;
+export function NowLists({ models, modelsFailed, tasks, states, now, menu, onModel }: {
+  models: LoadedModel[]; modelsFailed: boolean; tasks: SchedulerTask[]; states: ModelStates; now: number;
   menu: Menu; onModel: (name: string) => void;
 }) {
   const running = tasks.filter((t) => t.status === "running");
@@ -38,11 +38,14 @@ export function NowLists({ models, tasks, states, now, menu, onModel }: {
       {models.length > 0 && (
         <section aria-label="In memory now" className="min-w-0">
           <Heading>In memory now</Heading>
+          {modelsFailed && (
+            <p role="status" className={`m-0 text-[13px] ${MUTED}`}>Not all of it could be read. This list may be out of date.</p>
+          )}
           <div className="divide-y divide-shell-border">
             {models.map((m, i) => (
               <WorkRow
                 key={`${m.host}-${m.name}-${i}`} icon={Cpu} tone="purple" name={m.name}
-                line={doing(m, states[m.name], now)} figure={modelSize(m)}
+                line={doing(m, stateOf(m, states), now)} figure={modelSize(m)}
                 extra={m.host && <ModelHostBadge host={m.host} row={m as MachineRow} />}
                 tabIndex={0}
                 {...menu.bind(() => [

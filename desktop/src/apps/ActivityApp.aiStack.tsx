@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CircleAlert, CircleCheck, RotateCcw } from "lucide-react";
 import { PillButton } from "@/components/look";
-import { useFocusTrap } from "@/hooks/use-focus-trap";
+import { getFocusableElements, useFocusTrap } from "@/hooks/use-focus-trap";
 import { MUTED } from "./activity/parts";
 
 // #1743: a recovery action in the Activity tab. On edge devices a local model
@@ -31,21 +31,27 @@ function doneTitle(r: RestartResponse): string {
   return r.restarted.length > 0 ? "Some AI services restarted" : "Could not restart AI services";
 }
 
-export function AiStackRecovery({ onRecovered, trigger }: {
+export function AiStackRecovery({ onRecovered, trigger, hidden = false }: {
   onRecovered?: () => void;
   /** Another way to ask, for a menu. Without one a button is drawn. */
   trigger?: (ask: () => void) => ReactNode;
+  /** The window is minimised. The dialog sits on the page, outside the window,
+   *  so it has to be told: it goes away and comes back as it was. */
+  hidden?: boolean;
 }) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [result, setResult] = useState<RestartResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const panel = useRef<HTMLDivElement>(null);
-  useFocusTrap(panel, phase !== "idle");
+  const asker = useRef<HTMLDivElement>(null);
+  const shown = phase !== "idle" && !hidden;
+  // back to the button that is there now: a new layout replaces the old one
+  useFocusTrap(panel, shown, () => getFocusableElements(asker.current)[0] ?? null);
   // each step replaces the buttons: keep the focus inside the dialog
   useEffect(() => {
-    if (phase === "idle") return;
+    if (!shown) return;
     (panel.current?.querySelector<HTMLElement>("button") ?? panel.current)?.focus();
-  }, [phase]);
+  }, [phase, shown]);
 
   const run = async () => {
     setPhase("running");
@@ -83,11 +89,13 @@ export function AiStackRecovery({ onRecovered, trigger }: {
 
   return (
     <>
-      {trigger ? trigger(ask) : (
-        <PillButton icon={RotateCcw} onClick={ask}>Restart AI services</PillButton>
-      )}
+      <div ref={asker} className="contents">
+        {trigger ? trigger(ask) : (
+          <PillButton icon={RotateCcw} onClick={ask}>Restart AI services</PillButton>
+        )}
+      </div>
 
-      {phase !== "idle" && createPortal(
+      {shown && createPortal(
         <div
           className="fixed inset-0 z-[10002] flex items-center justify-center bg-shell-scrim p-4"
           onKeyDown={(e) => {

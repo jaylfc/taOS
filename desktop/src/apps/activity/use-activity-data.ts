@@ -8,6 +8,17 @@ import type { ActivityData, Failure, History, LoadedModel, SchedulerStats, Sched
 
 const JSON_GET = { headers: { Accept: "application/json" } };
 
+/** The body, or null when there is none to read: one bad answer must not cost
+ *  the good ones. */
+async function body(res: Response | null) {
+  if (!res?.ok) return null;
+  try {
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 /** The route answers {} for a probe that failed: read that as nothing. */
 const listsOnly = (d: ActivityData): ActivityData => ({
   ...d,
@@ -26,6 +37,7 @@ export function useActivityData() {
   const [data, setData] = useState<ActivityData | null>(null);
   const [history, setHistory] = useState<History>({});
   const [local, setLocal] = useState<LoadedModel[] | null>(null);
+  const [localFailed, setLocalFailed] = useState(false);
   const [scheduler, setScheduler] = useState<SchedulerStats | null>(null);
   const [noScheduler, setNoScheduler] = useState(false);
   const [tasks, setTasks] = useState<SchedulerTask[]>([]);
@@ -53,9 +65,9 @@ export function useActivityData() {
         fetch("/api/scheduler/tasks?limit=8", JSON_GET).catch(() => null),
       ]);
       const activity = actRes.ok ? listsOnly((await actRes.json()) as ActivityData) : null;
-      const loaded = modRes?.ok ? await modRes.json() : null;
-      const stats = statsRes?.ok ? ((await statsRes.json()) as SchedulerStats) : null;
-      const recent = tasksRes?.ok ? await tasksRes.json() : null;
+      const loaded = (await body(modRes))?.loaded;
+      const stats = (await body(statsRes)) as SchedulerStats | null;
+      const recent = await body(tasksRes);
       if (late()) return;
       shown.current.data = turn;
       if (activity) {
@@ -65,7 +77,10 @@ export function useActivityData() {
       } else {
         setFailure(failureFor(actRes.status));
       }
-      if (loaded) setLocal(loaded.loaded ?? []);
+      // a failed read keeps the last list and is said so
+      const heard = Array.isArray(loaded);
+      if (heard) setLocal(loaded);
+      setLocalFailed(!heard);
       if (stats) setScheduler(stats);
       if (statsRes) setNoScheduler(statsRes.status === 503);
       if (recent) setTasks(recent.tasks ?? []);
@@ -84,8 +99,8 @@ export function useActivityData() {
     let list: ClusterWorker[] | null = null;
     try {
       const res = await fetch("/api/cluster/workers", JSON_GET);
-      const body = res.ok ? await res.json() : null;
-      if (Array.isArray(body)) list = body as ClusterWorker[];
+      const rows = await body(res);
+      if (Array.isArray(rows)) list = rows as ClusterWorker[];
     } catch {
       list = null;
     }
@@ -121,6 +136,8 @@ export function useActivityData() {
     data, history, loading, failure,
     /** null when a source has not answered and the other has none: unknown is not "none". */
     models: unheard && !merged.length ? null : merged,
+    /** The list is built from both: it is old when either could not be read. */
+    modelsFailed: localFailed || workersFailed,
     scheduler, noScheduler, tasks, workers, workersFailed, fetchData, fetchCluster,
   };
 }

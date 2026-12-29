@@ -92,7 +92,7 @@ function Panel({ feed, menu }: { feed: ModelFeed; menu: Menu }) {
                   { label: "Only this kind of event", action: () => feed.setEvent(ev.event) },
                   ...copyItem("Copy model name", name),
                 ])}
-                className="flex flex-wrap items-center gap-x-3 gap-y-0.5 py-2 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+                className="flex flex-wrap items-center gap-x-3 gap-y-0.5 py-2 text-[13px] outline-none max-md:min-h-11 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
               >
                 <Icon aria-hidden="true" size={14} className={MUTED} />
                 <span className="min-w-24 flex-1 truncate font-medium" title={name}>{name}</span>

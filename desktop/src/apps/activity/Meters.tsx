@@ -1,5 +1,5 @@
 import { formatMb, formatNetRate, formatRate, gigabytes, hardwareLabel, join, percent, temperature, type HwShape } from "./format";
-import { gpuList, temperatures, type GpuDisplay } from "./gpus";
+import { gpuList, hasNpu, temperatures, type GpuDisplay } from "./gpus";
 import { MeterLine } from "./MeterLine";
 import { Sparkline } from "./Sparkline";
 import { CoreBars, coreWords } from "./CoreBars";
@@ -19,7 +19,7 @@ function Processor({ data, history, card, menu }: Shared) {
   const cores = cpu.cores ?? [];
   const max = Math.max(0, ...cores.map((c) => c.freq_khz ?? 0));
   const ghz = max > 0 ? `${(max / 1e6).toFixed(1)} GHz` : "";
-  const temps = temperatures(data.thermal ?? [], gpuList(data).length);
+  const temps = temperatures(data);
   const note = join([
     card && ghz, processorName(hardware),
     cpu.load_avg && `load ${cpu.load_avg.map((v) => v.toFixed(2)).join(" ")}`,
@@ -64,7 +64,7 @@ function Memory({ data, history, card, menu }: Shared) {
 }
 
 function Gpu({ gpu, index, total, data, history, card, menu }: Shared & { gpu: GpuDisplay; index: number; total: number }) {
-  const temp = temperatures(data.thermal ?? [], total).gpu;
+  const temp = temperatures(data).gpu;
   const hasLoad = typeof gpu.load?.load_percent === "number";
   const hasVram = typeof gpu.vram_percent === "number";
   const title = total > 1 ? `Graphics card ${index + 1}` : "Graphics card";
@@ -98,9 +98,9 @@ function Gpu({ gpu, index, total, data, history, card, menu }: Shared & { gpu: G
 
 function Npu({ data, history, card, menu }: Shared) {
   const { npu } = data;
-  if (!npu.type || npu.type === "none") return null;
+  if (!hasNpu(data)) return null;
   const cores = npu.cores ?? [];
-  const temp = temperatures(data.thermal ?? [], 0).npu;
+  const temp = temperatures(data).npu;
   const samples = history.npu ?? [];
   return (
     <MeterLine
@@ -162,15 +162,16 @@ function Drives({ data, history, card, menu }: Shared) {
 
 function Temperatures({ data, history, card, menu }: Shared) {
   const zones = data.thermal ?? [];
-  const rest = temperatures(zones, gpuList(data).length).rest;
+  const rest = temperatures(data).rest;
   if (!rest.length) return null;
+  const samples = history.temp ?? [];
   return (
     <MeterLine
       title="Temperatures" card={card} menu={menu}
       detail={rest.map((z) => `${z.name} ${temperature(z.temp_c)}`).join(", ")}
       value={`${Math.round(Math.max(...zones.map((z) => z.temp_c)))} \u00b0C`}
       sub="hottest"
-      chart={<Sparkline format={(v) => `${Math.round(v)} \u00b0C`} series={[{ name: "Hottest zone", values: history.temp ?? [] }]} />}
+      chart={<Sparkline max={Math.max(100, ...samples)} format={(v) => `${Math.round(v)} \u00b0C`} series={[{ name: "Hottest zone", values: samples }]} />}
     />
   );
 }

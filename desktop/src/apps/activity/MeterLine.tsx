@@ -28,14 +28,18 @@ export function MeterLine({ title, detail, note, value, sub, chart, message, leg
     ...(note ? [{ label: open ? "Show less" : "Show more", action: () => setOpen((o) => !o) }] : []),
     ...copyItem("Copy reading", [title, value, detail, sub].filter(Boolean).join(", ")),
   ];
+  // without a note there is no button inside to reach the menu from
+  const reachable = !note && items().length > 0;
   const name = (
     <span className={cn("font-semibold", card ? "text-[15px]" : "text-sm")}>{title}</span>
   );
   return (
     <section
       aria-label={title}
+      tabIndex={reachable ? 0 : undefined}
       {...menu.bind(items)}
       className={cn(
+        reachable && "outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
         card
           ? "rounded-[22px] bg-shell-surface px-4 py-3.5"
           : "border-t border-shell-border py-3 first:border-t-0",

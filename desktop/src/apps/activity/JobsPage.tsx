@@ -124,7 +124,7 @@ export function JobsPage({ data, scheduler, noScheduler, tasks, workers, menu, o
                 key={t.task_id}
                 tabIndex={0}
                 {...menu.bind(() => copyItem("Copy job id", t.task_id))}
-                className="flex flex-wrap items-center gap-x-3 gap-y-0.5 py-2 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+                className="flex flex-wrap items-center gap-x-3 gap-y-0.5 py-2 text-[13px] outline-none max-md:min-h-11 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
               >
                 <span className="w-20 shrink-0"><Chip tone={TASK_TONE[t.status]}>{t.status}</Chip></span>
                 <span className="min-w-24 flex-1 truncate font-medium">{t.capability}</span>

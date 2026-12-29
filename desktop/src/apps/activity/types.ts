@@ -66,6 +66,8 @@ export interface LoadedModel {
   /** Worker that hosts this model. "controller" for the local TAOS host,
    *  worker name for cluster-attached workers. */
   host?: string;
+  /** Finds its events: see feedKey in loaded-models.ts. */
+  feedKey?: string;
 }
 
 export interface SchedulerResource {

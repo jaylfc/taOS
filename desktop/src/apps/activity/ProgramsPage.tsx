@@ -34,7 +34,7 @@ export function ProgramsPage({ processes, menu, onRefresh, onBack }: {
                   key={p.pid}
                   tabIndex={0}
                   {...menu.bind(() => [...copyItem("Copy name", p.name), ...copyItem("Copy process id", String(p.pid))])}
-                  className="h-10 border-t border-shell-border outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+                  className="h-10 max-md:h-11 border-t border-shell-border outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
                 >
                   <td className={`hidden tabular-nums @xl:table-cell ${MUTED}`}>{p.pid}</td>
                   <td className={`hidden truncate @xl:table-cell ${MUTED}`}>{p.user}</td>

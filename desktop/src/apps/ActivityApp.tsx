@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Ellipsis, RefreshCw, RotateCcw, Server } from "lucide-react";
 import { Avatar, PillButton, RoundButton } from "@/components/look";
+import { useProcessStore } from "@/stores/process-store";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useComputers, type MachineRow } from "@/lib/machines";
 import { AiStackRecovery } from "./ActivityApp.aiStack";
@@ -44,12 +45,13 @@ function hardwareLine(data: ActivityData): string {
   return join([cores > 0 && `${cores} cores`, mb > 0 && `${gigabytes(Math.round(mb / 1024) * 1024)} GB memory`]);
 }
 
-export function ActivityApp({ windowId: _windowId }: { windowId: string }) {
+export function ActivityApp({ windowId }: { windowId: string }) {
   const activity = useActivityData();
   const feed = useModelActivity();
   const menu = useMenu();
   const computers = useComputers();
   const { root, compact } = useCompact();
+  const minimised = useProcessStore((s) => s.windows.some((w) => w.id === windowId && w.minimized));
   const [page, setPage] = useState<Page>("now");
   const cameFrom = useRef<Page | null>(null);
 
@@ -87,6 +89,7 @@ export function ActivityApp({ windowId: _windowId }: { windowId: string }) {
   const header = data && (
     <AiStackRecovery
       onRecovered={fetchData}
+      hidden={minimised}
       trigger={(ask) => compact ? (
         <header>
           <div className="flex items-center gap-3">
@@ -124,7 +127,7 @@ export function ActivityApp({ windowId: _windowId }: { windowId: string }) {
     if (!data) return <StateView loading={loading} failure={failure} onRetry={refresh} />;
     switch (page) {
       case "models":
-        return <ModelsPage models={activity.models} feed={feed} states={states} now={now} menu={menu} onBack={onBack} />;
+        return <ModelsPage models={activity.models} failed={activity.modelsFailed} feed={feed} states={states} now={now} menu={menu} onBack={onBack} />;
       case "jobs":
         return (
           <JobsPage data={data} scheduler={activity.scheduler} noScheduler={activity.noScheduler}
@@ -148,8 +151,8 @@ export function ActivityApp({ windowId: _windowId }: { windowId: string }) {
             <Meters data={data} history={activity.history} card={compact} menu={menu} />
             {compact && <PhoneRows lines={lines} onChoose={setPage} />}
             {!compact && (
-              <NowLists models={activity.models ?? []} tasks={activity.tasks} states={states} now={now}
-                menu={menu} onModel={showModel} />
+              <NowLists models={activity.models ?? []} modelsFailed={activity.modelsFailed} tasks={activity.tasks}
+                states={states} now={now} menu={menu} onModel={showModel} />
             )}
           </>
         );

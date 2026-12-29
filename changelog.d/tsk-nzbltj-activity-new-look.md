@@ -16,6 +16,13 @@
   routes (`/api/activity`, `/api/models/loaded`, `/api/scheduler/*`,
   `/api/cluster/workers`), the app adds none. On a phone, Now has no "In memory
   now" and "Working on" lists: Models and Jobs hold them.
+- What a model is doing is said only as far as the controller tells: "Answering"
+  while a request is seen running, else "last seen active 5 min ago". It never
+  says idle, because the events carry no request number and old ones are dropped.
+  The same model name on two backends is followed separately.
+- **Activity, known limits.** A model asked for under another name (such as
+  `default`), or running on another device, does not show "Answering" yet: the
+  controller does not send which model or device was behind the request.
 - **Activity, not in this change.** No chart history from before the window was
   opened, no controller uptime, no program count, no job titles.
 
@@ -29,3 +36,18 @@
 - An answer that arrives after a newer one no longer overwrites it.
 - Activity no longer breaks when the controller could not read the network or the
   compressed swap; the line is left out.
+- One cut-off answer (models, jobs) no longer costs the readings that did arrive.
+  A model or device list that could not be read again says "Last read" in the side
+  column, and the Models page and Now say the list may be out of date.
+- "Show its model activity" on the controller's own row under Devices opens its
+  events, not an empty list.
+- A temperature of an NPU that has no line of its own stays in Temperatures, and
+  that chart still rises above 100 degrees.
+- Every line with a menu can be reached with Tab and shows the focus, so the menu
+  key or Shift+F10 opens it. On a phone the rows of events, jobs and programs are
+  at least 44 px high.
+- The restart dialog keeps Tab inside while it is working, goes away with its
+  window when that is minimised and comes back as it was (a running restart goes
+  on), and gives the focus to the button that is there after a change of layout.
+  Every dialog that uses the shared focus trap keeps Tab inside in the same way
+  when it has nothing to press.
