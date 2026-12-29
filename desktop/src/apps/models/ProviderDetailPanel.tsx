@@ -9,6 +9,7 @@ import {
   runLifecycle,
   testProvider,
 } from "./providerApi";
+import type { KeyLeft } from "./KeyLeftNotice";
 import { EditProviderDialog } from "./EditProviderDialog";
 import { ProviderKeyAndPriority } from "./ProviderKeyAndPriority";
 import { ProviderLifecycleCard } from "./ProviderLifecycleCard";
@@ -25,6 +26,7 @@ export function ProviderDetailPanel({
   isCloud,
   onRefresh,
   onRemoved,
+  onKeyLeft,
 }: {
   provider: Provider;
   allProviders: Provider[];
@@ -33,6 +35,7 @@ export function ProviderDetailPanel({
   isCloud: boolean;
   onRefresh: () => void;
   onRemoved: () => void;
+  onKeyLeft: (left: KeyLeft) => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -282,6 +285,7 @@ export function ProviderDetailPanel({
             setShowRemove(false);
             onRemoved();
           }}
+          onKeyLeft={onKeyLeft}
           onClose={() => setShowRemove(false)}
         />
       )}

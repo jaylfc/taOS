@@ -113,7 +113,7 @@ async function writeProvider(url: string, method: "POST" | "PATCH", body: unknow
 }
 
 /** Whether any provider points at this secret, as the server has it now. */
-async function secretUse(secretName: string): Promise<"used" | "unused" | "unknown"> {
+export async function secretUse(secretName: string): Promise<"used" | "unused" | "unknown"> {
   try {
     const res = await fetch("/api/providers", { credentials: "include", headers: { Accept: "application/json" } });
     if (!res.ok) return "unknown";

@@ -11,3 +11,4 @@
 - Fixed: a download still running when you reopen Models appears once, on its model. `GET /api/models/downloads` now includes `download_id` and `app_id`.
 - Fixed: opening Providers while Models is already open switches that window to Cloud services.
 - Fixed: when adding a service or saving a new key goes wrong, the app asks the controller whether the key is in use before removing it. A key that is, or may be, in use is kept and the message says so, with the name it is saved under. If the key was replaced but the service could not be updated, the message says exactly that.
+- Fixed: if a service is removed and its saved API key cannot be deleted, Models now says so and offers to delete it again.

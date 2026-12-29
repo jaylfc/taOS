@@ -19,6 +19,7 @@ import { useProcessStore } from "@/stores/process-store";
 import { CloudServicesPage, ProviderDetailPanel } from "./models/CloudServicesPage";
 import { AddProviderDialog } from "./models/AddProviderDialog";
 import { DownloadsSection } from "./models/DownloadsSection";
+import { KeyLeftNotice, type KeyLeft } from "./models/KeyLeftNotice";
 import { EngineList } from "./models/EngineList";
 import { useDownloads } from "./models/useDownloads";
 import {
@@ -87,6 +88,8 @@ export function ModelsApp({
   const [selectedCloud, setSelectedCloud] = useState<string | null>(null);
   const [selectedLocalEngine, setSelectedLocalEngine] = useState<string | null>(null);
   const [addDialogKind, setAddDialogKind] = useState<"cloud" | "local" | null>(null);
+
+  const [keyLeft, setKeyLeft] = useState<KeyLeft | null>(null);
 
   const fetchSeqRef = useRef(0);
   const downloadedRef = useRef(downloaded);
@@ -344,6 +347,8 @@ export function ModelsApp({
         </div>
       </div>
 
+      {keyLeft && <KeyLeftNotice key={keyLeft.secret} left={keyLeft} onDone={() => setKeyLeft(null)} />}
+
       {/* Page 1: On your computers */}
       {page === "computers" &&
         (openLocalEngine ? (
@@ -362,6 +367,7 @@ export function ModelsApp({
                 isAdmin={isAdmin}
                 isCloud={false}
                 onRefresh={() => void fetchProviders()}
+                onKeyLeft={setKeyLeft}
                 onRemoved={() => {
                   setSelectedLocalEngine(null);
                   void fetchProviders();
@@ -603,6 +609,7 @@ export function ModelsApp({
           onSelect={setSelectedCloud}
           onAddAsked={() => setAddDialogKind("cloud")}
           onRefresh={() => void fetchProviders()}
+          onKeyLeft={setKeyLeft}
         />
       )}
 

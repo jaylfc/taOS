@@ -3,6 +3,7 @@ import { Cloud, Plus } from "lucide-react";
 import { Button, Input } from "@/components/ui";
 import { MobileSplitView } from "@/components/mobile/MobileSplitView";
 import { useIsMobile } from "@/hooks/use-is-mobile";
+import type { KeyLeft } from "./KeyLeftNotice";
 import { ProviderDetailPanel } from "./ProviderDetailPanel";
 import { statusText } from "./providerStatus";
 import type { AgentSummary, Provider } from "./types";
@@ -20,6 +21,7 @@ export function CloudServicesPage({
   onSelect,
   onAddAsked,
   onRefresh,
+  onKeyLeft,
 }: {
   providers: Provider[];
   allProviders: Provider[];
@@ -31,6 +33,7 @@ export function CloudServicesPage({
   onSelect: (name: string | null) => void;
   onAddAsked: () => void;
   onRefresh: () => void;
+  onKeyLeft: (left: KeyLeft) => void;
 }) {
   const isMobile = useIsMobile();
   const [search, setSearch] = useState("");
@@ -129,6 +132,7 @@ export function CloudServicesPage({
               isAdmin={isAdmin}
               isCloud={true}
               onRefresh={onRefresh}
+              onKeyLeft={onKeyLeft}
               onRemoved={() => {
                 onSelect(null);
                 onRefresh();

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button, Card, CardContent } from "@/components/ui";
 import { DialogShell } from "./DialogShell";
+import type { KeyLeft } from "./KeyLeftNotice";
 import { deleteSecret, removeProvider } from "./providerApi";
 import type { Provider } from "./types";
 
@@ -9,12 +10,14 @@ export function RemoveProviderDialog({
   agentNames,
   sharedKeyWith,
   onRemoved,
+  onKeyLeft,
   onClose,
 }: {
   provider: Provider;
   agentNames: string[];
   sharedKeyWith: string[];
   onRemoved: () => void;
+  onKeyLeft: (left: KeyLeft) => void;
   onClose: () => void;
 }) {
   const canDeleteKey = Boolean(provider.api_key_secret) && sharedKeyWith.length === 0;
@@ -28,7 +31,10 @@ export function RemoveProviderDialog({
     try {
       await removeProvider(provider.name);
       if (alsoDeleteKey && canDeleteKey && provider.api_key_secret) {
-        await deleteSecret(provider.api_key_secret).catch(() => {});
+        const secret = provider.api_key_secret;
+        await deleteSecret(secret).catch((e: unknown) =>
+          onKeyLeft({ provider: provider.name, secret, reason: e instanceof Error ? e.message : "no reason given" }),
+        );
       }
       onRemoved();
     } catch (e) {
