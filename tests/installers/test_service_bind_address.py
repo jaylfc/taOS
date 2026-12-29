@@ -390,3 +390,18 @@ async def test_owner_can_open_a_local_lxc_app(client):
             "--project", "default"] in cmds
     assert ["incus", "config", "device", "set", "taos-svc-gitea", "gitea-http",
             "listen=tcp:0.0.0.0:31500", "--project", "default"] in cmds
+
+
+_GENERIC = {"method": "lxc", "image": "images:debian/bookworm", "service_name": "taosr1",
+            "ports": [8080], "ui_port": 8080, "ui_path": "/", "state_paths": ["/var/lib/taosr1"]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("config", [_GENERIC, {k: v for k, v in _GENERIC.items() if k != "ports"}])
+async def test_local_generic_lxc_service_listens_on_loopback(config):
+    """Both generic-service paths (declared ports, ui_port only)."""
+    proxy = AsyncMock(return_value={"success": True})
+    p = _lxc_patches(proxy)
+    with p[0], p[1], p[2], p[3], p[4]:
+        await LXCInstaller().install("taosr1", config, admin_password="pw", taos_username="jay")
+    assert proxy.await_args.kwargs["listen"] == "tcp:127.0.0.1:31500"
