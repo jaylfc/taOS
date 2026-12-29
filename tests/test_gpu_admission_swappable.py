@@ -43,10 +43,17 @@ def _worker(name: str = "gpu-node") -> WorkerInfo:
 
 
 def _swappable_engine() -> EngineSpec:
-    """An exclusive default engine with an engine-ctl that can unload it."""
+    """An exclusive default engine with an engine-ctl that can unload it.
+
+    Round 2 (lead 17491): the engine is hosted on the worker the claim names
+    ("gpu-node") and states the memory it really holds (memory_mib), so the
+    corrected admission (a None-worker engine is the controller's own; only the
+    engine's real figure is reclaimable) admits the claim. Round 1 left these
+    unset, which the corrected logic refuses by design.
+    """
     return EngineSpec(
         name="strata-default", kind="strata-ctl", url="http://x:8080",
-        gpu="0", exclusive=True, default=True,
+        gpu="0", exclusive=True, default=True, worker="gpu-node", memory_mib=24000,
     )
 
 

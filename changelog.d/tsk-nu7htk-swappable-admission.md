@@ -8,3 +8,9 @@
   swap_engine and the card it resolved to in device; the claim itself unloads
   nothing (the queue does that on dispatch). A card held by another lease, or by
   an engine taOS cannot unload, is still refused.
+- The swap admission only frees a card an engine actually lives on: an engine
+  entry with no worker field is the controller's own, so it is swappable only on
+  the controller's card, never on a remote worker's. And only the memory the
+  engine really holds is reclaimable (its stated or measured resident figure);
+  memory another program holds is not, and an engine with no known resident
+  figure is refused rather than assumed to free the whole card.

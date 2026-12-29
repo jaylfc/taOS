@@ -174,8 +174,14 @@ def swappable_engine_on_card(device: dict | None, engine_specs, worker_name: str
     from tinyagentos.gpu_broker.registry import restart_support
     card_index = str(device.get("index", ""))
     card_uuid = (device.get("uuid") or "").casefold()
+    # An engine without a worker field is hosted by THIS controller (registry.py:
+    # "None = this controller"). Map None/"" to the controller's own worker name
+    # ("local") so the engine is swappable only on the controller's card, not on
+    # any remote worker (tsk-nu7htk round 2, point 1).
+    controller_name = "local"  # card_source.LOCAL
     for spec in engine_specs:
-        if spec.worker not in (None, "", worker_name):
+        spec_worker = spec.worker if spec.worker not in (None, "") else controller_name
+        if spec_worker != worker_name:
             continue
         if not (spec.exclusive or spec.default):
             continue
@@ -258,9 +264,16 @@ def vram_refusal(worker, resource: str, required_mb: int, leases, now: float | N
             # freed memory covers the claim: admit "with swap".
             swap = swappable_engine_on_card(device, engine_specs, worker.name)
             if swap is not None:
-                total = device.get("total_mb")
-                reclaimable = (total - device["free_mb"]) if total is not None else None
-                if reclaimable is not None and required_mb <= free + reclaimable:
+                # (round 2, point 2) Count only what the engine REALLY holds,
+                # not all used memory of the card: another program may hold the
+                # rest, and that is not reclaimable. The engine's stated figure
+                # (memory_mib) is its resident size; a per-card resident reading
+                # (resident_mb on the device row) wins when present. Unknown =
+                # refuse: do not assume the engine frees the whole card.
+                held_by_engine = device.get("resident_mb")
+                if held_by_engine is None:
+                    held_by_engine = getattr(swap, "memory_mib", None)
+                if held_by_engine is not None and required_mb <= free + int(held_by_engine):
                     return None, device, swap.display_label
             return f"{resource} has {free} MiB free, needs {required_mb} MiB", device, None
         return None, device, None
