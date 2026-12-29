@@ -481,6 +481,12 @@ async def push_file(name: str, local_path: str, remote_path: str) -> tuple[int, 
     return await _run(["incus", "file", "push", local_path, f"{name}{remote_path}"])
 
 
+def _link_after_start(name: str) -> None:
+    from tinyagentos.agent_link.link import after_start
+
+    after_start(name)  # a linked agent gets the current bridge address
+
+
 async def start_container(name: str) -> dict:
     """Start a container in whatever project it lives in.
 
@@ -489,6 +495,8 @@ async def start_container(name: str) -> dict:
     """
     proj_args = await _project_args(name)
     code, output = await _run(["incus", "start", *proj_args, name])
+    if code == 0:
+        _link_after_start(name)
     return {"success": code == 0, "output": output}
 
 
@@ -504,6 +512,8 @@ async def stop_container(name: str, force: bool = False) -> dict:
 async def restart_container(name: str) -> dict:
     proj_args = await _project_args(name)
     code, output = await _run(["incus", "restart", *proj_args, name])
+    if code == 0:
+        _link_after_start(name)
     return {"success": code == 0, "output": output}
 
 

@@ -9,8 +9,9 @@ import sys
 from tinyagentos.agent_controller_listener import create_agent_controller_app
 from tinyagentos.agent_link import credentials, forwarder
 from tinyagentos.agent_link.bridge import default_bridges
-from tinyagentos.agent_link.directory import AgentDirectory
+from tinyagentos.agent_link.directory import AgentDirectory, container_of
 from tinyagentos.agent_link.sender import create_sender_app
+from tinyagentos.agent_link.updates import is_linked, update_container
 from tinyagentos.agent_link.watcher import LinkListeners
 from tinyagentos.llm_gateway.listener import create_agent_listener_app
 
@@ -18,6 +19,8 @@ logger = logging.getLogger(__name__)
 
 # Waits between bridge lookups until Incus answers; the last one repeats.
 LOOKUP_DELAYS = (5.0, 10.0, 20.0, 40.0, 60.0)
+# After the first pass: containers that were still starting with the machine.
+SECOND_PASS_SECS = 60.0
 
 
 def link_apps(main_app, card: str, directory, *, llm_port: int, ctl_port: int) -> dict:
@@ -48,18 +51,27 @@ class AgentLink:
     def __init__(self, app, *, llm_port: int, ctl_port: int):
         self.app = app
         self.llm_port, self.ctl_port = llm_port, ctl_port
-        self.directory = AgentDirectory(
-            lambda: getattr(getattr(app.state, "config", None), "agents", None) or [])
+        self.directory = AgentDirectory(self.agents)
         self.listeners = LinkListeners(lambda card: link_apps(
             app, card, self.directory, llm_port=llm_port, ctl_port=ctl_port))
         self._task: asyncio.Task | None = None
+        self._updates: set[asyncio.Task] = set()
+        self._update_lock = asyncio.Lock()
+        self._passed_once = False
+        self._second: asyncio.Task | None = None
+
+    def agents(self) -> list:
+        return getattr(getattr(self.app.state, "config", None), "agents", None) or []
 
     async def refresh(self) -> set[str]:
         """Look the bridge up again and bring the sockets up to date."""
         cards = await default_bridges()
         if cards:
             self.listeners.set_cards(cards)
-        return await self.listeners.tick()
+        changed = await self.listeners.tick()
+        if changed:  # the watcher will not see this change a second time
+            self._spawn(self._on_bound(changed))
+        return changed
 
     def env_for(self, address: str, taos_port: int) -> dict:
         """``/etc/taos/link.env`` of a container reaching ``address``."""
@@ -106,8 +118,44 @@ class AgentLink:
                 f"the agent could not reach taOS over the bridge ({seen}; a firewall may be "
                 f"blocking ports {self.llm_port} and {self.ctl_port} on {card})")
 
+    def _spawn(self, work) -> None:
+        task = asyncio.create_task(work)
+        self._updates.add(task)
+        task.add_done_callback(self._updates.discard)
+
+    async def settled(self) -> None:
+        """Wait for the updates that are under way (the second pass excluded)."""
+        while self._updates:
+            await asyncio.wait(set(self._updates))
+
+    async def _update_one(self, container: str) -> None:
+        async with self._update_lock:
+            try:
+                problem = await update_container(self, container)
+            except (LinkError, forwarder.ForwarderError, OSError, asyncio.TimeoutError) as exc:
+                problem = str(exc) or type(exc).__name__
+            if problem:
+                logger.warning("agent link: %s is not reaching taOS: %s", container, problem)
+
+    async def update_agents(self) -> None:
+        """Every running linked agent gets the current target."""
+        for agent in [a for a in self.agents() if is_linked(a)]:
+            await self._update_one(container_of(agent))
+
+    def started(self, container: str) -> None:
+        """A container was started: a linked agent gets the current target."""
+        if any(is_linked(a) and container_of(a) == container for a in self.agents()):
+            self._spawn(self._update_one(container))
+
+    async def _second_pass(self) -> None:
+        await asyncio.sleep(SECOND_PASS_SECS)
+        await self.update_agents()
+
     async def _on_bound(self, cards: set[str]) -> None:
-        return None
+        first, self._passed_once = not self._passed_once, True
+        await self.update_agents()
+        if first:
+            self._second = asyncio.create_task(self._second_pass())
 
     async def _run(self) -> None:
         delays = list(LOOKUP_DELAYS)
@@ -123,9 +171,11 @@ class AgentLink:
         self._task = asyncio.create_task(self._run(), name="agent-link")
 
     async def stop(self) -> None:
-        if self._task is not None:
-            self._task.cancel()
-            await asyncio.wait([self._task], timeout=5)
+        tasks = [t for t in (self._task, self._second, *self._updates) if t is not None]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.wait(tasks, timeout=5)
         await self.listeners.close()
 
 
@@ -134,6 +184,12 @@ _current: AgentLink | None = None
 
 def current() -> AgentLink | None:
     return _current
+
+
+def after_start(container: str) -> None:
+    """``containers`` calls this once a container has been started."""
+    if _current is not None:
+        _current.started(container)
 
 
 def start_agent_link(app) -> None:

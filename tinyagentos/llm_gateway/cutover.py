@@ -246,6 +246,9 @@ async def _reconcile_one(agent, report, skip, *, projects, store, gw, legacy,
     if agent.get("remote"):
         skip(name, REMOTE_NO_GATEWAY_REASON)
         return
+    if agent.get("link") == "network":  # reaches the gateway over the bridge
+        report["unchanged"].append({"agent": name, "connect": "network"})
+        return
     container = _container_name(agent)
     if projects is None:
         skip(name, "incus unavailable: container project unknown")
