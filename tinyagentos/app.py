@@ -65,6 +65,7 @@ from tinyagentos.agent_messages import AgentMessageStore
 from tinyagentos.app_containers import AppContainersStore
 from tinyagentos.container_record import recorder
 from tinyagentos.containers import set_creation_recorder
+from tinyagentos.controller_address import ConfigUnreadable, bind_address, controller_url, local_base_url
 from tinyagentos.app_orchestrator import AppOrchestrator
 from tinyagentos.auth import AuthManager
 from tinyagentos.auth_context import current_user, require_owner_or_admin
@@ -261,7 +262,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             import shutil
             shutil.copy2(example, config_path)
     config = load_config(config_path)
-    controller_port = int(os.environ.get("TAOS_PORT", config.server.get("port", 6969)))
+    controller_port = bind_address(config.server)[1]
 
     # Sweep config.backends for duplicates accumulated over restarts —
     # auto-register and the manual /api/providers POST both write here,
@@ -1413,12 +1414,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         _span_registry = setup_receiver(app.state, data_dir)
         # Wire the emitter into each AgentTraceStore so record() → emit() works.
         # Emitter points at this process's own /v1/traces route (same port as the
-        # main app).  The port is read from config; default 6969.
-        _bind_port_for_emitter = controller_port
-        _otel_emitter = OTelEmitter(
-            receiver_url=f"http://localhost:{_bind_port_for_emitter}"
-        )
-        app.state.otel_emitter = _otel_emitter
+        # main app), at the address the controller really listens on.
+        _own_url = app.state.own_base_url = local_base_url(config.server)
+        app.state.otel_emitter = _otel_emitter = OTelEmitter(receiver_url=_own_url)
         # Inject the emitter into the trace registry so AgentTraceStore.record()
         # can call it after each write.
         app.state.trace_registry.set_emitter(_otel_emitter)
@@ -1427,7 +1425,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # The gateway on this controller, as the host (local token = the
         # admin kind). The gateway is always mounted (LiteLLM removal 2b-2a).
         _judge = ReasoningJudge(
-            litellm_base_url=f"http://127.0.0.1:{controller_port}/api/llm/v1",
+            litellm_base_url=f"{_own_url}/api/llm/v1",
             litellm_api_key=app.state.auth.get_local_token() or "",
         )
         app.state.trace_registry.set_judge(_judge)
@@ -2626,12 +2624,13 @@ def main():
         raise SystemExit(desktop_cli(sys.argv[2:]))
 
     import uvicorn
-    config = load_config(PROJECT_DIR / "data" / "config.yaml")
     app = create_app()
+    # After create_app(), which copies config.yaml.example on a first run.
+    config = load_config(resolve_data_dir() / "config.yaml")
+    host, port = bind_address(config.server)
     uvicorn.run(
         app,
-        host=config.server.get("host", "0.0.0.0"),
-        port=config.server.get("port", 6969),
+        host=host, port=port,
         backlog=128,
         server_header=False,
     )
@@ -2652,8 +2651,10 @@ def gui():
         )
         raise SystemExit(503)
 
-    port = 6969
-    url = f"http://localhost:{port}"
+    try:
+        url = controller_url(resolve_data_dir())
+    except ConfigUnreadable as exc:
+        raise SystemExit(f"taos-gui: {exc}") from exc
     # Try Chromium in app mode first (cleanest look), fall back to default browser
     for browser in ["chromium-browser", "chromium", "google-chrome"]:
         try:

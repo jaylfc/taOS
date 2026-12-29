@@ -17,6 +17,8 @@ _COLOR_TOKENS = {
     "--color-accent", "--color-accent-glow",
     "--color-accent-soft", "--color-accent-line", "--color-accent-strong",
     "--color-unread", "--color-bubble-self",
+    "--color-on-accent", "--color-switch-off", "--color-warning-text", "--color-mention",
+    "--color-shell-danger", "--color-shell-ok", "--color-scrollbar",
     "--color-dock-bg", "--color-dock-border", "--color-topbar-bg",
     "--color-snap-preview", "--color-snap-border",
 }
