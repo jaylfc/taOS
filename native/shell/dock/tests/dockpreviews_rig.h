@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The drawn dock and its panel, with made-up windows: what test_dockpreviews.cpp stands on.
+// The drawn dock and its panel, with made-up windows: what test_dockpreviews.cpp and its limits test stand on.
 #pragma once
 
 #include <QAccessible>
@@ -113,6 +113,58 @@ struct PreviewRig {
         QTRY_VERIFY(panel());
         QTest::qWait(30);
     }
+    // The bus with its lock screen and KWin, the dock and the panel. `appDir`: other desktop files than the fixtures.
+    void start(const QString &appDir = QString()) {
+        QVERIFY2(bus.start(), "dbus-daemon");
+        service = bus.connect(QStringLiteral("previews-service"));
+        saver = std::make_unique<FakeScreenSaver>();
+        QVERIFY(service.registerService(QStringLiteral("org.freedesktop.ScreenSaver")));
+        QVERIFY(service.registerObject(QStringLiteral("/org/freedesktop/ScreenSaver"), saver.get(), QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
+        shot = std::make_unique<FakeShot>();
+        QVERIFY(shot->serve(service));
+        const QString t = tmp.path();
+        QFile s(t + QStringLiteral("/taos-window"));
+        QVERIFY(s.open(QIODevice::WriteOnly));
+        s.write("#!/bin/sh\n[ \"$1\" = list ] && { cat " + t.toLocal8Bit() + "/windows.json; exit 0; }\n[ \"$1\" = subscribe ] && exec sleep 600\n"
+                "[ \"$1\" = spaces ] && { echo '[]'; exit 0; }\necho \"$@\" >> " + t.toLocal8Bit() + "/calls.log\n");
+        s.close();
+        s.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        theme = new Theme;
+        ThemeManager::Options to;
+        to.watch = false; to.transitionMs = 0; to.appearancePath = t + QStringLiteral("/appearance.json");
+        to.pinnedVariant = qEnvironmentVariable("TAOS_THEME_VARIANT");
+        themes = new ThemeManager(theme, to);
+        QVERIFY(themes->start());
+        DockController::Options o;
+        o.configPath = t + QStringLiteral("/dock.json");
+        o.modePath = t + QStringLiteral("/desktop.json");
+        o.appDirs = {appDir.isEmpty() ? QStringLiteral(TAOS_DOCK_FIXTURES "/applications") : appDir};
+        o.watch = false;
+        o.engine = QStringLiteral("cli");
+        o.cliProgram = t + QStringLiteral("/taos-window");
+        writeWindows({});
+        dock = new DockController(o);
+        previews = new WindowPreviews(dock, bus.connect(QStringLiteral("previews-client")));
+        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", theme);
+        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", dock);
+        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "DockSettings", dock->settings());
+        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Previews", previews);
+        engine = new QQmlEngine;
+        engine->addImageProvider(QStringLiteral("dockicon"), new DockIconProvider(theme));
+        engine->addImageProvider(QStringLiteral("dockpreview"), new PreviewImages(previews->store()));
+        surface = new PreviewSurface(previews, dock, engine, theme);
+        view = new QQuickView(engine, nullptr);
+        view->setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_DOCK_QML_DIR "/Dock.qml")));
+        QVERIFY2(view->status() == QQuickView::Ready, qPrintable(view->errors().value(0).toString()));
+        dock->start();
+        view->resize(dock->layout().surface);
+        view->show();
+        QVERIFY(QTest::qWaitForWindowExposed(view));
+        setConfig("\"previewDelay\":120");
+        setWindows(usual());
+        view->resize(dock->layout().surface);
+    }
+    void stop() { delete surface; delete view; delete engine; delete previews; delete dock; delete themes; delete theme; }
     void reset() {
         previews->dismiss();
         leaveDock();

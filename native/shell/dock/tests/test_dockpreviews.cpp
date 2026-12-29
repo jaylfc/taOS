@@ -9,58 +9,8 @@ static QString shotApps(const QString &dir);
 class DockPreviews : public QObject, PreviewRig {
     Q_OBJECT
 private slots:
-    void initTestCase() {
-        QVERIFY2(bus.start(), "dbus-daemon");
-        service = bus.connect(QStringLiteral("previews-service"));
-        saver = std::make_unique<FakeScreenSaver>();
-        QVERIFY(service.registerService(QStringLiteral("org.freedesktop.ScreenSaver")));
-        QVERIFY(service.registerObject(QStringLiteral("/org/freedesktop/ScreenSaver"), saver.get(), QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals));
-        shot = std::make_unique<FakeShot>();
-        QVERIFY(shot->serve(service));
-        const QString t = tmp.path();
-        QFile s(t + QStringLiteral("/taos-window"));
-        QVERIFY(s.open(QIODevice::WriteOnly));
-        s.write("#!/bin/sh\n[ \"$1\" = list ] && { cat " + t.toLocal8Bit() + "/windows.json; exit 0; }\n[ \"$1\" = subscribe ] && exec sleep 600\n"
-                "[ \"$1\" = spaces ] && { echo '[]'; exit 0; }\necho \"$@\" >> " + t.toLocal8Bit() + "/calls.log\n");
-        s.close();
-        s.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-        theme = new Theme;
-        ThemeManager::Options to;
-        to.watch = false; to.transitionMs = 0; to.appearancePath = t + QStringLiteral("/appearance.json");
-        to.pinnedVariant = qEnvironmentVariable("TAOS_THEME_VARIANT");
-        themes = new ThemeManager(theme, to);
-        QVERIFY(themes->start());
-        DockController::Options o;
-        o.configPath = t + QStringLiteral("/dock.json");
-        o.modePath = t + QStringLiteral("/desktop.json");
-        o.appDirs = {QStringLiteral(TAOS_DOCK_FIXTURES "/applications")};
-        if (qEnvironmentVariableIsSet("TAOS_PREVIEW_SHOTS")) o.appDirs = {shotApps(t)};
-        o.watch = false;
-        o.engine = QStringLiteral("cli");
-        o.cliProgram = t + QStringLiteral("/taos-window");
-        writeWindows({});
-        dock = new DockController(o);
-        previews = new WindowPreviews(dock, bus.connect(QStringLiteral("previews-client")));
-        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", theme);
-        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", dock);
-        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "DockSettings", dock->settings());
-        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Previews", previews);
-        engine = new QQmlEngine;
-        engine->addImageProvider(QStringLiteral("dockicon"), new DockIconProvider(theme));
-        engine->addImageProvider(QStringLiteral("dockpreview"), new PreviewImages(previews->store()));
-        surface = new PreviewSurface(previews, dock, engine, theme);
-        view = new QQuickView(engine, nullptr);
-        view->setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_DOCK_QML_DIR "/Dock.qml")));
-        QVERIFY2(view->status() == QQuickView::Ready, qPrintable(view->errors().value(0).toString()));
-        dock->start();
-        view->resize(dock->layout().surface);
-        view->show();
-        QVERIFY(QTest::qWaitForWindowExposed(view));
-        setConfig("\"previewDelay\":120");
-        setWindows(usual());
-        view->resize(dock->layout().surface);
-    }
-    void cleanupTestCase() { delete surface; delete view; delete engine; delete previews; delete dock; delete themes; delete theme; }
+    void initTestCase() { start(qEnvironmentVariableIsSet("TAOS_PREVIEW_SHOTS") ? shotApps(tmp.path()) : QString()); }
+    void cleanupTestCase() { stop(); }
     void init() { reset(); }
     void pictures();   // dockpreviews_shots.inc, only with TAOS_PREVIEW_SHOTS
     void cost();       // the dock's own side with ten 1920x1080 windows, only with TAOS_PREVIEW_COST
