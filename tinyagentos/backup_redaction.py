@@ -160,8 +160,8 @@ def _merge(backup: Any, live: Any, path: str, missing: list[str]) -> Any:
             for i, v in enumerate(backup)
         ]
     if isinstance(backup, str) and PLACEHOLDER in backup:
-        if isinstance(live, str) and live and PLACEHOLDER not in live:
-            return live
+        if live not in (None, "") and not isinstance(live, (dict, list)) and not _has_marker(live):
+            return live  # the install's own value, string or number
         missing.append(path)
         return ""
     return backup

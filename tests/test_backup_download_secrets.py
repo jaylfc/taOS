@@ -183,3 +183,18 @@ async def test_numeric_secret_values_are_redacted(client):
     with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tar:
         cfg = yaml.safe_load(tar.extractfile("backup/config.yaml").read())
     assert cfg["server"]["unlock_pin"] == "[REDACTED]"
+
+
+@pytest.mark.asyncio
+async def test_numeric_secret_survives_a_same_install_restore(client):
+    config_path = client._transport.app.state.config_path
+    data = yaml.safe_load(config_path.read_text()) or {}
+    data.setdefault("server", {})["unlock_pin"] = 482913
+    config_path.write_text(yaml.safe_dump(data))
+    blob = await _download(client)
+    resp = await client.post(
+        "/api/restore", files={"file": ("b.tar.gz", blob, "application/gzip")},
+    )
+    assert resp.status_code == 200, resp.text
+    assert yaml.safe_load(config_path.read_text())["server"]["unlock_pin"] == 482913
+    assert resp.json()["secrets_to_reenter"] == []
