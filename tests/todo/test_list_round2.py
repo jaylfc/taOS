@@ -20,7 +20,6 @@ import pytest
 from tinyagentos.tools.agent_list_tools import (
     execute_list_add,
     execute_list_change,
-    execute_list_order,
     execute_list_show,
 )
 
@@ -196,7 +195,7 @@ async def test_list_show_omits_unset_project_and_card(env):
 async def test_list_show_filters_by_state(env):
     """list_show filters with state (item 3)."""
     store, cid_a = env["store"], env["cid_a"]
-    one = await _add(store, cid_a, "open item")
+    await _add(store, cid_a, "open item")
     two = await _add(store, cid_a, "working item")
     await store.change_item(two["id"], by=cid_a, base_version=two["version"],
                             state="working")
@@ -258,7 +257,7 @@ async def test_the_whole_circle_through_the_real_caller(env):
     decisions route. This is the circle the manual describes.
     """
     app = env["app"]
-    cid_a = env["cid_a"]
+    env["cid_a"]
     owner = env["owner_user"]
     skills = app.state.skills
 
