@@ -14,18 +14,23 @@ export interface Read<T> {
 /** One answer for one key. A late answer for an earlier key or attempt is
  *  dropped, and a failed re-read keeps what was last read. Nothing is asked
  *  while the key is null. */
-export function useRead<T>(key: string | null, read: () => Promise<T>, onRefused?: () => void): Read<T> {
+export function useRead<T>(key: string | null, read: () => Promise<T>, onRefused?: () => void,
+  onData?: (data: T, key: string) => void): Read<T> {
   const [state, setState] = useState<{ key: string | null; data?: T; loading: boolean; error?: Why }>(
     { key: null, loading: false });
   const turn = useRef(0);
-  const latest = useRef({ read, onRefused });
-  latest.current = { read, onRefused };
+  const latest = useRef({ read, onRefused, onData });
+  latest.current = { read, onRefused, onData };
 
   const load = useCallback((of: string) => {
     const mine = ++turn.current;
     setState((s) => (s.key === of ? { ...s, loading: true } : { key: of, loading: true }));
     latest.current.read().then(
-      (data) => { if (mine === turn.current) setState({ key: of, data, loading: false }); },
+      (data) => {
+        if (mine !== turn.current) return;
+        setState({ key: of, data, loading: false });
+        latest.current.onData?.(data, of);
+      },
       (e) => {
         if (mine !== turn.current) return;
         const error = whyOf(e);

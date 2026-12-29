@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { call, list } from "./api";
 import { useSorting } from "./sort-store";
 import type { Agent, Capabilities, CatalogStats, Endpoint, MemoryModel, Stats } from "./types";
@@ -11,7 +11,10 @@ export function useMemoryData(admin: boolean, onRefused: () => void) {
   const caps = useRead<Capabilities>(...ofAdmin<Capabilities>("/api/memory/backend/capabilities"));
   const stats = useRead<Stats>(...ofAdmin<Stats>("/api/memory/stats"));
   const endpoint = useRead<Endpoint>(...ofAdmin<Endpoint>("/api/settings/memory-url"));
-  const catalog = useRead<CatalogStats>("catalog", () => call<CatalogStats>("/api/memory/catalog/stats"));
+  // A refusal stands until a read succeeds: a later failure does not lift it.
+  const [sessionsRefused, setSessionsRefused] = useState(false);
+  const catalog = useRead<CatalogStats>("catalog", () => call<CatalogStats>("/api/memory/catalog/stats"),
+    () => setSessionsRefused(true), () => setSessionsRefused(false));
   const agents = useRead<Agent[]>("agents", () => list<Agent>("/api/agents"));
   const model = useRead<MemoryModel>("model", () => call<MemoryModel>("/api/memory/model"));
 
@@ -43,7 +46,7 @@ export function useMemoryData(admin: boolean, onRefused: () => void) {
     return !list?.length || list.includes(name);
   };
 
-  return { caps, stats, endpoint, catalog, agents, model, refresh, has };
+  return { caps, stats, endpoint, catalog, sessionsRefused, agents, model, refresh, has };
 }
 
 export type MemoryData = ReturnType<typeof useMemoryData>;

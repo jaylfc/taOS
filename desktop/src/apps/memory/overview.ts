@@ -21,7 +21,7 @@ const UNKNOWN = "Not known";
 const number = (v: unknown) => (typeof v === "number" ? count(v) : UNKNOWN);
 
 /** The controller keeps the sessions to administrators, and this is not one. */
-export const sessionsShut = (data: MemoryData, admin: boolean) => !admin && data.catalog.error === "refused";
+export const sessionsShut = (data: MemoryData, admin: boolean) => !admin && data.sessionsRefused;
 
 export function overview(data: MemoryData, admin: boolean) {
   const { stats, catalog, endpoint } = data;
@@ -30,6 +30,8 @@ export function overview(data: MemoryData, admin: boolean) {
   const archive = s?.archive, kg = s?.kg;
   const now = today();
   const sorted = isDay(c?.last_split_date) ? c.last_split_date : null;
+  // only the controller saying null means never; a date not sent is not known
+  const never = c?.last_split_date === null;
 
   const figures: Figure[] = [];
   if (admin) {
@@ -42,7 +44,7 @@ export function overview(data: MemoryData, admin: boolean) {
     figures.push({ id: "sessions", label: "Sessions", value: number(c?.total_sessions),
       note: typeof days === "number" ? `from ${plural(days, "day", "days")}` : "Sorted conversations",
       icon: Calendar, tone: "purple" });
-    figures.push({ id: "sorted", label: "Last sorted day", value: !c ? UNKNOWN : sorted ? dayName(sorted, now) : "Never",
+    figures.push({ id: "sorted", label: "Last sorted day", value: sorted ? dayName(sorted, now) : never ? "Never" : UNKNOWN,
       note: "Days are counted in UTC", icon: History, tone: "teal" });
   }
   if (admin) {
@@ -76,10 +78,10 @@ export function overview(data: MemoryData, admin: boolean) {
   if (catalog.error && !shut) add("catalog", "The sessions could not be counted", sayWhy(catalog.error), "sessions");
   const newest = archive?.newest_event;
   const newestDay = newest && newest > 0 ? new Date(newest * 1000).toISOString().slice(0, 10) : "";
-  if (admin && c && (archive?.total_events ?? 0) > 0) {
-    if (!sorted) {
+  if (admin && data.has("pipeline") && (archive?.total_events ?? 0) > 0) {
+    if (never) {
       add("unsorted", "Nothing has been sorted into sessions yet", "Events are kept. Sort them to search and read them by day.", "how");
-    } else if (sorted < addDays(now, -1) && newestDay > sorted) {
+    } else if (sorted && sorted < addDays(now, -1) && newestDay > sorted) {
       add("behind", "Some days are waiting to be sorted", `The last sorted day is ${dayName(sorted, now)}.`, "how");
     }
   }
@@ -104,9 +106,10 @@ export function overview(data: MemoryData, admin: boolean) {
   } else {
     verdict = "ok";
     headline = "Memory is working";
-    line = (archive?.total_events ?? 0) > 0 || (c?.total_sessions ?? 0) > 0
-      ? "The service answers and there is nothing to do."
-      : "Nothing is kept yet. It fills as you and your agents talk and work.";
+    const events = archive?.total_events, total = c?.total_sessions;
+    line = (events ?? 0) > 0 || (total ?? 0) > 0 ? "The service answers and there is nothing to do."
+      : events === 0 && total === 0 ? "Nothing is kept yet. It fills as you and your agents talk and work."
+      : "The service answers. How much is kept is not known.";
   }
   return { verdict, headline, line, figures, attention };
 }
