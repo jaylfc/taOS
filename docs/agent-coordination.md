@@ -2357,3 +2357,4 @@ Some routes act for the whole install or decide on a person's behalf.
 - Mail (`/api/mail/*`): agent tokens are refused on every route, including `taosctl mail` run with one, until a mail grant exists.
 - `GET /api/dashboard/activity`: the caller's own and broadcast notifications only.
 - `GET /api/preferences/taos_agent` never returns the model key; saving the namespace without it keeps it.
+- Chat canvas reads (`GET /api/canvas`, `GET /api/canvas/{id}/data`) carry no `edit_token`; the creator receives it from `generate`.

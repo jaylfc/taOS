@@ -10,6 +10,11 @@ router = APIRouter()
 
 # ── Canvas ───────────────────────────────────────────────────────────────────
 
+def _without_token(canvas: dict) -> dict:
+    """The edit token goes to the creator only, never out on a read."""
+    return {k: v for k, v in canvas.items() if k != "edit_token"}
+
+
 @router.post("/api/canvas/generate")
 async def create_canvas(request: Request):
     """Create a new canvas page."""
@@ -57,7 +62,7 @@ async def canvas_data(request: Request, canvas_id: str):
     canvas = await canvas_store.get(canvas_id)
     if not canvas:
         return JSONResponse({"error": "Canvas not found"}, status_code=404)
-    return canvas
+    return _without_token(canvas)
 
 
 @router.delete("/api/canvas/{canvas_id}")
@@ -73,7 +78,7 @@ async def delete_canvas(request: Request, canvas_id: str):
 async def list_canvases(request: Request, limit: int = 50):
     canvas_store = request.app.state.canvas_store
     canvases = await canvas_store.list_all(limit=limit)
-    return {"canvases": canvases}
+    return {"canvases": [_without_token(c) for c in canvases]}
 
 
 @router.websocket("/ws/canvas/{canvas_id}")
