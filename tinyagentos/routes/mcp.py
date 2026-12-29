@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, model_validator
 
-from tinyagentos.auth_context import require_admin
+from tinyagentos.auth_context import is_human_admin, require_admin
 from tinyagentos.mcp.proxy import call_tool
 from tinyagentos.mcp.redact import redact_config_env
 from tinyagentos.themes.schema import ThemeError, theme_vocabulary, validate_theme_config
@@ -189,7 +189,7 @@ async def get_config(server_id: str, request: Request):
     config = await store.get_config(server_id)
     # An administrator edits this and saves it back, so only they get the
     # environment values; everyone else gets the names.
-    if not getattr(request.state, "is_admin", False):
+    if not is_human_admin(request):
         config = redact_config_env(config)
     return JSONResponse({"server_id": server_id, "config": config})
 
