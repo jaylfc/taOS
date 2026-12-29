@@ -33,15 +33,15 @@ export function useAgents(showing: boolean, admin: boolean, onRefused: () => voi
     async () => {
       const value = await call<Values>(agentConfigUrl(name));
       if (Array.isArray(value)) throw new Error("not settings");
-      setLines((l) => ({ ...l, [name]: value }));
       return value;
-    }, onRefused);
+    }, onRefused, (value, of) => setLines((l) => ({ ...l, [of]: value })));
   const schema = useRead<Schema>(showing && admin ? "schema" : null,
     () => call<Schema>("/api/memory/backend/settings-schema"), onRefused);
 
   const save = async (key: string, value: unknown) => {
     const read = config.data;
-    if (!read || config.error || busy.current) return;
+    // while it is being read again, what was read may no longer be what is kept
+    if (!read || config.loading || config.error || busy.current) return;
     const of = name;
     busy.current = true;
     setSaving(true);

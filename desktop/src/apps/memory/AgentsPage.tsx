@@ -35,7 +35,7 @@ function Detail({ agent, state, onBack, beside }: {
   // the choices are the service's own; the stored one stays on the list
   const ids = [...(schema.data?.properties?.default_strategy?.enum ?? [])];
   if (strategy && !ids.includes(strategy)) ids.push(strategy);
-  const locked = saving || !!config.error;
+  const locked = saving || config.loading || !!config.error;
 
   const toggle = (id: string, on: boolean) => {
     const order = LAYERS.map((l) => l.id);
