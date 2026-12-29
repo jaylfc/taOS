@@ -19,55 +19,15 @@ cannot register or heartbeat on behalf of a different name.
 """
 
 import hashlib
-import hmac
-import time
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
+from tinyagentos.cluster.worker_signature import NOT_PAIRED, verify_worker_hmac_headers
+
 
 def _err(code: str, msg: str, status: int) -> JSONResponse:
     return JSONResponse({"error": msg, "code": code}, status_code=status)
-
-
-_NOT_PAIRED = "Worker not paired. Run the worker installer to pair this device with the controller."
-TIMESTAMP_WINDOW_S = 300
-
-
-def verify_worker_hmac_headers(
-    name: str,
-    ts: str,
-    sig: str,
-    method: str,
-    path: str,
-    body_hash: str,
-    key: bytes | None,
-    *,
-    now: float | None = None,
-) -> tuple[str, str] | None:
-    """Pure check of a worker's HMAC headers; None when valid.
-
-    Otherwise returns ``(code, message)``: ``worker_not_paired`` (a header or
-    the key is missing), ``stale_timestamp`` (unparseable or outside the
-    300 s window) or ``bad_signature``. It reads no request, so the worker
-    link's websocket upgrade (which has no body) shares it with
-    :func:`require_worker_hmac`.
-    """
-    if not name or not ts or not sig:
-        return "worker_not_paired", _NOT_PAIRED
-    try:
-        ts_int = int(ts)
-    except ValueError:
-        return "stale_timestamp", "Invalid timestamp"
-    if abs((time.time() if now is None else now) - ts_int) > TIMESTAMP_WINDOW_S:
-        return "stale_timestamp", "Timestamp too far from server time"
-    if key is None:
-        return "worker_not_paired", _NOT_PAIRED
-    message = f"{ts}.{method.upper()}.{path}.{body_hash}".encode()
-    expected = hmac.new(key, message, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected, sig):
-        return "bad_signature", "Signature verification failed"
-    return None
 
 
 async def require_worker_hmac(request: Request) -> None:
@@ -89,7 +49,7 @@ async def require_worker_hmac(request: Request) -> None:
     if pairing_store is not None:
         signing_key = await pairing_store.get_signing_key(worker_name)
     if signing_key is None:
-        raise _HMACError(_err("worker_not_paired", _NOT_PAIRED, 401))
+        raise _HMACError(_err("worker_not_paired", NOT_PAIRED, 401))
 
     raw_body = await request.body()
     failure = verify_worker_hmac_headers(

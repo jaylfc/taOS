@@ -40,7 +40,7 @@ FUNCTIONS = [
     "ensure_taos_user",
     "validate_incus_port",
     "record_incus_port",
-    "install_deploy_helper",
+    "tell_helper_worker_dir", "install_deploy_helper",
     "install_linux_systemd_in_place",
     "pair_in_place",
     "install_taos_ollama",

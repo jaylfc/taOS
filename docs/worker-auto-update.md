@@ -4,6 +4,7 @@ Design document for taOS Issue [#890](https://github.com/jaylfc/taOS/issues/890)
 auto-update with graceful pause, drain, install, restart, re-register, and rollback.
 
 **Status:** Partially implemented (#1910 worker self-update, #890 C3 -- merged). Implemented: `tinyagentos/worker/self_update.py`, `POST /api/cluster/workers/{name}/update-outcome` (tinyagentos/routes/cluster.py:2011), `scripts/taos-deploy-helper.sh trigger-update`. Not implemented -- no route on dev today: `begin-update`, `update-ready`. Operator docs: `tinyagentos/worker/README.md` section "Self-update".
+**Updating every worker:** goes through the saved update plan (`docs/agent-coordination.md`, "Update everything"). The order reaches the worker in the answer to its heartbeat, not over HTTP, and `run_full_update` gets the exact commit. The parts below that let the controller call the worker describe a route no worker ever opened.
 **Related PR:** [#1878](https://github.com/jaylfc/taOS/pull/1878) (controller-pushed `update-all` rolling orchestration — merged, extended here)
 
 ---
@@ -436,6 +437,9 @@ elif worker.status in ("draining", "updating"):
 ```
 
 ### PR #1878's `update-all` rolling orchestration
+
+> Replaced: `update-all` now starts the saved update plan with the workers only.
+> One failed worker stops the roll. The text below is history.
 
 PR #1878's batch update endpoint (`POST /api/cluster/update-all`) uses the controller-pushed
 `POST /api/cluster/workers/{name}/update`. The worker-initiated flow is independent — the
