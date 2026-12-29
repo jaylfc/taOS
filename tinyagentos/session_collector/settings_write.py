@@ -76,9 +76,14 @@ def _put_back(file: Path, path: Path) -> None:
 
 
 def _restore(path: Path) -> None:
-    """A collector stopped in the middle of ``_move_in`` left no file at *path*."""
+    """What a collector stopped in the middle of ``_move_in`` left behind: back to
+    *path* when there is no file, else kept and named."""
     moved = _moved(path)
-    if os.path.lexists(moved) and not os.path.lexists(path):
+    if not os.path.lexists(moved):
+        return
+    if os.path.lexists(path):
+        _keep(moved, path)
+    else:
         _put_back(moved, path)
 
 

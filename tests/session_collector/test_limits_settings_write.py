@@ -165,3 +165,13 @@ def test_a_second_write_never_costs_the_first(home, monkeypatch, caplog, when):
     assert {"first", "second"} <= set(_themes(path).values())
     kept = [p for p in path.parent.iterdir() if ".taos-kept-" in p.name]
     assert len(kept) == 1 and str(kept[0]) in caplog.text
+
+
+def test_a_moved_file_left_beside_a_settings_file_is_named(home, caplog):
+    path = _write(home, CLAUDE, BEFORE)
+    left = _write(home, ".claude/settings.json.taos-moved", {"theme": "older"})
+    with caplog.at_level(logging.WARNING):
+        limits_setup.set_up(home)
+    assert not left.exists()
+    kept, = [p for p in path.parent.iterdir() if ".taos-kept-" in p.name]
+    assert _read(kept) == {"theme": "older"} and str(kept) in caplog.text
