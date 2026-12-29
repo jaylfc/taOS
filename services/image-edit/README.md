@@ -4,9 +4,12 @@ A small standalone service that gives taOS a maintained, local
 image-edit back end, replacing the archived IOPaint (issue #4491).
 It is built in parts:
 
-- **Part 1 (this code):** the service with erase only, CPU only.
-- Part 2: the taOS adapter, catalog entry, manifest, installer and
-  route wiring (existing IOPaint installs keep working throughout).
+- **Part 1:** the service with erase only, CPU only.
+- **Part 2 (this wiring):** the taOS adapter, catalog entry, manifest,
+  installer into its own container, and route wiring (existing IOPaint
+  installs keep working throughout). The route's adapter also uprights
+  a picture that carries an EXIF orientation before sending it, so the
+  picture and the mask drawn on the rotated view agree in size.
 - Part 3: background removal and upscale endpoints.
 - Part 4: GPU support.
 
@@ -67,10 +70,22 @@ All settings come from the environment:
 | `TAOS_IMAGE_EDIT_MAX_UPLOAD_MB` | 20 | Per-payload decoded byte limit for image and mask. |
 | `TAOS_IMAGE_EDIT_MAX_DIMENSION` | 8192 | Largest allowed image width/height in pixels. |
 | `TAOS_IMAGE_EDIT_MAX_WAITING` | 1 | Erase requests allowed to wait while one inference runs; further requests get a 503. |
-| `TAOS_IMAGE_EDIT_HOST` | `127.0.0.1` | Bind host for `python -m image_edit`. Loopback only: any non-loopback address is refused, because the service has no login (part 2 may revisit this). |
+| `TAOS_IMAGE_EDIT_HOST` | `127.0.0.1` | Bind host for `python -m image_edit`. Loopback only: any non-loopback address is refused, because the service has no login — unless the flag below says this bind is the service's own container. |
+| `TAOS_IMAGE_EDIT_ALLOW_NON_LOOPBACK` | unset | Set to `1` only by the service's container (its Dockerfile), where the service binds `0.0.0.0` so the published port can reach it and the installer publishes that port on the host's loopback only. Never set it for a direct run. |
 | `TAOS_IMAGE_EDIT_PORT` | `30910` | Bind port for `python -m image_edit` (taOS range 30000-32767). |
 
 ## Run it
+
+In its own container (how the Store installs it, via
+`scripts/install-image-edit.sh` from the taOS checkout):
+
+```sh
+scripts/install-image-edit.sh   # builds taos-image-edit:0.1.0, runs the
+                                # container on 127.0.0.1:30910, weights in
+                                # the taos-image-edit-models volume
+```
+
+Directly, for development:
 
 ```sh
 cd services/image-edit

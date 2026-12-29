@@ -32,7 +32,6 @@ const READS: [string, string, RegExp, RegExp][] = [
   ["notifications", "/api/notifications/dnd", /could not read do not disturb/i, /^From$/],
   ["lock", "/api/settings/lock", /could not load the lock screen setting/i, /Swipe/],
   ["demo", "/api/settings/demo-mode", /could not load demo mode/i, /scripted agents/],
-  ["offline_model", "/api/system/offline-model", /could not load offline model status/i, /Small model/],
   ["performance", "/api/settings/rk3588-performance", /could not load performance mode/i, /full clocks/],
   ["network", "/api/hardware/wifi", /could not load wi-fi state/i, /Harbour House/],
   ["network", "/api/hardware/bluetooth", /could not load bluetooth state/i, /Desk mouse/],

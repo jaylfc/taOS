@@ -1,0 +1,21 @@
+- Unified the web Models, Providers, and Offline model views into one Models app with three pages (On your computers, Cloud services, and Offline model); opening app id `providers` now opens Models on Cloud services.
+- Removed `MOCK_AVAILABLE` sample data (tsk-sozlzd), restored running downloads on open via `GET /api/models/downloads`, switched computer labels to real names via `useComputers`, replaced manual worker curl instructions with an "Add a computer" Cluster shortcut, and applied the native Providers rules (in-place PATCH edits, key save/rollback safety, agent-aware delete confirmation, and read-only member mode).
+- Fixed: "Change" on a service's priority now works. The new number (1 to 999, lower goes first) is saved and used at once, without a restart. API: `PATCH /api/providers/{name}` with `{"priority": n}`; other values are refused with 422.
+- Fixed: a check result, keep alive value or open dialog no longer carries over to the next provider you open.
+- Fixed: on a phone, Cloud services opens on the list and stays there after a refresh; a removed service takes you back to the list.
+- Fixed: keep alive is saved only when you change it to a number from 0 to 60; otherwise a sentence says so.
+- Fixed: a refused Start, Stop or Force stop now shows the reason.
+- Changed: replacing a key that other services also use now names them and, by default, saves a new key for this one only. Choose "Change the shared key" to change it for all of them.
+- Fixed: engines on your computers say "Slow" or "Not checked" instead of "Not answering"; "Show all N" lists more than 60 models of a service.
+- Fixed: the add, change and remove dialogs work from the keyboard (focus goes in, Tab stays inside, Escape closes, focus returns).
+- Fixed: a download still running when you reopen Models appears once, on its model. `GET /api/models/downloads` now includes `download_id` and `app_id`.
+- Fixed: opening Providers while Models is already open switches that window to Cloud services.
+- Fixed: when adding a service or saving a new key goes wrong, the app asks the controller whether the key is in use before removing it. A key that is, or may be, in use is kept and the message says so, with the name it is saved under. If the key was replaced but the service could not be updated, the message says exactly that.
+- Fixed: if a service is removed and its saved API key cannot be deleted, Models now says so and offers to delete it again.
+- Fixed: two downloads of one model each keep their own progress row. Running downloads are still shown when the model catalogue cannot be read, and if the first question about them fails it is asked again.
+- Fixed: after the whole configuration is saved or restored, a priority change still reorders the fallback and the live backend list without a restart.
+- Fixed: a check result in the add dialog goes away once the address or kind changes. Escape in another app no longer closes a dialog left open in Models. Engines on one computer are told apart by name, the model filter stays while it holds text, and a model on the computer you are using says so again.
+- Fixed: on a phone, "Add a computer" in Models and "Open in Models" in Settings now bring that app to the front. Opening Providers again shows Cloud services, also when the window was left on another page.
+
+- A model has one download start at a time: Retry waits while another start of the same model is being answered, and a new try always replaces the old failed row.
+- "Open in Models" in Settings also works when Settings is open as a page of its own.
