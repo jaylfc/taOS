@@ -195,3 +195,32 @@ describe("a second choice while the first save is still on its way", () => {
     expect(accent()).toBe(indigo);
   });
 });
+
+describe("Go back while an older save is still unanswered", () => {
+  const goneBack = async () => {
+    await show(<ThemesPanel />);
+    pick("taOS Indigo");
+    const indigo = accent();
+    press("Keep");
+    pick("Mine");
+    press("Keep");
+    await saves[2]!.answer(403);
+    press("Revert");
+    return indigo;
+  };
+
+  it("and it then turns out saved: that theme is put on", async () => {
+    const indigo = await goneBack();
+    await saves[1]!.answer(200);
+    expect(inUse()).toBe("indigo");
+    expect(accent()).toBe(indigo);
+    expect(alert()).toBeNull();
+  });
+
+  it("and it was refused too: the saved theme stays", async () => {
+    await goneBack();
+    await saves[1]!.answer(403);
+    expect(inUse()).toBe("graphite-dark");
+    expect(accent()).toBe(saved());
+  });
+});

@@ -155,9 +155,21 @@ let _choice = 0;
 // way back to what was there before it. Which save worked is not known until it
 // answers, so the way back is worked out when it is taken.
 let _since: { choice: number; back: () => void }[] = [];
+// What Go back last undid: an older save still on its way may yet have worked.
+let _undone: typeof _since = [];
 function goBack() {
   _since[0]?.back();
+  _undone = _since;
   _since = [];
+}
+/** A choice that was gone back from turns out to be the saved one: it is put on,
+ *  as what was there before the choice after it. */
+function savedAfterAll(choice: number) {
+  const at = _undone.findIndex((entry) => entry.choice === choice);
+  const next = _undone[at + 1];
+  if (at < 0 || !next || _choice !== _undone[_undone.length - 1]!.choice) return;
+  next.back();
+  _undone = _undone.slice(at + 1);
 }
 
 /** Puts the choice that was not saved back on the page, if another preview has
@@ -223,6 +235,7 @@ export function keepTheme(themeId: string, cfg = builtinConfig(themeId)!): Promi
   }).then((r) => r.ok, () => false).then((saved) => {
     if (saved) {
       _since = _since.filter((entry) => entry.choice > choice);
+      savedAfterAll(choice);
       if (choice === _choice) _undoKeep = null;
     }
     if (!saved && choice === _choice) {
