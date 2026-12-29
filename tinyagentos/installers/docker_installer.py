@@ -10,11 +10,7 @@ import yaml
 
 from tinyagentos.installers.base import AppInstaller, run_cmd
 from tinyagentos.installers.port_allocator import allocate_host_port
-from tinyagentos.installers.port_exposure import (
-    bind_address,
-    publish_entry,
-    rebind_compose_file,
-)
+from tinyagentos.installers.port_exposure import bind_address, publish_entry
 
 
 logger = logging.getLogger(__name__)
@@ -383,39 +379,6 @@ class DockerInstaller(AppInstaller):
             cwd=str(compose_path.parent),
         )
         return {"success": code == 0, "output": output}
-
-    async def apply_network_exposure(self, app_id: str) -> dict:
-        """Make the app's published ports match its exposure choice.
-
-        Rewrites the existing compose file in place (host ports kept, so the
-        runtime location and /apps/{id}/ URL do not change). A running app is
-        recreated with ``up -d`` so the new bind takes effect; a stopped app
-        is left stopped and picks the change up on its next start.
-        """
-        compose_path = self._compose_path(app_id)
-        if not compose_path.exists():
-            return {"success": False, "error": "docker-compose.yaml not found"}
-        bind = bind_address(self.apps_dir / app_id)
-        if not rebind_compose_file(compose_path, bind):
-            return {"success": True, "changed": False, "bind": bind, "recreated": False}
-        code, output = await run_cmd(
-            ["docker", "compose", "-f", str(compose_path), "ps", "-q",
-             "--status", "running"],
-            cwd=str(compose_path.parent),
-        )
-        if code != 0:
-            return {"success": False, "changed": True, "bind": bind,
-                    "error": f"could not read app state: {output[:200]}"}
-        if not output.strip():
-            return {"success": True, "changed": True, "bind": bind, "recreated": False}
-        code, output = await run_cmd(
-            ["docker", "compose", "-f", str(compose_path), "up", "-d"],
-            cwd=str(compose_path.parent),
-        )
-        if code != 0:
-            return {"success": False, "changed": True, "bind": bind,
-                    "error": f"recreate failed: {output[:200]}"}
-        return {"success": True, "changed": True, "bind": bind, "recreated": True}
 
     async def stop(self, app_id: str) -> dict:
         compose_path = self._compose_path(app_id)

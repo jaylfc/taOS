@@ -160,7 +160,7 @@ async def test_upgrade_moves_running_old_install_to_loopback_same_port(tmp_path)
     path = _old_install(apps_dir)
     calls, fake = _docker_cli(running=True)
     state = SimpleNamespace(apps_dir=apps_dir, installed_apps=None)
-    with patch("tinyagentos.installers.docker_installer.run_cmd", new=fake), \
+    with patch("tinyagentos.installers.port_exposure.run_cmd", new=fake), \
          patch("tinyagentos.installers.exposure_migration.shutil.which", return_value="/usr/bin/x"):
         report = await exposure_migration.run_port_exposure_migration(state)
 
@@ -173,7 +173,7 @@ async def test_upgrade_moves_running_old_install_to_loopback_same_port(tmp_path)
 
     # Second start: nothing left to change, nothing recreated.
     calls.clear()
-    with patch("tinyagentos.installers.docker_installer.run_cmd", new=fake), \
+    with patch("tinyagentos.installers.port_exposure.run_cmd", new=fake), \
          patch("tinyagentos.installers.exposure_migration.shutil.which", return_value="/usr/bin/x"):
         report = await exposure_migration.run_port_exposure_migration(state)
     assert calls == []
@@ -185,7 +185,7 @@ async def test_upgrade_leaves_a_stopped_app_stopped(tmp_path):
     apps_dir = tmp_path / "apps"
     path = _old_install(apps_dir)
     calls, fake = _docker_cli(running=False)
-    with patch("tinyagentos.installers.docker_installer.run_cmd", new=fake), \
+    with patch("tinyagentos.installers.port_exposure.run_cmd", new=fake), \
          patch("tinyagentos.installers.exposure_migration.shutil.which", return_value="/usr/bin/x"):
         await exposure_migration.narrow_docker_apps(apps_dir)
     assert yaml.safe_load(path.read_text())["services"]["searxng"]["ports"] == ["127.0.0.1:36130:8080"]
@@ -198,7 +198,7 @@ async def test_upgrade_keeps_an_app_the_owner_opened(tmp_path):
     path = _old_install(apps_dir, app_id="jellyfin", ports=("31000:8096",))
     set_lan_exposed(apps_dir / "jellyfin", True)
     calls, fake = _docker_cli(running=True)
-    with patch("tinyagentos.installers.docker_installer.run_cmd", new=fake), \
+    with patch("tinyagentos.installers.port_exposure.run_cmd", new=fake), \
          patch("tinyagentos.installers.exposure_migration.shutil.which", return_value="/usr/bin/x"):
         await exposure_migration.narrow_docker_apps(apps_dir)
     assert yaml.safe_load(path.read_text())["services"]["jellyfin"]["ports"] == ["31000:8096"]
@@ -252,7 +252,7 @@ async def test_owner_can_open_and_close_an_app(client, tmp_path):
     path = _old_install(apps_dir, ports=("127.0.0.1:36130:8080",))
     _calls, fake = _docker_cli(running=True)
 
-    with patch("tinyagentos.installers.docker_installer.run_cmd", new=fake):
+    with patch("tinyagentos.installers.port_exposure.run_cmd", new=fake):
         r = await client.get("/api/apps/searxng/network")
         assert r.status_code == 200 and r.json()["lan"] is False
         r = await client.put("/api/apps/searxng/network", json={"lan": True})

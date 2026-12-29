@@ -4,9 +4,8 @@ import logging
 import secrets
 import shlex
 from tinyagentos.installers.base import AppInstaller
-from tinyagentos.installers.port_allocator import allocate_host_port
+from tinyagentos.installers.port_allocator import allocate_host_port, proxy_listen_host
 import tinyagentos.containers as containers
-from tinyagentos.installers.port_exposure import proxy_listen_host
 
 logger = logging.getLogger(__name__)
 

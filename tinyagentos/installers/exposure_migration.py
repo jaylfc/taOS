@@ -30,6 +30,7 @@ from tinyagentos import containers
 from tinyagentos.installers.port_exposure import (
     ALL_INTERFACES,
     LOOPBACK,
+    apply_network_exposure,
     valid_app_id,
 )
 
@@ -51,18 +52,15 @@ def resolve_apps_dir(state) -> Path | None:
 
 
 async def narrow_docker_apps(apps_dir: Path) -> list[dict]:
-    from tinyagentos.installers.docker_installer import DockerInstaller
-
     results: list[dict] = []
     if not apps_dir.is_dir() or shutil.which("docker") is None:
         return results
-    installer = DockerInstaller(apps_dir=apps_dir)
     for app_dir in sorted(p for p in apps_dir.iterdir() if p.is_dir()):
         app_id = app_dir.name
-        if not valid_app_id(app_id) or not installer._compose_path(app_id).exists():
+        if not valid_app_id(app_id) or not (app_dir / "docker-compose.yaml").exists():
             continue
         try:
-            res = await installer.apply_network_exposure(app_id)
+            res = await apply_network_exposure(apps_dir, app_id)
         except Exception as exc:  # noqa: BLE001 - one app must not stop the rest
             logger.error("port exposure: %s failed: %s", app_id, exc)
             results.append({"app_id": app_id, "success": False, "error": str(exc)})

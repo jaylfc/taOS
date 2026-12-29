@@ -22,6 +22,8 @@ from pathlib import Path
 
 import yaml
 
+from tinyagentos.installers.base import run_cmd
+
 LOOPBACK = "127.0.0.1"
 ALL_INTERFACES = "0.0.0.0"
 EXPOSURE_FILE = ".taos-network.json"
@@ -125,12 +127,31 @@ def rebind_compose_file(compose_path: Path, bind: str) -> bool:
     return True
 
 
-def proxy_listen_host(target_remote: str | None) -> str:
-    """Host side of an LXC service app's incus proxy device.
 
-    A local app listens on loopback, where the signed-in proxy reaches it.
-    An app placed on another cluster host is reached by the controller over
-    the network, so its proxy still listens on every interface of that
-    host; narrowing that needs the cluster interface and is tracked apart.
+async def apply_network_exposure(apps_dir: Path, app_id: str) -> dict:
+    """Make a Docker app's published ports match its exposure choice.
+
+    Rewrites the existing compose file in place (host ports kept, so the
+    runtime location and /apps/{id}/ URL do not change). A running app is
+    recreated with ``up -d`` so the new bind takes effect; a stopped app is
+    left stopped and picks the change up on its next start.
     """
-    return ALL_INTERFACES if target_remote else LOOPBACK
+    app_dir = apps_dir / app_id
+    compose_path = app_dir / "docker-compose.yaml"
+    if not compose_path.exists():
+        return {"success": False, "error": "docker-compose.yaml not found"}
+    bind = bind_address(app_dir)
+    if not rebind_compose_file(compose_path, bind):
+        return {"success": True, "changed": False, "bind": bind, "recreated": False}
+    base = ["docker", "compose", "-f", str(compose_path)]
+    code, output = await run_cmd(base + ["ps", "-q", "--status", "running"], cwd=str(app_dir))
+    if code != 0:
+        return {"success": False, "changed": True, "bind": bind,
+                "error": f"could not read app state: {output[:200]}"}
+    if not output.strip():
+        return {"success": True, "changed": True, "bind": bind, "recreated": False}
+    code, output = await run_cmd(base + ["up", "-d"], cwd=str(app_dir))
+    if code != 0:
+        return {"success": False, "changed": True, "bind": bind,
+                "error": f"recreate failed: {output[:200]}"}
+    return {"success": True, "changed": True, "bind": bind, "recreated": True}

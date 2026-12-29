@@ -102,3 +102,14 @@ def allocate_host_port(app_id: str, *, exclude: set[int] | frozenset[int] = froz
         f"Port allocator exhausted the full pool {_POOL_START}-{_POOL_END} "
         f"for app '{app_id}' — no free non-reserved port found."
     )
+
+
+def proxy_listen_host(target_remote: str | None) -> str:
+    """Host side of an LXC service app's incus proxy device.
+
+    A local app listens on loopback, where the signed-in /apps/{id}/ proxy
+    reaches it. An app placed on another cluster host is reached by the
+    controller over the network, so its proxy still listens on every
+    interface of that host; narrowing that needs the cluster interface.
+    """
+    return "0.0.0.0" if target_remote else "127.0.0.1"

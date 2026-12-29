@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 
 from tinyagentos.installers.exposure_migration import resolve_apps_dir
 from tinyagentos.installers.port_exposure import (
+    apply_network_exposure,
     bind_address,
     lan_exposed,
     set_lan_exposed,
@@ -34,6 +35,7 @@ async def _require_admin_or_local_token(request: Request) -> None:
     raise HTTPException(status_code=403, detail="forbidden")
 
 
+# Mounted through tinyagentos.routes.apps (which includes this router).
 router = APIRouter(dependencies=[Depends(_require_admin_or_local_token)])
 
 
@@ -69,11 +71,9 @@ async def put_app_network(app_id: str, request: Request):
     if not isinstance(body, dict) or not isinstance(body.get("lan"), bool):
         return JSONResponse({"error": "body must be {\"lan\": true|false}"}, status_code=400)
 
-    from tinyagentos.installers.docker_installer import DockerInstaller
-
     previous = lan_exposed(app_dir)
     set_lan_exposed(app_dir, body["lan"])
-    result = await DockerInstaller(apps_dir=app_dir.parent).apply_network_exposure(app_id)
+    result = await apply_network_exposure(app_dir.parent, app_id)
     if not result.get("success"):
         if not result.get("changed"):
             # Nothing on disk moved: put the stored choice back.
