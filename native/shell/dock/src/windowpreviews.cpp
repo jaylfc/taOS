@@ -10,7 +10,7 @@ WindowPreviews::WindowPreviews(DockController *dock, const QDBusConnection &bus,
     m_refresh.setInterval(kRefreshMs);
     connect(&m_delay, &QTimer::timeout, this, [this] { show(m_pendingKey); });
     connect(&m_grace, &QTimer::timeout, this, &WindowPreviews::dismiss);
-    connect(&m_refresh, &QTimer::timeout, this, &WindowPreviews::pictureRound);
+    connect(&m_refresh, &QTimer::timeout, this, [this] { pictureRound(true); });
     connect(&m_lock, &Taos::Pairing::LockWatch::lockedChanged, this, [this](bool locked) { if (locked) dismiss(); });
     m_lock.start();
     // The dock's model is updated by the dock's own connection, made before this one.
@@ -97,6 +97,7 @@ void WindowPreviews::show(const QString &key) {
         m_store->clear();
         m_pictures.clear();
         m_queue.clear();
+        m_asked.clear();
         m_current = 0;
     }
     m_delay.stop();
@@ -138,14 +139,17 @@ void WindowPreviews::rebuild() {
     if (m_current >= m_cards.size()) setCurrent(m_cards.size() - 1);
     emit changed();
     emit picturesChanged();
-    pictureRound();
+    // The list changes with every title, many times a second for some programs: only a new window is asked for here.
+    pictureRound(false);
 }
 
-void WindowPreviews::pictureRound() {
+void WindowPreviews::pictureRound(bool all) {
     if (!m_open || m_refused) return;
     for (const QVariant &c : std::as_const(m_cards)) {
         const int id = c.toMap().value(QStringLiteral("id")).toInt();
-        if (!m_queue.contains(id)) m_queue << id;
+        if (m_queue.contains(id) || (!all && m_asked.contains(id))) continue;
+        m_queue << id;
+        m_asked << id;
     }
     nextPicture();
 }
@@ -230,6 +234,7 @@ void WindowPreviews::dismiss() {
     m_store->clear();
     m_pictures.clear();
     m_queue.clear();
+    m_asked.clear();
     m_cards.clear();
     m_key.clear();
     m_dock->setHeld(false);

@@ -5,6 +5,7 @@
 #include <QDBusConnection>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QTimer>
 #include <QVariantList>
 #include <memory>
@@ -60,7 +61,7 @@ private:
     int windowCount(int row) const;
     void show(const QString &key);
     void rebuild();               // the cards of m_key from the dock's model; closes when there is none left
-    void pictureRound();          // queues every window that may be pictured
+    void pictureRound(bool all);  // queues every window, or only those not asked for yet in this opening
     void nextPicture();
     void graceStart();
     void setCurrent(int i);
@@ -78,4 +79,5 @@ private:
     QVariantList m_cards;
     QVariantMap m_pictures;
     QList<int> m_queue;
+    QSet<int> m_asked;            // asked for since the panel opened on this app
 };

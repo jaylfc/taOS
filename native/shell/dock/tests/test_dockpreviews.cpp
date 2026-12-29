@@ -170,6 +170,24 @@ private slots:
         QTest::qWait(WindowPreviews::kRefreshMs + 300);
         QCOMPARE(shot->asked.size(), n);
     }
+    // A terminal that counts in its title changes the window list many times a second.
+    void aTitleThatKeepsChangingAsksForNoNewPictures() {
+        openOn(QStringLiteral("foot"));
+        QTRY_COMPARE(previews->pictures().size(), 3);
+        QVector<WindowInfo> w = usual();
+        const int before = shot->asked.size();
+        for (int i = 0; i < 8; ++i) {
+            w[0].title = QStringLiteral("notes %1").arg(i);
+            setWindows(w);
+        }
+        QCOMPARE(previews->cards().first().toMap().value(QStringLiteral("title")).toString(), QStringLiteral("notes 7"));
+        QVERIFY2(shot->asked.size() - before <= 3, qPrintable(QString::number(shot->asked.size() - before)));   // one refresh round at most
+        w << win(9, "foot", QStringLiteral("a new one"));   // control: a window that was not there is asked for at once
+        const int then = shot->asked.size();
+        setWindows(w);
+        QTRY_VERIFY_WITH_TIMEOUT(shot->asked.mid(then).contains(QStringLiteral("{uuid-9}")), 500);
+        QTRY_COMPARE(previews->pictures().size(), 4);
+    }
     void noPictureSourceGivesTheIcon() {
         shot->refuse = true;
         openOn(QStringLiteral("foot"));
