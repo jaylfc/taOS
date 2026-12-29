@@ -7,7 +7,7 @@ Versions follow semver beta: `1.0.0-beta.N`, bumped on each dev->master promotio
 
 ## [Unreleased]
 
-## [1.0.0-beta.64] - 2026-12-27
+## [1.0.0-beta.64] - 2026-12-29
 
 Security release cut from beta.63.
 
@@ -19,7 +19,7 @@ Security release cut from beta.63.
 - The message archive, its settings, and the one-tap setup of model backends and of memory are for administrators only.
 - Reading and sorting the sessions in the memory's session catalog is for administrators only. Answers no longer name folders on the server.
 - Channel connections belong to the agent's owner: members see, connect and disconnect the channels, web chat and webhook of their own agents, an administrator those of all. A member can only use a secret that was granted to that agent, and the GitHub events channel is set up by an administrator. A single-person install works as before.
-- The PDF reader behind the Library is updated (pypdf 7), which closes a known way for a specially made PDF to use up the machine's memory (CVE-2026-150312).
+- The PDF reader behind the Library is updated (pypdf 7), which closes a known way for a specially made PDF to use up the machine's memory (CVE-2026-150312). A few PDFs that do not follow the PDF standard can no longer be read; saving them as a new PDF solves it.
 
 ### Fixed
 
