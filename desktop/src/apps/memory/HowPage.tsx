@@ -50,7 +50,7 @@ export function HowPage({ admin, onBack }: { admin: boolean; onBack?: () => void
         <>
           <SectionTitle>Sort now</SectionTitle>
           <ul className={cn("m-0", CARD)}>
-            <Row title="Yesterday" detail="Days already sorted are left as they are."
+            <Row title="Yesterday" detail="A day already sorted keeps its sessions. Their titles may be written again."
               menu={() => (running ? [] : [{ label: "Sort yesterday", action: () => void sortYesterday() }])}
               end={<PillButton variant="primary" disabled={running} onClick={() => void sortYesterday()}>Sort yesterday</PillButton>} />
             <Row title="One day" end={

@@ -53,7 +53,7 @@ function sum(answer: unknown): Pick<Run, "state" | "detail"> {
   // an answer that names no day is not a day sorted
   if (!days.length) return { state: "failed", detail: "The controller reported no day." };
   const words = [plural(days.length, "day", "days"), plural(sessions, "session", "sessions")];
-  if (kept) words.push(`${kept} already sorted and left alone`);
+  if (kept) words.push(`${kept} already sorted, not cut again`);
   if (empty) words.push(`${empty} with nothing kept`);
   if (failed) words.push(`${failed} with a failed step`);
   let detail = `${words.join(", ")}.`;
@@ -65,7 +65,6 @@ function sum(answer: unknown): Pick<Run, "state" | "detail"> {
 }
 
 async function run(title: string, url: string, body?: object) {
-  const owner = useSorting.getState().owner;
   // the guard is taken before anything is awaited
   if (useSorting.getState().running) return;
   const id = ++next;
@@ -84,7 +83,9 @@ async function run(title: string, url: string, body?: object) {
         ? { state: "unsure", detail: "No answer yet. The controller may still be sorting; look at the sessions later." }
         : { state: "failed", detail: "The controller did not accept this." };
   }
-  if (useSorting.getState().owner !== owner) return;
+  // only the run still listed may end it: after another sign-in, and back again,
+  // the same account can have a newer run going
+  if (!useSorting.getState().runs.some((r) => r.id === id)) return;
   useSorting.setState((s) => ({
     running: false,
     finished: s.finished + 1,
