@@ -147,22 +147,42 @@ def _container_rows(ps_json: str) -> list[dict] | None:
     return rows
 
 
-def _live_bind_differs(bind: str, pubs: list[dict]) -> bool:
+# States in which a container holds its ports, or takes them again by itself.
+_LIVE = frozenset({"running", "restarting", "paused"})
+
+
+def _live(rows: list[dict]) -> list[dict]:
+    return [r for r in rows if str(r.get("State", "")).lower() in _LIVE]
+
+
+def _wrong_bind(bind: str, rows: list[dict]) -> bool:
+    """True when a live container publishes a port on another address than *bind*."""
+    urls = [p.get("URL") for r in _live(rows) for p in (r.get("Publishers") or [])
+            if isinstance(p, dict) and p.get("PublishedPort")]
     if bind == LOOPBACK:
-        return any(p.get("URL") != LOOPBACK for p in pubs)
-    return any(p.get("URL") == LOOPBACK for p in pubs)
+        return any(u != LOOPBACK for u in urls)
+    return any(u == LOOPBACK for u in urls)
+
+
+def _between_restarts(rows: list[dict]) -> bool:
+    """True when a container is restarting and so shows no address to judge."""
+    return any(str(r.get("State", "")).lower() == "restarting" and not r.get("Publishers")
+               for r in rows)
 
 
 async def apply_network_exposure(apps_dir: Path, app_id: str) -> dict:
     """Make a Docker app's published ports match its exposure choice.
 
     Rewrites the compose file in place (host ports kept, so the runtime
-    location and /apps/{id}/ URL do not change), then checks what the RUNNING
-    containers actually publish: a container still on the old address is
-    recreated with ``up -d --pull never`` (no image upgrade, volumes kept),
-    even when the file was already rewritten by an earlier, failed attempt.
+    location and /apps/{id}/ URL do not change), then checks what the LIVE
+    containers (running, restarting, paused) actually publish: one still on
+    the old address is recreated with ``up -d --pull never`` (no image
+    upgrade, volumes kept), even when the file was already rewritten by an
+    earlier, failed attempt. Success means the containers were read again
+    afterwards and none publishes the old address. A paused app is not
+    recreated, which would start it: it is reported as not moved.
     An app with no containers stays as it is and picks the change up on its
-    next start; one whose containers exist but are not running is reported
+    next start; one whose containers exist but are all stopped is reported
     ``pending`` so the caller can check again.
     """
     app_dir = apps_dir / app_id
@@ -173,22 +193,36 @@ async def apply_network_exposure(apps_dir: Path, app_id: str) -> dict:
     changed = rebind_compose_file(compose_path, bind)
     result = {"changed": changed, "bind": bind, "recreated": False}
     base = ["docker", "compose", "-f", str(compose_path)]
-    code, output = await run_cmd(base + ["ps", "-a", "--format", "json"], cwd=str(app_dir))
-    rows = _container_rows(output) if code == 0 else None
+
+    async def _read() -> tuple[list[dict] | None, str]:
+        code, output = await run_cmd(base + ["ps", "-a", "--format", "json"], cwd=str(app_dir))
+        return (_container_rows(output) if code == 0 else None), output
+
+    rows, output = await _read()
     if rows is None:
         return {**result, "success": False, "error": f"could not read app state: {output[:200]}"}
-    running = [r for r in rows if str(r.get("State", "")).lower() == "running"]
-    if rows and not running:
+    if rows and not _live(rows):
         # Containers exist but none runs yet (Docker still starting them at
         # boot would bring them up on the old address): check again later.
         return {**result, "success": False, "pending": True, "error": "app not running yet"}
-    pubs = [p for r in running for p in (r.get("Publishers") or [])
-            if isinstance(p, dict) and p.get("PublishedPort")]
-    if not running or (not changed and not _live_bind_differs(bind, pubs)):
+    wrong = _wrong_bind(bind, rows)
+    if not rows or not (changed or wrong or _between_restarts(rows)):
         return {**result, "success": True}
+    moving = [r for r in rows if str(r.get("State", "")).lower() != "paused"]
+    if wrong and not _wrong_bind(bind, moving):
+        return {**result, "success": False,
+                "error": f"app is paused and still published on the old address, not {bind}; "
+                         "resume it, then restart taOS"}
     code, output = await run_cmd(base + ["up", "-d", "--pull", "never"], cwd=str(app_dir))
     if code != 0 and "unknown flag" in output:
         code, output = await run_cmd(base + ["up", "-d"], cwd=str(app_dir))
     if code != 0:
         return {**result, "success": False, "error": f"recreate failed: {output[:200]}"}
+    rows, output = await _read()
+    if rows is None:
+        return {**result, "success": False, "recreated": True,
+                "error": f"recreated, but could not read app state: {output[:200]}"}
+    if _wrong_bind(bind, rows):
+        return {**result, "success": False, "recreated": True,
+                "error": f"recreated, but a port is still not on {bind}"}
     return {**result, "success": True, "recreated": True}

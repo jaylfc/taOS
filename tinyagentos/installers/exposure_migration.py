@@ -13,10 +13,12 @@ opened it to the network):
   whose state could not be read (Docker not up yet) is retried with
   backoff, and every later start checks the live containers again.
 * Local LXC apps (installed apps recorded as ``backend=lxc`` on loopback,
-  container ``taos-svc-<id>``): see ``lxc_exposure``.
+  container ``taos-svc-<id>``): see ``lxc_exposure``. Retried the same way
+  when Incus does not answer yet.
 
 Idempotent; every change and every failure is logged per app; one app
-failing never stops the others.
+failing never stops the others. What still fails after the last retry is
+also a notification to the administrator, because the port stays open.
 """
 from __future__ import annotations
 
@@ -34,9 +36,11 @@ from tinyagentos.installers.port_exposure import (
 
 logger = logging.getLogger(__name__)
 
-# Docker may come up after the controller: retry apps whose state could
-# not be read, then leave it to the next start.
+# Docker and Incus may come up after the controller: retry apps whose state
+# could not be read, then leave it to the next start.
 DOCKER_RETRY_DELAYS = (30, 60, 120, 300)
+
+NOTICE_REF = "app-port-exposure"
 
 
 def resolve_apps_dir(state) -> Path | None:
@@ -66,7 +70,7 @@ async def narrow_docker_apps(apps_dir: Path, only: set[str] | None = None) -> li
             logger.error("port exposure: %s failed: %s", app_id, exc)
             results.append({"app_id": app_id, "success": False, "error": str(exc)})
             continue
-        if res.get("changed"):
+        if res.get("success") and (res.get("changed") or res.get("recreated")):
             logger.warning(
                 "port exposure: %s now listens on %s (recreated=%s, ok=%s)",
                 app_id, res.get("bind"), res.get("recreated"), res.get("success"),
@@ -95,24 +99,65 @@ async def local_lxc_app_ids(state) -> set[str]:
     return ids
 
 
-async def run_port_exposure_migration(state) -> dict:
-    report: dict = {"docker": [], "lxc": []}
+async def narrow_lxc_apps(state) -> list[dict]:
     try:
-        lxc_ids = await local_lxc_app_ids(state)
+        app_ids = await local_lxc_app_ids(state)
     except Exception as exc:  # noqa: BLE001 - report, do not guess
         logger.error("port exposure: installed-apps lookup failed; LXC apps not checked: %s", exc)
-        lxc_ids = set()
-    report["lxc"] = await reconcile_lxc_apps(lxc_ids)
+        return [{"success": False, "error": f"installed apps could not be read: {exc}"}]
+    try:
+        return await reconcile_lxc_apps(app_ids)
+    except Exception as exc:  # noqa: BLE001 - must not stop the Docker apps
+        logger.error("port exposure: LXC apps not checked: %s", exc)
+        return [{"success": False, "error": str(exc)}]
+
+
+async def _notify_admin(state, report: dict) -> None:
+    """Tell the owner which apps may still be open; clear an earlier notice."""
+    notifications = getattr(state, "notifications", None)
+    if notifications is None:
+        return
+    # A stopped app ("pending") listens nowhere and has its new address on file.
+    failed = [r for r in report["docker"] + report["lxc"]
+              if not r.get("success") and not r.get("pending")]
+    await notifications.archive_by_source_ref("apps", NOTICE_REF)
+    if not failed:
+        return
+    try:
+        primary = state.auth.get_primary_user()
+        owner = primary["id"] if primary else None
+    except Exception:  # noqa: BLE001 - a notice without an owner still arrives
+        owner = None
+    lines = [
+        f"{r.get('app_id') or str(r.get('container', 'LXC apps')).removeprefix('taos-svc-')}: "
+        f"{r.get('error') or 'unknown error'}"
+        for r in failed
+    ]
+    await notifications.add(
+        title="Some apps may still be open to the network",
+        message="taOS could not limit these apps to this machine, so others on your network may "
+                "reach them without signing in: " + "; ".join(lines) + ". taOS tries again at its next start.",
+        level="warning", source="apps", user_id=owner, data={"request_id": NOTICE_REF},
+    )
+
+
+async def run_port_exposure_migration(state) -> dict:
     apps_dir = resolve_apps_dir(state)
-    if apps_dir is None:
-        return report
-    report["docker"] = await narrow_docker_apps(apps_dir)
+    report: dict = {"docker": [], "lxc": await narrow_lxc_apps(state)}
+    if apps_dir is not None:
+        report["docker"] = await narrow_docker_apps(apps_dir)
     for delay in DOCKER_RETRY_DELAYS:
-        failed = {r["app_id"] for r in report["docker"] if not r.get("success")}
-        if not failed:
+        docker = {r["app_id"] for r in report["docker"] if not r.get("success")}
+        lxc = any(not r.get("success") for r in report["lxc"])
+        if not docker and not lxc:
             break
-        logger.warning("port exposure: retrying %s in %ss", sorted(failed), delay)
+        logger.warning("port exposure: retrying %s in %ss",
+                       sorted(docker) + (["LXC apps"] if lxc else []), delay)
         await asyncio.sleep(delay)
-        retried = await narrow_docker_apps(apps_dir, only=failed)
-        report["docker"] = [r for r in report["docker"] if r["app_id"] not in failed] + retried
+        if docker:
+            retried = await narrow_docker_apps(apps_dir, only=docker)
+            report["docker"] = [r for r in report["docker"] if r["app_id"] not in docker] + retried
+        if lxc:
+            report["lxc"] = [r for r in report["lxc"] if r.get("success")] + await narrow_lxc_apps(state)
+    await _notify_admin(state, report)
     return report
