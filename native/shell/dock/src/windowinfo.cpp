@@ -83,7 +83,7 @@ QByteArray toJson(const QVector<WindowInfo> &ws) {
         o[QStringLiteral("fullscreen")] = w.fullscreen;
         if (w.fullSize) o[QStringLiteral("full_size")] = true;
         o[QStringLiteral("output")] = w.output;
-        if (!w.location.isEmpty()) o[QStringLiteral("location")] = w.location;
+        o[QStringLiteral("location")] = w.location;
         a.append(o);
     }
     return QJsonDocument(a).toJson(QJsonDocument::Compact);

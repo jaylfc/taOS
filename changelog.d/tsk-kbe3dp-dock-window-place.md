@@ -13,3 +13,5 @@
 - **Limits:** where the place is not known (the sway session) the dock behaves as before. A window of a place
   with no launcher for that program cannot be pinned. The launcher's list of open windows still picks its icon
   by program name alone.
+- **Follow-up:** the dock's own window list always has the `location` field, empty when the place is not known,
+  the same as `taos-window list --json`. `install-window-fit.sh back` now also removes the file that reads the place.

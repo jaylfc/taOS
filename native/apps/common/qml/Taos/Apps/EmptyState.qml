@@ -34,6 +34,7 @@ ColumnLayout {
     }
     TaosText {
         visible: root.detail !== ""
+        Layout.fillWidth: true
         Layout.alignment: Qt.AlignHCenter
         Layout.maximumWidth: 320
         horizontalAlignment: Text.AlignHCenter
