@@ -1467,16 +1467,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         from tinyagentos.agent_budget_store import AgentBudgetStore, default_budget_path
         app.state.agent_budget_store = AgentBudgetStore(default_budget_path(data_dir))
 
-        # Gateway cutover: point every agent proxy device still on an old
-        # LiteLLM port at the gateway agent listener (there is no LiteLLM to
-        # go back to). A no-op unless __main__ recorded the listener port.
-        from tinyagentos.llm_gateway.cutover import run_startup_reconcile
-        from tinyagentos.agent_controller_listener import run_startup_reconcile as _agent_ctl_reconcile
-        from tinyagentos.qmd_service import run_qmd_service_check
-        from tinyagentos.installers.exposure_migration import run_port_exposure_migration
-        for _start in (run_startup_reconcile, _agent_ctl_reconcile, run_qmd_service_check,
-                       run_port_exposure_migration):
-            _create_supervised_task(_start(app.state), app.state._background_tasks)
+        # Gateway cutover, agent controllers, qmd and service-app port
+        # exposure: see tinyagentos/startup_reconcilers.py.
+        from tinyagentos.startup_reconcilers import start_startup_reconcilers
+        start_startup_reconcilers(app.state)
 
         app.state._startup_complete = True
         logger.info("startup complete — accepting requests")
