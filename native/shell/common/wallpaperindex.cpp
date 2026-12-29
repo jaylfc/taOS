@@ -136,6 +136,12 @@ QString WallpaperCatalog::previewFile(const QString &id, const QString &variant)
     return fileFor(id, variant, QSize(1920, 1080));
 }
 
+QString ownLockWallpaper(const Appearance &a, const WallpaperCatalog &catalog) {
+    // The lock screen's text is light, so it always shows the dark version.
+    const QFileInfo file(catalog.fileFor(a.lockWallpaper, QStringLiteral("dark")));
+    return file.isFile() && file.isReadable() ? a.lockWallpaper : QString();
+}
+
 ResolvedWallpaper resolveWallpaper(const Appearance &a, const ThemeDef &theme, const WallpaperCatalog &catalog) {
     ResolvedWallpaper res;
     QStringList warnings;

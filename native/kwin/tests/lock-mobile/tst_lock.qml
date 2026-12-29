@@ -746,4 +746,26 @@ TestCase {
         l.hasOwnWallpaper = false
         compare(scrim.color, Qt.color("#400B0B0C"), "switching back restores 25% scrim")
     }
+
+    function test_own_lock_picture_else_the_desktops() {
+        var dot = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+        var l = make({wallpaperStateDir: Qt.resolvedUrl("no-such-folder")})
+        wait(300)   // the folder watch has looked; only the values set below count from here on
+        var wp = one(l, "lock-wallpaper"), scrim = one(l, "lock-wallpaper-scrim")
+        l.wallpaperLink = dot
+        l.ownWallpaperLink = dot + "#theme"
+        l.lockWallpaperLink = dot + "#lock"
+        l.hasWallpaperLink = true
+        l.hasOwnWallpaper = true
+        l.hasLockWallpaper = true
+        compare(String(wp.source), String(l.lockWallpaperLink), "the person's own lock picture comes first")
+        compare(scrim.color, Qt.color("#400B0B0C"), "it is a shipped picture: the light scrim")
+        l.hasLockWallpaper = false
+        compare(String(wp.source), String(l.ownWallpaperLink), "none: the desktop's")
+        l.hasOwnWallpaper = false
+        l.lockWallpaperLink = Qt.resolvedUrl("tst_lock.qml")   // not a picture
+        l.hasLockWallpaper = true
+        tryCompare(l, "lockLoadFailed", true, 3000)
+        compare(String(wp.source), String(l.wallpaperLink), "unreadable: the desktop's")
+    }
 }

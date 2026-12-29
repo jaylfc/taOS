@@ -8,6 +8,7 @@
 #include <QJsonObject>
 
 #include "appearance.h"
+#include "lockpicturecli.h"
 #include "themecatalog.h"
 #include "wallpaperindex.h"
 
@@ -18,6 +19,7 @@ static int usage(QTextStream &err) {
            "       taos-theme set --mode dark|light|auto\n"
            "       taos-theme wallpapers [--json]\n"
            "       taos-theme set-wallpaper <id>|theme       (wallpaper for the current theme; theme = follow the theme)\n"
+           "       taos-theme set-lock-wallpaper <id>|same   (lock screen picture; same = as the desktop, the standard)\n"
            "       taos-theme export foot|button-layout      (for other apps: foot's [csd] section, GTK's button-layout string)\n"
            "       taos-theme set-buttons left|right|theme   (which side the window buttons are on; theme = the theme's own)\n"
            "       taos-theme validate <theme.json | theme folder>   (check a theme file; changes nothing)\n"
@@ -225,6 +227,10 @@ int runThemeCli(const QStringList &argsIn, QTextStream &out, QTextStream &err) {
         }
         return 0;
     }
+    if (cmd == QLatin1String("set-lock-wallpaper")) {
+        if (pos.size() != 1 || json || !mode.isEmpty()) return usage(err);
+        return setLockPicture(pos[0], cur, wpCat, out, err);
+    }
     if (cmd == QLatin1String("get")) {
         if (!pos.isEmpty() || !mode.isEmpty()) return usage(err);
         const QDateTime now = QDateTime::currentDateTime();
@@ -247,6 +253,7 @@ int runThemeCli(const QStringList &argsIn, QTextStream &out, QTextStream &err) {
                           {QStringLiteral("wallpaper"), rw.id},
                           {QStringLiteral("wallpaperChoice"), wpChoice},
                           {QStringLiteral("wallpaperFile"), wpFile}};
+            addLockPicture(&o, cur, wpCat);
             if (nextChange.isValid())
                 o.insert(QStringLiteral("nextChange"), nextChange.toOffsetFromUtc(nextChange.offsetFromUtc()).toString(Qt::ISODate));
             out << QJsonDocument(o).toJson(QJsonDocument::Indented);

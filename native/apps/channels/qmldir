@@ -1,0 +1,8 @@
+ChannelList 1.0 ChannelList.qml
+ChannelRow 1.0 ChannelRow.qml
+ChannelPage 1.0 ChannelPage.qml
+ChannelForm 1.0 ChannelForm.qml
+AddSheet 1.0 AddSheet.qml
+KindTile 1.0 KindTile.qml
+StateGlyph 1.0 StateGlyph.qml
+NoChannel 1.0 NoChannel.qml

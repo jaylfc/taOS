@@ -68,6 +68,14 @@ private slots:
         QCOMPARE(WallpaperProvider::pick(d2.path(), "dark", QSize(1920, 1080), "neural"), plain);
         QCOMPARE(WallpaperProvider::pick(d2.path(), "dark", QSize(1920, 1080), "neural-plain"), plain);
     }
+    void thePersonsPictureElseTheDefault() {
+        const QString flow = dir.path() + "/flow/dark-3840x2160.jpg";
+        const QString usual = dir.path() + "/neural/dark-3840x2160.jpg";
+        QCOMPARE(WallpaperProvider::pickFor(dir.path(), "dark", QSize(1920, 1080), "flow"), flow);
+        QCOMPARE(WallpaperProvider::pickFor(dir.path(), "dark", QSize(1920, 1080), ""), usual);
+        QCOMPARE(WallpaperProvider::pickFor(dir.path(), "dark", QSize(1920, 1080), "nope"), usual);
+        QVERIFY(!WallpaperProvider::pickFor(dir.path(), "light", QSize(1920, 1080), "flow").isEmpty());   // no light version
+    }
     void fileMissingOnDiskIsEmpty() {
         QFile::remove(dir.path() + "/neural/dark-1080x2400.jpg");
         QVERIFY(WallpaperProvider::pick(dir.path(), "dark", QSize(1080, 2400)).isEmpty());
