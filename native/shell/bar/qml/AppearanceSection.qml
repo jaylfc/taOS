@@ -2,55 +2,28 @@
 import QtQuick
 import Taos.Bar
 
-// "Appearance": Dark, Light or Auto, and the theme swatches. A click, or Enter or
+// "Appearance": Dark, Light or Auto, the theme swatches and the window buttons. A click, or Enter or
 // Space on the focused choice, applies it live and saves it; the choice is spoken
 // ("Theme: Graphite + Ice, dark"). Left and Right move within a group.
 Column {
     id: sec
     width: parent ? parent.width : 320
-    spacing: 2
+    spacing: 8
     readonly property string fontFamily: Theme.fontStack
 
-    Rectangle { width: parent.width; height: 1; color: Theme.stroke; opacity: 0.8 }
-    Text {
-        leftPadding: 10; topPadding: 8; bottomPadding: 2
-        text: qsTr("Appearance")
-        color: Theme.text
-        font.family: sec.fontFamily; font.pixelSize: 13; font.weight: Font.Bold
-        Accessible.role: Accessible.Heading
-        Accessible.name: text
+    SectionLabel { text: qsTr("Appearance") }
+    Choice {
+        label: qsTr("Appearance")
+        namePrefix: "appearance_"
+        options: Themes.modes.map(function (m) { return { value: m.id, label: m.label } })
+        current: { const a = Themes.modes.filter(function (m) { return m.current }); return a.length ? a[0].id : "" }
+        onPicked: function (v) { Themes.setMode(v) }
     }
-    Row {
-        id: modeRow
-        x: 10
-        spacing: 6
-        Repeater {
-            model: Themes.modes
-            delegate: ChoiceChip {
-                required property var modelData
-                text: modelData.label
-                checked: modelData.current
-                accessibleName: checked ? qsTr("%1, selected").arg(modelData.label) : modelData.label
-                onActivated: Themes.setMode(modelData.id)
-            }
-        }
-    }
-    Text {
-        visible: Themes.mode === "auto"
-        width: parent.width
-        leftPadding: 10; rightPadding: 10; topPadding: 2
-        wrapMode: Text.WordWrap
-        text: qsTr("Light from 07:00 to 19:00, dark otherwise.")
-        color: Theme.textTertiary
-        font.family: sec.fontFamily; font.pixelSize: 11
-        Accessible.role: Accessible.StaticText
-        Accessible.name: text
-    }
+    PanelNote { visible: Themes.mode === "auto"; text: qsTr("Light from 07:00 to 19:00, dark otherwise.") }
     Item { width: 1; height: 4 }
     Flow {
         id: chipFlow
-        x: 10
-        width: parent.width - 20
+        width: parent.width
         spacing: 6
         Repeater {
             model: Themes.themes
@@ -65,41 +38,30 @@ Column {
             }
         }
     }
-    // Choices the showing theme offers (its accent, for example): one row of chips each.
+    // Choices the showing theme offers (its accent, for example): one control each.
     Repeater {
         model: Themes.options
         delegate: Column {
+            id: option
             required property var modelData
             width: sec.width
-            Text {
-                leftPadding: 10; topPadding: 8; bottomPadding: 2
-                text: modelData.label
-                color: Theme.text
-                font.family: sec.fontFamily; font.pixelSize: 13; font.weight: Font.Bold
-                Accessible.role: Accessible.Heading
-                Accessible.name: text
-            }
-            Row {
-                x: 10
-                spacing: 6
-                Repeater {
-                    model: modelData.choices
-                    delegate: ChoiceChip {
-                        required property var modelData
-                        text: modelData.label
-                        checked: modelData.current
-                        accessibleName: checked ? qsTr("%1, selected").arg(modelData.label)
-                                      : modelData.available ? modelData.label : qsTr("%1, not available on this system yet").arg(modelData.label)
-                        onActivated: Themes.chooseOption(parent.parent.modelData.key, modelData.id)
-                    }
-                }
+            spacing: 8
+            SectionLabel { text: option.modelData.label }
+            Choice {
+                label: option.modelData.label
+                namePrefix: "option_" + option.modelData.key + "_"
+                options: option.modelData.choices.map(function (c) {
+                    return { value: c.id, label: c.label, name: c.available ? c.label : qsTr("%1, not available on this system yet").arg(c.label) }
+                })
+                current: { const a = option.modelData.choices.filter(function (c) { return c.current }); return a.length ? a[0].id : "" }
+                onPicked: function (v) { Themes.chooseOption(option.modelData.key, v) }
             }
         }
     }
     Text {
         visible: Themes.notes.length > 0
         width: parent.width
-        leftPadding: 10; rightPadding: 10; topPadding: 4
+        leftPadding: 4; rightPadding: 4; topPadding: 4
         wrapMode: Text.WordWrap
         text: Themes.notes.join("\n")
         color: Theme.warning
@@ -107,27 +69,13 @@ Column {
         Accessible.role: Accessible.StaticText
         Accessible.name: text
     }
-    Text {
-        leftPadding: 10; topPadding: 8; bottomPadding: 2
-        text: qsTr("Window buttons")
-        color: Theme.text
-        font.family: sec.fontFamily; font.pixelSize: 13; font.weight: Font.Bold
-        Accessible.role: Accessible.Heading
-        Accessible.name: text
-    }
-    Row {
-        x: 10
-        spacing: 6
-        Repeater {
-            model: [{ id: "left", label: qsTr("Left") }, { id: "right", label: qsTr("Right") }, { id: "theme", label: qsTr("Theme") }]
-            delegate: ChoiceChip {
-                required property var modelData
-                text: modelData.label
-                checked: Themes.windowButtonsChoice === modelData.id
-                accessibleName: checked ? qsTr("%1, selected").arg(modelData.label) : qsTr("Window buttons %1").arg(modelData.label)
-                onActivated: Themes.setWindowButtons(modelData.id)
-            }
-        }
+    SectionLabel { text: qsTr("Window buttons") }
+    Choice {
+        label: qsTr("Window buttons")
+        namePrefix: "buttons_"
+        options: [{ value: "left", label: qsTr("Left") }, { value: "right", label: qsTr("Right") }, { value: "theme", label: qsTr("Theme") }]
+        current: Themes.windowButtonsChoice
+        onPicked: function (v) { Themes.setWindowButtons(v) }
     }
     Item { width: 1; height: 4 }
     // Spoken, not shown.

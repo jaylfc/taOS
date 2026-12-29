@@ -10,9 +10,10 @@ Item {
     property string label: ""
     property string glyph: "speaker"   // speaker or mic
     property string level: "high"      // speaker only
+    property color color: Theme.text    // the glyph's colour (on a slider: the fill's ink)
     signal toggled(bool muted)
-    width: 28
-    height: 28
+    width: 30
+    height: 30
     activeFocusOnTab: true
 
     Accessible.role: Accessible.CheckBox
@@ -24,14 +25,14 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        radius: 8
+        radius: height / 2
         color: tap.pressed ? Theme.pressed : (hover.hovered || mb.activeFocus) ? Theme.hover : "transparent"
         Behavior on color { enabled: !Theme.reduceMotion; ColorAnimation { duration: 100 } }
     }
-    Rectangle { anchors.fill: parent; radius: 8; color: "transparent"; border.width: 1.5; border.color: Theme.text; opacity: mb.activeFocus ? 0.4 : 0 }
+    Rectangle { anchors.fill: parent; radius: height / 2; color: "transparent"; border.width: 1.5; border.color: mb.color; opacity: mb.activeFocus ? 0.6 : 0 }
     HoverHandler { id: hover }
-    VolumeIcon { visible: mb.glyph === "speaker"; level: mb.muted ? "muted" : mb.level; anchors.centerIn: parent }
-    DeviceGlyph { visible: mb.glyph === "mic"; kind: "mic"; anchors.centerIn: parent; color: mb.muted ? Theme.textTertiary : Theme.text }
+    VolumeIcon { visible: mb.glyph === "speaker"; level: mb.muted ? "muted" : mb.level; color: mb.color; anchors.centerIn: parent }
+    DeviceGlyph { visible: mb.glyph === "mic"; kind: "mic"; anchors.centerIn: parent; color: mb.color }
     Rectangle {
         visible: mb.glyph === "mic" && mb.muted
         anchors.centerIn: parent; width: 22; height: 1.5; radius: 1; rotation: -40; color: Theme.danger

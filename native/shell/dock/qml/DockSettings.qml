@@ -76,10 +76,11 @@ FocusScope {
         width: 300
         height: col.implicitHeight + 24
         opacity: 0
-        x: edge === "left" ? root.anchorX + Dock.stripRect.width / 2 + 24
-         : edge === "right" ? root.anchorX - width - Dock.stripRect.width / 2 - 24
+        readonly property int largestDock: 92 + 28 + 12   // a 64 px dock and its gap
+        x: edge === "left" ? largestDock
+         : edge === "right" ? root.width - width - largestDock
          : Math.max(8, Math.min(root.width - width - 8, root.anchorX - width / 2))
-        y: edge === "bottom" ? root.anchorY - Dock.stripRect.height / 2 - 30 - height
+        y: edge === "bottom" ? Math.max(8, root.height - height - largestDock)
          : Math.max(8, Math.min(root.height - height - 8, root.anchorY - height / 2))
         MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
         NumberAnimation { id: openAnim; target: panel; property: "opacity"; from: 0; to: 1; duration: 140; easing.type: Easing.OutCubic }
@@ -133,9 +134,17 @@ FocusScope {
             Text { text: "Dock settings"; color: Theme.text; font.family: root.fontFamily; font.pixelSize: 15; font.weight: Font.DemiBold; bottomPadding: 6 }
             Choice { label: "Position"; key: "position"; options: [{text: "Bottom", value: "bottom"}, {text: "Left", value: "left"}, {text: "Right", value: "right"}] }
             Choice { label: "Style"; key: "attached"; options: [{text: "Floating", value: "false"}, {text: "Attached", value: "true"}] }
-            Choice { label: "Size"; key: "size"; options: [{text: "Small", value: "small"}, {text: "Medium", value: "medium"}, {text: "Large", value: "large"}] }
+            DockSliderRow {
+                objectName: "dock-settings-size"
+                label: qsTr("Size"); key: "size"; from: 20; to: 64; chosen: DockSettings.sizePx
+                lowText: qsTr("Small"); highText: qsTr("Large"); spoken: qsTr("%1 pixels").arg(chosen)
+            }
+            DockSliderRow {
+                objectName: "dock-settings-magnify"
+                label: qsTr("Magnification"); key: "magnify"; chosen: DockSettings.magnifyLevel
+                lowText: qsTr("Off"); highText: qsTr("Large"); spoken: chosen === 0 ? qsTr("Off") : qsTr("%1 percent").arg(chosen)
+            }
             Choice { label: "Hide automatically"; key: "autohide"; options: [{text: "Off", value: "false"}, {text: "On", value: "true"}] }
-            Choice { label: "Magnify icons under the pointer"; key: "magnify"; options: [{text: "Off", value: "false"}, {text: "On", value: "true"}] }
             Choice { label: "Hide while tiling"; key: "hideInTiling"; options: [{text: "Off", value: "false"}, {text: "On", value: "true"}] }
             Choice { label: "Show on"; key: "outputs"; options: [{text: "Main display", value: "primary"}, {text: "All displays", value: "all"}] }
             Choice { label: "Zone style"; key: "zoneStyle"; options: [{text: "Theme", value: "theme"}, {text: "Pills", value: "pills"}, {text: "Dividers", value: "dividers"}, {text: "Gaps", value: "gaps"}] }

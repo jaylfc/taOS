@@ -8,8 +8,8 @@ Item {
     property bool checked: false
     property string label: ""
     signal toggled(bool on)
-    width: 36
-    height: 22
+    width: 42
+    height: 25
     opacity: sw.enabled ? 1 : 0.45
     activeFocusOnTab: sw.enabled
 
@@ -37,9 +37,9 @@ Item {
     }
     Rectangle {
         id: knob
-        width: 18; height: 18; radius: 9
-        y: 2
-        x: sw.checked ? sw.width - width - 2 : 2
+        width: 19; height: 19; radius: 9.5
+        y: 3
+        x: sw.checked ? sw.width - width - 3 : 3
         color: sw.checked ? Theme.accentText : Theme.text
         Behavior on x { enabled: !Theme.reduceMotion; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
     }

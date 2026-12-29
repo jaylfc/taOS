@@ -3,9 +3,13 @@
 # the unit tests link the very same code the binary uses.
 find_package(Qt6 6.8 REQUIRED COMPONENTS DBus Quick Qml)
 
+# A person's name and picture. A library of its own: the dock shows them too, and the overview links both.
+add_library(taos_usermodel STATIC src/usermodel.cpp src/usermodel.h)
+target_include_directories(taos_usermodel PUBLIC src)
+target_link_libraries(taos_usermodel PUBLIC Qt6::Core Qt6::Gui Qt6::DBus)
+
 add_library(taosgreeter_core STATIC
     src/greetdclient.cpp src/greetdclient.h
-    src/usermodel.cpp src/usermodel.h
     src/weathermodel.cpp src/weathermodel.h
     src/poweractions.cpp src/poweractions.h
     src/wallpaperprovider.cpp src/wallpaperprovider.h
@@ -14,7 +18,7 @@ add_library(taosgreeter_core STATIC
     src/controller.cpp src/controller.h
     src/fakegreetd.cpp src/fakegreetd.h)
 target_include_directories(taosgreeter_core PUBLIC src)
-target_link_libraries(taosgreeter_core PUBLIC taos_common Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus)
+target_link_libraries(taosgreeter_core PUBLIC taos_common taos_usermodel Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus)
 target_compile_definitions(taosgreeter_core PUBLIC TAOS_GREETER_VERSION="${PROJECT_VERSION}")
 
 qt_add_executable(taos-greeter src/main.cpp)

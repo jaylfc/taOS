@@ -23,6 +23,7 @@
 #include "audio.h"
 #include "battery.h"
 #include "bluezclient.h"
+#include "brightness.h"
 #include "displayconfig.h"
 #include "displaycontroller.h"
 #include "menuhost.h"
@@ -31,9 +32,11 @@
 #include "pluginfaces.h"
 #include "pluginregistry.h"
 #include "pulsebackend.h"
+#include "quicktools.h"
 #include "swayrunner.h"
 #include "theme.h"
 #include "thememanager.h"
+#include "toastsettings.h"
 #include <QDBusConnection>
 
 static int g_sigPipe[2] = {-1, -1};
@@ -52,8 +55,10 @@ int main(int argc, char **argv) {
                "       taos-dock zone add <zone> <item> [position]    system: apps search overview notifications; custom: downloads clock\n"
                "       taos-dock zone remove <zone> <item>\n"
                "       taos-dock reveal | hide | toggle | focus | menu   (to the running dock; focus is for Super+D, menu opens the dock's own menu)\n"
+               "       taos-dock preview size <px> | magnify <level> | end   show it on the running dock without writing it\n"
                "       taos-dock activate <key>                       click an item: system:search, custom:downloads, a desktop id, win:<id>\n"
-               "keys: position (bottom|left|right) attached autohide size (small|medium|large) magnify hideInTiling outputs (primary|all)\n"
+               "keys: position (bottom|left|right) attached autohide size (20..64, small, medium, large)\n"
+               "      magnify (true|false|0..100) hideInTiling outputs (primary|all)\n"
                "      gap (0..24|default) zoneStyle (theme|pills|dividers|gaps)\n"
                "The setting is ~/.config/taos/dock.json; a running dock follows changes at once.\n");
         return 0;
@@ -127,6 +132,11 @@ int main(int argc, char **argv) {
     DisplayController display(&swayMsg, DisplayConfigFile());
     display.setSettleMs(400);
     PluginFaces plugins(PluginRegistry::Paths::defaults(), QDBusConnection::sessionBus());
+    // Quick settings: the screen's brightness, the session (lock, person, programs) and Do Not Disturb.
+    Brightness brightness;
+    brightness.refresh();   // known before the panel first opens, so it does not jump
+    QuickTools session(QDBusConnection::sessionBus());
+    ToastSettings notifySettings;
     PillClient pill(QDBusConnection::sessionBus());
     dock.attachPill(&pill);
     pill.start();
@@ -144,6 +154,10 @@ int main(int argc, char **argv) {
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Bluetooth", &bluez);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Audio", &audio);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Battery", &battery);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Brightness", &brightness);
+    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Brightness", &brightness);   // the display page
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Session", &session);
+    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Notify", &notifySettings);
     // Shared bar singletons so QuickSettings.qml embeds NetMenuBody, AudioMenuBody and DisplayMenuBody directly.
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", &theme);
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Themes", &themes);

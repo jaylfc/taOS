@@ -11,6 +11,7 @@ Item {
     id: face
     property Item slot
     readonly property bool cells: slot.cells
+    readonly property int mark: Math.max(14, Math.round(16 * Dock.unit))   // the corner badges
     readonly property bool glyph: (slot.kind === "system" && slot.itemId !== "status") || (slot.kind === "widget" && slot.itemId !== "clock")
 
     // the cell: a hexagon (pointy top) or a square, the accent at 16 percent, 34 percent on hover, solid for the focused app
@@ -112,23 +113,23 @@ Item {
             text: slot.name.length > 0 ? slot.name.charAt(0).toUpperCase() : "?"
             color: Theme.textSecondary
             font.family: Theme.fontStack
-            font.pixelSize: Dock.iconSize * 0.42
+            font.pixelSize: Math.max(10, Math.round(Dock.iconSize * 0.42))
             font.weight: Font.DemiBold
         }
     }
     Rectangle {   // minimised badge: a small bar, bottom corner
         visible: slot.isMin
-        width: 16; height: 16; radius: 8
-        x: parent.width - 12; y: parent.height - 12
+        width: face.mark; height: face.mark; radius: face.mark / 2
+        x: parent.width - face.mark * 0.75; y: parent.height - face.mark * 0.75
         color: Theme.raised
         border.width: 1
         border.color: Theme.hairline
-        Rectangle { anchors.centerIn: parent; width: 8; height: 2; radius: 1; color: Theme.text }
+        Rectangle { anchors.centerIn: parent; width: face.mark / 2; height: 2; radius: 1; color: Theme.text }
     }
     Rectangle {   // location corner mark: a small letter badge, bottom corner, when the app runs somewhere
         visible: slot.showLocation
-        width: 16; height: 16; radius: 8
-        x: parent.width - 12; y: parent.height - 12
+        width: face.mark; height: face.mark; radius: face.mark / 2
+        x: parent.width - face.mark * 0.75; y: parent.height - face.mark * 0.75
         color: slot.locationLetter === "H" ? Theme.accentDim : Theme.accent
         border.width: 1
         border.color: Theme.ground
@@ -137,18 +138,18 @@ Item {
             text: slot.locationLetter
             color: slot.locationLetter === "H" ? Theme.text : Theme.accentText
             font.family: Theme.fontStack
-            font.pixelSize: 9
+            font.pixelSize: Math.max(10, Math.round(10 * Dock.unit))
             font.weight: Font.DemiBold
         }
     }
     Rectangle {   // count badge: top corner, Notifications and Decisions (Downloads says its count in the tooltip), for a known count above zero
         objectName: "countBadge"
         visible: (slot.itemId === "notifications" || slot.itemId === "decisions") && slot.badge > 0
-        height: 16
-        width: Math.max(16, badgeText.implicitWidth + 8)
-        radius: 8
+        height: face.mark
+        width: Math.max(face.mark, badgeText.implicitWidth + 8)
+        radius: face.mark / 2
         x: parent.width - width / 2 - 2
-        y: -4
+        y: -Math.round(4 * Dock.unit)
         color: Theme.accent
         border.width: 1
         border.color: Theme.ground
@@ -158,7 +159,7 @@ Item {
             text: slot.badge > 99 ? "99+" : String(slot.badge)
             color: Theme.accentText
             font.family: Theme.fontDataStack
-            font.pixelSize: 10
+            font.pixelSize: Math.max(10, Math.round(10 * Dock.unit))
             font.weight: Font.DemiBold
         }
     }
