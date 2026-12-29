@@ -43,6 +43,12 @@ verbs anywhere in your message:
 
 The kanban board updates live. Task ids look like `tsk-abc123` and the
 system announces them when created.
+
+While you hold a card and have a registry token, keep its status line true:
+`POST /api/projects/<project>/tasks/<tsk-id>/status-line` with
+`{"note": "Writing the order form"}`. Set it when you start a new step, not
+more than about once a minute. One plain line, at most 120 characters, no
+secrets and no file paths. An empty note clears it.
 """
 
 _SECTION_LEAD_IS = """\

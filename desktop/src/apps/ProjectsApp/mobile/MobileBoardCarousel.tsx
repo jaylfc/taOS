@@ -13,6 +13,7 @@ export interface BoardTask {
   parent_task_id?: string | null;
   labels?: string[];
   priority?: number | null;
+  status_note?: string;
 }
 
 export type GroupBy = "assignee" | "parent" | "label" | "priority" | null;
@@ -193,6 +194,11 @@ function TaskListItem({
         className="w-full rounded-lg border border-zinc-800 bg-zinc-900 p-3 text-left text-sm hover:bg-zinc-800"
       >
         <div className="truncate font-medium">{task.title}</div>
+        {task.status_note && (
+          <div className="mt-1 break-words text-[13px] leading-[18px] text-zinc-400" data-testid="status-line">
+            {task.status_note}
+          </div>
+        )}
         {task.assignee_id && (
           <div className="mt-1 text-xs text-zinc-500">{task.assignee_id}</div>
         )}
