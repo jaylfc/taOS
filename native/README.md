@@ -205,6 +205,25 @@ The engine half of the new Messages look lives in C++ only (no QML yet; three ca
 
 Covered by `apps_tst_people` (with `apps_tst_messages` corrected for the new section order).
 
+## Channels
+
+The native Channels app (`apps/channels`, `taos-channels`) is where an agent's channels are looked after. Its engine (`ChannelsEngine`) holds the rows, the form of each kind and every change. A token typed there is saved as a secret and the channel holds its name; no secret value goes back to the window. `apps/PARITY-channels.md` lists what it matches and what the controller does not do.
+
+Tests: `ctest -R channels`, against `apps/channels/tests/fake_channels_controller.py`; pictures: `apps/channels/tests/shots.sh <build> <out>`.
+
+A channel's page shows the values of the plain text and number fields its kind declares. A webhook
+address, a secret nobody may name and any key the kind does not declare are only said to be set.
+
+Each channel has one of four states (`stateKey`: `on`, `off`, `attention`, `unknown`), drawn as an icon beside its
+word. The controller lists the connectors it runs and nothing more, so no state says that a channel works; without
+that list the state is `unknown`. `kinds.js` holds the picture of each kind; a kind it does not know gets a plug.
+`NoChannel.qml` is what stands where a channel would (loading, could not be read, none yet, nothing found, none
+chosen): on the right in a wide window, in place of the list in a narrow one.
+
+A field that is or can hold a secret (`hidden` in `form()`) is a password field. The sheets are emptied when they
+close, and they close on saving, on signing out and with the window. `tests/tst_channels_secrets.cpp` holds that,
+and reads all the program writes to stdout and stderr for the token.
+
 ## Agents: the window
 
 `native/apps/agents` is a face over the `AgentDirectory` engine (`src/agentdirectory.*`), built from the shared

@@ -221,6 +221,7 @@ private:
     QSet<QString> m_detailWanted;
     QHash<QString, QVariantMap> m_detail;          ///< GET /api/store/app/{id}
     QHash<QString, QVariantMap> m_runtime;         ///< installed-v2 rows by app id
+    int m_installedAsk = 0;                        ///< the newest request for them: an older answer is dropped
     QHash<QString, QJsonObject> m_modelRows;       ///< /api/models rows by id
     QTimer m_poll;
     QString m_errorText, m_errorKind, m_profile;

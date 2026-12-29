@@ -27,6 +27,7 @@ const App kApps[] = {
     {"activity", "activity/tests/tst_activity_touch.cpp", ""},
     {"agents", "agents/tests/tst_agents_touch.cpp", ""},
     {"calendar", "calendar/tests/tst_calendar_touch.cpp", ""},
+    {"channels", "channels/tests/tst_channels_touch.cpp", ""},
     {"memory", "memory/tests/tst_memory_touch.cpp", ""},
     {"cluster", "cluster/tests/tst_cluster_touch.cpp", ""},
     {"common", "", "the shared kit, not an app: walked inside the apps that use it"},

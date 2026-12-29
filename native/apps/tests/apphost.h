@@ -152,6 +152,11 @@ public:
     AppHost(const QUrl &controller, const QString &user, const QString &password, const QString &appId)
         : m_session(hostOptions(controller)), m_appId(appId)
     {
+        // Qt 6.12 collects its script garbage in slices of a few milliseconds. When an engine is deleted, as unload()
+        // does after every load, an item's script object can be cleared away as one of another kind, and the test
+        // dies in ~QQmlEngine (seen in apps_tst_projects_sheets_touch, more often on a busy machine). In one go it
+        // does not happen. An app has one engine for as long as it runs. Read when an engine is made.
+        qputenv("QV4_GC_TIMELIMIT", "0");
         Taos::setDefaultClient(m_session.client());
         Taos::registerQmlTypes();
         qmlRegisterSingletonType<Taos::AppContext>("Taos", 1, 0, "Taos", [](QQmlEngine *, QJSEngine *) -> QObject * {
