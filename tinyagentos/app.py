@@ -1180,15 +1180,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         channel_hub_router.set_archive(archive)  # Wire archive for zero-loss channel message capture
         # Deliver queued conversation turns to taOSmd's ingest (session fields
         # included) off the chat path; see tinyagentos/turn_ingest.py.
-        from tinyagentos.turn_ingest import TurnIngestWorker, http_sender, taosmd_base_url
-        app.state.turn_ingest_worker = TurnIngestWorker(
-            turn_ingest,
-            http_sender(lambda: app.state.http_client, lambda: taosmd_base_url(app.state)),
-        )
-        app.state.turn_ingest_worker.start()
+        from tinyagentos.turn_ingest import start_turn_ingest
+        start_turn_ingest(app.state, turn_ingest)
         # channel_hub_connectors, deploy_tasks, and idempotency_cache are
         # already set by the eager section; do not create new instances here.
-        app.state.todo_store = todo_store
         from tinyagentos.chat.group_policy import GroupPolicy
         app.state.group_policy = GroupPolicy()
         from tinyagentos.chat.reactions import WantsReplyRegistry
