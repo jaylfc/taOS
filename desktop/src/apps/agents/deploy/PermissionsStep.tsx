@@ -11,7 +11,7 @@ export function PermissionsStep({ w }: { w: DeployWizardState }) {
                 className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
                   canReadUserMemory
                     ? "border-accent bg-accent/10"
-                    : "border-white/10 bg-shell-bg-deep hover:bg-white/5"
+                    : "border-shell-border bg-shell-bg-deep hover:bg-shell-surface-active"
                 }`}
               >
                 <input

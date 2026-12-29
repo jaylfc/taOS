@@ -24,10 +24,10 @@ export function MemoryModeStep({ w }: { w: DeployWizardState }) {
                       title={disabled ? "needs the taOSmd memory layer" : undefined}
                       className={`p-2.5 rounded-lg border text-left transition-colors ${
                         disabled
-                          ? "border-white/5 bg-shell-bg-deep opacity-50 cursor-not-allowed"
+                          ? "border-shell-border bg-shell-bg-deep opacity-50 cursor-not-allowed"
                           : selected
                             ? "border-accent bg-accent/10"
-                            : "border-white/10 bg-shell-bg-deep hover:bg-white/5"
+                            : "border-shell-border bg-shell-bg-deep hover:bg-shell-surface-active"
                       }`}
                     >
                       <div className="text-xs font-semibold">{label}</div>
@@ -44,7 +44,7 @@ export function MemoryModeStep({ w }: { w: DeployWizardState }) {
               </div>
 
               {memoryMode !== "framework" && (
-                <div className="border-t border-white/5 pt-3">
+                <div className="border-t border-shell-border pt-3">
                   <span className="block text-xs text-shell-text-secondary mb-2">Memory Layer</span>
                   <MemoryWizardStep
                     memoryPlugin={memoryPlugin}

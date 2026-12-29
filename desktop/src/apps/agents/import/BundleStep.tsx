@@ -34,13 +34,13 @@ export function BundleStep({ bundle, setBundle }: { bundle: File | null; setBund
               <span className="block text-xs text-shell-text-secondary mb-2">Profile Bundle</span>
 
               {/* How to get your bundle */}
-              <div className="rounded-lg border border-white/10 bg-shell-bg-deep px-4 py-3 space-y-2.5">
+              <div className="rounded-lg border border-shell-border bg-shell-bg-deep px-4 py-3 space-y-2.5">
                 <div className="text-xs font-medium text-shell-text">How to get your bundle</div>
                 <p className="text-xs text-shell-text-secondary leading-relaxed">
                   taOS imports a Hermes profile export bundle. In your existing Hermes CLI, run the
                   command below to produce a portable archive (.tar.gz / .zip), then upload it here.
                 </p>
-                <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-md border border-white/10 bg-shell-surface">
+                <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-md border border-shell-border bg-shell-surface">
                   <code className="flex-1 min-w-0 text-xs font-mono text-shell-text truncate">
                     {HERMES_EXPORT_CMD}
                   </code>
@@ -61,7 +61,7 @@ export function BundleStep({ bundle, setBundle }: { bundle: File | null; setBund
                   href={HERMES_DOCS_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs text-blue-400 hover:underline"
+                  className="inline-flex items-center gap-1 text-xs text-accent-strong hover:underline"
                 >
                   Learn more
                   <ExternalLink size={12} />
@@ -92,12 +92,12 @@ export function BundleStep({ bundle, setBundle }: { bundle: File | null; setBund
                 className={`flex flex-col items-center justify-center gap-2 px-4 py-8 rounded-lg border border-dashed text-center cursor-pointer transition-colors ${
                   dragging
                     ? "border-accent bg-accent/10"
-                    : "border-white/15 bg-shell-bg-deep hover:bg-white/5"
+                    : "border-white/15 bg-shell-bg-deep hover:bg-shell-surface-active"
                 }`}
               >
                 <Upload size={22} className="text-shell-text-tertiary" />
                 <div className="text-sm text-shell-text">
-                  Drop your bundle here, or <span className="text-blue-400">browse</span>
+                  Drop your bundle here, or <span className="text-accent-strong">browse</span>
                 </div>
                 <div className="text-xs text-shell-text-tertiary">
                   {ACCEPTED_BUNDLE_EXTENSIONS.join(", ")} · up to 200 MB
@@ -123,7 +123,7 @@ export function BundleStep({ bundle, setBundle }: { bundle: File | null; setBund
                   <button
                     type="button"
                     onClick={() => setBundle(null)}
-                    className="text-shell-text-tertiary hover:text-red-400 transition-colors shrink-0"
+                    className="text-shell-text-tertiary hover:text-[var(--color-shell-hue-red)] transition-colors shrink-0"
                     aria-label="Remove selected bundle"
                   >
                     <X size={14} />
@@ -132,7 +132,7 @@ export function BundleStep({ bundle, setBundle }: { bundle: File | null; setBund
               )}
 
               {bundle && !bundleCheck.ok && bundleCheck.error && (
-                <p className="text-xs text-red-400" role="alert">{bundleCheck.error}</p>
+                <p className="text-xs text-[var(--color-shell-hue-red)]" role="alert">{bundleCheck.error}</p>
               )}
 
               <p className="text-xs text-shell-text-tertiary">

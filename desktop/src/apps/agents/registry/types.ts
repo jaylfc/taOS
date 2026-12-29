@@ -79,11 +79,11 @@ export function relativeTime(ts: string | null): string {
 }
 
 export const STATUS_STYLES: Record<RegistryStatus, string> = {
-  pending: "bg-amber-500/20 text-amber-300 border-amber-500/30",
-  active: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30",
-  suspended: "bg-orange-500/20 text-orange-300 border-orange-500/30",
-  rejected: "bg-red-500/20 text-red-300 border-red-500/30",
-  revoked: "bg-white/5 text-shell-text-tertiary border-white/10",
+  pending: "bg-[var(--color-shell-hue-orange)]/20 text-[var(--color-shell-hue-orange)] border-[var(--color-shell-hue-orange)]/30",
+  active: "bg-[var(--color-shell-hue-green)]/20 text-[var(--color-shell-hue-green)] border-[var(--color-shell-hue-green)]/30",
+  suspended: "bg-[var(--color-shell-hue-orange)]/20 text-[var(--color-shell-hue-orange)] border-[var(--color-shell-hue-orange)]/30",
+  rejected: "bg-shell-danger/20 text-[var(--color-shell-hue-red)] border-shell-danger/30",
+  revoked: "bg-shell-surface-active text-shell-text-tertiary border-shell-border",
 };
 
 export async function registryAction(

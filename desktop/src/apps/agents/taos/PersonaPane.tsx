@@ -5,7 +5,7 @@ export function PersonaPane({ t }: { t: TaosAgentState }) {
   return (
           <div className="h-full overflow-auto p-4 flex flex-col gap-3">
             {loadErr ? (
-              <div className="text-xs text-red-400" role="alert">
+              <div className="text-xs text-[var(--color-shell-hue-red)]" role="alert">
                 Failed to load: {loadErr}
               </div>
             ) : !config ? (
@@ -23,10 +23,10 @@ export function PersonaPane({ t }: { t: TaosAgentState }) {
                     rows={10}
                     aria-label="taOS Agent persona — system-prompt override"
                     placeholder="Leave empty to use the built-in manual as the system prompt."
-                    className="border border-white/10 rounded bg-shell-bg px-2 py-1 font-mono text-xs text-shell-text-secondary resize-none focus:outline-none focus:ring-1 focus:ring-white/20"
+                    className="border border-shell-border rounded bg-shell-bg px-2 py-1 font-mono text-xs text-shell-text-secondary resize-none focus:outline-none focus:ring-1 focus:ring-white/20"
                   />
                 </label>
-                {personaErr && <div className="text-xs text-red-400">{personaErr}</div>}
+                {personaErr && <div className="text-xs text-[var(--color-shell-hue-red)]">{personaErr}</div>}
                 {personaDirty && (
                   <button
                     onClick={savePersona}

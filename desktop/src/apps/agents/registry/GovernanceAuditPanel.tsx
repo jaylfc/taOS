@@ -84,7 +84,7 @@ export function GovernanceAuditPanel({ isAdmin }: { isAdmin: boolean }) {
             Loading…
           </div>
         ) : err ? (
-          <p className="text-xs text-red-400" role="alert">{err}</p>
+          <p className="text-xs text-[var(--color-shell-hue-red)]" role="alert">{err}</p>
         ) : events.length === 0 ? (
           <p className="text-xs text-shell-text-tertiary py-1">
             No governance events recorded yet.
@@ -97,7 +97,7 @@ export function GovernanceAuditPanel({ isAdmin }: { isAdmin: boolean }) {
             return (
               <div
                 key={ev.id}
-                className="flex items-start gap-2 px-3 py-2 rounded bg-white/3 border border-white/5 text-[11px]"
+                className="flex items-start gap-2 px-3 py-2 rounded bg-white/3 border border-shell-border text-[11px]"
                 role="listitem"
               >
                 <div className="flex-1 min-w-0">

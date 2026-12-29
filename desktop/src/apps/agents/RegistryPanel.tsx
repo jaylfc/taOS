@@ -70,7 +70,7 @@ export function RegistryPanel({ page = false }: { page?: boolean } = {}) {
         )}
         {pendingCount > 0 && (
           <span
-            className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/25 text-amber-300 border border-amber-500/30"
+            className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-[var(--color-shell-hue-orange)]/25 text-[var(--color-shell-hue-orange)] border border-[var(--color-shell-hue-orange)]/30"
             aria-label={`${pendingCount} pending approval`}
           >
             {pendingCount} pending
@@ -89,7 +89,7 @@ export function RegistryPanel({ page = false }: { page?: boolean } = {}) {
             Loading registry…
           </div>
         ) : err ? (
-          <p className="text-xs text-red-400" role="alert">{err}</p>
+          <p className="text-xs text-[var(--color-shell-hue-red)]" role="alert">{err}</p>
         ) : entries.length === 0 ? (
           <p className="text-xs text-shell-text-tertiary py-1">
             No registered agents yet.
@@ -224,7 +224,7 @@ export function RegistryPanel({ page = false }: { page?: boolean } = {}) {
         <button
           type="button"
           onClick={() => setInvitePickerOpen(true)}
-          className="mt-2 px-3 py-1 text-xs bg-blue-600 rounded hover:bg-blue-500 transition-colors"
+          className="mt-2 px-3 py-1 text-xs bg-accent text-on-accent rounded hover:bg-accent/90 transition-colors"
           aria-label="Invite external agent"
         >
           Invite external agent

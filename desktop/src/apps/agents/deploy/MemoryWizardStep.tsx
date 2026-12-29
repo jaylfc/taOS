@@ -132,7 +132,7 @@ export function MemoryWizardStep(props: MemoryWizardStepProps) {
       return (
         <div className="space-y-3">
           <span className="block text-xs text-shell-text-secondary mb-2">Memory Layer</span>
-          <div className="px-4 py-3 rounded-lg border border-yellow-500/30 bg-yellow-500/5 flex items-start justify-between gap-2">
+          <div className="px-4 py-3 rounded-lg border border-[var(--color-shell-hue-orange)]/30 bg-[var(--color-shell-hue-orange)]/5 flex items-start justify-between gap-2">
             <div>
               <div className="text-sm font-medium">Models deferred</div>
               <div className="text-xs text-shell-text-secondary mt-0.5">
@@ -195,7 +195,7 @@ export function MemoryWizardStep(props: MemoryWizardStepProps) {
     return (
       <div className="space-y-3">
         <span className="block text-xs text-shell-text-secondary mb-2">Memory Layer</span>
-        <div className="px-4 py-3 rounded-lg border border-white/10 bg-shell-bg-deep">
+        <div className="px-4 py-3 rounded-lg border border-shell-border bg-shell-bg-deep">
           <div className="text-sm font-medium text-shell-text-tertiary">Memory skipped for this agent</div>
           <div className="text-xs text-shell-text-tertiary mt-0.5">
             The agent will not have persistent memory. You can enable it later in agent settings.

@@ -174,18 +174,18 @@ export function AssignAgentToProjectDialog({
     >
       <form
         onSubmit={onSubmit}
-        className="bg-zinc-900 p-4 rounded shadow w-full max-w-md space-y-3"
+        className="bg-shell-surface-active p-4 rounded shadow w-full max-w-md space-y-3"
       >
         <h3 className="text-lg font-semibold">Assign {entry.handle} to project</h3>
 
         {confirmation ? (
           <section className="space-y-3" aria-label="Assignment result">
-            <p className="text-sm text-emerald-300">{confirmation}</p>
+            <p className="text-sm text-[var(--color-shell-hue-green)]">{confirmation}</p>
             <div className="flex justify-end">
               <button
                 type="button"
                 onClick={onClose}
-                className="px-3 py-1 bg-zinc-800 rounded hover:bg-zinc-700 text-sm"
+                className="px-3 py-1 bg-shell-surface-active rounded hover:bg-shell-surface-active text-sm"
               >
                 Done
               </button>
@@ -194,16 +194,16 @@ export function AssignAgentToProjectDialog({
         ) : (
           <>
             <label className="block text-sm">
-              <span className="text-zinc-400">Target project</span>
+              <span className="text-shell-text/70">Target project</span>
               {loadingProjects ? (
-                <div className="text-xs text-zinc-500 mt-1">Loading projects…</div>
+                <div className="text-xs text-shell-text/70 mt-1">Loading projects…</div>
               ) : projectErr ? (
-                <p role="alert" className="text-red-400 text-xs mt-1">{projectErr}</p>
+                <p role="alert" className="text-[var(--color-shell-hue-red)] text-xs mt-1">{projectErr}</p>
               ) : (
                 <select
                   value={selectedProjectId}
                   onChange={(e) => setSelectedProjectId(e.target.value)}
-                  className="w-full mt-1 px-2 py-1 bg-zinc-800 rounded"
+                  className="w-full mt-1 px-2 py-1 bg-shell-surface-active rounded"
                   aria-label="Target project"
                 >
                   {projects.map((p) => (
@@ -215,7 +215,7 @@ export function AssignAgentToProjectDialog({
               )}
             </label>
 
-            <fieldset className="border border-zinc-800 p-2 rounded">
+            <fieldset className="border border-shell-border p-2 rounded">
               <legend className="text-xs px-1">Scopes</legend>
               {SCOPE_PRESETS.map((s) => (
                 <label key={s.value} className="flex items-center gap-2 text-sm py-0.5">
@@ -228,7 +228,7 @@ export function AssignAgentToProjectDialog({
                   />
                   <span>{s.label}</span>
                   {s.disabled && s.hint && (
-                    <span className="text-[10px] text-zinc-500">({s.hint})</span>
+                    <span className="text-[10px] text-shell-text/70">({s.hint})</span>
                   )}
                 </label>
               ))}
@@ -242,10 +242,10 @@ export function AssignAgentToProjectDialog({
                 <span>Lead</span>
               </label>
               {heldLoading && (
-                <p className="text-[10px] text-zinc-500 mt-1">Loading current scopes…</p>
+                <p className="text-[10px] text-shell-text/70 mt-1">Loading current scopes…</p>
               )}
               {heldErr && (
-                <p className="text-red-400 text-[10px] mt-1">
+                <p className="text-[var(--color-shell-hue-red)] text-[10px] mt-1">
                   Could not load this agent&apos;s current scopes ({heldErr}); assigning is
                   disabled, because a scope it already holds and does not see here would be
                   revoked. Reopen the dialog to retry.
@@ -261,12 +261,12 @@ export function AssignAgentToProjectDialog({
                     aria-label={`Scope ${s}`}
                   />
                   <span>{s}</span>
-                  <span className="text-[10px] text-zinc-500">(current grant — kept)</span>
+                  <span className="text-[10px] text-shell-text/70">(current grant — kept)</span>
                 </label>
               ))}
             </fieldset>
 
-            {error && <div role="alert" className="text-red-400 text-xs">{error}</div>}
+            {error && <div role="alert" className="text-[var(--color-shell-hue-red)] text-xs">{error}</div>}
             <div className="flex justify-end gap-2">
               <button
                 type="button"

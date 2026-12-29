@@ -107,20 +107,20 @@ export function InviteExternalAgentPicker({
     >
       {result ? (
         <section
-          className="bg-zinc-900 p-4 rounded shadow w-full max-w-lg space-y-3"
+          className="bg-shell-surface-active p-4 rounded shadow w-full max-w-lg space-y-3"
           aria-label="Invite result"
         >
           <h3 className="text-lg font-semibold">Invite external agent</h3>
           <div className="space-y-1">
-            <div className="text-xs text-zinc-400">Invite URL</div>
+            <div className="text-xs text-shell-text/70">Invite URL</div>
             <div className="flex items-center gap-2">
-              <code className="text-sm break-all bg-zinc-800 rounded px-2 py-1 flex-1">
+              <code className="text-sm break-all bg-shell-surface-active rounded px-2 py-1 flex-1">
                 {osInviteUrl(result.invite_id)}
               </code>
               <button
                 type="button"
                 onClick={() => copy(osInviteUrl(result.invite_id))}
-                className="text-xs px-2 py-1 bg-zinc-800 rounded hover:bg-zinc-700"
+                className="text-xs px-2 py-1 bg-shell-surface-active rounded hover:bg-shell-surface-active"
                 aria-label="Copy invite URL"
               >
                 Copy
@@ -128,13 +128,13 @@ export function InviteExternalAgentPicker({
             </div>
           </div>
           <div className="space-y-1">
-            <div className="text-xs text-zinc-400">PIN (shown once)</div>
+            <div className="text-xs text-shell-text/70">PIN (shown once)</div>
             <div className="flex items-center gap-2">
               <div className="text-4xl font-bold tracking-widest tabular-nums">{result.pin}</div>
               <button
                 type="button"
                 onClick={() => copy(result.pin)}
-                className="text-xs px-2 py-1 bg-zinc-800 rounded hover:bg-zinc-700"
+                className="text-xs px-2 py-1 bg-shell-surface-active rounded hover:bg-shell-surface-active"
                 aria-label="Copy PIN"
               >
                 Copy
@@ -142,27 +142,27 @@ export function InviteExternalAgentPicker({
             </div>
           </div>
           <div className="space-y-1">
-            <div className="text-xs text-zinc-400">Agent instruction</div>
+            <div className="text-xs text-shell-text/70">Agent instruction</div>
             <div className="flex items-start gap-2">
-              <code className="text-xs break-all bg-zinc-800 rounded px-2 py-1 flex-1">{instruction}</code>
+              <code className="text-xs break-all bg-shell-surface-active rounded px-2 py-1 flex-1">{instruction}</code>
               <button
                 type="button"
                 onClick={() => copy(instruction)}
-                className="text-xs px-2 py-1 bg-zinc-800 rounded hover:bg-zinc-700 whitespace-nowrap"
+                className="text-xs px-2 py-1 bg-shell-surface-active rounded hover:bg-shell-surface-active whitespace-nowrap"
                 aria-label="Copy instruction"
               >
                 Copy
               </button>
             </div>
           </div>
-          <p className="text-xs text-zinc-500">
+          <p className="text-xs text-shell-text/70">
             This agent has no project yet. Assign it to projects later from its
             row in the registry.
           </p>
           <button
             type="button"
             onClick={onCancel}
-            className="px-3 py-1 text-sm bg-zinc-800 rounded hover:bg-zinc-700"
+            className="px-3 py-1 text-sm bg-shell-surface-active rounded hover:bg-shell-surface-active"
           >
             Done
           </button>
@@ -170,29 +170,29 @@ export function InviteExternalAgentPicker({
       ) : (
         <form
           onSubmit={onSubmit}
-          className="bg-zinc-900 p-4 rounded shadow w-full max-w-md space-y-3"
+          className="bg-shell-surface-active p-4 rounded shadow w-full max-w-md space-y-3"
         >
           <h3 className="text-lg font-semibold">Invite external agent</h3>
           <label className="block text-sm">
-            <span className="text-zinc-400">Name / alias</span>
+            <span className="text-shell-text/70">Name / alias</span>
             <input
               type="text"
               value={alias}
               onChange={(e) => setAlias(e.target.value)}
               placeholder="e.g. Scout"
-              className="w-full mt-1 px-2 py-1 bg-zinc-800 rounded"
+              className="w-full mt-1 px-2 py-1 bg-shell-surface-active rounded"
               aria-label="Agent name or alias"
             />
           </label>
           {loading ? (
-            <div className="text-xs text-zinc-500">Loading projects…</div>
+            <div className="text-xs text-shell-text/70">Loading projects…</div>
           ) : (
             <label className="block text-sm">
-              <span className="text-zinc-400">Project</span>
+              <span className="text-shell-text/70">Project</span>
               <select
                 value={selected}
                 onChange={(e) => setSelected(e.target.value)}
-                className="w-full mt-1 px-2 py-1 bg-zinc-800 rounded"
+                className="w-full mt-1 px-2 py-1 bg-shell-surface-active rounded"
                 aria-label="Project to invite into"
               >
                 <option value="">None — available in chat, assign to projects later</option>
@@ -205,7 +205,7 @@ export function InviteExternalAgentPicker({
             </label>
           )}
           {err && (
-            <p role="alert" className="text-red-400 text-xs">{err}</p>
+            <p role="alert" className="text-[var(--color-shell-hue-red)] text-xs">{err}</p>
           )}
           <div className="flex justify-end gap-2">
             <button

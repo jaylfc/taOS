@@ -56,7 +56,7 @@ export function DetailsStep({
                             setCustomSlug(customSlug ?? derivedSlug);
                             setEditingSlug(true);
                           }}
-                          className="text-blue-400 hover:underline"
+                          className="text-accent-strong hover:underline"
                         >
                           edit
                         </button>
@@ -72,7 +72,7 @@ export function DetailsStep({
                         />
                       )}
                       {slugInvalid && (
-                        <p className="mt-1 text-xs text-red-400">
+                        <p className="mt-1 text-xs text-[var(--color-shell-hue-red)]">
                           Slug must match <code>[a-z0-9][a-z0-9-]&#123;0,62&#125;</code>
                         </p>
                       )}
@@ -127,7 +127,7 @@ export function DetailsStep({
                       <button
                         type="button"
                         onClick={() => setSecrets((prev) => prev.filter((_, j) => j !== i))}
-                        className="text-shell-text-tertiary hover:text-red-400 transition-colors shrink-0"
+                        className="text-shell-text-tertiary hover:text-[var(--color-shell-hue-red)] transition-colors shrink-0"
                         aria-label={`Remove secret ${i + 1}`}
                       >
                         <X size={14} />

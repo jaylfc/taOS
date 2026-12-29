@@ -91,7 +91,7 @@ export function TaosAgentActivity() {
     );
   }
   return (
-    <ul aria-label="taOS Agent activity" className="flex flex-col divide-y divide-white/5">
+    <ul aria-label="taOS Agent activity" className="flex flex-col divide-y divide-shell-border">
       {events.map((e) => {
         const url = str(e.payload.url);
         return (
@@ -106,7 +106,7 @@ export function TaosAgentActivity() {
                 href={url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="shrink-0 inline-flex items-center gap-1 text-blue-400 hover:text-blue-300"
+                className="shrink-0 inline-flex items-center gap-1 text-accent-strong hover:text-accent-strong"
               >
                 Open <ExternalLink size={11} aria-hidden />
               </a>

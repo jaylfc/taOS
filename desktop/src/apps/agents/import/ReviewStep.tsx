@@ -12,7 +12,7 @@ export function ReviewStep({
   return (
             <div className="space-y-3">
               <span className="block text-xs text-shell-text-secondary mb-2">Review Import</span>
-              <div className="rounded-lg bg-shell-bg-deep border border-white/5 divide-y divide-white/5">
+              <div className="rounded-lg bg-shell-bg-deep border border-shell-border divide-y divide-shell-border">
                 {[
                   ["Framework", "Hermes"],
                   ["Bundle", bundle ? `${bundle.name} (${formatBundleSize(bundle.size)})` : "—"],

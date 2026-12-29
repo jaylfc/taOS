@@ -24,10 +24,10 @@ export function FrameworkStep({ w }: { w: DeployWizardState }) {
                       aria-disabled={!selectable}
                       className={`group w-full text-left px-3.5 py-3 rounded-lg border transition-colors ${
                         !selectable
-                          ? "border-white/5 bg-shell-bg-deep opacity-40 cursor-not-allowed"
+                          ? "border-shell-border bg-shell-bg-deep opacity-40 cursor-not-allowed"
                           : isSelected
                             ? "border-accent bg-accent/10"
-                            : "border-white/10 bg-shell-bg-deep hover:bg-white/5"
+                            : "border-shell-border bg-shell-bg-deep hover:bg-shell-surface-active"
                       }`}
                     >
                       <div className="flex items-start gap-3">
@@ -35,7 +35,7 @@ export function FrameworkStep({ w }: { w: DeployWizardState }) {
                           className={`shrink-0 mt-0.5 flex h-8 w-8 items-center justify-center rounded-lg border text-sm font-semibold uppercase ${
                             isSelected
                               ? "border-accent/40 bg-accent/10 text-accent"
-                              : "border-white/10 bg-shell-bg text-shell-text-secondary"
+                              : "border-shell-border bg-shell-bg text-shell-text-secondary"
                           }`}
                           aria-hidden="true"
                         >
@@ -51,22 +51,22 @@ export function FrameworkStep({ w }: { w: DeployWizardState }) {
                               {fw.name}
                             </span>
                             {isBeta && (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/20 text-amber-400 leading-none">
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[var(--color-shell-hue-orange)]/20 text-[var(--color-shell-hue-orange)] leading-none">
                                 Beta
                               </span>
                             )}
                             {isExperimental && (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-zinc-500/20 text-zinc-400 leading-none">
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-shell-surface-active text-shell-text/70 leading-none">
                                 Experimental
                               </span>
                             )}
                              {isTested && (
-                               <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/20 text-emerald-400 leading-none">
+                               <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[var(--color-shell-hue-green)]/20 text-[var(--color-shell-hue-green)] leading-none">
                                  Tested
                                </span>
                              )}
                              {recommendedFramework === fw.id && (
-                               <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/20 text-emerald-400 leading-none">
+                               <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[var(--color-shell-hue-green)]/20 text-[var(--color-shell-hue-green)] leading-none">
                                  Recommended for this device
                                </span>
                              )}

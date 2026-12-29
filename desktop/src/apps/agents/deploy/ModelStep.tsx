@@ -33,8 +33,8 @@ export function ModelStep({ w }: { w: DeployWizardState }) {
                 /* Tiered picker — source → provider → list */
                 <>
                   {modelsLoaded && models.length === 0 && (
-                    <div className="mb-3 px-3 py-2.5 rounded-lg border border-amber-500/20 bg-amber-500/5 flex items-start gap-2.5">
-                      <span className="text-amber-400 shrink-0 mt-0.5 text-xs leading-none">!</span>
+                    <div className="mb-3 px-3 py-2.5 rounded-lg border border-[var(--color-shell-hue-orange)]/20 bg-[var(--color-shell-hue-orange)]/5 flex items-start gap-2.5">
+                      <span className="text-[var(--color-shell-hue-orange)] shrink-0 mt-0.5 text-xs leading-none">!</span>
                       <div className="flex-1 min-w-0">
                         <p className="text-xs text-shell-text-secondary">
                           You haven't added a provider yet — models appear here once a provider is configured.
@@ -44,7 +44,7 @@ export function ModelStep({ w }: { w: DeployWizardState }) {
                         variant="ghost"
                         size="sm"
                         onClick={openProvidersApp}
-                        className="shrink-0 text-xs h-auto py-0.5 px-2 text-amber-300 hover:text-amber-200"
+                        className="shrink-0 text-xs h-auto py-0.5 px-2 text-[var(--color-shell-hue-orange)] hover:text-[var(--color-shell-hue-orange)]"
                       >
                         Add Provider
                       </Button>

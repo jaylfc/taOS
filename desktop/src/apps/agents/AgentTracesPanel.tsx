@@ -90,9 +90,9 @@ export function AgentTracesPanel({ agentName }: { agentName: string }) {
   return (
     <div className="flex flex-col h-full">
       {/* Summary strip */}
-      <div className="flex items-center gap-3 px-3 py-1.5 border-b border-white/5 bg-shell-surface/20 shrink-0 text-xs text-shell-text-secondary">
+      <div className="flex items-center gap-3 px-3 py-1.5 border-b border-shell-border bg-shell-surface/20 shrink-0 text-xs text-shell-text-secondary">
         <span className="flex items-center gap-1">
-          <Cpu size={10} className="text-blue-400" />
+          <Cpu size={10} className="text-accent-strong" />
           {llmCalls.length} calls
         </span>
         {totalTokens > 0 && (
@@ -104,10 +104,10 @@ export function AgentTracesPanel({ agentName }: { agentName: string }) {
           <span
             className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium ${
               auditVerdict === "pass"
-                ? "bg-green-500/20 text-green-400"
+                ? "bg-[var(--color-shell-hue-green)]/20 text-[var(--color-shell-hue-green)]"
                 : auditVerdict === "warn"
-                  ? "bg-yellow-500/20 text-yellow-400"
-                  : "bg-red-500/20 text-red-400"
+                  ? "bg-[var(--color-shell-hue-orange)]/20 text-[var(--color-shell-hue-orange)]"
+                  : "bg-shell-danger/20 text-[var(--color-shell-hue-red)]"
             }`}
           >
             <Shield size={9} />
@@ -118,7 +118,7 @@ export function AgentTracesPanel({ agentName }: { agentName: string }) {
           value={kindFilter}
           onChange={(e) => setKindFilter(e.target.value)}
           aria-label="Filter traces by kind"
-          className="ml-auto bg-shell-bg border border-white/10 rounded px-1 py-0.5 text-[11px] text-shell-text-secondary"
+          className="ml-auto bg-shell-bg border border-shell-border rounded px-1 py-0.5 text-[11px] text-shell-text-secondary"
         >
           {KIND_FILTERS.map((f) => (
             <option key={f.value} value={f.value}>{f.label}</option>
@@ -127,7 +127,7 @@ export function AgentTracesPanel({ agentName }: { agentName: string }) {
         <Button
           variant="ghost"
           size="icon"
-          className={`h-5 w-5 ${debug ? "text-yellow-400" : "text-shell-text-tertiary"}`}
+          className={`h-5 w-5 ${debug ? "text-[var(--color-shell-hue-orange)]" : "text-shell-text-tertiary"}`}
           onClick={() => setDebug((d) => !d)}
           title="Toggle debug mode"
           aria-label="Toggle debug mode"

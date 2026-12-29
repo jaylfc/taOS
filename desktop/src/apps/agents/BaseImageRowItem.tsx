@@ -1,5 +1,6 @@
 import { DownloadCloud, Trash2 } from "lucide-react";
-import { Button, Card } from "@/components/ui";
+import { PillButton, useMenu } from "@/components/look";
+import { CARD, QUIET_TEXT } from "./look";
 import { formatBytes, frameworkLabel, type BaseImageRow } from "./baseImages";
 
 export function BaseImageRowItem({
@@ -13,54 +14,33 @@ export function BaseImageRowItem({
   onImport: (alias: string) => void;
   onPrune: (row: BaseImageRow) => void;
 }) {
+  const label = frameworkLabel(row.framework);
+  const menu = useMenu(() => [
+    { label: "Re-import", action: () => onImport(row.alias), disabled: busy },
+    { label: "Prune", action: () => onPrune(row), disabled: busy },
+  ]);
   return (
-    <Card className="flex items-center gap-3 px-4 py-3" role="listitem">
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="font-medium text-sm truncate">{frameworkLabel(row.framework)}</span>
-          <span className="text-[11px] text-shell-text-tertiary">{row.architecture}</span>
-          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium border bg-emerald-500/20 text-emerald-300 border-emerald-500/30">
-            present
-          </span>
-        </div>
-        <div className="flex items-center gap-3 mt-0.5 flex-wrap">
-          <code
-            className="text-[10px] text-shell-text-tertiary font-mono truncate max-w-[220px]"
-            title={row.alias}
-          >
-            {row.alias}
-          </code>
-          <span className="text-[11px] text-shell-text-tertiary">{row.size || formatBytes(row.sizeBytes)}</span>
-          {row.uploadedAt && (
-            <span className="text-[11px] text-shell-text-tertiary">built {row.uploadedAt}</span>
-          )}
-        </div>
+    <div {...menu.bind} className={`${CARD} flex min-w-0 flex-wrap items-center gap-3 px-4 py-3`} role="listitem">
+      <div className="min-w-0 flex-[1_1_16rem]">
+        <p className="m-0 flex flex-wrap items-baseline gap-x-2">
+          <span className="truncate text-[15px] font-semibold">{label}</span>
+          <span className={`text-xs ${QUIET_TEXT}`}>{row.architecture}, on this machine</span>
+        </p>
+        <p className={`m-0 flex min-w-0 flex-wrap gap-x-3 text-xs ${QUIET_TEXT}`}>
+          <code className="max-w-full truncate font-mono text-[11px]" title={row.alias}>{row.alias}</code>
+          <span>{row.size || formatBytes(row.sizeBytes)}</span>
+          {row.uploadedAt && <span>built {row.uploadedAt}</span>}
+        </p>
       </div>
-
-      <div className="flex items-center gap-1 shrink-0" role="group" aria-label="Base image actions">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 hover:bg-accent/15 hover:text-accent"
-          onClick={() => onImport(row.alias)}
-          disabled={busy}
-          aria-label={`Re-import ${frameworkLabel(row.framework)} base image`}
-          title="Re-import / refresh"
-        >
-          <DownloadCloud size={14} />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 hover:bg-red-500/15 hover:text-red-400"
-          onClick={() => onPrune(row)}
-          disabled={busy}
-          aria-label={`Prune ${frameworkLabel(row.framework)} base image`}
-          title="Prune to reclaim disk"
-        >
-          <Trash2 size={14} />
-        </Button>
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Base image actions">
+        <PillButton icon={DownloadCloud} accessibleName={`Re-import ${label} base image`} title="Re-import / refresh" onClick={() => onImport(row.alias)} disabled={busy}>
+          Re-import
+        </PillButton>
+        <PillButton icon={Trash2} danger accessibleName={`Prune ${label} base image`} title="Prune to reclaim disk" onClick={() => onPrune(row)} disabled={busy}>
+          Prune
+        </PillButton>
       </div>
-    </Card>
+      {menu.node}
+    </div>
   );
 }

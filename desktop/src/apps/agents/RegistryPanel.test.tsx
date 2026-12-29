@@ -1044,7 +1044,6 @@ describe("RegistryPanel project grants", () => {
   it("revokes one named scope on one project and reloads the panel", async () => {
     const mockFetch = makeGrantsFetch([projectGrant]);
     vi.stubGlobal("fetch", mockFetch);
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
 
     render(<RegistryPanel />);
     const toggle = screen.getByRole("button", { name: /agent registry/i });
@@ -1060,8 +1059,10 @@ describe("RegistryPanel project grants", () => {
     await act(async () => {
       revokeBtn.click();
     });
+    await act(async () => {
+      screen.getByRole("button", { name: "Revoke" }).click();
+    });
 
-    expect(confirmSpy).toHaveBeenCalled();
     const revokeCalls = mockFetch.mock.calls.filter((c: unknown[]) =>
       String(c[0]).includes("/members/revoke-agent"),
     );
@@ -1139,7 +1140,6 @@ describe("RegistryPanel project grants", () => {
         revoke: { ok: false, status: 403, body: { detail: "forbidden" } },
       }),
     );
-    vi.spyOn(window, "confirm").mockReturnValue(true);
 
     render(<RegistryPanel />);
     const toggle = screen.getByRole("button", { name: /agent registry/i });
@@ -1154,6 +1154,9 @@ describe("RegistryPanel project grants", () => {
     );
     await act(async () => {
       revokeBtn.click();
+    });
+    await act(async () => {
+      screen.getByRole("button", { name: "Revoke" }).click();
     });
 
     await waitFor(() => {
@@ -1179,7 +1182,6 @@ describe("RegistryPanel project grants", () => {
       return baseFetch(url, init);
     });
     vi.stubGlobal("fetch", mockFetch);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
 
     render(<RegistryPanel />);
     const toggle = screen.getByRole("button", { name: /agent registry/i });
@@ -1197,6 +1199,9 @@ describe("RegistryPanel project grants", () => {
 
     await act(async () => {
       btnA.click();
+    });
+    await act(async () => {
+      screen.getByRole("button", { name: "Revoke" }).click();
     });
 
     expect(btnA).toBeDisabled();

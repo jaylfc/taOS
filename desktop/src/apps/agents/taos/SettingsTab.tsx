@@ -8,7 +8,7 @@ export function SettingsTab({ t }: { t: TaosAgentState }) {
   return (
           <div className="h-full overflow-auto p-4 flex flex-col gap-4">
             {loadErr ? (
-              <div className="text-xs text-red-400" role="alert">
+              <div className="text-xs text-[var(--color-shell-hue-red)]" role="alert">
                 Failed to load taOS Agent config: {loadErr}
               </div>
             ) : !config ? (
@@ -27,12 +27,12 @@ export function SettingsTab({ t }: { t: TaosAgentState }) {
                   <button
                     onClick={async () => { setPickerOpen(true); await ensureModelsLoaded(); }}
                     aria-label="Change taOS Agent model"
-                    className="bg-white/10 hover:bg-white/15 px-2.5 py-1 rounded text-xs"
+                    className="bg-shell-surface-active hover:bg-shell-surface-active px-2.5 py-1 rounded text-xs"
                   >
                     Change model
                   </button>
                 </div>
-                {modelErr && <div className="text-xs text-red-400">{modelErr}</div>}
+                {modelErr && <div className="text-xs text-[var(--color-shell-hue-red)]">{modelErr}</div>}
 
                 {/* Permitted models */}
                 <section aria-label="Permitted models">
@@ -41,7 +41,7 @@ export function SettingsTab({ t }: { t: TaosAgentState }) {
                     <button
                       onClick={async () => { setAddPickerOpen(true); await ensureModelsLoaded(); }}
                       aria-label="Add permitted model for taOS Agent"
-                      className="bg-white/10 hover:bg-white/15 px-2.5 py-1 rounded text-xs"
+                      className="bg-shell-surface-active hover:bg-shell-surface-active px-2.5 py-1 rounded text-xs"
                     >
                       + Add
                     </button>
@@ -56,13 +56,13 @@ export function SettingsTab({ t }: { t: TaosAgentState }) {
                         return (
                           <li
                             key={m}
-                            className="flex items-center gap-1.5 bg-white/10 rounded px-2 py-0.5 text-xs"
+                            className="flex items-center gap-1.5 bg-shell-surface-active rounded px-2 py-0.5 text-xs"
                           >
                             <code>{m}</code>
                             {savedModelBadge(m)}
                             {isCurrent && (
                               <span
-                                className="bg-blue-600/50 text-blue-200 px-1.5 py-0.5 rounded text-[10px] leading-none"
+                                className="bg-accent/50 text-blue-200 px-1.5 py-0.5 rounded text-[10px] leading-none"
                                 aria-label="current primary model"
                               >
                                 current
@@ -86,7 +86,7 @@ export function SettingsTab({ t }: { t: TaosAgentState }) {
                     </ul>
                   )}
 
-                  {permittedErr && <div className="text-xs text-red-400 mt-2">{permittedErr}</div>}
+                  {permittedErr && <div className="text-xs text-[var(--color-shell-hue-red)] mt-2">{permittedErr}</div>}
 
                   {draftDirty && (
                     <button
@@ -104,7 +104,7 @@ export function SettingsTab({ t }: { t: TaosAgentState }) {
                 {config.key_masked && (
                   <div className="flex items-center gap-2">
                     <span className="opacity-60 text-xs">API key</span>
-                    <code className="text-xs bg-white/5 px-2 py-0.5 rounded" aria-label="Masked API key">
+                    <code className="text-xs bg-shell-surface-active px-2 py-0.5 rounded" aria-label="Masked API key">
                       {config.key_masked}
                     </code>
                   </div>

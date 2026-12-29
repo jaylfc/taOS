@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from "react";
 import { XCircle, ScrollText } from "lucide-react";
 import { isGrantExpired, revokeAgentScopeFromProject, type GrantRow } from "./grants-api";
+import { Ask, type Question } from "../Ask";
+import { DANGER_TEXT, QUIET_TEXT, WARN_TEXT } from "../look";
 
 export function ProjectGrantsPanel({
   canonicalId,
@@ -22,6 +24,7 @@ export function ProjectGrantsPanel({
   // Keyed on "<project>:<scope>": the same scope name can be held on several
   // projects, and a revoke in flight on one must not disable the others.
   const [revokingKey, setRevokingKey] = useState<string | null>(null);
+  const [question, setQuestion] = useState<Question | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -61,51 +64,43 @@ export function ProjectGrantsPanel({
     byProject.set(key, arr);
   }
 
-  async function handleRevoke(scope: string, projectId: string | null) {
-    if (projectId === null) return; // Global grants are revoked via the registry entry revoke button.
-    if (!window.confirm(`Revoke \`${scope}\` from ${agentLabel} on this project?`)) return;
-    const key = `${projectId}:${scope}`;
-    setRevokingKey(key);
-    try {
-      await revokeAgentScopeFromProject(canonicalId, projectId, scope);
-      void load();
-      onRevoked();
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Network error");
-    } finally {
-      setRevokingKey(null);
-    }
+  function askRevoke(scope: string, projectId: string) {
+    setQuestion({
+      title: `Revoke ${scope}?`,
+      message: `${agentLabel} loses this on project ${projectId}.`,
+      confirm: "Revoke",
+      danger: true,
+      run: async () => {
+        setRevokingKey(`${projectId}:${scope}`);
+        try {
+          await revokeAgentScopeFromProject(canonicalId, projectId, scope);
+          void load();
+          onRevoked();
+          return null;
+        } catch (e: unknown) {
+          return e instanceof Error ? e.message : "Network error";
+        } finally {
+          setRevokingKey(null);
+        }
+      },
+    });
   }
 
   return (
-    <section
-      className="mt-2 pt-2 border-t border-white/5"
-      aria-label={`Project grants for ${agentLabel}`}
-    >
-      <div className="flex items-center gap-2 text-[10px] text-shell-text-tertiary uppercase mb-1.5">
-        <ScrollText size={10} />
+    <section className="mt-1 border-t border-shell-border pt-2" aria-label={`Project grants for ${agentLabel}`}>
+      <div className={`mb-1.5 flex items-center gap-2 text-xs font-semibold ${QUIET_TEXT}`}>
+        <ScrollText size={12} aria-hidden="true" />
         <span>Project grants</span>
       </div>
-      {loading && (
-        <div className="text-[11px] text-shell-text-tertiary py-1">Loading grants…</div>
-      )}
-      {error && (
-        <div className="text-[11px] text-red-400" role="alert">{error}</div>
-      )}
+      {loading && <div className={`py-1 text-[13px] ${QUIET_TEXT}`}>Loading grants…</div>}
+      {error && <div className={`text-[13px] ${DANGER_TEXT}`} role="alert">{error}</div>}
       {byProject.size === 0 && !loading && !error && (
-        <div className="text-[11px] text-shell-text-tertiary py-1">
-          No project-bound grants.
-        </div>
+        <div className={`py-1 text-[13px] ${QUIET_TEXT}`}>No project-bound grants.</div>
       )}
       {[...byProject.entries()].map(([projectId, scopes]) => (
-        <div
-          key={projectId ?? "global"}
-          className="mb-2 last:mb-0"
-        >
-          <div className="text-[10px] text-shell-text-tertiary mb-1">
-            {projectId ? `Project: ${projectId}` : "Global"}
-          </div>
-          <div className="flex flex-wrap gap-1">
+        <div key={projectId ?? "global"} className="mb-2 last:mb-0">
+          <div className={`mb-1 text-xs ${QUIET_TEXT}`}>{projectId ? `Project: ${projectId}` : "Global"}</div>
+          <div className="flex flex-wrap gap-1.5">
             {scopes.map((g) => {
               const expired = isGrantExpired(g.expires_at, now);
               const rowTitle = g.expires_at
@@ -114,29 +109,28 @@ export function ProjectGrantsPanel({
               return (
                 <span
                   key={`${projectId ?? "global"}:${g.scope}`}
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] bg-white/5 border border-white/10"
+                  className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-shell-surface-active pl-3 pr-1 text-xs"
                   title={rowTitle}
                 >
                   <code className="font-mono">{g.scope}</code>
                   {expired && (
-                    <span
-                      className="px-1 rounded-sm text-[9px] uppercase tracking-wide bg-amber-500/10 border border-amber-500/30 text-amber-300"
-                      title={`This grant expired at ${g.expires_at} and has no effect`}
-                    >
+                    <span className={`font-semibold ${WARN_TEXT}`} title={`This grant expired at ${g.expires_at} and has no effect`}>
                       expired
                     </span>
                   )}
-                  {projectId && !expired && (
+                  {projectId && !expired ? (
                     <button
                       type="button"
-                      onClick={() => handleRevoke(g.scope, projectId)}
+                      onClick={() => askRevoke(g.scope, projectId)}
                       disabled={revokingKey === `${projectId}:${g.scope}`}
-                      className="hover:text-red-400 disabled:opacity-50"
+                      className="grid size-7 place-items-center rounded-full outline-none hover:bg-shell-bg focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 max-md:size-11"
                       aria-label={`Revoke ${g.scope} from ${agentLabel}`}
                       title="Revoke this scope"
                     >
-                      <XCircle size={10} />
+                      <XCircle size={14} aria-hidden="true" />
                     </button>
+                  ) : (
+                    <span className="w-2" />
                   )}
                 </span>
               );
@@ -144,6 +138,7 @@ export function ProjectGrantsPanel({
           </div>
         </div>
       ))}
+      {question && <Ask question={question} onClose={() => setQuestion(null)} />}
     </section>
   );
 }

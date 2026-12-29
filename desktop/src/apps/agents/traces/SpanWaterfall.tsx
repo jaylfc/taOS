@@ -21,9 +21,9 @@ export function SpanWaterfall({ spans }: { spans: OtelSpan[] }) {
               <span className="text-[10px] text-shell-text-tertiary w-28 shrink-0 truncate">
                 {span.name}
               </span>
-              <div className="relative flex-1 h-3 rounded-sm overflow-hidden bg-white/5">
+              <div className="relative flex-1 h-3 rounded-sm overflow-hidden bg-shell-surface-active">
                 <div
-                  className={`absolute h-full rounded-sm ${span.status_code === "ERROR" ? "bg-red-500/60" : "bg-blue-500/50"}`}
+                  className={`absolute h-full rounded-sm ${span.status_code === "ERROR" ? "bg-shell-danger/60" : "bg-accent/50"}`}
                   style={{ left: `${left}%`, width: `${width}%` }}
                 />
               </div>

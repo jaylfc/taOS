@@ -25,8 +25,8 @@ export function TraceRow({
               <div
                 className={`rounded border px-2 py-1.5 cursor-pointer transition-colors ${
                   isSelected
-                    ? "border-blue-500/40 bg-blue-500/10"
-                    : "border-white/5 bg-shell-surface/20 hover:bg-shell-surface/40"
+                    ? "border-accent/40 bg-accent/10"
+                    : "border-shell-border bg-shell-surface/20 hover:bg-shell-surface/40"
                 }`}
                 onClick={() => select(evt)}
                 role="button"
@@ -59,10 +59,10 @@ export function TraceRow({
                     <span
                       className={`text-[10px] px-1 rounded shrink-0 ${
                         auditVerdictRow === "pass"
-                          ? "bg-green-500/20 text-green-400"
+                          ? "bg-[var(--color-shell-hue-green)]/20 text-[var(--color-shell-hue-green)]"
                           : auditVerdictRow === "warn"
-                            ? "bg-yellow-500/20 text-yellow-400"
-                            : "bg-red-500/20 text-red-400"
+                            ? "bg-[var(--color-shell-hue-orange)]/20 text-[var(--color-shell-hue-orange)]"
+                            : "bg-shell-danger/20 text-[var(--color-shell-hue-red)]"
                       }`}
                     >
                       {auditVerdictRow}
@@ -82,7 +82,7 @@ export function TraceRow({
 
                 {/* Inline error */}
                 {evt.error && (
-                  <p className="mt-0.5 text-[10px] text-red-400 truncate pl-4">
+                  <p className="mt-0.5 text-[10px] text-[var(--color-shell-hue-red)] truncate pl-4">
                     {evt.error}
                   </p>
                 )}
@@ -114,12 +114,12 @@ export function TraceRow({
                     )}
                     {evt.kind === "reasoning_audit" &&
                       ((evt.payload as { flags?: string[] }).flags ?? []).map((f, i) => (
-                        <p key={i} className="text-[10px] text-yellow-300">
+                        <p key={i} className="text-[10px] text-[var(--color-shell-hue-orange)]">
                           • {f}
                         </p>
                       ))}
                     {debug && (
-                      <pre className="text-[10px] text-shell-text-tertiary p-1.5 rounded bg-shell-bg-deep border border-white/5 overflow-x-auto max-h-40">
+                      <pre className="text-[10px] text-shell-text-tertiary p-1.5 rounded bg-shell-bg-deep border border-shell-border overflow-x-auto max-h-40">
                         {JSON.stringify(evt.payload, null, 2)}
                       </pre>
                     )}

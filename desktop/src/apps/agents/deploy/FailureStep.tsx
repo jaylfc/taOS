@@ -17,7 +17,7 @@ export function FailureStep({ w }: { w: DeployWizardState }) {
                   id="agent-failure-policy"
                   value={onWorkerFailure}
                   onChange={(e) => setOnWorkerFailure(e.target.value as typeof onWorkerFailure)}
-                  className="flex h-9 w-full rounded-lg border border-white/10 bg-shell-bg-deep px-3 py-1 text-sm text-shell-text focus-visible:outline-none focus-visible:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent/20 transition-colors"
+                  className="flex h-9 w-full rounded-lg border border-shell-border bg-shell-bg-deep px-3 py-1 text-sm text-shell-text focus-visible:outline-none focus-visible:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent/20 transition-colors"
                   aria-describedby="agent-failure-policy-desc"
                 >
                   <option value="pause">Pause (wait for human to intervene)</option>
@@ -75,7 +75,7 @@ export function FailureStep({ w }: { w: DeployWizardState }) {
                         id="agent-kv-quant-k"
                         value={kvCacheQuantK}
                         onChange={(e) => setKvCacheQuantK(e.target.value)}
-                        className="flex h-9 w-full rounded-lg border border-white/10 bg-shell-bg-deep px-3 py-1 text-sm text-shell-text focus-visible:outline-none focus-visible:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent/20 transition-colors"
+                        className="flex h-9 w-full rounded-lg border border-shell-border bg-shell-bg-deep px-3 py-1 text-sm text-shell-text focus-visible:outline-none focus-visible:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent/20 transition-colors"
                         aria-describedby="agent-kv-quant-k-desc"
                       >
                         {kvQuantOptions.k.map((opt) => (
@@ -96,7 +96,7 @@ export function FailureStep({ w }: { w: DeployWizardState }) {
                         id="agent-kv-quant-v"
                         value={kvCacheQuantV}
                         onChange={(e) => setKvCacheQuantV(e.target.value)}
-                        className="flex h-9 w-full rounded-lg border border-white/10 bg-shell-bg-deep px-3 py-1 text-sm text-shell-text focus-visible:outline-none focus-visible:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent/20 transition-colors"
+                        className="flex h-9 w-full rounded-lg border border-shell-border bg-shell-bg-deep px-3 py-1 text-sm text-shell-text focus-visible:outline-none focus-visible:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent/20 transition-colors"
                         aria-describedby="agent-kv-quant-v-desc"
                       >
                         {kvQuantOptions.v.map((opt) => (
@@ -124,7 +124,7 @@ export function FailureStep({ w }: { w: DeployWizardState }) {
                           const v = Math.max(0, Math.min(4, parseInt(e.target.value, 10) || 0));
                           setKvCacheQuantBoundaryLayers(v);
                         }}
-                        className="flex h-9 w-full rounded-lg border border-white/10 bg-shell-bg-deep px-3 py-1 text-sm text-shell-text focus-visible:outline-none focus-visible:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent/20 transition-colors"
+                        className="flex h-9 w-full rounded-lg border border-shell-border bg-shell-bg-deep px-3 py-1 text-sm text-shell-text focus-visible:outline-none focus-visible:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent/20 transition-colors"
                         aria-describedby="agent-kv-boundary-layers-desc"
                       />
                       <p id="agent-kv-boundary-layers-desc" className="mt-1 text-xs text-shell-text-tertiary">

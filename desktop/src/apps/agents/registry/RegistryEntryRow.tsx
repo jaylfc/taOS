@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import { CheckCircle, XCircle, PauseCircle, PlayCircle, ShieldOff, ScrollText, UserPlus, Pencil } from "lucide-react";
-import { Button, Card, Input } from "@/components/ui";
+import { Input } from "@/components/ui";
+import { PillButton, useMenu } from "@/components/look";
+import { CARD, DANGER_TEXT, QUIET_TEXT } from "../look";
 import { stripAt, relativeTime, STATUS_STYLES, type RegistryEntry } from "./types";
 import { PendingScopeRequests } from "./PendingScopeRequests";
 import { ProjectGrantsPanel } from "./ProjectGrantsPanel";
@@ -70,200 +72,96 @@ export function RegistryEntryRow({
     }
   }
 
-  return (
-    <Card className="flex flex-col gap-2 px-4 py-3">
-      <div className="flex items-center gap-3 flex-wrap">
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="font-medium text-sm truncate">
-              {stripAt(entry.display_name || entry.handle || entry.framework)}
-            </span>
-            <span
-              className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium border ${STATUS_STYLES[entry.status] ?? STATUS_STYLES.revoked}`}
-              aria-label={`Status: ${entry.status}`}
-            >
-              {entry.status}
-            </span>
-            <span className="text-[11px] text-shell-text-tertiary">{entry.framework}</span>
-          </div>
-          <div className="flex items-center gap-3 mt-0.5 flex-wrap">
-            <code
-              className="text-[10px] text-shell-text-tertiary font-mono truncate max-w-[220px]"
-              title={entry.canonical_id}
-            >
-              {entry.canonical_id}
-            </code>
-            <span className="text-[11px] text-shell-text-tertiary">
-              registered {relativeTime(entry.registered_at)}
-            </span>
-            {isAdmin && (
-              <span className="text-[11px] text-shell-text-tertiary">
-                by {entry.user_id}
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-2 mt-1">
-            <span className="text-[11px] text-shell-text-tertiary">
-              {entry.handle ? `@${stripAt(entry.handle)}` : "no handle"}
-            </span>
-            {canEditHandle && (
-              editingHandle ? (
-                <>
-                  <Input
-                    value={handleDraft}
-                    aria-label="Agent handle"
-                    onChange={(e) => setHandleDraft(e.target.value)}
-                    className="h-7 text-xs w-40"
-                    autoFocus
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") saveHandle();
-                      if (e.key === "Escape") {
-                        setHandleDraft(stripAt(entry.handle));
-                        setEditingHandle(false);
-                        setHandleErr(null);
-                      }
-                    }}
-                    disabled={savingHandle}
-                  />
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-7 w-7 hover:bg-emerald-500/15 hover:text-emerald-400"
-                    onClick={saveHandle}
-                    disabled={savingHandle}
-                    title="Save handle"
-                  >
-                    <CheckCircle size={14} />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-7 w-7 hover:bg-zinc-500/15 hover:text-zinc-400"
-                    onClick={() => {
-                      setHandleDraft(stripAt(entry.handle));
-                      setEditingHandle(false);
-                      setHandleErr(null);
-                    }}
-                    disabled={savingHandle}
-                    title="Cancel"
-                  >
-                    <XCircle size={14} />
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7 hover:bg-white/[0.06] hover:text-shell-text"
-                  onClick={() => setEditingHandle(true)}
-                  title="Edit handle"
-                >
-                  <Pencil size={12} />
-                </Button>
-              )
-            )}
-            {handleErr && (
-              <span className="text-[11px] text-red-400" role="alert">{handleErr}</span>
-            )}
-          </div>
-        </div>
+  const who = stripAt(entry.display_name) || entry.canonical_id;
+  const actions = [
+    { id: "approve", show: entry.status === "pending" && isAdmin, label: "Approve", name: `Approve ${who}`, icon: CheckCircle, run: () => void act("approve") },
+    { id: "reject", show: entry.status === "pending" && isAdmin, label: "Reject", name: `Reject ${who}`, icon: XCircle, danger: true, run: () => void act("reject") },
+    { id: "suspend", show: entry.status === "active" && isAdmin, label: "Suspend", name: `Suspend ${who}`, icon: PauseCircle, run: () => void act("suspend") },
+    { id: "reactivate", show: entry.status === "suspended" && isAdmin, label: "Reactivate", name: `Reactivate ${who}`, icon: PlayCircle, run: () => void act("reactivate") },
+    { id: "assign", show: canAssign, label: "Assign to project", name: `Assign ${who} to project`, title: "Assign to project", icon: UserPlus, run: () => onAssign(entry) },
+    { id: "grants", show: isAdmin && entry.status === "active", label: "Grants", name: `Manage grants for ${who}`, title: "Manage grants", icon: ScrollText, run: () => onGrants(entry) },
+    { id: "revoke", show: canRevoke, label: "Revoke", name: `Revoke ${who}`, icon: ShieldOff, danger: true, run: () => void act("revoke") },
+  ].filter((a) => a.show);
+  const menu = useMenu(() => [
+    ...(canEditHandle ? [{ label: "Edit handle", action: () => setEditingHandle(true) }] : []),
+    ...actions.map((a) => ({ label: a.title ?? a.label, action: a.run, disabled: busy })),
+  ]);
+  const cancelHandle = () => {
+    setHandleDraft(stripAt(entry.handle));
+    setEditingHandle(false);
+    setHandleErr(null);
+  };
 
-        <div className="flex items-center gap-1 shrink-0" role="group" aria-label="Registry actions">
-          {entry.status === "pending" && isAdmin && (
-            <>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-7 w-7 hover:bg-emerald-500/15 hover:text-emerald-400"
-                onClick={() => act("approve")}
-                disabled={busy}
-                aria-label={`Approve ${stripAt(entry.display_name) || entry.canonical_id}`}
-                title="Approve"
-              >
-                <CheckCircle size={14} />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-7 w-7 hover:bg-red-500/15 hover:text-red-400"
-                onClick={() => act("reject")}
-                disabled={busy}
-                aria-label={`Reject ${stripAt(entry.display_name) || entry.canonical_id}`}
-                title="Reject"
-              >
-                <XCircle size={14} />
-              </Button>
-            </>
+  return (
+    <div {...menu.bind} className={`${CARD} flex min-w-0 flex-col gap-2 px-4 py-3`}>
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="min-w-0 truncate text-[15px] font-semibold">
+            {stripAt(entry.display_name || entry.handle || entry.framework)}
+          </span>
+          <span
+            className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${STATUS_STYLES[entry.status] ?? ""}`}
+            aria-label={`Status: ${entry.status}`}
+          >
+            {entry.status}
+          </span>
+          <span className={`text-xs ${QUIET_TEXT}`}>{entry.framework}</span>
+        </div>
+        <div className={`mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 text-xs ${QUIET_TEXT}`}>
+          <code className="max-w-full truncate font-mono text-[11px]" title={entry.canonical_id}>
+            {entry.canonical_id}
+          </code>
+          <span>registered {relativeTime(entry.registered_at)}</span>
+          {isAdmin && <span>by {entry.user_id}</span>}
+        </div>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <span className={`text-[13px] ${QUIET_TEXT}`}>
+            {entry.handle ? `@${stripAt(entry.handle)}` : "no handle"}
+          </span>
+          {canEditHandle && (
+            editingHandle ? (
+              <>
+                <Input
+                  value={handleDraft}
+                  aria-label="Agent handle"
+                  onChange={(e) => setHandleDraft(e.target.value)}
+                  className="h-9 w-48 text-sm max-md:h-11"
+                  autoFocus
+                  onKeyDown={(e) => {
+                    // A key that ends or cancels a text composition is not ours.
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === "Enter") saveHandle();
+                    if (e.key === "Escape") cancelHandle();
+                  }}
+                  disabled={savingHandle}
+                />
+                <PillButton icon={CheckCircle} accessibleName="Save handle" title="Save handle" onClick={saveHandle} disabled={savingHandle}>
+                  Save
+                </PillButton>
+                <PillButton title="Cancel" onClick={cancelHandle} disabled={savingHandle}>Cancel</PillButton>
+              </>
+            ) : (
+              <PillButton icon={Pencil} accessibleName="Edit handle" title="Edit handle" onClick={() => setEditingHandle(true)}>
+                Edit handle
+              </PillButton>
+            )
           )}
-          {entry.status === "active" && isAdmin && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 hover:bg-orange-500/15 hover:text-orange-400"
-              onClick={() => act("suspend")}
-              disabled={busy}
-              aria-label={`Suspend ${stripAt(entry.display_name) || entry.canonical_id}`}
-              title="Suspend"
-            >
-              <PauseCircle size={14} />
-            </Button>
-          )}
-          {entry.status === "suspended" && isAdmin && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 hover:bg-emerald-500/15 hover:text-emerald-400"
-              onClick={() => act("reactivate")}
-              disabled={busy}
-              aria-label={`Reactivate ${stripAt(entry.display_name) || entry.canonical_id}`}
-              title="Reactivate"
-            >
-              <PlayCircle size={14} />
-            </Button>
-          )}
-          {canRevoke && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 hover:bg-red-500/15 hover:text-red-400"
-              onClick={() => act("revoke")}
-              disabled={busy}
-              aria-label={`Revoke ${stripAt(entry.display_name) || entry.canonical_id}`}
-              title="Revoke"
-            >
-              <ShieldOff size={14} />
-            </Button>
-          )}
-          {canAssign && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 hover:bg-blue-500/15 hover:text-blue-400"
-              onClick={() => onAssign(entry)}
-              disabled={busy}
-              aria-label={`Assign ${stripAt(entry.display_name) || entry.canonical_id} to project`}
-              title="Assign to project"
-            >
-              <UserPlus size={14} />
-            </Button>
-          )}
-          {isAdmin && entry.status === "active" && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 hover:bg-purple-500/15 hover:text-purple-400"
-              onClick={() => onGrants(entry)}
-              disabled={busy}
-              aria-label={`Manage grants for ${stripAt(entry.display_name) || entry.canonical_id}`}
-              title="Manage grants"
-            >
-              <ScrollText size={14} />
-            </Button>
+          {handleErr && (
+            <span className={`text-[13px] ${DANGER_TEXT}`} role="alert">{handleErr}</span>
           )}
         </div>
       </div>
+      {actions.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Registry actions">
+          {actions.map((a) => (
+            <PillButton key={a.id} icon={a.icon} danger={a.danger} accessibleName={a.name} title={a.title ?? a.label} onClick={a.run} disabled={busy}>
+              {a.label}
+            </PillButton>
+          ))}
+        </div>
+      )}
       {err && (
-        <p className="text-[11px] text-red-400" role="alert">{err}</p>
+        <p className={`m-0 text-[13px] ${DANGER_TEXT}`} role="alert">{err}</p>
       )}
       {entry.status === "active" && (isAdmin || isOwner) && (
         <PendingScopeRequests
@@ -278,6 +176,7 @@ export function RegistryEntryRow({
           onRevoked={onRevoke}
         />
       )}
-    </Card>
+      {menu.node}
+    </div>
   );
 }

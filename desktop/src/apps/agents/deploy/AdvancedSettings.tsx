@@ -30,7 +30,7 @@ export function AdvancedSettings({ w }: { w: DeployWizardState }) {
                 </button>
                 <div
                   id="agent-advanced-settings"
-                  className={`mt-3 space-y-3 px-4 py-3 rounded-lg bg-shell-bg-deep border border-white/5 ${showAdvanced ? "" : "hidden"}`}
+                  className={`mt-3 space-y-3 px-4 py-3 rounded-lg bg-shell-bg-deep border border-shell-border ${showAdvanced ? "" : "hidden"}`}
                 >
                     <div>
                       <Label htmlFor="agent-memory-adv" className="mb-1.5 block">Memory</Label>
@@ -38,7 +38,7 @@ export function AdvancedSettings({ w }: { w: DeployWizardState }) {
                         id="agent-memory-adv"
                         value={memory}
                         onChange={e => setMemory(e.target.value)}
-                        className="flex h-9 w-full rounded-lg border border-white/10 bg-shell-bg-deep px-3 py-1 text-sm text-shell-text focus-visible:outline-none focus-visible:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent/20 transition-colors"
+                        className="flex h-9 w-full rounded-lg border border-shell-border bg-shell-bg-deep px-3 py-1 text-sm text-shell-text focus-visible:outline-none focus-visible:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent/20 transition-colors"
                       >
                         <option value="">Unlimited (default)</option>
                         {MEMORY_STEPS_MB
@@ -57,7 +57,7 @@ export function AdvancedSettings({ w }: { w: DeployWizardState }) {
                         id="agent-cpus-adv"
                         value={cpus}
                         onChange={e => setCpus(e.target.value)}
-                        className="flex h-9 w-full rounded-lg border border-white/10 bg-shell-bg-deep px-3 py-1 text-sm text-shell-text focus-visible:outline-none focus-visible:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent/20 transition-colors"
+                        className="flex h-9 w-full rounded-lg border border-shell-border bg-shell-bg-deep px-3 py-1 text-sm text-shell-text focus-visible:outline-none focus-visible:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent/20 transition-colors"
                       >
                         <option value="">Unlimited (default)</option>
                         {Array.from({ length: systemCpuCores ?? 4 }, (_, i) => i + 1).map(n => (

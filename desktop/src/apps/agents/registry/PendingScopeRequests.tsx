@@ -74,7 +74,7 @@ export function PendingScopeRequests({
 
   if (err) {
     return (
-      <p className="text-[11px] text-red-400" role="alert">
+      <p className="text-[11px] text-[var(--color-shell-hue-red)]" role="alert">
         {err}
       </p>
     );
@@ -83,10 +83,10 @@ export function PendingScopeRequests({
 
   return (
     <section
-      className="mt-1 rounded-md border border-amber-500/20 bg-amber-500/[0.06] px-3 py-2"
+      className="mt-1 rounded-md border border-[var(--color-shell-hue-orange)]/20 bg-[var(--color-shell-hue-orange)]/[0.06] px-3 py-2"
       aria-label={`Pending scope requests for ${agentLabel}`}
     >
-      <h4 className="text-[11px] font-medium uppercase tracking-wide text-amber-300">
+      <h4 className="text-[11px] font-medium uppercase tracking-wide text-[var(--color-shell-hue-orange)]">
         {requests.length === 1
           ? "1 pending scope request"
           : `${requests.length} pending scope requests`}

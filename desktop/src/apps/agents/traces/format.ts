@@ -59,17 +59,17 @@ export const KIND_ICON: Record<string, React.ComponentType<{ size?: number; clas
 };
 
 export const KIND_COLOR: Record<string, string> = {
-  llm_call: "text-blue-400",
-  tool_call: "text-yellow-400",
-  tool_result: "text-green-400",
-  reasoning: "text-cyan-400",
+  llm_call: "text-accent-strong",
+  tool_call: "text-[var(--color-shell-hue-orange)]",
+  tool_result: "text-[var(--color-shell-hue-green)]",
+  reasoning: "text-accent-strong",
   message_in: "text-shell-text-secondary",
   message_out: "text-shell-text-secondary",
-  error: "text-red-400",
+  error: "text-[var(--color-shell-hue-red)]",
   lifecycle: "text-shell-text-tertiary",
   reasoning_audit: "text-shell-text-secondary",
-  external_write: "text-purple-400",
-  local_fix: "text-orange-400",
+  external_write: "text-accent-strong",
+  local_fix: "text-[var(--color-shell-hue-orange)]",
 };
 
 // Kind filter for the trace list. The taOS agent's audit rows (spec

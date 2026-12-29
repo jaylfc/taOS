@@ -13,6 +13,7 @@ import {
   type BaseImageRow,
   type BaseImagesView,
 } from "./baseImages";
+import { Ask, type Question } from "./Ask";
 import { BaseImageRowItem } from "./BaseImageRowItem";
 
 /* ------------------------------------------------------------------ */
@@ -87,17 +88,23 @@ export function BaseImagesPanel({ page = false }: { page?: boolean } = {}) {
     }
   }
 
-  async function handlePrune(row: BaseImageRow) {
-    const label = frameworkLabel(row.framework);
-    const confirmed = window.confirm(
-      `Prune the ${label} base image (${row.alias})?\n\n` +
-        "This is safe: base images are reproducible and a container's rootfs is " +
-        "copied at launch, so pruning never affects a running agent -- only future " +
-        "cold deploys, which fall back to the slower uncached path. You can re-import " +
-        "it any time.",
-    );
-    if (!confirmed) return;
+  const [pruning, setPruning] = useState<Question | null>(null);
 
+  function askPrune(row: BaseImageRow) {
+    const label = frameworkLabel(row.framework);
+    setPruning({
+      title: `Prune the ${label} base image?`,
+      message:
+        `${row.alias}. This is safe: base images are reproducible and a container's rootfs is ` +
+        "copied at launch, so pruning never affects a running agent, only future cold deploys, " +
+        "which fall back to the slower uncached path. You can re-import it any time.",
+      confirm: "Prune",
+      danger: true,
+      run: () => prune(row),
+    });
+  }
+
+  async function prune(row: BaseImageRow): Promise<string | null> {
     setBusyAlias(row.alias);
     setErr(null);
     setNotice(null);
@@ -108,13 +115,13 @@ export function BaseImagesPanel({ page = false }: { page?: boolean } = {}) {
       });
       if (!resp.ok) {
         const e = await resp.json().catch(() => ({}));
-        setErr((e as { detail?: string }).detail ?? `Prune failed (${resp.status})`);
-        return;
+        return (e as { detail?: string }).detail ?? `Prune failed (${resp.status})`;
       }
       setNotice(`Pruned ${row.alias}.`);
       await load();
+      return null;
     } catch (e: unknown) {
-      setErr(e instanceof Error ? e.message : "Network error");
+      return e instanceof Error ? e.message : "Network error";
     } finally {
       setBusyAlias(null);
     }
@@ -206,10 +213,10 @@ export function BaseImagesPanel({ page = false }: { page?: boolean } = {}) {
         </Card>
 
         {notice && (
-          <p className="text-[11px] text-emerald-400" role="status">{notice}</p>
+          <p className="text-[11px] text-[var(--color-shell-hue-green)]" role="status">{notice}</p>
         )}
         {err && (
-          <p className="text-[11px] text-red-400" role="alert">{err}</p>
+          <p className="text-[11px] text-[var(--color-shell-hue-red)]" role="alert">{err}</p>
         )}
 
         {loading ? (
@@ -234,12 +241,13 @@ export function BaseImagesPanel({ page = false }: { page?: boolean } = {}) {
                 row={row}
                 busy={busyAlias === row.alias}
                 onImport={handleImport}
-                onPrune={handlePrune}
+                onPrune={askPrune}
               />
             ))}
           </div>
         )}
       </div>
+      {pruning && <Ask question={pruning} onClose={() => setPruning(null)} />}
     </section>
   );
 }

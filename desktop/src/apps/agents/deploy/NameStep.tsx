@@ -57,7 +57,7 @@ export function NameStep({ w }: { w: DeployWizardState }) {
                         />
                       )}
                       {slugInvalid && (
-                        <p className="mt-1 text-xs text-red-400">
+                        <p className="mt-1 text-xs text-[var(--color-shell-hue-red)]">
                           Slug must match <code>[a-z0-9][a-z0-9-]&#123;0,62&#125;</code>
                         </p>
                       )}

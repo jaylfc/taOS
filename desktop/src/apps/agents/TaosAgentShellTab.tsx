@@ -39,7 +39,7 @@ export function TaosAgentShellTab() {
 
   if (loadErr) {
     return (
-      <div className="text-xs text-red-400" role="alert">
+      <div className="text-xs text-[var(--color-shell-hue-red)]" role="alert">
         Failed to load shell permissions: {loadErr}
       </div>
     );
@@ -57,12 +57,12 @@ export function TaosAgentShellTab() {
           <ul className="flex flex-col gap-1">
             {rules.map((rule) => (
               <li key={rule} className="flex items-center gap-2 text-xs">
-                <code className="bg-white/5 px-2 py-0.5 rounded">{rule}</code>
+                <code className="bg-shell-surface-active px-2 py-0.5 rounded">{rule}</code>
                 <button
                   onClick={() => run(rule, () => setShellRule(rule, flip))}
                   disabled={busy === rule}
                   aria-label={`${flip === "allow" ? "Allow" : "Deny"} ${rule}`}
-                  className="bg-white/10 hover:bg-white/15 px-2 py-0.5 rounded disabled:opacity-50"
+                  className="bg-shell-surface-active hover:bg-shell-surface-active px-2 py-0.5 rounded disabled:opacity-50"
                 >
                   {flip === "allow" ? "Allow" : "Deny"}
                 </button>
@@ -100,13 +100,13 @@ export function TaosAgentShellTab() {
           <ul className="flex flex-wrap gap-2">
             {waiting.map((rule) => (
               <li key={rule}>
-                <code className="text-xs bg-white/5 px-2 py-0.5 rounded">{rule}</code>
+                <code className="text-xs bg-shell-surface-active px-2 py-0.5 rounded">{rule}</code>
               </li>
             ))}
           </ul>
         </section>
       )}
-      {actionErr && <div className="text-xs text-red-400">{actionErr}</div>}
+      {actionErr && <div className="text-xs text-[var(--color-shell-hue-red)]">{actionErr}</div>}
     </div>
   );
 }

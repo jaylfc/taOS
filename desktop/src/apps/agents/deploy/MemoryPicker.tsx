@@ -49,7 +49,7 @@ export function MemoryPicker({
               className={`px-3 py-1.5 rounded-lg border text-xs transition-colors ${
                 memoryDeviceId === t.name
                   ? "border-accent bg-accent/10 text-shell-text"
-                  : "border-white/10 bg-shell-bg-deep text-shell-text-secondary hover:bg-white/5"
+                  : "border-shell-border bg-shell-bg-deep text-shell-text-secondary hover:bg-shell-surface-active"
               }`}
             >
               <MachineLabel row={t} fallback={t.friendly_name} />
@@ -77,13 +77,13 @@ export function MemoryPicker({
                   className={`p-2.5 rounded-lg border text-left transition-colors ${
                     selected
                       ? "border-accent bg-accent/10"
-                      : "border-white/10 bg-shell-bg-deep hover:bg-white/5"
+                      : "border-shell-border bg-shell-bg-deep hover:bg-shell-surface-active"
                   }`}
                 >
                   <div className="flex items-center gap-1 mb-0.5">
                     <span className="text-xs font-semibold">{info.label}</span>
                     {isRecommended && !selected && (
-                      <span className="px-1 py-0.5 rounded text-[9px] font-medium bg-emerald-500/20 text-emerald-400 leading-none">
+                      <span className="px-1 py-0.5 rounded text-[9px] font-medium bg-[var(--color-shell-hue-green)]/20 text-[var(--color-shell-hue-green)] leading-none">
                         recommended
                       </span>
                     )}
@@ -123,13 +123,13 @@ export function MemoryPicker({
           {memorySetupTaskId && (
             <div className={`px-3 py-2 rounded-lg text-xs ${
               memorySetupState === "done"
-                ? "bg-emerald-500/10 border border-emerald-500/30 text-emerald-300"
+                ? "bg-[var(--color-shell-hue-green)]/10 border border-[var(--color-shell-hue-green)]/30 text-[var(--color-shell-hue-green)]"
                 : memorySetupState === "failed"
-                  ? "bg-red-500/10 border border-red-500/30 text-red-300"
-                  : "bg-shell-bg-deep border border-white/5 text-shell-text-secondary"
+                  ? "bg-shell-danger/10 border border-shell-danger/30 text-[var(--color-shell-hue-red)]"
+                  : "bg-shell-bg-deep border border-shell-border text-shell-text-secondary"
             }`} role="status" aria-live="polite">
               {memorySetupMsg || "Working…"}
-              {memorySetupError && <div className="mt-1 text-red-400">{memorySetupError}</div>}
+              {memorySetupError && <div className="mt-1 text-[var(--color-shell-hue-red)]">{memorySetupError}</div>}
             </div>
           )}
         </div>
