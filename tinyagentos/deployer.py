@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 # of the agent state repo derives from it; re-exported here under the name
 # callers have always used.
 from tinyagentos.agent_git import AGENTS_MD_PATHS
+from tinyagentos.list_rules import splice_list_rules_block
 from tinyagentos.agent_image import (
     GENERIC_BASE_ALIAS,
     base_image_alias,
@@ -824,6 +825,10 @@ async def deploy_agent(req: DeployRequest) -> dict:
                     )
                     _existing_content = _existing if _read_rc == 0 else ""
                     _new_content = _splice_taosmd_block(_existing_content, _rules)
+                    # The list rule rides the same file (tsk-2g3oow care 2): its
+                    # own sentinels, idempotent, person text preserved.
+                    from tinyagentos.prompt_assembly import AGENT_LIST_RULE
+                    _new_content = splice_list_rules_block(_new_content, AGENT_LIST_RULE)
                     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as _tf:
                         _tf.write(_new_content)
                         _tmp_path = _tf.name

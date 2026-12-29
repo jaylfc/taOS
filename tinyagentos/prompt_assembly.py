@@ -11,6 +11,21 @@ STRICT_READ_DIRECTIVE = (
     "Every section below is load-bearing."
 )
 
+# The list rule (tsk-2g3oow care item 2): how an agent works its own list. It
+# is a fixed block, so assembling the prompt every turn carries it exactly once
+# for every kind of agent, and an EXISTING agent gets it at its next start with
+# no redeploy (this is the runtime backstop; the deployer splices the same rule
+# into AGENTS.md for the frameworks that read it from there). Kept short, and
+# the agent's own soul_md / agent_md text is kept after it, never changed.
+AGENT_LIST_RULE = (
+    "Your list is your own: the agent signed in, never another. "
+    "Add every request, error and change request at once, with the person's own "
+    "words. Before you act, check an item against your list and your earlier "
+    "decisions; if they conflict, ask the person instead of choosing. Work from "
+    "the top item down. Mark an item done only with proof of the work. Never "
+    "drop an item silently: a dropped item keeps its reason."
+)
+
 _SEPARATOR = "\n\n---\n\n"
 
 
@@ -56,9 +71,12 @@ def _taosmd_agent_rules(slug: str) -> str:
 def assemble_system_prompt(agent) -> str:
     """Assemble the agent's system prompt from its record fields.
 
-    Pure function — call every turn rather than caching.
+    Pure function: call every turn rather than caching. The list rule is a
+    fixed part, so it is carried exactly once for every kind of agent and an
+    existing agent picks it up at its next start; the agent's own soul_md and
+    agent_md text is kept after it, never changed (tsk-2g3oow care item 2).
     """
-    parts: list[str] = [STRICT_READ_DIRECTIVE]
+    parts: list[str] = [STRICT_READ_DIRECTIVE, AGENT_LIST_RULE]
     if getattr(agent, "memory_plugin", "taosmd") == "taosmd":
         rules = _taosmd_agent_rules(agent.slug)
         if rules:

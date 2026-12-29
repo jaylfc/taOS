@@ -4699,3 +4699,45 @@ Rules the routes enforce:
   writes one row to `agent_list_history` (item, version, who, when, what
   changed), so nothing is lost by a change either; going back to `open` keeps
   the old proof in the history.
+
+### The agent's own list from inside the agent (tsk-2g3oow)
+
+The four routes above are the wire. An agent reaches the same list through four
+MCP tools and a `taosctl lists` command group, so it never has to spell out its
+own identity:
+
+- `list_show` / `list_add` / `list_change` / `list_order` (`tinyagentos/tools/
+  agent_list_tools.py`, dispatched from `routes/skill_exec.py`). The agent is
+  ALWAYS the one signed in: identity is resolved from the credential
+  (`agent_bound_name`), never from an argument, and a made-up extra argument is
+  REFUSED with an error, not ignored. `list_add` records the person's own words
+  in `asked`; `list_change` passes `base_version` through (the version rule) and
+  `done` needs proof, `dropped` needs a reason (the store refuses); `list_order`
+  takes `id:position` pairs, top first.
+- `taosctl lists show|add|change|order` (`tinyagentos/cli/taosctl/commands/
+  lists.py`) hits the same routes. `--agent` names the list to act on (the
+  route authorises it against the caller's identity); no verb deletes.
+
+The tool schemas live in `tinyagentos/skills_lists.py` (`LIST_TOOL_DEFAULTS`),
+seeded into the skills table beside the person's `todo_` tools, which stay
+exactly as they are. The three `todo_` schemas moved there verbatim, so their
+seeded rows are byte-identical to before; an existing database gets the four new
+rows at its next start (`_seed_defaults` is INSERT OR IGNORE).
+
+The rule (add every request, error and change request at once with the person's
+own words; check it against the list and earlier decisions; if they conflict,
+ask; work from the top; done only with proof; never drop one silently) goes into
+the instructions of every kind of agent exactly once:
+
+- `prompt_assembly.AGENT_LIST_RULE` is prepended in `assemble_system_prompt`,
+  so every agent kind carries it every turn and an existing agent has it at its
+  next start, with no redeploy.
+- `list_rules.splice_list_rules_block` splices the same rule into `AGENTS.md`
+  between sentinels at deploy (the deployer calls it beside the taosmd block).
+  The sentinel splice is idempotent and keeps whatever a person wrote outside
+  the sentinels, before AND after the rule.
+
+An answered question reopens its item: `agent_list_store.reopen_asked_for_question`
+sets items still in `asks` carrying that `question_id` back to `open` (the
+version rule: an item changed meanwhile is NOT overwritten), called best-effort
+from `decision_events.reopen_asked_list_items` when a decision is answered.

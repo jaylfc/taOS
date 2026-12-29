@@ -89,3 +89,28 @@ async def _publish_answer_event(request: Request, decision: dict) -> None:
         )
 
 
+async def reopen_asked_list_items(request: Request, decision: dict) -> None:
+    """Set an agent's asked list items back to open when their question is
+    answered (tsk-2g3oow care item 3).
+
+    Best-effort: the answer is already persisted, so a store hiccup is logged
+    and never fails the answer. Only items still in ``asks`` carrying this
+    decision's id are reopened; an item the agent moved on meanwhile keeps its
+    state and text (the version rule). No-op when the store is not wired.
+    """
+    store = getattr(request.app.state, "agent_list_store", None)
+    if store is None:
+        return
+    decision_id = decision.get("id")
+    if not decision_id:
+        return
+    try:
+        await store.reopen_asked_for_question(decision_id)
+    except Exception:
+        logger.warning(
+            "could not reopen asked list items for decision %s",
+            decision_id,
+            exc_info=True,
+        )
+
+

@@ -845,6 +845,8 @@ async def _finalize_answered_decision(
     routed_shell = await _apply_shell_command_grant(request, updated, stored_value)
     routed_memory_store = await _apply_memory_store_convert_grant(request, updated, stored_value)
     routed_collector = await apply_collector_answer(request, updated, stored_value)
+    # tsk-2g3oow care item 3: an answered question reopens its asked item.
+    await _decision_events.reopen_asked_list_items(request, updated)
     if answering_did:
         meta = updated.get("metadata") or {}
         kind = meta.get("kind") if isinstance(meta, dict) else None
