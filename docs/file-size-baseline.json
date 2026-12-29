@@ -284,7 +284,7 @@
   "tests/test_routes_providers.py": 1098,
   "tests/test_routes_settings.py": 931,
   "tests/test_routes_setup.py": 812,
-  "tests/test_routes_store_install.py": 2381,
+  "tests/test_routes_store_install.py": 2377,
   "tests/test_routes_system.py": 716,
   "tests/test_routes_userspace_apps.py": 877,
   "tests/test_scheduler_core_aware.py": 549,
