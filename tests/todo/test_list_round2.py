@@ -257,7 +257,6 @@ async def test_the_whole_circle_through_the_real_caller(env):
     decisions route. This is the circle the manual describes.
     """
     app = env["app"]
-    env["cid_a"]
     owner = env["owner_user"]
     skills = app.state.skills
 
