@@ -1,3 +1,4 @@
+# ruff: noqa: F811  (pytest fixtures imported from guard_support)
 """Mail is for people: an agent token reaches none of the mail routes."""
 from __future__ import annotations
 

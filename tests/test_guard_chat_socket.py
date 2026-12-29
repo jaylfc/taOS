@@ -1,3 +1,4 @@
+# ruff: noqa: F811  (pytest fixtures imported from guard_support)
 """/ws/chat applies the channel read rule to every frame."""
 from __future__ import annotations
 

@@ -1,3 +1,4 @@
+# ruff: noqa: F811  (pytest fixtures imported from guard_support)
 """On a single-password install the one signed-in person is the administrator."""
 from __future__ import annotations
 

@@ -1,3 +1,4 @@
+# ruff: noqa: F811  (pytest fixtures imported from guard_support)
 """Driving the system agent is an administrator action."""
 from __future__ import annotations
 

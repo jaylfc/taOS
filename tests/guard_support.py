@@ -1,3 +1,4 @@
+# ruff: noqa: F811  (pytest fixtures imported from guard_support)
 """Callers for the access-guard tests: the real app and login, made-up data."""
 from __future__ import annotations
 

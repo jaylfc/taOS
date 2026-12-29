@@ -1,3 +1,4 @@
+# ruff: noqa: F811  (pytest fixtures imported from guard_support)
 """The MCP server list shows environment names, not values."""
 from __future__ import annotations
 

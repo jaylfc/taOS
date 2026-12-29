@@ -1,3 +1,4 @@
+# ruff: noqa: F811  (pytest fixtures imported from guard_support)
 """Connecting and disconnecting a chat bot: the agent's owner or an administrator.
 
 The release line already scopes these routes to the agent's owner

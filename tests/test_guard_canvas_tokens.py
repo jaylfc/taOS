@@ -1,3 +1,4 @@
+# ruff: noqa: F811  (pytest fixtures imported from guard_support)
 """Reading chat canvas pages does not hand out their edit tokens."""
 from __future__ import annotations
 

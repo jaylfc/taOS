@@ -1,3 +1,4 @@
+# ruff: noqa: F811  (pytest fixtures imported from guard_support)
 """The system agent's model key is never returned, and saving does not lose it."""
 from __future__ import annotations
 

@@ -1,3 +1,4 @@
+# ruff: noqa: F811  (pytest fixtures imported from guard_support)
 """Changing installed userspace apps is an administrator action, and an
 upload writes nothing until it has been accepted."""
 from __future__ import annotations

@@ -1,3 +1,4 @@
+# ruff: noqa: F811  (pytest fixtures imported from guard_support)
 """The dashboard shows a caller their own notifications, like the bell does."""
 from __future__ import annotations
 

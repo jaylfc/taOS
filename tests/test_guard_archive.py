@@ -1,3 +1,4 @@
+# ruff: noqa: F811  (pytest fixtures imported from guard_support)
 """The archive holds everyone's messages: administrator only, reads and writes."""
 from __future__ import annotations
 

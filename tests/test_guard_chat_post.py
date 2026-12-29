@@ -1,3 +1,4 @@
+# ruff: noqa: F811  (pytest fixtures imported from guard_support)
 """Posting over HTTP follows the same channel rule as the chat socket."""
 from __future__ import annotations
 

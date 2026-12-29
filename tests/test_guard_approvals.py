@@ -1,3 +1,4 @@
+# ruff: noqa: F811  (pytest fixtures imported from guard_support)
 """Approving, denying and answering are a person's acts, on their own ground."""
 from __future__ import annotations
 
