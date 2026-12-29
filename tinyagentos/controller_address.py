@@ -65,6 +65,16 @@ def local_base_url(server: dict) -> str:
     return _url(reachable_host(str(host)), port)
 
 
+def own_base_url(app_state) -> str:
+    """:func:`local_base_url` as it was at the start of this app: a host or port saved in the
+    settings meanwhile is not listened on before the restart."""
+    started = getattr(app_state, "own_base_url", None)
+    if isinstance(started, str):
+        return started
+    config = getattr(app_state, "config", None)
+    return local_base_url(getattr(config, "server", None) or {})
+
+
 def controller_url(data_dir: Path) -> str:
     """The URL a browser on this machine opens. A specific bind answers only at that address."""
     host, port = controller_endpoint(data_dir)

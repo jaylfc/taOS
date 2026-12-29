@@ -104,3 +104,20 @@ def test_reset_probes_an_ipv6_wildcard_at_its_own_loopback(tmp_path, monkeypatch
 
     assert reset_cli.reset_cli(["--onboarding", "--yes", "--data-dir", str(tmp_path)]) == 1
     assert seen == [("::1", 6969)]
+
+
+@pytest.mark.asyncio
+async def test_a_saved_host_counts_only_after_a_restart(monkeypatch, tmp_path):
+    """PUT /api/config replaces app.state.config; the listener stays where it is until a restart."""
+    from tinyagentos import taos_agent_runtime as runtime
+    from tinyagentos.app import create_app
+
+    async def no_problem(*_args):
+        return None
+
+    monkeypatch.setattr("tinyagentos.llm_gateway.cutover.models_problem", no_problem)
+    (tmp_path / "config.yaml").write_text("server:\n  host: 127.0.0.1\n  port: 5555\n")
+    app = create_app(data_dir=tmp_path)
+    async with app.router.lifespan_context(app):
+        app.state.config = SimpleNamespace(server={"host": "127.0.0.2", "port": 7777})
+        assert (await runtime._llm_base_url(app.state, ["m"])).startswith("http://127.0.0.1:5555/")

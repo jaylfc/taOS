@@ -1420,7 +1420,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # Wire the emitter into each AgentTraceStore so record() → emit() works.
         # Emitter points at this process's own /v1/traces route (same port as the
         # main app), at the address the controller really listens on.
-        _own_url = local_base_url(config.server)
+        _own_url = app.state.own_base_url = local_base_url(config.server)
         app.state.otel_emitter = _otel_emitter = OTelEmitter(receiver_url=_own_url)
         # Inject the emitter into the trace registry so AgentTraceStore.record()
         # can call it after each write.
