@@ -73,7 +73,6 @@ signals:
 private:
     void clearTarget();
     void rebuild();
-    QVariantList rowsBelow(int parentId, int depth, int *total) const;
     bool targetStillFocused() const;
     QVariantList appRows() const;
     bool pressAppRow(const QString &id);

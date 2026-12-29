@@ -6,11 +6,11 @@
 
 #include "applaunch.h"
 #include "dbusmenuclient.h"
+#include "menurows.h"
 
 namespace {
 constexpr int kMaxTitles = 24;
 constexpr int kMaxTitleChars = 40;
-constexpr int kMaxRowChars = 96;
 
 QVariantMap appRow(const QString &id, const QString &text) {
     return {{QStringLiteral("id"), id}, {QStringLiteral("text"), text}, {QStringLiteral("enabled"), true}};
@@ -122,42 +122,7 @@ void AppMenuController::rebuild() {
 QVariantList AppMenuController::rows(int menu) const {
     if (menu == -1) return appRows();
     if (!m_client || menu < 0 || menu >= m_titleIds.size()) return {};
-    int total = 0;
-    return rowsBelow(m_titleIds.at(menu), 1, &total);
-}
-
-QVariantList AppMenuController::rowsBelow(int parentId, int depth, int *total) const {
-    QVariantList out;
-    bool separator = false;
-    const QList<MenuModel::Item> items = m_client->model()->rows(parentId);
-    for (const MenuModel::Item &item : items) {
-        if (!item.visible || *total >= MenuCaps::MaxTotalRows) continue;
-        if (item.isSeparator) {
-            separator = !out.isEmpty();
-            continue;
-        }
-        const QString text = appinfo::plain(item.label, kMaxRowChars);
-        if (text.isEmpty()) continue;
-        if (separator) out.append(QVariantMap{{QStringLiteral("separator"), true}});
-        separator = false;
-        ++*total;
-        QVariantMap row{{QStringLiteral("id"), QStringLiteral("m:%1").arg(item.id)},
-                        {QStringLiteral("text"), text},
-                        {QStringLiteral("enabled"), item.enabled},
-                        {QStringLiteral("check"), item.toggleType == QLatin1String("none") ? QString() : item.toggleType},
-                        {QStringLiteral("checked"), item.toggleState == 1},
-                        {QStringLiteral("icon"), item.iconName.contains(QLatin1Char('/')) ? QString() : item.iconName},
-                        {QStringLiteral("shortcut"), appinfo::plain(item.shortcut.value(0), 32)
-                             .replace(QStringLiteral("Control"), QStringLiteral("Ctrl"))}};
-        if (!item.enabled) row.insert(QStringLiteral("reason"), appinfo::plain(item.accessibleDesc, kMaxRowChars));
-        if (item.hasSubmenu && depth < MenuCaps::MaxMenuDepth && item.id != parentId) {
-            const QVariantList below = rowsBelow(item.id, depth + 1, total);
-            row.insert(QStringLiteral("submenu"), true);
-            row.insert(QStringLiteral("rows"), below);
-        }
-        out.append(row);
-    }
-    return out;
+    return menurows::below(*m_client->model(), m_titleIds.at(menu));
 }
 
 void AppMenuController::aboutToShow(int menu) {
@@ -211,26 +176,12 @@ bool AppMenuController::pressAppRow(const QString &id) {
     return taos::launchApp(program, args);
 }
 
-// Is there an enabled row with this id that leads nowhere further?
-static bool pressable(const QVariantList &rows, const QString &id) {
-    for (const QVariant &v : rows) {
-        const QVariantMap r = v.toMap();
-        if (r.value(QStringLiteral("submenu")).toBool()) {
-            if (r.value(QStringLiteral("enabled")).toBool() && pressable(r.value(QStringLiteral("rows")).toList(), id))
-                return true;
-        } else if (r.value(QStringLiteral("id")).toString() == id) {
-            return r.value(QStringLiteral("enabled")).toBool();
-        }
-    }
-    return false;
-}
-
 bool AppMenuController::press(int serial, const QString &id) {
     if (serial != m_serial || !targetStillFocused()) return false;
-    if (id.startsWith(QLatin1String("app."))) return pressable(appRows(), id) && pressAppRow(id);
+    if (id.startsWith(QLatin1String("app."))) return menurows::pressable(appRows(), id) && pressAppRow(id);
     if (!m_client) return false;
     bool there = false;
-    for (int i = 0; i < m_titleIds.size() && !there; ++i) there = pressable(rows(i), id);
+    for (int i = 0; i < m_titleIds.size() && !there; ++i) there = menurows::pressable(rows(i), id);
     if (!there) return false;
     // The window gets the keyboard back first: an edit command acts on what has it.
     m_windows->verb(QStringLiteral("focus"), m_uuid);
