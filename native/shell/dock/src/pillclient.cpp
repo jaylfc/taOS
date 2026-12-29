@@ -115,6 +115,7 @@ void PillClient::onLockedChanged(bool locked) {
 void PillClient::setLockedState(bool locked) {
     if (m_locked == locked) return;
     m_locked = locked;
+    m_copyFailed = false;
     if (locked) {
         // Drop the words at once: the filtered list from taos-pilld arrives a moment later.
         m_open = false;
@@ -134,6 +135,7 @@ bool PillClient::clearItem() {
     m_timer.clear();
     m_kind = QStringLiteral("rest");
     m_itemId.clear();
+    m_copyFailed = false;
     m_notifyId = 0;
     m_title.clear();
     m_body.clear();
@@ -164,6 +166,7 @@ void PillClient::applyItemsJson(const QString &json) {
     const QVariantList prevActions = m_actions;
     m_kind = kind;
     m_itemId = top.value(u"id"_s).toString();
+    if (m_itemId != prevId) m_copyFailed = false;  // it belongs to the code it happened to
     m_notifyId = quint32(top.value(u"notifyId"_s).toInteger(0));
     m_title = top.value(u"title"_s).toString();
     m_body = top.value(u"body"_s).toString();
@@ -306,6 +309,7 @@ void PillClient::copyCode(const QString &id) {
 void PillClient::copyDone(const QString &id, bool held) {
     m_copying = false;
     if (held) return call(u"ConsumeCode"_s, {id});
+    if (id != m_itemId) return;  // that code has left the pill
     m_copyFailed = true;
     emit changed();
 }

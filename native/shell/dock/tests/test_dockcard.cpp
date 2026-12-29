@@ -325,6 +325,50 @@ private slots:
         QCOMPARE(interactivity(), int(LayerShellQt::Window::KeyboardInteractivityNone));
     }
 
+    // Opened with the mouse, the dock holds the keyboard though nobody asked it to drive the dock with it.
+    void keys_on_a_mouse_opened_card_only_close_it() {
+        openCard();
+        focusDock();
+        QFile::remove(m_tmp.path() + u"/engine.log"_s);
+        QSignalSpy quick(m_dock.get(), &DockController::quickSettingsRequested);
+        QSignalSpy menu(m_dock.get(), &DockController::menuRequested);
+        for (const int k : {Qt::Key_Right, Qt::Key_Right, Qt::Key_Return, Qt::Key_End, Qt::Key_Space, Qt::Key_Menu, Qt::Key_A})
+            key(k);
+        QTest::qWait(150);
+        QCOMPARE(m_view->rootObject()->property("focusIndex").toInt(), -1);
+        QVERIFY(m_pill->cardShown());
+        QCOMPARE(quick.size() + menu.size(), 0);
+        QVERIFY2(log().isEmpty(), qPrintable(log()));
+        key(Qt::Key_Escape);
+        QTRY_VERIFY(!m_pill->cardShown());
+        QTRY_VERIFY(log().contains(u"focus 7"_s));
+    }
+
+    // "Could not copy" belongs to the code it happened to.
+    void a_failed_copy_does_not_label_the_next_code() {
+        focusElsewhere();
+        auto label = [this] {
+            QQuickItem *l = item(u"pillCodeLabel"_s);
+            return l ? l->property("text").toString() : QString();
+        };
+        m_store->ingestNotification(5, u"Messages"_s, u"Sign in"_s, u"Your login code is 135790"_s, {}, false);
+        QTRY_VERIFY(item(u"pillCodeCopy"_s));
+        QTest::qWait(30);
+        const QString first = m_pill->itemId();
+        click(u"pillCodeCopy"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(label(), u"Could not copy"_s, 3000);
+        m_store->closeNotification(5);
+        m_store->ingestNotification(6, u"Bank"_s, u"Sign in"_s, u"Your login code is 246801"_s, {}, false);
+        QTRY_VERIFY(!m_pill->itemId().isEmpty() && m_pill->itemId() != first && item(u"pillCodeCopy"_s));
+        QCOMPARE(label(), u"Code from Bank"_s);
+        click(u"pillCodeCopy"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(label(), u"Could not copy"_s, 3000);
+        m_store->setLocked(true);
+        QTRY_VERIFY(m_pill->locked() && !m_pill->copyFailed());
+        m_store->setLocked(false);
+        QTRY_VERIFY(!m_pill->locked());
+    }
+
     void copy_puts_the_code_on_the_clipboard_once_and_then_consumes_it() {
         const QString code = u"482913"_s;
         focusElsewhere();

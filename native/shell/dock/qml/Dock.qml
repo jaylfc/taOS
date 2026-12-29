@@ -61,7 +61,16 @@ Item {
             else root.focusIndex = -1
         }
     }
+    // A card opened with the mouse holds the keyboard (dockcard.h) only so that it can lose it: of its keys, only
+    // Escape does anything. Driving the dock with keys stays with Super+D.
+    readonly property bool cardHeld: typeof Pill !== "undefined" && Pill !== null && Pill.cardShown && !Dock.keyboardActive
+    onCardHeldChanged: if (cardHeld) forceActiveFocus()
     Keys.onPressed: (e) => {
+        if (cardHeld) {
+            if (e.key === Qt.Key_Escape) Pill.setOpen(false)
+            e.accepted = true
+            return
+        }
         var ctrl = e.modifiers & Qt.ControlModifier
         var back = Dock.vertical ? Qt.Key_Up : Qt.Key_Left
         var fwd = Dock.vertical ? Qt.Key_Down : Qt.Key_Right

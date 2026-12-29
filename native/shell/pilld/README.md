@@ -49,6 +49,8 @@ it refuses, which is what that check sees (read in KWin 6.3's source, not yet se
 between the controls. The position bar is one stop (`Left` from the first button): there `Left` and `Right` move
 ten seconds, `Home` goes to the start, `Enter` does nothing, `Tab` or `Down` moves on to the buttons, `Shift+Tab`
 leaves the card for the island before, and `Escape` closes the card.
+A card opened with the mouse holds the keyboard too (below), but of its keys only `Escape` does anything there:
+it closes the card. Until then, or until a window is clicked, typing reaches no window.
 
 A click on a window, the desktop or another island closes the card, and the click still does what it would have
 done. There is no catcher over the screen: while the card is open the dock surface may hold the keyboard, and
