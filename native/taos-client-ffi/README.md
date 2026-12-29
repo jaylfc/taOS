@@ -3,6 +3,21 @@
 The C ABI over `taos-client`, linked into `libtaosqt`. The contract, the list of operations and the error object are in
 [include/taos_client.h](include/taos_client.h); Qt code uses the wrappers in `native/qt/taosqt/api.h`.
 
+## Channels
+
+| op | args | result |
+|----|------|--------|
+| `channels.list` | none | `[{id, agent_name, type, config, enabled}]` |
+| `channels.kinds` | none | `[{id, name, difficulty, description, config_fields}]` |
+| `channels.live` | none | `[{platform, agent}]`, the connectors running now |
+| `channels.secret_names` | none | `[name]` (admin) |
+| `channels.secret_create` / `.secret_delete` | `name`, `value` / `name` | `null` (admin) |
+| `channels.add` | `agent`, `type`, `config` | `{id}`; replaces the agent's channel of that kind |
+| `channels.set_enabled` | `id`, `enabled` | `null` |
+| `channels.remove` | `agent`, `type` | `null` |
+
+`config` can hold what a person typed, so treat it as private.
+
 ## Providers and keys
 
 | Op | Arguments | Answer |
@@ -20,21 +35,6 @@ The C ABI over `taos-client`, linked into `libtaosqt`. The contract, the list of
 - `api_key_secret` is the secret's name. A field the controller did not send is `null`.
 
 Qt: `Taos::Providers` and `Taos::Secrets`.
-
-## Channels
-
-| op | args | result |
-|----|------|--------|
-| `channels.list` | none | `[{id, agent_name, type, config, enabled}]` |
-| `channels.kinds` | none | `[{id, name, difficulty, description, config_fields}]` |
-| `channels.live` | none | `[{platform, agent}]`, the connectors running now |
-| `channels.secret_names` | none | `[name]` (admin) |
-| `channels.secret_create` / `.secret_delete` | `name`, `value`, `agent` / `name` | `null` (admin) |
-| `channels.add` | `agent`, `type`, `config` | `{id}`; replaces the agent's channel of that kind |
-| `channels.set_enabled` | `id`, `enabled` | `null` |
-| `channels.remove` | `agent`, `type` | `null` |
-
-`config` can hold what a person typed, so treat it as private.
 
 ## File bytes
 

@@ -26,11 +26,7 @@ pub async fn run(c: &Client, op: &str, args: Value) -> Result<Value> {
         "channels.live" => to_value(&ch.live().await?),
         "channels.secret_names" => to_value(&ch.secret_names().await?),
         "channels.secret_create" => ch
-            .create_secret(
-                arg_str(&args, "name")?,
-                arg_str(&args, "value")?,
-                arg_str(&args, "agent")?,
-            )
+            .create_secret(arg_str(&args, "name")?, arg_str(&args, "value")?)
             .await
             .map(done),
         "channels.secret_delete" => ch.delete_secret(arg_str(&args, "name")?).await.map(done),

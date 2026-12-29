@@ -177,18 +177,18 @@ impl Channels {
         Ok(rows.into_iter().map(|r| r.name).collect())
     }
 
-    /// `POST /api/secrets` (admin): save a token for one agent. A name already
-    /// in use is [`Error::Conflict`](crate::Error::Conflict).
-    pub async fn create_secret(&self, name: &str, value: &str, agent: &str) -> Result<()> {
+    /// `POST /api/secrets` (admin): save a token. No agent is granted it: a
+    /// grant would let the agent's owner read it back, and the connectors read
+    /// it by name without one. A name already in use is [`Error::Conflict`](crate::Error::Conflict).
+    pub async fn create_secret(&self, name: &str, value: &str) -> Result<()> {
         if value.is_empty() {
             return Err(Error::InvalidInput("the token is empty".into()));
         }
         let body = serde_json::json!({
             "name": name,
             "value": value,
-            "category": "channel",
+            "category": "tokens",
             "description": "Added with a channel",
-            "agents": [agent],
         });
         let req = Req::post("/api/secrets").json_body(&body)?;
         self.client.send(&req.sensitive()).await.map(drop)

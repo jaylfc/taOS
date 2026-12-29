@@ -82,9 +82,9 @@ Reply *Channels::list() const { return m_c->call(u"channels.list"_s); }
 Reply *Channels::kinds() const { return m_c->call(u"channels.kinds"_s); }
 Reply *Channels::live() const { return m_c->call(u"channels.live"_s); }
 Reply *Channels::secretNames() const { return m_c->call(u"channels.secret_names"_s); }
-Reply *Channels::createSecret(const QString &name, const QString &value, const QString &agent) const
+Reply *Channels::createSecret(const QString &name, const QString &value) const
 {
-    return m_c->call(u"channels.secret_create"_s, {{u"name"_s, name}, {u"value"_s, value}, {u"agent"_s, agent}});
+    return m_c->call(u"channels.secret_create"_s, {{u"name"_s, name}, {u"value"_s, value}});
 }
 Reply *Channels::deleteSecret(const QString &name) const
 {

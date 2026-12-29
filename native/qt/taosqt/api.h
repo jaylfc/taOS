@@ -80,7 +80,7 @@ private:
 
 /// `/api/channels`, with the secret store for tokens (admin only). A token goes
 /// in and is never read back.
-class Channels
+class TAOSQT_EXPORT Channels
 {
 public:
     explicit Channels(Client *client) : m_c(client) {}
@@ -88,7 +88,7 @@ public:
     Reply *kinds() const;
     Reply *live() const;
     Reply *secretNames() const;
-    Reply *createSecret(const QString &name, const QString &value, const QString &agent) const;
+    Reply *createSecret(const QString &name, const QString &value) const;
     Reply *deleteSecret(const QString &name) const;
     Reply *add(const QString &agent, const QString &type, const QJsonObject &config) const;
     Reply *setEnabled(qint64 id, bool enabled) const;

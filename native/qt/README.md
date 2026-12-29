@@ -134,15 +134,15 @@ asks the account service and calls `Session::useBearerToken()`. No app changes.
   `graphite` theme (the person's theme from appearance.json, live), and `TaosWindow` with a connection banner). It becomes a
   binding to `native/shell/common`'s `Theme` once that library is merged.
 
+## Channels
+
+`Taos::Channels` (`taosqt/api.h`) wraps the `channels.*` ops of the C ABI. A token is only ever sent.
+
 ## Providers and keys
 
 `Taos::Providers` and `Taos::Secrets` (`taosqt/api.h`) wrap the `providers.*` and `secrets.*` ops of
 [taos-client-ffi](../taos-client-ffi/README.md). Keys are write only; an app clears its field and its string as soon as
 `Secrets::create` or `replace` has returned the Reply.
-
-## Channels
-
-`Taos::Channels` (`taosqt/api.h`) wraps the `channels.*` ops of the C ABI. A token is only ever sent.
 
 ## Not covered here
 

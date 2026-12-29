@@ -74,7 +74,7 @@ async fn every_change_uses_its_route_and_body() {
     mount(&server, "POST", "/api/channels/9/toggle", r#"{"status":"toggled","enabled":false}"#).await;
     mount(&server, "DELETE", "/api/channels/mira/web-chat", r#"{"status":"removed"}"#).await;
     let c = client.channels();
-    c.create_secret("channel-telegram-mira", TOKEN, "mira")
+    c.create_secret("channel-telegram-mira", TOKEN)
         .await
         .expect("secret");
     c.delete_secret("channel-telegram-mira").await.expect("delete secret");
@@ -88,8 +88,11 @@ async fn every_change_uses_its_route_and_body() {
     let body: serde_json::Value = serde_json::from_slice(&sent[0].body).expect("json");
     assert!(body["value"] == TOKEN, "the token was not sent");
     assert_eq!(body["name"], "channel-telegram-mira");
-    assert_eq!(body["category"], "channel");
-    assert_eq!(body["agents"], serde_json::json!(["mira"]));
+    assert_eq!(body["category"], "tokens");
+    assert!(
+        body.get("agents").is_none(),
+        "a grant lets the agent's owner read the token back"
+    );
     let toggle = find(&server, "POST", "/api/channels/9/toggle").await;
     assert_eq!(toggle[0].body, br#"{"enabled":false}"#);
 }
@@ -106,9 +109,9 @@ async fn a_refused_token_leaves_no_server_text_and_bad_names_stay_home() {
         .mount(&server)
         .await;
     let c = client.channels();
-    let refused = c.create_secret("n", TOKEN, "mira").await.expect_err("refused");
+    let refused = c.create_secret("n", TOKEN).await.expect_err("refused");
     let said = format!("{refused} {refused:?}");
     assert!(!said.contains(TOKEN), "the token came back in an error");
     assert!(matches!(c.remove("..", "email").await, Err(Error::InvalidInput(_))));
-    assert!(matches!(c.create_secret("n", "", "mira").await, Err(Error::InvalidInput(_))));
+    assert!(matches!(c.create_secret("n", "").await, Err(Error::InvalidInput(_))));
 }
