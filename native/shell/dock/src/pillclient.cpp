@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "pillclient.h"
 
-#include <algorithm>
 #include <QClipboard>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
@@ -166,9 +165,7 @@ void PillClient::applyItemsJson(const QString &json) {
                                      {u"role"_s, ao.value(u"role"_s).toString()}};
         }
     }
-    // The approving answer stands last, where the face paints it; the others keep their order.
-    std::stable_partition(m_actions.begin(), m_actions.end(),
-                          [](const QVariant &a) { return a.toMap().value(u"role"_s).toString() != u"primary"_s; });
+    primaryLast(m_actions);
     if (m_itemId != prevId || m_notifyId != prevNotifyId || m_title != prevTitle || m_body != prevBody || m_actions != prevActions) {
         m_itemChangedTimer.restart();
     }
