@@ -38,6 +38,7 @@ def _run_join_in_place(
     incus_address: str | None,
     replace_incus_listener: bool,
     enroll_incus: bool = True,
+    incus_project: str | None = None,
 ) -> None:
     """Join this machine as a worker in place (no worker LXC).
 
@@ -59,6 +60,8 @@ def _run_join_in_place(
         kwargs["replace_incus_listener"] = True
     if not enroll_incus:
         kwargs["enroll_incus"] = False
+    if incus_project is not None:
+        kwargs["incus_project"] = incus_project
     try:
         asyncio.run(run_join_in_place_daemon(controller, name, **kwargs))
     except KeyboardInterrupt:
@@ -117,6 +120,12 @@ def main():
         "incus configuration alone and skip the incus remote enrollment",
     )
     parser.add_argument(
+        "--incus-project",
+        default=None,
+        help="join-in-place only: the incus project the controller's trust key "
+        "is limited to (created if missing; default taos)",
+    )
+    parser.add_argument(
         "--pair-only",
         action="store_true",
         help="Pair with the controller in the foreground (prints the PIN), "
@@ -132,7 +141,7 @@ def main():
         _run_join_in_place(
             args.controller, args.name, args.incus_port,
             args.incus_address, args.replace_incus_listener,
-            not args.no_incus_enroll,
+            not args.no_incus_enroll, args.incus_project,
         )
         return
 

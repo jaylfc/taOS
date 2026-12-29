@@ -86,6 +86,12 @@ async def remote_list_instances(remote: str) -> list[dict]:
     code, output = await _run_readonly([
         "incus", "list", f"{remote}:", "--all-projects", "--format=json",
     ])
+    if code != 0 and "Certificate is restricted" in output:
+        # A project-limited key may not ask for all projects: list the
+        # remote's own project, the only one it can see.
+        code, output = await _run_readonly(
+            ["incus", "list", f"{remote}:", "--format=json"],
+        )
     if code != 0:
         raise RemoteInstancesError(f"incus list {remote}: failed: {output[:200]}")
     try:
@@ -136,9 +142,9 @@ async def list_worker_instances(cluster, config, name: str) -> dict:
     ``managed`` is an ADVISORY name match against the taOS container records,
     not proof of ownership: verify before adopting an instance (tsk-kealrh
     13120 item 4). 409 means only "no enrolled remote", not "join-in-place":
-    the join-in-place installer skips incus enrolment by default
-    (``--no-incus-enroll`` unless ``TAOS_INCUS_ENROLL=1``), so such a worker
-    has no remote until tsk-yqnv6q (root helper) lands.
+    the join-in-place installer enrols incus only when run with
+    ``TAOS_INCUS_ENROLL=1``, and a worker enrolled that way shows only the
+    instances in its taOS project.
     """
     if not cluster.get_worker(name):
         return {"error": f"Worker '{name}' not found", "status": 404}
