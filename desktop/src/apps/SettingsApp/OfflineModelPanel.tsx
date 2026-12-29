@@ -2,48 +2,9 @@ import { useState, useEffect, useRef } from "react";
 import { AlertCircle } from "lucide-react";
 import { Button, Card, Label, Switch } from "@/components/ui";
 import { withCsrf } from "@/lib/csrf";
+import { formatSize, isPending, PLAIN_ERROR, POLL_MS, type OfflineModelData, type PanelError } from "./offline-model-types";
 
-interface OfflineModelData {
-  available: boolean;
-  enabled: boolean;
-  running: boolean;
-  healthy: boolean;
-  model: string;
-  licence: string;
-  licence_version?: string;
-  licence_accepted?: boolean;
-  model_id?: string;
-  sha256?: string;
-  licence_note: string;
-  performance_note: string;
-  /** Background start job: idle, starting, downloading or failed. */
-  state?: "idle" | "starting" | "downloading" | "failed";
-  /** Percent downloaded, or null/absent when unknown (indeterminate). */
-  progress?: number | null;
-  size_bytes?: number | null;
-  start_error?: { message: string; details: string } | null;
-}
-
-/** How often the panel re-reads status while a start is running. */
-export const POLL_MS = 1500;
-
-const PLAIN_ERROR =
-  "taOS could not finish setting up the model. Try again, or open Settings > Updates to repair.";
-
-interface PanelError {
-  message: string;
-  details?: string;
-}
-
-function formatSize(bytes?: number | null): string {
-  if (!bytes || bytes <= 0) return "";
-  const gb = bytes / 1e9;
-  return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
-}
-
-function isPending(state?: string): boolean {
-  return state === "starting" || state === "downloading";
-}
+export { POLL_MS };
 
 /** Settings -> Offline model (LFM3 1.7B on-device).
  *
