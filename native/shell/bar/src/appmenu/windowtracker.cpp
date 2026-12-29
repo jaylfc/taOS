@@ -36,6 +36,7 @@ void WindowTracker::forget() {
     if (!m_known) return;
     m_known = false;
     m_windows.clear();
+    m_desktops.clear();
     emit changed();
 }
 
@@ -55,6 +56,7 @@ void WindowTracker::refresh() {
             return;
         }
         m_windows = list;
+        m_desktops = parseDesktops(r.value().toUtf8());
         m_known = true;
         emit changed();
     });
@@ -83,6 +85,19 @@ QList<TrackedWindow> WindowTracker::parse(const QByteArray &json, bool *ok) {
         w.isPrivate = o.value(QStringLiteral("private")).toBool() || o.value(QStringLiteral("no_capture")).toBool();
         out.append(w);
         if (out.size() >= kMaxWindows) break;
+    }
+    return out;
+}
+
+// The bridge's "spaces": the virtual desktops, in their order. Read only after parse() took the whole answer.
+QList<TrackedDesktop> WindowTracker::parseDesktops(const QByteArray &json) {
+    QList<TrackedDesktop> out;
+    const QJsonArray list = QJsonDocument::fromJson(json).object().value(QStringLiteral("spaces")).toArray();
+    for (const QJsonValue &v : list) {
+        const QJsonObject o = v.toObject();
+        const TrackedDesktop d{o.value(QStringLiteral("id")).toString().left(128),
+                               o.value(QStringLiteral("name")).toString().left(128)};
+        if (!d.id.isEmpty()) out.append(d);
     }
     return out;
 }

@@ -11,6 +11,7 @@ class StatusIcons;
 class BarManager;
 class MenuHost;
 class MenuRegistrar;
+class PlasmaWindows;
 class WindowTracker;
 namespace Taos::Pairing { class LockWatch; }
 
@@ -33,6 +34,7 @@ private:
     BarManager *m_bars = nullptr;
     std::unique_ptr<WindowTracker> m_windows;
     std::unique_ptr<MenuRegistrar> m_registrar;
+    std::unique_ptr<PlasmaWindows> m_actions;  // before m_menu: it outlives it
     std::unique_ptr<AppMenuController> m_menu;
     std::unique_ptr<StatusIcons> m_status;
     std::unique_ptr<BarPrefs> m_prefs;

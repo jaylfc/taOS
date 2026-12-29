@@ -22,5 +22,7 @@ Wayland protocols vendored in `protocols/` (XML with their licence headers intac
 generated from them at build time with `wayland-scanner`): `ext-foreign-toplevel-list-v1`,
 `ext-image-capture-source-v1` and `ext-image-copy-capture-v1`, from wayland-protocols (MIT licence);
 `blur.xml` (`org_kde_kwin_blur_manager`) and `contrast.xml` (`org_kde_kwin_contrast_manager`), from
-KDE `plasma-wayland-protocols` (LGPL-2.1-or-later).
+KDE `plasma-wayland-protocols` (LGPL-2.1-or-later);
+`plasma-window-management.xml` (`org_kde_plasma_window_management`), from KDE `plasma-wayland-protocols`
+1.17.0 (LGPL-2.1-or-later), used by `taos-bar` for its Window menu.
 `taos-overview` and `taos_common` also link libwayland-client (MIT).

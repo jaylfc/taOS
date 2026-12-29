@@ -67,7 +67,7 @@ Item {
                                    : modelData.check === "radio" ? Accessible.RadioButton
                                    : modelData.check ? Accessible.CheckBox : Accessible.MenuItem
                     Accessible.name: separator ? "" : modelData.text
-                    Accessible.description: [reason, modelData.shortcut || "", modelData.submenu ? qsTr("submenu") : ""]
+                    Accessible.description: [separator || usable ? "" : qsTr("unavailable"), reason, modelData.shortcut || "", modelData.submenu ? qsTr("submenu") : ""]
                                                 .filter(s => s).join(", ")
                     Accessible.checkable: !!modelData.check
                     Accessible.checked: modelData.checked === true
