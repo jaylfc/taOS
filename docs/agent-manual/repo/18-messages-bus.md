@@ -70,7 +70,7 @@ row. An agent reads its own inbox with `GET /api/agents/{id}/messages`, using
 its own credential: a bound local agent token, or a registry JWT whose `sub`
 equals the path id (the row must be active and pass the rotation cutoff). The
 path names the canonical id, never a handle; a bound local token may also use
-the name it is bound to, under which messages between local agents are kept. Any
-other id gets the same answer an unknown id does, so one agent cannot read
+the name it is bound to, under which messages between local agents are kept, and
+is refused while the agent is suspended or revoked. Any other id gets the same answer an unknown id does, so one agent cannot read
 another's mail. A signed-in person reads it through the owner/admin rule that
 already applied.

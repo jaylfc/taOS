@@ -7,7 +7,8 @@ Identity comes from the credential, never from the request body:
 
 - a bound local agent token (``request.state.agent_name``): the configured name
   it is bound to, or that agent's canonical id; else the same answer an unknown
-  id gets;
+  id gets. The token outlives a suspension, so the agent's registry row must be
+  active;
 - a registry JWT: ``check_agent_identity`` verifies the signature, the active
   row and the rotation cutoff and returns the token's canonical id; the path
   must equal it, else the same answer an unknown id gets;
@@ -22,12 +23,34 @@ from __future__ import annotations
 
 from fastapi import HTTPException, Request
 
+from tinyagentos.agent_db import find_agent
 from tinyagentos.auth_context import (
     CurrentUser,
     agent_bound_name,
     require_agent_owner_or_admin,
     resolve_agent_record,
 )
+
+
+async def _bound_agent_is_active(request: Request, bound: str) -> bool:
+    """False when the registry row behind a bound local token is not active.
+
+    Suspending or revoking an agent leaves its local token bound. A configured
+    agent that was never registered has no such state and keeps its inbox; one
+    whose row cannot be read is refused.
+    """
+    agent = find_agent(getattr(request.app.state, "config", None), bound)
+    canonical = agent.get("registry_canonical_id") if agent else bound
+    if not canonical:
+        return True
+    registry = getattr(request.app.state, "agent_registry", None)
+    try:
+        row = await registry.get(canonical) if registry is not None else None
+    except RuntimeError:  # store not initialised
+        return False
+    if row is None:
+        return agent is None
+    return row.get("status") == "active"
 
 
 async def require_agent_messages_read(request: Request, name: str) -> None:
@@ -51,6 +74,8 @@ async def require_agent_messages_read(request: Request, name: str) -> None:
     except Exception:  # noqa: BLE001 - a refused token is "not an agent JWT"
         jwt_canonical = None
 
+    if bound and not await _bound_agent_is_active(request, bound):
+        raise HTTPException(status_code=403, detail="forbidden")
     if bound and name == bound:
         # The controller bound this token to that configured name, and local
         # messages are stored under it: the agent's own inbox.

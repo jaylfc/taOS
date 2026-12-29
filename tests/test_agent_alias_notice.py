@@ -389,6 +389,32 @@ async def test_revoked_agent_read_is_refused(client, app):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["suspended", "revoked"])
+@pytest.mark.parametrize("path", ["name", "canonical"])
+async def test_a_bound_token_of_a_withdrawn_agent_reads_nothing(client, app, status, path):
+    """The local token stays bound when the agent is suspended or revoked."""
+    cid = (await _register(client, "@helper"))["canonical_id"]
+    app.state.config.agents.append(
+        {"name": "helper", "host": "", "registry_canonical_id": cid})
+    await app.state.agent_messages.send(
+        from_agent="someone", to_agent="helper", message="for the helper")
+    token = _bound_local_token(app, "helper")
+    url = f"/api/agents/{'helper' if path == 'name' else cid}/messages"
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test",
+        headers={"Authorization": f"Bearer {token}"},
+    ) as bare:
+        before = await bare.get(url)
+        assert before.status_code == 200, before.text
+        await app.state.agent_registry.set_status(cid, status)
+        after = await bare.get(url)
+        assert after.status_code == 403 and "for the helper" not in after.text
+        if status == "suspended":
+            await app.state.agent_registry.set_status(cid, "active")
+            assert (await bare.get(url)).status_code == 200
+
+
+@pytest.mark.asyncio
 async def test_post_stays_as_it_is(client, app):
     """POST /api/agents/{name}/messages is unchanged: an admin may still post."""
     rec = await _register(client, "@old")

@@ -1283,8 +1283,11 @@ agent's `agent_messages` inbox and to the owner's stream channel
 owner still writes only the agent inbox row (the event is private). The read path
 is `GET /api/agents/{id}/messages`, which an agent may call with its own
 credential: a bound local agent token, or a registry JWT whose `sub` equals the
-path id (the row must be active and pass the rotation cutoff). An agent names its
-canonical id there, never a name or handle. Any other id gets
+path id (the row must be active and pass the rotation cutoff). With a registry
+JWT an agent names its canonical id there, never a name or handle. A bound local
+token may also use the configured name it is bound to, under which messages
+between local agents are kept; it is refused while the agent is suspended or
+revoked. Any other id gets
 the same answer an unknown id does, so one agent cannot read another's mail. The
 agent therefore adopts its new alias by reading its own inbox; the payload
 carries `canonical_id`, `old_handle` and `new_handle`. A display-name change
