@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import Taos.Apps 1.0
 
 // The one place an address is typed: pointing at a memory service on another computer.
-Sheet {
+FormSheet {
     id: root
     objectName: "serviceSheet"
     property var engine

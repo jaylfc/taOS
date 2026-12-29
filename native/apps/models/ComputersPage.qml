@@ -374,7 +374,7 @@ Rectangle {
         }
     }
 
-    Sheet {
+    FormSheet {
         id: deleteModelSheet
         objectName: "deleteModelSheet"
         property var target: ({})

@@ -278,6 +278,44 @@ Reply *Files::download(const QString &location, const QString &path, const QStri
     return m_c->call(u"files.download"_s,
                      {{u"location"_s, location}, {u"path"_s, path}, {u"dest"_s, dest}, {u"overwrite"_s, overwrite}});
 }
+Reply *Calendar::calendars() const { return m_c->call(u"calendar.calendars"_s); }
+Reply *Calendar::createCalendar(const QJsonObject &body) const
+{
+    return m_c->call(u"calendar.create_calendar"_s, {{u"body"_s, body}});
+}
+Reply *Calendar::events(const QString &start, const QString &end) const
+{
+    return m_c->call(u"calendar.events"_s, {{u"start"_s, start}, {u"end"_s, end}});
+}
+Reply *Calendar::event(const QString &id) const { return m_c->call(u"calendar.event"_s, {{u"id"_s, id}}); }
+Reply *Calendar::createEvent(const QJsonObject &body) const
+{
+    return m_c->call(u"calendar.create_event"_s, {{u"body"_s, body}});
+}
+Reply *Calendar::updateEvent(const QString &id, const QJsonObject &body) const
+{
+    return m_c->call(u"calendar.update_event"_s, {{u"id"_s, id}, {u"body"_s, body}});
+}
+Reply *Calendar::moveEvent(const QString &id, const QJsonObject &body) const
+{
+    return m_c->call(u"calendar.move_event"_s, {{u"id"_s, id}, {u"body"_s, body}});
+}
+Reply *Calendar::deleteEvent(const QString &id, const QString &occurrence, qint64 version) const
+{
+    QJsonObject args{{u"id"_s, id}};
+    if (!occurrence.isEmpty())
+        args.insert(u"occurrence"_s, occurrence);
+    if (version > 0)
+        args.insert(u"version"_s, version);
+    return m_c->call(u"calendar.delete_event"_s, args);
+}
+Reply *Calendar::restoreEvent(const QString &id, const QString &occurrence) const
+{
+    QJsonObject args{{u"id"_s, id}};
+    if (!occurrence.isEmpty())
+        args.insert(u"occurrence"_s, occurrence);
+    return m_c->call(u"calendar.restore_event"_s, args);
+}
 Reply *Files::downloadPath(const QString &apiPath, const QString &dest, bool overwrite) const
 {
     return m_c->call(u"http.download"_s, {{u"path"_s, apiPath}, {u"dest"_s, dest}, {u"overwrite"_s, overwrite}});

@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import Taos.Apps 1.0
 
 // Choosing the model memory uses, from those the providers list.
-Sheet {
+FormSheet {
     id: root
     objectName: "modelSheet"
     property var engine
