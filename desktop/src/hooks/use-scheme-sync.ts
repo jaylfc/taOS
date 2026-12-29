@@ -6,6 +6,9 @@ import { useThemeStore } from "@/stores/theme-store";
 
 type Scheme = "light" | "dark";
 
+/** The pauses before a save that failed is sent again. */
+const AGAIN_MS = [1000, 5000, 25000];
+
 /** What is known at start. Until both are in, the page's scheme is only the
  *  dark it boots with, and says nothing about the person's desktop. */
 export const useSchemeKnown = create<{
@@ -25,13 +28,26 @@ export function useSchemeSync(ready: boolean) {
   }, [ready]);
   useEffect(() => {
     if (!ready || !themeKnown || stored === undefined || scheme === stored) return;
-    fetch("/api/desktop/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ wallpaperScheme: scheme }),
-    }).then(
-      (r) => { if (r.ok) useSchemeKnown.setState({ stored: scheme }); },
-      () => {},
-    );
+    let dropped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tell = async (tries: number) => {
+      const ok = await fetch("/api/desktop/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ wallpaperScheme: scheme }),
+      }).then((r) => r.ok, () => false);
+      // signed out meanwhile: nothing is known any more
+      if (ok && useSchemeKnown.getState().stored !== undefined) {
+        useSchemeKnown.setState({ stored: scheme });
+      } else if (!ok && !dropped && tries < AGAIN_MS.length) {
+        timer = setTimeout(() => void tell(tries + 1), AGAIN_MS[tries]);
+      }
+    };
+    void tell(0);
+    // another scheme, or no session: this one is not sent again
+    return () => {
+      dropped = true;
+      clearTimeout(timer);
+    };
   }, [ready, themeKnown, stored, scheme]);
 }

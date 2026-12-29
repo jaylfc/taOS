@@ -10,6 +10,7 @@ files on disk.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import re
@@ -208,7 +209,8 @@ async def dress(request, page: str) -> str:
     """Put the chosen picture on a rendered lock screen."""
     try:
         settings = await request.app.state.desktop_settings.get_settings("user")
-        style = style_for(settings)
+        # it lists the picture folders: not on the event loop
+        style = await asyncio.to_thread(style_for, settings)
     except Exception:
         # Signing in matters more than the picture: keep the plain screen.
         logger.warning("lock screen picture unavailable", exc_info=True)

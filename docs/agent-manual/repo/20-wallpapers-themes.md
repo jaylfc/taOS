@@ -48,7 +48,8 @@ An agent does the same with an administrator session:
 `PUT /api/desktop/settings` with any of `wallpaper` (an id above),
 `wallpaperScheme` (`dark` or `light`; the web desktop sends it at start and on
 a theme change, when the controller holds the other one), `lockOwn` (true or false) and `lockWallpaper` (an id).
-`GET /api/desktop/settings` reads them back. A running desktop takes a change the
+A save changes only the fields it names, also when another save runs at the
+same moment. `GET /api/desktop/settings` reads them back. A running desktop takes a change the
 next time it loads.
 
 - The lock screen here is the device's own screen (`/auth/login` on the console of

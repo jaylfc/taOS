@@ -15,7 +15,7 @@ const MODES = [
 ] as const;
 
 export function LockPictureChoice() {
-  const { own, wallpaper, problem, unread, load, save } = useLockPictureStore();
+  const { own, wallpaper, loaded, problem, unread, load, save } = useLockPictureStore();
   const desktop = useThemeStore((s) => s.wallpaperId);
   const getWallpapers = useThemeStore((s) => s.getWallpapers);
   useEffect(() => { void load(); }, [load]);
@@ -46,7 +46,7 @@ export function LockPictureChoice() {
       {plainScreen && <Problem role="status">The lock screen cannot show this wallpaper and keeps its plain background.</Problem>}
       <GroupCard>
         <Row title="Lock screen picture" hint="Shown on this device's own lock screen.">
-          <Segmented label="Lock screen picture" options={[...MODES]} value={own ? "own" : "same"} onPick={setMode} />
+          <Segmented label="Lock screen picture" options={[...MODES]} value={own ? "own" : "same"} onPick={setMode} disabled={!loaded} />
         </Row>
       </GroupCard>
       {own && (

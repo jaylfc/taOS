@@ -24,6 +24,15 @@
 - Fjord and Dune are now listed as "without the name", and the first Flow, Mesh
   and Terrain pictures as "(earlier)". Your present wallpaper does not change and
   nothing was removed.
+- Known limitations:
+  - The PIN keypad covers part of the name while it is open.
+  - The agent list still reaches into the name where there is no room for one card
+    above it: Graphite and Classic on very wide screens (3840x1200), 1024x600
+    panels, and phones about 640 px tall (by a few pixels).
+  - On phones narrower than 514 px the keyboard's keys are narrower than 44 px
+    (31 px at 360 px wide); their height is unchanged.
+  - The sign-in card seen from other computers has no picture.
+  - Animated wallpapers and pictures from the web are not drawn on the lock screen.
 
 ### Fixed
 
@@ -31,15 +40,7 @@
   All keys now fit screens from 360 px wide.
 - The lock screen kept the light picture when the desktop had since gone dark
   (follow the day, or another device).
-
-### Known limitations
-
-- The PIN keypad covers part of the name while it is open.
-- The agent list still reaches into the name where there is no room for one card
-  above it: Graphite and Classic on very wide screens (3840x1200), 1024x600
-  panels, and phones about 640 px tall (by a few pixels).
-- On phones narrower than 514 px the keyboard's keys are narrower than 44 px
-  (31 px at 360 px wide); their height is unchanged.
-
-- The sign-in card seen from other computers has no picture.
-- Animated wallpapers and pictures from the web are not drawn on the lock screen.
+- A change to the lock screen picture could be lost or written over: its controls
+  now wait until the choice has been read, saves go one after another, and two
+  saves of the desktop settings at the same moment keep both.
+- A light or dark change the controller did not take is sent again.

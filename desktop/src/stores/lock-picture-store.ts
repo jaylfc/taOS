@@ -18,8 +18,12 @@ interface LockPictureStore extends Choice {
 
 const URL = "/api/desktop/settings";
 const NOT_SAVED = "The lock screen picture was not saved. Try again.";
-// The last change wins: an older save that fails late must not undo a newer one.
+// Saves go one after another, so the last choice is also the last written.
+let queue: Promise<void> = Promise.resolve();
 let changes = 0;
+let pending = 0;
+// What the controller is known to hold: where a failed save goes back to.
+let confirmed: Choice = { own: false, wallpaper: "" };
 
 export const useLockPictureStore = create<LockPictureStore>((set, get) => ({
   own: false,
@@ -29,15 +33,20 @@ export const useLockPictureStore = create<LockPictureStore>((set, get) => ({
   unread: false,
 
   async load() {
+    // what is still on its way is read back, not the row before it
+    if (pending) await queue;
     const before = changes;
     try {
       const res = await fetch(URL);
       if (!res.ok) throw new Error(String(res.status));
       const data = await res.json();
       if (before !== changes) return;
-      set({
+      confirmed = {
         own: data?.lockOwn === true,
         wallpaper: typeof data?.lockWallpaper === "string" ? data.lockWallpaper : "",
+      };
+      set({
+        ...confirmed,
         loaded: true,
         problem: null,
         unread: false,
@@ -47,22 +56,25 @@ export const useLockPictureStore = create<LockPictureStore>((set, get) => ({
     }
   },
 
-  async save(patch) {
+  save(patch) {
+    // before the first read, the defaults on the page would replace what is saved
+    if (!get().loaded) return Promise.resolve();
     const mine = ++changes;
-    const before = { own: get().own, wallpaper: get().wallpaper };
-    const next = { ...before, ...patch };
+    const next = { own: get().own, wallpaper: get().wallpaper, ...patch };
     set({ ...next, problem: null, unread: false });
-    let saved = false;
-    try {
-      const res = await fetch(URL, {
+    pending++;
+    queue = queue.then(async () => {
+      const saved = await fetch(URL, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ lockOwn: next.own, lockWallpaper: next.wallpaper }),
-      });
-      saved = res.ok;
-    } catch {
-      /* told below */
-    }
-    if (!saved && mine === changes) set({ ...before, problem: NOT_SAVED });
+        // a request that never answers must not hold up the ones behind it
+        signal: AbortSignal.timeout(20_000),
+      }).then((r) => r.ok, () => false);
+      if (saved) confirmed = next;
+      else if (mine === changes) set({ ...confirmed, problem: NOT_SAVED });
+      pending--;
+    });
+    return queue;
   },
 }));

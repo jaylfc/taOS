@@ -62,3 +62,64 @@ it.each([
   await restoreActiveTheme();
   expect(useSchemeKnown.getState().themeKnown).toBe(true);
 });
+
+describe("a change the controller did not take", () => {
+  const answers: boolean[] = [];
+  beforeEach(() => {
+    vi.useFakeTimers();
+    answers.length = 0;
+    vi.stubGlobal("fetch", vi.fn(async (_: unknown, init?: RequestInit) => {
+      puts.push(JSON.parse(String(init?.body)));
+      return new Response("{}", { status: (answers.shift() ?? false) ? 200 : 500 });
+    }));
+  });
+  afterEach(() => vi.useRealTimers());
+  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  it("is sent again, a few times, further apart, then left", async () => {
+    renderHook(() => useSchemeSync(true));
+    await known("light");
+    expect(puts).toHaveLength(1);
+    await wait(1000);
+    expect(puts).toHaveLength(2);
+    await wait(3000);
+    expect(puts).toHaveLength(2);
+    await wait(2000);
+    expect(puts).toHaveLength(3);
+    await wait(120_000);
+    expect(puts).toHaveLength(4);
+  });
+
+  it("stops once it is taken", async () => {
+    answers.push(false, true);
+    renderHook(() => useSchemeSync(true));
+    await known("light");
+    await wait(120_000);
+    expect(puts).toHaveLength(2);
+    expect(useSchemeKnown.getState().stored).toBe("dark");
+  });
+
+  it("is dropped when the scheme changes or the session ends", async () => {
+    const view = renderHook(({ ready }) => useSchemeSync(ready), { initialProps: { ready: true } });
+    await known("light");
+    await act(async () => useThemeStore.setState({ scheme: "light" }));
+    await wait(120_000);
+    expect(puts).toHaveLength(1);
+    await act(async () => useThemeStore.setState({ scheme: "dark" }));
+    expect(puts).toHaveLength(2);
+    view.rerender({ ready: false });
+    await wait(120_000);
+    expect(puts).toHaveLength(2);
+  });
+});
+
+it("is not sure of the theme again while a new restore is reading it", async () => {
+  useSchemeKnown.setState({ themeKnown: true });
+  let answer!: (r: Response) => void;
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((done) => { answer = done; })));
+  const restore = restoreActiveTheme();
+  expect(useSchemeKnown.getState().themeKnown).toBe(false);
+  answer(new Response("", { status: 500 }));
+  await restore;
+  expect(useSchemeKnown.getState().themeKnown).toBe(true);
+});

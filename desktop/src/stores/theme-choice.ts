@@ -89,11 +89,16 @@ function undoTo(prior: ThemeConfig | null) {
   };
 }
 
+// only the newest restore says the theme is on the page
+let _restore = 0;
+
 // Re-apply the persisted active theme at app boot. Best-effort: any failure
 // (network, unreadable pref, unknown theme) leaves what is on the page. A pref
 // that reads fine and names nothing means the person never chose: they get
 // Graphite dark, and nothing is written for them.
 export async function restoreActiveTheme(): Promise<void> {
+  const reading = ++_restore;
+  useSchemeKnown.setState({ themeKnown: false });
   // a theme chosen while this reads is newer than what is read
   const asked = _choice;
   try {
@@ -134,7 +139,7 @@ export async function restoreActiveTheme(): Promise<void> {
     // best-effort: ignore
   } finally {
     // read or not, what the page shows now is the person's desktop
-    useSchemeKnown.setState({ themeKnown: true });
+    if (reading === _restore) useSchemeKnown.setState({ themeKnown: true });
   }
 }
 

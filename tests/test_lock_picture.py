@@ -106,7 +106,8 @@ async def test_lock_screen_shows_the_desktop_picture_name_included(app, owner):
 @pytest.mark.asyncio
 async def test_light_desktop_gives_the_light_picture(app, owner):
     await _save(owner, wallpaper="dune-taos", wallpaperScheme="light")
-    assert all("/light-" in p for p in _pictures(await _page(app)))
+    pictures = _pictures(await _page(app))
+    assert pictures and all("/light-" in p for p in pictures)
 
 
 @pytest.mark.asyncio
