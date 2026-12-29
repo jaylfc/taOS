@@ -100,10 +100,10 @@ pub struct Live {
 }
 
 /// Only the connectors: the status answer also maps secret names to agents,
-/// and that part is not kept.
+/// and that part is not kept. An answer without the connectors is an error, not
+/// "nothing runs": the two mean different things to a person.
 #[derive(Deserialize)]
 struct HubStatus {
-    #[serde(default)]
     connectors: std::collections::BTreeMap<String, Live>,
 }
 

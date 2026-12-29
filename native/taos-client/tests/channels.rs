@@ -66,6 +66,13 @@ async fn answers_parse_and_nothing_dumps_a_config_value() {
 }
 
 #[tokio::test]
+async fn an_answer_without_connectors_is_not_read_as_nothing_running() {
+    let (server, client) = signed_in().await;
+    mount(&server, "GET", "/api/channel-hub/status", r#"{"adapters":{}}"#).await;
+    assert!(matches!(client.channels().live().await, Err(Error::Decode { .. })));
+}
+
+#[tokio::test]
 async fn every_change_uses_its_route_and_body() {
     let (server, client) = signed_in().await;
     mount(&server, "POST", "/api/secrets", r#"{"id":2,"status":"created"}"#).await;
