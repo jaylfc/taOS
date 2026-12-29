@@ -123,8 +123,10 @@ Item {
             Rectangle {
                 objectName: "metricAgentsBadge"
                 visible: mf.waiting > 0 && (mf.vertical || Dock.agentsCompact)
-                anchors.horizontalCenter: parent.right
-                anchors.verticalCenter: parent.top
+                anchors.right: parent.right   // a longer number grows inwards, clear of the amber ring
+                anchors.rightMargin: -4
+                anchors.top: parent.top
+                anchors.topMargin: -5
                 width: Math.max(height, badgeText.implicitWidth + 6)
                 height: badgeText.implicitHeight
                 radius: height / 2
@@ -133,7 +135,7 @@ Item {
                     id: badgeText
                     objectName: "metricAgentsBadgeText"
                     anchors.centerIn: parent
-                    text: String(mf.waiting)
+                    text: mf.waiting > 9 ? "9+" : String(mf.waiting)
                     textFormat: Text.PlainText
                     color: Theme.attentionText
                     font.family: Theme.fontStack

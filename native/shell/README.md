@@ -1139,7 +1139,7 @@ Tests: `test_quicksettings` (the real `QuickSettings.qml` over fake NetworkManag
 
 A click on the agents island (`dock/qml/AgentsPanel.qml`) shows who is there, instead of opening the Agents app; the
 panel's **Open Agents** button does that. While an agent waits for your answer the island turns amber and says how many
-wait; on a side dock (or when the island is folded to its icon) the number is a badge on the icon. In taskbar mode there
+wait; on a side dock (or when the island is folded to its icon) the number is a badge on the icon (above nine: 9+). In taskbar mode there
 is no island and no panel: the command below opens the Agents app.
 
 * **Lines:** one per agent: mark, name, state in words and, for a working agent, the kind of its last recorded step

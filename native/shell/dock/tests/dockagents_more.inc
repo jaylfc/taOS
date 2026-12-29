@@ -94,6 +94,21 @@ void DockAgents::aSideDockShowsHowManyWait() {
             QVERIFY2(i.contains(b), what.constData());
             QCOMPARE(inDock(u"metricAgentsBadgeText"_s)->property("text").toString(), u"1"_s);
         }
+    // Twelve wait: the badge stays small and inside the smallest island.
+    QJsonObject many = usualMoods();
+    for (int i = 0; i < 11; ++i) many[u"waiter%1"_s.arg(i)] = u"needs_you"_s;
+    fake.config({{"moods", many}});
+    metrics->pollController();
+    for (const QByteArray pos : {"left", "right"}) {
+        setConfigFile("\"position\":\"" + pos + "\",\"size\":24");
+        dock->settings()->reload();
+        QTRY_VERIFY(inDock(u"metricAgentsBadgeText"_s));
+        QTRY_COMPARE(inDock(u"metricAgentsBadgeText"_s)->property("text").toString(), u"9+"_s);
+        QTest::qWait(250);
+        QQuickItem *badge = inDock(u"metricAgentsBadge"_s), *island = inDock(u"dock-zone:metric:agents"_s);
+        QVERIFY(island->mapRectToScene(QRectF(0, 0, island->width(), island->height()))
+                    .contains(badge->mapRectToScene(QRectF(0, 0, badge->width(), badge->height()))));
+    }
     QJsonObject moods = usualMoods();
     moods["courier"] = u"idle"_s;
     fake.config({{"moods", moods}});

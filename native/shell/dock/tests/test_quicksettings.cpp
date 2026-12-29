@@ -225,6 +225,7 @@ private slots:
     void escapeAndAClickOutsideClose_data();   // these three in quicksettings_overlay.inc
     void escapeAndAClickOutsideClose();
     void askingASecondTimeCloses();
+    void theDockStaysWhileItIsOpen_data();
     void theDockStaysWhileItIsOpen();
     void fourTilesTwoByTwo() {
         World w;

@@ -184,7 +184,7 @@ void DockManager::addScreen(QScreen *s) {
 }
 
 void DockManager::removeScreen(QScreen *s) {
-    if (s == m_menuScreen) { m_c->endEdit(); closeMenu(); }
+    if (s == m_menuScreen) { m_c->closeMenu(); closeMenu(); }   // the controller too: the dock may hide again
     QQuickView *v = m_views.take(s);
     if (!v) return;
     delete m_blurs.take(v);
