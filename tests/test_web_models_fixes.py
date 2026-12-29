@@ -141,6 +141,31 @@ class TestConfigReplaced:
 
         assert _order(app, catalog) == (["second"], ["second"])
 
+    async def test_a_probe_under_way_does_not_bring_a_removed_backend_back(self, client, app):
+        catalog = await _started_with_two(client, app)
+        release, probing = asyncio.Event(), asyncio.Event()
+
+        async def _slow_probe(_backend):
+            probing.set()
+            await release.wait()
+            return {"status": "ok", "models": []}
+
+        catalog._probe_fn = _slow_probe
+        probe = asyncio.create_task(catalog.refresh())
+        await probing.wait()
+        data = yaml.safe_load((await client.get("/api/config")).json()["yaml"])
+        data["backends"] = [b for b in data["backends"] if b["name"] != "first"]
+        before = app.state.config
+        save = asyncio.create_task(client.put("/api/config", json={"yaml": yaml.safe_dump(data)}))
+        # The probe is let go only after the save has taken effect.
+        while app.state.config is before:
+            await asyncio.sleep(0.01)
+        release.set()
+        await probe
+        assert (await save).status_code == 200
+
+        assert "first" not in [e.name for e in catalog.backends()]
+
 
 @pytest.mark.asyncio
 async def test_running_download_names_the_model_it_is_for(models_app, models_client):  # noqa: F811

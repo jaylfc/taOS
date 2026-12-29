@@ -258,7 +258,7 @@ async def save_config_endpoint(request: Request, body: ConfigUpdate, validate_on
         return {"status": "valid", "message": "Config is valid"}
     await save_config_locked(new_config, request.app.state.config_path)
     request.app.state.config = new_config
-    adopt_backends(request.app.state, new_config.backends)
+    await adopt_backends(request.app.state, new_config.backends)
     # Clear stale runtime override so _taosmd_base picks up the new config value
     if hasattr(request.app.state, "taosmd_url"):
         del request.app.state.taosmd_url
@@ -403,7 +403,7 @@ async def restore_backup(request: Request, file: UploadFile):
                 wallhaven_api_key=os.environ.get("WALLHAVEN_API_KEY") or None,
             )
             request.app.state.config = new_config
-            adopt_backends(request.app.state, new_config.backends)
+            await adopt_backends(request.app.state, new_config.backends)
             if hasattr(request.app.state, "taosmd_url"):
                 del request.app.state.taosmd_url
         except Exception:
