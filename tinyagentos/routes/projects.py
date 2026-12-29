@@ -30,6 +30,7 @@ from tinyagentos.projects.folders import (
     ensure_project_layout,
     write_project_yaml,
 )
+from tinyagentos.projects.member_ids import stored_member_id
 from tinyagentos.projects.project_store import ProjectConflict
 from tinyagentos.projects.task_store import TaskStatus
 from tinyagentos.routes.project_task_models import (
@@ -394,7 +395,9 @@ async def add_member(
     if payload.mode == "native":
         if not payload.agent_id:
             return JSONResponse({"error": "agent_id required"}, status_code=400)
-        member_id = payload.agent_id
+        member_id = await stored_member_id(
+            request.app.state, pstore, project_id, payload.agent_id
+        )
         member_kind = "native"
         source_agent_id = None
         memory_seed = "none"
@@ -458,6 +461,13 @@ async def list_members(
     return {"items": await store.list_members(project_id)}
 
 
+async def _known_member_id(request: Request, pstore, project_id: str, member_id: str) -> str:
+    """*member_id* when it is a row of the project, else the row of the same agent."""
+    if await pstore.get_member(project_id, member_id) is not None:
+        return member_id
+    return await stored_member_id(request.app.state, pstore, project_id, member_id)
+
+
 class ProjectLeadIn(BaseModel):
     member_id: "str | None" = None
 
@@ -481,6 +491,8 @@ async def set_project_lead(
     if isinstance(project_or_err, JSONResponse):
         return project_or_err
     p = project_or_err
+    if body.member_id:
+        body.member_id = await _known_member_id(request, pstore, project_id, body.member_id)
     try:
         await pstore.set_lead(project_id, body.member_id)
     except KeyError as e:
@@ -588,6 +600,7 @@ async def remove_member(
     if isinstance(project_or_err, JSONResponse):
         return project_or_err
     project = project_or_err
+    member_id = await _known_member_id(request, pstore, project_id, member_id)
     # Revoke BEFORE removing the row: if the revoke fails the member is still
     # listed and the owner can retry, instead of a gone member whose token
     # stays live.
