@@ -89,7 +89,7 @@ export function AiStackRecovery({ onRecovered, trigger }: {
 
       {phase !== "idle" && createPortal(
         <div
-          className="fixed inset-0 z-[10002] flex items-center justify-center bg-black/60 p-4"
+          className="fixed inset-0 z-[10002] flex items-center justify-center bg-shell-scrim p-4"
           onKeyDown={(e) => {
             if (e.key === "Escape" && phase !== "running") {
               e.stopPropagation();

@@ -148,6 +148,11 @@ describe("ActivityApp, the new look", () => {
     expect(screen.queryByText("No workers registered yet")).toBeNull();
   });
 
+  it("does not say nothing is in memory when only one of the two sources answered empty", async () => {
+    await open({ "/api/models/loaded": 500 });
+    expect(section("Models")).not.toHaveAccessibleDescription(/Nothing in memory/);
+  });
+
   it("drops an answer that arrives after a newer one", async () => {
     let release: (v: unknown) => void = () => {};
     const { mock } = await open();
@@ -169,6 +174,14 @@ describe("ActivityApp, the new look", () => {
     expect(within(screen.getByRole("region", { name: "Memory" })).getByText("77 %")).toBeInTheDocument();
   });
 
+  it("leaves out a part the controller could not probe, without breaking", async () => {
+    // the route answers {} for a network or zram probe that failed
+    await open({ "/api/activity": activity({ network: {}, zram: {} }) });
+    expect(screen.getByRole("region", { name: "Memory" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Network" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("asks no more than its timers ask when it is left alone", async () => {
     vi.useFakeTimers();
     const s = stub();
@@ -188,7 +201,7 @@ describe("ActivityApp, the new look", () => {
     expect(Object.keys(sources).length).toBeGreaterThan(10);
     const fixed = /#[0-9a-fA-F]{3,8}\b|rgba?\(|\b(?:text|bg|border)-(?:white|zinc|emerald|amber|red|sky|cyan|blue|slate|teal|pink|rose)[-/\b]/;
     for (const [file, text] of Object.entries(sources)) {
-      const found = text.split("\n").filter((l) => fixed.test(l) && !/#\d{3,4}\b/.test(l) && !l.includes("bg-black/60"));
+      const found = text.split("\n").filter((l) => fixed.test(l) && !/#\d{3,4}\b/.test(l));
       expect(found, file).toEqual([]);
     }
   });

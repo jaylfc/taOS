@@ -8,6 +8,13 @@ import type { ActivityData, Failure, History, LoadedModel, SchedulerStats, Sched
 
 const JSON_GET = { headers: { Accept: "application/json" } };
 
+/** The route answers {} for a probe that failed: read that as nothing. */
+const listsOnly = (d: ActivityData): ActivityData => ({
+  ...d,
+  network: Array.isArray(d.network) ? d.network : [],
+  zram: Array.isArray(d.zram) ? d.zram : [],
+});
+
 function failureFor(status: number): Failure {
   if (status === 401) return { kind: "refused", message: "Sign in again to see activity." };
   if (status === 403) return { kind: "refused", message: "This account may not see activity." };
@@ -33,14 +40,19 @@ export function useActivityData() {
   const fetchData = useCallback(async () => {
     const turn = ++asked.current.data;
     const late = () => turn < shown.current.data;
+    let unreachable = false;
     try {
       const [actRes, modRes, statsRes, tasksRes] = await Promise.all([
-        fetch("/api/activity", JSON_GET),
+        // fetch rejects when nothing answered: only this is "offline"
+        fetch("/api/activity", JSON_GET).catch((e: unknown) => {
+          unreachable = e instanceof TypeError;
+          throw e;
+        }),
         fetch("/api/models/loaded", JSON_GET).catch(() => null),
         fetch("/api/scheduler/stats", JSON_GET).catch(() => null),
         fetch("/api/scheduler/tasks?limit=8", JSON_GET).catch(() => null),
       ]);
-      const activity = actRes.ok ? ((await actRes.json()) as ActivityData) : null;
+      const activity = actRes.ok ? listsOnly((await actRes.json()) as ActivityData) : null;
       const loaded = modRes?.ok ? await modRes.json() : null;
       const stats = statsRes?.ok ? ((await statsRes.json()) as SchedulerStats) : null;
       const recent = tasksRes?.ok ? await tasksRes.json() : null;
@@ -60,8 +72,7 @@ export function useActivityData() {
     } catch (e) {
       if (late()) return;
       shown.current.data = turn;
-      // fetch rejects with a TypeError when nothing answered
-      setFailure(e instanceof TypeError
+      setFailure(unreachable
         ? { kind: "offline", message: "Check that it is switched on and on this network." }
         : { kind: "other", message: e instanceof Error ? e.message : "Failed to load" });
     }
@@ -103,10 +114,13 @@ export function useActivityData() {
   useOnBackendRecovered(fetchData);
   useOnBackendRecovered(fetchCluster);
 
+  const merged = mergeLoaded(local ?? [], workers ?? []);
+  const unheard = local === null || workers === null;
+
   return {
     data, history, loading, failure,
-    /** null until either source has answered: unknown is not "none". */
-    models: local === null && workers === null ? null : mergeLoaded(local ?? [], workers ?? []),
+    /** null when a source has not answered and the other has none: unknown is not "none". */
+    models: unheard && !merged.length ? null : merged,
     scheduler, noScheduler, tasks, workers, workersFailed, fetchData, fetchCluster,
   };
 }

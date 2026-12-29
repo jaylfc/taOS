@@ -10,6 +10,14 @@
   device's activity, copy a name, address or id, restart AI services, refresh.
 - Charts are kept only while the window is open: they start empty and fill one
   reading every two seconds. Each says now, average and peak to a screen reader.
+- **Activity, why and how (tsk-nzbltj).** The web app now matches the native one:
+  same five page names and order. Same routes and data as before, nothing to do on
+  upgrade. The menus also open with the menu key; agents keep using the same
+  routes (`/api/activity`, `/api/models/loaded`, `/api/scheduler/*`,
+  `/api/cluster/workers`), the app adds none. On a phone, Now has no "In memory
+  now" and "Working on" lists: Models and Jobs hold them.
+- **Activity, not in this change.** No chart history from before the window was
+  opened, no controller uptime, no program count, no job titles.
 
 ### Fixed
 
@@ -19,3 +27,5 @@
 - A device list or model list that could not be read is no longer shown as empty,
   and a later failed reading is said so while the last one stays on screen.
 - An answer that arrives after a newer one no longer overwrites it.
+- Activity no longer breaks when the controller could not read the network or the
+  compressed swap; the line is left out.
