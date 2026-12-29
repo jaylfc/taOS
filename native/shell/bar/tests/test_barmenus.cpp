@@ -10,10 +10,18 @@
 #include "audio.h"
 #include "bluezclient.h"
 #include "fakeaudio.h"
+#include "menuexporter.h"
 #include "menuhost.h"
 #include "nmclient.h"
 #include "theme.h"
 #include "thememanager.h"
+
+static QString g_appBus;
+class RigExporter : public MenuExporter {
+    Q_OBJECT
+public:
+    explicit RigExporter(QObject *parent = nullptr) : MenuExporter(QDBusConnection::connectToBus(g_appBus, QStringLiteral("rig-window")), parent) {}
+};
 
 namespace {
 QQuickItem *find(QQuickItem *at, const QString &name) {
@@ -61,6 +69,13 @@ private slots:
         static FakeAudioBackend backend;
         static Audio audio(&backend);
         host = std::make_unique<MenuHost>(&nm, &bt, &audio);
+        // What taosqt gives a real app window, over the private bus.
+        qmlRegisterType<RigExporter>("Taos", 1, 0, "MenuExport");
+        qmlRegisterSingletonType("Taos", 1, 0, "Taos", [](QQmlEngine *, QJSEngine *js) {
+            QJSValue o = js->newObject();
+            o.setProperty(QStringLiteral("style"), QJSValue(QJSValue::NullValue));
+            return o;
+        });
         static ThemeManager::Options opts;
         opts.reduceMotion = true;
         static ThemeManager themes(&theme, opts);
@@ -70,6 +85,7 @@ private slots:
         qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "MenuHost", host.get());
         r = std::make_unique<Rig>();
         QVERIFY(r->start());
+        g_appBus = r->bus.address();
         app = r->app({"File", "Edit"});
         r->show({win("a", "org.example.Writer", QCoreApplication::applicationPid(), true)});
         QTRY_COMPARE(r->menu->titles(), QStringList({"File", "Edit"}));
@@ -122,6 +138,50 @@ private slots:
         QTRY_COMPARE(app->eventCount(), 1);
         QTest::qWait(200);
         QCOMPARE(app->eventCount(), 1);
+    }
+    // The window's side: the shared app menu of every taOS app, over its own private bus.
+    void aTaosWindowHidesItsMenuWhileTheBarShowsIt() {
+        engine.addImportPath(QStringLiteral(TAOS_STYLE_DIR "/../.."));
+        QQmlComponent c(&engine, QUrl::fromLocalFile(QStringLiteral(TAOS_STYLE_DIR "/TaosAppMenu.qml")));
+        std::unique_ptr<QObject> menu(c.createWithInitialProperties({{"height", 24}}));
+        QVERIFY2(menu, qPrintable(c.errorString()));
+        auto *item = qobject_cast<QQuickItem *>(menu.get());
+        QVERIFY(item);
+        const QVariantList menus = menu->property("menus").toList();
+        QStringList names;
+        for (const QVariant &v : menus) names << v.toMap().value("text").toString();
+        QCOMPARE(names, QStringList({"File", "Edit", "View", "Window", "Help"}));
+        QQuickItem *button = nullptr;
+        for (QQuickItem *child : item->childItems())
+            if (child->objectName() == QLatin1String("windowMenuButton")) button = child;
+        QVERIFY(button);
+        QTRY_VERIFY(menu->property("shownInBar").toBool());
+        QTRY_VERIFY(!button->property("visible").toBool() || !button->isVisible());
+        QCOMPARE(item->implicitWidth(), 0.0);
+        r->registrar->setActive(false);
+        QTRY_VERIFY(!menu->property("shownInBar").toBool());
+        QCOMPARE(item->implicitWidth(), 28.0);
+        r->registrar->setActive(true);
+        QTRY_VERIFY(menu->property("shownInBar").toBool());
+    }
+    void withoutABarTheWindowOpensTheSameMenusItself() {
+        r->registrar->setActive(false);
+        engine.addImportPath(QStringLiteral(TAOS_STYLE_DIR "/../.."));
+        view = std::make_unique<QQuickView>(&engine, nullptr);
+        view->resize(600, 400);
+        view->setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_STYLE_DIR "/TaosAppMenu.qml")));
+        QCOMPARE(view->status(), QQuickView::Ready);
+        view->show();
+        QVERIFY(QTest::qWaitForWindowExposed(view.get()));
+        QQuickItem *menu = view->rootObject();
+        QTRY_VERIFY(!menu->property("shownInBar").toBool());
+        QVERIFY(QMetaObject::invokeMethod(menu, "focusMenu"));
+        QObject *popup = menu->findChild<QObject *>(QStringLiteral("inWindowMenu"));
+        QVERIFY(popup);
+        QTRY_VERIFY(popup->property("opened").toBool());
+        QCOMPARE(popup->property("count").toInt(), 5);  // File, Edit, View, Window, Help
+        r->registrar->setActive(true);
+        QTRY_VERIFY(menu->property("shownInBar").toBool());
     }
     void theMenuUnderTheNameHidesAndQuits() {
         openPopup(-1);

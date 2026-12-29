@@ -182,7 +182,7 @@ set_tests_properties(test_panels PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscre
 qt_add_executable(test_barmenus tests/test_barmenus.cpp tests/fakeaudio.h src/menuhost.cpp src/menuhost.h)
 target_link_libraries(test_barmenus PRIVATE taosbar_core taosplugins_core Qt6::Quick Qt6::Qml Qt6::Test Qt6::DBus)
 target_include_directories(test_barmenus PRIVATE ${TAOS_COMMON_DIR}/menu/tests ${CMAKE_CURRENT_SOURCE_DIR}/tests)
-target_compile_definitions(test_barmenus PRIVATE TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}" TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+target_compile_definitions(test_barmenus PRIVATE TAOS_STYLE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../qt/style/Taos/Style" TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}" TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
 add_test(NAME test_barmenus COMMAND test_barmenus)
 set_tests_properties(test_barmenus PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
 

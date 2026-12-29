@@ -23,6 +23,10 @@ public:
     QString path() const { return m_path; }
     // F10 or a tapped Alt in the window: the bar goes to its first menu.
     Q_INVOKABLE void focusBar();
+    // Watches the window for F10 and a tapped Alt and says menuKey. It never eats a key, so Alt combinations
+    // stay the app's.
+    Q_INVOKABLE void watchKeys(QObject *window);
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
     QString introspect(const QString &) const override;
     bool handleMessage(const QDBusMessage &m, const QDBusConnection &) override;
@@ -31,6 +35,7 @@ signals:
     void menusChanged();
     void shownInBarChanged();
     void triggered(const QString &id);
+    void menuKey();
 
 private:
     void announce();
@@ -44,4 +49,5 @@ private:
     QString m_barOwner;             // unique name of the registrar's owner
     uint m_revision = 1;
     bool m_shown = false;
+    bool m_altAlone = false;
 };

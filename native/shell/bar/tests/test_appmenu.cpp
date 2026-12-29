@@ -2,6 +2,7 @@
 // The focused window's name and menus in the bar, over a fake window bridge and fake apps on a private bus.
 #include <QtTest>
 #include <QJsonDocument>
+#include <QKeyEvent>
 #include <QSignalSpy>
 #include <QStandardPaths>
 
@@ -210,6 +211,28 @@ private slots:
         r->registrar->setActive(true);
         QTRY_VERIFY(window.shownInBar());
         QTRY_COMPARE(r->menu->titles(), QStringList({"File"}));
+    }
+    void f10AndATappedAltAskForTheMenuAndAltCombinationsDoNot() {
+        QDBusConnection c = r->bus.connect(QStringLiteral("rig-keys"));
+        r->connections << QStringLiteral("rig-keys");
+        MenuExporter window(c);
+        QObject target;
+        window.watchKeys(&target);
+        QSignalSpy asked(&window, &MenuExporter::menuKey);
+        const auto key = [&target](QEvent::Type t, int k, Qt::KeyboardModifiers m = {}) {
+            QKeyEvent e(t, k, m);
+            QCoreApplication::sendEvent(&target, &e);
+        };
+        key(QEvent::KeyPress, Qt::Key_F10);
+        QCOMPARE(asked.size(), 1);
+        key(QEvent::KeyPress, Qt::Key_Alt);
+        key(QEvent::KeyRelease, Qt::Key_Alt);
+        QCOMPARE(asked.size(), 2);
+        key(QEvent::KeyPress, Qt::Key_Alt);
+        key(QEvent::KeyPress, Qt::Key_F, Qt::AltModifier);
+        key(QEvent::KeyRelease, Qt::Key_Alt);
+        key(QEvent::KeyPress, Qt::Key_F10, Qt::ShiftModifier);
+        QCOMPARE(asked.size(), 2);
     }
     void bridgeGoneShowsNothing() {
         r->show({win("a", "org.example.Writer", 11, true)});

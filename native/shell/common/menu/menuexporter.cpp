@@ -5,6 +5,7 @@
 #include <QDBusMetaType>
 #include <QDBusPendingCallWatcher>
 #include <QDBusServiceWatcher>
+#include <QKeyEvent>
 
 #include "menumodel.h"
 
@@ -166,4 +167,29 @@ bool MenuExporter::handleMessage(const QDBusMessage &m, const QDBusConnection &)
         return false;
     }
     return true;
+}
+
+void MenuExporter::watchKeys(QObject *window) {
+    if (window) window->installEventFilter(this);
+}
+
+// F10 alone, or Alt pressed and released with nothing in between. Nothing is ever eaten.
+bool MenuExporter::eventFilter(QObject *, QEvent *event) {
+    const QEvent::Type type = event->type();
+    if (type == QEvent::MouseButtonPress || type == QEvent::Wheel || type == QEvent::FocusOut) m_altAlone = false;
+    if (type != QEvent::KeyPress && type != QEvent::KeyRelease) return false;
+    const auto *key = static_cast<QKeyEvent *>(event);
+    if (key->key() == Qt::Key_Alt) {
+        if (type == QEvent::KeyPress) {
+            m_altAlone = !(key->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier | Qt::MetaModifier));
+        } else if (m_altAlone) {
+            m_altAlone = false;
+            emit menuKey();
+        }
+        return false;
+    }
+    m_altAlone = false;
+    if (type == QEvent::KeyPress && key->key() == Qt::Key_F10 && !key->isAutoRepeat() && key->modifiers() == Qt::NoModifier)
+        emit menuKey();
+    return false;
 }
