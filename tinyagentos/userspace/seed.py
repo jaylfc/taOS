@@ -12,6 +12,7 @@ import shutil
 import zipfile
 from pathlib import Path
 
+from tinyagentos.safe_archive import sweep_work_dirs
 from tinyagentos.userspace.package import extract_package, parse_manifest
 
 logger = logging.getLogger(__name__)
@@ -42,6 +43,7 @@ async def seed_bundled_apps(store, apps_root: Path, seed_dir: Path | None = None
     All errors for a single app are caught and logged; they do not abort seeding
     of subsequent apps or crash startup.
     """
+    sweep_work_dirs(Path(apps_root))
     if seed_dir is None:
         seed_dir = _DEFAULT_SEED_DIR
     seed_dir = Path(seed_dir)
@@ -66,9 +68,11 @@ async def seed_bundled_apps(store, apps_root: Path, seed_dir: Path | None = None
                 continue
 
             # Re-seed (new app, version bump, or a non-first-party row claiming
-            # this id): remove any previously extracted files first so a smaller
-            # new version cannot inherit stale files from the old one, then extract.
-            shutil.rmtree(apps_root / app_id, ignore_errors=True)
+            # this id). Extracting replaces the old program files and keeps what
+            # the app saved. Files of another app that claimed this id are not ours
+            # to keep: remove that folder first.
+            if existing is None or existing.get("trust") != "first-party":
+                shutil.rmtree(apps_root / app_id, ignore_errors=True)
             zip_bytes = _build_zip_from_dir(app_dir)
             extract_package(zip_bytes, apps_root)
             await store.install(
@@ -90,6 +94,8 @@ async def seed_bundled_apps(store, apps_root: Path, seed_dir: Path | None = None
 async def seed_at_boot(store, apps_root: Path) -> None:
     """Seed the bundled apps; a failure is logged and never stops the start."""
     try:
+        # what an interrupted theme install left behind, beside the apps folder
+        sweep_work_dirs(apps_root.parent / "themes")
         await seed_bundled_apps(store, apps_root)
     except Exception:
         logger.warning("bundled app seeding failed", exc_info=True)

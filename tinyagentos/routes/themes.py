@@ -1,20 +1,20 @@
 from __future__ import annotations
-
-import re
 from pathlib import Path
 
-from fastapi import APIRouter, File, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 
+from tinyagentos.auth_context import require_admin
 from tinyagentos.middleware.upload_body_limit import register_upload_cap
-from tinyagentos.themes.package import ThemePackageError, extract_theme_package
+from tinyagentos.themes.package import (
+    THEME_ASSET_TYPES,
+    ThemePackageError,
+    extract_theme_package,
+    is_theme_asset,
+    is_theme_id,
+)
 
 router = APIRouter()
-
-# theme_id is interpolated into filesystem paths, so it must be a plain slug —
-# never a value that could contain "/" or ".." and escape the themes root.
-_THEME_ID_RE = re.compile(r"[A-Za-z0-9_-]+")
-
 
 # Cap the .taostheme upload so a hostile body is never fully buffered: tokens,
 # a wallpaper and a handful of assets fit comfortably, an exhaustion attempt
@@ -26,10 +26,6 @@ _MAX_THEME_PACKAGE_BYTES = 32 * 1024 * 1024
 register_upload_cap("/api/themes/install", lambda: _MAX_THEME_PACKAGE_BYTES)
 
 
-def _valid_theme_id(theme_id: str) -> bool:
-    return bool(_THEME_ID_RE.fullmatch(theme_id))
-
-
 def _themes_root(request: Request) -> Path:
     return Path(request.app.state.data_dir) / "themes"
 
@@ -37,7 +33,7 @@ def _themes_root(request: Request) -> Path:
 async def list_themes(request: Request):
     return await request.app.state.themes.list_installed()
 
-@router.post("/api/themes/install")
+@router.post("/api/themes/install", dependencies=[Depends(require_admin)])
 async def install_theme(request: Request, package: UploadFile = File(...)):
     # Read one byte past the cap so an oversized upload is detected without
     # buffering the rest of it (same pattern as the userspace app installer).
@@ -57,10 +53,10 @@ async def install_theme(request: Request, package: UploadFile = File(...)):
         })
     return {"theme_id": manifest["id"]}
 
-@router.delete("/api/themes/{theme_id}")
+@router.delete("/api/themes/{theme_id}", dependencies=[Depends(require_admin)])
 async def remove_theme(request: Request, theme_id: str):
     import shutil
-    if not _valid_theme_id(theme_id):
+    if not is_theme_id(theme_id):
         return JSONResponse({"error": "not found"}, status_code=404)
     removed = await request.app.state.themes.remove(theme_id)
     root = _themes_root(request).resolve()
@@ -71,12 +67,23 @@ async def remove_theme(request: Request, theme_id: str):
 
 @router.get("/api/themes/{theme_id}/assets/{path:path}")
 async def theme_asset(request: Request, theme_id: str, path: str):
-    if not _valid_theme_id(theme_id):
+    if not is_theme_id(theme_id):
         return JSONResponse({"error": "not found"}, status_code=404)
     asset_root = (_themes_root(request) / theme_id / "assets").resolve()
     target = (asset_root / path).resolve()
     # asset_root can't escape the themes root (theme_id is a validated slug);
     # is_relative_to then blocks any "../" traversal via the {path:path} segment.
+    # The type is checked here too: a theme installed by an older version may
+    # hold other files.
+    if not is_theme_asset(target.name):
+        return JSONResponse({"error": "not found"}, status_code=404)
     if not target.is_relative_to(asset_root) or not target.is_file():
         return JSONResponse({"error": "not found"}, status_code=404)
-    return FileResponse(target)
+    return FileResponse(
+        target,
+        media_type=THEME_ASSET_TYPES[target.suffix.lower()],
+        headers={
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

@@ -1,12 +1,19 @@
 from __future__ import annotations
 
 import io
+import re
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import yaml
 
-from tinyagentos.safe_archive import ArchiveError, check_zip_limits
+from tinyagentos.safe_archive import (
+    ArchiveError,
+    check_zip_limits,
+    put_in_place,
+    staging_dir,
+    unpack_members,
+)
 from tinyagentos.themes.schema import ThemeError, validate_theme_config
 
 
@@ -14,6 +21,29 @@ class ThemePackageError(Exception):
     pass
 
 _REQUIRED = ("id", "name", "version")
+
+# The id names the theme's folder and appears in its URLs, so it is one plain
+# slug: no separators, no dots.
+_THEME_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+# Themes carry pictures and fonts. Nothing a browser would run as a page or
+# script (html, svg, js, ...) is accepted or served.
+THEME_ASSET_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".woff2": "font/woff2",
+    ".ttf": "font/ttf",
+}
+
+
+def is_theme_id(value: object) -> bool:
+    return isinstance(value, str) and bool(_THEME_ID_RE.fullmatch(value))
+
+
+def is_theme_asset(path: str) -> bool:
+    return PurePosixPath(path).suffix.lower() in THEME_ASSET_TYPES
 
 def parse_theme_manifest(text: str) -> dict:
     try:
@@ -23,6 +53,8 @@ def parse_theme_manifest(text: str) -> dict:
     for key in _REQUIRED:
         if not data.get(key):
             raise ThemePackageError(f"theme manifest missing required field: {key}")
+    if not is_theme_id(data["id"]):
+        raise ThemePackageError(f"unsafe theme id: {data['id']!r}")
     try:
         validated = validate_theme_config(data)
     except ThemeError as exc:
@@ -47,19 +79,21 @@ def extract_theme_package(data: bytes, themes_root: Path) -> dict:
     except KeyError as exc:
         raise ThemePackageError("theme.yaml missing from package") from exc
 
-    themes_root = Path(themes_root).resolve()
-    theme_dir = (themes_root / manifest["id"]).resolve()
-    if not str(theme_dir).startswith(str(themes_root) + "/"):
-        raise ThemePackageError(f"unsafe theme id: {manifest['id']!r}")
-    theme_dir.mkdir(parents=True, exist_ok=True)
     for member in zf.namelist():
-        if member.endswith("/"):
-            continue
-        dest = (theme_dir / member).resolve()
-        # dest must be a file strictly inside theme_dir -- reject traversals and
-        # members that resolve to theme_dir itself (e.g. "." -> IsADirectoryError)
-        if dest == theme_dir or not dest.is_relative_to(theme_dir):
-            raise ThemePackageError(f"unsafe path in package: {member}")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(zf.read(member))
+        if not member.endswith("/") and member != "theme.yaml" and not (
+            member.startswith("assets/") and is_theme_asset(member)
+        ):
+            raise ThemePackageError(
+                f"{member!r} is not allowed: a theme holds theme.yaml and, in assets/, "
+                f"files of type {', '.join(sorted(THEME_ASSET_TYPES))}"
+            )
+
+    themes_root = Path(themes_root).resolve()
+    with staging_dir(themes_root) as staged:
+        try:
+            unpack_members(zf, staged)
+        except ArchiveError as exc:
+            raise ThemePackageError(str(exc)) from exc
+        with put_in_place(staged, themes_root / manifest["id"]):
+            pass
     return manifest

@@ -10,18 +10,28 @@ import string
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
+from tinyagentos.auth_context import require_admin
 from tinyagentos.code_analyzer import analyze_app_source, has_critical
 from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES
 from tinyagentos.middleware.upload_body_limit import register_upload_cap
+from tinyagentos.safe_archive import put_in_place, staging_dir
 from tinyagentos.userspace.broker import handle_capability
 from tinyagentos.userspace.capabilities import capability_ceiling, default_provenance_for_trust
 from tinyagentos.userspace.container_deploy import deploy_app_container, destroy_app_container
-from tinyagentos.userspace.package import PackageError, build_package, extract_package, parse_manifest
+from tinyagentos.userspace.package import (
+    APP_FILES_DIR,
+    PackageError,
+    build_package,
+    open_package,
+    parse_manifest,
+    unpack_package,
+)
+from tinyagentos.userspace.source_files import collect_source_files
 from tinyagentos.userspace.url_guard import (
     resolve_safe_public_ip,
     userspace_fetch_client,
@@ -38,40 +48,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _SDK_PATH = Path(__file__).resolve().parent.parent / "userspace" / "sdk" / "taos-app-sdk.js"
-
-# Extensions the static security analyzer treats as readable app source. Binary
-# assets (images, fonts, wasm) are skipped -- they aren't executable script/
-# markup and decoding them as text would either error or waste a scan.
-_ANALYZABLE_EXTENSIONS = {".html", ".htm", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".css"}
-
-
-def _collect_source_files(app_dir: Path) -> dict[str, str]:
-    """Read every analyzable text file under app_dir into a {relpath: content} dict.
-
-    Used to feed the just-extracted package into analyze_app_source(). Paths
-    are POSIX-style relative to app_dir so findings read the same way
-    regardless of host OS.
-    """
-    files: dict[str, str] = {}
-    for path in sorted(app_dir.rglob("*")):
-        if not path.is_file() or path.suffix.lower() not in _ANALYZABLE_EXTENSIONS:
-            continue
-        try:
-            # errors="replace" (not "ignore"): dropping invalid bytes could
-            # splice two otherwise-separate substrings into a token a
-            # detector regex matches on (e.g. the literal name of the JS
-            # function that executes a string as code), silently hiding it
-            # from the scan below. This file only ever reads app-supplied
-            # text into a string for regex scanning -- it never executes it.
-            # Replacing invalid bytes with U+FFFD instead breaks such a token
-            # apart visibly without ever deleting characters a detector looks
-            # for.
-            files[path.relative_to(app_dir).as_posix()] = path.read_text(
-                encoding="utf-8", errors="replace"
-            )
-        except OSError:
-            continue
-    return files
 
 # Bundle CSP for sandboxed userspace packages. The `sandbox allow-scripts`
 # directive (no allow-same-origin) forces the document into an OPAQUE origin
@@ -136,7 +112,7 @@ _MAX_PACKAGE_BYTES = 64 * 1024 * 1024
 register_upload_cap("/api/userspace-apps/install", lambda: _MAX_PACKAGE_BYTES)
 
 
-@router.post("/api/userspace-apps/install")
+@router.post("/api/userspace-apps/install", dependencies=[Depends(require_admin)])
 async def install_app(
     request: Request,
     package: UploadFile | None = File(default=None),
@@ -183,45 +159,26 @@ async def install_app(
     if len(data) > _MAX_PACKAGE_BYTES:
         return JSONResponse({"error": "package too large"}, status_code=413)
     try:
-        manifest = extract_package(data, apps_root=_apps_root(request))
+        package_zip, manifest = open_package(data)
     except PackageError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
-    apps_root = _apps_root(request).resolve()
-    app_dir = (apps_root / manifest["id"]).resolve()
-    # Static security gate: this runs server-side on every install regardless
-    # of how the package was submitted (upload or source_url), so a
-    # modified/bypassed client can never skip it. Container apps ship an
-    # opaque Docker image (not analyzable source) and are skipped here --
-    # their isolation comes from the container boundary, not this scanner.
-    # "tui" packages ship no _ANALYZABLE_EXTENSIONS files (just a
-    # manifest.yaml + command spec), so _collect_source_files() naturally
-    # finds nothing to scan for them. A critical finding blocks the install
-    # outright -- the extracted files are removed so nothing
-    # scanned-and-rejected is left reachable via serve_bundle. This is
-    # defense in depth in FRONT of the sandbox iframe, not a replacement
-    # for it.
-    if manifest["app_type"] != "container":
-        findings = analyze_app_source(_collect_source_files(app_dir))
-        if has_critical(findings):
-            if app_dir.is_relative_to(apps_root) and app_dir != apps_root:
-                shutil.rmtree(app_dir, ignore_errors=True)
-            return JSONResponse(
-                {
-                    "error": "blocked_by_security_analysis",
-                    "findings": [f.to_dict() for f in findings],
-                },
-                status_code=422,
-            )
-    existing = await store.get(manifest["id"])
+    app_id = manifest["id"]
     # A public install must never replace an app installed as first-party: that
     # would let an attacker overwrite a trusted studio's bundle (and, before the
-    # UPSERT fix, inherit its first-party privileges).
-    if existing is not None and existing.get("trust") == "first-party":
+    # UPSERT fix, inherit its first-party privileges). Checked before anything
+    # is written, and without regard to case: on a case-insensitive filesystem
+    # both spellings are the same folder.
+    installed = await store.list_installed()
+    if any(
+        row["app_id"].casefold() == app_id.casefold() and row.get("trust") == "first-party"
+        for row in installed
+    ):
         return JSONResponse(
             {"error": "an app with this id is installed as first-party "
                       "and cannot be replaced by a public install"},
             status_code=409,
         )
+    existing = await store.get(app_id)
     new_perms = [
         p for p in manifest["permissions"]
         if existing and p not in existing["permissions_granted"]
@@ -235,13 +192,42 @@ async def install_app(
     # App Studio's publish flow posts here -- "first-party" is never accepted,
     # same invariant as trust above.
     resolved_provenance = provenance if provenance in _PUBLIC_PROVENANCES else "user-uploaded"
-    await store.install(
-        app_id=manifest["id"], name=manifest["name"], version=manifest["version"],
-        app_type=manifest["app_type"], entry=manifest["entry"], icon=manifest["icon"],
-        permissions_requested=manifest["permissions"],
-        trust="community",
-        provenance=resolved_provenance,
-    )
+    apps_root = _apps_root(request).resolve()
+    # Unpacked and checked in a staging folder: a refused package leaves the
+    # installed version, and what the app saved, exactly as they were.
+    with staging_dir(apps_root) as staged:
+        try:
+            unpack_package(package_zip, staged)
+        except PackageError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        # Static security gate: this runs server-side on every install regardless
+        # of how the package was submitted (upload or source_url), so a
+        # modified/bypassed client can never skip it. Container apps ship an
+        # opaque Docker image (not analyzable source) and are skipped here --
+        # their isolation comes from the container boundary, not this scanner.
+        # "tui" packages ship no ANALYZABLE_EXTENSIONS files (just a
+        # manifest.yaml + command spec), so collect_source_files() naturally
+        # finds nothing to scan for them. A critical finding blocks the install
+        # outright. This is defense in depth in FRONT of the sandbox iframe,
+        # not a replacement for it.
+        if manifest["app_type"] != "container":
+            findings = analyze_app_source(collect_source_files(staged))
+            if has_critical(findings):
+                return JSONResponse(
+                    {
+                        "error": "blocked_by_security_analysis",
+                        "findings": [f.to_dict() for f in findings],
+                    },
+                    status_code=422,
+                )
+        with put_in_place(staged, apps_root / app_id, keep=APP_FILES_DIR):
+            await store.install(
+                app_id=app_id, name=manifest["name"], version=manifest["version"],
+                app_type=manifest["app_type"], entry=manifest["entry"], icon=manifest["icon"],
+                permissions_requested=manifest["permissions"],
+                trust="community",
+                provenance=resolved_provenance,
+            )
     return {
         "app_id": manifest["id"],
         "permissions_requested": manifest["permissions"],
@@ -371,7 +357,7 @@ async def analyze_app(request: Request):
     }
 
 
-@router.post("/api/userspace-apps/{app_id}/permissions")
+@router.post("/api/userspace-apps/{app_id}/permissions", dependencies=[Depends(require_admin)])
 async def set_permissions(request: Request, app_id: str):
     store = request.app.state.userspace_apps
     app = await store.get(app_id)
@@ -392,7 +378,7 @@ async def set_permissions(request: Request, app_id: str):
 def _load_container_spec(app_dir: Path) -> dict | None:
     """Re-parse the installed package's manifest.yaml to recover its
     container block (image + ports). Not persisted in the store row --
-    extract_package already wrote manifest.yaml alongside the app's other
+    the install already wrote manifest.yaml alongside the app's other
     files, so it's re-read here rather than adding new store columns."""
     manifest_path = app_dir / "manifest.yaml"
     if not manifest_path.is_file():
@@ -404,7 +390,7 @@ def _load_container_spec(app_dir: Path) -> dict | None:
     return manifest.get("container")
 
 
-@router.post("/api/userspace-apps/{app_id}/enable")
+@router.post("/api/userspace-apps/{app_id}/enable", dependencies=[Depends(require_admin)])
 async def enable_app(request: Request, app_id: str):
     store = request.app.state.userspace_apps
     app = await store.get(app_id)
@@ -429,7 +415,7 @@ async def enable_app(request: Request, app_id: str):
     return {"status": "ok"}
 
 
-@router.post("/api/userspace-apps/{app_id}/disable")
+@router.post("/api/userspace-apps/{app_id}/disable", dependencies=[Depends(require_admin)])
 async def disable_app(request: Request, app_id: str):
     store = request.app.state.userspace_apps
     app = await store.get(app_id)
@@ -442,7 +428,7 @@ async def disable_app(request: Request, app_id: str):
     return {"status": "ok"}
 
 
-@router.delete("/api/userspace-apps/{app_id}")
+@router.delete("/api/userspace-apps/{app_id}", dependencies=[Depends(require_admin)])
 async def uninstall_app(request: Request, app_id: str):
     store = request.app.state.userspace_apps
     app = await store.get(app_id)
@@ -460,14 +446,9 @@ async def uninstall_app(request: Request, app_id: str):
 
 @router.get("/api/userspace-apps/{app_id}/bundle/{path:path}")
 async def serve_bundle(request: Request, app_id: str, path: str):
-    # Store lookup FIRST, before any filesystem access: install_app extracts
-    # a package to disk and only afterwards runs the security analysis (and,
-    # on a pass, the store.install() that actually registers the app). If the
-    # file check ran first, a bundle that has been extracted but not yet
-    # vetted -- or was vetted and rejected -- would still be servable here
-    # for as long as it happens to exist on disk. Gating on the store record
-    # closes that window: nothing is served until the app is actually
-    # installed.
+    # Store lookup FIRST, before any filesystem access: only a registered app
+    # is served, never a folder that merely exists on disk (such as one being
+    # unpacked and checked by install_app).
     app = await request.app.state.userspace_apps.get(app_id)
     if app is None:
         return JSONResponse({"error": "not found"}, status_code=404)
