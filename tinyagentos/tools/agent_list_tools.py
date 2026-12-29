@@ -62,8 +62,8 @@ def _refuse_unknown(tool: str, args: dict) -> dict | None:
     return None
 
 
-async def _signed_in_agent(request: Request):
-    """The signed-in agent's canonical id and registry record, from the credential.
+async def _signed_in_agent(request: Request) -> str | None:
+    """The canonical id of the signed-in agent, from the credential only.
 
     A bound local token carries its agent name (``request.state.agent_name``);
     a registry JWT carries its canonical id in the token. Either way the agent
@@ -79,7 +79,7 @@ async def _signed_in_agent(request: Request):
     record = await resolve_agent_record(request, bound, canonical_first=True)
     if record is None:
         return None
-    return record.get("canonical_id"), record
+    return record.get("canonical_id")
 
 
 def _store(request: Request):
@@ -89,43 +89,23 @@ def _store(request: Request):
     return store
 
 
-async def _question_owned_by_agent(request: Request, question_id: str,
-                                   canonical: str, record: dict) -> bool:
+async def _question_owned_by_agent(request: Request, question_id: str, canonical: str) -> bool:
     """True when *question_id* is a decision THIS agent asked.
 
-    The decision store records the asker in ``from_agent``. It is matched
-    against every spelling of the signed-in agent (canonical id, configured
-    names from config.agents, registry display name, handle); a leading ``@``
-    is ignored so ``@agent-a`` and ``agent-a`` are the same asker. A question
-    the store does not know, or that another agent asked, is NOT this agent's.
+    The decision store records the asker in ``from_agent``: the canonical id for
+    an agent with its own token, the configured name for one that asks through
+    the skill route. Only those two count. A display name is not unique and a
+    handle can move to another agent, so neither proves who asked.
     """
     dstore = getattr(request.app.state, "decision_store", None)
-    if dstore is None:
-        return False
-    decision = await dstore.get(question_id)
-    if decision is None:
-        return False
-    asker = (decision.get("from_agent") or "").lstrip("@").strip().lower()
+    decision = await dstore.get(question_id) if dstore is not None else None
+    asker = (decision or {}).get("from_agent") or ""
     if not asker:
         return False
-    # The signed-in agent's own spellings. ``asker`` is matched against these,
-    # never added to them: adding it would make the check always true.
-    mine = {(record.get("canonical_id") or "").lower()}
-    mine.discard("")
-    # Configured names from config.agents that map to this canonical id.
     config = getattr(request.app.state, "config", None)
-    if config is not None:
-        for agent in getattr(config, "agents", None) or []:
-            if agent.get("registry_canonical_id") == canonical:
-                name = (agent.get("name") or "").lstrip("@").strip().lower()
-                if name:
-                    mine.add(name)
-    # Registry record spellings.
-    for field in ("name", "handle", "display_name"):
-        value = (record.get(field) or "").lstrip("@").strip().lower()
-        if value:
-            mine.add(value)
-    return asker in mine
+    names = {agent.get("name") for agent in getattr(config, "agents", None) or []
+             if agent.get("registry_canonical_id") == canonical}
+    return asker == canonical or asker in names
 
 
 def _slim(item: dict) -> dict:
@@ -165,7 +145,7 @@ async def execute_list_show(args: dict, request: Request) -> dict:
         signed_in = await _signed_in_agent(request)
         if signed_in is None:
             return {"error": "list_show requires an agent sign-in"}
-        canonical = signed_in[0]
+        canonical = signed_in
         items = await _store(request).list_items(agent_id=canonical, state=state)
         return {"items": [_slim(i) for i in items]}
     except Exception:  # noqa: BLE001
@@ -194,12 +174,11 @@ async def execute_list_add(args: dict, request: Request) -> dict:
         signed_in = await _signed_in_agent(request)
         if signed_in is None:
             return {"error": "list_add requires an agent sign-in"}
-        canonical, record = signed_in
+        canonical = signed_in
         # A question this agent did not ask is refused with the same answer as
         # one that does not exist (no existence oracle).
         if question_id is not None:
-            owned = await _question_owned_by_agent(request, question_id,
-                                                   canonical, record)
+            owned = await _question_owned_by_agent(request, question_id, canonical)
             if not owned:
                 return {"error": "not found"}
         item = await _store(request).add_item(
@@ -238,7 +217,7 @@ async def execute_list_change(args: dict, request: Request) -> dict:
         signed_in = await _signed_in_agent(request)
         if signed_in is None:
             return {"error": "list_change requires an agent sign-in"}
-        canonical, record = signed_in
+        canonical = signed_in
         store = _store(request)
         # The item must be on THIS agent's list: an id from another list is not
         # found here, so one agent cannot change another's item.
@@ -248,8 +227,7 @@ async def execute_list_change(args: dict, request: Request) -> dict:
         # A question this agent did not ask is refused with the same answer as
         # one that does not exist (no existence oracle).
         if question_id is not None:
-            owned = await _question_owned_by_agent(request, question_id,
-                                                   canonical, record)
+            owned = await _question_owned_by_agent(request, question_id, canonical)
             if not owned:
                 return {"error": "not found"}
         updated = await store.change_item(
@@ -287,7 +265,7 @@ async def execute_list_order(args: dict, request: Request) -> dict:
         signed_in = await _signed_in_agent(request)
         if signed_in is None:
             return {"error": "list_order requires an agent sign-in"}
-        canonical = signed_in[0]
+        canonical = signed_in
         store = _store(request)
         # Read the current versions so the agent need not juggle them; the
         # reorder still carries each item's version (the store's version rule).

@@ -1,18 +1,14 @@
-"""tsk-2g3oow round 2 (lead 17425): the tools match the manual.
+"""tsk-2g3oow: the list tools match the manual.
 
 Five items, all in the tools:
 1. question_id on list_add AND list_change; only a question THIS agent asked is
    accepted, any other id gets the SAME answer as a nonexistent id (no oracle).
 2. list_show returns asked, project_id and card_id when set.
-3. list_show filters by state; list_order takes id:position pairs.
+3. list_show filters by state; list_order takes the ids, top first.
 4. base_version: true is refused (bool is an int in Python).
 5. One test through the real caller for the whole circle: list_add -> question
    asked -> list_change to asks with question_id -> person answers -> list_show
    says open.
-
-RED first against 736dbb2a: the tools refuse question_id and state, list_show
-omits asked/project_id/card_id, list_order takes plain ids, and base_version
-true is accepted as an integer.
 """
 
 from __future__ import annotations
@@ -76,6 +72,35 @@ async def test_list_add_question_from_another_agent_is_not_found(env):
         _request(env["app"], "agent-a"),
     )
     assert body.get("error") == "not found", body
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["display_name", "handle"])
+async def test_a_name_anyone_can_take_does_not_make_a_question_mine(env, field):
+    """Display names are not unique and a handle can change hands: an agent that
+    carries another agent's name does not get that agent's questions."""
+    dstore, registry = env["app"].state.decision_store, env["app"].state.agent_registry
+    dec = await dstore.create(
+        from_agent="agent-b", question="theirs", type="approve_deny",
+        user_id=env["owner_user"]["id"],
+    )
+    assert await registry.update(env["cid_a"], **{field: "agent-b"})
+    body = await execute_list_add(
+        {"text": "x", "question_id": dec["id"]}, _request(env["app"], "agent-a"),
+    )
+    assert body.get("error") == "not found", body
+
+
+@pytest.mark.asyncio
+async def test_a_question_asked_under_the_canonical_id_is_mine(env):
+    dec = await env["app"].state.decision_store.create(
+        from_agent=env["cid_a"], question="mine", type="approve_deny",
+        user_id=env["owner_user"]["id"],
+    )
+    body = await execute_list_add(
+        {"text": "x", "question_id": dec["id"]}, _request(env["app"], "agent-a"),
+    )
+    assert body.get("ok") is True, body
 
 
 @pytest.mark.asyncio
