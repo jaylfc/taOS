@@ -116,14 +116,17 @@ def _copy_entry_strict(src, dst) -> None:
                 dst.unlink()
             os.symlink(os.readlink(src), dst)
         elif src.is_dir():
-            dst.mkdir(parents=True, exist_ok=True)
+            dst.mkdir(exist_ok=True)  # no parents: a backup folder that is gone must not come back empty
             for child in os.scandir(src):
                 _copy_entry_strict(Path(child.path), dst / child.name)
         elif src.is_file():
             shutil.copy2(src, dst, follow_symlinks=False)
         # else: socket / fifo / device -> skip, never a failure
-    except FileNotFoundError:
-        # Vanished between listing and copying: not an error.
+    except FileNotFoundError as exc:
+        if not dst.parent.is_dir():
+            # The backup folder itself is gone: what was copied is lost.
+            raise SnapshotError(f"the backup folder {dst.parent} disappeared") from exc
+        # The source vanished between listing and copying: not an error.
         return
     except OSError as exc:
         raise SnapshotError(f"{src}: {exc}") from exc

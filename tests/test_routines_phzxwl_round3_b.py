@@ -262,3 +262,27 @@ async def test_control_a_valid_schedule_still_recomputes(scheduler):
     await scheduler.update_task(task_id, schedule="30 4 * * *")
     task = await scheduler.get_task(task_id)
     assert task["next_run"] is not None
+
+
+@pytest.mark.parametrize("entries", [("f0", "f1", "f2", "f3"), ("f0", "d1/x", "d2/x", "d3/x")])
+def test_a_backup_folder_gone_mid_copy_is_a_failure(tmp_path, monkeypatch, entries):
+    """"Not found" is harmless for a file that vanished, never for the backup folder itself."""
+    from tinyagentos import data_snapshot
+
+    data = tmp_path / "data"
+    for name in entries:
+        (data / name).parent.mkdir(parents=True, exist_ok=True)
+        (data / name).write_text("x")
+    real_copy = data_snapshot.shutil.copy2
+    copies = []
+
+    def copy_after_loss(src, dst, **kwargs):
+        copies.append(src)
+        if len(copies) == 2:
+            for backup in (data / "data-backups").iterdir():
+                data_snapshot.shutil.rmtree(backup)
+        return real_copy(src, dst, **kwargs)
+
+    monkeypatch.setattr(data_snapshot.shutil, "copy2", copy_after_loss)
+    with pytest.raises(data_snapshot.SnapshotError, match="disappeared"):
+        data_snapshot.snapshot_data_dir_strict(data)
