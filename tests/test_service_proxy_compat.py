@@ -285,3 +285,15 @@ async def test_signed_out_requests_never_reach_the_app(proxied):
                                        headers={"Origin": "http://test", "X-Forwarded-Host": "test"})
         assert resp.status_code in (303, 401), method
     assert upstream.hits == []
+
+
+@pytest.mark.asyncio
+async def test_a_request_without_a_body_is_sent_without_one(proxied):
+    # A GET forwarded as "Transfer-Encoding: chunked" leaves a stray chunk
+    # terminator on the kept-alive connection; qBittorrent's WebUI reads it
+    # as the next request and answers 400 to whatever comes next.
+    client, _, upstream = proxied
+    await client.get("/apps/svc/search")
+    assert "transfer-encoding" not in upstream.seen["/search"]
+    resp = await client.post("/apps/svc/search", content=b"q=1", headers={"Origin": "http://test"})
+    assert resp.json()["body"] == "q=1"

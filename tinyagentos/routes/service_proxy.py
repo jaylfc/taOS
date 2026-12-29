@@ -282,12 +282,15 @@ async def service_proxy(app_id: str, path: str, request: Request):
         async for chunk in request.stream():
             yield chunk
 
+    # Only a request that has a body is sent with one: a bodiless GET sent
+    # chunked leaves a stray terminator on the kept-alive connection.
+    has_body = "content-length" in request.headers or "transfer-encoding" in request.headers
     try:
         req = _http_client.build_request(
             method=request.method,
             url=upstream,
             headers=_upstream_headers(request, prefix, upstream_base, ui_path),
-            content=_stream_body(),
+            content=_stream_body() if has_body else None,
         )
         upstream_resp = await _http_client.send(req, stream=True, follow_redirects=False)
     except httpx.ConnectError:
