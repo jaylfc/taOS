@@ -9,9 +9,9 @@ add_library(taosnotifyd_core STATIC
     src/forwarder.cpp src/forwarder.h
     src/lockgate.cpp src/lockgate.h
     ../common/session/desktopcreds.cpp ../common/session/desktopcreds.h
-    src/presenter.cpp src/presenter.h
+    src/presenter.cpp src/presenter.h src/presenterpilld.cpp
     src/controllerfeed.cpp src/controllerfeed.h src/controllerchat.cpp
-    src/controllersession.cpp
+    src/controllersession.cpp src/controlleranswer.cpp
     src/controllerhttp.cpp src/controllerhttp.h
     src/ssestream.cpp src/ssestream.h
     src/wsclient.cpp src/wsclient.h

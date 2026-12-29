@@ -82,22 +82,6 @@ bool PresenterHub::attach(const QDBusConnection &bus)
     return ok;
 }
 
-void PresenterHub::refreshPilldOwner(const QString &newOwner)
-{
-    if (newOwner.isEmpty()) {
-        m_pilldUnique.clear();
-        return;
-    }
-    if (newOwner == m_pilldUnique) return;
-    m_pilldUnique.clear();
-    if (!Taos::ShellCaller::isTrustedCaller(m_bus, newOwner, m_trustedDirs)) return;
-    m_pilldUnique = newOwner;
-    // Replay every live notification to the verified taos-pilld unique name.
-    for (quint32 id : std::as_const(m_order)) {
-        if (m_live.contains(id)) pushToPilld(id, m_live.value(id));
-    }
-}
-
 bool PresenterHub::callerIsPresenter()
 {
     if (!calledFromDBus())
@@ -163,39 +147,6 @@ void PresenterHub::closeExternal(quint32 id, quint32 reason)
 {
     if (m_live.contains(id))
         close(id, reason);
-}
-
-void PresenterHub::pushToPilld(quint32 id, const Live &l)
-{
-    if (!m_bus.isConnected() || m_pilldUnique.isEmpty()) return;
-    QStringList encodedActions;
-    const QJsonArray arr = l.json[u"actions"_s].toArray();
-    for (const QJsonValue &av : arr) {
-        const QJsonObject ao = av.toObject();
-        const QString key = ao[u"key"_s].toString();
-        const QString label = ao[u"label"_s].toString();
-        if (!key.isEmpty() && key != kDefault && key != kReply) {
-            encodedActions << (key + QLatin1Char('\t') + (label.isEmpty() ? key : label));
-        }
-    }
-    const bool isQuestion = (l.external && (!encodedActions.isEmpty() || l.inlineReply)) || l.inlineReply;
-    const QString appName = l.json[u"app"_s].toString();
-    QString appKey = l.json[u"app_key"_s].toString();
-    if (appKey.isEmpty()) appKey = appName.toLower();
-    const QString urgency = l.json[u"urgency"_s].toString();
-    QDBusMessage pm = QDBusMessage::createMethodCall(m_pilldUnique, u"/my/taos/Pilld"_s, u"my.taos.Pilld1"_s, u"PushNotification"_s);
-    pm.setArguments({id, appName, l.json[u"summary"_s].toString(),
-                     l.json[u"body"_s].toString(), encodedActions, isQuestion,
-                     appKey, urgency.isEmpty() ? u"normal"_s : urgency});
-    m_bus.asyncCall(pm);
-}
-
-void PresenterHub::closeInPilld(quint32 id)
-{
-    if (!m_bus.isConnected() || m_pilldUnique.isEmpty()) return;
-    QDBusMessage pm = QDBusMessage::createMethodCall(m_pilldUnique, u"/my/taos/Pilld"_s, u"my.taos.Pilld1"_s, u"CloseNotification"_s);
-    pm.setArguments({id});
-    m_bus.asyncCall(pm);
 }
 
 void PresenterHub::insert(quint32 id, const Live &l)
