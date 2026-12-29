@@ -40,7 +40,7 @@ vi.mock("@/registry/app-registry", () => {
 });
 
 vi.mock("@/stores/process-store", () => ({
-  useProcessStore: (selector: (s: { windows: Array<{ id: string; appId: string; minimized: boolean; maximized: boolean }>; openWindow: typeof openWindow; focusWindow: () => void; restoreWindow: () => void; minimizeWindow: () => void; maximizeWindow: () => void; recenterWindow: () => void; closeWindow: () => void }) => unknown) =>
+  useProcessStore: Object.assign((selector: (s: { windows: Array<{ id: string; appId: string; minimized: boolean; maximized: boolean }>; openWindow: typeof openWindow; focusWindow: () => void; restoreWindow: () => void; minimizeWindow: () => void; maximizeWindow: () => void; recenterWindow: () => void; closeWindow: () => void }) => unknown) =>
     selector({
       windows: [
         { id: "win-1", appId: "browser", minimized: false, maximized: false },
@@ -54,7 +54,7 @@ vi.mock("@/stores/process-store", () => ({
       maximizeWindow: vi.fn(),
       recenterWindow: vi.fn(),
       closeWindow: vi.fn(),
-    }),
+    }), { subscribe: () => () => {} }), // an open menu listens for minimised windows
 }));
 
 vi.mock("@/stores/dock-store", () => ({
