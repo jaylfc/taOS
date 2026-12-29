@@ -1,0 +1,152 @@
+"""Restore of a removed agent that is cut off, repeated, or meets a Purge."""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from fakes.remove_agent import (
+    MARKS, add_agent, entry_for, install_fake, live, remove, restore, saved,
+)
+
+
+class ServiceStopped(BaseException):
+    """Not an ``Exception``: no handler of the route may see it."""
+
+
+def _start_again(app) -> None:
+    """What a fresh start of the service knows: the settings file only."""
+    on_disk = saved(app)
+    app.state.config.agents = on_disk.agents
+    app.state.config.archived_agents = on_disk.archived_agents
+
+
+async def _removed(client, app, monkeypatch):
+    fake = install_fake(monkeypatch, snapshots_allowed=False)
+    await add_agent(app, "gardener")
+    box = fake.add("taos-agent-gardener")
+    assert (await remove(client)).status_code == 200
+    return fake, box, entry_for(app)["id"]
+
+
+async def _cut_off(client, app, monkeypatch, fake, archive_id, *, at: str, after: bool):
+    """Restore, stopped before or after the first command that holds *at*."""
+    async def run(cmd, timeout=120):
+        if at not in cmd:
+            return await fake.run(cmd, timeout)
+        if after:
+            await fake.run(cmd, timeout)
+        raise ServiceStopped()
+
+    with monkeypatch.context() as stopped:
+        stopped.setattr("tinyagentos.containers._run", run)
+        with pytest.raises(BaseException):
+            await restore(client, archive_id)
+    _start_again(app)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("then", ["restore", "purge"])
+async def test_a_second_rename_that_fails_does_not_lose_the_container(client, app, monkeypatch, then):
+    fake, box, archive_id = await _removed(client, app, monkeypatch)
+    await add_agent(app, "gardener")
+    await _cut_off(client, app, monkeypatch, fake, archive_id, at="rename", after=True)
+    assert list(fake.containers) == ["taos-agent-gardener-2"]
+    # The agent that had the name is gone, so the old name is free again.
+    app.state.config.agents = [a for a in app.state.config.agents if a["name"] != "gardener"]
+    fake.fail("rename")
+    assert (await restore(client, archive_id)).status_code == 500
+    _start_again(app)
+    app.state.config.agents = [a for a in app.state.config.agents if a["name"] != "gardener"]
+    fake.heal()
+    if then == "purge":
+        resp = await client.delete(f"/api/agents/archived/{archive_id}")
+        assert resp.status_code == 200 and fake.containers == {}
+        return
+    resp = await restore(client, archive_id)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["name"] == "gardener"
+    assert fake.containers == {"taos-agent-gardener": box}
+    assert box["status"] == "Running" and not any(m in box["config"] for m in MARKS)
+
+
+@pytest.mark.asyncio
+async def test_a_restore_cut_off_after_the_save_is_finished_at_the_next_start(client, app, monkeypatch):
+    from tinyagentos.agent_restore_kept import finish_interrupted_restores
+
+    fake, box, archive_id = await _removed(client, app, monkeypatch)
+    await _cut_off(client, app, monkeypatch, fake, archive_id, at="unset", after=False)
+    assert live(app) is not None and entry_for(app) is None
+    assert box["config"]["boot.autostart"] == "false"
+    assert await finish_interrupted_restores(app.state.config) == ["gardener"]
+    assert not any(m in box["config"] for m in MARKS)
+    assert box["config"]["boot.autostart"] == "true"
+    assert "restore_unfinished" not in live(app)
+    assert saved(app).agents == app.state.config.agents
+    before = len(fake.calls) if hasattr(fake, "calls") else None
+    assert await finish_interrupted_restores(app.state.config) == []
+    if before is not None:
+        assert len(fake.calls) == before
+
+
+@pytest.mark.asyncio
+async def test_marks_that_stay_on_are_tried_again_at_the_next_start(client, app, monkeypatch):
+    from tinyagentos.agent_restore_kept import finish_interrupted_restores
+
+    fake, box, archive_id = await _removed(client, app, monkeypatch)
+    fake.fail("config unset", contains="user.taos.archive-id")
+    assert "warning" in (await restore(client, archive_id)).json()
+    assert await finish_interrupted_restores(app.state.config) == []
+    _start_again(app)
+    fake.heal()
+    assert await finish_interrupted_restores(app.state.config) == ["gardener"]
+    assert not any(m in box["config"] for m in MARKS)
+
+
+@pytest.mark.asyncio
+async def test_a_container_that_another_archive_marked_is_left_alone(client, app, monkeypatch):
+    from tinyagentos.agent_restore_kept import finish_interrupted_restores
+
+    fake, box, archive_id = await _removed(client, app, monkeypatch)
+    await _cut_off(client, app, monkeypatch, fake, archive_id, at="unset", after=False)
+    box["config"]["user.taos.archive-id"] = "somebody-else"
+    marked = dict(box["config"])
+    assert await finish_interrupted_restores(app.state.config) == []
+    assert box["config"] == marked
+
+
+@pytest.mark.asyncio
+async def test_remove_after_a_cut_off_restore_keeps_the_real_autostart(client, app, monkeypatch):
+    fake, box, archive_id = await _removed(client, app, monkeypatch)
+    await _cut_off(client, app, monkeypatch, fake, archive_id, at="unset", after=False)
+    assert (await remove(client)).status_code == 200
+    entry = entry_for(app)
+    assert entry["autostart_before"] == "true"
+    assert "restore_unfinished" not in entry["original"]
+    assert (await restore(client, entry["id"])).status_code == 200
+    assert box["config"]["boot.autostart"] == "true"
+    assert "restore_unfinished" not in live(app)
+
+
+@pytest.mark.asyncio
+async def test_purge_waits_for_a_restore_that_is_running(client, app, monkeypatch):
+    fake, box, archive_id = await _removed(client, app, monkeypatch)
+    waiting, go_on = asyncio.Event(), asyncio.Event()
+
+    async def run(cmd, timeout=120):
+        answer = await fake.run(cmd, timeout)
+        if any("TAOS_LOCAL_TOKEN" in part for part in cmd):
+            waiting.set()
+            await go_on.wait()
+        return answer
+
+    monkeypatch.setattr("tinyagentos.containers._run", run)
+    restoring = asyncio.create_task(restore(client, archive_id))
+    await asyncio.wait_for(waiting.wait(), 10)
+    purging = asyncio.create_task(client.delete(f"/api/agents/archived/{archive_id}"))
+    await asyncio.wait({purging}, timeout=1)
+    go_on.set()
+    assert (await restoring).status_code == 200
+    assert (await purging).status_code == 404
+    assert live(app) is not None
+    assert fake.containers == {"taos-agent-gardener": box} and box["status"] == "Running"

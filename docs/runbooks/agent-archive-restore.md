@@ -181,8 +181,9 @@ Expected response on success:
 
 1. Resolves the name. It is normally the old one. If a live agent already has it
    (possible only for names handed out by an earlier version), the restored
-   agent gets `my-agent-2` and the container is renamed. The new name is saved
-   in the entry (`restore_name`) first. A failed rename stops the restore.
+   agent gets `my-agent-2` and the container is renamed. The name it has
+   (`container_name`) and the name it gets (`restore_name`) are saved in the
+   entry first. A failed rename stops the restore.
 2. Snapshot archive: restores the snapshot
    (`incus snapshot restore taos-agent-{slug} taos-archive-<ts>`).
    Kept container: no snapshot call. The container must exist, be `Stopped` and
@@ -190,10 +191,14 @@ Expected response on success:
    (`503` if incus does not answer) and the entry stays.
 3. Writes a new local token and a new gateway key for the agent (the old ones
    were revoked).
-4. Moves the entry back to `config.agents` and saves the settings.
+4. Moves the entry back to `config.agents` and saves the settings. The agent of
+   a kept container carries `restore_unfinished` (archive id, autostart setting)
+   until step 5 is done.
 5. Kept container: removes the three `user.taos.*` marks and puts
    `boot.autostart` back. If that fails, the agent is restored all the same and
    the answer has a `warning`: it may stay off after a restart of the machine.
+   taOS does this step again at its next start, also when the service stopped
+   between step 4 and step 5.
 6. Starts the container. An agent that was `failed` when it was removed comes
    back as `failed` and is not started.
 7. Sets the new key in the container and restarts `openclaw.service` if present.
@@ -208,7 +213,8 @@ are saved the container keeps its marks, and it is also found under the new name
 
 ## Purge flow
 
-Purge is permanent. There is no undo.
+Purge is permanent. There is no undo. Purge and Restore take turns: a Purge
+sent while a Restore runs waits for it, and answers `404` when the agent is back.
 
 ```bash
 curl -s -X DELETE \

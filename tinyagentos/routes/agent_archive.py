@@ -9,26 +9,27 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from pathlib import Path
 
 from fastapi import Request
 
 from tinyagentos.agent_names import (  # noqa: F401 - re-exported for the routes
     RESTORE_NAME,
+    RESTORE_UNFINISHED,
     holds_container,
     names_held_by_archive,
+)
+from tinyagentos.agent_restore_kept import (
+    NEVER_HAD_A_CONTAINER,
+    RestoreUndo,
+    _safe_archive_base,
+    check_kept_container,
+    current_container,
+    finish_kept,
 )
 from tinyagentos.config import release_agent_slug, reserve_agent_slug, save_config_locked
 from tinyagentos.routes.agent_remove import (  # noqa: F401 - re-exported for the routes
     _revoke_gateway_keys,
     archive_agent_fully,
-)
-from tinyagentos.routes.agent_restore_kept import (
-    NEVER_HAD_A_CONTAINER,
-    RestoreUndo,
-    check_kept_container,
-    current_container,
-    finish_kept,
 )
 
 logger = logging.getLogger(__name__)
@@ -37,42 +38,9 @@ logger = logging.getLogger(__name__)
 # publication. Without it two restores (of one archive, or of two archives
 # wanting the same slug) both pass the lookup and unique_agent_slug, both mint
 # a local token for the same name (the second revoking the first) and both
-# append the agent. Per-process: it does not span controller workers.
+# append the agent. Purge takes it too: it must not destroy the container of an
+# agent that is just coming back. Per-process: it does not span controller workers.
 _restore_lock = asyncio.Lock()
-
-
-def _safe_archive_base(data_dir: Path, entry: dict) -> Path | None:
-    """Return resolved archive base path only if it is strictly inside data_dir/archive.
-
-    Returns None and logs a warning when archive_dir is missing, empty, absolute,
-    contains path traversal (..), or resolves outside the archive root.
-    """
-    archive_dir = entry.get("archive_dir", "")
-    archive_id = entry.get("id", "unknown")
-    if not archive_dir or not isinstance(archive_dir, str):
-        logger.warning("purge/restore: archive entry %s has missing or empty archive_dir", archive_id)
-        return None
-    # Reject absolute paths (pathlib drops left side for absolute right side)
-    if Path(archive_dir).is_absolute():
-        logger.warning("purge/restore: archive entry %s has absolute archive_dir: %s", archive_id, archive_dir)
-        return None
-    archive_root = (data_dir / "archive").resolve()
-    candidate = (data_dir / archive_dir).resolve()
-    # Must be strictly inside archive_root (not equal, and is_relative_to)
-    try:
-        if not candidate.is_relative_to(archive_root) or candidate == archive_root:
-            logger.warning(
-                "purge/restore: archive entry %s archive_dir %s escapes archive root",
-                archive_id, archive_dir,
-            )
-            return None
-    except Exception:
-        logger.warning(
-            "purge/restore: archive entry %s archive_dir %s caused resolution error",
-            archive_id, archive_dir,
-        )
-        return None
-    return candidate
 
 
 async def restore_archived(request: Request, archive_id: str):
@@ -197,11 +165,12 @@ async def _restore_archived(request: Request, archive_id: str):
         #    stops the restore: the record must not name a missing container.
         rename_ok = True
         target_container = container
-        if final_slug != desired_slug or container != recorded:
+        if final_slug != desired_slug or container != recorded or entry.get(RESTORE_NAME):
             target_container = f"taos-agent-{final_slug}"
         if target_container != container:
-            # Saved first: when this restore is interrupted after the rename,
-            # the next one (or Purge) still finds the container.
+            # Saved first, the name it has and the name it gets: whatever stops
+            # this restore, the next one (or Purge) still finds the container.
+            entry["container_name"] = container
             entry[RESTORE_NAME] = target_container
             try:
                 await save_config_locked(config, config.config_path)
@@ -242,6 +211,12 @@ async def _restore_archived(request: Request, archive_id: str):
         was_failed = original.get("status") == "failed"
         restored["status"] = "failed" if was_failed else "stopped"
         restored["host"] = ""
+        restored.pop(RESTORE_UNFINISHED, None)
+        if kept_container:
+            restored[RESTORE_UNFINISHED] = {
+                "archive_id": archive_id,
+                "autostart_before": entry.get("autostart_before"),
+            }
         if new_key is not None:
             restored["llm_key"] = new_key
 
@@ -258,8 +233,9 @@ async def _restore_archived(request: Request, archive_id: str):
 
         # 8b) Only now does a kept container give up its marks and get its
         #     autostart back. Interrupted before the save, it is still a
-        #     complete archive and Restore can be run again.
-        warning = await finish_kept(target_container, entry) if kept_container else None
+        #     complete archive and Restore can be run again; interrupted after
+        #     it, the record on the agent is finished at the next start.
+        warning = await finish_kept(config, restored, target_container) if kept_container else None
 
         # 3) Start container.
         if not was_failed:
@@ -364,6 +340,11 @@ async def _restore_archived(request: Request, archive_id: str):
 
 
 async def purge_archived(request: Request, archive_id: str):
+    async with _restore_lock:
+        return await _purge_archived(request, archive_id)
+
+
+async def _purge_archived(request: Request, archive_id: str):
     """True permanent deletion: destroys the archived container (and all its
     snapshots) via ``incus delete --force``, wipes any exported tarball,
     deletes chat channels and messages, and drops the config entry.

@@ -1,11 +1,13 @@
-"""Restore of a kept container, and taking back a restore that failed."""
+"""Parts of Restore that do not answer a request: the kept container, a restore
+that failed and one that was cut off."""
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from fastapi.responses import JSONResponse
 
-from tinyagentos.agent_names import RESTORE_NAME
+from tinyagentos.agent_names import RESTORE_NAME, RESTORE_UNFINISHED
 from tinyagentos.config import save_config_locked
 from tinyagentos.containers import kept
 
@@ -17,6 +19,40 @@ NOT_THE_ARCHIVE = (
     "The kept container of this agent is missing, running or belongs to another "
     "archive. Nothing was restored."
 )
+
+
+def _safe_archive_base(data_dir: Path, entry: dict) -> Path | None:
+    """Return resolved archive base path only if it is strictly inside data_dir/archive.
+
+    Returns None and logs a warning when archive_dir is missing, empty, absolute,
+    contains path traversal (..), or resolves outside the archive root.
+    """
+    archive_dir = entry.get("archive_dir", "")
+    archive_id = entry.get("id", "unknown")
+    if not archive_dir or not isinstance(archive_dir, str):
+        logger.warning("purge/restore: archive entry %s has missing or empty archive_dir", archive_id)
+        return None
+    # Reject absolute paths (pathlib drops left side for absolute right side)
+    if Path(archive_dir).is_absolute():
+        logger.warning("purge/restore: archive entry %s has absolute archive_dir: %s", archive_id, archive_dir)
+        return None
+    archive_root = (data_dir / "archive").resolve()
+    candidate = (data_dir / archive_dir).resolve()
+    # Must be strictly inside archive_root (not equal, and is_relative_to)
+    try:
+        if not candidate.is_relative_to(archive_root) or candidate == archive_root:
+            logger.warning(
+                "purge/restore: archive entry %s archive_dir %s escapes archive root",
+                archive_id, archive_dir,
+            )
+            return None
+    except Exception:
+        logger.warning(
+            "purge/restore: archive entry %s archive_dir %s caused resolution error",
+            archive_id, archive_dir,
+        )
+        return None
+    return candidate
 
 
 async def check_kept_container(entry: dict, container: str):
@@ -54,18 +90,47 @@ async def current_container(entry: dict, recorded: str) -> str:
     return recorded
 
 
-async def finish_kept(container: str, entry: dict) -> str | None:
-    """Take the marks off a container whose agent is live again and put its
-    autostart back. Returns what could not be done, for the answer."""
+async def finish_kept(config, agent: dict, container: str) -> str | None:
+    """Take the marks off the container of the live *agent* and put its
+    autostart back, as its ``restore_unfinished`` record says. The record goes
+    only when that is done. Returns what could not be done, for the answer."""
     try:
-        await kept.unmark_kept(container, autostart_before=entry.get("autostart_before"))
+        await kept.unmark_kept(
+            container, autostart_before=agent[RESTORE_UNFINISHED].get("autostart_before"),
+        )
     except Exception as exc:  # noqa: BLE001 - reported to the caller
         logger.error("restore: could not remove the archive marks of %s: %s", container, exc)
         return (
             "The agent is restored, but its container could not be fully reset "
-            f"and may stay off after a restart of the machine: {exc}"
+            "and may stay off after a restart of the machine. taOS tries again "
+            f"at its next start: {exc}"
         )
+    del agent[RESTORE_UNFINISHED]
+    try:
+        await save_config_locked(config, config.config_path)
+    except Exception as exc:  # noqa: BLE001 - done again at the next start, without harm
+        logger.warning("restore: could not save that %s is finished: %s", container, exc)
     return None
+
+
+async def finish_interrupted_restores(config) -> list[str]:
+    """At start: finish restores that ended after the agent was saved as live.
+
+    Returns the names of the agents that are finished now. A container that
+    another archive has marked since is left alone.
+    """
+    done = []
+    for agent in [a for a in config.agents if a.get(RESTORE_UNFINISHED)]:
+        container = f"taos-agent-{agent['name']}"
+        found = await kept.lookup([container, f"taos-{agent['name']}"])
+        if not isinstance(found, kept.Found):
+            continue
+        mark = found.config.get(kept.ARCHIVE_ID)
+        if mark and mark != agent[RESTORE_UNFINISHED].get("archive_id"):
+            continue
+        if await finish_kept(config, agent, found.name) is None:
+            done.append(agent["name"])
+    return done
 
 
 class RestoreUndo:

@@ -15,9 +15,12 @@
   and a restore that fails keeps the archive so that it can be tried again.
   Restoring an agent that never had a container now says so.
 - **A restore that is interrupted**, for example by a restart of the service, can
-  be run again. If the container's autostart cannot be put back, the agent is
-  restored and the answer carries a warning. Restore now also works when the
-  container is in another project than the default one.
+  be run again, also several times in a row. If the container's autostart cannot
+  be put back, the agent is restored, the answer carries a warning, and taOS
+  tries again at its next start. Restore now also works when the container is in
+  another project than the default one.
+- **Deleting an archive for good while it is being restored** no longer leaves an
+  agent without its container: the two take turns, and a restored agent stays.
 - **Removing two agents at the same time:** when one of the two fails, the other
   no longer comes back into the list.
 - **Purging** an archive that never had a container no longer deletes the

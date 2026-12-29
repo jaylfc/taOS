@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 
+from tinyagentos.agent_names import RESTORE_UNFINISHED
 from tinyagentos.config import save_config_locked
 from tinyagentos.containers import kept
 
@@ -21,6 +22,7 @@ PENDING = "remove_pending"
 def as_before_remove(agent: dict) -> dict:
     """A copy of *agent* with the status it had before the first Remove."""
     original = dict(agent)
+    original.pop(RESTORE_UNFINISHED, None)
     pending = original.pop(PENDING, None)
     if pending:
         for key in ("status", "status_reason"):

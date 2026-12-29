@@ -9,6 +9,9 @@ _PREFIX = "taos-agent-"
 # On an archive entry: the name a restore was about to give the container. It
 # is saved before the rename, so an interrupted restore still finds it.
 RESTORE_NAME = "restore_name"
+# On a live agent: its restore is saved, but the archive marks of its container
+# are not off yet. Holds the archive id and the autostart setting to put back.
+RESTORE_UNFINISHED = "restore_unfinished"
 
 
 def holds_container(entry: dict) -> bool:
