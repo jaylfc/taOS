@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useLatest } from "@/hooks/use-overlap";
 import { Bluetooth, Copy } from "lucide-react";
 import { copyText } from "@/lib/clipboard";
 import { Group, Loading, Nothing, Problem, Row, Spot } from "./parts";
@@ -9,38 +10,34 @@ export function BluetoothPanel() {
   const [devices, setDevices] = useState<{ path: string; address: string; name: string | null; paired: boolean; connected: boolean; trusted: boolean }[]>([]);
   const [error, setError] = useState<string | null>(null);
 
+  // a poll that is slower than the next one is still heard
+  const take = useLatest();
   const again = useRef<() => void>(() => {});
 
   useEffect(() => {
     let active = true;
-    let seq = 0;
     const load = async () => {
-      const mine = ++seq;
+      const newest = take();
       try {
         const res = await fetch("/api/hardware/bluetooth", { credentials: "include" });
-        if (!active || mine !== seq) return;
+        if (!active) return;
         const body = await res.json().catch(() => null);
-        if (!active || mine !== seq) return;
-        if (!res.ok || body === null || typeof body.available !== "boolean") {
-          if (!active || mine !== seq) return;
+        const usable = res.ok && body !== null && typeof body.available === "boolean";
+        if (!active || !newest(usable)) return;
+        if (!usable) {
           setError("Could not load Bluetooth state.");
           return;
         }
-        if (!active || mine !== seq) return;
         setAvailable(body.available);
         if (Array.isArray(body.adapters)) {
-          if (!active || mine !== seq) return;
           setAdapters(body.adapters);
         }
         if (Array.isArray(body.devices)) {
-          if (!active || mine !== seq) return;
           setDevices(body.devices);
         }
-        if (!active || mine !== seq) return;
         setError(null);
       } catch {
-        if (!active || mine !== seq) return;
-        setError("Could not reach taOS.");
+        if (active && newest(false)) setError("Could not reach taOS.");
       }
     };
     again.current = () => void load();
@@ -50,7 +47,7 @@ export function BluetoothPanel() {
       active = false;
       clearInterval(id);
     };
-  }, []);
+  }, [take]);
 
   const on = adapters.some((a) => a.powered);
   const line = available === false ? "Bluetooth controls need BlueZ, which is not running on this device."

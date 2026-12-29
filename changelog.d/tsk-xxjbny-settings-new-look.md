@@ -79,3 +79,6 @@
 - After a theme that could not be saved you can look at others: Go back returns
   to it, with its warning and Keep, and Go back once more returns to the last
   saved theme, also when a second theme could not be saved either.
+- A controller that takes longer than the time between two checks is still heard
+  (Wi-Fi, Bluetooth), and a read that only failed no longer throws away an
+  earlier answer that worked.
