@@ -24,7 +24,7 @@
 .rank { width: 28px; font-variant-numeric: tabular-nums; }
 .actor { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .barWrap { display: flex; align-items: center; gap: 8px; }
-.bar { height: 6px; max-width: 120px; border-radius: 999px; background: var(--color-accent); }
+.bar { height: 6px; max-width: 120px; border-radius: 999px; background: var(--color-shell-hue-blue); }
 .barLabel { font-variant-numeric: tabular-nums; }
 .kanbanGrid { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(200px, 1fr); gap: 10px; overflow-x: auto; }
 .kanbanColumn { padding: 10px; border-radius: 20px; background: var(--color-shell-surface); }

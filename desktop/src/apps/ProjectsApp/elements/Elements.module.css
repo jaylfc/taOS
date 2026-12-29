@@ -1,11 +1,11 @@
 .gridWrap { display: flex; flex-direction: column; gap: 10px; }
 .gridHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .gridTitle { margin: 0; font-size: 15px; font-weight: 600; }
-.addBtn { min-height: 36px; padding: 0 16px; border-radius: 999px; background: var(--color-shell-surface-active); font-size: 13px; font-weight: 600; }
+.addBtn { min-height: 36px; padding: 0 16px; border-radius: 999px; background: var(--color-accent); color: var(--color-on-accent); font-size: 13px; font-weight: 600; }
 .grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); }
 .card { display: flex; gap: 12px; width: 100%; height: 100%; padding: 14px; border-radius: 20px; background: var(--color-shell-surface); text-align: left; }
 .card:hover { background: var(--color-shell-surface-hover); }
-.card:focus-visible, .addBtn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.card:focus-visible, .addBtn:focus-visible { outline: 2px solid var(--color-shell-text); outline-offset: -2px; }
 .projectCard, .addTile { background: var(--color-shell-surface); }
 .cardIcon { display: flex; flex-shrink: 0; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 11px; background: var(--color-shell-surface-active); font-size: 18px; }
 .cardBody { display: flex; flex-direction: column; min-width: 0; }
