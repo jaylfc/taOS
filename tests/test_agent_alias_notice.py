@@ -375,3 +375,12 @@ async def test_post_stays_as_it_is(client, app):
         json={"from_agent": "admin", "message": "hello"},
     )
     assert post.status_code == 200, post.text
+
+
+def test_a_row_that_is_gone_stays_none_after_an_update():
+    """The patch route answers 404 on None; an empty record would pass as found."""
+    from tinyagentos.agent_registry_update import updated_with_previous
+
+    assert updated_with_previous(None, {"handle": "@old"}) is None
+    kept = updated_with_previous({"handle": "@new"}, {"handle": "@old"})
+    assert (kept, kept.previous_handle) == ({"handle": "@new"}, "@old")

@@ -23,9 +23,14 @@ class UpdatedRegistryRecord(dict):
 
 def updated_with_previous(
     updated: Optional[dict], previous: Optional[dict] = None
-) -> UpdatedRegistryRecord:
-    """Wrap *updated*, attaching the previous handle / display name."""
-    out = UpdatedRegistryRecord(updated or {})
+) -> Optional[UpdatedRegistryRecord]:
+    """Wrap *updated*, attaching the previous handle / display name.
+
+    None stays None: a row that is gone must not look like an empty record.
+    """
+    if updated is None:
+        return None
+    out = UpdatedRegistryRecord(updated)
     if previous is not None:
         out.previous_handle = previous.get("handle")
         out.previous_display_name = previous.get("display_name")
