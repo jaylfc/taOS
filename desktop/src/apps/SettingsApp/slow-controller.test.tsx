@@ -1,7 +1,7 @@
 /** A controller slower than the next poll is still heard, and a read that only
  *  failed does not throw its answer away. */
 import { StrictMode } from "react";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { vi } from "vitest";
 import { BluetoothPanel } from "./BluetoothPanel";
 import { StorageSection } from "./StorageSection";
@@ -43,4 +43,25 @@ it("a failed read does not void an earlier good one (Storage)", async () => {
   await act(async () => {});
   await first({ storage: [] });
   expect(screen.getByText("Nothing is stored yet.")).toBeInTheDocument();
+});
+
+it("Wi-Fi: a check asked before Disconnect does not bring back what it saw", async () => {
+  vi.useFakeTimers();
+  const state = (ssid: string) => ({ available: true, wifi_enabled: true, devices: [{ path: "/d", iface: "wlan0", state: 100 }],
+    access_points: [{ ssid, strength: 70, frequency: 2412, secured: true, active: true, iface: "wlan0" }] });
+  let reads = 0;
+  let late: (r: Response) => void = () => {};
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    if (String(input) !== "/api/hardware/wifi") return Promise.resolve(json({}));
+    reads += 1;
+    if (reads === 1) return Promise.resolve(json(state("Home")));
+    if (reads === 2) return new Promise<Response>((done) => { late = done; });
+    return never();
+  }));
+  render(<WifiPanel />);
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  fireEvent.click(screen.getByRole("button", { name: /Disconnect from Home/i }));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  await act(async () => { late(json(state("Ghost"))); });
+  expect(screen.queryByText("Ghost")).toBeNull();
 });

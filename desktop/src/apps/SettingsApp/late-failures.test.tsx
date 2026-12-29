@@ -36,20 +36,21 @@ it("Account: a failed read does not void an earlier good one", async () => {
 
 it("Account: a read from before Disconnect does not come back after it", async () => {
   let calls = 0;
-  let early: (r: Response) => void = () => {};
+  const answers: Array<(r: Response) => void> = [];
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes("/logout")) return Promise.resolve(json({}));
     if (!url.includes("/api/account/me")) return Promise.resolve(new Response(null, { status: 404 }));
-    calls += 1;
-    if (calls === 1) return new Promise<Response>((done) => { early = done; });
-    return Promise.resolve(calls === 2 ? json(ME) : json({}, 503));
+    // the two reads of the start are answered by hand, the one after sign-out fails
+    if (++calls > 2) return Promise.resolve(json({}, 503));
+    return new Promise<Response>((done) => answers.push(done));
   }));
   render(<StrictMode><AccountSection /></StrictMode>);
   await settle();
+  await act(async () => { answers[0]!(json(ME)); });
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
   await settle();
-  await act(async () => { early(json(ME)); });
+  await act(async () => { answers[1]!(json(ME)); });
   expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull();
 });
 

@@ -24,12 +24,16 @@ const working = () => screen.queryByRole("region", { name: "Working on" });
 
 describe("Working on", () => {
   it("keeps a running job that eight newer ones have pushed out of the recent list", async () => {
-    await open({
+    const s = await open({
       [TASKS]: { tasks: done(8) },
       "/api/scheduler/tasks?limit=500": { tasks: [...done(8), task("old", "running", "image-generation")] },
     });
     await refresh();
     expect(within(working()!).getByText("Making a picture")).toBeInTheDocument();
+    // and asks for the long list only while it is missing from the short one
+    const short = s.count("/api/scheduler/tasks?limit=8");
+    await refresh();
+    expect(s.count("/api/scheduler/tasks?limit=8")).toBe(short);
   });
 
   it("is said to be old when the jobs can no longer be read", async () => {
@@ -54,9 +58,9 @@ describe("the reads beside the controller's", () => {
   it("are given up after a while, said, and asked again, never two at a time", async () => {
     vi.useFakeTimers();
     const s = await openFake({ "/api/models/loaded": NEVER });
-    await act(() => vi.advanceTimersByTimeAsync(6000));
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
     expect(s.count("/api/models/loaded")).toBe(1);
-    await act(() => vi.advanceTimersByTimeAsync(8000));
+    await act(() => vi.advanceTimersByTimeAsync(14_000));
     expect(s.count("/api/models/loaded")).toBe(2);
     fireEvent.click(section("Models"));
     expect(screen.getByRole("alert")).toHaveTextContent("could not be read");
@@ -90,6 +94,13 @@ describe("late and failed answers", () => {
     await act(async () => { answer(); });
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByText("62 %")).toBeInTheDocument();
+  });
+
+  it("drops the old list of jobs when the scheduler is gone", async () => {
+    const s = await open();
+    s.table["/api/scheduler/tasks?limit=8"] = 503;
+    await refresh();
+    expect(working()).not.toBeInTheDocument();
   });
 
   it("drops the old job counts when the scheduler is gone", async () => {

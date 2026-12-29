@@ -143,7 +143,7 @@ export function onThemeKept(listener: () => void): () => void {
 
 /** The newest choice, when it could not be saved. Kept here, not in the page
  *  that made it: it is still true after that page is left and opened again. */
-// `undo` goes back to the last theme that was saved.
+// `undo` goes back to the last theme known to be saved.
 export const useUnsavedTheme = create<{
   unsaved: { id: string; cfg: ThemeConfig; undo: (() => void) | null } | null;
   covered: boolean;
@@ -151,6 +151,14 @@ export const useUnsavedTheme = create<{
 export const dismissUnsavedTheme = () => useUnsavedTheme.setState({ unsaved: null, covered: false });
 // every choice takes a number: only the newest one's answer is heard
 let _choice = 0;
+// The choices since the last one known to be saved, oldest first, each with the
+// way back to what was there before it. Which save worked is not known until it
+// answers, so the way back is worked out when it is taken.
+let _since: { choice: number; back: () => void }[] = [];
+function goBack() {
+  _since[0]?.back();
+  _since = [];
+}
 
 /** Puts the choice that was not saved back on the page, if another preview has
  *  taken its place since, and with it the way back it had. */
@@ -179,9 +187,9 @@ export function keepTheme(themeId: string, cfg = builtinConfig(themeId)!): Promi
   }
   const choice = ++_choice;
   dismissUnsavedTheme();
-  // over one that was not saved, the way back stays the way to the saved one
-  const back = unsaved?.undo ?? (_previewing ? undoTo(_priorConfig) : _undoKeep ?? (colourSet ? undoTo(_shown) : null));
-  const undo = colourSet ? null : back;
+  _since.push({ choice, back: undoTo(_previewing ? _priorConfig : _shown) });
+  // a colour set has no preview bar to go back from
+  const undo = colourSet ? null : goBack;
   _undoKeep = undo;
   _priorConfig = null;
   _previewing = false;
@@ -213,9 +221,12 @@ export function keepTheme(themeId: string, cfg = builtinConfig(themeId)!): Promi
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ active_theme_id: themeId }),
   }).then((r) => r.ok, () => false).then((saved) => {
-    if (saved && _undoKeep === undo) _undoKeep = null;
+    if (saved) {
+      _since = _since.filter((entry) => entry.choice > choice);
+      if (choice === _choice) _undoKeep = null;
+    }
     if (!saved && choice === _choice) {
-      useUnsavedTheme.setState({ unsaved: { id: themeId, cfg, undo: back } });
+      useUnsavedTheme.setState({ unsaved: { id: themeId, cfg, undo: goBack } });
       sayCovered();
     }
     return saved;

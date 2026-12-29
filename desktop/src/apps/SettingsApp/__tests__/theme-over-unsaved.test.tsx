@@ -8,11 +8,10 @@ const MINE = { theme_id: "mine", name: "Mine", config: { tokens: { "--color-acce
 let saves: { id: string; answer: (status: number) => Promise<void> }[];
 let themes: "ok" | "held" | "down";
 
-beforeEach(() => {
+beforeEach(async () => {
   saves = [];
   themes = "ok";
   useThemeStore.setState({ activeThemeId: "graphite-dark", scheme: "dark", wallpaperIdByTheme: {} });
-  void keepTheme("graphite-dark");
   vi.stubGlobal("fetch", vi.fn((_: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method !== "PUT") {
       if (themes === "down") return Promise.resolve(new Response("{}", { status: 500 }));
@@ -26,6 +25,7 @@ beforeEach(() => {
   }));
   // a saved theme to start from, on the page as after start-up
   void keepTheme("graphite-dark");
+  await lastSave().answer(200);
 });
 afterEach(async () => {
   cleanup();
@@ -144,5 +144,54 @@ describe("Store", () => {
     press("Revert");
     expect(inUse()).toBe("mine");
     expect(accent()).toBe("rgb(1, 2, 3)");
+  });
+});
+
+describe("a second choice while the first save is still on its way", () => {
+  const goBack = async () => {
+    await show(<ThemesPanel />);
+    press("Revert");
+  };
+
+  it("Store: both refused, the older one last, Go back returns to the saved theme", async () => {
+    const store = await show(<ThemesPage query="" />);
+    apply("Mine");
+    apply("taOS Indigo");
+    await saves[2]!.answer(403);
+    await saves[1]!.answer(403);
+    store.unmount();
+    await goBack();
+    expect(inUse()).toBe("graphite-dark");
+    expect(accent()).toBe(saved());
+  });
+
+  /** Keep Indigo, then look at Mine and keep it, before any answer. */
+  const two = async () => {
+    const view = await show(<ThemesPanel />);
+    pick("taOS Indigo");
+    const indigo = accent();
+    press("Keep");
+    pick("Mine");
+    press("Keep");
+    return { view, indigo };
+  };
+
+  it("Settings: both refused, Go back returns to the saved theme", async () => {
+    await two();
+    await saves[1]!.answer(403);
+    await saves[2]!.answer(403);
+    press("Revert");
+    expect(inUse()).toBe("graphite-dark");
+    expect(accent()).toBe(saved());
+  });
+
+  it.each([[1, 2], [2, 1]])("the first saved, the second refused (answers %i then %i): Go back returns to the first", async (a, b) => {
+    const { indigo } = await two();
+    const status = (n: number) => (n === 1 ? 200 : 403);
+    await saves[a]!.answer(status(a));
+    await saves[b]!.answer(status(b));
+    press("Revert");
+    expect(inUse()).toBe("indigo");
+    expect(accent()).toBe(indigo);
   });
 });

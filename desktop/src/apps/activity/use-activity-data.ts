@@ -34,7 +34,8 @@ function failureFor(status: number): Failure {
 }
 
 /** How long a read beside the controller's readings may take. */
-const SIDE_TIMEOUT_MS = 10_000;
+// (/api/models/loaded asks each backend in turn, five seconds each)
+const SIDE_TIMEOUT_MS = 30_000;
 
 /** One read of its own, never two at a time and none for ever: a hung one must
  *  neither hold back another nor use up the browser's connections. */
@@ -75,10 +76,13 @@ function useTasks(active: { current: number }) {
   const read = useSide(
     () => `/api/scheduler/tasks?limit=${wide.current ? 500 : 8}`,
     tasksIn,
-    (list) => {
-      setFailed(!list);
+    (list, status) => {
+      // no scheduler, no jobs
+      if (status === 503) setTasks([]);
+      setFailed(!list && status !== 503);
       if (!list) return;
-      const missing = active.current > runningIn(list);
+      // missing from the newest eight, however long a list this is
+      const missing = active.current > runningIn(list.slice(0, 8));
       const again = missing && !wide.current;
       wide.current = missing;
       if (again) void read();

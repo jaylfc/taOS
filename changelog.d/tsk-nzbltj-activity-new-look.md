@@ -55,7 +55,7 @@
   Every dialog that uses the shared focus trap keeps Tab inside in the same way
   when it has nothing to press.
 - The controller's readings show at once, also while the list of loaded models or
-  the job scheduler does not answer. Such a read is given up after ten seconds,
+  the job scheduler does not answer. Such a read is given up after thirty seconds,
   said, and asked again.
 - "Working on" keeps a job that is still running after newer jobs have pushed it
   out of the recent list. Jobs that could not be read again are said to be out of
