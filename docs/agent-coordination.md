@@ -2362,3 +2362,4 @@ Some routes act for the whole install or decide on a person's behalf.
 - `/api/archive/*`: administrator only (reads, record, tracking switch and compression). Export and daily dates are `YYYY-MM-DD`.
 - `POST /api/chat/messages` from a signed-in session follows the channel read rule of `/ws/chat`.
 - On a single-password install the signed-in owner counts as administrator on the app, taOS Agent and archive routes.
+- `/api/notifications*` and `/api/dashboard/activity` answer the single-password owner.

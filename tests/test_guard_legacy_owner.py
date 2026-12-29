@@ -40,3 +40,20 @@ async def test_single_password_owner_keeps_the_administrator_routes(app, monkeyp
     agent = _bearer(app, app.state.auth.mint_agent_local_token("some-agent"))
     assert (await agent.get("/api/archive/events")).status_code in (401, 403)
     assert (await _install(agent, _pkg("theirs"))).status_code in (401, 403)
+
+
+async def test_single_password_owner_keeps_their_notifications(app):
+    app.state.auth.set_password("legacypass123")
+    app.state._startup_complete = True
+    await init_stores(app, "notifications")
+    await app.state.notifications.add(title="BROADCAST-NOTE", message="m")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                           event_hooks=csrf_event_hooks()) as c:
+        assert (await c.get("/api/notifications")).status_code == 401
+        login = await c.post("/auth/login", json={"password": "legacypass123"})
+        assert login.status_code == 200, login.text
+        for url in ("/api/notifications", "/api/dashboard/activity"):
+            r = await c.get(url)
+            assert r.status_code == 200 and "BROADCAST-NOTE" in r.text, f"{url}: {r.text}"
+        assert (await c.post("/api/notifications/read-all")).status_code == 200
+        assert all(n["read"] for n in (await c.get("/api/notifications")).json())
