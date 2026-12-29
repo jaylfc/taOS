@@ -8,7 +8,8 @@
 # SIGHUP/SIGUSR1 (including monitor changes forwarded by taos-kwin-bridge). Keeps the previous surely-visible
 # swaybg alive underneath the new one for the overlap window so the desktop never flashes black, keeps the old
 # swaybg if a reload fails, and keeps $XDG_STATE_HOME/taos/current-wallpaper pointing at the dark variant of
-# the active picture for the lock screen.
+# the active picture for the lock screen. current-wallpaper-lock exists only while the person chose a lock screen
+# picture of their own; the lock screens show it before anything else.
 #
 # The session's supervisor starts this file. It then runs as a child of taos-piece-host, a small compiled program under
 # /opt/taos: the updaters already installed count a piece as running only while its executable lies there, and this
@@ -68,6 +69,11 @@ def state_link_path() -> str:
 def own_state_link_path() -> str:
     base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
     return os.path.join(base, "taos", "current-wallpaper-own")
+
+
+def lock_state_link_path() -> str:
+    base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(base, "taos", "current-wallpaper-lock")
 
 
 def config_dir_path() -> str:
@@ -226,13 +232,6 @@ def resolve_file(variant: str, size: str, wp_id: str, wp_file: str) -> str:
     return ""
 
 
-def without_name(path: str) -> str:
-    """The same picture without the taOS name (<id>-plain beside <id>), or *path* when there is none."""
-    folder, name = os.path.split(path)
-    plain = os.path.join(f"{folder}-plain", name)
-    return plain if os.access(plain, os.R_OK) else path
-
-
 def _atomic_symlink(link: str, target: str) -> None:
     parent = os.path.dirname(link)
     try:
@@ -244,6 +243,17 @@ def _atomic_symlink(link: str, target: str) -> None:
             pass
         os.symlink(target, tmp)
         os.replace(tmp, link)
+    except OSError:
+        pass
+
+
+def update_lock_link(target: str) -> None:
+    """The person's own lock screen picture, or "" when the lock screen follows the desktop."""
+    if target:
+        _atomic_symlink(lock_state_link_path(), target)
+        return
+    try:
+        os.unlink(lock_state_link_path())
     except OSError:
         pass
 
@@ -283,6 +293,11 @@ def build_swaybg_args(bg: str) -> tuple[list[str], str, str, bool, float | None]
     is_own = (not wp_id) and bool(wp_file) and os.path.isfile(wp_file) and os.access(wp_file, os.R_OK)
     next_change_ts = parse_next_change(st.get("nextChange")) if mode == "auto" else None
 
+    # The person's own lock screen picture: the version they picked, dark for the same reason as below. It hangs on
+    # no drawing, so its link moves at once (and also when nothing about the desktop changed).
+    lock_id = str(st.get("lockWallpaper") or "")
+    update_lock_link(resolve_file("dark", fallback_size, lock_id, "") if lock_id else "")
+
     args = [bg]
     # Always pass a wildcard fallback first so a monitor plugged in later is never left blank.
     fallback_file = resolve_file(variant, fallback_size, wp_id, wp_file)
@@ -300,11 +315,9 @@ def build_swaybg_args(bg: str) -> tuple[list[str], str, str, bool, float | None]
         else:
             args.extend(["-o", name, "-c", "#141415"])
 
-    # The lock screen uses fixed light text, so current-wallpaper always points at the dark variant. Its clock
-    # stands where the taOS name is, so it gets the picture without the name.
+    # The lock screen uses fixed light text, so current-wallpaper always points at the dark variant,
+    # with or without the taOS name as the desktop has it: its clock and password field leave the name free.
     lock_file = resolve_file("dark", fallback_size, wp_id, wp_file) or fallback_file
-    if not is_own:
-        lock_file = without_name(lock_file)
     return args, mode, lock_file, is_own, next_change_ts
 
 

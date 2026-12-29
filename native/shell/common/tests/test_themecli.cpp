@@ -5,6 +5,7 @@
 #include "appearance.h"
 #include "cli/themecli.h"
 #include "testenv.h"
+#include "testwallpapers.h"
 
 static int run(const QStringList &args, QString *out, QString *err) {
     QString o, e;
@@ -208,6 +209,33 @@ private slots:
         getDoc = QJsonDocument::fromJson(out.toUtf8()).object();
         QCOMPARE(getDoc["wallpaper"].toString(), QStringLiteral("neural"));
         QCOMPARE(getDoc["wallpaperChoice"].toString(), QStringLiteral("theme"));
+        qunsetenv("TAOS_WALLPAPER_DIR");
+    }
+    void theLockPicture() {
+        TestHome h;
+        TestWallpapers w;
+        qputenv("TAOS_WALLPAPER_DIR", w.path().toUtf8());
+        QString out, err;
+        auto get = [&] {
+            run({"get", "--json"}, &out, &err);
+            return QJsonDocument::fromJson(out.toUtf8()).object();
+        };
+        QCOMPARE(get()["lockWallpaperChoice"].toString(), QStringLiteral("same"));
+        QCOMPARE(get()["lockWallpaper"].toString(), QString());   // no picture of its own: the desktop's
+        QCOMPARE(run({"set-lock-wallpaper", "fjord"}, &out, &err), 0);
+        QCOMPARE(out, QStringLiteral("Lock screen picture: fjord\n"));
+        QCOMPARE(run({"set-wallpaper", "dune"}, &out, &err), 0);
+        QCOMPARE(run({"set", "--mode", "light"}, &out, &err), 0);
+        QCOMPARE(run({"set-buttons", "right"}, &out, &err), 0);
+        QCOMPARE(get()["lockWallpaper"].toString(), QStringLiteral("fjord"));
+        for (const QString &bad : {QStringLiteral("/etc/passwd"), QStringLiteral("../fjord"), QStringLiteral("nothing"), w.path() + "/fjord/dark-3840x2160.jpg"}) {
+            QCOMPARE(run({"set-lock-wallpaper", bad}, &out, &err), 1);
+            QCOMPARE(get()["lockWallpaperChoice"].toString(), QStringLiteral("fjord"));
+        }
+        QCOMPARE(run({"set-lock-wallpaper", "same"}, &out, &err), 0);
+        QCOMPARE(out, QStringLiteral("Lock screen picture: same as the desktop\n"));
+        QCOMPARE(get()["lockWallpaperChoice"].toString(), QStringLiteral("same"));
+        QCOMPARE(run({"set-lock-wallpaper"}, &out, &err), 2);
         qunsetenv("TAOS_WALLPAPER_DIR");
     }
 };

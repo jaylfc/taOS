@@ -12,7 +12,10 @@ windows, Lock and screen), Alerts (Notifications, Sound), Connections (Network a
 computer (Apps, Graphics and memory, Software update, About). A narrow window shows the groups as cards, then the
 page with a button back. The group of a section is data in `src/catalog.cpp`; section and setting ids did not change.
 
-Not built, because no engine can do it yet: choosing your own picture as wallpaper, adding a Bluetooth device from a
+Appearance > Lock screen offers the same picture as the desktop (the standard) or one of its own from the installed
+pictures; `taos-theme set-lock-wallpaper` is the agent path.
+
+Not built, because no engine can do it yet: choosing your own picture file as wallpaper, adding a Bluetooth device from a
 button (nearby devices are still listed and paired), and Reduce motion (shown, not switchable).
 
 | Web section | Native | State |

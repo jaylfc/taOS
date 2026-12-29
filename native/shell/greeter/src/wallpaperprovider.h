@@ -12,5 +12,7 @@
 namespace WallpaperProvider {
 // Returns the absolute file path, or an empty string when nothing matches.
 QString pick(const QString &dir, const QString &variant, const QSize &size, const QString &id = QString());
+// The selected person's lock screen picture, else the default: never an empty screen because of one person's choice.
+QString pickFor(const QString &dir, const QString &variant, const QSize &size, const QString &personId);
 QString defaultDir();  // env TAOS_WALLPAPER_DIR or /usr/share/taos/wallpapers
 }
