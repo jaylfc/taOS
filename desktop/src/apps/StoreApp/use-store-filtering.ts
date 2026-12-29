@@ -4,6 +4,18 @@ import type { ResolveResponse } from "./resolver-types";
 import { filterCatalog, compatFromResolver } from "./filter";
 import { inSection, type SectionId } from "./sections";
 
+/** The backends that run some app of `source` on one of the chosen devices. */
+function backendsFor(source: CatalogApp[], installTargets: InstallTarget[], selectedDevices: string[]): string[] {
+  const tiers = installTargets.filter((t) => selectedDevices.includes(t.name)).map((d) => d.tier_id).filter(Boolean) as string[];
+  const out = new Set<string>();
+  for (const app of source) {
+    const fits = app.hardware_tiers;
+    if (!fits || !tiers.some((t) => fits[t] !== undefined && fits[t] !== "unsupported")) continue;
+    for (const v of app.variants ?? []) for (const b of v.backend ?? []) out.add(b);
+  }
+  return Array.from(out);
+}
+
 /** What the section, search, machines and backends leave of the catalogue. */
 export function useStoreFiltering({ apps, query, section, installTargets, selectedDevices, selectedBackends, compatMap, onBackendsChange }: {
   apps: CatalogApp[];
@@ -34,26 +46,22 @@ export function useStoreFiltering({ apps, query, section, installTargets, select
     else filtered.push(app);
   }
 
+  // what the whole catalogue offers on the chosen devices: a section that
+  // happens to have none of a backend says nothing about the choice
+  const offered = useMemo(() => backendsFor(apps, installTargets, selectedDevices), [apps, installTargets, selectedDevices]);
   const availableBackends = useMemo(() => {
-    if (selectedDevices.length === 0) return [];
-    const tiers = new Set(installTargets.filter((t) => selectedDevices.includes(t.name)).map((d) => d.tier_id).filter(Boolean) as string[]);
-    const source = section === "discover" || section === "studios" ? apps : apps.filter((a) => inSection(a, section));
-    const out = new Set<string>();
-    for (const app of source) {
-      if (!app.hardware_tiers) continue;
-      if (![...tiers].some((t) => app.hardware_tiers![t] !== undefined && app.hardware_tiers![t] !== "unsupported")) continue;
-      for (const v of app.variants ?? []) for (const b of v.backend ?? []) out.add(b);
-    }
+    const here = section === "discover" || section === "studios" ? apps : apps.filter((a) => inSection(a, section));
+    const out = new Set(backendsFor(here, installTargets, selectedDevices));
+    // a chosen backend stays on the bar, so it can be switched off where it narrows the list
+    for (const b of selectedBackends) if (offered.includes(b)) out.add(b);
     return Array.from(out).sort();
-  }, [selectedDevices, installTargets, apps, section]);
+  }, [apps, section, installTargets, selectedDevices, selectedBackends, offered]);
 
-  // a remembered backend that is no longer on offer is let go
+  // a remembered backend that is no longer on offer anywhere is let go
   useEffect(() => {
-    // Themes lists no catalogue apps, which says nothing about a backend
-    if (apps.length === 0 || section === "themes") return;
-    const offered = new Set(availableBackends);
-    if (selectedBackends.some((b) => !offered.has(b))) onBackendsChange?.(selectedBackends.filter((b) => offered.has(b)));
-  }, [apps, section, availableBackends, selectedBackends, onBackendsChange]);
+    if (apps.length === 0) return;
+    if (selectedBackends.some((b) => !offered.includes(b))) onBackendsChange?.(selectedBackends.filter((b) => offered.includes(b)));
+  }, [apps, offered, selectedBackends, onBackendsChange]);
 
   return { filtered, incompatible, availableBackends, selectedDeviceObjs };
 }

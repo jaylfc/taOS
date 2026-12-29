@@ -19,8 +19,9 @@ interface Engine {
   state: (id: string) => InstallState;
   choice: (id: string) => Choice;
   choose: (id: string, c: Choice) => void;
-  /** `fallback` is the machine of the surface the Get sits on. */
-  install: (app: CatalogApp, fallback: string) => void;
+  /** `target` is the machine of the surface the Get sits on, and it is used as
+   *  given: only the app's page passes the machine picked there. */
+  install: (app: CatalogApp, target: string) => void;
   remove: (app: CatalogApp) => void;
 }
 
@@ -128,10 +129,7 @@ export function InstallProvider({ onInstall, onUninstall, children }: {
     state: (id) => states[id] ?? IDLE,
     choice: (id) => choices[id] ?? {},
     choose: (id, c) => setChoices((all) => ({ ...all, [id]: { ...all[id], ...c } })),
-    install: (app, fallback) => {
-      const c = choices[app.id] ?? {};
-      void send(app, c.target ?? fallback, c.variant, false);
-    },
+    install: (app, target) => void send(app, target, choices[app.id]?.variant, false),
     remove: (app) => void remove(app),
   };
 

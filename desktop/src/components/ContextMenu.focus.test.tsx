@@ -18,11 +18,19 @@ describe("ContextMenu focus when its items are rebuilt", () => {
     expect(screen.getByRole("menuitem", { name: "Open website" })).toHaveFocus();
   });
 
-  it("stays on the same place when that item's words change", () => {
+  it("follows the same action, by its id, when its words and place change", () => {
+    const action = (id: string, label: string) => ({ id, label, action: vi.fn() });
+    const { rerender } = render(<ContextMenu x={1} y={1} items={[action("open", "Look closer"), action("install", "Get")]} onClose={vi.fn()} />);
+    screen.getByRole("menuitem", { name: "Get" }).focus();
+    rerender(<ContextMenu x={1} y={1} items={[action("open", "Look closer"), action("web", "Open website"), action("install", "Try again")]} onClose={vi.fn()} />);
+    expect(screen.getByRole("menuitem", { name: "Try again" })).toHaveFocus();
+  });
+
+  it("goes to the first item, not the same place, when the chosen action is gone", () => {
     const { rerender } = render(<ContextMenu x={1} y={1} items={items()} onClose={vi.fn()} />);
     screen.getByRole("menuitem", { name: "Get" }).focus();
-    rerender(<ContextMenu x={1} y={1} items={items("Try again")} onClose={vi.fn()} />);
-    expect(screen.getByRole("menuitem", { name: "Try again" })).toHaveFocus();
+    rerender(<ContextMenu x={1} y={1} items={items("Remove")} onClose={vi.fn()} />);
+    expect(screen.getByRole("menuitem", { name: "Look closer" })).toHaveFocus();
   });
 
   it("goes to the first item when the chosen one can no longer be used", () => {

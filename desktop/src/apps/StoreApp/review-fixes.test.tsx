@@ -162,7 +162,8 @@ describe("lists", () => {
   it("keeps a chosen backend while Themes is open (5FBl)", () => {
     const onBackendsChange = vi.fn();
     renderHook(() => useStoreFiltering({
-      apps: APPS as unknown as CatalogApp[], query: "", section: "themes",
+      // a backend some app of the catalogue offers on that machine
+      apps: [{ ...APPS[0], hardware_tiers: { "x86-cuda-12gb": "full" }, variants: [{ id: "a", name: "A", backend: ["cuda"] }] }] as unknown as CatalogApp[], query: "", section: "themes",
       installTargets: TARGETS as never, selectedDevices: ["local"], selectedBackends: ["cuda"],
       compatMap: new Map(), onBackendsChange,
     }));

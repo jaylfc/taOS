@@ -66,7 +66,8 @@ export function DiscoverPage({ apps, target, phone, onGoto }: {
   const hero = apps.find((a) => a.id === "comfyui") ?? apps.find((a) => a.coverImage) ?? apps[0];
   const byStars = (list: CatalogApp[]) => [...list].sort((a, b) => (b.stars ?? 0) - (a.stars ?? 0));
   const shelves: Array<{ title: string; section: SectionId; apps: CatalogApp[] }> = [
-    { title: "Popular", section: "apps", apps: byStars(apps.filter((a) => (a.stars ?? 0) > 0)).slice(0, 6) },
+    // apps only: "See all" leads to Apps, which holds no agents, models or plugins
+    { title: "Popular", section: "apps", apps: byStars(apps.filter((a) => (a.stars ?? 0) > 0 && sectionOf(a) === "apps")).slice(0, 6) },
     { title: "Replace your subscriptions", section: "apps", apps: SUBSCRIPTIONS.flatMap((id) => apps.filter((a) => a.id === id)) },
     { title: "Build agents with", section: "agents", apps: byStars(apps.filter((a) => sectionOf(a) === "agents")).slice(0, 6) },
     { title: "Plugins and tools", section: "plugins", apps: apps.filter((a) => a.type === "plugin" || a.type === "mcp").slice(0, 6) },

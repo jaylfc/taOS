@@ -61,7 +61,7 @@ export function DetailPage({ app, target, onBack }: { app: CatalogApp; target: s
           <AppBadges app={app} installTargets={store.installTargets} runtimeHost={null} affected={store.affected(app)} recommended={store.recommendedFramework === app.id} />
         </div>
         <div className="flex items-center gap-3">
-          <GetButton app={app} target={target} canRemove={app.installed} large />
+          <GetButton app={app} target={chosen.target ?? target} canRemove={app.installed} large />
           {site && <RoundButton icon={ExternalLink} label={`Project website of ${app.name}`} onClick={() => openSite(site)} className="size-11" />}
         </div>
       </div>

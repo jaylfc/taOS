@@ -76,7 +76,10 @@ export function StoreShell(props: StoreProps & { phone?: boolean }) {
 
   // The first machine, as Discover has always done; lists take the one picked in the filter.
   const first = installTargets[0]?.name ?? "local";
-  const listTarget = props.selectedDevices.length === 1 ? props.selectedDevices[0]! : "local";
+  const only = props.selectedDevices.length === 1 ? props.selectedDevices[0]! : null;
+  const listTarget = only ?? "local";
+  // a phone's Discover is filtered too, so one chosen device is where Get installs
+  const discoverTarget = phone && only ? only : first;
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     // dialogs and menus sit outside this box and deal with their own Escape
@@ -111,7 +114,7 @@ export function StoreShell(props: StoreProps & { phone?: boolean }) {
             )}
             {/* kept while an app's page is open, so Back returns to the same place */}
             <div ref={scroller} hidden={!!detail} {...(phone ? { role: "tabpanel", id: `${tabs}-panel`, "aria-labelledby": `${tabs}-tab-${section}` } : {})} className="min-h-0 flex-1 overflow-y-auto">
-              <StorePages {...props} section={section} query={query.trim()} phone={phone} target={first} listTarget={listTarget} onGoto={goto} />
+              <StorePages {...props} section={section} query={query.trim()} phone={phone} target={discoverTarget} listTarget={listTarget} onGoto={goto} />
             </div>
             {detail && (
               <div className="min-h-0 flex-1 overflow-y-auto">

@@ -22,9 +22,11 @@
 ### Fixed
 
 - Store (web): an app without a picture shows its initials instead of an empty or broken image, also while its icon is still loading.
-- Store (web): opening an app's page from a search or a phone list keeps that list's machine, so Get installs there.
+- Store (web): Get installs on the machine of the list or shelf you are on, also on a phone's Discover with one device chosen. A machine picked on an app's page applies to the Get on that page only.
 - Store (web): a model's page shows the same "will not run" or "may run slowly" reason as the controller's check for the chosen machine, and a machine whose hardware is unknown is no longer reported as not fitting.
 - Store (web): the Discover shelf of plugins and tool servers links to both lists; the Dev Tools and Services filters also apply to apps that do not fit, and the long "show" button wraps on phones.
 - Store (web): the right-click menu keeps the entry you chose while an install reports progress (all apps' menus).
 - Store (web): a theme that could not be saved says so and can be applied again, and applying a theme ends a preview left open in Settings.
 - Store (web): the chosen device and backend filters are remembered again after a reload (they were overwritten on start), a queued licence or country question is no longer shown as saving, typing in search keeps the focus, "Try again" also reloads the updates of taOS apps, and keyboard focus is visible on a chosen filter.
+- Store (web): remembered filters are read and saved only once the controller has answered with its machines and catalogue, and browsing a section without the chosen backend no longer forgets it.
+- Store (web): "See all" under Popular shows everything the shelf showed (the shelf now lists apps only), and going back from a page opened with "Look closer" returns the focus to that row.

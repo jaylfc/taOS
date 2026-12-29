@@ -12,15 +12,15 @@ export function useAppMenu(app: CatalogApp, target: string, onOpen?: (app: Catal
   return (): MenuItem[] => {
     const items: MenuItem[] = [];
     const state = engine.state(app.id);
-    if (onOpen) items.push({ label: "Look closer", action: () => onOpen(app, target) });
+    if (onOpen) items.push({ id: "open", label: "Look closer", action: () => onOpen(app, target) });
     if (!app.installed) {
-      items.push({ label: state.failed ? "Try again" : "Get", action: () => engine.install(app, target), disabled: state.busy });
+      items.push({ id: "install", label: state.failed ? "Try again" : "Get", action: () => engine.install(app, target), disabled: state.busy });
     } else {
-      if (app.type === "agent-framework") items.push({ label: "Deploy in Agents", action: openAgents });
-      items.push({ label: "Remove", action: () => engine.remove(app), disabled: state.busy });
+      if (app.type === "agent-framework") items.push({ id: "deploy", label: "Deploy in Agents", action: openAgents });
+      items.push({ id: "remove", label: "Remove", action: () => engine.remove(app), disabled: state.busy });
     }
     const site = projectSite(app);
-    if (site) items.push({ label: "Open website", action: () => void openSite(site) });
+    if (site) items.push({ id: "website", label: "Open website", action: () => void openSite(site) });
     return items;
   };
 }

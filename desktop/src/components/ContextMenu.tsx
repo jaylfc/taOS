@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 
 export interface MenuItem {
+  /** Says which action this is when its words or place may change while open. */
+  id?: string;
   label: string;
   icon?: React.ReactNode;
   action?: () => void;
@@ -21,7 +23,7 @@ interface Props {
 export function ContextMenu({ x, y, items, onClose }: Props) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [activeIndex, setActiveIndex] = useState(0);
-  const chosen = useRef<{ label: string; index: number } | null>(null);
+  const chosen = useRef<string | null>(null);
 
   // Close on outside click
   useEffect(() => {
@@ -38,11 +40,9 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
   // that re-renders, a label that changes) keep the focus where the person put
   // it, so that Enter does not run another action.
   useEffect(() => {
-    const all = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
-    const enabled = all.filter((b) => !b.disabled);
-    const was = chosen.current;
-    const same = was && (enabled.find((b) => b.dataset.label === was.label) ?? enabled.find((b) => b === all[was.index]));
-    const to = same || enabled[0];
+    const enabled = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])') ?? []);
+    // the same action, never merely the same place
+    const to = enabled.find((b) => b.dataset.action === chosen.current) ?? enabled[0];
     if (!to) return;
     to.focus();
     setActiveIndex(enabled.indexOf(to));
@@ -147,11 +147,8 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
             key={i}
             role="menuitem"
             tabIndex={tabIndex}
-            data-label={item.label}
-            onFocus={(e) => {
-              const all = menuRef.current?.querySelectorAll('[role="menuitem"]') ?? [];
-              chosen.current = { label: item.label, index: Array.from(all).indexOf(e.currentTarget) };
-            }}
+            data-action={item.id ?? item.label}
+            onFocus={() => { chosen.current = item.id ?? item.label; }}
             onClick={() => {
               if (!item.disabled && item.action) {
                 item.action();

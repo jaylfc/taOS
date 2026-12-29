@@ -9,8 +9,13 @@ export function useRowMenu(items: () => MenuItem[]) {
   const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
   const held = useRef(false);
 
-  const open = (x: number, y: number) => {
-    if (!at) opener.current = document.activeElement as HTMLElement | null;
+  /** `row` is what was pressed: the focus goes back into it, whatever had it
+   *  before (a right-click or a long press need not focus anything). */
+  const open = (x: number, y: number, row: HTMLElement) => {
+    if (!at) {
+      const active = document.activeElement as HTMLElement | null;
+      opener.current = active && row.contains(active) ? active : row.querySelector<HTMLElement>('button:not([tabindex="-1"])');
+    }
     setAt({ x, y });
   };
   const cancel = () => {
@@ -24,14 +29,14 @@ export function useRowMenu(items: () => MenuItem[]) {
       cancel();
       // the menu key gives no position: open at the row
       const box = e.currentTarget.getBoundingClientRect();
-      open(e.clientX || box.left + 16, e.clientY || box.top + 16);
+      open(e.clientX || box.left + 16, e.clientY || box.top + 16, e.currentTarget);
     },
     onPointerDown: (e: PointerEvent<HTMLElement>) => {
       held.current = false;
       if (e.pointerType !== "touch") return;
-      const { clientX: x, clientY: y } = e;
+      const { clientX: x, clientY: y, currentTarget: row } = e;
       cancel();
-      press.current = { x, y, timer: setTimeout(() => { held.current = true; open(x, y); }, 500) };
+      press.current = { x, y, timer: setTimeout(() => { held.current = true; open(x, y, row); }, 500) };
     },
     onPointerMove: (e: PointerEvent<HTMLElement>) => {
       if (press.current && Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 10) cancel();
@@ -53,8 +58,12 @@ export function useRowMenu(items: () => MenuItem[]) {
     },
   };
 
+  // the row takes the focus back before an action runs, so what the action
+  // opens knows where to return to
+  const withRow = (list: MenuItem[]) => list.map((item) => ({ ...item, action: () => { opener.current?.focus(); item.action?.(); } }));
+
   const menu = at ? (
-    <ContextMenu x={at.x} y={at.y} items={items()} onClose={() => { setAt(null); opener.current?.focus(); }} />
+    <ContextMenu x={at.x} y={at.y} items={withRow(items())} onClose={() => { setAt(null); opener.current?.focus(); }} />
   ) : null;
 
   return { bind, menu };

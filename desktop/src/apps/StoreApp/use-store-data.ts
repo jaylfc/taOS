@@ -15,6 +15,8 @@ export function useStoreData() {
   const [latest, setLatest] = useState<Record<string, LatestVersion>>({});
   const [agentList, setAgentList] = useState<any[]>([]);
   const [installTargets, setInstallTargets] = useState<InstallTarget[]>([{ name: "local", label: "Controller", type: "local" }]);
+  // false until the controller has named its machines; [local] is only a start
+  const [targetsKnown, setTargetsKnown] = useState(false);
   const [runtimeHosts, setRuntimeHosts] = useState<Record<string, string | null>>({});
   const [selectedDevices, setSelectedDevices] = useState<string[]>([]);
   const [selectedBackends, setSelectedBackends] = useState<string[]>([]);
@@ -30,7 +32,7 @@ export function useStoreData() {
   // next install or uninstall.
   const refreshInstalled = useCallback((changedId?: string) => {
     if (changedId) setRuntimeHosts((prev) => withoutRuntimeHost(prev, changedId));
-    void fetchInstallTargets().then((data) => { if (data) setInstallTargets(data); });
+    void fetchInstallTargets().then((data) => { if (data) { setInstallTargets(data); setTargetsKnown(true); } });
     void fetchRuntimeHosts().then((hosts) => { if (hosts) setRuntimeHosts(hosts); });
   }, []);
 
@@ -122,14 +124,15 @@ export function useStoreData() {
   const hydrated = useRef(false);
   useEffect(() => {
     if (hydrated.current) return;
-    if (installTargets.length === 0 || apps.length === 0) return;
+    // checked against stand-ins, a remembered machine or backend would be lost
+    if (!targetsKnown || loading || offline || apps.length === 0) return;
     const validDevices = installTargets.map((t) => t.name);
     const validBackends = Array.from(new Set(apps.flatMap((a) => (a.variants ?? []).flatMap((v) => v.backend ?? []).concat(a.install_method ? [a.install_method] : []))));
     const persisted = loadFilter(userId, profileId, validDevices, validBackends);
     setSelectedDevices(persisted.devices);
     setSelectedBackends(persisted.backends);
     hydrated.current = true;
-  }, [installTargets, apps, userId, profileId]);
+  }, [targetsKnown, loading, offline, installTargets, apps, userId, profileId]);
 
   useEffect(() => { if (hydrated.current) saveFilter(userId, profileId, { devices: selectedDevices, backends: selectedBackends }); }, [selectedDevices, selectedBackends, userId, profileId]);
 
