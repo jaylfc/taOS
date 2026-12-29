@@ -11,3 +11,4 @@
 - When the agent list cannot be read the app now says so and offers Try again, and keeps the list it had, instead of looking as if you had no agents.
 - The persona list says why it could not be loaded and offers Try again, where it used to stop the whole screen.
 - An agent in error now offers Start, Restart and Stop, shows the reason when the controller has one, and keeps its Logs. A failed deploy reads Error, not Stopped. Where logs cannot be read the page says why.
+- Entries of right-click and long-press menus are 44 px tall on phones in every app, and a long menu scrolls.
