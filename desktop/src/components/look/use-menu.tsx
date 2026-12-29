@@ -48,7 +48,14 @@ export function useMenu(items: () => MenuItem[]) {
       if (press.current && Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 10) cancel();
     },
     onPointerUp: cancel,
-    onPointerCancel: cancel,
+    onPointerCancel: () => {
+      cancel();
+      held.current = false;
+    },
+    // a long press that got no click must not swallow a later Enter
+    onKeyDownCapture: () => {
+      held.current = false;
+    },
     // letting go must not send the mouse events that would close the menu again
     onTouchEnd: (e: TouchEvent<HTMLElement>) => {
       if (!held.current) return;

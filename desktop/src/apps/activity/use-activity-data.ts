@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
+import { useLatest } from "@/hooks/use-overlap";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { useOnBackendRecovered } from "@/hooks/use-on-backend-recovered";
 import type { ClusterWorker } from "@/lib/cluster";
@@ -32,6 +33,61 @@ function failureFor(status: number): Failure {
   return { kind: "other", message: `The controller answered with an error (${status}).` };
 }
 
+/** How long a read beside the controller's readings may take. */
+const SIDE_TIMEOUT_MS = 10_000;
+
+/** One read of its own, never two at a time and none for ever: a hung one must
+ *  neither hold back another nor use up the browser's connections. */
+function useSide<T>(url: () => string, pick: (body: unknown) => T | undefined, heard: (value: T | undefined, status: number) => void) {
+  const busy = useRef(false);
+  const latest = useRef({ url, pick, heard });
+  latest.current = { url, pick, heard };
+  return useCallback(async () => {
+    if (busy.current) return;
+    busy.current = true;
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), SIDE_TIMEOUT_MS);
+    let status = 0;
+    let value: T | undefined;
+    try {
+      const res = await fetch(latest.current.url(), { ...JSON_GET, signal: stop.signal });
+      status = res.status;
+      value = latest.current.pick(await body(res));
+    } catch { /* no answer */ }
+    clearTimeout(timer);
+    busy.current = false;
+    latest.current.heard(value, status);
+  }, []);
+}
+
+const tasksIn = (b: unknown) => {
+  const list = (b as { tasks?: unknown } | null)?.tasks;
+  return Array.isArray(list) ? (list as SchedulerTask[]) : undefined;
+};
+const runningIn = (tasks: SchedulerTask[]) => tasks.filter((t) => t.status === "running").length;
+
+/** The newest jobs. One still running may be older than all of those: the route
+ *  has no filter for it, so the whole list is asked for when some are missing. */
+function useTasks(active: { current: number }) {
+  const [tasks, setTasks] = useState<SchedulerTask[]>([]);
+  const [tasksFailed, setFailed] = useState(false);
+  const wide = useRef(false);
+  const read = useSide(
+    () => `/api/scheduler/tasks?limit=${wide.current ? 500 : 8}`,
+    tasksIn,
+    (list) => {
+      setFailed(!list);
+      if (!list) return;
+      const missing = active.current > runningIn(list);
+      const again = missing && !wide.current;
+      wide.current = missing;
+      if (again) void read();
+      else setTasks(list);
+    },
+  );
+  return { tasks, tasksFailed, read };
+}
+
 /** All of the app's polling, once. The pages only show what is here. */
 export function useActivityData() {
   const [data, setData] = useState<ActivityData | null>(null);
@@ -40,62 +96,76 @@ export function useActivityData() {
   const [localFailed, setLocalFailed] = useState(false);
   const [scheduler, setScheduler] = useState<SchedulerStats | null>(null);
   const [noScheduler, setNoScheduler] = useState(false);
-  const [tasks, setTasks] = useState<SchedulerTask[]>([]);
+  const [statsFailed, setStatsFailed] = useState(false);
   const [workers, setWorkers] = useState<ClusterWorker[] | null>(null);
   const [workersFailed, setWorkersFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [failure, setFailure] = useState<Failure | null>(null);
-  // an answer older than one already shown is dropped
-  const asked = useRef({ data: 0, workers: 0 });
-  const shown = useRef({ data: 0, workers: 0 });
+  // an answer older than one already shown is dropped; a failure is not one
+  const take = useLatest();
+  const active = useRef(0);
 
-  const fetchData = useCallback(async () => {
-    const turn = ++asked.current.data;
-    const late = () => turn < shown.current.data;
+  const readLoaded = useSide(
+    () => "/api/models/loaded",
+    (b) => {
+      const list = (b as { loaded?: unknown } | null)?.loaded;
+      return Array.isArray(list) ? (list as LoadedModel[]) : undefined;
+    },
+    (list) => {
+      // a failed read keeps the last list and is said so
+      if (list) setLocal(list);
+      setLocalFailed(!list);
+    },
+  );
+  const readStats = useSide(
+    () => "/api/scheduler/stats",
+    (b) => (b ? (b as SchedulerStats) : undefined),
+    (stats, status) => {
+      const gone = status === 503;
+      setNoScheduler(gone);
+      setStatsFailed(!stats && !gone);
+      if (stats) active.current = stats.active;
+      if (stats || gone) setScheduler(stats ?? null);
+    },
+  );
+  const { tasks, tasksFailed, read: readTasks } = useTasks(active);
+
+  const readActivity = useCallback(async () => {
+    const newest = take("data");
     let unreachable = false;
     try {
-      const [actRes, modRes, statsRes, tasksRes] = await Promise.all([
-        // fetch rejects when nothing answered: only this is "offline"
-        fetch("/api/activity", JSON_GET).catch((e: unknown) => {
-          unreachable = e instanceof TypeError;
-          throw e;
-        }),
-        fetch("/api/models/loaded", JSON_GET).catch(() => null),
-        fetch("/api/scheduler/stats", JSON_GET).catch(() => null),
-        fetch("/api/scheduler/tasks?limit=8", JSON_GET).catch(() => null),
-      ]);
-      const activity = actRes.ok ? listsOnly((await actRes.json()) as ActivityData) : null;
-      const loaded = (await body(modRes))?.loaded;
-      const stats = (await body(statsRes)) as SchedulerStats | null;
-      const recent = await body(tasksRes);
-      if (late()) return;
-      shown.current.data = turn;
+      // fetch rejects when nothing answered: only this is "offline"
+      const res = await fetch("/api/activity", JSON_GET).catch((e: unknown) => {
+        unreachable = e instanceof TypeError;
+        throw e;
+      });
+      const activity = res.ok ? listsOnly((await res.json()) as ActivityData) : null;
+      if (!newest(!!activity)) return;
       if (activity) {
         setData(activity);
         setHistory((h) => addSample(h, activity));
         setFailure(null);
       } else {
-        setFailure(failureFor(actRes.status));
+        setFailure(failureFor(res.status));
       }
-      // a failed read keeps the last list and is said so
-      const heard = Array.isArray(loaded);
-      if (heard) setLocal(loaded);
-      setLocalFailed(!heard);
-      if (stats) setScheduler(stats);
-      if (statsRes) setNoScheduler(statsRes.status === 503);
-      if (recent) setTasks(recent.tasks ?? []);
     } catch (e) {
-      if (late()) return;
-      shown.current.data = turn;
+      if (!newest(false)) return;
       setFailure(unreachable
         ? { kind: "offline", message: "Check that it is switched on and on this network." }
         : { kind: "other", message: e instanceof Error ? e.message : "Failed to load" });
     }
     setLoading(false);
-  }, []);
+  }, [take]);
+
+  const fetchData = useCallback(async () => {
+    void readLoaded();
+    void readStats();
+    void readTasks();
+    await readActivity();
+  }, [readActivity, readLoaded, readStats, readTasks]);
 
   const fetchCluster = useCallback(async () => {
-    const turn = ++asked.current.workers;
+    const newest = take("workers");
     let list: ClusterWorker[] | null = null;
     try {
       const res = await fetch("/api/cluster/workers", JSON_GET);
@@ -104,12 +174,11 @@ export function useActivityData() {
     } catch {
       list = null;
     }
-    if (turn < shown.current.workers) return;
-    shown.current.workers = turn;
+    if (!newest(!!list)) return;
     // a failed read keeps the last list and is said so
     if (list) setWorkers(list);
     setWorkersFailed(!list);
-  }, []);
+  }, [take]);
 
   useEffect(() => {
     void fetchData();
@@ -139,6 +208,8 @@ export function useActivityData() {
     /** The list is built from both: it is old when either could not be read. */
     modelsFailed: localFailed || workersFailed,
     scheduler, noScheduler, tasks, workers, workersFailed, fetchData, fetchCluster,
+    /** The job counts or the job list could not be read again. */
+    jobsFailed: statsFailed || tasksFailed,
   };
 }
 
