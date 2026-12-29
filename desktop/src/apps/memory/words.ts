@@ -71,7 +71,25 @@ const WHOLE = new RegExp(
   + "|\\bxox[abprs]-[A-Za-z0-9\\-]{10,}|\\bAKIA[0-9A-Z]{16}\\b"
   + "|\\beyJ[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{4,}"
   + "|(?<=[Bb]earer )[A-Za-z0-9._\\-]{12,}", "g");
-const NAMED = /\b(password|passwd|passphrase|secret|token|api[_ -]?key)("?\s*[:=]\s*|\s+is\s+)"?[^\s",;]{4,}/gi;
+// A secret's name, also at the end of a longer one (db_password), then what joins
+// it to its value. The name may be quoted, also inside text quoted once more (\").
+const NAME = /(?<![a-z0-9])(?:password|passwd|passphrase|secret|token|api[_ -]?key)/;
+const JOIN = /(?:(?:\\*["'`])?\]?\s*(?::=|=>|[:=])\s*|\s+is\s+)(?:[rbuf]{1,2}(?=["']))?/;
+/** A quoted value goes whole, spaces too, up to the same quote, or to the end of
+ *  the line when it never closes. A bare one ends at a space or a mark. */
+const VALUE = [
+  /(\\+["'])(?:(?!(?<!\\)\2)[^\r\n])+((?<!\\)\2)?/, // quoted once more: 2 opens, 3 closes
+  /(")(?:\\.|[^"\\\r\n])+\\?("?)/, // 4 and 5
+  /(')(?:\\.|[^'\\\r\n])+\\?('?)/, // 6 and 7
+  /(`)(?:\\.|[^`\\\r\n])+\\?(`?)/, // 8 and 9
+  /[^\s",;]{4,}/,
+];
+const NAMED = new RegExp(`(${NAME.source}${JOIN.source})(?:${VALUE.map((v) => v.source).join("|")})`, "gi");
+const hide = (_all: string, head: string, ...q: (string | undefined)[]) => {
+  const open = q[0] ?? q[2] ?? q[4] ?? q[6] ?? "";
+  const close = q[1] ?? q[3] ?? q[5] ?? q[7] ?? "";
+  return `${head}${open}[hidden]${close}`;
+};
 const IN_URL = /(:\/\/)[^/\s:@]{1,256}:[^/\s@]{1,256}@/g;
 
 const TEXT_LIMIT = 4000;
@@ -82,7 +100,7 @@ export function shown(value: unknown, limit = TEXT_LIMIT): string {
   if (typeof value !== "string") return "";
   const text = value.slice(0, limit * 2)
     .replace(WHOLE, "[hidden]")
-    .replace(NAMED, "$1$2[hidden]")
+    .replace(NAMED, hide)
     .replace(IN_URL, "$1");
   return text.length > limit || value.length > limit * 2 ? `${text.slice(0, limit)}...` : text;
 }
