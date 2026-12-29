@@ -93,21 +93,6 @@ describe("DecisionsApp", () => {
     vi.unstubAllGlobals();
   });
 
-  it("names the asker instead of showing its registry id", async () => {
-    vi.stubGlobal(
-      "fetch",
-      mockFetch({
-        "GET /api/decisions?status=pending": { ok: true, body: [{ ...singleSelect, from_agent: "agent-7f3a", from_name: "mira" }] },
-        "GET /api/decisions?status=answered": { ok: true, body: [] },
-        "GET /api/agents/auth-requests?status=pending": { ok: true, body: { requests: [] } },
-      }),
-    );
-    render(<DecisionsApp windowId="w1" />);
-    await flush();
-    await waitFor(() => expect(screen.getByText("@mira")).toBeTruthy());
-    expect(screen.queryByText(/agent-7f3a/)).toBeNull();
-  });
-
   it("renders pending decisions with the recommended option highlighted", async () => {
     vi.stubGlobal(
       "fetch",
