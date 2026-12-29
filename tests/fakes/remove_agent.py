@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from tinyagentos.config import load_config, save_config_locked
-from tests.fakes.incus_state import FakeIncus
+from fakes.incus_state import FakeIncus
 
 MARKS = ("user.taos.archived-at", "user.taos.archived-by", "user.taos.archive-id")
 

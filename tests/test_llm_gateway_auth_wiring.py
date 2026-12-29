@@ -15,7 +15,7 @@ import pytest_asyncio
 
 import tinyagentos.llm_gateway.auth as gw
 from tinyagentos.auth_middleware import _is_exempt
-from tests.fakes.remove_agent import every_agent_has_a_container, install_fake
+from fakes.remove_agent import every_agent_has_a_container, install_fake
 from tinyagentos.config import load_config
 
 from test_llm_gateway_auth import (  # noqa: F401

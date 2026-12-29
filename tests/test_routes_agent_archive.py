@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 from unittest.mock import AsyncMock
 
-from tests.fakes.remove_agent import every_agent_has_a_container
+from fakes.remove_agent import every_agent_has_a_container
 
 
 @pytest.fixture(autouse=True)

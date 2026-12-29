@@ -4,7 +4,7 @@ llm_key is the agent's bearer credential (``_resolve_agent_by_bearer``), so a
 response that carries it lets the reader act as the agent.
 """
 import pytest
-from tests.fakes.remove_agent import every_agent_has_a_container, install_fake
+from fakes.remove_agent import every_agent_has_a_container, install_fake
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from taos_test_csrf import csrf_event_hooks

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.fakes.remove_agent import install_fake
+from fakes.remove_agent import install_fake
 
 from tinyagentos.chat.orphan_reconcile import reconcile_orphan_dm_channels
 

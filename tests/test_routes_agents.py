@@ -5,7 +5,7 @@ from tinyagentos.config import load_config
 from tinyagentos.cluster.worker_protocol import WorkerInfo
 from tinyagentos.cluster.placement import rank
 from tinyagentos.containers.backend import ContainerInfo
-from tests.fakes.remove_agent import every_agent_has_a_container
+from fakes.remove_agent import every_agent_has_a_container
 
 
 @pytest.fixture(autouse=True)

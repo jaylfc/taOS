@@ -301,7 +301,7 @@ async def test_rescope_and_delete_work_with_no_process(tmp_path):
 
 @pytest.mark.asyncio
 async def test_archive_restore_mints_key_with_no_process(client, app, monkeypatch):
-    from tests.fakes.remove_agent import every_agent_has_a_container
+    from fakes.remove_agent import every_agent_has_a_container
 
     """The restore route mints the agent a new key and pushes it into the
     container. Today it is skipped because LiteLLM is not running."""

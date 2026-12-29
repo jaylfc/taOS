@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 import yaml
 
-from tests.fakes.remove_agent import (
+from fakes.remove_agent import (
     MARKS, add_agent, entry_for, install_fake, live, remove, restore,
 )
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.fakes.remove_agent import every_agent_has_a_container
+from fakes.remove_agent import every_agent_has_a_container
 
 
 @pytest.mark.asyncio
