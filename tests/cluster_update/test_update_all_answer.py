@@ -80,3 +80,36 @@ async def test_a_member_may_not_start_it(farm_factory, repo):
             assert (await member.post(URL)).status_code == 403
         assert await farm.plan() is None
         assert "job_id" in (await farm.client.post(URL)).json()   # control
+
+
+async def test_a_worker_that_takes_no_work_right_now_is_neither_skipped_nor_a_target(farm_factory, repo):
+    async with farm_factory(current=True) as farm:
+        one = await farm.worker("one")
+        busy = await farm.worker("busy")
+        farm.app.state.cluster_manager.get_worker("busy").status = "draining"
+        job_id = (await farm.client.post(URL)).json()["job_id"]
+        await one.update_well()
+        job = await _job(farm, job_id, "completed", "failed")
+        assert job["status"] == "completed" and job["updated"] == ["one"]
+        assert "busy" not in job["skipped"] and job["total_targets"] == 1
+        assert busy.orders == [], "it was not told to update"
+
+
+async def test_an_error_inside_a_step_does_not_end_the_job(farm_factory, repo, monkeypatch):
+    from tinyagentos.cluster_update import worker as steps
+    real, calls = steps.ready, []
+
+    async def breaks_once(*args):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("something unexpected")
+        return await real(*args)
+
+    monkeypatch.setattr(steps, "ready", breaks_once)
+    async with farm_factory(current=True) as farm:
+        one = await farm.worker("one")
+        job_id = (await farm.client.post(URL)).json()["job_id"]
+        await one.update_well()
+        job = await _job(farm, job_id, "completed", "failed")
+        assert job["status"] == "completed" and job["updated"] == ["one"]
+        assert len(calls) > 1, "the error was really met"
