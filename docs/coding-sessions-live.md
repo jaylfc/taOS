@@ -425,7 +425,8 @@ restart changes nothing on disk.
   (`settings.json.taos-moved`) and the new one linked into its place, so for that instant there is no
   `settings.json`; a collector stopped right then puts the file back at its next try. A file system that
   has no hard links either is left unchanged, and no missing file is made on one. When the file was
-  changed meanwhile it is read once more, else tried again at the next answer.
+  changed meanwhile it is read once more, else tried again at the next answer. Of two collectors for one
+  home, one writes and the other tries again later.
 - `settings.json.taos-kept-<number>` beside a settings file is a copy the collector did not want to
   remove: what it replaced without a swap (one at each change), or an edit that landed while it was
   writing. The log names it. Compare it with `settings.json`, take over what you miss, then delete it;

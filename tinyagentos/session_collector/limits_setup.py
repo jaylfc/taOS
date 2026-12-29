@@ -22,6 +22,7 @@ from tinyagentos.session_collector.settings_write import (
     _Leave,
     _restore,
     _write_unless_changed,
+    one_collector,
 )
 
 logger = logging.getLogger(__name__)
@@ -131,15 +132,16 @@ def _json(data: dict) -> bytes:
 def _change(path: Path, change, lock: bool) -> None:
     """*change* turns the settings read into new ones, or None for no change.
     The tool writes this file too: when it did so meanwhile, once more."""
-    _restore(path)
-    for _ in range(2):
-        data, stamp, mode = _read(path)
-        new = change(data)
-        if new is None:
-            return
-        with _locked(path) if lock else contextlib.nullcontext():
-            if _write_unless_changed(path, _json(new), mode, stamp):
+    with one_collector(path.parent):
+        _restore(path)
+        for _ in range(2):
+            data, stamp, mode = _read(path)
+            new = change(data)
+            if new is None:
                 return
+            with _locked(path) if lock else contextlib.nullcontext():
+                if _write_unless_changed(path, _json(new), mode, stamp):
+                    return
     raise _Leave("the tool keeps changing it; tried again later")
 
 

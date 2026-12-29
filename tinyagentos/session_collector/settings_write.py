@@ -2,8 +2,10 @@
 what it wrote."""
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import errno
+import fcntl
 import logging
 import os
 import tempfile
@@ -17,6 +19,22 @@ logger = logging.getLogger(__name__)
 
 class _Leave(Exception):
     pass
+
+
+@contextlib.contextmanager
+def one_collector(folder: Path):
+    """One collector at a time writes in *folder*: two would share the name the
+    old file is moved to. The lock is on the folder, so it leaves no file and
+    ends with the process that holds it."""
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise _Leave("another collector is writing it; tried again later") from None
+        yield
+    finally:
+        os.close(fd)
 
 
 def _stamp(path: Path) -> tuple[int, int, int] | None:

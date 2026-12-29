@@ -14,6 +14,8 @@ from tinyagentos.session_collector import limits_setup, settings_write
 from .limits_rig import our_command
 from .test_limits_setup import CLAUDE, THEIRS, _read, _write
 
+ANTIGRAVITY = ".gemini/antigravity-cli/settings.json"
+
 pytestmark = pytest.mark.usefixtures("home")
 
 BEFORE = {"statusLine": THEIRS, "theme": "old"}
@@ -43,6 +45,18 @@ def _after_the_check(monkeypatch, then):
 
 def _no_swap(monkeypatch):
     monkeypatch.setattr(settings_write, "_exchange", lambda one, other: False)
+
+
+def _swaps(folder) -> bool:
+    """Whether this system can swap two files; macOS cannot."""
+    one, other = folder / "probe-one", folder / "probe-other"
+    one.write_text("1")
+    other.write_text("2")
+    try:
+        return settings_write._exchange(one, other)
+    finally:
+        one.unlink()
+        other.unlink()
 
 
 def _themes(path):
@@ -146,6 +160,8 @@ def test_without_a_swap_or_hard_links_the_file_is_not_touched(home, monkeypatch,
 
 @pytest.mark.parametrize("when", ["before the check of the swap", "before the swap back"])
 def test_a_second_write_never_costs_the_first(home, monkeypatch, caplog, when):
+    if not _swaps(home):
+        pytest.skip("this system cannot swap two files; the tests without a swap cover it")
     path = _write(home, CLAUDE, BEFORE)
     _after_the_check(monkeypatch, lambda t: _edit(t, "first"))
     real, calls = settings_write._exchange, []
@@ -175,3 +191,38 @@ def test_a_moved_file_left_beside_a_settings_file_is_named(home, caplog):
     assert not left.exists()
     kept, = [p for p in path.parent.iterdir() if ".taos-kept-" in p.name]
     assert _read(kept) == {"theme": "older"} and str(kept) in caplog.text
+
+
+@pytest.mark.parametrize("swap", [True, False])
+def test_a_second_collector_waits_for_its_next_turn(home, monkeypatch, caplog, swap):
+    """Two collectors of one home would share the name the old file is moved to."""
+    path = _write(home, ANTIGRAVITY, BEFORE)
+    if not swap:
+        _no_swap(monkeypatch)
+    seen = []
+
+    def meanwhile(target):
+        # the second collector, in the middle of the write of the first
+        with caplog.at_level(logging.WARNING):
+            limits_setup.set_up(home)
+        seen.append(_themes(target))
+
+    _after_the_check(monkeypatch, meanwhile)
+    limits_setup.set_up(home)
+    during, = seen
+    assert during["settings.json"] == "old"
+    assert not [name for name in during if "taos-kept" in name or "taos-moved" in name]
+    assert "another collector" in caplog.text
+    assert _read(path)["statusLine"]["command"] == our_command(home, "antigravity")
+
+
+def test_the_lock_of_the_collectors_ends_with_its_holder(home):
+    folder = home / ".claude"
+    folder.mkdir()
+    with settings_write.one_collector(folder):
+        with pytest.raises(settings_write._Leave):
+            with settings_write.one_collector(folder):
+                pass
+    with settings_write.one_collector(folder):
+        pass
+    assert os.listdir(folder) == []
