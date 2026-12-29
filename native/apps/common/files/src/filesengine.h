@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
-// One project's files with no UI in it: the folder shown, its rows, the live watch, sorting and selection.
-// The routes are the web Files view's (tinyagentos/routes/project_files.py); they take the project SLUG.
+// The files of one place (the workspace, an agent's or a project's) with no UI in it: the folder shown, its rows,
+// the live watch, sorting and selection.
+// The routes are the web Files view's, built by Taos::Files from the place (a project is named by its SLUG).
 // File names come from agents: a row's path is built here from the folder and a name that is checked, never taken
 // from the answer.
 #include <QJsonArray>
@@ -14,12 +15,15 @@
 #include "taosqt/eventstream.h"
 #include "taosqt/jsonmodel.h"
 
-namespace Taos::ProjectsApp {
+namespace Taos::FileParts {
 
 class FilesEngine : public QObject
 {
     Q_OBJECT
-    Q_PROPERTY(QString slug READ slug WRITE setSlug NOTIFY slugChanged)
+    /// What Taos::Files takes: workspace, agent:<name> or project:<slug>. Empty asks nothing.
+    Q_PROPERTY(QString location READ location WRITE setLocation NOTIFY locationChanged)
+    /// What the person reads for the place, as "this ..."; the words about its size use it.
+    Q_PROPERTY(QString placeName MEMBER m_placeName NOTIFY placeNameChanged)
     /// The page is on screen: only then is anything asked or watched.
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
     /// loading | ready | refused | error
@@ -43,7 +47,7 @@ class FilesEngine : public QObject
     Q_PROPERTY(QVariantList crumbs READ crumbs NOTIFY pathChanged)
     /// Something that happened and needs saying (a folder that vanished, opening that comes later).
     Q_PROPERTY(QString notice READ notice NOTIFY noticeChanged)
-    /// Files and size of the whole project, or that they are not known.
+    /// Files and size of the whole place, or that they are not known.
     Q_PROPERTY(QString statsText READ statsText NOTIFY statsChanged)
 public:
     explicit FilesEngine(QObject *parent = nullptr);
@@ -51,8 +55,8 @@ public:
     /// For tests: use this client instead of the default one.
     void setClient(Taos::Client *c) { m_client = c; }
 
-    QString slug() const { return m_slug; }
-    void setSlug(const QString &slug);
+    QString location() const { return m_location; }
+    void setLocation(const QString &location);
     bool active() const { return m_active; }
     void setActive(bool on);
     QString state() const { return m_state; }
@@ -85,7 +89,8 @@ public:
     Q_INVOKABLE void forgetArguments() { m_args.clear(); }
 
 Q_SIGNALS:
-    void slugChanged();
+    void locationChanged();
+    void placeNameChanged();
     void activeChanged();
     void stateChanged();
     void liveChanged();
@@ -117,14 +122,15 @@ private:
     QPointer<Taos::EventStream> m_stream;
     Taos::JsonListModel m_rows;
     QJsonArray m_entries;      ///< the folder's rows, unsorted
-    QString m_slug, m_path, m_selected, m_error, m_notice, m_stats, m_pending, m_sortKey = QStringLiteral("name");
+    QString m_placeName = QStringLiteral("this folder");
+    QString m_location, m_path, m_selected, m_error, m_notice, m_stats, m_pending, m_sortKey = QStringLiteral("name");
     QString m_state = QStringLiteral("loading");
     QString m_gone;            ///< the folder that vanished, while walking up to one that exists
     QStringList m_args;
     bool m_active = false, m_live = false, m_ascending = true;
     bool m_framed = false;     ///< the watch has delivered this folder: a slower GET is older and is dropped
     bool m_dropped = false;    ///< the watch lost its connection: list again when it returns
-    int m_gen = 0;             ///< bumped on every folder and project change: older answers are dropped
+    int m_gen = 0;             ///< bumped on every folder and place change: older answers are dropped
 };
 
-} // namespace Taos::ProjectsApp
+} // namespace Taos::FileParts

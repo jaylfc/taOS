@@ -11,13 +11,13 @@
 
 using namespace Qt::StringLiterals;
 
-namespace Taos::ProjectsApp {
+namespace Taos::FileParts {
 
 FileActions::FileActions(QObject *parent) : QObject(parent) {}
 
 void FileActions::registerTypes()
 {
-    qmlRegisterType<FileActions>("Taos.Projects", 1, 0, "FileActions");
+    qmlRegisterType<FileActions>("Taos.FileParts", 1, 0, "FileActions");
 }
 
 Taos::Client *FileActions::client() const { return m_client ? m_client.data() : Taos::defaultClient(); }
@@ -33,7 +33,7 @@ void FileActions::setFiles(QObject *files)
         m_files->disconnect(this);
     m_files = engine;
     if (m_files) {
-        connect(m_files, &FilesEngine::slugChanged, this, &FileActions::placeChanged);
+        connect(m_files, &FilesEngine::locationChanged, this, &FileActions::placeChanged);
         connect(m_files, &FilesEngine::pathChanged, this, &FileActions::placeChanged);
         connect(m_files, &QObject::destroyed, this, &FileActions::placeChanged);
     }
@@ -91,7 +91,7 @@ void FileActions::newFolder(const QString &name)
     setBusy(true);
     const int gen = m_gen;
     Taos::Files(client())
-        .mkdir(u"project:"_s + m_files->slug(), folder.isEmpty() ? n : folder + u'/' + n)
+        .mkdir(m_files->location(), folder.isEmpty() ? n : folder + u'/' + n)
         ->then(this, [this, gen, n](const Taos::Result &r) {
             if (gen != m_gen)
                 return;
@@ -118,7 +118,7 @@ void FileActions::moveToTrash(const QVariantMap &entry)
     setBusy(true);
     const int gen = m_gen;
     Taos::Files(client())
-        .trash(u"project:"_s + m_files->slug(), path)
+        .trash(m_files->location(), path)
         ->then(this, [this, gen, name](const Taos::Result &r) {
             if (gen != m_gen)
                 return;
@@ -148,9 +148,9 @@ void FileActions::copyPath(const QVariantMap &entry)
         clipboard->setText(entry.value(u"path"_s).toString());
 }
 
-} // namespace Taos::ProjectsApp
+} // namespace Taos::FileParts
 
 namespace {
-void registerFileActionsTypes() { Taos::ProjectsApp::FileActions::registerTypes(); }
+void registerFileActionsTypes() { Taos::FileParts::FileActions::registerTypes(); }
 }
 Q_COREAPP_STARTUP_FUNCTION(registerFileActionsTypes)

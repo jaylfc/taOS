@@ -56,6 +56,7 @@ target_link_libraries(tst_projects_engine PRIVATE taos_projects_engine taos_proj
 target_include_directories(tst_projects_engine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../tests)
 target_compile_definitions(tst_projects_engine PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_projects_controller.py")
 taos_apps_use_common(tst_projects_engine)
+taos_apps_use_file_parts(tst_projects_engine)
 add_test(NAME apps_tst_projects_engine COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_engine
          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_projects_engine>)
 set_tests_properties(apps_tst_projects_engine PROPERTIES TIMEOUT 300)
@@ -70,6 +71,7 @@ taos_add_native_app(
   QML_FILES ${PROJECTS_QML}
   LIBS Qt6::Quick Qt6::QuickControls2)
 taos_apps_use_common(taos-projects)
+taos_apps_use_file_parts(taos-projects)
 target_link_libraries(taos-projects PRIVATE taos_projects_engine taos_projects_logic)
 
 # ---- UI tests: the app's QML in an offscreen engine ----------------------------------------------
@@ -79,6 +81,7 @@ target_include_directories(tst_projects_ui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/.
 target_compile_definitions(tst_projects_ui PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_projects_controller.py"
                            PROJECTS_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}" COMMON_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../common/qml/Taos/Apps")
 taos_apps_use_common(tst_projects_ui)
+taos_apps_use_file_parts(tst_projects_ui)
 set(_abs)
 foreach(f ${PROJECTS_QML})
   list(APPEND _abs ${CMAKE_CURRENT_SOURCE_DIR}/${f})
@@ -94,6 +97,7 @@ target_link_libraries(tst_projects_members PRIVATE taos_projects_engine taos_pro
 target_include_directories(tst_projects_members PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../tests)
 target_compile_definitions(tst_projects_members PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_projects_controller.py")
 taos_apps_use_common(tst_projects_members)
+taos_apps_use_file_parts(tst_projects_members)
 qt_add_resources(tst_projects_members "tst_projects_members_qml" PREFIX "/my.taos.projects" BASE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${_abs})
 add_test(NAME apps_tst_projects_members COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_members
          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_projects_members>)
@@ -108,6 +112,7 @@ foreach(name ${_tests})
   target_include_directories(tst_projects_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../tests)
   target_compile_definitions(tst_projects_${name} PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_projects_controller.py")
   taos_apps_use_common(tst_projects_${name})
+  taos_apps_use_file_parts(tst_projects_${name})
   qt_add_resources(tst_projects_${name} "tst_projects_${name}_qml" PREFIX "/my.taos.projects" BASE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${_abs})
   if(name STREQUAL touch)
     continue()

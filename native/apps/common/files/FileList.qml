@@ -12,6 +12,7 @@ FocusScope {
     property int edge: Look.space5
     readonly property int sizeColumn: 96
     readonly property int dateColumn: 140
+    readonly property string placeNoun: engine.placeName.replace("this ", "")   // "project", "folder"
     signal opened(var entry)
 
     function openSelected() { if (engine.selectedRow >= 0) opened(engine.selected) }
@@ -55,7 +56,7 @@ FocusScope {
             topMargin: Look.space1
             bottomMargin: Look.space1
             Accessible.role: Accessible.List
-            Accessible.name: qsTr("Files in %1").arg(root.engine.path === "" ? qsTr("the project") : root.engine.path)
+            Accessible.name: qsTr("Files in %1").arg(root.engine.path === "" ? qsTr("the %1").arg(root.placeNoun) : root.engine.path)
             C.ScrollBar.vertical: TaosScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined }
             delegate: FileRow {
                 width: list.width
@@ -119,7 +120,7 @@ FocusScope {
         visible: root.engine.state === "ready" && root.engine.count === 0
         glyph: "folder"
         title: root.engine.path === "" ? qsTr("No files yet") : qsTr("This folder is empty")
-        detail: root.engine.path === "" ? qsTr("Reports and other files the project's agents write show up here.")
+        detail: root.engine.path === "" ? qsTr("Reports and other files the %1's agents write show up here.").arg(root.placeNoun)
                                         : qsTr("Files put here show up by themselves.")
         action: root.engine.path === "" ? qsTr("Check again") : qsTr("Go up")
         onDone: root.engine.path === "" ? root.engine.refresh() : root.engine.up()

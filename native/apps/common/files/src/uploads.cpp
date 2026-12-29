@@ -15,7 +15,7 @@
 
 using namespace Qt::StringLiterals;
 
-namespace Taos::ProjectsApp {
+namespace Taos::FileParts {
 
 namespace {
 const QStringList kOver{u"done"_s, u"skipped"_s, u"cancelled"_s};
@@ -35,7 +35,7 @@ UploadsEngine::~UploadsEngine() = default;
 void UploadsEngine::registerTypes()
 {
     // One for the app, made on first use: the Files page can come and go while the queue runs.
-    qmlRegisterSingletonType<UploadsEngine>("Taos.Projects", 1, 0, "Uploads", [](QQmlEngine *qml, QJSEngine *) {
+    qmlRegisterSingletonType<UploadsEngine>("Taos.FileParts", 1, 0, "Uploads", [](QQmlEngine *qml, QJSEngine *) {
         auto *engine = new UploadsEngine;
         if (auto *context = qml->singletonInstance<Taos::AppContext *>("Taos", "Taos"))
             engine->setSession(context->session());
@@ -112,9 +112,9 @@ QString UploadsEngine::freeName(const QString &name, const QStringList &taken)
     }
 }
 
-int UploadsEngine::add(const QString &slug, const QString &folder, const QVariantList &urls)
+int UploadsEngine::add(const QString &location, const QString &folder, const QVariantList &urls)
 {
-    if (slug.isEmpty())
+    if (location.isEmpty())
         return 0;
     QStringList folders, unreadable;
     int added = 0;
@@ -132,11 +132,12 @@ int UploadsEngine::add(const QString &slug, const QString &folder, const QVarian
         }
         // the same file again into the same folder takes the place of its old finished row
         m_jobs.removeIf([&](const Job &j) {
-            return j.local == local && j.slug == slug && j.folder == folder && (kOver.contains(j.state) || j.state == "failed"_L1);
+            return j.local == local && j.location == location && j.folder == folder && (kOver.contains(j.state) || j.state == "failed"_L1);
         });
         Job job;
         job.id = m_next++;
-        job.slug = slug;
+        job.location = location;
+        job.placeName = m_placeName;
         job.folder = folder;
         job.local = local;
         job.name = info.fileName();
@@ -189,7 +190,7 @@ void UploadsEngine::check(Job &job)
     job.detail = u"Checking %1 for a file with this name"_s.arg(placeOf(job.folder));
     show();
     const int id = job.id;
-    m_reply = Taos::Files(c).list(u"project:"_s + job.slug, job.folder);
+    m_reply = Taos::Files(c).list(job.location, job.folder);
     m_reply->then(this, [this, id](const Taos::Result &r) { listed(id, r); });
 }
 
@@ -201,7 +202,7 @@ void UploadsEngine::listed(int id, const Taos::Result &r)
     m_reply = nullptr;
     if (!r.ok()) {
         // Without the listing a file of the same name would be written over without a word: send nothing.
-        const QString why = r.error.kind() == Taos::Error::Forbidden ? u"You can't add files to this project."_s
+        const QString why = r.error.kind() == Taos::Error::Forbidden ? u"You can't add files to %1."_s.arg(job->placeName)
                             : r.error.kind() == Taos::Error::NotFound ? u"The folder %1 is gone."_s.arg(placeOf(job->folder))
                                                                       : r.error.userMessage();
         fail(*job, u"Couldn't check the folder. Nothing was sent. %1"_s.arg(why));
@@ -260,7 +261,7 @@ void UploadsEngine::send(Job &job, const QString &as, const QString &how)
     job.detail = as == job.name ? u"Sending to %1"_s.arg(placeOf(job.folder)) : u"Sending to %1 as %2"_s.arg(placeOf(job.folder), as);
     show();
     const int id = job.id;
-    m_reply = Taos::Files(c).upload(u"project:"_s + job.slug, job.folder, path);
+    m_reply = Taos::Files(c).upload(job.location, job.folder, path);
     m_reply->then(this, [this, id](const Taos::Result &r) { sent(id, r); });
 }
 
@@ -371,9 +372,9 @@ void UploadsEngine::show()
     Q_EMIT rowsChanged();
 }
 
-} // namespace Taos::ProjectsApp
+} // namespace Taos::FileParts
 
 namespace {
-void registerUploadsTypes() { Taos::ProjectsApp::UploadsEngine::registerTypes(); }
+void registerUploadsTypes() { Taos::FileParts::UploadsEngine::registerTypes(); }
 }
 Q_COREAPP_STARTUP_FUNCTION(registerUploadsTypes)

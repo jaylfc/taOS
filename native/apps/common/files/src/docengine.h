@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
-// One document of a project being read. Its text is written by agents and is not trusted:
+// One document of a place's files being read. Its text is written by agents and is not trusted:
 //  * it is parsed with raw HTML off, in a document nothing lays out, and every picture is taken out before
 //    anything reaches the view, so no document can make the app load anything;
 //  * a link opens only when the view asks after a click, and only http or https;
@@ -14,12 +14,12 @@
 
 #include "taosqt/client.h"
 
-namespace Taos::ProjectsApp {
+namespace Taos::FileParts {
 
 class DocEngine : public QObject
 {
     Q_OBJECT
-    Q_PROPERTY(QString slug MEMBER m_slug NOTIFY slugChanged)
+    Q_PROPERTY(QString location MEMBER m_location NOTIFY locationChanged)
     /// idle | loading | ready | empty | toobig | unsupported | error
     Q_PROPERTY(QString state READ state NOTIFY stateChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY stateChanged)
@@ -60,7 +60,7 @@ public:
 
     /// True for a file this reader takes (a document or text, by its name).
     Q_INVOKABLE static bool reads(const QString &name);
-    /// Read `path` of the project; `size` is the listing's (over the limit nothing is fetched).
+    /// Read `path` of the place; `size` is the listing's (over the limit nothing is fetched).
     Q_INVOKABLE void load(const QString &path, const QString &name, double size);
     Q_INVOKABLE void close();
     Q_INVOKABLE void retry();
@@ -71,7 +71,7 @@ public:
     static QString safeName(const QString &name);
 
 Q_SIGNALS:
-    void slugChanged();
+    void locationChanged();
     void stateChanged();
     void rendered();
     void messageChanged();
@@ -88,7 +88,7 @@ private:
     QPointer<QQuickTextDocument> m_view;
     QPointer<QObject> m_launcher;
     std::unique_ptr<QTemporaryDir> m_tmp;   ///< private; goes with the page, so with the sign-out
-    QString m_slug, m_path, m_name, m_source, m_error, m_message, m_downloadDir;
+    QString m_location, m_path, m_name, m_source, m_error, m_message, m_downloadDir;
     QString m_mono = QStringLiteral("monospace");
     QString m_state = QStringLiteral("idle");
     QVariantList m_headings;
@@ -98,4 +98,4 @@ private:
     int m_gen = 0;
 };
 
-} // namespace Taos::ProjectsApp
+} // namespace Taos::FileParts

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
-// New folder, Move to trash and Copy path for the Files tab of a project, with no UI in it.
-// The page does not use it yet. It talks to the controller through Taos::Files with the project slug.
+// New folder, Move to trash and Copy path for a page of files, with no UI in it.
+// No page uses it yet. It talks to the controller through Taos::Files with the engine's place.
 #include <QObject>
 #include <QPointer>
 #include <QVariantMap>
 
 #include "taosqt/client.h"
 
-namespace Taos::ProjectsApp {
+namespace Taos::FileParts {
 
 class FilesEngine;
 
@@ -52,7 +52,7 @@ private:
     Taos::Client *client() const;
     void setBusy(bool on);
     void setError(const QString &text);
-    /// The folder or project changed, or the engine went away: an answer still on its way is for the old page.
+    /// The folder or place changed, or the engine went away: an answer still on its way is for the old page.
     void placeChanged();
 
     QPointer<Taos::Client> m_client;
@@ -62,4 +62,4 @@ private:
     int m_gen = 0;
 };
 
-} // namespace Taos::ProjectsApp
+} // namespace Taos::FileParts
