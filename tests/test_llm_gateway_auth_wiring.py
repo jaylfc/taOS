@@ -6,6 +6,8 @@ transcriptions joined them after).
 All through the real app (create_app on a tmp data dir, gateway flag on) and
 the real gateway routes.
 """
+# The app, client and token fixtures are imported from test_llm_gateway_auth.
+# ruff: noqa: F811
 from __future__ import annotations
 
 import json as _json

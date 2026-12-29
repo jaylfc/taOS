@@ -2217,7 +2217,7 @@ class TestAgentWakeBudget:
         # Close task_b and create a new ready task so the third tick reaches
         # can_wake (same task would re-debounce and skip budget enforcement).
         await app.state.project_task_store.update_task(task_b["id"], status="closed")
-        task_c = await app.state.project_task_store.create_task(
+        await app.state.project_task_store.create_task(
             project_id=project_b["id"],
             title="task c",
             created_by="test",

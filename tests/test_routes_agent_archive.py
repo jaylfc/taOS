@@ -1,8 +1,4 @@
 import pytest
-import tempfile
-import shutil
-from pathlib import Path
-from unittest.mock import AsyncMock
 
 from fakes.remove_agent import every_agent_has_a_container
 

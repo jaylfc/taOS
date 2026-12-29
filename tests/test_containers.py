@@ -1,12 +1,12 @@
 import json
 import pytest
 import tinyagentos.containers
-from unittest.mock import AsyncMock, patch, call
+from unittest.mock import AsyncMock, patch
 from tinyagentos.containers import (
     list_containers, create_container, set_root_quota, set_env,
     start_container, stop_container, destroy_container,
     container_exists, exec_in_container,
-    _parse_memory, ContainerInfo,
+    _parse_memory,
 )
 
 
