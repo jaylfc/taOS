@@ -14,7 +14,8 @@ from pydantic import BaseModel, ConfigDict
 
 from tinyagentos.activity.model_switches import set_off, switches, uses
 from tinyagentos.activity.models import short_names
-from tinyagentos.activity.view import forget
+from tinyagentos.activity.view import forget, kept_models
+from tinyagentos.device_scopes import ALL_SCOPES
 from tinyagentos.routes.activity_agents import _own, _view
 from tinyagentos.routes.agent_registry import _audit_governance
 from tinyagentos.routes.device_rights import _signed_in_person
@@ -36,15 +37,32 @@ class ShownIn(BaseModel):
 
 
 async def _listed(store, user_id: str, within: float = 30 * 86400) -> list[dict]:
-    """Every model the owner's active agents used recently or that has a switch."""
+    """Every model the owner's active agents used recently, that the screensaver
+    picture still keeps, or that has a switch."""
     active = await _own(store, user_id)
     name_by_cid = {r["canonical_id"]: _view(r)["name"] for r in active}
     by_model: dict[str, set[str]] = {}
-    for model, cid, _last in await uses(store, user_id, within=within):
+    for model, cid, _route, _last in await uses(store, user_id, within=within):
         # Every use is the owner's; a session with no linked agent has no
         # canonical id and is still listed, with no agent under it.
         by_model.setdefault(model, set())
         if cid in name_by_cid:
+            by_model[model].add(cid)
+    # A model the picture still keeps is listed even when its last use is older
+    # than the window, else the owner could not hide it (GET leaves it out, PUT
+    # gives 404). ONE shared rule (kept_models) decides this, the same one the
+    # screensaver view uses, so the two never drift. The signed-in owner passes
+    # all rights (16788c), so a model kept by a session is listed here even when
+    # no device of the owner may see it.
+    all_uses = await uses(store, user_id)
+    kept = kept_models(all_uses, set(name_by_cid), set(), ALL_SCOPES)
+    # The same rule per agent says which agents keep it, so that a kept model is
+    # never listed with no agent under it.
+    for model in kept:
+        by_model.setdefault(model, set())
+    for cid in name_by_cid:
+        own = [use for use in all_uses if use[1] == cid]
+        for model in kept_models(own, {cid}, set(), ALL_SCOPES):
             by_model[model].add(cid)
     chosen = await switches(store, user_id)
     for model in chosen:

@@ -9,10 +9,11 @@ import { SearchPalette } from "@/components/SearchPalette";
 import { ShortcutProvider, useShortcut } from "@/hooks/use-shortcut-registry";
 import { useSessionPersistence } from "@/hooks/use-session-persistence";
 import { useDeviceMode } from "@/hooks/use-device-mode";
+import { useWallpaperSurface } from "@/hooks/use-wallpaper-surface";
 import { useMobileControl } from "@/hooks/use-desktop-control";
 import { useIsPwa } from "@/hooks/use-is-pwa";
 import { useLayoutStore } from "@/stores/layout-store";
-import { useThemeStore, restoreActiveTheme, installWebkitRepaintGuards } from "@/stores/theme-store";
+import { restoreActiveTheme, installWebkitRepaintGuards } from "@/stores/theme-store";
 import { useOnAuthReady } from "@/hooks/use-on-auth-ready";
 import { useAuthReadyStore } from "@/stores/auth-ready-store";
 import { usePushClickHandler } from "@/hooks/use-push-click";
@@ -197,24 +198,20 @@ export function App() {
   const [activeWindowId, setActiveWindowId] = useState<string | null>(null);
 
   const mode = useDeviceMode();
-  const wallpaperImage = useThemeStore((s) => s.wallpaperImage);
-  const wallpaperMobileImage = useThemeStore((s) => s.wallpaperMobileImage);
-  const wallpaperFallback = useThemeStore((s) => s.wallpaperFallback);
-  const wallpaperLightImage = useThemeStore((s) => s.wallpaperLightImage);
-  const wallpaperLightMobileImage = useThemeStore((s) => s.wallpaperLightMobileImage);
-  const wallpaperLightFallback = useThemeStore((s) => s.wallpaperLightFallback);
-  const scheme = useThemeStore((s) => s.scheme);
-  const wallpaperKind = useThemeStore((s) => s.wallpaperKind);
-  const wallpaperComponent = useThemeStore((s) => s.wallpaperComponent);
-  const wallpaperOverlayText = useThemeStore((s) => s.wallpaperOverlayText);
-  const showOverlayText = useThemeStore((s) => s.showOverlayText);
-  const reduceEffects = useThemeStore((s) => s.reduceEffects);
-  const wallpaperFit = useThemeStore((s) => s.wallpaperFit);
-  const isAnimatedWallpaper = wallpaperKind === "animated";
-  const useLightWallpaper = scheme === "light" && !!wallpaperLightImage;
-  const effWallpaperImage = useLightWallpaper ? wallpaperLightImage : wallpaperImage;
-  const effWallpaperMobile = useLightWallpaper ? wallpaperLightMobileImage : wallpaperMobileImage;
-  const effWallpaperFallback = useLightWallpaper ? wallpaperLightFallback : wallpaperFallback;
+  // tsk-eklkjk: the wallpaper resolution (active wallpaper, the picture that
+  // fits the viewport, and the render knobs) lives in useWallpaperSurface so
+  // this file does not grow.
+  const {
+    effWallpaperImage,
+    effWallpaperMobile,
+    effWallpaperFallback,
+    isAnimatedWallpaper,
+    wallpaperComponent,
+    wallpaperOverlayText,
+    showOverlayText,
+    reduceEffects,
+    wallpaperFit,
+  } = useWallpaperSurface();
   const windows = useProcessStore((s) => s.windows);
   const openWindow = useProcessStore((s) => s.openWindow);
   const removeWindow = useProcessStore((s) => s.removeWindow);
@@ -300,7 +297,7 @@ export function App() {
   // later re-login.
   useOnAuthReady(() => {
     void restoreActiveTheme();
-    // Saved layout preference (Settings > Desktop & Dock), so a fresh browser
+    // Saved layout preference (Settings > Desktop and windows), so a fresh browser
     // honours "Browser fullscreen at launch" before the user clicks Launch.
     void useLayoutStore.getState().syncFromServer();
     // Learn once whether this is a taOSmobile handset, so app opens can go to

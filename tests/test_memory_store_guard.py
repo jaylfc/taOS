@@ -8,8 +8,6 @@ command, because no real taosmd produces them.
 
 from __future__ import annotations
 
-import asyncio
-import json
 import shutil
 import sqlite3
 import stat
@@ -19,7 +17,6 @@ import textwrap
 from pathlib import Path
 
 import pytest
-import pytest_asyncio
 
 from tinyagentos import memory_store_guard as guard
 
@@ -124,7 +121,7 @@ async def test_probe_cli_cannot_start_is_said_plainly(tmp_path, monkeypatch):
     monkeypatch.setattr(guard.sys, "executable", str(tmp_path / "no-such-python"))
     status = await guard.probe(data)
     assert status.state == "unavailable" and status.exit_code is None and status.can_serve is False
-    assert "Nothing was changed" in status.message and "Updates" in status.message
+    assert "Nothing was changed" in status.message and "Software update" in status.message
 
 
 @pytest.mark.asyncio

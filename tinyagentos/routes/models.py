@@ -11,8 +11,10 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from tinyagentos import license_gate
+from tinyagentos.cluster import identity
 from tinyagentos.auth_context import require_admin
 from tinyagentos.installers.model_paths import models_root
+from tinyagentos.routes.model_purpose import _infer_purpose
 from tinyagentos.model_sources import (
     estimate_ram_mb,
     get_compatibility,
@@ -474,7 +476,7 @@ async def download_model(request: Request, body: DownloadRequest):
                 if vram_mgr is not None and reservation is not None:
                     vram_mgr.release(reservation.reservation_id)
 
-        dm.start_installer_task(download_id, _install_and_record)
+        dm.start_installer_task(download_id, _install_and_record).app_id = body.app_id
         return {
             "status": "started",
             "download_id": download_id,
@@ -495,7 +497,7 @@ async def download_model(request: Request, body: DownloadRequest):
                 body.app_id, {}, variant=variant, on_progress=on_progress
             )
 
-        dm.start_installer_task(download_id, _install_and_record)
+        dm.start_installer_task(download_id, _install_and_record).app_id = body.app_id
         return {
             "status": "started",
             "download_id": download_id,
@@ -521,7 +523,7 @@ async def download_model(request: Request, body: DownloadRequest):
         license_allows_redistribution=bool(
             variant.get("license_allows_redistribution", False)
         ),
-    )
+    ).app_id = body.app_id
 
     return {
         "status": "started",
@@ -557,6 +559,8 @@ def _task_to_dict(task) -> dict:
         pct = round(task.downloaded_bytes / task.total_bytes * 100, 1)
     return {
         "id": task.id,
+        "download_id": task.id,
+        "app_id": task.app_id,
         "url": task.url,
         "dest": str(task.dest),
         "total_bytes": task.total_bytes,
@@ -813,24 +817,6 @@ async def recommended_models(request: Request):
     }
 
 
-def _infer_purpose(model_name: str) -> str:
-    """Guess the model's purpose from its name."""
-    name = (model_name or "").lower()
-    if any(k in name for k in ["embed", "e5", "bge", "nomic"]):
-        return "embeddings"
-    if any(k in name for k in ["sd", "stable-diffusion", "sdxl", "flux", "dreamshaper", "lcm", "pixart"]):
-        return "image-generation"
-    if any(k in name for k in ["whisper", "stt"]):
-        return "speech-to-text"
-    if any(k in name for k in ["tts", "kokoro", "piper", "bark"]):
-        return "text-to-speech"
-    if any(k in name for k in ["vision", "llava", "moondream", "blip"]):
-        return "vision"
-    if any(k in name for k in ["code", "deepseek", "qwen-coder", "codellama"]):
-        return "code"
-    return "chat"
-
-
 @router.get("/api/models/loaded")
 async def loaded_models(request: Request):
     """Return models currently loaded in memory across all backends.
@@ -934,7 +920,8 @@ async def loaded_models(request: Request):
         async with httpx.AsyncClient(timeout=5) as client:
             await _query(client)
 
-    return JSONResponse({"loaded": loaded})
+    machines = [await identity.url_identity(request.app.state, m.get("backend_url", "")) for m in loaded]
+    return JSONResponse({"loaded": [{**m, **machine} for m, machine in zip(loaded, machines)]})
 
 
 @router.get("/api/models/{model_id}")

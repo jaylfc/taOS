@@ -31,6 +31,10 @@ const mockImage: GeneratedImage = {
 
 function makeFetchMock(opts: {
   qualityHealthy: boolean;
+  outpaintAvailable?: boolean;
+  imageEditing?: boolean;
+  backgroundRemoval?: boolean;
+  upscale?: boolean;
   editResponse: Record<string, unknown>;
 }) {
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -42,9 +46,10 @@ function makeFetchMock(opts: {
         ok: true,
         json: () =>
           Promise.resolve({
-            image_editing: true,
-            background_removal: true,
-            upscale: true,
+            image_editing: opts.imageEditing ?? true,
+            outpaint: opts.outpaintAvailable ?? true,
+            background_removal: opts.backgroundRemoval ?? true,
+            upscale: opts.upscale ?? true,
             image_editing_tiers: {
               quality: opts.qualityHealthy,
               fast: true,
@@ -165,5 +170,121 @@ describe("EditView — quality tier downgrade honesty", () => {
     await waitFor(() =>
       expect(qualityOption).not.toHaveAttribute("aria-disabled"),
     );
+  });
+});
+
+
+describe("EditView — outpaint availability", () => {
+  it("disables Apply for Extend when no outpaint-capable backend is healthy", async () => {
+    vi.stubGlobal(
+      "fetch",
+      makeFetchMock({
+        qualityHealthy: true,
+        outpaintAvailable: false,
+        editResponse: { url: "/images/result.png", image_ref: "result.png" },
+      }),
+    );
+
+    render(<EditView image={mockImage} onApplyAdjust={vi.fn()} onEdited={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Extend" }));
+    // Wait until the capability answer has been handled before asserting
+    // anything about availability: the hint and the disabled Apply button
+    // below also render in the initial caps === null state, so asserting
+    // them at once would pass even if the response were ignored. Only the
+    // loaded response (qualityHealthy: true) enables the Quality tier —
+    // before it arrives, the option is aria-disabled.
+    const qualityOption = await screen.findByRole("radio", { name: "Quality" });
+    await waitFor(() =>
+      expect(qualityOption).not.toHaveAttribute("aria-disabled"),
+    );
+    // the install-a-backend hint shows, and the Apply button is renamed
+    // to say why and is disabled — it must not be clickable in this state
+    expect(
+      await screen.findByText(/Install IOPaint or FLUX Fill from the Store/),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Apply (install a backend first)" }),
+    ).toBeDisabled();
+  });
+
+  it("enables Apply for Extend once the answer says outpaint is available", async () => {
+    vi.stubGlobal(
+      "fetch",
+      makeFetchMock({
+        qualityHealthy: true,
+        outpaintAvailable: true,
+        editResponse: { url: "/images/result.png", image_ref: "result.png" },
+      }),
+    );
+
+    render(<EditView image={mockImage} onApplyAdjust={vi.fn()} onEdited={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Extend" }));
+    // the same load signal as above: these assertions only mean something
+    // once the capability answer has been handled
+    const qualityOption = await screen.findByRole("radio", { name: "Quality" });
+    await waitFor(() =>
+      expect(qualityOption).not.toHaveAttribute("aria-disabled"),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Apply changes" }),
+    ).not.toBeDisabled();
+    expect(
+      screen.queryByText(/Install IOPaint or FLUX Fill from the Store/),
+    ).not.toBeInTheDocument();
+  });
+});
+
+
+describe("EditView — per-tool backend hint", () => {
+  /* The install hint must name the backend that can actually serve the
+   * tool — the same answers the routes give: Image Edit for erase/inpaint,
+   * IOPaint or FLUX Fill for Extend, IOPaint for Remove BG and Upscale. */
+  it("names Image Edit for Erase", async () => {
+    vi.stubGlobal(
+      "fetch",
+      makeFetchMock({
+        qualityHealthy: true,
+        imageEditing: false,
+        editResponse: { url: "/images/result.png", image_ref: "result.png" },
+      }),
+    );
+    render(<EditView image={mockImage} onApplyAdjust={vi.fn()} onEdited={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Erase" }));
+    expect(
+      await screen.findByText(/Install Image Edit from the Store/),
+    ).toBeInTheDocument();
+  });
+
+  it("names IOPaint for Remove BG", async () => {
+    vi.stubGlobal(
+      "fetch",
+      makeFetchMock({
+        qualityHealthy: true,
+        backgroundRemoval: false,
+        editResponse: { url: "/images/result.png", image_ref: "result.png" },
+      }),
+    );
+    render(<EditView image={mockImage} onApplyAdjust={vi.fn()} onEdited={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Remove BG" }));
+    expect(
+      await screen.findByText(/Install IOPaint from the Store/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Install Image Edit/)).not.toBeInTheDocument();
+  });
+
+  it("names IOPaint for Upscale", async () => {
+    vi.stubGlobal(
+      "fetch",
+      makeFetchMock({
+        qualityHealthy: true,
+        upscale: false,
+        editResponse: { url: "/images/result.png", image_ref: "result.png" },
+      }),
+    );
+    render(<EditView image={mockImage} onApplyAdjust={vi.fn()} onEdited={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Upscale" }));
+    expect(
+      await screen.findByText(/Install IOPaint from the Store/),
+    ).toBeInTheDocument();
   });
 });

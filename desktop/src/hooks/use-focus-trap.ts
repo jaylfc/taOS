@@ -7,8 +7,17 @@ export function getFocusableElements(container: HTMLElement | null): HTMLElement
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE));
 }
 
-export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean) {
+/** Keeps Tab inside `ref` while active, then gives the focus back: to what
+ *  `restoreTo` names at that moment, else to what had it before. */
+export function useFocusTrap(
+  ref: RefObject<HTMLElement | null>, active: boolean, restoreTo?: () => HTMLElement | null,
+) {
   const previousFocus = useRef<HTMLElement | null>(null);
+  // a new function on every render must not start the trap again
+  const target = useRef(restoreTo);
+  useEffect(() => {
+    target.current = restoreTo;
+  });
 
   useEffect(() => {
     if (!active || !ref.current) return;
@@ -20,7 +29,12 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean
     const handler = (e: KeyboardEvent) => {
       if (e.key !== "Tab") return;
       const elements = getFocusableElements(ref.current);
-      if (elements.length === 0) return;
+      if (elements.length === 0) {
+        // nothing to go to: stay on the container, not on the page behind it
+        e.preventDefault();
+        ref.current?.focus();
+        return;
+      }
 
       const first = elements[0]!;
       const last = elements[elements.length - 1]!;
@@ -39,7 +53,7 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean
     el.addEventListener("keydown", handler);
     return () => {
       el.removeEventListener("keydown", handler);
-      previousFocus.current?.focus();
+      (target.current?.() ?? previousFocus.current)?.focus();
     };
   }, [ref, active]);
 }

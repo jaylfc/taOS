@@ -132,3 +132,31 @@ async def full(rig):
     await rig.say("ann", "user", LINE)
     await rig.ask_owner("ann", f"{TITLE}\n{MORE}", context=CONTEXT)
     await rig.say("ben", "ann", BODY)
+
+
+async def rig_sessions(rig, sessions, *, user_id=None, synced=None, keep=False):
+    """The live coding sessions of one person: ``[(agent, state, step, since)]``,
+    each agent alone on its own machine and linked to it by its owner."""
+    import time
+
+    user_id, now = user_id or rig.hub.owner_user_id, time.time()
+    store = rig.state.coding_live_store
+    if store._db is None:
+        await store.init()
+    if not keep:
+        for table in ("coding_live_sessions", "coding_live_collectors", "coding_live_agent_links"):
+            await store._db.execute(f"DELETE FROM {table}")
+    for n, (agent, state, step, since) in enumerate(sessions):
+        machine = f"bench-{agent}"
+        await store._db.execute(
+            "INSERT OR IGNORE INTO coding_live_collectors (collector_id, user_id, machine, token_hash, created_at, "
+            "approved_at, last_sync_at, refused) VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
+            (machine, user_id, machine, machine, now, now, synced or now))
+        await store._db.execute(
+            "INSERT INTO coding_live_sessions (id, collector_id, user_id, machine, instance, run, tuiui_id, tool, "
+            "project, first_project, state, state_since, activity, activity_since) "
+            "VALUES (?, ?, ?, ?, 'i', 'r', ?, 'claude', 'walrus', 'walrus', ?, ?, ?, ?)",
+            (f"s-{agent}-{n}", machine, user_id, machine, str(n), state, since, step, since if step else None))
+        await store._db.commit()
+        await store.set_agent_link(user_id, rig.ids[agent], container_id="", machine=machine, project="",
+                                   by_owner=True, instead_of=())

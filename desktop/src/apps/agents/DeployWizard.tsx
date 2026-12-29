@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import { Play, X, ChevronRight, ChevronLeft, Check, Plus } from "lucide-react";
-import { fetchClusterWorkers, workersToAggregated, HOST_BADGE_CLASS, CLOUD_PROVIDER_TYPES } from "@/lib/models";
+import { fetchClusterWorkersDetailed, workersToAggregated, CLOUD_PROVIDER_TYPES } from "@/lib/models";
+import { FallbackModelRow, ModelHostBadge, ReviewFallbacksValue } from "./DeployWizard.modelBadges";
+import { MachineLabel } from "@/components/MachineLabel";
 import { availableKvQuantOptions, type KvQuantOptions } from "@/lib/cluster";
 import { EmojiPickerField } from "@/components/EmojiPicker";
 import {
@@ -297,7 +299,7 @@ export function MemoryWizardStep({
                   : "border-white/10 bg-shell-bg-deep text-shell-text-secondary hover:bg-white/5"
               }`}
             >
-              {t.friendly_name}
+              <MachineLabel row={t} fallback={t.friendly_name} />
               {t.tier_id && (
                 <span className="ml-1.5 opacity-60">{t.tier_id}</span>
               )}
@@ -433,6 +435,7 @@ export function DeployWizard({
   // Step 3
   const [models, setModels] = useState<Model[]>([]);
   const [modelsLoaded, setModelsLoaded] = useState(false);
+  const [modelsComplete, setModelsComplete] = useState(false);
   const [modelsRefreshing, setModelsRefreshing] = useState(false);
   const [modelsCachedAt, setModelsCachedAt] = useState<number>(0);
   const [selectedModel, setSelectedModel] = useState<string>("");
@@ -621,12 +624,14 @@ export function DeployWizard({
     })();
 
     (async () => {
+      let complete = true;
       const localModels: Model[] = [];
       try {
         const res = await fetch("/api/models", {
           headers: { Accept: "application/json" },
         });
         const ct = res.headers.get("content-type") ?? "";
+        if (!res.ok || !ct.includes("application/json")) complete = false;
         if (res.ok && ct.includes("application/json")) {
           const data = await res.json();
           // /api/models returns { models: [...], downloaded_files: [...] }
@@ -646,7 +651,7 @@ export function DeployWizard({
             }))
           );
         }
-      } catch { /* leave local models empty */ }
+      } catch { complete = false; /* leave local models empty */ }
 
       // Union in cluster-worker-hosted models. Each worker reports its
       // backends[].models[] via heartbeat; any of them is a valid deploy
@@ -654,13 +659,15 @@ export function DeployWizard({
       // and the controller-side scheduler/copy will route accordingly.
       const workerModels: Model[] = [];
       try {
-        const workers = await fetchClusterWorkers();
+        const { workers, failed: workersFailed } = await fetchClusterWorkersDetailed();
+        if (workersFailed) complete = false;
         for (const a of workersToAggregated(workers)) {
           workerModels.push({
             id: a.id,
             name: a.name,
             host: a.host,
             hostKind: "worker",
+            hostRow: a.hostRow,
           });
         }
         // Fall back: if the dedicated kv-quant-options fetch above already
@@ -671,7 +678,7 @@ export function DeployWizard({
           if (prev.k.length > 1 || prev.v.length > 1 || prev.boundary) return prev;
           return availableKvQuantOptions(workers);
         });
-      } catch { /* ignore */ }
+      } catch { complete = false; }
 
       // Fetch cloud provider models from LiteLLM's /v1/models passthrough —
       // this is the authoritative list of what the proxy actually routes,
@@ -711,6 +718,7 @@ export function DeployWizard({
         const cloudProviderNames = new Set<string>();
         try {
           const pct = providersRes.headers.get("content-type") ?? "";
+          if (!providersRes.ok || !pct.includes("application/json")) complete = false;
           if (providersRes.ok && pct.includes("application/json")) {
             const providers = await providersRes.json();
             for (const p of (Array.isArray(providers) ? providers : [])) {
@@ -729,9 +737,10 @@ export function DeployWizard({
               }
             }
           }
-        } catch { /* treat providers as empty, still render what LiteLLM knows */ }
+        } catch { complete = false; /* treat providers as empty, still render what LiteLLM knows */ }
 
         const mct = modelsRes.headers.get("content-type") ?? "";
+        if (!modelsRes.ok || !mct.includes("application/json")) complete = false;
         if (modelsRes.ok && mct.includes("application/json")) {
           const body = await modelsRes.json();
           if (typeof body?.cached_at === "number" && body.cached_at > 0) {
@@ -765,7 +774,7 @@ export function DeployWizard({
             });
           }
         }
-      } catch { /* ignore */ }
+      } catch { complete = false; }
 
       // Dedupe: if the controller and a worker both report the same model id,
       // prefer the controller entry. Worker entries with duplicate (host,id)
@@ -780,6 +789,7 @@ export function DeployWizard({
       }
       setModels(union);
       setModelsLoaded(true);
+      setModelsComplete(complete);
     })();
   }, [open]);
 
@@ -876,6 +886,7 @@ export function DeployWizard({
       setSelectedModel("");
       setModels([]);
       setModelsLoaded(false);
+      setModelsComplete(false);
       setModelsRefreshing(false);
       setModelsCachedAt(0);
       setMemory("");
@@ -1355,12 +1366,7 @@ export function DeployWizard({
                         <div className="text-sm font-medium truncate">
                           {models.find(m => m.id === selectedModel)?.name ?? selectedModel}
                         </div>
-                        {(() => {
-                          const m = models.find(mo => mo.id === selectedModel);
-                          return m?.host && m.hostKind !== "controller" ? (
-                            <span className={HOST_BADGE_CLASS}>{m.host}</span>
-                          ) : null;
-                        })()}
+                        <ModelHostBadge models={models} modelId={selectedModel} modelsComplete={modelsComplete} />
                       </div>
                       <div className="text-xs text-shell-text-tertiary mt-0.5">{selectedModel}</div>
                     </div>
@@ -1552,18 +1558,7 @@ export function DeployWizard({
                 </Label>
                 <div className="space-y-1.5">
                   {fallbackModels.filter(Boolean).map((m, i) => (
-                    <div key={i} className="flex items-center gap-2 px-3 py-2 rounded-lg border border-white/10 bg-shell-bg-deep">
-                      <span className="flex-1 text-sm truncate">
-                        {models.find(mo => mo.id === m)?.name ?? m}
-                      </span>
-                      <button
-                        onClick={() => setFallbackModels(prev => prev.filter((_, j) => j !== i))}
-                        className="text-shell-text-tertiary hover:text-red-400 transition-colors"
-                        aria-label={`Remove fallback model ${i + 1}`}
-                      >
-                        <X size={14} />
-                      </button>
-                    </div>
+                    <FallbackModelRow key={i} models={models} modelId={m} index={i} modelsComplete={modelsComplete} onRemove={() => setFallbackModels(prev => prev.filter((_, j) => j !== i))} />
                   ))}
                   {modelsLoaded && models.filter(mo => mo.id !== selectedModel && !fallbackModels.includes(mo.id)).length > 0 && (
                     <Button
@@ -1694,7 +1689,12 @@ export function DeployWizard({
                       {label === "Color" && (
                         <span className="w-3 h-3 rounded-full inline-block" style={{ backgroundColor: value }} />
                       )}
-                      {value}
+                      {label === "Fallbacks" && fallbackModels.filter(Boolean).length > 0 ? (
+                        <ReviewFallbacksValue models={models} fallbackModels={fallbackModels} modelsComplete={modelsComplete} />
+                      ) : (
+                        value
+                      )}
+                      {label === "Model" && <ModelHostBadge models={models} modelId={selectedModel} modelsComplete={modelsComplete} />}
                     </span>
                   </div>
                 ))}

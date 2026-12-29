@@ -6,6 +6,7 @@
   taosctl gpu config get
   taosctl gpu config set [--aging-after-s N] [--aging-after-maintenance-s N] [--max-wait-s N]
                          [--bundle-max-jobs N] [--bundle-max-s N] [--baseline-margin-mb N]
+                         [--render-turn-s N] [--render-max-scene-mb N]
                          [--gpu-image-engine NAME]                                         (admin)
 """
 from __future__ import annotations
@@ -13,7 +14,7 @@ from __future__ import annotations
 from urllib.parse import quote
 
 INT_SETTINGS = ("aging_after_s", "aging_after_maintenance_s", "max_wait_s", "bundle_max_jobs", "bundle_max_s",
-                "baseline_margin_mb")
+                "baseline_margin_mb", "render_turn_s", "render_max_scene_mb")
 
 
 def register(groups) -> None:

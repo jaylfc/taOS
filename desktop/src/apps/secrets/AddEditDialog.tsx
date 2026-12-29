@@ -19,15 +19,22 @@ export const MASKED = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022";
 
 export function AddEditDialog({
   initial,
+  saving = false,
+  error = null,
   onSave,
   onClose,
 }: {
   initial: Partial<Secret> | null;
-  onSave: (secret: Secret) => void;
+  saving?: boolean;
+  error?: string | null;
+  onSave: (secret: Secret) => void | Promise<void>;
   onClose: () => void;
 }) {
   const [name, setName] = useState(initial?.name ?? "");
-  const [value, setValue] = useState(initial?.value === MASKED ? "" : initial?.value ?? "");
+  // An edit always starts with an EMPTY replacement field: the row value is
+  // the mask or a failed-reveal placeholder, never something to resend. The
+  // PUT body carries `value` only when a replacement was typed here.
+  const [value, setValue] = useState("");
   const [category, setCategory] = useState(initial?.category ?? "api-key");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [agentsStr, setAgentsStr] = useState(initial?.agents?.join(", ") ?? "");
@@ -36,12 +43,12 @@ export function AddEditDialog({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
-    onSave({
+    if (saving || !name.trim()) return;
+    void onSave({
       id: initial?.id ?? 0,
       name: name.trim(),
       category,
-      value: value || MASKED,
+      value,
       description: description.trim(),
       agents: agentsStr
         .split(",")
@@ -81,6 +88,7 @@ export function AddEditDialog({
 
         <form onSubmit={handleSubmit}>
           <CardContent className="px-5 py-4 space-y-3.5 flex-1 overflow-y-auto">
+            <fieldset disabled={saving} className="space-y-3.5 m-0 p-0 border-0 min-w-0">
             <div className="space-y-1.5">
               <Label htmlFor="secret-name">Name</Label>
               <Input
@@ -158,17 +166,25 @@ export function AddEditDialog({
                 placeholder="research-agent, code-reviewer"
               />
             </div>
+            </fieldset>
+
+            {error && (
+              <p className="text-xs text-red-400" role="alert">
+                {error}
+              </p>
+            )}
 
             <div className="flex justify-end gap-2 pt-2">
               <Button
                 type="button"
                 variant="secondary"
                 onClick={onClose}
+                disabled={saving}
               >
                 Cancel
               </Button>
-              <Button type="submit">
-                {isEdit ? "Update" : "Add"}
+              <Button type="submit" disabled={saving}>
+                {saving ? (isEdit ? "Updating..." : "Adding...") : isEdit ? "Update" : "Add"}
               </Button>
             </div>
           </CardContent>

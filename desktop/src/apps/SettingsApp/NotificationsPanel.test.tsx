@@ -38,17 +38,18 @@ describe("NotificationsPanel", () => {
       ]),
     );
     render(<NotificationsPanel />);
-    expect(await screen.findByText("Notifications")).toBeInTheDocument();
+    expect(await screen.findByText("What may notify you")).toBeInTheDocument();
     expect(screen.getByText("Worker joined")).toBeInTheDocument();
     expect(screen.getByText("Backend up")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("announces a toggle-save failure via role=alert", async () => {
-    let callCount = 0;
-    vi.spyOn(globalThis, "fetch").mockImplementation(() => {
-      callCount += 1;
-      if (callCount === 1) {
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      if (String(input).endsWith("/dnd")) {
+        return Promise.resolve(jsonResponse({ enabled: false, start: "22:00", end: "07:00" }));
+      }
+      if (!init?.method) {
         return Promise.resolve(jsonResponse([{ event_type: "worker.join", muted: false }]));
       }
       return Promise.resolve(new Response(null, { status: 500 }));
@@ -61,7 +62,7 @@ describe("NotificationsPanel", () => {
     );
     // A save-time error keeps the loaded list: Retry belongs to the
     // could-not-load branch only, so it must not appear beside the toggles.
-    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Try again")).not.toBeInTheDocument();
     expect(screen.getByText("Worker joined")).toBeInTheDocument();
   });
 
@@ -88,9 +89,9 @@ describe("NotificationsPanel", () => {
     render(<NotificationsPanel />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not reach backend.");
-    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     // loadPrefs resets state before re-fetching, so the loading state returns.
     expect(screen.getByText("Loading...")).toBeInTheDocument();
 
@@ -107,7 +108,7 @@ describe("NotificationsPanel", () => {
     render(<NotificationsPanel />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not reach backend.");
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 
     // The loading state confirms `loaded` was reset to false before the re-fetch.
     expect(screen.getByText("Loading...")).toBeInTheDocument();

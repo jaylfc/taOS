@@ -6,6 +6,7 @@ import { MetadataPane } from "./modal/MetadataPane";
 import { SubTasks } from "./modal/SubTasks";
 import { Relationships } from "./modal/Relationships";
 import { Activity } from "./modal/Activity";
+import { CheckBar } from "./CheckBar";
 import { projectsApi } from "../../../lib/projects";
 import type { Task } from "./types";
 import { useIsMobile } from "../../../hooks/use-is-mobile";
@@ -15,27 +16,35 @@ export interface TaskModalProps {
   projectId: string;
   taskId: string | null;
   currentUserId: string;
+  /** Goes up with every live task change, so that open details are read again. */
+  liveRev?: number;
   onClose: () => void;
   onPrev?: () => void;
   onNext?: () => void;
 }
 
-export function TaskModal({ projectId, taskId, currentUserId, onClose, onPrev, onNext }: TaskModalProps) {
+export function TaskModal({ projectId, taskId, currentUserId, liveRev = 0, onClose, onPrev, onNext }: TaskModalProps) {
   const [allTasks, setAllTasks] = useState<Task[]>([]);
   const [task, setTask] = useState<Task | null>(null);
+  const [commentsRev, setCommentsRev] = useState(0);
   const statusChangeInFlightRef = useRef(false);
+  const readRef = useRef(0);
+
+  // Only the newest read may change what is shown: one for another card, or an older one, comes too late.
+  const read = async () => {
+    const mine = ++readRef.current;
+    const all = (await projectsApi.tasks.list(projectId)) as unknown as Task[];
+    if (mine !== readRef.current) return;
+    setAllTasks(all);
+    setTask(all.find((t) => t.id === taskId) ?? null);
+  };
 
   useEffect(() => {
     if (!taskId) { setTask(null); return; }
-    let cancelled = false;
-    (async () => {
-      const all = (await projectsApi.tasks.list(projectId)) as unknown as Task[];
-      if (cancelled) return;
-      setAllTasks(all);
-      setTask(all.find(t => t.id === taskId) ?? null);
-    })();
-    return () => { cancelled = true; };
-  }, [projectId, taskId]);
+    void read();
+    return () => { readRef.current += 1; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, taskId, liveRev]);
 
   useEffect(() => {
     if (!taskId) return;
@@ -53,6 +62,12 @@ export function TaskModal({ projectId, taskId, currentUserId, onClose, onPrev, o
 
   const isMobile = useIsMobile();
 
+  const reload = async () => {
+    setCommentsRev((n) => n + 1);   // a card that is sent back can bring a comment
+    await read();
+  };
+  const checkKey = task ? `${projectId}/${task.id}/${task.to_check_at ?? ""}` : "";
+
   const onChangeStatus = async (newStatus: string) => {
     if (!task) return;
     if (statusChangeInFlightRef.current) return;
@@ -62,9 +77,7 @@ export function TaskModal({ projectId, taskId, currentUserId, onClose, onPrev, o
       else if (newStatus === "closed") await projectsApi.tasks.close(projectId, task.id, currentUserId);
       else if (newStatus === "open") await projectsApi.tasks.release(projectId, task.id, currentUserId);
       else return;
-      const all = (await projectsApi.tasks.list(projectId)) as unknown as Task[];
-      setAllTasks(all);
-      setTask(all.find((t) => t.id === task.id) ?? null);
+      await read();
     } catch (err) {
       console.error("Mobile status change failed", err);
       window.alert("Could not change status — please retry.");
@@ -108,9 +121,11 @@ export function TaskModal({ projectId, taskId, currentUserId, onClose, onPrev, o
         hasPrev={!!onPrev}
         hasNext={!!onNext}
         onChangeStatus={onChangeStatus}
+        checkSlot={<CheckBar key={checkKey} projectId={projectId} task={task} onDone={reload} />}
         heroSlot={<Hero task={task} />}
         metadataSlot={
           <MetadataPane
+            key={task.id}
             projectId={projectId}
             task={task}
             onUpdated={(t) => {
@@ -121,7 +136,7 @@ export function TaskModal({ projectId, taskId, currentUserId, onClose, onPrev, o
         }
         subtasksSlot={<SubTasks all={allTasks} parentId={task.id} />}
         relationshipsSlot={<Relationships projectId={projectId} taskId={task.id} />}
-        activitySlot={<Activity projectId={projectId} taskId={task.id} currentUserId={currentUserId} />}
+        activitySlot={<Activity projectId={projectId} taskId={task.id} currentUserId={currentUserId} rev={commentsRev} />}
       />
     );
   }
@@ -142,12 +157,15 @@ export function TaskModal({ projectId, taskId, currentUserId, onClose, onPrev, o
             <div className={styles.layout}>
               <main className={styles.main}>
                 <h1 className={styles.title}>{task.title}</h1>
+                {task.status_note && <p className={styles.statusLine} data-testid="status-line">{task.status_note}</p>}
+                <CheckBar key={checkKey} projectId={projectId} task={task} onDone={reload} />
                 {task.body && <p className={styles.bodyText}>{task.body}</p>}
                 <SubTasks all={allTasks} parentId={task.id} />
                 <Relationships projectId={projectId} taskId={task.id} />
-                <Activity projectId={projectId} taskId={task.id} currentUserId={currentUserId} />
+                <Activity projectId={projectId} taskId={task.id} currentUserId={currentUserId} rev={commentsRev} />
               </main>
               <MetadataPane
+                key={task.id}
                 projectId={projectId}
                 task={task}
                 onUpdated={(t) => {

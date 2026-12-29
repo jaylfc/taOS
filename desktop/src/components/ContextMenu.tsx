@@ -1,8 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useIsMobile } from "@/hooks/use-is-mobile";
+import { useProcessStore } from "@/stores/process-store";
+import { WindowOwner } from "./window/owner";
 
 export interface MenuItem {
+  /** Says which action this is when its words or place may change while open. */
+  id?: string;
   label: string;
   icon?: React.ReactNode;
   action?: () => void;
@@ -21,6 +25,7 @@ interface Props {
 export function ContextMenu({ x, y, items, onClose }: Props) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const chosen = useRef<string | null>(null);
 
   // Close on outside click
   useEffect(() => {
@@ -33,13 +38,26 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
     return () => document.removeEventListener("mousedown", handler);
   }, [onClose]);
 
-  // Focus the first enabled menuitem on open, and refocus if items change while open
+  // The menu is on <body>, so it does not go away with its window when that is minimised
+  const owner = useContext(WindowOwner);
   useEffect(() => {
-    const buttons = menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])');
-    if (buttons?.[0]) {
-      buttons[0].focus();
-      setActiveIndex(0);
-    }
+    if (!owner) return;
+    const hidden = (windows: { id: string; minimized: boolean }[]) => windows.find((w) => w.id === owner)?.minimized;
+    return useProcessStore.subscribe((now, before) => {
+      if (hidden(now.windows) && !hidden(before.windows)) onClose();
+    });
+  }, [owner, onClose]);
+
+  // Focus the first enabled item on open. Items rebuilt while open (a caller
+  // that re-renders, a label that changes) keep the focus where the person put
+  // it, so that Enter does not run another action.
+  useEffect(() => {
+    const enabled = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])') ?? []);
+    // the same action, never merely the same place
+    const to = enabled.find((b) => b.dataset.action === chosen.current) ?? enabled[0];
+    if (!to) return;
+    to.focus();
+    setActiveIndex(enabled.indexOf(to));
   }, [items]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -141,6 +159,8 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
             key={i}
             role="menuitem"
             tabIndex={tabIndex}
+            data-action={item.id ?? item.label}
+            onFocus={() => { chosen.current = item.id ?? item.label; }}
             onClick={() => {
               if (!item.disabled && item.action) {
                 item.action();

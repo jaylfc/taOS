@@ -28,6 +28,22 @@ and how the GPU queue (`TAOS_GPU_QUEUE=on`) orders and shows the work.
 - `DELETE /api/images/jobs/{job_id}` (or `DELETE /api/gpu/jobs/{job_id}`) cancels a queued or
   blocked job (the owner or an admin).
 
+## The engine's gpu and placement combine
+
+An engine's `gpu` (the card its server starts on) is a hard constraint, not a
+preference. The broker intersects the engine's configured card with the stored
+placement (model -> engine -> app), so a job only runs on a card every layer allows:
+
+- Placement left `any`: the engine runs on its configured `gpu` card.
+- A placement that excludes the engine's card: the job fails at once with a plain
+  reason naming both, e.g. `ComfyUI is limited to RTX 3060, but its engine runs on
+  RTX 3090`. The engine never starts on a card it was not configured for.
+- A configured card that is not present: refused at once, naming it.
+
+This applies to every engine kind, including a comfy-ctl ComfyUI whose server is
+started per job: comfy-ctl starts it on the configured card only, so placement
+`any` no longer lets it land on a free card the container cannot see.
+
 ## Subjects: what can be placed
 
 `GET /api/gpu/subjects[?kind=]` (`taosctl gpu subjects`) lists, without starting the queue or calling any
@@ -91,6 +107,62 @@ number above 0, the seconds are 0 or more; anything else is a config error.
 Engine lifecycle events are generic: `engine_starting`, `engine_ready`, `engine_stopping`,
 `engine_stopped`, `engine_stop_failed`, each with `detail.engine` and `detail.label`. They
 replace `comfy_*`, which the taOStask app still accepts.
+
+## Render jobs
+
+An engine of kind `blender` renders frames from a `.blend` file. It is its own
+engine kind: an image job never goes to it and a render never goes to ComfyUI.
+
+```yaml
+- name: blender
+  kind: blender
+  url: <blender-ctl base URL>
+  token_secret: <secret holding blender-ctl's Bearer token>
+  gpu: "0"          # card index or UUID; "none" renders on the processor and unloads nothing
+```
+
+**Setting it up is not yet automatic.** The Store cannot install an engine next to a card yet,
+so it does not offer Blender; `app-catalog/services/blender/release.yaml` records the release,
+its address, checksum, licence and sizes. Until that install path exists, `blender-ctl`
+(`tinyagentos/engine_ctl/blender_ctl.py` and `render_in_blender.py`) is run beside a Blender
+folder of its own with bubblewrap, a token file of mode 0600, and the entry above.
+
+| Call | CLI | What |
+| --- | --- | --- |
+| `POST /api/gpu/render-jobs?first=1&last=250` (the body is the `.blend` file) | `taosctl gpu render submit SCENE.blend --frames 1-250` | query: `first`, `last`, `width`, `height`, `samples`, `format` (png or exr), `memory_mib`, `max_run_s`, `app`; answers 202 with the job id |
+| `GET /api/gpu-queue/jobs/{id}` | `taosctl gpu render status <id>` | Status, `frames_done` of `frames_total`, every event, one artifact per finished frame |
+| `GET /api/gpu-queue/jobs/{id}/artifacts/{name}` | `taosctl gpu render fetch <id> --out DIR` | A finished frame, also while the rest still renders |
+| `DELETE /api/gpu/jobs/{id}` | `taosctl gpu render cancel <id>` | Stops it, also while it renders, and the engines come back |
+
+- A person sees their own renders (an admin all); an agent needs the `gpu_render` right and sees
+  only its own. Anybody else gets 404. A person's render is band 1, an agent's band 3.
+- **The card.** As for a picture: exclusive engines on the card are unloaded and held, the render
+  runs, and they are loaded again, also after a failure, a cancel or the time limit.
+- **Turns.** A turn lasts at most `render_turn_s` (default 1200; a change applies from the next time
+  the render takes a card). Then, only if somebody waits for
+  the card, it is given back and the render goes to the back until they have started. It continues
+  at the first missing frame, also after a controller restart. A single frame that takes longer
+  than a turn fails the job; raise `render_turn_s` for such scenes.
+- **Limits.** `max_run_s` (default 3600) is rendering time over all turns, set per job on submission
+  (`--max-run-s` or the `max_run_s` query parameter). Queue-wide settings `render_turn_s`
+  (default 1200) and `render_max_scene_mb` (default 2048) are configured with
+  `taosctl gpu config set` or `PUT /api/gpu/queue/config`. A film is at most 100,000 frames,
+  numbered up to 1,048,574.
+- **The upload** is not a multipart form. The request body is the scene, written straight into the
+  job's folder (never through `/tmp`) and counted as it arrives; the caller, the settings and a
+  declared size are checked first. A scene that is too large or arrives only partly leaves nothing
+  behind. A frame from the engine that is far larger than its width and height allow fails the job.
+- **An engine that does not answer** is asked again for up to 60 s before the job fails; cancel and
+  the longest run time still count in that time. An error answer fails the job at once, and so does
+  an engine that comes back without the render (it was restarted).
+- **If the controller dies**, `blender-ctl` stops the render by itself at the end of the turn,
+  before the hold on the unloaded engine runs out and that engine loads again.
+- **A scene is treated as hostile.** Blender runs inside bubblewrap with no network, a read-only
+  system, one writable folder (the job's own), an empty environment and the file's scripts switched
+  off. Without bubblewrap no scene is run at all. Everything the scene uses must be packed into the
+  file (images, sounds, fonts, caches; linked libraries are refused).
+- Scenes and frames stay under the controller's data folder (`gpu-queue-results/render/<id>/`);
+  nothing deletes them.
 
 ## Order of the waiting line
 
@@ -159,5 +231,64 @@ paired cluster worker. Give each engine in `gpu_engines` the worker's name:
   gateway use one client factory (`make_http_client`), so no other setting changes. A call while
   the worker's link is down fails within the connect timeout with `WorkerUnreachable` naming the
   worker; a link that drops fails every call in flight at once. Link state is separate from the
-  30 s heartbeat offline mark. Until the worker service gate lands, a worker answers 404 for every
-  service, so plain URLs remain the working setup today.
+  30 s heartbeat offline mark. The worker gate forwards an allowlisted call to the
+  engine on that host. A service the worker does not host still answers 404.
+
+## Worker-hosted services (worker link gate)
+
+- A worker reads one JSON file per service from its services directory (mode 0600)
+  and picks up a file that was added, edited or removed on the next heartbeat, with
+  no restart. The id is `svc-` plus 1 to 60 characters from `a-z`, `0-9` and `-`.
+  Two files with the same id: the first name in sorted order is the one that counts.
+- The file names the kind, the capabilities, the cards, and where the engine listens:
+  a loopback `http` URL (host exactly `127.0.0.1`, `localhost` or `::1`, with a port,
+  no user and no path beyond `/`) or a unix socket. An optional `ctl` block has its
+  own address, parsed the same way, and the only `hold_grace_s`. A manifest allowlist
+  can only drop pairs the kind already allows. Each entry is an object with `method`
+  and `path`. A service with no `ctl` answers 403 for every `/engine/` path.
+- `comfyui` allows the image API plus the control calls, and its safe action is unload.
+  `comfy-ctl` allows the control calls and unloads. `strata-ctl` allows the control
+  calls and its safe action is load (its address is the control point).
+  `openai-compatible` allows GET `/v1/models` and POST under `/v1/` only. Any other
+  kind allows nothing.
+- Calls under `/engine/` go to `ctl.local`. Every other call goes to `local`. The worker
+  reads the control token on the machine and does not send it over the link. Load, unload
+  and renew need a JSON object with a holder of at most 200 characters. The worker prefixes
+  that holder with the controller pin, and it reads the pin when the call arrives (the pin
+  can be written after the worker starts). With no pin those three calls answer 409.
+  The holder is recorded only after the control point answers 2xx, and it is forgotten
+  after a successful safe action for that kind (`comfyui` or `comfy-ctl` unload, or
+  `strata-ctl` load). GET `/engine/status`
+  shows the holder with this worker's own prefix removed, so the controller can look the
+  job up. A holder that carries a different prefix is left unchanged.
+- If the link goes down, the gate keeps one task. Each service waits its own
+  `ctl.hold_grace_s`, then runs that kind's safe action. The action counts as done only
+  when the control point answers 2xx. Otherwise the worker tries again after 5 seconds,
+  then 10, 20, and so on, capped at 60. A 409 whose operation is `loading` waits and
+  retries the same way. One service failing does not stop the others. The task is
+  cancelled when the link is up again, and it stops with the worker agent.
+- A compressed answer is unpacked before it is forwarded, and the `content-encoding`
+  header is not passed on. An engine that cannot be reached answers 502, a call that
+  exceeds its time limit answers 504, and a control token file that cannot be read
+  answers 503. Those messages name neither a path, an address, nor the token.
+- Heartbeats carry `services: [...]` (no paths, no tokens). A failure while reading the
+  services directory does not stop the heartbeat. The controller
+  upserts them into `cluster_services` (`taos-worker://<worker>/<id>`), refuses
+  a worker overwriting another worker's `svc-` id, marks missing services
+  offline after 3 missed heartbeats, and marks all of a worker's services
+  offline when the worker goes offline. Broker adapters for worker image/ctl
+  records are reconciled live (add/update/remove) without restart: a service that
+  disappears, or a worker that starts draining, updating or yields, takes no new image
+  jobs while leaving any picture already being made to finish cleanly before the adapter
+  is removed. The worker does its part: it keeps the route of a removed service that is
+  still at work, but only for reading results, cleaning up, and the job that already
+  holds the engine. A picture names its job with the `X-Taos-Holder` header, which the
+  worker checks and does not pass on. Three minutes after the last request that route is
+  gone too; while the link to the controller is down it stays until the engine has been
+  released, however long the grace is. On controller startup all persisted service records begin offline
+  (keeping any `label_override`) until a fresh heartbeat arrives; revoking or
+  blocking a worker cleans up its services regardless of its prior status. Services with
+  no cards stay record-only and multi-card services are refused with a log line
+  until the broker supports card sets; `taos-worker://` ctl adapters send no
+  controller-side Authorization (the gate adds it).
+- `taosctl cluster services` lists records; `taosctl cluster services rename <id> <name>` renames one (empty name clears the override).

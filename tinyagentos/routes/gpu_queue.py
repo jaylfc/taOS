@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 from tinyagentos.auth_context import current_user, require_owner_or_admin
 from tinyagentos.gpu_broker.bands import BANDS, LIVE, default_band, is_live_person
+from tinyagentos.gpu_broker.broker import JobError
 from tinyagentos.gpu_broker.service import get_broker, queue_enabled
 
 router = APIRouter()
@@ -45,15 +46,18 @@ async def submit_image_job(request: Request, body: ImageJobBody):
         raise HTTPException(403, "band 0 is only for a person waiting in a live session")
     if band is None:
         band = default_band(live_person=live, agent=agent, chat_ref=body.chat_ref)
-    job_id = await broker.submit(prompt=body.prompt, size=body.size, chat_ref=body.chat_ref, agent=agent,
-                                 user_id=user_id, app=body.app, band=band)
+    try:
+        job_id = await broker.submit(prompt=body.prompt, size=body.size, chat_ref=body.chat_ref, agent=agent,
+                                     user_id=user_id, app=body.app, band=band)
+    except JobError as exc:
+        raise HTTPException(503, str(exc)) from exc
     return {"job_id": job_id}
 
 
 @router.get("/api/images/jobs/{job_id}")
 async def get_image_job(request: Request, job_id: str):
     job = await (await _broker(request)).store.get_job(job_id)
-    if job is None:
+    if job is None or job["kind"] != "image":  # a render has its own, owner-checked routes
         raise HTTPException(404, "no such job")
     return job
 
@@ -63,7 +67,7 @@ async def cancel_image_job(request: Request, job_id: str, user=Depends(current_u
     """Cancel a queued or blocked job. Its owner or an admin may; a job that already started cannot be."""
     broker = await _broker(request)
     job = await broker.store.get_job(job_id)
-    if job is None:
+    if job is None or job["kind"] != "image":
         raise HTTPException(404, "no such job")
     require_owner_or_admin(user, job["user_id"] or "")
     if not await broker.cancel_job(job_id):

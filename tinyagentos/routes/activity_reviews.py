@@ -109,10 +109,10 @@ async def report_review(body: ReviewStepIn, request: Request):
         feed.record(REQUEST, canonical_id, REVIEWER, about=body.review or "")
     elif body.step == "model_asked":
         feed.record(REQUEST, canonical_id, service, by=REVIEWER, about=body.review or "")
-        note(request.app.state, body.step, canonical_id, service)
+        note(request.app.state, body.step, canonical_id, service, route="review")
     elif body.step == "model_answered":
         feed.record(ANSWER, canonical_id, service, by=REVIEWER, about=body.review or "")
-        note(request.app.state, body.step, canonical_id, service)
+        note(request.app.state, body.step, canonical_id, service, route="review")
     else:
         feed.record(ANSWER, canonical_id, REVIEWER, detail=body.result or "", about=body.review or "")
     return None

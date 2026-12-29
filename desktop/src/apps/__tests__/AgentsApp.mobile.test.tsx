@@ -10,6 +10,7 @@ vi.mock("@/hooks/use-is-mobile", () => ({
 vi.mock("@/lib/framework-api", () => ({ fetchLatestFrameworks: async () => ({}) }));
 vi.mock("@/lib/models", () => ({
   fetchClusterWorkers: async () => [],
+  fetchClusterWorkersDetailed: async () => ({ workers: [], failed: false }),
   workersToAggregated: () => [],
   HOST_BADGE_CLASS: "",
   CLOUD_PROVIDER_TYPES: [],

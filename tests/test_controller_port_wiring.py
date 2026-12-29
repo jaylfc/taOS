@@ -84,7 +84,7 @@ def test_controller_port_wiring_uses_taos_port(monkeypatch, tmp_path):
         f"enroll_local_worker got bind_port={enroll_recorded['bind_port']!r}, expected {OVERRIDE_PORT}"
     )
     assert emitter_recorded["value"], "OTelEmitter was not constructed in lifespan"
-    assert emitter_recorded["receiver_url"] == f"http://localhost:{OVERRIDE_PORT}", (
+    assert emitter_recorded["receiver_url"] == f"http://127.0.0.1:{OVERRIDE_PORT}", (
         f"OTelEmitter got {emitter_recorded['receiver_url']!r}"
     )
     assert publisher_recorded["value"], "MdnsPublisher was not constructed in lifespan"

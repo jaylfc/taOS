@@ -247,21 +247,13 @@ function BuiltInLocationIcon({ id, size = 16 }: { id: string; size?: number }) {
   return <Icon size={size} className="text-accent" />;
 }
 
-function fileUrl(location: "workspace" | string, path: string): string {
+function fileUrl(location: "workspace" | string, path: string): string | null {
   const encoded = encodeURIComponent(path);
-  if (location === "workspace") {
-    return `/api/workspace/files/${encoded}`;
-  }
-  if (isPhotosLocation(location)) {
-    return `/api/photos/files/${encoded}`;
-  }
-  if (isAgentLocation(location)) {
-    return `/api/agents/${encodeURIComponent(agentSlug(location))}/workspace/files/${encoded}`;
-  }
-  if (isProjectLocation(location)) {
-    return `/api/projects/${encodeURIComponent(projectSlug(location))}/files/${encoded}`;
-  }
-  return `/api/shared-folders/${encodeURIComponent(location)}/files/${encoded}`;
+  if (location === "workspace") return `/api/workspace/files/${encoded}`;
+  if (isPhotosLocation(location)) return `/api/photos/files/${encoded}`;
+  if (isAgentLocation(location)) return `/api/agents/${encodeURIComponent(agentSlug(location))}/workspace/files/${encoded}`;
+  if (isProjectLocation(location)) return `/api/projects/${encodeURIComponent(projectSlug(location))}/files/${encoded}`;
+  return null;
 }
 
 /**
@@ -466,22 +458,10 @@ interface FileRowProps {
   isCut: boolean;
   reviewState: string | null;
   onDocReviewClick?: () => void;
+  onUnsupportedOpen?: () => void;
 }
 
-function FileRow({
-  f,
-  location,
-  currentPath,
-  navigateTo,
-  canReadAndDelete,
-  deleteConfirm,
-  handleDelete,
-  setDeleteConfirm,
-  onContextMenu,
-  isCut,
-  reviewState,
-  onDocReviewClick,
-}: FileRowProps) {
+function FileRow({ f, location, currentPath, navigateTo, canReadAndDelete, deleteConfirm, handleDelete, setDeleteConfirm, onContextMenu, isCut, reviewState, onDocReviewClick, onUnsupportedOpen }: FileRowProps) {
   const Icon = getFileIcon(f.name, f.is_dir);
   const relPath = f.path || (currentPath ? `${currentPath}/${f.name}` : f.name);
 
@@ -519,16 +499,15 @@ function FileRow({
       <td className="px-3 py-2">
         <button
           onClick={() => {
-            if (f.is_dir) {
-              navigateTo(f.path || (currentPath ? `${currentPath}/${f.name}` : f.name));
-            }
+            if (f.is_dir) navigateTo(f.path || (currentPath ? `${currentPath}/${f.name}` : f.name));
+            else if (!fileUrl(location, f.path || f.name)) onUnsupportedOpen?.();
           }}
           className="flex items-center gap-2 min-w-0"
           aria-label={f.is_dir ? `Open folder ${f.name}` : `File ${f.name}`}
         >
-          {!f.is_dir && isImage(f.name) ? (
+          {!f.is_dir && isImage(f.name) && fileUrl(location, f.path || f.name) ? (
             <img
-              src={fileUrl(location, f.path || f.name)}
+              src={fileUrl(location, f.path || f.name) ?? undefined}
               alt=""
               loading="lazy"
               decoding="async"
@@ -556,9 +535,9 @@ function FileRow({
       </td>
       <td className="px-3 py-2">
         <div className="flex items-center gap-1">
-          {!f.is_dir && canReadAndDelete && (
+          {!f.is_dir && canReadAndDelete && fileUrl(location, f.path || f.name) && (
             <a
-              href={fileUrl(location, f.path || f.name)}
+              href={fileUrl(location, f.path || f.name) ?? undefined}
               target="_blank"
               rel="noopener noreferrer"
               className="p-1 rounded-md opacity-0 group-hover:opacity-100 hover:bg-shell-surface transition-all text-shell-text-tertiary hover:text-shell-text"
@@ -1935,31 +1914,32 @@ export function FilesApp({
                 >
                 <button
                   onClick={() => {
-                    if (f.is_dir) {
-                      navigateTo(f.path || (currentPath ? `${currentPath}/${f.name}` : f.name));
-                    }
+                    if (f.is_dir) navigateTo(f.path || (currentPath ? `${currentPath}/${f.name}` : f.name));
+                    else if (!fileUrl(location, f.path || f.name)) setError("Files in shared folders cannot be opened here yet.");
                   }}
                   onDoubleClick={() => {
                     if (!f.is_dir && canReadAndDelete) {
+                      const url = fileUrl(location, f.path || f.name);
+                      if (!url) return;
                       const handler = handlerAppForFile(f.name);
                       if (handler) {
                         window.dispatchEvent(
                           new CustomEvent("taos:open-app", {
-                            detail: { app: handler, props: { url: fileUrl(location, f.path || f.name) } },
+                            detail: { app: handler, props: { url } },
                           }),
                         );
                       } else {
-                        window.open(fileUrl(location, f.path || f.name), "_blank");
+                        window.open(url, "_blank");
                       }
                     }
                   }}
                   className="flex flex-col items-center gap-2 p-3 text-center w-full rounded-xl"
                   aria-label={f.is_dir ? `Open folder ${f.name}` : `File ${f.name}`}
                 >
-                  {!f.is_dir && isImage(f.name) ? (
+                  {!f.is_dir && isImage(f.name) && fileUrl(location, f.path || f.name) ? (
                     <div className="w-16 h-16 rounded-lg overflow-hidden bg-black/20 border border-white/[0.04] flex items-center justify-center">
                       <img
-                        src={fileUrl(location, f.path || f.name)}
+                        src={fileUrl(location, f.path || f.name) ?? undefined}
                         alt={f.name}
                         loading="lazy"
                         decoding="async"
@@ -2069,6 +2049,7 @@ export function FilesApp({
                   deleteConfirm={deleteConfirm}
                   handleDelete={handleDelete}
                   setDeleteConfirm={setDeleteConfirm}
+                  onUnsupportedOpen={() => setError("Files in shared folders cannot be opened here yet.")}
                   onContextMenu={(e, file) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -2101,23 +2082,25 @@ export function FilesApp({
       navigateTo(f.path || (currentPath ? `${currentPath}/${f.name}` : f.name));
       return;
     }
+    const url = fileUrl(location, f.path || f.name);
+    if (!url) { setError("Files in shared folders cannot be opened here yet."); return; }
     const lowerName = f.name.toLowerCase();
     const isMarkdown = lowerName.endsWith(".md") || lowerName.endsWith(".markdown");
     if (isMarkdown && isProjectLocation(location)) {
-      setDocViewer({ url: fileUrl(location, f.path || f.name), title: f.name });
+      setDocViewer({ url, title: f.name });
       return;
     }
     const handler = handlerAppForFile(f.name);
     if (handler) {
       window.dispatchEvent(
         new CustomEvent("taos:open-app", {
-          detail: { app: handler, props: { url: fileUrl(location, f.path || f.name) } },
+          detail: { app: handler, props: { url } },
         }),
       );
       return;
     }
     if (canReadAndDelete) {
-      window.open(fileUrl(location, f.path || f.name), "_blank");
+      window.open(url, "_blank");
     }
   }, [navigateTo, currentPath, canReadAndDelete, location]);
 
@@ -2128,18 +2111,20 @@ export function FilesApp({
   const canPaste = clipboard !== null && !pasteAcrossLocation && pasteOpSupported;
 
   const buildFileMenu = (f: FileEntry): MenuItem[] => {
-    const items: MenuItem[] = [
-      {
+    const url = f.is_dir ? null : fileUrl(location, f.path || f.name);
+    const items: MenuItem[] = [];
+    if (f.is_dir || url) {
+      items.push({
         label: "Open",
         icon: f.is_dir ? <FolderOpen size={14} /> : <FileText size={14} />,
         action: () => openFile(f),
-      },
-    ];
-    if (!f.is_dir && canReadAndDelete) {
+      });
+    }
+    if (!f.is_dir && canReadAndDelete && url) {
       items.push({
         label: "Download",
         icon: <Download size={14} />,
-        action: () => window.open(fileUrl(location, f.path || f.name), "_blank"),
+        action: () => window.open(url, "_blank"),
       });
     }
     if (isWritable) {

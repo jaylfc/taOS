@@ -31,13 +31,13 @@ describe("restoreActiveTheme", () => {
     expect(useThemeStore.getState().activeThemeId).toBe("light");
   });
 
-  it("is a no-op when no active theme is saved", async () => {
+  it("gives Graphite dark when no theme was ever saved", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({})));
 
     await restoreActiveTheme();
 
-    expect(document.documentElement.style.getPropertyValue("--color-accent")).toBe("");
-    expect(useThemeStore.getState().activeThemeId).toBe("default");
+    expect(document.documentElement.style.getPropertyValue("--color-accent")).toBe("#4fd8b4");
+    expect(useThemeStore.getState().activeThemeId).toBe("graphite-dark");
   });
 
   it("does not throw on fetch failure", async () => {
@@ -123,4 +123,18 @@ describe("restoreActiveTheme does not clobber the persisted wallpaper", () => {
     // The user's explicit pick wins over the theme's declared default.
     expect(useThemeStore.getState().wallpaperId).toBe("ocean");
   });
+});
+
+it("does not undo a theme chosen while the saved one was still being read", async () => {
+  let answer!: (res: Response) => void;
+  vi.spyOn(globalThis, "fetch").mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "PUT") return Promise.resolve(new Response("{}"));
+    if (String(input).includes("/api/preferences/themes")) return new Promise<Response>((done) => { answer = done; });
+    return Promise.resolve(new Response("[]"));
+  });
+  const restoring = restoreActiveTheme();
+  await keepTheme("indigo");
+  answer(new Response(JSON.stringify({ active_theme_id: "light" })));
+  await restoring;
+  expect(useThemeStore.getState().activeThemeId).toBe("indigo");
 });

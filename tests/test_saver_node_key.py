@@ -64,7 +64,7 @@ async def test_a_linked_account_gets_a_key_at_once(hub, no_decisions, caplog):
     grant = hub.app.state.saver_tokens.resolve(body["key"])
     assert (grant.user_id, grant.node_did, grant.local_uid) == (hub.owner_user_id, did, h.UID)
     [row] = await _rows(hub, "sso_node_savers")
-    assert (row["user_id"], row["open_level"], row["locked_level"]) == (hub.owner_user_id, "all", "none")
+    assert (row["user_id"], row["open_level"], row["locked_level"]) == (hub.owner_user_id, "all", "all")
     assert ("saver_issued", None) in await _audit(hub)
     secret = body["key"][len("tsaver_"):]
     assert secret not in caplog.text

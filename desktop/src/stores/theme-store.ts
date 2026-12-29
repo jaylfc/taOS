@@ -1,37 +1,20 @@
 import { create } from "zustand";
 import type { ThemeConfig } from "@/theme/theme-config";
 import { ALLOWED_TOKENS } from "@/theme/theme-config";
-import { BUILTIN_THEMES } from "@/theme/builtin-themes";
 import { randomId } from "@/lib/uid";
+// tsk-eklkjk: the Wallpaper type and the five owner-requested wallpapers live
+// in builtin-wallpapers.ts (split out so this file stays within its size
+// baseline). Re-exported so existing importers of `Wallpaper` from theme-store
+// keep working.
+import { BUILTIN_WALLPAPERS } from "@/stores/builtin-wallpapers";
+
+export type { Wallpaper } from "@/stores/builtin-wallpapers";
+import type { Wallpaper } from "@/stores/builtin-wallpapers";
 
 // Wallpapers are split into (image, fallback) pairs rather than a single
 // background-shorthand so CSS media queries can control background-size
 // per viewport (cover on desktop, contain on mobile so the full image is
 // visible instead of cropped at the edges).
-
-export interface Wallpaper {
-  id: string;
-  label: string;
-  image: string; // desktop background-image (empty for animated wallpapers)
-  mobileImage?: string; // portrait-cropped variant, falls back to `image` if absent
-  fallback: string; // background-color used as a fallback colour behind the image
-  // "image" = CSS background (url/gradient); "animated" = a live render component
-  // selected by `component`. Defaults to "image" when absent.
-  kind?: "image" | "animated";
-  // Render component id for animated wallpapers (e.g. "neural"). New animated
-  // wallpapers register a renderer and reference it here.
-  component?: string;
-  // Optional default slogan overlaid (centered) on top of this wallpaper. null /
-  // absent = no slogan. The overlay is generic, not tied to any wallpaper kind;
-  // the user can toggle it off. Styling (colour/size/effects) defaults for now.
-  overlayText?: string | null;
-  // Optional light-scheme variants. When the active theme reads as light, these
-  // are used instead so the wallpaper inverts with the theme. Fall back to the
-  // dark image when absent.
-  lightImage?: string;
-  lightMobileImage?: string;
-  lightFallback?: string;
-}
 
 // Section of wallpaper items shown in the picker, grouped by source.
 export interface WallpaperSection {
@@ -54,6 +37,8 @@ const WALLPAPERS: Wallpaper[] = [
     lightImage: "url('/static/wallpaper-graphite-light.png')",
     lightMobileImage: "url('/static/wallpaper-graphite-light-mobile.png')",
     lightFallback: "#eef0f3",
+    thumb: "url('/static/wallpaper-graphite-thumb.jpg')",
+    lightThumb: "url('/static/wallpaper-graphite-light-thumb.jpg')",
     kind: "image",
   },
   {
@@ -73,6 +58,7 @@ const WALLPAPERS: Wallpaper[] = [
     label: "Classic",
     image: "url('/static/wallpaper.png')",
     mobileImage: "url('/static/wallpaper-mobile.png')",
+    thumb: "url('/static/wallpaper-thumb.jpg')",
     fallback: "#1a1b2e",
   },
   {
@@ -123,15 +109,19 @@ const WALLPAPERS: Wallpaper[] = [
     image: "linear-gradient(165deg, #16181f 0%, #1f232c 50%, #252a35 100%)",
     fallback: "#16181f",
   },
+  // tsk-eklkjk: the five owner-requested wallpapers (builtin-wallpapers.ts),
+  // each carrying per-size picture files that pickWallpaperFile() matches to
+  // the viewport.
+  ...BUILTIN_WALLPAPERS,
 ];
 
 // Default wallpaper for taOS Dark: the animated graphite field.
-const DEFAULT_WP = WALLPAPERS.find((w) => w.id === "graphite") ?? WALLPAPERS[0]!;
+export const DEFAULT_WP = WALLPAPERS.find((w) => w.id === "graphite") ?? WALLPAPERS[0]!;
 
 // Live store fields that describe a wallpaper, derived from its definition.
 // Shared by the user-facing setWallpaper (which also records the choice) and
 // the theme-switch default applier (which must not record a user choice).
-function wallpaperFields(wp: Wallpaper, id: string) {
+export function wallpaperFields(wp: Wallpaper, id: string) {
   return {
     wallpaperId: id,
     wallpaperImage: wp.image,
@@ -140,6 +130,10 @@ function wallpaperFields(wp: Wallpaper, id: string) {
     wallpaperLightImage: wp.lightImage ?? "",
     wallpaperLightMobileImage: wp.lightMobileImage ?? wp.lightImage ?? "",
     wallpaperLightFallback: wp.lightFallback ?? wp.fallback,
+    // tsk-eklkjk: the per-size picture files (dark + light) so a consumer can
+    // pick the picture that fits the viewport with pickWallpaperFile(). Undefined
+    // for the wallpapers that ship a single image (they have no files map).
+    wallpaperFiles: wp.files,
     wallpaperKind: wp.kind ?? "image",
     wallpaperComponent: wp.component ?? null,
     wallpaperOverlayText: wp.overlayText ?? null,
@@ -244,6 +238,10 @@ interface ThemeStore {
   wallpaperLightImage: string;
   wallpaperLightMobileImage: string;
   wallpaperLightFallback: string;
+  // tsk-eklkjk: per-size picture files (dark + light) of the active wallpaper,
+  // or undefined for wallpapers that ship a single image. Consumers feed this to
+  // pickWallpaperFile() with the viewport in device pixels.
+  wallpaperFiles: { dark: Record<string, string>; light: Record<string, string> } | undefined;
   scheme: "light" | "dark";
   wallpaperKind: "image" | "animated";
   wallpaperComponent: string | null;
@@ -285,6 +283,7 @@ export const useThemeStore = create<ThemeStore>((set, get) => ({
   wallpaperLightImage: DEFAULT_WP.lightImage ?? "",
   wallpaperLightMobileImage: DEFAULT_WP.lightMobileImage ?? DEFAULT_WP.lightImage ?? "",
   wallpaperLightFallback: DEFAULT_WP.lightFallback ?? DEFAULT_WP.fallback,
+  wallpaperFiles: DEFAULT_WP.files,
   scheme: "dark",
   wallpaperKind: DEFAULT_WP.kind ?? "image",
   wallpaperComponent: DEFAULT_WP.component ?? null,
@@ -500,6 +499,7 @@ export function applyThemeConfig(cfg: ThemeConfig) {
   }
   const scheme = schemeFromBg(cfg.tokens?.["--color-shell-bg"]);
   root.dataset.scheme = scheme;
+  if (cfg.colourSet) root.dataset.colourSet = cfg.colourSet;
   useThemeStore.setState({ structure: cfg.structure || {}, effects: cfg.effects || [], scheme });
   forceCompositingRepaint();
 }
@@ -509,6 +509,7 @@ export function revertTheme(opts?: { silent?: boolean }) {
   for (const k of _applied) root.style.removeProperty(k);
   _applied = [];
   root.dataset.scheme = "dark"; // base shell is dark
+  delete root.dataset.colourSet;
   useThemeStore.setState({ structure: {}, effects: [], scheme: "dark" });
   // Skip when called from applyThemeConfig (which repaints once after applying
   // the new tokens) so a theme switch does not force two reflows.
@@ -520,123 +521,10 @@ export function setWallpaperForActiveTheme(value: string) {
   useThemeStore.setState({ wallpaperByTheme: { ...wallpaperByTheme, [activeThemeId]: value } });
 }
 
-// Apply the right wallpaper to the live desktop when the user actively SWITCHES
-// to a theme (keepTheme). This is symmetric: switching away from a theme that
-// set its own wallpaper (e.g. Indigo -> neural-live) back to Dark/Light must not
-// leave neural-live stuck. Resolution order:
-//   1. a wallpaper the user explicitly picked for the target theme, else
-//   2. the target theme's declared defaultWallpaperId, else
-//   3. the global default wallpaper (never the previous theme's).
-//
-// On BOOT/restore this is deliberately NOT called. The user's chosen wallpaper
-// is persisted separately (PUT /api/desktop/settings) and restored by
-// useSessionPersistence, and that persisted choice is authoritative. A theme's
-// declared default is applied (and thus persisted) when the user switches to
-// the theme, so it already survives restore through that persisted value.
-// Re-applying the theme default on boot would override a wallpaper the user
-// later picked while on the theme, which is exactly the "wallpaper always
-// resets" report in #1603 -- so the user's persisted pick now wins.
-function applyThemeDefaultWallpaper(themeId: string, cfg: ThemeConfig) {
-  const state = useThemeStore.getState();
-  // Explicit user choice for this theme always wins, else the theme's declared
-  // default, else the global default (never the previous theme's wallpaper).
-  const remembered = state.wallpaperIdByTheme[themeId];
-  const target = remembered ?? cfg.defaultWallpaperId ?? DEFAULT_WP.id;
-  if (!target) return; // no positive reason to change the wallpaper
-  if (target === state.wallpaperId) return; // already showing it
-  const wp = WALLPAPERS.find((w) => w.id === target);
-  if (!wp) return;
-  if (target === remembered) {
-    // Restoring the user's own pick: setWallpaper keeps the memory consistent.
-    state.setWallpaper(target);
-  } else {
-    // Applying a default must not be recorded as an explicit user choice, so a
-    // later genuine pick (or a changed theme default) still takes effect.
-    useThemeStore.setState(wallpaperFields(wp, target));
-  }
-}
-
 export function resolveWallpaper(): string {
   const { activeThemeId, wallpaperByTheme, themeDefaultWallpaper } = useThemeStore.getState();
   return wallpaperByTheme[activeThemeId] ?? themeDefaultWallpaper[activeThemeId] ?? "";
 }
 
-let _priorConfig: ThemeConfig | null = null;
-
-export function previewTheme(cfg: ThemeConfig, priorCfg: ThemeConfig | null) {
-  _priorConfig = priorCfg;
-  applyThemeConfig(cfg);
-}
-
-export function revertPreview() {
-  if (_priorConfig) applyThemeConfig(_priorConfig);
-  else revertTheme();
-  _priorConfig = null;
-}
-
-// Re-apply the persisted active theme at app boot. Best-effort: any failure
-// (network, missing pref, unknown theme) leaves the default theme in place.
-export async function restoreActiveTheme(): Promise<void> {
-  try {
-    const res = await fetch("/api/preferences/themes", { credentials: "include" });
-    if (!res.ok) return;
-    const pref = (await res.json()) as { active_theme_id?: string } | null;
-    const themeId = pref?.active_theme_id;
-    if (!themeId || themeId === "default") return;
-
-    let cfg: ThemeConfig | undefined = BUILTIN_THEMES.find((t) => t.theme_id === themeId)?.config;
-    if (!cfg) {
-      const tRes = await fetch("/api/themes", { credentials: "include" });
-      if (tRes.ok) {
-        const themes = (await tRes.json()) as { theme_id: string; config: ThemeConfig }[];
-        cfg = themes.find((t) => t.theme_id === themeId)?.config;
-      }
-    }
-    if (!cfg) return;
-
-    applyThemeConfig(cfg);
-    useThemeStore.setState({
-      activeThemeId: themeId,
-      themeDefaultWallpaper: {
-        ...useThemeStore.getState().themeDefaultWallpaper,
-        ...(cfg.wallpaper ? { [themeId]: cfg.wallpaper } : {}),
-      },
-      themeDefaultWallpaperId: {
-        ...useThemeStore.getState().themeDefaultWallpaperId,
-        ...(cfg.defaultWallpaperId
-          ? { [themeId]: cfg.defaultWallpaperId }
-          : {}),
-      },
-    });
-    // Do NOT apply the theme's default wallpaper here: useSessionPersistence
-    // restores the user's persisted wallpaper, which is authoritative (#1603).
-    // The theme default was already persisted when the theme was selected.
-  } catch {
-    // best-effort: ignore
-  }
-}
-
-export function keepTheme(themeId: string, cfg: ThemeConfig) {
-  _priorConfig = null;
-  useThemeStore.setState({
-    activeThemeId: themeId,
-    themeDefaultWallpaper: {
-      ...useThemeStore.getState().themeDefaultWallpaper,
-      ...(cfg.wallpaper ? { [themeId]: cfg.wallpaper } : {}),
-    },
-    themeDefaultWallpaperId: {
-      ...useThemeStore.getState().themeDefaultWallpaperId,
-      ...(cfg.defaultWallpaperId
-        ? { [themeId]: cfg.defaultWallpaperId }
-        : {}),
-    },
-  });
-  applyThemeDefaultWallpaper(themeId, cfg);
-  // persist active theme id
-  void fetch("/api/preferences/themes", {
-    method: "PUT",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ active_theme_id: themeId }),
-  }).catch(() => {});
-}
+// Choosing, previewing and restoring a theme (theme-choice.ts).
+export { previewTheme, revertPreview, restoreActiveTheme, keepTheme, builtinConfig, onThemeKept, useUnsavedTheme, dismissUnsavedTheme, showUnsaved } from "@/stores/theme-choice";

@@ -155,6 +155,9 @@ fix. `scripts/check_dependency_audit_ignores.py` (run by
 list every run so it cannot rot: it probes `uv lock --upgrade-package` per
 ignored package to see whether a fixed version now resolves, and runs
 `pip-audit` WITHOUT the ignore flags to catch any finding not on the list.
+It does that for the environment CI installed (the newest versions) and for
+every file whose pins users really get: `uv.lock`, `scripts/install-constraints.txt`
+and `tinyagentos/requirements.lock`. Raise a package in all three.
 If it fires: a resolvable fix means take the upgrade and drop the entry; a
 new advisory means triage it, never blanket-add it. Entries for tool-level
 deps the project does not pin set `check_upgrade = false`.

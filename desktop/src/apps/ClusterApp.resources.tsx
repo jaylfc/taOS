@@ -1,3 +1,4 @@
+import { machineLabel, machineName, useComputers } from "@/lib/machines";
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import type { ClusterResource, ClusterResources } from "@/lib/cluster";
@@ -77,6 +78,13 @@ export function ClusterResourcesPanel({
 }) {
   const [typeFilter, setTypeFilter] = useState(ALL);
   const [workerFilter, setWorkerFilter] = useState(ALL);
+  const computers = useComputers();
+  // The filter's values stay the routing names; only what is shown changes.
+  // A paired worker may share the controller's routing name: then the option says both.
+  const workerLabel = (name: string) => {
+    const labels = resources.filter((r) => r.worker === name).map((r) => machineLabel(r, computers, name));
+    return [...new Set(labels)].join(" / ") || name;
+  };
   const [projectFilter, setProjectFilter] = useState(ALL);
   const [stateFilter, setStateFilter] = useState(ALL);
   const [search, setSearch] = useState("");
@@ -114,10 +122,12 @@ export function ClusterResourcesPanel({
       if (workerFilter !== ALL && r.worker !== workerFilter) return false;
       if (projectFilter !== ALL && (r.project ?? NO_PROJECT) !== projectFilter) return false;
       if (stateFilter !== ALL && r.state !== stateFilter) return false;
-      if (q && !r.name.toLowerCase().includes(q)) return false;
+      // Search what the table shows: the controller's row by its machine name.
+      const shown = r.type === "controller" ? machineName(r, computers) : r.name;
+      if (q && !shown.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [resources, typeFilter, workerFilter, projectFilter, stateFilter, search]);
+  }, [resources, typeFilter, workerFilter, projectFilter, stateFilter, search, computers]);
 
   if (error) {
     return (
@@ -161,7 +171,7 @@ export function ClusterResourcesPanel({
         <>
           <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter resources">
             <FilterSelect id="cluster-resources-type" label="Type" value={typeFilter} options={options.type} onChange={setTypeFilter} />
-            <FilterSelect id="cluster-resources-worker" label="Worker" value={workerFilter} options={options.worker} onChange={setWorkerFilter} />
+            <FilterSelect id="cluster-resources-worker" label="Worker" value={workerFilter} options={options.worker} onChange={setWorkerFilter} renderOption={workerLabel} />
             <FilterSelect
               id="cluster-resources-project"
               label="Project"
@@ -203,11 +213,11 @@ export function ClusterResourcesPanel({
                     </td>
                   </tr>
                 ) : (
-                  rows.map((r) => (
-                    <tr key={r.id} className="border-t border-white/5">
-                      <td className="px-2 py-1.5 text-shell-text font-medium">{r.name}</td>
+                  rows.map((r, i) => (
+                    <tr key={`${r.id}:${i}`} className="border-t border-white/5">
+                      <td className="px-2 py-1.5 text-shell-text font-medium">{r.type === "controller" ? machineName(r, computers) : r.name}</td>
                       <td className="px-2 py-1.5 text-shell-text-secondary">{r.type}</td>
-                      <td className="px-2 py-1.5 text-shell-text-secondary">{r.worker}</td>
+                      <td className="px-2 py-1.5 text-shell-text-secondary">{machineLabel(r, computers, r.worker)}</td>
                       <td className="px-2 py-1.5 text-shell-text-secondary">{r.project ?? "--"}</td>
                       <td className="px-2 py-1.5">
                         <span

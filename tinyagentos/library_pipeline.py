@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from urllib.parse import unquote
 
+from tinyagentos.library_pdf import UnreadablePdfError, read_pdf
 from tinyagentos.library_store import LibraryStore
 
 logger = logging.getLogger(__name__)
@@ -253,16 +254,12 @@ class PdfProcessor(Processor):
         if not p.exists():
             return artifacts
 
-        from pypdf import PdfReader
-        reader = PdfReader(str(p))
-        pdf_meta = {"page_count": len(reader.pages), "has_text": False}
-
-        # Extract text from all pages
-        pages_text: list[str] = []
-        for page in reader.pages:
-            page_text = page.extract_text()
-            if page_text:
-                pages_text.append(page_text)
+        try:
+            page_count, pages_text = await asyncio.to_thread(read_pdf, p)
+        except UnreadablePdfError as exc:
+            await self._record_rejection(item, str(exc))
+            return artifacts
+        pdf_meta = {"page_count": page_count, "has_text": False}
 
         if pages_text:
             text_content = "\n\n".join(pages_text)
@@ -276,11 +273,11 @@ class PdfProcessor(Processor):
 
             await self.store.add_artifact(
                 item_id, kind="text", path=str(text_path),
-                meta={"char_count": len(text_content), "pages": len(reader.pages)},
+                meta={"char_count": len(text_content), "pages": page_count},
             )
             artifacts.append({
                 "kind": "text", "path": str(text_path),
-                "meta": {"char_count": len(text_content), "pages": len(reader.pages)},
+                "meta": {"char_count": len(text_content), "pages": page_count},
             })
 
             # Update item with preview

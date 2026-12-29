@@ -54,6 +54,36 @@ git worktree add ../taos-<task> -b feat/<task> origin/dev
   starting, so two contributors do not build the same thing twice.
 - One task maps to one branch maps to one PR. If a task grows, split it rather
   than letting the PR sprawl.
+- While you hold a card, say what you are doing on it with its status line:
+  `POST /api/projects/{pid}/tasks/{id}/status-line`, body `{"note": "..."}`
+  (`taos_agent.py line <id> "..."`). Set it when you start a new step, not more
+  than about once a minute. No secrets and no paths.
+- When the work is finished and someone should look before it is closed, mark
+  the card to check (`taos_agent.py tocheck <id>`).
+
+### Task status line
+
+`POST /api/projects/{pid}/tasks/{id}/status-line` with `{"note": "Writing the order form"}`. Every task answer carries `status_note` (`""` when there is none) and `status_note_at` (epoch seconds or `null`).
+
+- Who: the card's holder (with `project_tasks`), the project owner or an admin. Another agent, the lead included, gets `403`.
+- Only a `claimed` card takes a line; otherwise `409`.
+- One plain line: line breaks become spaces, control characters are removed, the result is trimmed. More than 120 characters is `422`. An empty note clears it.
+- One change per card in 10 seconds, then `429`. Sending the line the card already has is not a change.
+- It is cleared whenever the claim ends or changes hands: release, close, park, quarantine, reopen, a status edit, a new claim.
+- Live event: `task.updated` with `patch.status_note` and `patch.status_note_at`. `task.claimed`, `task.released`, `task.closed`, `task.parked`, `task.quarantined` and `task.unquarantined` mean the line is gone; no separate event follows them.
+- The board audit log records `task.status_note` with who set it (not the text).
+
+### Waiting to be checked
+
+`POST /api/projects/{pid}/tasks/{id}/to-check` (no body) and `POST .../send-back` (body optional: `{"comment": "..."}`). Every task answer carries `to_check_at` (epoch seconds, or `null` when not waiting).
+
+- Not a status. The card stays `claimed` and keeps its holder, so the ready list, the dispatcher, strikes and every reader of `status` are unchanged. Nothing takes a quiet claim away by time: the dispatcher lease only unassigns open, unclaimed cards.
+- A holder still has one active claim, so it cannot claim another card while this one waits.
+- Who, for both routes: the holder (with `project_tasks`), the project owner or an admin. Another agent, the lead included, gets `403`.
+- Only a `claimed` card can wait (`409`). Marking a waiting card again changes nothing; sending back a card that is not waiting is `409`.
+- A send-back comment is saved as a normal comment by the sender, together with the change.
+- Cleared whenever the claim ends or changes hands, like the status line.
+- Live event: `task.updated` with `patch.to_check_at`; the events that end a claim mean it is gone. Audit log: `task.to_check`, `task.sent_back`.
 
 
 ## Never self-merge
@@ -278,7 +308,13 @@ purge before the entry moves (retry once the bindings file is readable), and a
 restore whose fresh token cannot be installed leaves the container stopped.
 Restores run one at a time: a second restore of the same archive answers `404`.
 `GET /api/agents/containers` follows the agent list's visibility: a member sees
-only their own agents' containers.
+only their own agents' containers. `GET /api/agents/working` returns
+`{"agents": [{"name": ..., "mood": "working|needs_you|idle|paused|offline"}], "working": N}`
+for the signed-in person's own agents only, reusing `saver_cards.agent_mood`
+(live coding session state and open questions) so a running container with no
+active session reports `idle` rather than `working`. No task text, session text,
+or other person's ids are included; per-agent tokens are refused (`403`) and
+unauthenticated calls receive `401`.
 
 **A configured agent's owner is its canonical id, not its name.** Deploy gives a
 repeated display name a unique config name (`helper-2`) while the registry slug
@@ -457,6 +493,14 @@ must not hide it). The `POST /api/cluster/ble/pair/confirm` endpoint accepts a
 The `label_pin` is only sent in the confirm body when the input is non-empty. When
 `pin_required` is true from the start response, the Confirm button is disabled until
 the Label PIN has 4-12 digits.
+
+## Reserved names at pairing
+
+Reserved names are refused at pairing: `local`, `controller` and `localhost`, in
+any case and with spaces around. They already mean the controller, or the
+computer itself. `POST /api/cluster/pairing/announce`, `confirm` and
+`manual-claim` answer `400` with the reason. A worker paired earlier under such
+a name keeps its key and stays listed as a worker.
 
 ## Pairing identity proof (mDNS discovery, #119)
 
@@ -1116,7 +1160,7 @@ The registry-JWT surface, by scope:
 
 - **project_tasks** (the kanban board): `GET /api/projects/{pid}/tasks`,
   `.../tasks/ready`, `.../tasks/{id}`, `.../tasks/{id}/comments` (GET + POST),
-  `POST .../tasks/{id}/(claim|release|close|reopen)`, and
+  `POST .../tasks/{id}/(claim|release|close|reopen|status-line|to-check|send-back)`, and
   `GET /api/projects/tasks/{id}/context`. This is read + lifecycle + comments
   only. Granting project_tasks also makes the agent a project member.
   `POST .../tasks/{id}/claimable` is also reachable, but LEAD-only: the
@@ -1331,6 +1375,11 @@ different project, and 403 when the agent lacks the `canvas_read` scope or the
   token nothing is posted, and the asker polls `GET /api/decisions/{id}/agent`.
   An already delivered phone push or desktop toast cannot be withdrawn (no
   recall path exists yet).
+- **gpu_render**: render jobs on the graphics queue. `POST /api/gpu/render-jobs` (the body is
+  the `.blend` file, the settings are query parameters),
+  `GET /api/gpu-queue/jobs/{id}` and `.../artifacts/{name}`, `DELETE /api/gpu/jobs/{id}`,
+  for the agent's OWN renders only (others read as 404). No image jobs, queue list or
+  settings. See `docs/gpu-placement.md`, "Render jobs".
 - **observatory_control**: the Observatory fleet dials.
   `GET|POST /api/observatory/pause`, `GET|POST /api/observatory/throttle`,
   `GET|POST /api/observatory/approval-mode`, `GET /api/observatory/fleet`,
@@ -1487,6 +1536,102 @@ and the accounts cannot be read, the notice is kept and logged but shown to
 nobody. A machine-level row (an OS update, a whole-system status) still
 broadcasts. The install-with-no-accounts edge (a legacy single-password setup)
 gets `None`, so its notices still broadcast there.
+
+## Machine identities (`device_id`, `device_name`, `is_controller`)
+
+Every row that names a machine carries three additive fields: `device_id` (which
+machine, decides), `device_name` (what to show) and `is_controller`. `"local"`
+stays the routing key for the controller (`target_remote`, `worker`, `node`) and
+is never a name to show. Unknown is `null`, never a guess. `/api/cluster/workers`
+is open to signed-out callers, and they are sent none of the three; neither is a
+`cluster_read` token, whose view stays the allowlist.
+
+Routes: `/api/cluster/workers` (signed-in and full views), `/api/cluster/resources`,
+`/api/cluster/install-targets`, `/api/cluster/map`, `/api/activity`,
+`/api/activity/models` and its stream, `/api/models/loaded`,
+`/api/scheduler/stats` (each resource), `/api/agents` (guest agents have none),
+`/api/agent-browsers/profiles`, `/api/providers` (worker rows), and the
+lock-feed's node name.
+
+- The controller's id is its `dl-` device-link id, kept in `<data>/controller-id`
+  and included in `POST /api/backup` (the private key is not). A copy of the data
+  folder on a second machine is the same controller to every reader: delete
+  `controller-id` and `device_link_key.pem` there to make it a new one.
+- The controller's name is `server.name` in the config, else the short host name.
+- A worker's id is its node sign-in id `worker:<name>:<fingerprint>`. A computer
+  that is paired again is a new computer.
+- A placement of `""` or `"local"` is always the controller. The older words
+  `"controller"` and `"host"` mean it only while no worker is registered or
+  paired under that name.
+- In `/api/cluster/resources` an `id` may occur twice (two backends without a
+  name on one worker). Read the rows by place, not by `id`.
+
+`GET /api/cluster/this-computer` (any signed-in caller) answers which computer
+the SESSION was signed in on: `{device_id, device_name, is_controller,
+controller: {...}}`. It is read only from what was recorded when the session was
+minted (node sign-in, the controller's own screen or its desktop sign-in
+socket); a browser, a bearer token or an agent gets `null` in the first three.
+It is for display and grants nothing.
+
+## Update everything (`/api/updates/plan`)
+
+One saved plan brings the controller and then every worker to one exact commit,
+one device at a time (`tinyagentos/cluster_update/`, state in
+`<data>/cluster_updates.db`). Desktops and phones are not part of it yet.
+
+- `GET /api/updates/plan`: `{plan, active, preview}`. `plan` is the one that is
+  going or ended last, `preview` what a new one would do. Every signed-in caller
+  and every agent may read it, a registry JWT included (no scope needed).
+- `POST /api/updates/plan` (starts one, or gives back the one that is going:
+  `created` says which), `/retry` `{device?}`, `/leave-out` `{device}`, `/stop`:
+  admin session or the host's local token. **An agent gets 403 on all four: ask
+  the owner in Decisions.** The body of a request never stands in for that yes.
+- Plan status: `running`, `paused` (a device failed or a question is open),
+  `waiting` (only devices that are off, or that a person must look at, are left),
+  `done`, `stopped`. At most one plan is not ended; the database enforces it.
+- Device state: `waiting`, `finishing its work`, `updating`, `checking`, `done`,
+  `waits until it is on`, `waits for a person`, `failed`, `left out`.
+  `went_back` on a failed device: `true` it runs its earlier version, `false` it
+  runs the new one, `null` unknown. `running` is the commit the device itself
+  reported last, `null` when it never said.
+- `done` needs the target (or something newer) from the device itself, its own
+  health answer, and every engine, service and capability it offered before. A
+  retry after a failed check asks for all of that again and compares with what
+  the device offered before the first try; the version alone never settles it.
+- After a failure no later device is touched. Nothing is tried again by itself.
+- Event `updates.plan.changed` (`{plan_id}`) on the broadcast channel: read the
+  plan again. A paused plan is also a notification (source `updates.plan`), which
+  leaves every screen once a person answered.
+- Refusals carry `code`: `own_changes`, `old_workers_not_served` (send
+  `accept_old_workers_not_served: true` after the person agreed),
+  `version_unreachable`, `version_unknown`, `controller_first`, `in_hand`,
+  `nothing_to_retry`, `no_plan`, `unknown_device`, `changed`.
+
+**The worker's part.** A worker opens no port, so its order travels in the
+answer to its heartbeat: `update_request: {id, commit, branch, timestamp,
+signature}`. It is signed for that worker with the worker's own key, the way its
+requests are (`cluster_update/orders.py`); the worker takes no unsigned, changed,
+old or already ended order. From the order until its check is over the worker
+gets no new work, whatever it reports. The order is repeated until
+the heartbeat's `update_state.request.id` shows that it was taken.
+`update_state` further carries `commit` (what the process was started from),
+`boot` (one value per start), `machine` (a one-way mark: a worker on the
+controller's own computer is one row with it) and `request.state` (`accepted`,
+`success`, `rollback`, `failed`). A worker that sends no `commit` is shown as
+"waits for a person": its version is unknown, not old.
+
+**A release that cannot serve workers of the version before it** says so in
+`update-compat.json` at the root of the repository:
+`{"serves_previous_workers": false}`. No file means it can.
+
+`POST /api/cluster/workers/update-all` and `GET .../update-all/{job_id}` answer
+as before and are now a plan with the workers only, up to the commit the
+controller runs. New there: a failure ends the job, later workers are not
+touched, and `409` with `other_update_going` when an update is going that is not
+this job (the whole cluster, without a worker that is online now, or up to
+another commit than the one the controller runs now).
+`POST /api/cluster/workers/{name}/cancel-drain` answers `409` with `update_held`
+for a worker the update has in hand. `taosctl update all | status | retry | leave-out | stop` wraps the plan.
 
 ## Lock-screen feed (`/api/cluster/lock-feed`, temporary until P3 sync)
 
@@ -1759,6 +1904,13 @@ exist so enforcement can be layered on later without a migration.
 - There is deliberately NO enforcement decision function in the route module or
   the schema module, and the test suite pins that absence. Do not add one
   without a lead decision and its own tests.
+
+## AI limits (`/api/ai-limits`)
+
+`GET /api/ai-limits` and `PUT /api/ai-limits/switch` are for the person only: an agent identity gets
+`403` on the read and cannot use the switch. A script on the host reads with the local token, as on
+`/api/agents/working`. The switch needs a signed-in person. Details in
+`docs/coding-sessions-live.md`, "AI limits".
 
 ## Device bearer self-service (second, narrower passthrough)
 
@@ -2731,6 +2883,18 @@ member-visible view of what is loaded.
 - Telemetry is best-effort at every hook: a feed failure is logged and never
   fails a model load or an inference request.
 
+### Which models the screensaver shows
+
+`GET /api/activity/model-switches` (signed-in person only) lists every model the
+person's agents used in the last 30 days, every model with a switch, and every
+model the screensaver picture still keeps: the newest one of each agent and
+route stays there after its hour, until the person hides it. A kept model lists
+the active agents that keep it, under the same filter the picture uses, so it is
+never listed with no agent under it. Models used in a
+coding session count for a device only when it holds `sessions:read`. The uses
+stay on this controller when an agent is moved to another one. Details:
+[`routes.d/device-activity.md`](routes.d/device-activity.md).
+
 ## LoRA Studio routes (session-only, no agent scope)
 
 Route module `tinyagentos/routes/lora_studio.py`. These are OWNER routes: they
@@ -3338,7 +3502,7 @@ truth.
 - `resources` -- one flat row per resource taOS runs across the whole mesh:
   - `agent`: one row per agent record in config, joined to its incus container
     (`container_name` or the `taos-agent-<name>` fallback) via
-    `list_containers(prefix="taos-agent-")`. Worker is always `"local"` (the
+    `list_containers(prefix="taos-agent-")`. `worker` is the agent's `remote`, or `"local"` (the
     agent record's `host` is a container IP, not a worker name). `project` is
     the agent record's `project` field when one exists, else null. `state` is
     mapped from the incus status (`running`/`stopped`/`frozen`, else `unknown`).
@@ -3362,7 +3526,8 @@ truth.
 Each row has exactly: `id` (`<type>:<name>` except backend ids are
 `backend:<worker>:<name>`), `type`, `name`, `worker`, `project` (string or
 null), `state`, `cpu_cores` (int or null), `memory_mb` (int or null), and
-`warnings` (list of short strings, may be empty). Rows are sorted by
+`warnings` (list of short strings, may be empty), plus `device_id`,
+`device_name` and `is_controller` (see "Machine identities"). Rows are sorted by
 `(type, worker, name)`.
 
 ## Controller generation echo (split-brain protection)
@@ -3562,6 +3727,7 @@ The allowlist is the union of:
 - A2A GPU read (`/api/a2a/gpu/check`, scope `a2a_receive`).
 - A2A GPU write (`/api/a2a/gpu/{claim,release,request,renew}`, scope `a2a_send`).
 - Observatory (`/api/observatory/*`, scope `observatory_control`).
+- Render jobs (`POST /api/gpu/render-jobs`, `GET /api/gpu-queue/jobs/{id}[/artifacts/{name}]`, `DELETE /api/gpu/jobs/{id}`, scope `gpu_render`).
 - Container requests (`/api/containers/requests`, `/api/container-requests`, `/api/containers/requests/{id}/provision`, `/api/containers/requests/{id}/destroy`, `/api/agents/containers/quota`).
 - Agent self-serve (`/api/agents/me/models` GET, `/api/agents/me/model` POST).
 - **Credential rotation** (`POST /api/agents/registry/{id}/rotate-tokens`) -- identity-only, no scope grant: the route requires the JWT's `sub` to equal the path `canonical_id`, so an agent can rotate its own token and nobody else's. Returns the replacement token and the `storage_guidance` string; the superseded token is rejected by the identity's `token_min_iat` cutoff.
@@ -3929,10 +4095,15 @@ the provider's hosted default; an LM Studio one just fails). `openai-compatible`
 really is your Strata.
 
 The mark is about one endpoint. Changing the address with
-`PATCH /api/providers/{name}` removes it; `PUT /api/config` saves exactly what
-you send, so take the line out yourself if you move the address there. Editing
-the provider in the Providers app removes it too (the app deletes and re-adds
-the entry), even with the address unchanged. Add the line again afterwards.
+`PATCH /api/providers/{name}` removes it (the Models app uses the same route, so
+changing the address there does too; other changes keep it). `PUT /api/config`
+saves exactly what you send, so take the line out yourself if you move the
+address there. Add the line again afterwards.
+
+`PATCH /api/providers/{name}` also takes `priority`, a whole number from 1 to
+999 (lower goes first; anything else is refused with 422). It applies at once,
+without a restart. `GET /api/models/downloads` names each download with
+`download_id` and, for catalog models, `app_id`.
 
 It is deliberately NOT bare `/v1`: `/v1/models` and `/v1/chat/completions`
 are Agent-as-a-Model (consent-key auth, see `routes/agent_model_api.py`) and
@@ -4332,16 +4503,20 @@ Using it: `GET /api/saver/v1/activity?locked=0|1&lock=<32 hex>&boot=&after=` wit
 
 | Level | What the answer holds |
 | --- | --- |
-| `all` | agent, session, service and model nodes with names and facts, pulses, and cards: an open question of an agent (first line, 96 characters) and its current line (180 characters) |
-| `names` | the same without any written text: no node facts, cards only say that there is a question |
+| `all` | agent, session, service and model nodes with names and facts, pulses, and cards: an open question of an agent (first line, 96 characters), its current line (180 characters), what its coding session does right now and that it waits |
+| `names` | the same without any written text: no node facts, cards only say that there is a question, that the agent works or that it waits |
 | `none` | node ids and kinds (`agent`, `session`, `service`; all models are one service), pulses with kinds and times, `view: "locked"`; no names, no cards |
 
-No level carries the name of a thread, a message between agents, thread text, memory text, files or a question's `context`. Only agents the person switched on for activity are in it (`PUT /api/activity/agents/{canonical_id}`), and only that person's open questions. While locked, ids are replaced at every level by values that change with `lock`; `from`, `to` and `via` of every pulse are ids of nodes in the same answer. The current line is the newest of the last 20 stored messages that the agent wrote to the user or to itself, never one to or from another agent, never JSON or a tool or system event; a name that another person's agent has too gives no line. Only a deployed agent has a line, because it gets its name when it is registered and only a restore can change it: an agent from outside can take over a name at any time. There is also none when another agent may have had the name since this one was registered, for example while it was archived. Not noticed is an agent registered earlier that a restore gave the name later and that was then deleted for good. The question shown is the agent's oldest open one among the person's newest 500, asked under its id or its name, with or without `@`. The rows a paired device gets still match a deployed agent by its exact name only, so they can show another question or none. The message store keeps no person, so there is no current line at all while any admin other than the person exists, or while another person has an agent named `user`; a row written by an admin who was later demoted or removed cannot be told apart. An agent node's `mood` is `needs_you`, `paused`, `offline` or `idle`: the hub never says `working`, because nothing there measures it, so `idle` does not mean the agent is resting (the program works it out from the pulses it has seen lately from that agent).
+No level carries the name of a thread, a message between agents, thread text, memory text, files or a question's `context`. Only agents the person switched on for activity are in it (`PUT /api/activity/agents/{canonical_id}`), and only that person's open questions. While locked, ids are replaced at every level by values that change with `lock`; `from`, `to` and `via` of every pulse are ids of nodes in the same answer. The current line is the newest of the last 20 stored messages that the agent wrote to the user or to itself, never one to or from another agent, never JSON or a tool or system event; a name that another person's agent has too gives no line. Only a deployed agent has a line, because it gets its name when it is registered and only a restore can change it: an agent from outside can take over a name at any time. There is also none when another agent may have had the name since this one was registered, for example while it was archived. Not noticed is an agent registered earlier that a restore gave the name later and that was then deleted for good. The question shown is the agent's oldest open one among the person's newest 500, asked under its id or its name, with or without `@`. The rows a paired device gets still match a deployed agent by its exact name only, so they can show another question or none. The message store keeps no person, so there is no current line at all while any admin other than the person exists, or while another person has an agent named `user`; a row written by an admin who was later demoted or removed cannot be told apart. An agent node's `mood` is `working`, `needs_you`, `paused`, `offline` or `idle`. The hub says `working` only for an agent with one live coding session that works; for any other agent nothing there measures it, so `idle` does not mean the agent is resting (the program works it out from the pulses it has seen lately from that agent).
+
+Cards (`cards` in the answer, levels `all` and `names`): `asks` (an open question, or a coding session that waits for its person), `works` (the current step of the agent's own live coding session, `at` = when the step began) and `says` (the current line, `all` only). `works` and a waiting session carry `text`, `tool` and `machine` at `all` only; the text is one of a fixed list, never something the session wrote. A `works` card is in every answer for as long as the step lasts and gone afterwards. An agent with several live sessions has none, because nobody can say which one speaks for it, and neither has one whose session belongs to a registration that is switched off, also when another registration of the same name is shown. When the coding sessions cannot be read, the answer comes without them, as long as none of the person's agents is switched off. With one switched off, the hub needs the sessions to know which to hide, and it keeps that list for up to 10 seconds. While the list stands, the answer comes without the sessions; when it has to be made anew (it ran out, or an agent was switched on or off), the hub refuses the whole answer (`503`) until the sessions can be read again.
+
+Tokens (`tokens` in the answer, `{"rate": <tokens a second>}`, level `all` only, open or locked): how fast the hub's own model servers write, all of them together. Only for a person who is an admin, because the servers belong to the hub and the number counts everybody's requests. It is read from the servers' own counter (`GET <server>/metrics` as JSON with `totals.output_tokens`, `totals.since` and `live`, as the Strata engine gives it), so requests that did not come through the hub count too. Asked are the enabled model servers of the hub's provider list at an address at home (this machine, a private or tailnet address, a local name), never a cloud provider, without a key and without following a redirect, and only while a screensaver asks. The reading runs beside the answer, about every two seconds; a server without such a counter is asked again after a minute. `0` means that a counter is there and nothing is written. No field means that nothing counts: cloud models, other engines and servers that only a worker knows are not counted yet, and nothing is estimated.
 
 The person's switches, one row per computer account and person, made when the computer first asks (owner session + CSRF, own rows only):
 
 - `GET /api/settings/cluster-sso/savers` - `{"savers": [{"node_did","computer","local_uid","shown","open_level","locked_level","last_seen"}]}`.
-- `PUT /api/settings/cluster-sso/savers/{node_did}/{local_uid}` with any of `shown` (bool), `open_level`, `locked_level` (`all`, `names`, `none`). New rows: shown, `open_level` `all`, `locked_level` `none`. Anybody in the room can read what the locked level allows.
+- `PUT /api/settings/cluster-sso/savers/{node_did}/{local_uid}` with any of `shown` (bool), `open_level`, `locked_level` (`all`, `names`, `none`). New rows: shown, `open_level` `all`, `locked_level` `all`; a row with `none` from before that default moves to `all` once, unless the audit has a `saver_settings` line of that person for that computer, or old audit lines were already trimmed. Anybody in the room can read what the locked level allows.
 
 Removing an account deletes that person's computer links, opt-ins, screensaver rows and keys.
 
@@ -4406,3 +4581,203 @@ Bearer. The key's agent decides the tool list; calls run the same code as
 is answering. Details and the per-framework table: `docs/agents/taos-skills-mcp.md`.
 
 - **Coding sessions collectors on paired workers** (`routes/coding_collector_workers.py`): `POST /api/cluster/coding-collector/containers|credential` (worker-signed) and, for a signed-in admin, `GET|POST /api/cluster/workers/{name}/containers`, `DELETE .../{id}`, `POST .../{id}/resume`. Agent tokens reach none of them. See `docs/coding-sessions-live.md`.
+
+## Calendar (`/api/calendar/*`)
+
+Calendars and events of the signed-in person, stored in `data/calendar.db`. Every route works only on the caller's own data; anyone else's calendar or event answers 404, and no route takes an account id. Agents have no calendar permission yet: a local agent token gets 403, a registry JWT 401, and neither is sent calendar frames on `/api/events/stream` or `/api/os/events`.
+
+Routes:
+
+- `GET`/`POST /api/calendar/calendars`, `GET`/`PATCH`/`DELETE /api/calendar/calendars/{id}`, `POST .../{id}/restore`
+- `GET /api/calendar/events?start=&end=` (optional `calendar_id`, `include_deleted`), `POST /api/calendar/events`
+- `GET`/`PATCH`/`DELETE /api/calendar/events/{id}`, `POST .../{id}/move` (`{"start","end"}` or `{"shift_days":7}`), `POST .../{id}/restore`
+- `GET /api/calendar/changes?calendar_id=&since=N`
+
+Calendar fields: `id`, `name`, `color`, `description`, `is_default`, `version`, `change_seq`, `deleted`, `deleted_at`, `created_at`, `updated_at`, `user_id`.
+
+Event fields: `id`, `ical_uid` (made when you give none; a changed occurrence has the one of its series, so `ical_uid` and `recurrence_id` together are unique in a calendar), `calendar_id`, `title`, `start`, `end`, `all_day`, `tzid`, `rrule`, `exdates`, `recurrence_id`, `parent_id`, `location`, `notes`, `attendees` (`name`, `email`, `status` = `pending|accepted|declined|tentative`), `raw_ics` (original text of an imported event; `""` here), `etag`, `version`, `change_seq`, `deleted`, `deleted_at`, `created_at`, `updated_at`, `user_id`. Unknown fields in a request are refused (422).
+
+Times:
+
+- A timed event takes `start`/`end` as ISO 8601 with an offset and needs `tzid` (IANA name). Answers give them in that zone. Stored in UTC.
+- An all-day event takes dates, `end` being the day after the last one, and has `tzid: ""`.
+- A range is `[start, end)` and returns every event that overlaps it. All-day events are matched against the dates of the offsets you send.
+- `shift_days` keeps the local clock time across summer time changes.
+
+Repeating events:
+
+- `rrule` (`""` = no repeat) takes `FREQ` (`DAILY|WEEKLY|MONTHLY|YEARLY`), `INTERVAL`, `COUNT` or `UNTIL`, `BYDAY`, `BYMONTHDAY`, `BYMONTH`, `BYSETPOS`, `WKST`. `UNTIL` is a date for all-day events, else a UTC time ending in `Z`. A rule that is wrong or could never end being worked out answers 400 with a sentence. `FREQ=DAILY` with `INTERVAL` above 1 takes no `BY` parts.
+- A range answer holds one entry per occurrence, each with its own `recurrence_id`. Unchanged ones have the series' `id`, `etag` and `version`; a changed one has its own, and `parent_id` names the series. More than 2000 occurrences in one answer is refused (400): ask for a shorter range.
+- To change, move or delete ONE occurrence, send its `recurrence_id` as `occurrence` (body field on `PATCH` and move, query on `DELETE` and restore) to the series' `id`. Without `occurrence` the whole series changes. A changed occurrence becomes an event of its own with `parent_id` and `recurrence_id`; use its `id` (no `occurrence`) from then on. It keeps its own time when the series moves.
+- `exdates` are occurrences left out, as `recurrence_id` values.
+
+Concurrency and sync:
+
+- `etag` changes on every write and is also sent as the `ETag` header. An event write with `If-Match` naming another one answers 412 (weak `W/` tags never match, `*` means any). Calendars have no `etag` and ignore `If-Match`: send `version`. A body or query `version` that is old answers 409 with `current`. A change to one occurrence also changes the series' `etag`.
+- A calendar's `change_seq` rises in the same transaction as every write in it. `changes` returns `{"calendar_id", "change_seq", "events", "removed"}`: events (series and changed occurrences as stored, deleted ones included) written after `since`, and the events that moved to another calendar. Keep `change_seq` and send it as the next `since`.
+
+Delete only marks. A calendar with live events is not deleted (409), and a calendar is restored before its events. Live frames are `calendar.event_created|updated|deleted` with `entity_type` (`calendars` or `events`) and `id` only.
+
+Errors: 400 bad time, rule or occurrence use; 404 not yours, gone, or no such occurrence; 409 version, calendar not empty or deleted, `ical_uid` taken; 412 old `etag`; 422 unknown field or over a limit (title 500, calendar name 200, location 500, description 2000, notes 20000, 200 attendees).
+
+CLI: `taosctl calendar list|create|list-events|create-event|update-event|move|delete|restore|delete-calendar|restore-calendar|changes|seed-demo`. `create-event` and `update-event` take `--tzid`, `--rrule` and `--exdate`; `move`, `delete`, `restore` and `update-event` take `--occurrence`.
+
+## Agent lists (`/api/agents/{id}/list`, tsk-gs5qe4)
+
+One running to-do list per agent, kept for good. The agent list is its own
+store (`tinyagentos/todo/agent_list_store.py`, tables in the same `todo.db` as
+TodoStore); that store is the only master. The person's own To do and a
+project's own lists are untouched, and `ProjectsDBStore` gets no row, copy or
+reference.
+
+Identity is the agent's OWN sign-in, never a name in the arguments: a bound
+local token (or a registry JWT) resolves to the agent's registry canonical id
+through the shared `resolve_agent_record` helper (beside `resolve_agent_owner`
+in `auth_context.py`). A CONFIGURED agent is attributed through its
+`registry_canonical_id` and nothing else: its name is a config slug another
+agent may also hold as a registry slug or handle, so resolving the name by slug
+or handle would hand the list to somebody else's agent. An ambiguous slug
+attributes nobody. The path id is that canonical id: a registry row with that
+id is taken before a configured agent of the same name; every other spelling
+resolves as usual. Only the list routes read the path in this order
+(`canonical_first`). Routes keyed by the configured name keep the name first,
+because they act on that name. `tools/todo_tools.py`'s
+`agent_name`-argument pattern is deliberately NOT copied here.
+
+The four agent routes are allowlisted in `auth_middleware.py`
+(`tinyagentos/agent_list_allowlist.py`), so an agent with a registry JWT (all
+our own seats) can reach its own list: the route verifies the JWT identity ==
+the path canonical id, and the middleware enforces the same rotation cutoff as
+every other identity path, so a suspended or superseded token is refused. A
+refused agent token never counts as its owner: person rights need a session or
+the host's own token.
+
+- `GET /api/agents/{id}/list?project_id=&state=`: read the list, filterable.
+- `POST /api/agents/{id}/list/items`: add one item (`text`, optional `asked`,
+  `project_id`, `card_id`, `question_id`). An item may only land in a project
+  the agent is a member of, else 404.
+- `POST /api/agents/{id}/list/items/bulk`: several items in one request, all
+  or none: one transaction, every item validated before any write.
+- `PATCH /api/agents/{id}/list/items/{item_id}`: change (`state`, `proof`,
+  `reason`, `text`, `position`, `project_id`, `card_id`, `question_id`,
+  `base_version`). `base_version` is required. `text` is correctable and the
+  previous text goes to the history row. `proof` and `reason` are correctable
+  while the item is `done` or `dropped`; in any other state they get 422.
+- `PUT /api/agents/{id}/list/items/reorder`: set positions in one transaction;
+  each entry must carry the version it is based on, an event is emitted per moved
+  item, and "who" is recorded for a person too.
+- `GET /api/projects/{project_id}/agent-lists`: only that project's items,
+  after the project's membership check; no hint of the others (no count,
+  title or order). Only agents that are in the project now; an agent that left
+  keeps its items on its own list. Owning the project is not owning its agents:
+  a person sees the items of their own agents, an admin those of all. For
+  people only: an agent gets 404 with its local token and 401 with a registry
+  JWT, because this route is not on the agent allowlist.
+
+A project member row may hold the agent's canonical id, a configured hex id or
+name, or a registry handle. `tinyagentos/projects/member_ids.py` finds the agent
+behind each, so older projects work without a migration; a handle that went to a
+later agent brings no membership. `POST /api/projects/{project_id}/members`
+stores a registry agent under its canonical id whatever spelling was sent, keeps
+the hex id or name of a configured agent (tasks, routines and the a2a channel
+are keyed by it), and makes no second row for an agent that is already in. Use
+the `member_id` of the answer. Remove and lead accept the other spellings too.
+
+Item fields: `text`; `asked` (the person's own words, written once at creation,
+never changed after); `state` (`open`, `working`, `asks`, `done`, `dropped`);
+`proof` (required to enter `done`, 1..4000 chars); `reason` (required to enter
+`dropped`, 1..4000); `project_id` (or none); `order`; `who added it`; `card_id`;
+`question_id`; `version`.
+
+Rules the routes enforce:
+
+- The agent by its own token changes its own list and reads no other: agent B
+  reading or changing agent A's list gets 404 (existence hiding), agent A works.
+- A person sees the lists of their own agents; in a project, only that
+  project's items of their own agents that belong to it. Everybody else gets 404.
+- `done` without proof, `dropped` without a reason: 422.
+- Changes carry the version they are based on; a stale one gets 409 with the
+  present item. The version check is atomic (read, compare and write in one
+  transaction; the UPDATE carries `WHERE id = ? AND version = ?`), so two
+  changes from the same version cannot both win. A write answers with the item
+  as that write left it, and a read never shows a write that is not finished.
+- The person's words (`asked`) are fixed for good, for persons too: a caller
+  that sends `asked` on a change is refused 403, not silently dropped.
+- Every change is an event on the OWNER's stream (`agent.list.changed`), taken
+  from the registry row for every caller, plus a best-effort line to taOSmd
+  handed to a background task; neither raises into the request after the change
+  is committed. An error answer of taOSmd is logged like a failed connection.
+- `GET /api/events` (the stored event trace) gives a person only the events
+  addressed to them (target `user:<id>`), of every kind, and an admin all;
+  `limit` counts after that filter.
+- No route deletes, and the store has no delete method. Every change also
+  writes one row to `agent_list_history` (item, version, who, when, what
+  changed), so nothing is lost by a change either; going back to `open` keeps
+  the old proof in the history.
+
+## Scheduled routines (`/api/tasks/*`, admin only)
+
+A routine is a stored cron command. The product never runs a stored command in
+a shell: a command is a key into the action registry
+(`tinyagentos/scheduler/routine_actions.py`), and a command with no action
+there cannot run.
+
+- `GET /api/tasks/actions` lists what a routine can do: `id`, plain `name`,
+  `description`. Starting actions: `create_backup` (snapshot the data dir; a
+  failed copy or a missing data folder ends the run as failed and names what
+  is missing, and older good snapshots are kept, never pruned on a failure;
+  a socket or a source file that vanishes mid-copy is not a failure, a copy
+  or backup folder that disappears is; the prune deletes the oldest in
+  creation order, never the snapshot just made, and runs with the copy in a
+  worker thread) and `memory_index` (re-index only
+  what really lacks an index, in stable pages, and record that it is done;
+  it says so when there is nothing to do or the memory service is not set
+  up; old entries that could not be cleared make the run fail, so it is
+  tried again; a memory service too old to clear by path is only logged).
+  The index record is a hash of exactly the words embedded, so an item
+  whose words changed is indexed again; the record is written in one
+  statement (`json_set`) that touches no other metadata and no `updated_at`.
+- `GET /api/tasks` lists routines (optionally `?agent=`), each with
+  `cannot_run` (true when its stored command has no action) and `last_result`
+  (`{started_at, duration_ms, ok, reason}`, `ok` null while a run is open).
+- `POST /api/tasks` and `PUT /api/tasks/{id}` refuse an invalid schedule
+  (also one that never happens, such as `0 0 31 2 *`), an
+  unknown timezone, and a command nobody can run, each with a plain reason
+  (400). `PUT` also changes `agent_name` and answers 404 for an unknown id.
+  Changing the schedule, time zone, or the on switch recomputes the next run
+  in the same write.
+- `POST /api/tasks/{id}/run` runs the routine now, once, also when it is
+  disabled; the schedule does not move and the result is recorded. A routine
+  that cannot run is refused (400) and never marked as run. A routine has one
+  run at a time, held in the database: a run now while one is open answers
+  409 with a plain sentence. A run left open by a restart is closed at start
+  as failed, "taOS restarted during this run"; a run stopped by a cancellation
+  is closed as failed, "the run was stopped", so it never locks the routine.
+  A handler may return a sentence for the person; it is stored as the reason
+  of the good run ("nothing to do", "indexed 12 item(s)").
+- `GET /api/tasks/{id}/runs` returns the run history, newest first, with
+  `limit` (default 50, 1 to 200; anything outside the range is 422) and
+  `cursor` (a run id) to page through it. A request without a limit never
+  returns the whole history.
+- Scheduling is wall-clock: each routine carries a `timezone` (IANA name,
+  default UTC), and the next due instant is computed in that zone, so a
+  routine stays right across both changes of the clock.
+- Presets (`GET /api/tasks/presets`, `POST /api/tasks/presets/{id}/apply`)
+  offer only commands that can run. Applying one twice for one agent changes
+  nothing the second time and says so (`already_applied`); applying one skips
+  tasks that cannot run and says so (`skipped_cannot_run`). On an existing
+  install a default preset is replaced only while the stored tasks are
+  exactly the old default (an edited one stays). Existing database rows that
+  hold an old, unrunnable command stay in the database and are shown as
+  "cannot run"; they are never marked as run.
+
+The tick loop claims a due routine and opens its run row in one transaction
+(the claim stops a double run, and is lost when the routine was edited
+meanwhile), then records the outcome; two ticks racing
+the same due instant fire the routine once. The tick trusts the stored
+`next_run` when there is one, so a routine does not run within a minute of a
+schedule change or a switch-on while `next_run` says tomorrow; a due instant
+missed while taOS was off still runs once, and only once. Rows from an older
+version get their `next_run` recomputed once at the upgrade open; a row whose
+schedule is broken keeps `next_run` NULL and the tick skips it, so it can
+still be changed or switched off.

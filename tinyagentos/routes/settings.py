@@ -28,6 +28,7 @@ from tinyagentos.data_snapshot import snapshot_data_dir
 from tinyagentos.hardware import _detect_device_class
 from tinyagentos.launchd_migration import apply_launchd_migration
 from tinyagentos.middleware.upload_body_limit import register_upload_cap
+from tinyagentos.providers.priority import adopt_backends
 from tinyagentos.restart_orchestrator import write_pending_restart
 from tinyagentos.safe_archive import ArchiveError, extract_tar_safely, open_tar_gz
 from tinyagentos.update_runner import switch_to_branch
@@ -257,6 +258,7 @@ async def save_config_endpoint(request: Request, body: ConfigUpdate, validate_on
         return {"status": "valid", "message": "Config is valid"}
     await save_config_locked(new_config, request.app.state.config_path)
     request.app.state.config = new_config
+    await adopt_backends(request.app.state, new_config.backends)
     # Clear stale runtime override so _taosmd_base picks up the new config value
     if hasattr(request.app.state, "taosmd_url"):
         del request.app.state.taosmd_url
@@ -331,7 +333,7 @@ async def create_backup(request: Request):
     data_dir = request.app.state.config_path.parent
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for name in ["config.yaml", "installed.json", "hardware.json"]:
+        for name in ["config.yaml", "installed.json", "hardware.json", "controller-id"]:
             path = data_dir / name
             if path.exists():
                 tar.add(str(path), arcname=f"backup/{name}")
@@ -401,6 +403,7 @@ async def restore_backup(request: Request, file: UploadFile):
                 wallhaven_api_key=os.environ.get("WALLHAVEN_API_KEY") or None,
             )
             request.app.state.config = new_config
+            await adopt_backends(request.app.state, new_config.backends)
             if hasattr(request.app.state, "taosmd_url"):
                 del request.app.state.taosmd_url
         except Exception:
@@ -1171,7 +1174,7 @@ async def _announce_taosmd_restart(text: str) -> bool:
         return False
 
 
-async def _update_local_taosmd(request: Request) -> dict:
+async def _update_local_taosmd(request: Request, commit: str | None = None) -> dict:
     """Bring a locally-hosted taOSmd checkout to latest and restart its service.
 
     Returns a report dict the update response carries verbatim:
@@ -1203,7 +1206,10 @@ async def _update_local_taosmd(request: Request) -> dict:
         return {"error": f"taosmd_restart_cmd is not parseable shell syntax: {exc}"}
     if not restart_argv:
         return {"error": "taosmd_restart_cmd parses to an empty command"}
-    rc, out = await _run_capture(["git", "pull", "--ff-only"], cwd=taosmd_dir)
+    pull = ["git", "pull", "--ff-only"]
+    if commit:   # the caller fetched it already, when it fixed the version
+        pull = ["git", "merge", "--ff-only", commit]
+    rc, out = await _run_capture(pull, cwd=taosmd_dir)
     if rc != 0:
         return {"error": f"taOSmd git pull failed: {out.strip()[-1500:]}"}
     announced = await _announce_taosmd_restart(
@@ -1461,6 +1467,12 @@ async def _refresh_stop_artifacts_for_update(
 @router.post("/api/settings/update")
 async def apply_update(request: Request):
     """Pull latest TinyAgentOS code from GitHub."""
+    return await run_update(request)
+
+
+async def run_update(request, *, commit: str | None = None, taosmd_commit: str | None = None):
+    """The one way this controller updates itself. The newest of the tracked
+    branch, or exactly *commit* (and that taOSmd) when the update plan asks."""
     import asyncio
     project_dir = Path(__file__).parent.parent.parent
 
@@ -1489,12 +1501,7 @@ async def apply_update(request: Request):
     # `taos rollback` can restore both after the most common update path.
     # The record is written only when the update will actually advance HEAD
     # (HEAD != the fetched tip of the tracked branch) or when no rollback
-    # record exists yet: a retry after a failed update must not overwrite the
-    # original pre-update target, because HEAD already contains that record's
-    # sha as an ancestor and no new commits are being applied. Best effort: a
-    # failed write must not block the update.
-    # The actual write happens below, once the fetch has returned the tracked
-    # branch tip we compare HEAD against.
+    # record exists yet; it happens below, once the fetch has returned the tip.
 
     # The desktop rebuild leaves the tree dirty in two ways, and a dirty
     # tracked file makes the next git pull --ff-only refuse to overwrite the
@@ -1545,9 +1552,10 @@ async def apply_update(request: Request):
     from tinyagentos.rollback import read_rollback_target
     from tinyagentos.update_runner import record_current_rollback_target
 
+    wanted = commit or f"origin/{branch}"
     existing = read_rollback_target(project_dir)
     tip_proc = await asyncio.create_subprocess_exec(
-        "git", "rev-parse", f"origin/{branch}",
+        "git", "rev-parse", wanted,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         cwd=str(project_dir),
     )
@@ -1570,7 +1578,7 @@ async def apply_update(request: Request):
     if gpg_prefs.enabled:
         try:
             remote_proc = await asyncio.create_subprocess_exec(
-                "git", "rev-parse", f"origin/{branch}",
+                "git", "rev-parse", wanted,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
                 cwd=str(project_dir),
             )
@@ -1604,7 +1612,7 @@ async def apply_update(request: Request):
     # Merge — pin to the verified SHA when GPG check succeeded so a
     # concurrent remote ref update cannot install a different commit
     # after verification (TOCTOU).
-    merge_target = remote_sha if remote_sha else f"origin/{branch}"
+    merge_target = remote_sha if remote_sha else wanted
     proc = await asyncio.create_subprocess_exec(
         "git", "merge", "--ff-only", merge_target,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
@@ -1641,7 +1649,7 @@ async def apply_update(request: Request):
     # two components, one deploy route, one place to look when it fails. A
     # skip (remote taOSmd, hooks unset) is reported, never silent; a failure
     # fails the update loudly — a silent half-update is worse than no update.
-    taosmd_report = await _update_local_taosmd(request)
+    taosmd_report = await _update_local_taosmd(request, taosmd_commit)
     if "error" in taosmd_report:
         return JSONResponse(
             {

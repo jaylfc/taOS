@@ -30,6 +30,7 @@ import json
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from tinyagentos.cluster import identity
 from tinyagentos.auth import get_current_user
 from tinyagentos.model_activity import EVENT_TYPES, ModelActivityEvent
 
@@ -116,8 +117,9 @@ def _matches(
     return True
 
 
-def _frame(ev: ModelActivityEvent) -> str:
-    return f"id: {ev.seq}\ndata: {json.dumps(ev.to_dict())}\n\n"
+async def _frame(state, ev: ModelActivityEvent) -> str:
+    row = {**ev.to_dict(), **await identity.event_identity(state, ev.worker)}
+    return f"id: {ev.seq}\ndata: {json.dumps(row)}\n\n"
 
 
 @router.get("/api/activity/models")
@@ -146,7 +148,8 @@ async def model_activity_history(
         owner=_owner_scope(user),
     )
     return {
-        "events": [ev.to_dict() for ev in events],
+        "events": await identity.with_identity(
+            request.app.state, [ev.to_dict() for ev in events], "worker", identity.event_identity),
         "count": len(events),
         "event_types": list(EVENT_TYPES),
     }
@@ -219,7 +222,7 @@ async def model_activity_stream(
                 replay = [ev for ev in replay if ev.seq > resume_seq]
             watermark = max(resume_seq or 0, replay[-1].seq if replay else 0)
             for ev in replay:
-                yield _frame(ev)
+                yield await _frame(request.app.state, ev)
             while True:
                 if await request.is_disconnected():
                     return
@@ -235,7 +238,7 @@ async def model_activity_stream(
                     ev, model=model, worker=worker, event=event, owner=owner,
                 ):
                     continue
-                yield _frame(ev)
+                yield await _frame(request.app.state, ev)
         finally:
             feed.unsubscribe(queue)
 

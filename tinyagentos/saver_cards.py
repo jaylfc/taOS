@@ -7,22 +7,40 @@ from __future__ import annotations
 
 import colorsys
 import json
+import logging
 import re
 from datetime import datetime, timezone
 
 from tinyagentos.activity.feed import key
 from tinyagentos.activity.view import People
 from tinyagentos.agent_avatars import _avatar_slug
+from tinyagentos.coding_live.agent_sessions import sessions_with_agents
 from tinyagentos.device_agents import device_agents, name_is_anothers
 from tinyagentos.routes.device_state import _CAP_LAST_RECAP, _CAP_NAME, _cap, _hue_for
 from tinyagentos.text_repair import clean_text
+
+logger = logging.getLogger(__name__)
 
 _CAP_TITLE = 96
 _LINE_ROWS = 20
 _PENDING = 500  # the most the decision store gives, newest first
 #: "running" and "idle" both mean only that it is there (device_agents._status),
-#: so "working" is never claimed; whatever is unknown counts as offline.
+#: so "working" is claimed only for a live coding session; whatever is unknown
+#: counts as offline.
 _MOODS = {"running": "idle", "idle": "idle", "paused": "paused", "frozen": "paused"}  # frozen: incus, paused
+
+_SESSION_MOODS = {"working": "working", "waiting": "needs_you", "idle": "idle", "paused": "paused"}
+#: The words of the Pi 4B's screensaver. A step is one of a fixed list
+#: (coding_live.wire.KNOWN_ACTIVITIES), never something a session wrote.
+_STEPS = {
+    "command": "Running a command", "edit": "Editing a file", "read": "Reading", "web": "Searching the web",
+    "helper": "Using a helper", "tool": "Using a tool", "thinking": "Thinking", "compacting": "Compacting its memory",
+}
+_TOOLS = {
+    "claude": "Claude", "kilo": "Kilo", "grok": "Grok", "antigravity": "Antigravity", "hermes": "Hermes",
+    "codex": "Codex", "cursor": "Cursor", "opencode": "OpenCode", "pi": "Pi", "command-code": "Command Code",
+    "devin": "Devin", "muse-code": "Muse Code", "amp": "Amp", "copilot": "Copilot",
+}
 
 
 def _plain(text: str) -> str:
@@ -58,15 +76,103 @@ async def questions(state, who: People, owner_id: str, names: list[str]) -> dict
     return found
 
 
-def agent_nodes(names: list[str], rows: dict[str, dict], asking: dict[str, dict]) -> list[dict]:
+async def own_sessions(state, who: People, owner_id: str, rows: dict[str, dict]) -> dict[str, dict]:
+    """The live coding session of each shown agent, by its name: only one that
+    is surely its own and whose machine answers. With several nobody
+    can say which one speaks for it, so there is none. A row can hold several
+    registrations of one name: a session of one that is off never counts."""
+    if not rows or getattr(getattr(state, "coding_live_store", None), "_db", None) is None:
+        return {}
+    try:
+        sessions = await sessions_with_agents(state, owner_id)
+    except Exception:  # an extra: the rest of the answer stands without it
+        logger.warning("saver: the coding sessions cannot be read", exc_info=True)
+        return {}
+    found: dict[str, list[dict]] = {}
+    for session in sessions:
+        if session["online"] and session["agent_id"] and key(session["agent_id"]) not in who.off:
+            for name, row in rows.items():
+                if session["agent_id"] in (row.get("ids") or ()):
+                    found.setdefault(name, []).append(session)
+    return {name: own[0] for name, own in found.items() if len(own) == 1}
+
+
+def agent_mood(name: str, row: dict | None, asking: dict[str, dict], sessions: dict[str, dict]) -> str:
+    """Shared mood rule for screensaver nodes and GET /api/agents/working."""
+    if name in asking:
+        return "needs_you"
+    session_mood = _SESSION_MOODS.get((sessions.get(name) or {}).get("state"))
+    if session_mood:
+        return session_mood
+    return _MOODS.get(str((row or {}).get("status") or "").lower(), "offline")
+
+
+def agent_nodes(names: list[str], rows: dict[str, dict], asking: dict[str, dict],
+                sessions: dict[str, dict]) -> list[dict]:
     nodes = []
     for name in names:
         row = rows.get(name) or {}
-        mood = "needs_you" if name in asking else _MOODS.get(str(row.get("status") or "").lower(), "offline")
+        mood = agent_mood(name, row, asking, sessions)
         nodes.append({"id": f"agent:{name}", "kind": "agent", "name": name,
                       "colour": _colour(str(row.get("name") or name)), "mood": mood,
                       "activity_shown": True, "facts": [], "last": row.get("last_seen")})
     return nodes
+
+
+async def owner_agent_moods(request, owner_id: str, *, is_admin: bool = False) -> list[dict]:
+    """Each of *owner_id*'s agents with its current mood, reusing device_agents,
+    questions, own_sessions, and agent_mood without leaking task or session text.
+
+    Configured agents follow the same ownership boundary as GET /api/agents:
+    resolve_agent_owner(request, name) must match owner_id (an admin also sees
+    unowned configured agents where resolve_agent_owner returns None, never
+    another person's). Outside agents are already exact-owner filtered. Full
+    names are preserved without _cap so long names sharing a 48-char prefix stay
+    distinct.
+    """
+    from tinyagentos.auth_context import resolve_agent_owner
+
+    state = request.app.state
+    configured_names = {
+        str(a.get("name") or "")
+        for a in (getattr(getattr(state, "config", None), "agents", None) or [])
+        if isinstance(a, dict) and a.get("name")
+    }
+    raw_rows = await device_agents(request, owner_id)
+    rows: dict[str, dict] = {}
+    for row in raw_rows:
+        name = str(row.get("name") or "")
+        if not name or name in rows:
+            continue
+        if name in configured_names:
+            agent_owner = await resolve_agent_owner(request, name)
+            if agent_owner != owner_id and not (is_admin and agent_owner is None):
+                continue
+        rows[name] = row
+    names = list(rows.keys())
+    if not names:
+        return []
+    who = People(owner_id)
+    for name, row in rows.items():
+        ids = [key(i) for i in (row.get("ids") or ()) if key(i)]
+        primary = ids[0] if ids else key(name)
+        for cid in ids:
+            who.who[cid] = cid
+            who.names[cid] = name
+        if key(name):
+            who.who.setdefault(key(name), primary)
+            who.names.setdefault(primary, name)
+    asking = (
+        await questions(state, who, owner_id, names)
+        if getattr(state, "decision_store", None) is not None
+        else {}
+    )
+    # device_agents already matched pending decisions across all keys (including external display names) into row["attention"].
+    for name, row in rows.items():
+        if row.get("attention") and name not in asking:
+            asking[name] = row
+    sessions = await own_sessions(state, who, owner_id, rows)
+    return [{"name": name, "mood": agent_mood(name, rows.get(name), asking, sessions)} for name in names]
 
 
 def question_cards(asking: dict[str, dict], *, text: bool) -> list[dict]:
@@ -77,6 +183,26 @@ def question_cards(asking: dict[str, dict], *, text: bool) -> list[dict]:
         if text:
             lines = str(dec.get("question") or "").strip().splitlines()
             card["text"] = _cap(_plain(lines[0] if lines else ""), _CAP_TITLE)
+        cards.append(card)
+    return cards
+
+
+def work_cards(sessions: dict[str, dict], asking: dict[str, dict], *, text: bool) -> list[dict]:
+    """What each agent does right now, or that it waits for its person. A card
+    is there for as long as that is so; its time is when the step began."""
+    cards = []
+    for name, session in sessions.items():
+        working = session["state"] == "working"
+        since = (session["activity_since"] if working else None) or session["state_since"]
+        if name in asking or not since or not (working or session["state"] == "waiting"):
+            continue
+        at = _time(since)
+        card = {"seq": int(at * 1000), "at": at, "node": f"agent:{name}", "kind": "works" if working else "asks"}
+        if text:
+            card["text"] = _STEPS.get(session["activity"], "It is working") if working \
+                else "It waits for you in the terminal"
+            card["tool"] = _TOOLS.get(session["tool"], session["tool"])
+            card["machine"] = _cap(_plain(session["machine"]), _CAP_NAME)
         cards.append(card)
     return cards
 

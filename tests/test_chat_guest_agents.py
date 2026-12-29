@@ -146,10 +146,15 @@ class TestListAgentsGuests:
         await _register(app.state, "visitor")
         await _register(app.state, "dup")
         app.state.config.agents = [{"name": "dup", "model": "m", "status": "running"}]
+        app.state.config.server["name"] = "hearth"
 
         base = await client.get("/api/agents")
         assert base.status_code == 200
-        assert base.json() == [{"name": "dup", "model": "m", "status": "running"}]
+        controller_id = (app.state.data_dir / "controller-id").read_text().strip()
+        assert base.json() == [{
+            "name": "dup", "model": "m", "status": "running",
+            "device_id": controller_id, "device_name": "hearth", "is_controller": True,
+        }]
 
         resp = await client.get("/api/agents?include_guests=1")
         assert resp.status_code == 200

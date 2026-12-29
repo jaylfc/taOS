@@ -70,6 +70,8 @@ def register_all_routers(app):
     from tinyagentos.routes.secrets import router as secrets_router  # noqa: F401
     from tinyagentos.routes.broker import router as broker_router  # noqa: F401
     from tinyagentos.routes.mail import router as mail_router  # noqa: F401
+    from tinyagentos.routes.calendar import router as calendar_router  # noqa: F401
+    from tinyagentos.routes.calendar_events import router as calendar_events_router  # noqa: F401
     from tinyagentos.routes.desktop_browser import router as desktop_browser_router  # noqa: F401
     from tinyagentos.routes.channels import router as channels_router  # noqa: F401
     from tinyagentos.routes.tasks import router as tasks_router  # noqa: F401
@@ -222,13 +224,13 @@ def register_all_routers(app):
     # the {name} path segment (path length differs so this isn't strictly
     # required, but it keeps every /api/agents/... override grouped here).
     _mount(app, 'tinyagentos.routes.delegation', _csrf)
-
     # project_invites is registered before the agents router because it owns the
     # literal /api/agents/invites routes, which must win over the agents router's
     # /api/agents/{name} dynamic route (otherwise GET/DELETE resolve to "agent
     # not found"). Its own routes are all literal, so this reorder cannot shadow
     # any dynamic route in the projects/agents routers.
     _mount(app, 'tinyagentos.routes.project_invites', _csrf)
+    _mount(app, 'tinyagentos.routes.agents_working', _csrf)
     _mount(app, 'tinyagentos.routes.agents', _csrf)
 
     # Persistent terminal lifecycle (#617): /api/agents/{name}/terminals...
@@ -309,6 +311,9 @@ def register_all_routers(app):
 
     _mount(app, 'tinyagentos.routes.mail', _csrf)
 
+    _mount(app, 'tinyagentos.routes.calendar', _csrf)
+    _mount(app, 'tinyagentos.routes.calendar_events', _csrf)
+
     _mount(app, 'tinyagentos.routes.desktop_browser', _csrf)
 
     _mount(app, 'tinyagentos.routes.channels', _csrf)
@@ -322,8 +327,8 @@ def register_all_routers(app):
     include_cluster_routers(app, _csrf)
 
     _mount(app, 'tinyagentos.routes.cluster_migrate', _csrf)
-
     _mount(app, 'tinyagentos.routes.cluster_capability', _csrf)
+    _mount(app, 'tinyagentos.routes.cluster_services', _csrf)
 
     _mount(app, 'tinyagentos.routes.cluster_map', _csrf)
 
@@ -545,13 +550,7 @@ def register_all_routers(app):
 
     _mount(app, 'tinyagentos.routes.todo', _csrf)
 
-    _mount(app, 'tinyagentos.routes.coding_sessions', _csrf)
-    _mount(app, 'tinyagentos.routes.coding_collectors', _csrf)
-    _mount(app, 'tinyagentos.routes.coding_agent_links', _csrf)
-    _mount(app, 'tinyagentos.routes.coding_collector_requests', _csrf)
-    _mount(app, 'tinyagentos.routes.coding_collector_workers', _csrf)
-    _mount(app, 'tinyagentos.routes.device_coding_sessions', _csrf)
-    _mount(app, 'tinyagentos.routes.coding_pages', _csrf)
+    _mount(app, 'tinyagentos.routes.coding_group', _csrf)
     _mount(app, 'tinyagentos.routes.device_tasks', _csrf)
     _mount(app, 'tinyagentos.routes.device_activity', _csrf)
     _mount(app, 'tinyagentos.routes.device_alerts', _csrf)

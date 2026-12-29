@@ -15,6 +15,7 @@ from starlette.responses import HTMLResponse, RedirectResponse
 
 from tinyagentos import console_secret
 from tinyagentos.agent_db import find_agent
+from tinyagentos.agent_list_allowlist import is_agent_list_path
 from tinyagentos.agent_token_auth import (
     _enforce_rotation_cutoff,
     _get_grants_store,
@@ -40,6 +41,7 @@ from tinyagentos.device_scopes import (
     VOICE_TTS,
     effective_scopes,
 )
+from tinyagentos.agent_route_paths import _is_agent_container_quota_path, _is_agent_render_path
 from tinyagentos.agent_token_route_log import call_and_record_bound_agent
 from tinyagentos.device_store import DEVICE_TOKEN_PREFIX
 from tinyagentos.rate_limit import MovingWindowLimiter
@@ -218,8 +220,6 @@ _CONTAINER_REQUEST_ACTION_ROUTES = (
     ("POST", re.compile(r"^/api/containers/requests/[^/]+/provision$")),
     ("POST", re.compile(r"^/api/containers/requests/[^/]+/destroy$")),
 )
-# Agent self-serve quota lookup.
-_AGENT_CONTAINER_QUOTA_ROUTE = ("GET", re.compile(r"^/api/agents/containers/quota$"))
 # Memory routes: agent tokens may reach these if they have the memory_read scope.
 _MEMORY_ROUTES = (
     ("GET", re.compile(r"^/api/memory/browse$")),
@@ -251,6 +251,7 @@ _AGENT_TOKEN_PATHS = (
     | _CONTAINER_REQUEST_PATHS
     | frozenset({
         "/api/agents/me/models",
+        "/api/updates/plan",  # reading only: the route verifies the token, deciding needs an admin
         "/api/agents/me/model",
         "/api/agents/directory",
         # An agent renews its own token here, so a token that has just lapsed
@@ -300,7 +301,7 @@ _AGENT_TASK_ROUTES = (
     # listed here.
     ("GET", re.compile(rf"^/api/projects/{_SEG}/tasks/{_SEG}/checklist-items$")),
     ("POST", re.compile(rf"^/api/projects/{_SEG}/tasks/{_SEG}/checklist-items$")),
-    ("POST", re.compile(rf"^/api/projects/{_SEG}/tasks/{_SEG}/(claim|release|close|reopen)$")),
+    ("POST", re.compile(rf"^/api/projects/{_SEG}/tasks/{_SEG}/(claim|release|close|reopen|status-line|to-check|send-back)$")),
     # PATCH (free task-field mutation) was intentionally NOT here: it is broader
     # than the "read + lifecycle + comments" the project_tasks scope documents.
     # It is now reachable by a project_tasks_update-bound agent token, but the
@@ -675,12 +676,6 @@ def _is_agent_secrets_self_path(method: str, path: str) -> bool:
 def _is_container_request_action_path(method: str, path: str) -> bool:
     """True only for POST /api/containers/requests/{id}/provision|destroy."""
     return any(m == method and rx.match(path) for m, rx in _CONTAINER_REQUEST_ACTION_ROUTES)
-
-
-def _is_agent_container_quota_path(method: str, path: str) -> bool:
-    """True only for GET /api/agents/containers/quota."""
-    m, rx = _AGENT_CONTAINER_QUOTA_ROUTE
-    return m == method and rx.match(path)
 
 
 # Skill-exec routes for the system taOS Agent (scope system_agent_exec).
@@ -1475,6 +1470,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         path in _AGENT_TOKEN_PATHS
                         or (request.method == "POST" and re.match(r"^/api/a2a/bus/inbox/[0-9]+/state$", path))
                         or _is_agent_task_path(request.method, path)
+                        or _is_agent_render_path(request.method, path)
                         or _is_agent_doc_review_path(request.method, path)
                         or _is_agent_notes_path(request.method, path)
                         or _is_agent_lists_path(request.method, path)
@@ -1485,6 +1481,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         or _is_agent_scope_request_path(request.method, path)
                         or _is_agent_rotate_path(request.method, path)
                         or _is_agent_bio_path(request.method, path)
+                        or is_agent_list_path(request.method, path)
                         or _is_agent_secrets_self_path(request.method, path)
                         or _is_agent_auth_broker_path(request.method, path)
                         or (request.method, path) == ("POST", "/api/activity/reviews")  # verifies the agent itself
@@ -1554,6 +1551,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         # registry_jwt_candidate (route will 403).
                         if is_desktop_path:
                             return JSONResponse({"detail": "forbidden"}, status_code=403)
+                        elif _is_agent_render_path(request.method, path) and request.cookies.get("taos_session"):
+                            pass  # preserve session fallback on shared /api/gpu-queue/jobs routes
                         else:
                             request.state.user_id = None
                             request.state.is_admin = False

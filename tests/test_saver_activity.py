@@ -2,7 +2,9 @@
 opens, at its three levels, through the real app, middleware and stores."""
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 
 import pytest
 
@@ -11,6 +13,9 @@ from helpers.saver_rig import (
     BODY, CONTEXT, LINE, LOCK, MODEL, MORE, THREAD, TITLE, URL, full, saver_rig,  # noqa: F401
 )
 from tinyagentos.activity import view  # noqa: F401
+from tinyagentos.activity.feed import ActivityFeed
+from tinyagentos.activity.model_switches import note_use
+from tinyagentos.activity.models import PREFIX
 from tinyagentos.routes.cluster_sso import APPROVALS_PATH
 
 
@@ -34,13 +39,14 @@ def _ends(body):
 
 
 @pytest.mark.asyncio
-async def test_a_new_row_shows_all_while_open_and_nothing_readable_while_locked(rig):
+async def test_a_new_row_shows_all_while_open_and_while_locked(rig):
     await full(rig)
     opened = (await rig.news(rig.token)).json()
     assert opened["level"] == "all"
     assert _names(opened) == ["ann", "ben"]
     locked = await rig.news(rig.token, locked="1", lock=LOCK)
-    assert locked.json()["level"] == "none"
+    assert locked.json()["level"] == "all"
+    assert _names(locked.json()) == ["ann", "ben"]
     assert locked.headers["cache-control"] == "no-store"
 
 
@@ -92,6 +98,7 @@ async def test_each_level_open_and_locked(rig, level, locked):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("locked", [None, "1", "", "false", "00", "no"])
 async def test_anything_but_locked_0_is_locked(rig, locked):
+    await rig.set(locked_level="none")
     params = {"lock": LOCK} if locked is None else {"lock": LOCK, "locked": locked}
     r = await rig.get(rig.token, params)
     assert r.status_code == 200 and r.json()["level"] == "none", r.text
@@ -99,6 +106,7 @@ async def test_anything_but_locked_0_is_locked(rig, locked):
 
 @pytest.mark.asyncio
 async def test_locked_twice_is_locked(rig):
+    await rig.set(locked_level="none")
     r = await rig.get(rig.token, [("locked", "1"), ("locked", "0"), ("lock", LOCK)])
     assert r.json()["level"] == "none"
 
@@ -154,6 +162,7 @@ async def test_only_answer_is_asked_and_nothing_new_of_it_passes(rig, monkeypatc
 
     monkeypatch.setattr(saver_activity, "answer", stand_in)
     monkeypatch.setattr(rig.state.activity_feed, "pulses", never)
+    await rig.set(locked_level="none")
     r = await rig.get(rig.token, {"locked": "1", "lock": LOCK})
     assert r.status_code == 200, r.text
     assert "quokka" not in r.text
@@ -299,3 +308,25 @@ async def test_the_key_is_never_logged(rig, caplog):
     await rig.set(shown=False)
     await rig.get(token)
     assert token[len("tsaver_"):] not in caplog.text
+
+
+# ---- a model stays as long as the agent that uses it (tsk-5bddp2) -----------
+
+
+@pytest.mark.asyncio
+async def test_a_model_of_two_hours_ago_is_still_on_the_screensaver_after_a_restart(rig):
+    """The screensaver address keeps the newest model of a shown agent, with an
+    empty feed as after a restart, and never the one of an agent not shown."""
+    owner, store = rig.hub.owner_user_id, rig.state.agent_registry
+    heron = next(r["canonical_id"] for r in await store.list_all() if r["display_name"] == "hidden-heron")
+    at = time.time() - 2 * 3600
+    await note_use(rig.state, owner, rig.ids["ann"], "model:walrus-stays", at, "session")
+    await note_use(rig.state, owner, heron, "model:heron-only", at, "session")
+    await asyncio.gather(*list(rig.state._background_tasks))
+    rig.state.activity_feed = ActivityFeed()
+    view.forget(rig.state, owner)
+    r = await rig.get(rig.token)
+    assert r.status_code == 200, r.text
+    models = {n["id"] for n in r.json()["nodes"] if n["kind"] == "model"}
+    assert PREFIX + "model:walrus-stays" in models, "the model left the screensaver though its agent is shown"
+    assert PREFIX + "model:heron-only" not in models, "a model of an agent that is not shown"

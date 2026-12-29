@@ -62,16 +62,23 @@ class TestTaskScheduler:
         assert len(presets) >= 2
         names = {p["name"] for p in presets}
         assert "Daily Memory Maintenance" in names
-        assert "Health Checks" in names
+        # tsk-phzxwl: the presets offer only what can run; the old
+        # "Health Checks" preset (a curl command nobody can run) is gone.
+        assert "Health Checks" not in names
+        for preset in presets:
+            assert preset["can_run_all"] is True
 
     async def test_apply_preset(self, scheduler):
         presets = await scheduler.get_presets()
         maintenance = next(p for p in presets if p["name"] == "Daily Memory Maintenance")
-        count = await scheduler.apply_preset(maintenance["id"], "test-agent")
-        assert count == 2
+        result = await scheduler.apply_preset(maintenance["id"], "test-agent")
+        # tsk-phzxwl: apply_preset answers with a dict (created/skipped/
+        # already_applied) so a second press can say it changed nothing.
+        assert result["tasks_created"] == 1
         tasks = await scheduler.list_tasks(agent_name="test-agent")
-        assert len(tasks) == 2
+        assert len(tasks) == 1
 
     async def test_apply_nonexistent_preset(self, scheduler):
-        count = await scheduler.apply_preset(9999, "test-agent")
-        assert count == 0
+        result = await scheduler.apply_preset(9999, "test-agent")
+        assert result["preset_found"] is False
+        assert result["tasks_created"] == 0

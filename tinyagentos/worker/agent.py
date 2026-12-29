@@ -20,6 +20,8 @@ from tinyagentos.cluster.gpu_device_probe import (
 )
 from tinyagentos.cluster.worker_protocol import WORKER_HEARTBEAT_INTERVAL_S
 from tinyagentos.hardware import METAL_RESOURCE_NAME
+from tinyagentos.worker import update_requests
+from tinyagentos.worker.storage_backup_marker import delete_storage_backup_marker, read_storage_backup_marker
 
 if TYPE_CHECKING:
     from tinyagentos.worker.update_check import WorkerUpdateService
@@ -42,33 +44,6 @@ _REPAIR_LOG_INTERVAL = 300  # 5 minutes
 # health check reads it as proof of work -- a worker process that is
 # alive but cannot reach the controller never refreshes it (PR #1910).
 HEARTBEAT_OK_FILENAME = "last-heartbeat-ok"
-
-
-# Marker dropped by install-worker.sh when it backs up an existing
-# taos-worker-pool. The worker forwards it to the controller once on
-# registration; controller materialises a notification + a workspace
-# text file. Worker deletes the marker after a successful POST so it
-# doesn't repeat the alert on every reconnect.
-_STORAGE_BACKUP_MARKER = Path("/var/lib/tinyagentos-worker/storage-backup.json")
-
-
-def _read_storage_backup_marker() -> dict | None:
-    """Return the parsed storage-backup marker if present, else None.
-    Errors swallowed -- the marker is best-effort plumbing and must not
-    break worker registration."""
-    try:
-        if not _STORAGE_BACKUP_MARKER.exists():
-            return None
-        return json.loads(_STORAGE_BACKUP_MARKER.read_text())
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def _delete_storage_backup_marker() -> None:
-    try:
-        _STORAGE_BACKUP_MARKER.unlink(missing_ok=True)
-    except Exception:  # noqa: BLE001
-        pass
 
 
 def _detect_lan_ip(controller_url: str) -> str | None:
@@ -524,6 +499,7 @@ class WorkerAgent:
         # reaches this worker's services through. Started after registration.
         self._link_task: asyncio.Task | None = None
         self._link_offered = False
+        self._service_gate = None
 
     async def detect_backends(self) -> list[dict]:
         """Discover locally running inference backends via live probing.
@@ -1036,7 +1012,7 @@ class WorkerAgent:
         # Forward the storage-backup marker once. Controller materialises
         # a workspace text file + a notification so the user sees the
         # rename next time they open taOS.
-        backup = _read_storage_backup_marker()
+        backup = read_storage_backup_marker()
         if backup:
             payload["pending_storage_backup"] = backup
 
@@ -1090,7 +1066,7 @@ class WorkerAgent:
                     logger.warning(f"could not read generation from register response: {exc}")
                 logger.info(f"Registered with controller as '{self.name}'")
                 if backup:
-                    _delete_storage_backup_marker()
+                    delete_storage_backup_marker()
                 return True
         except Exception as e:
             logger.error(f"Failed to register: {e}")
@@ -1238,11 +1214,14 @@ class WorkerAgent:
                 "status": status,
                 "drain_reason": drain_reason,
                 "generation": self._generation,
+                "services": self._load_service_gate().heartbeat_services() if self._link_offered else [],
             }
-            # Attach worker update-check state so the controller surfaces it
-            # in the Resource Manager / cluster view.
-            if self._update_service is not None:
-                payload["update_state"] = self._update_service.get_state()
+            # Which version runs and how the last update order ended, with the
+            # update-check state beside it (Resource Manager / cluster view).
+            payload["update_state"] = {
+                **(self._update_service.get_state() if self._update_service is not None else {}),
+                **await asyncio.to_thread(update_requests.report, self._state_dir),
+            }
             body = _json.dumps(payload).encode()
             auth_headers = sign_request_headers(self._signing_key, self.name, "POST", path, body)
             auth_headers["content-type"] = "application/json"
@@ -1268,6 +1247,8 @@ class WorkerAgent:
                                 "heartbeat response stopped echoing generation - "
                                 "split-brain layer-2 protection may be degraded"
                             )
+                        await update_requests.take(
+                            self._state_dir, resp_json.get("update_request"), self.name, self._signing_key)
                         request = resp_json.get("benchmark_request")
                         self._last_heartbeat_request = request if isinstance(request, dict) else None
                     except Exception as exc:  # noqa: BLE001
@@ -1366,6 +1347,7 @@ class WorkerAgent:
         # an earlier process.
         if claimed_path.exists():
             await self._recover_claimed_trigger(trigger_path, claimed_path)
+        await update_requests.recover(self._state_dir)
         if not trigger_path.exists():
             return False
 
@@ -1404,13 +1386,17 @@ class WorkerAgent:
                 agent=self,
                 state_dir=self._state_dir,
                 graceful=graceful,
+                commit=trigger.get("commit"),
             )
             if not result.get("ok"):
+                await update_requests.settle(self._state_dir, "failed", str(result.get("error", "unknown")))
                 logger.error(
                     "self-update: update failed: %s", result.get("error", "unknown")
                 )
-        except Exception:
+        except Exception as exc:
             logger.error("self-update: update threw exception", exc_info=True)
+            await update_requests.settle(self._state_dir, "failed", f"{type(exc).__name__}: {exc}")
+            await self.notify_drain_complete()
 
         # The update reached a terminal state. A cancellation skips this on
         # purpose, so shutting down mid-update resumes it on the next start.
@@ -1437,11 +1423,16 @@ class WorkerAgent:
             logger.warning("claimed update trigger unreadable — removing")
             claimed_path.unlink(missing_ok=True)
             return
+        if trigger.get("requested_by") == "controller" and update_requests.settled(self._state_dir):
+            # It ended (and was reported); only the clean-up was cut off by the restart.
+            claimed_path.unlink(missing_ok=True)
+            return
         if attempts >= UPDATE_TRIGGER_MAX_ATTEMPTS:
             logger.error(
                 "self-update: giving up on %s after %d interrupted attempts",
                 trigger.get("target_ref", "?"), attempts,
             )
+            await update_requests.settle(self._state_dir, "failed", "the update was interrupted every time")
             claimed_path.unlink(missing_ok=True)
             await self.notify_drain_complete()
             return
@@ -1604,10 +1595,20 @@ class WorkerAgent:
         finally:
             collectors.cancel()
             await self._cancel_post_update_hook()
+            if self._service_gate is not None:
+                self._service_gate.stop()
             if self._link_task is not None:
                 self._link_task.cancel()
             if self._update_service is not None:
                 await self._update_service.stop()
+
+    def _load_service_gate(self):
+        if self._service_gate is None:
+            from tinyagentos.worker.service_gate import ServiceGate, build_service_handler
+            services_dir = Path(os.environ.get("TAOS_WORKER_SERVICES_DIR", str(self._state_dir / "services")))
+            self._service_gate = ServiceGate([], worker_name=self.name, state_dir=self._state_dir, services_dir=services_dir)
+            self._service_handler = build_service_handler(self._service_gate)
+        return self._service_gate
 
     def _ensure_link(self) -> None:
         """Start the worker link once; it reconnects on its own backoff and the
@@ -1617,10 +1618,16 @@ class WorkerAgent:
             return
         from tinyagentos.worker.link import WorkerLink
         from tinyagentos.worker.pairing import load_signing_key
-        link = WorkerLink(self.controller_url, self.name, lambda: load_signing_key(self._state_dir), self._state_dir)
+        gate = self._load_service_gate()
+        handler = getattr(self, "_service_handler", None)
+        link = WorkerLink(self.controller_url, self.name, lambda: load_signing_key(self._state_dir), self._state_dir,
+                          handler=handler, service_gate=gate)
+        self._service_gate = gate
         self._link_task = asyncio.create_task(link.run())
 
     def stop(self):
         self._running = False
+        if self._service_gate is not None:
+            self._service_gate.stop()
         if self._update_service is not None:
             self._update_service._stop_event.set()

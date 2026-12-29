@@ -199,7 +199,7 @@ describe("OfflineModelPanel", () => {
   });
 
   const PLAIN =
-    "taOS could not finish setting up the model. Try again, or open Settings > Updates to repair.";
+    "taOS could not finish setting up the model. Try again, or open Settings > Software update to repair.";
 
   it("shows a pending state with progress and a disabled switch while the PUT is in flight", async () => {
     let release: (r: Response) => void = () => {};

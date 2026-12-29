@@ -3,7 +3,7 @@
 ``config.server["gpu_engines"]`` is a list of mappings::
 
     - name: strata
-      kind: strata-ctl          # or comfyui
+      kind: strata-ctl          # or comfyui; the table is engine_kinds.py
       url: <strata-ctl base URL>
       token_secret: <name of the secret holding the Bearer token>
       gpu: "0"                  # GPU index or UUID the engine lives on
@@ -42,9 +42,7 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass
 
-KINDS = ("strata-ctl", "comfyui")
-IMAGE_KINDS = ("comfyui",)  # kinds that can run an image job
-CTL_KINDS = ("strata-ctl",)  # kinds whose url IS an engine-ctl sidecar (unload, load, status)
+from tinyagentos.gpu_broker.engine_kinds import ENGINE_KINDS, runs_images, url_is_ctl
 
 
 class EngineConfigError(ValueError):
@@ -94,10 +92,11 @@ def _seconds_figure(name: str, raw: dict, key: str) -> float | None:
 
 def parse_engine_specs(server_cfg: dict) -> list[EngineSpec]:
     specs: list[EngineSpec] = []
+    kinds = tuple(ENGINE_KINDS)  # a tuple: a list as kind is then refused below, not a TypeError
     for raw in (server_cfg or {}).get("gpu_engines") or []:
         name, kind, url = raw.get("name"), raw.get("kind"), raw.get("url")
-        if not name or kind not in KINDS or not url:
-            raise EngineConfigError(f"gpu_engines entry needs name, kind in {KINDS} and url: {raw!r}")
+        if not name or kind not in kinds or not url:
+            raise EngineConfigError(f"gpu_engines entry needs name, kind in {kinds} and url: {raw!r}")
         worker = raw.get("worker")
         if worker is not None and (not isinstance(worker, str) or not worker.strip()):
             raise EngineConfigError(f"gpu_engines entry {name!r}: worker must be a non-empty worker name")
@@ -118,7 +117,7 @@ def parse_engine_specs(server_cfg: dict) -> list[EngineSpec]:
 def lifecycle_ctl(spec: EngineSpec) -> str | None:
     """Which engine-ctl can unload and load this engine: "self" (its url is the ctl),
     "ctl_url" (a separate sidecar starts and stops its server) or None (nothing can)."""
-    if spec.kind in CTL_KINDS:
+    if url_is_ctl(spec.kind):
         return "self"
     return "ctl_url" if spec.ctl_url else None
 
@@ -133,4 +132,4 @@ def restart_support(spec: EngineSpec) -> tuple[bool, str | None]:
 
 def image_engine_names(specs) -> list[str]:
     """Engines that can run an image job, in registry order."""
-    return [s.name for s in specs if s.kind in IMAGE_KINDS]
+    return [s.name for s in specs if runs_images(s.kind)]
