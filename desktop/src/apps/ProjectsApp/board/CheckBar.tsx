@@ -7,23 +7,46 @@ export function CheckBar({ projectId, task, onDone }: { projectId: string; task:
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  // The step was saved, but the card on screen is still the one from before it.
+  const [unread, setUnread] = useState(false);
   if (task.status !== "claimed") return null;
 
+  const readAgain = async () => {
+    setBusy(true);
+    try {
+      await onDone();
+      setUnread(false);
+    } catch (err) {
+      console.error("reading the card again failed", err);
+      setUnread(true);
+    } finally {
+      setBusy(false);
+    }
+  };
   const run = async (step: () => Promise<void>) => {
     setBusy(true);
     setFailed(false);
     try {
       await step();
-      setComment("");
-      await onDone();
     } catch (err) {
       console.error("to-check step failed", err);
       setFailed(true);
-    } finally {
       setBusy(false);
+      return;
     }
+    setComment("");
+    await readAgain();
   };
   const button = "rounded-lg bg-zinc-800 px-3 py-1.5 text-[13px] text-zinc-100 disabled:opacity-50";
+
+  if (unread) {
+    return (
+      <div className="my-3 flex flex-wrap items-center gap-2" data-testid="check-bar">
+        <span role="alert" className="text-[13px]">Saved, but the card could not be read again.</span>
+        <button type="button" className={button} disabled={busy} onClick={readAgain}>Refresh</button>
+      </div>
+    );
+  }
 
   return (
     <div className="my-3 flex flex-wrap items-center gap-2" data-testid="check-bar">

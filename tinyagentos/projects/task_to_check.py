@@ -52,7 +52,7 @@ class TaskToCheckMixin:
             if task["status"] != "claimed":
                 return 409, "Only a claimed card can wait to be checked."
             return None if at else (409, "This card is not waiting to be checked.")
-        await self._publish(task["project_id"], "task.updated", {"id": task_id, "patch": {"to_check_at": at}})
+        await self._publish(task["project_id"], "task.updated", {"id": task_id, "patch": {"to_check_at": task["to_check_at"]}})
         await self._record_audit(
             task_id, "task.to_check" if at else "task.sent_back", actor,
             "claimed", "claimed", project_id=task["project_id"],

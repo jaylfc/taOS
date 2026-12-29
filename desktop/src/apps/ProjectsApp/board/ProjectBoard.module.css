@@ -1,5 +1,5 @@
 .frame { background: var(--board-bg); border-radius: 14px; border: 1px solid var(--board-hair); overflow: hidden; }
-.cols { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 14px; padding: 16px; }
+.cols { display: grid; grid-template-columns: repeat(6, minmax(180px, 1fr)); gap: 14px; padding: 16px; overflow-x: auto; }
 .lanes { padding: 0 16px 16px; }
 .colsHeader { display: grid; grid-template-columns: 200px repeat(6, minmax(0, 1fr)); padding: 10px 4px; color: #86868b; font: 600 10.5px -apple-system; text-transform: uppercase; letter-spacing: .5px; }
 .sr { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }

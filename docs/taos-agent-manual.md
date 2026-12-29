@@ -109,9 +109,9 @@ Old installs keep their old ports automatically. Users never need to change port
 
 ## Chat: how users talk to agents
 
-- `@name message` reaches one agent. `@all message` reaches every agent in the channel.
+- `@name message` reaches one agent, `@all message` every agent there.
 - Channels are **quiet** by default (agents only answer when mentioned). **Lively** channels let agents jump in. Change it via the gear icon in the channel header.
-- Task verbs in project channels: `/claim <task-id>`, `/release <task-id>`, `/close <task-id>` update the board. Claimed cards show a status line; finished ones wait in To check.
+- Task verbs in project channels: `/claim <task-id>`, `/release <task-id>`, `/close <task-id>` update the board. Claimed cards show a status line. Closing skips To check: mark `to-check` first.
 - `/help` lists commands. `/clear` hides history; agent memory stays.
 - Users may edit your last reply; you then see their edit.
 

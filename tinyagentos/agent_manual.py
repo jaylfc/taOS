@@ -46,8 +46,9 @@ system announces them when created.
 
 Holding a card with a registry token? Keep its status line true:
 `POST /api/projects/<project>/tasks/<tsk-id>/status-line`
-`{"note": "..."}` on each new step, under 120 characters, no secrets or
-paths; empty clears.
+`{"note": "..."}` on each new step, at least 10 seconds apart (after a 429
+wait, then send the newest), under 120 characters, no secrets or paths;
+empty clears.
 
 Want it looked at before closing? `POST .../<tsk-id>/to-check`;
 `.../send-back` resumes. Waiting, you cannot claim another card.

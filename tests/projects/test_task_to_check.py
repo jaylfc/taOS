@@ -129,3 +129,27 @@ async def test_only_a_claimed_card_can_wait(store):
     task = await store.create_task("p1", "Open card", created_by="u1")
     code, message = await store.mark_to_check(task["id"], "u1", holder_only=False)
     assert (code, "claimed" in message) == (409, True)
+
+
+@pytest.mark.asyncio
+async def test_the_last_word_told_is_what_is_stored(store, monkeypatch):
+    """Sent back after the mark was saved but before the mark is told."""
+    tid = await _claimed(store)
+    told = []
+
+    async def publish(_project, kind, payload):
+        if kind == "task.updated" and "to_check_at" in payload.get("patch", {}):
+            told.append(payload["patch"]["to_check_at"])
+
+    monkeypatch.setattr(store, "_publish", publish)
+    read = store.get_task
+
+    async def sent_back_first(task_id):
+        monkeypatch.setattr(store, "get_task", read)
+        assert await store.send_back(task_id, "u1", holder_only=False) is None
+        return await read(task_id)
+
+    monkeypatch.setattr(store, "get_task", sent_back_first)
+    await store.mark_to_check(tid, "agent-1")
+    assert (await store.get_task(tid))["to_check_at"] is None
+    assert told == [None, None]

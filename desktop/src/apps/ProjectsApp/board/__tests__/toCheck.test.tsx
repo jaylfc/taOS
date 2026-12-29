@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, renderHook, act, waitFor, fireEvent, within } from "@testing-library/react";
 import { ProjectBoard } from "../ProjectBoard";
@@ -102,6 +103,81 @@ describe("To check", () => {
     render(<TaskModal projectId="p1" taskId="t1" currentUserId="u1" onClose={() => {}} />);
     fireEvent.click(await screen.findByRole("button", { name: "Mark to check" }));
     await waitFor(() => expect(mark).toHaveBeenCalledWith("p1", "t1"));
+  });
+
+  it("a comment typed for one card is not kept for the next", async () => {
+    cards(seed(), seed({ id: "t2", title: "New price list" }));
+    const { rerender } = render(<TaskModal projectId="p1" taskId="t1" currentUserId="u1" onClose={() => {}} />);
+    fireEvent.change(await screen.findByLabelText("What needs changing"), { target: { value: "Wrong blue" } });
+    rerender(<TaskModal projectId="p1" taskId="t2" currentUserId="u1" onClose={() => {}} />);
+    expect(await screen.findByRole("heading", { name: "New price list", level: 1 })).toBeInTheDocument();
+    expect(screen.getByLabelText("What needs changing")).toHaveValue("");
+  });
+
+  it("a card that was sent back but not read again offers only the reading", async () => {
+    const list = cards(seed());
+    const back = vi.spyOn(checkApi, "sendBack").mockResolvedValue(undefined);
+    render(<TaskModal projectId="p1" taskId="t1" currentUserId="u1" onClose={() => {}} />);
+    await screen.findByLabelText("What needs changing");
+    list.mockRejectedValueOnce(new Error("offline"));
+    fireEvent.click(screen.getByRole("button", { name: "Send back" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Saved, but the card could not be read again.");
+    expect(screen.queryByRole("button", { name: "Send back" })).toBeNull();
+
+    cards(seed({ to_check_at: null }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByRole("button", { name: "Mark to check" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it("a step the server refused can be tried again", async () => {
+    cards(seed());
+    vi.spyOn(checkApi, "sendBack").mockRejectedValue(new Error("no"));
+    render(<TaskModal projectId="p1" taskId="t1" currentUserId="u1" onClose={() => {}} />);
+    fireEvent.change(await screen.findByLabelText("What needs changing"), { target: { value: "Wrong blue" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send back" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("That did not work. Try again.");
+    expect(screen.getByLabelText("What needs changing")).toHaveValue("Wrong blue");
+    expect(screen.getByRole("button", { name: "Send back" })).toBeEnabled();
+  });
+
+  it("a late answer for the card before does not replace the open one", async () => {
+    const both = [seed(), seed({ id: "t2", title: "New price list" })];
+    const list = cards(...both);
+    vi.spyOn(checkApi, "sendBack").mockResolvedValue(undefined);
+    const { rerender } = render(<TaskModal projectId="p1" taskId="t1" currentUserId="u1" onClose={() => {}} />);
+    await screen.findByLabelText("What needs changing");
+    let arrive = (_: any) => {};
+    list.mockImplementationOnce(() => new Promise((resolve) => { arrive = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "Send back" }));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+
+    rerender(<TaskModal projectId="p1" taskId="t2" currentUserId="u1" onClose={() => {}} />);
+    await screen.findByRole("heading", { name: "New price list", level: 1 });
+    await act(async () => arrive(both));
+    expect(screen.getByRole("heading", { name: "New price list", level: 1 })).toBeInTheDocument();
+  });
+
+  it("the comment sent back shows in the open card", async () => {
+    cards(seed());
+    vi.spyOn(checkApi, "sendBack").mockResolvedValue(undefined);
+    render(<TaskModal projectId="p1" taskId="t1" currentUserId="u1" onClose={() => {}} />);
+    fireEvent.change(await screen.findByLabelText("What needs changing"), { target: { value: "Wrong blue" } });
+    vi.spyOn(projectsApi.tasks, "listComments").mockResolvedValue([
+      { id: "c1", author_id: "u1", body: "Wrong blue" } as any,
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Send back" }));
+    expect(await screen.findByText(/: Wrong blue/)).toBeInTheDocument();
+  });
+
+  it("the grid has room for every column of the board", async () => {
+    cards(seed());
+    render(<ProjectBoard projectId="p1" currentUserId="u1" />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Kanban/ }));
+    const columns = within(column(/To check/).parentElement!).getAllByRole("region").length;
+    const css = readFileSync("src/apps/ProjectsApp/board/ProjectBoard.module.css", "utf8");
+    expect(css).toMatch(new RegExp(`\\.cols \\{[^}]*repeat\\(${columns}, minmax\\(\\d+px, 1fr\\)\\)[^}]*overflow-x: auto`));
   });
 
   it.each(["task.released", "task.claimed", "task.closed", "task.parked", "task.quarantined"])(
