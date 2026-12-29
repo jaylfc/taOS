@@ -374,7 +374,7 @@ export function TasksApp({ windowId: _windowId }: { windowId: string }) {
                           <span className="font-mono">{task.schedule}</span>
                           <span className="font-mono truncate max-w-[200px]">{task.command}</span>
                           <span className="tabular-nums">
-                            Last: {task.last_run ? new Date(Number(task.last_run) * 1000).toLocaleString() : "Never"}
+                            Last: {task.last_result?.started_at || task.last_run ? new Date(Number(task.last_result?.started_at || task.last_run) * 1000).toLocaleString() : "Never"}
                             {task.last_result && task.last_result.ok !== null && (task.last_result.ok ? " ok" : ` failed: ${task.last_result.reason}`)}
                           </span>
                         </div>
