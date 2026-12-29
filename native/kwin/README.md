@@ -237,8 +237,24 @@ nothing in the repo started; `taos-kwin-session` now only stops that old unit at
 
 `taos-window list --json` also gives each window's `uuid` (KWin's own id, what `org.kde.KWin.ScreenShot2` is asked
 by) and `no_capture` (KWin's `excludeFromCapture`, false on versions without it). The dock's window previews ask
-`ScreenShot2` for pictures, which KWin allows only to a program named by a grant file. No such grant ships for
-`taos-dock` yet, so the previews show app icons.
+`ScreenShot2` for pictures, which KWin allows only to a program named by a grant file:
+`grants/my.taos.dock.desktop`, for `/opt/taos/shell/bin/taos-dock`, installed to `share/applications/`.
+
+The person allowed this with four limits. KWin can express none of them: `ScreenShot2` is one interface, which also
+pictures whole screens, and the grant holds for as long as the program runs. The dock keeps them itself:
+
+| Limit | Kept by | Test |
+| --- | --- | --- |
+| only while the preview panel is open | no request without an open panel, late answers dropped | `test_dockpreviews`, `test_grants.sh` (only `CaptureWindow`, from one file) |
+| in memory only | pixels come down a pipe into a store that is emptied on close | `test_dockpreviewslimits` |
+| never while the screen is locked | unknown lock state counts as locked; KWin's screenshot effect is also off then | `test_dockpreviews`, `test_dockpreviewslimits` |
+| never a window that forbids it | the bridge's `no_capture`, also checked when the picture arrives | `test_dockpreviews`, `test_dockpreviewslimits` |
+
+**KWin 6.3.6 (Debian 13) has no way for a window to forbid capture**, so `no_capture` is always false there and the
+last limit has nothing to act on until KWin gains `excludeFromCapture`. Not proved by any test: that a real KWin
+honours the grant and refuses without it (the screenshot effect needs OpenGL, which the build machine has not). As for
+every grant here, KWin also reads grant files in a person's own data folder, and a program of the same person that can
+load code into `taos-dock` gets what the dock is allowed.
 
 ## Screensaver program (`grants/my.taos.saver.desktop`)
 

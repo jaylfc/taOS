@@ -1006,8 +1006,9 @@ Pictures are stills from KWin (`org.kde.KWin.ScreenShot2.CaptureWindow`), taken 
 and every 2 s after, kept in memory at most 440x264 and dropped when it closes or the screen locks; none is written or
 logged. A locked screen, or a lock state that cannot be read (`org.freedesktop.ScreenSaver`, so also a session without
 one), shows no panel. A window that asks not to be captured (KWin versions with `excludeFromCapture`) shows its app
-icon, and so does every window when there is no picture: **KWin refuses the dock today, because no grant for that
-interface ships** (see `native/kwin/README.md`), and the sway session has no such interface.
+icon, and so does every window when there is no picture. KWin answers the dock because of its grant file
+(`native/kwin/grants/my.taos.dock.desktop`; limits and what is not proved in `native/kwin/README.md`); the sway session
+has no such interface.
 
 **Zones.** The dock is four zones on one layer surface per output, in an order the person chooses:
 
