@@ -13,7 +13,7 @@ untouched by this directory.
 | `notifyd/` : `taos-notifyd`, the freedesktop notification server | version 0 (section below) |
 | `pilld/` : `taos-pilld`, the headless pill state daemon (`my.taos.Pilld`) | version 0 ([its README](pilld/README.md)); started by the KWin profile and fed by `taos-notifyd` and `taos-bar` |
 | `piecehost/` : `taos-piece-host`, stands in for a piece that is a script, so that every installed updater sees it running | used by the wallpaper ([its README](piecehost/README.md)) |
-| `dock/` : `taos-dock`, the floating glass island dock | version 0; apps island first on the left, measuring islands (`MetricFace.qml` / `DockMetrics`, sharing `common/stats/localstats.cpp` with the overview desktop at 2 s and controller `GET /api/agents/working` at 15 s with single in-flight guard and `common/lockwatch` fail-closed lock gating, section 6 fold order, AI limits rings from `GET /api/ai-limits`, see "Dock AI limits island"), status island with live quick settings, live pill island (`PillFace.qml` / `PillClient` over `my.taos.Pilld`; music and a timer as in the approved picture: cover, title over artist and bars at rest, and on a press the open card with cover, position bar, the controls the player offers and the timer row `5 min`, `15 min`, `Focus 25`; the card takes keyboard input, position bar included (opened with the mouse, only Escape), and closes on a click elsewhere without eating it; a question of an agent stays in the pill until it is answered, dismissed or withdrawn, and leaves it when that happens on another device; Copy puts a login code on the clipboard, and the code stays after its pop-up has gone; see the pilld README), 40 px default (`small`) capsule height, 14 px screen-edge gap (`TAOS_DOCK_GAP=14`), and bundled `Waves`, `Glass` and `Contrast` icon sets in `native/apps/icons/taos-sets/`. While `taos-dock` reports pill presence on a screen via `my.taos.DockPresence` (`PillOutputs`), `taos-bar` suppresses its floating OSD and `taos-toasts` suppresses toast popups on that screen. |
+| `dock/` : `taos-dock`, the floating glass island dock | version 0; apps island first on the left, measuring islands (`MetricFace.qml` / `DockMetrics`, sharing `common/stats/localstats.cpp` with the overview desktop at 2 s and controller `GET /api/agents/working` at 15 s with single in-flight guard and `common/lockwatch` fail-closed lock gating, section 6 fold order, AI limits rings from `GET /api/ai-limits` with a panel and a warning, see "Dock AI limits island"), status island with live quick settings, live pill island (`PillFace.qml` / `PillClient` over `my.taos.Pilld`; music and a timer as in the approved picture: cover, title over artist and bars at rest, and on a press the open card with cover, position bar, the controls the player offers and the timer row `5 min`, `15 min`, `Focus 25`; the card takes keyboard input, position bar included (opened with the mouse, only Escape), and closes on a click elsewhere without eating it; a question of an agent stays in the pill until it is answered, dismissed or withdrawn, and leaves it when that happens on another device; Copy puts a login code on the clipboard, and the code stays after its pop-up has gone; see the pilld README), 40 px default (`small`) capsule height, 14 px screen-edge gap (`TAOS_DOCK_GAP=14`), and bundled `Waves`, `Glass` and `Contrast` icon sets in `native/apps/icons/taos-sets/`. While `taos-dock` reports pill presence on a screen via `my.taos.DockPresence` (`PillOutputs`), `taos-bar` suppresses its floating OSD and `taos-toasts` suppresses toast popups on that screen. |
 | `desktop-icons/` : `taos-desktop-icons`, Home, Trash and `~/Desktop` on the desktop with the rich menu | version 0 ([its README](desktop-icons/README.md): keys, menus, settings, CLI); started by the KWin profile; hidden while the desktop view (`common/desktopview.h`) is the overview; Properties shows sizes as "347 kB" |
 | `toasts/` : `taos-toasts`, the toast surface (interactive notification popups) | version 0 (section below) |
 | `common/` | theme loader, glass style, compositor blur/contrast (`glassregion.h` using `org_kde_kwin_blur_manager` v1 and `org_kde_kwin_contrast_manager` v2), and the shared app location model (`location.h`) used by the bar, the greeter, the overview, the launcher and the dock. KWin reads the blur region only when a new blur object is attached to the surface, so `GlassRegion` attaches a new one for every change of shape. A panel that draws its own drop shadow must cut itself out of it (see `Glass.qml`): `MultiEffect` also draws its source, and that solid copy hides the blur |
@@ -1036,6 +1036,9 @@ taos-dock zone remove <zone> <item>
 taos-dock set zoneStyle theme|pills|dividers|gaps
 taos-dock set zones "system pinned -open custom"   # order and on/off in one line, what `get zones` prints (- hides)
 taos-dock activate <key>               # runs an item: system:search, custom:downloads, my.taos.files, ...
+taos-dock activate metrics:agents      # opens the agents panel (below, "Dock agents panel")
+taos-dock activate metrics:limits      # opens or closes the AI limits panel (below, "Dock AI limits island")
+taos-dock limits [--json]              # what is left of each AI plan
 taos-dock menu                         # opens the dock's own menu (below)
 ```
 
@@ -1189,6 +1192,10 @@ volume and battery and opens the blurred `QuickSettings.qml` panel (radius 28, `
 * **Bottom line:** the person's picture and name, Settings, Lock and the power choices Sleep, Restart and Shut down
   (the last two take a second press).
 
+Quick settings closes on Escape (from a page: back to the first page, then closed), on a click outside, and when it is
+asked for a second time (the dock item again, or the same page again from the pill or a command). A dock that hides
+stays shown while it is open.
+
 While the screen is locked, or before the lock has answered (`common/lockwatch`, fails closed), the panel names no
 person, network or device, the pages cannot be opened, and Screenshot, Settings and the power choices are hidden.
 
@@ -1202,35 +1209,91 @@ here.
 Tests: `test_quicksettings` (the real `QuickSettings.qml` over fake NetworkManager, BlueZ, sound, screen and lock;
 `TAOS_QS_SHOTS_DIR=<dir>` saves pictures of its states) and `test_brightness`.
 
+## Dock agents panel
+
+A click on the agents island (`dock/qml/AgentsPanel.qml`) shows who is there, instead of opening the Agents app; the
+panel's **Open Agents** button does that. While an agent waits for your answer the island turns amber and says how many
+wait; on a side dock (or when the island is folded to its icon) the number is a badge on the icon (above nine: 9+). In taskbar mode there
+is no island and no panel: the command below opens the Agents app.
+
+* **Lines:** one per agent: mark, name, state in words and, for a working agent, the kind of its last recorded step
+  ("Used a tool"; no task or message text). Those waiting for an answer come first, then by name. An agent only the
+  island knows (it runs outside this controller's containers) has no pause or stop, and says so.
+* **Actions:** only those that fit the state: Pause and Stop (running), Resume (paused), Start (stopped or failed), then
+  Message (opens Messages with that agent) and Open (the Agents app on that agent). Stop asks first. One request per
+  press; the line's buttons are disabled until it is answered; a refusal is written on the line. The stop question's
+  **Stop** is in the danger colour and the cursor starts on Cancel. No action is taken for
+  0.4 s after the lines changed places. Restart is in the Agents app.
+* **One engine:** the list, the actions and their rights are the native Agents app's (`apps/agents/src/agentdirectory.cpp`
+  over `qt/taosqt`), built into `taos-dock`; who works and who waits is the island's own `GET /api/agents/working`. The
+  controller decides who may do what.
+* **States:** loading, not signed in, controller not reachable (with Try again), not allowed and no agents each have
+  their own sentence. The island itself still hides when there is nothing to show; the command below opens the panel
+  even then.
+* **Privacy:** while the screen is locked (or the lock has not answered) or a full-screen window is in front, the panel
+  closes, cannot be opened and reads nothing. Signed-in state and requests exist only while the panel is open.
+* **Keyboard:** Super+D, the agents island, Enter. Up and Down move between agents; Left, Right and Tab through the
+  controls; Enter or Space presses; Menu or Shift+F10 (or a right click) opens the line's actions; Escape cancels the
+  stop question, then closes. Every control has a spoken name ("Pause Researcher").
+* **Terminal and agents:** `taos-dock activate metrics:agents` opens the panel. The actions themselves:
+  `taosctl agents pause|resume|start|stop <name>`, `taos-messages --agent <name>`, `taos-agents --agent <name>`.
+* **Build:** `taos-dock` compiles `native/taos-client-ffi` with cargo (`TAOS_CARGO_TARGET_DIR`, `TAOS_CARGO_OFFLINE`, as
+  for `native/qt`).
+
+Tests: `test_dockagents` (the drawn dock and panel over the Agents app's fake controller; `TAOS_DOCK_AGENTS_SHOTS=<dir>`
+saves pictures).
+
 ## Dock AI limits island
 
-How much of each AI plan is left, as rings in the dock (`dock/src/ailimits.*` for the rules,
-`dock/src/dockmetrics_limits.cpp` for the request).
+How much of each AI plan is left, as rings in the dock and a panel behind them (`dock/src/ailimits*` for the rules,
+`dock/src/dockmetrics_limits.cpp` for the request, `dock/src/limitspanel.*` and `dock/qml/Limits*.qml` for the panel,
+`dock/src/limitswarn.*` for the warning).
 
 * **Where the numbers come from:** `GET /api/ai-limits` on the controller, asked with the desktop's own session on the
   same 15 s poll as the agents island, one request at a time, only while the dock is shown and the screen is unlocked.
-* **When it shows:** only with at least one plan that still has a valid window. A 404 (a controller without the route),
-  401, any other error, an answer that cannot be read or an empty list hides it at once; old numbers are not kept.
-  The controller answers an empty list until the person turns AI limits on there.
+* **When the island shows:** only with at least one plan that still has a valid window. Any other answer or none hides
+  it at once; old numbers are not kept. The controller answers "off" until the person turns AI limits on there
+  (`PUT /api/ai-limits/switch`).
 * **Rings:** one per plan. One plan: the outer ring. Two: outer and inner, in the answer's order. More: the two with the
-  least left, in the answer's order. A ring turns to the warning colour below 45 % left. Nothing is animated.
-* **Island:** with island zones (the default `pills` style) a circle as high as the other islands, on a bottom and a
-  side dock and at every size; with one strip (`dividers`, `gaps`, a theme's cells) an ordinary slot.
+  least left, in the answer's order.
+* **Load colours:** warning above 80 % used or when the plan would run out before its reset, danger above 92 % used, grey
+  for an old figure (seen more than 30 minutes ago). The tip, the spoken name and the panel say the same in words.
+* **Numbers or names:** Customise the dock, Look, **AI limits**: Rings, Numbers (`38 %  5 %`) or Names
+  (`Claude 38 %`). Also `taos-dock set limitsStyle rings|numbers|names`. A dock on the side always draws rings.
+* **Island shape:** as rings, a circle as high as the other islands in the island style; otherwise an ordinary slot.
 * **Passed windows:** a window whose reset time has passed is not shown, also between two polls. When a plan's weekly
   window has passed the whole plan goes until the next answer brings the new week.
-* **Tip and spoken name:** one line per plan, all of them, for example `Claude: week 71 % left, resets Thu 10:00;
-  5 hours 12 % left, resets 17:00`: every window says its own reset, day and time in the person's locale, and a reset
-  today only the time. A reading older than 30 minutes adds how old it is (`seen 3 hours ago`). A tip with several
-  plan lines is left-aligned.
-* **Press and switch:** a press opens Activity, like the other measuring islands. The island's switch in the dock's
-  settings and "Hide from Dock" work as before; the dock keeps asking while it is switched off, so that the switch stays
-  there to turn it on again.
-* **Elsewhere:** the lines in the web app's Activity and the on/off switch in the web and native Settings are separate
-  work and not part of the dock.
+* **Panel:** a click on the island. One card per plan: ring, name, pace, what is left of its tightest window and when
+  that resets, then each window with a bar. Escape, a click outside (also on the island) or `activate` again closes it.
+  Up, Down and Tab move between the plans.
+* **States, each in one sentence:** reading, not signed in, controller not reachable, not allowed, controller without
+  the route, switched off, on but no current figure, could not be read. Try again where asking again can help.
+* **Pace:** the mark on a bar is where even use would be now: a window lasts 5 hours or 7 days up to its reset, and the
+  mark is the share still ahead. **Runs out about ...** is said only for the window the route names (only its figure has
+  an age), when that age is at most 30 minutes, a tenth of the window had passed when it was seen (30 minutes, or
+  16 h 48 min), at least 5 % is used, and the estimate falls before the reset. The same data with a later estimate says
+  **Lasts at this pace**. With less, nothing is said. It is one reading carried forward, not a history: a burst followed
+  by a pause reads as a steady rate.
+* **Warning:** one notification when a window is above 92 % used, and one when it is back (its reset has passed, or
+  the same window reads more left). One per window, also across a restart of the dock
+  (`~/.local/state/taos/dock-limits.json`). It goes through `org.freedesktop.Notifications`, so Do Not Disturb applies.
+  Never while locked, never from an old figure. Because the dock only asks while it is on screen, an auto-hidden dock
+  warns when it next shows, and a dock in taskbar mode does not warn.
+* **Privacy:** while the screen is locked (or the lock has not answered) or a full-screen window is in front, the panel
+  closes, cannot be opened and `taos-dock limits` says nothing about any plan.
+* **Terminal and agents:** `taos-dock activate metrics:limits` opens or closes the panel, also when the island is
+  hidden. `taos-dock limits [--json]` prints the same figures, answered by the running dock (exit status 1 when nothing
+  may be shown). In taskbar mode there is no island: `activate` opens Activity and `limits` says they are not being
+  read.
+* **Switch:** the island's switch in the dock's settings and "Hide from Dock" work as before; the dock keeps asking
+  while it is switched off, so that the switch stays there to turn it on again.
+* **Not sent by the controller, so not shown:** spare resets, a history, the age of each window (only of the named one),
+  the window's start, and a line for models of your own.
 
-Tests: `test_dockailimits` (fake controller on 127.0.0.1, controlled clock) and `test_dockailimitsqml` (the real
-`Dock.qml`). A picture from a saved answer: `dockshot out.png --metrics --limits answer.json [--now <epoch seconds>]`
-(with `--scene tip --app metrics:limits` for the tip).
+Tests: `test_dockailimits` (fake controller on 127.0.0.1, controlled clock), `test_dockailimitsqml` (the real
+`Dock.qml`), `test_dockailimitswarn` (pace, levels, states and the notifications on a private bus) and
+`test_dockailimitspanel` (the drawn dock and panel; `TAOS_DOCK_LIMITS_SHOTS=<dir>` saves pictures). A picture from a
+saved answer: `dockshot out.png --metrics --limits answer.json [--now <epoch seconds>]`.
 
 ## Top bar system menu (`taos-bar`, tsk-lgwuhe)
 

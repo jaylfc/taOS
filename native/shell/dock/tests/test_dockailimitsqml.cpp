@@ -224,7 +224,7 @@ private slots:
         const QString codex = u"Codex: week 38 % left, resets Fri 12:25"_s;
         QAccessibleInterface *acc = QAccessible::queryAccessibleInterface(island);
         QVERIFY(acc);
-        QCOMPARE(acc->text(QAccessible::Name), u"AI limits, "_s + claude + u". "_s + codex + u", open Activity"_s);
+        QCOMPARE(acc->text(QAccessible::Name), u"AI limits, "_s + claude + u". "_s + codex + u", open details"_s);
 
         QSignalSpy tip(dock, &DockController::tipRequested);
         // Hover until this island's own tip is asked for: the dock may still be settling under the pointer,
@@ -266,13 +266,17 @@ private slots:
         QVERIFY(qAbs(detail->mapToItem(tipView.rootObject(), QPointF(detail->width() / 2, 0)).x() - mid) <= 1);
         QCOMPARE(detail->property("horizontalAlignment").toInt(), int(Qt::AlignHCenter));
 
-        QVERIFY(load({week(u"Claude"_s, 45)}));
-        island = present(view, u"dock-item:metrics:limits"_s);
-        QVERIFY(island);
-        outer = find(island, u"metricLimitsOuter"_s);
-        QVERIFY(outer);
-        QCOMPARE(outer->property("arcColor").value<QColor>(), theme->property("accent").value<QColor>());   // 45 is not below 45
-        QVERIFY(!find(island, u"metricLimitsInner"_s));
+        // Row 20, on a window too young for a pace guess: warn above 80 % used, bad above 92 %, an old figure greyed.
+        const auto ink = [&](int left, qint64 age) -> QColor {
+            if (!load({plan(u"Claude"_s, {window(u"5h"_s, left, now() + 17100)}, now() - age)})) return {};
+            QQuickItem *i = present(view, u"dock-item:metrics:limits"_s);
+            QQuickItem *ring = i ? find(i, u"metricLimitsOuter"_s) : nullptr;
+            return ring && !find(i, u"metricLimitsInner"_s) ? ring->property("arcColor").value<QColor>() : QColor();
+        };
+        QCOMPARE(ink(20, 0), theme->property("accent").value<QColor>());
+        QCOMPARE(ink(19, 0), theme->property("attention").value<QColor>());
+        QCOMPARE(ink(7, 0), theme->property("danger").value<QColor>());
+        QCOMPARE(ink(7, 3600), theme->property("textSecondary").value<QColor>());
         QVERIFY2(g_warnings.isEmpty(), qPrintable(g_warnings.join(u'\n')));
     }
 };

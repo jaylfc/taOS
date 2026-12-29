@@ -13,6 +13,8 @@ class DockMetrics;
 class DockPresenceServer;
 class GlassRegion;
 class DockCard;
+class AgentsPanel;
+class LimitsPanel;
 class PillClient;
 class Theme;
 
@@ -25,6 +27,9 @@ public:
     ~DockManager() override;
     void start();
     void setPresenceBus(const QDBusConnection &bus) { m_presenceBus = bus; }
+    void setAgentsPanel(AgentsPanel *p) { m_agents = p; }   // before start()
+    void setLimitsPanel(LimitsPanel *p) { m_limits = p; }   // before start()
+    QQuickView *overlayView() const { return m_menu; }
     void openQuickSettingsPage(const QString &kind, const QString &outputName = QString());
     bool showsPillIsland() const;
 private slots:
@@ -33,6 +38,8 @@ private slots:
     void openMenu(qreal x, qreal y, int row);
     void closeMenu();
     void openSettings();
+    void openAgents(qreal x, qreal y, const QString &outputName);
+    void openLimits(qreal x, qreal y);
     void showTip(const QString &text, qreal x, qreal y, const QString &detail);
     void hideTip();
 private:
@@ -47,6 +54,7 @@ private:
     void syncPresence();
     bool wanted(QScreen *s) const;
     bool taskbar() const;
+    bool quickSettingsOpen() const;
     QRect taskbarRect(const QSize &out) const;   // the taskbar surface in output coordinates
     DockController *m_c;
     QQmlEngine *m_engine;
@@ -54,6 +62,8 @@ private:
     PillClient *m_pill = nullptr;
     DockCard *m_card = nullptr;
     DockMetrics *m_metrics = nullptr;
+    AgentsPanel *m_agents = nullptr;
+    LimitsPanel *m_limits = nullptr;
     QDBusConnection m_presenceBus = QDBusConnection::sessionBus();
     DockPresenceServer *m_presence = nullptr;
     QHash<QScreen *, QQuickView *> m_views;

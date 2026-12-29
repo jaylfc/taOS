@@ -9,8 +9,10 @@
 #include <QScreen>
 #include <cstdio>
 
+#include "agentspanel.h"
 #include "glasspanels.h"
 #include "glassregion.h"
+#include "limitspanel.h"
 #include "theme.h"
 
 void DockManager::openOverlay(const QString &qml, const QPointF &p, QScreen *targetScreen, const QVariantMap &extraProps) {
@@ -76,6 +78,32 @@ void DockManager::openOverlay(const QString &qml, const QPointF &p, QScreen *tar
             m_menuBlur->setRects(rects);
         }, QStringLiteral("glassPanel"), v);
     }
+}
+
+// Nothing at all while locked or behind a full-screen window: not even an empty panel.
+void DockManager::openAgents(qreal x, qreal y, const QString &outputName) {
+    if (taskbar()) { m_c->openAgentsApp(); return; }   // no agents island there, so no panel: the app
+    if (!m_agents || !m_agents->canOpen()) return;
+    QScreen *target = nullptr;
+    for (auto it = m_views.cbegin(); it != m_views.cend(); ++it)
+        if (it.key() && !outputName.isEmpty() && it.key()->name() == outputName) target = it.key();
+    const Layout &l = m_c->layout();
+    const int thick = l.vertical ? l.strip.width() : l.strip.height();
+    hideTip();
+    openOverlay(QStringLiteral("AgentsPanel.qml"), QPointF(x, y), target, {{QStringLiteral("clearance"), thick / 2 + 10}});
+    if (m_menu) m_c->overlayOpened();   // Escape, a click outside and a second open close it like a menu
+}
+
+// Toggles: the panel asked for a second time closes. Nothing while locked or behind a full-screen window.
+void DockManager::openLimits(qreal x, qreal y) {
+    if (taskbar()) { m_c->openActivityApp(); return; }   // no AI limits island there, so no panel
+    if (m_menu && m_menu->source().fileName() == QLatin1String("LimitsPanel.qml")) { m_c->closeMenu(); return; }
+    if (!m_limits || !m_limits->canOpen()) return;
+    const Layout &l = m_c->layout();
+    const int thick = l.vertical ? l.strip.width() : l.strip.height();
+    hideTip();
+    openOverlay(QStringLiteral("LimitsPanel.qml"), QPointF(x, y), nullptr, {{QStringLiteral("clearance"), thick / 2 + 10}});
+    if (m_menu) m_c->overlayOpened();
 }
 
 void DockManager::closeMenu() {

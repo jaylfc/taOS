@@ -34,6 +34,10 @@ bool parseBool(const QString &v, bool *out) {
     return false;
 }
 
+static bool validLimitsStyle(const QString &v) {
+    return v == QLatin1String("rings") || v == QLatin1String("numbers") || v == QLatin1String("names");
+}
+
 bool read(const QString &path, DockConfig *out, QString *error) {
     *out = DockConfig();
     QFile f(path);
@@ -93,6 +97,8 @@ bool read(const QString &path, DockConfig *out, QString *error) {
     }
     const QString style = o.value(QStringLiteral("zoneStyle")).toString();
     if (DockZones::validStyle(style)) out->zoneStyle = style;
+    const QString limits = o.value(QStringLiteral("limitsStyle")).toString();
+    if (validLimitsStyle(limits)) out->limitsStyle = limits;
     if (o.value(QStringLiteral("pinned")).isArray()) {
         out->pinnedSet = true;
         for (const QJsonValue &v : o.value(QStringLiteral("pinned")).toArray()) {
@@ -137,6 +143,7 @@ bool write(const QString &path, const DockConfig &c, QString *error) {
         o[QStringLiteral("pillMigrated")] = true;
     }
     if (c.zoneStyle != QLatin1String("theme")) o[QStringLiteral("zoneStyle")] = c.zoneStyle;
+    if (c.limitsStyle != QLatin1String("rings")) o[QStringLiteral("limitsStyle")] = c.limitsStyle;
     if (!c.hiddenMetrics.isEmpty()) o[QStringLiteral("hiddenMetrics")] = QJsonArray::fromStringList(c.hiddenMetrics);
     if (!c.sections.isEmpty()) o[QStringLiteral("sections")] = QJsonArray::fromStringList(c.sections);
     DockFile::keepUnknown(path, &o);
@@ -187,6 +194,9 @@ bool setKey(DockConfig *c, const QString &key, const QString &value, QString *er
         if (value == QLatin1String("default")) c->gap = -1;
         else if (!num || g < 0 || g > 24) return fail(QStringLiteral("gap must be 0 to 24 (pixels) or default"));
         else c->gap = g;
+    } else if (key == QLatin1String("limitsStyle")) {
+        if (!validLimitsStyle(value)) return fail(QStringLiteral("limitsStyle must be rings, numbers or names"));
+        c->limitsStyle = value;
     } else if (key == QLatin1String("zoneStyle")) {
         if (!DockZones::validStyle(value)) return fail(QStringLiteral("zoneStyle must be theme, pills, dividers or gaps"));
         c->zoneStyle = value;
@@ -211,7 +221,7 @@ bool setKey(DockConfig *c, const QString &key, const QString &value, QString *er
         c->zonesSet = true;
         if (moved) DockSections::followZones(c);
     } else {
-        return fail(QStringLiteral("unknown key '%1' (position, attached, autohide, size, magnify, hideInTiling, previews, previewDelay, outputs, gap, zoneStyle, "
+        return fail(QStringLiteral("unknown key '%1' (position, attached, autohide, size, magnify, hideInTiling, previews, previewDelay, outputs, gap, zoneStyle, limitsStyle, "
                                    "zones; use pin/unpin for the pinned list and `zone` for the zones' items)").arg(key));
     }
     return true;
@@ -231,6 +241,7 @@ QString getKey(const DockConfig &c, const QString &key, bool *ok) {
     if (key == QLatin1String("pinned")) return c.pinned.join(QLatin1Char(' '));
     if (key == QLatin1String("gap")) return c.gap < 0 ? QStringLiteral("default") : QString::number(c.gap);
     if (key == QLatin1String("zoneStyle")) return c.zoneStyle;
+    if (key == QLatin1String("limitsStyle")) return c.limitsStyle;
     if (key == QLatin1String("zones")) return DockZones::summary(c.zones);
     if (ok) *ok = false;
     return {};
