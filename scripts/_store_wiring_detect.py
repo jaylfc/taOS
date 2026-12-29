@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import re
+from pathlib import Path
 
 
 def _is_wired_ast(app_py_content: str, class_name: str) -> bool:
@@ -68,3 +69,44 @@ def _is_wired_in_app_py(app_py_content: str, class_name: str) -> tuple[bool, str
     if name_ok:
         return True, "name-level-fallback"
     return False, "unwired"
+
+
+def _on_app_state(target: ast.expr) -> bool:
+    """True for the target ``app.state.<name>``."""
+    return isinstance(target, ast.Attribute) and ast.unparse(target.value) == "app.state"
+
+
+def is_wired_through_helper(app_py_content: str, class_name: str, repo_root: Path) -> bool:
+    """Return True if a helper module that app.py calls wires *class_name*.
+
+    Counted are only functions that app.py imports from ``tinyagentos`` AND
+    calls. Among those of one module the class must be built, and what was
+    built must be assigned to ``app.state``: in the same function, or in
+    another called one under the same variable name. Naming the class is not
+    enough, so a helper that builds a store and drops it stays a violation.
+    """
+    try:
+        tree = ast.parse(app_py_content)
+    except SyntaxError:
+        return False
+    nodes = list(ast.walk(tree))
+    calls = {n.func.id for n in nodes if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+    for node in nodes:
+        if not isinstance(node, ast.ImportFrom) or not (node.module or "").startswith("tinyagentos."):
+            continue
+        called = {a.name for a in node.names if (a.asname or a.name) in calls}
+        module = repo_root / (node.module.replace(".", "/") + ".py")
+        if not called or not module.is_file():
+            continue
+        assigns = [
+            n for f in ast.parse(module.read_text(encoding="utf-8")).body
+            if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f.name in called
+            for n in ast.walk(f) if isinstance(n, ast.Assign)
+        ]
+        built = [n for n in assigns if isinstance(n.value, ast.Call)
+                 and isinstance(n.value.func, ast.Name) and n.value.func.id == class_name]
+        names = {t.id for n in built for t in n.targets if isinstance(t, ast.Name)}
+        kept = built + [n for n in assigns if isinstance(n.value, ast.Name) and n.value.id in names]
+        if any(_on_app_state(t) for n in kept for t in n.targets):
+            return True
+    return False

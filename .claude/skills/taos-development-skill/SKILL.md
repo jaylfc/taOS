@@ -699,7 +699,9 @@ A gate (`.github/workflows/store-wiring-gate.yml`, running `scripts/check_store_
 blocks PRs that add a new `BaseStore` subclass without wiring it into `tinyagentos/app.py`.
 Routes reach stores ONLY via `request.app.state`, so an unwired store is unreachable dead
 code. The check is name-level (the class name must appear in `app.py`) and polices only
-classes added by the PR - pre-existing orphans are skipped.
+classes added by the PR - pre-existing orphans are skipped. A store that is built and
+assigned to `app.state` in a helper module counts as wired when `app.py` imports the
+helper's functions and calls them (`tinyagentos/todo/wiring.py` is an example).
 
 A class that some other class under `tinyagentos/` subclasses **and** that declares no
 `SCHEMA` of its own is skipped too, and the gate prints the exemption. Such a base exists
