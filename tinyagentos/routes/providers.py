@@ -15,7 +15,7 @@ from tinyagentos.backend_adapters import get_adapter
 from tinyagentos.config import VALID_BACKEND_TYPES, save_config_locked
 from tinyagentos.lifecycle_manager import LifecycleManager
 from tinyagentos.providers import CLOUD_TYPES, repoint
-from tinyagentos.providers.priority import apply_priority
+from tinyagentos.providers.priority import apply_priority, adopt_live_backends
 from tinyagentos.routes.provider_category import _categorise
 
 logger = logging.getLogger(__name__)
@@ -608,7 +608,9 @@ async def add_provider(request: Request, body: ProviderCreate):
     # Invalidate the models cache so the next dialog open re-reads LiteLLM
     # with the newly-added provider.  Clear the payload too so an empty
     # live fetch after a config change cannot fall back to a stale catalog.
+    # tsk-lwi3rw: re-point catalog + fallback at the live config (best-effort).
     try:
+        await adopt_live_backends(request.app.state)
         request.app.state.litellm_models_cache_at = 0.0
         request.app.state.litellm_models_cache = None
         request.app.state.litellm_models_cache_wallclock = 0.0
@@ -656,8 +658,9 @@ async def patch_provider(request: Request, name: str, body: ProviderPatch):
     # Invalidate the models cache so the next dialog open re-reads LiteLLM
     # with the updated routing.  Clear the payload too so an empty live
     # fetch after a config change cannot fall back to a stale catalog.
-    # Best-effort — cache is optional.
+    # tsk-lwi3rw: re-point catalog + fallback at the live config (best-effort).
     try:
+        await adopt_live_backends(request.app.state)
         request.app.state.litellm_models_cache_at = 0.0
         request.app.state.litellm_models_cache = None
         request.app.state.litellm_models_cache_wallclock = 0.0
@@ -850,7 +853,9 @@ async def delete_provider(request: Request, name: str):
     # Invalidate the models cache so the deleted provider's models no longer
     # appear in the picker on the next open.  Clear the payload too so an
     # empty live fetch after deletion cannot fall back to a stale catalog.
+    # tsk-lwi3rw: re-point catalog + fallback at the live config (best-effort).
     try:
+        await adopt_live_backends(request.app.state)
         request.app.state.litellm_models_cache_at = 0.0
         request.app.state.litellm_models_cache = None
         request.app.state.litellm_models_cache_wallclock = 0.0

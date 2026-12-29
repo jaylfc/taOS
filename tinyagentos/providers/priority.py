@@ -42,3 +42,20 @@ async def adopt_backends(app_state, backends: list[dict]) -> None:
             else:
                 entry.priority = backend.get("priority", 99)
                 entry.enabled = backend.get("enabled", True)
+
+
+async def adopt_live_backends(app_state) -> None:
+    """Re-point the catalog and the fallback at the LIVE config's backends.
+
+    The provider CRUD routes mutate ``app.state.config.backends`` in place (add,
+    remove, repoint, enable/disable) and save, but the catalog and the fallback
+    kept the list they took at start-up, so a change made while the controller
+    runs never reached them until a restart. This is the single function the
+    routes call after a save so both see the change at once; a request walking
+    the old list is not disturbed (``adopt_backends`` assigns a new list and
+    mutates the catalog between probe passes).
+    """
+    config = getattr(app_state, "config", None)
+    if config is None:
+        return
+    await adopt_backends(app_state, config.backends)
