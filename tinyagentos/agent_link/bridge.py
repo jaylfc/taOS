@@ -75,7 +75,8 @@ def card_address(card: str) -> tuple[str, int] | None:
 def _main() -> int:
     from tinyagentos import llm_gateway
     from tinyagentos.agent_controller_listener import agent_controller_port
-    from tinyagentos.app import PROJECT_DIR, load_config
+    from tinyagentos.app import PROJECT_DIR
+    from tinyagentos.config import load_config
 
     config = load_config(PROJECT_DIR / "data" / "config.yaml")
     cards = asyncio.run(default_bridges())
