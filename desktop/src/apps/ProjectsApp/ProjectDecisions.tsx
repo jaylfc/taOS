@@ -64,10 +64,10 @@ function asDecisionList(data: unknown): Decision[] {
 }
 
 const STATUS_STYLE: Record<DecisionStatus, string> = {
-  pending: "bg-amber-500/10 text-amber-400",
-  answered: "bg-accent/10 text-accent",
-  superseded: "bg-shell-bg-deep text-shell-text-tertiary",
-  expired: "bg-shell-bg-deep text-shell-text-tertiary",
+  pending: "bg-shell-surface-active text-(--color-shell-hue-orange)",
+  answered: "bg-shell-surface-active text-shell-text",
+  superseded: "bg-shell-surface-active text-shell-text/70",
+  expired: "bg-shell-surface-active text-shell-text/70",
 };
 
 export function ProjectDecisions({ projectId }: { projectId: string }) {
@@ -104,12 +104,12 @@ export function ProjectDecisions({ projectId }: { projectId: string }) {
   }, [projectId]);
 
   if (loading) {
-    return <p className="text-sm text-shell-text-tertiary">Loading decisions...</p>;
+    return <p className="text-sm text-shell-text/70">Loading decisions...</p>;
   }
 
   if (error) {
     return (
-      <p className="text-sm text-red-400" role="alert">
+      <p className="text-sm text-shell-danger" role="alert">
         Could not load decisions for this project.
       </p>
     );
@@ -117,14 +117,14 @@ export function ProjectDecisions({ projectId }: { projectId: string }) {
 
   if (items.length === 0) {
     return (
-      <p className="text-sm text-shell-text-secondary">
+      <p className="text-sm text-shell-text/70">
         No decisions for this project yet.
       </p>
     );
   }
 
   return (
-    <ul className="flex flex-col gap-2" aria-label="Project decisions">
+    <ul className="mx-auto m-0 flex w-full max-w-3xl list-none flex-col gap-2 p-0" aria-label="Project decisions">
       {items.map((d) => {
         const asker = d.from_name || d.from_agent;
         const handle = asker.startsWith("@") ? asker : `@${asker}`;
@@ -134,10 +134,10 @@ export function ProjectDecisions({ projectId }: { projectId: string }) {
         return (
           <li
             key={d.id}
-            className="flex flex-col gap-1.5 rounded-xl border border-shell-border bg-shell-surface p-3.5"
+            className="flex flex-col gap-1.5 rounded-[20px] bg-shell-surface px-[18px] py-3.5"
           >
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent">
+              <span className="inline-flex items-center rounded-full bg-shell-surface-active px-2 py-0.5 text-xs font-semibold">
                 {handle}
               </span>
               <span
@@ -145,13 +145,13 @@ export function ProjectDecisions({ projectId }: { projectId: string }) {
               >
                 {d.status}
               </span>
-              <span className="ml-auto text-xs text-shell-text-tertiary">
+              <span className="ml-auto text-xs text-shell-text/70">
                 {relativeTime(d.created_at)}
               </span>
             </div>
             <p className="text-sm font-medium text-shell-text">{d.question}</p>
             {answer && (
-              <p className="text-xs text-shell-text-secondary">Answer: {answer}</p>
+              <p className="text-xs text-shell-text/70">Answer: {answer}</p>
             )}
           </li>
         );

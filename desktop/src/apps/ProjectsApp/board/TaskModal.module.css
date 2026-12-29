@@ -1,21 +1,24 @@
-.scrim { position: fixed; inset: 0; background: rgba(10,10,12,.6); backdrop-filter: blur(14px); display: flex; align-items: stretch; z-index: 50; }
-.frame { flex: 1; background: var(--board-bg); display: flex; flex-direction: column; }
-.bar { display: flex; align-items: center; gap: 8px; padding: 11px 16px; border-bottom: 1px solid var(--board-hair); }
-.bar button { background: transparent; border: 1px solid var(--board-hair); color: #d2d2d7; width: 28px; height: 28px; border-radius: 7px; cursor: pointer; font: 12px -apple-system; }
-.bar button:hover { background: rgba(255,255,255,.06); border-color: var(--board-hair-strong); }
-.crumb { color: #86868b; font: 11.5px -apple-system; }
-.crumb b { color: #d2d2d7; font-weight: 600; }
+.scrim { position: fixed; inset: 0; z-index: 10000; display: flex; justify-content: flex-end; background: color-mix(in srgb, var(--color-shell-bg-deep) 70%, transparent); }
+.frame { display: flex; flex-direction: column; width: min(860px, 100%); height: 100%; background: var(--color-shell-bg); color: var(--color-shell-text); box-shadow: -1px 0 0 var(--color-shell-border-strong); }
+.bar { display: flex; align-items: center; gap: 8px; padding: 12px 16px; }
+.crumb { font-size: 13px; color: color-mix(in srgb, var(--color-shell-text) 70%, transparent); user-select: all; }
 .grow { flex: 1; }
-.body { padding: 22px 28px; overflow-y: auto; flex: 1; color: #d2d2d7; }
-.title { font: 700 22px -apple-system; letter-spacing: -.02em; margin: 0 0 14px; color: #f5f5f7; }
-.statusLine { font: 13px/18px -apple-system; color: var(--ink-2, #a1a1a6); margin: -8px 0 14px; overflow-wrap: anywhere; }
-.bodyText { font: 13.5px -apple-system; line-height: 1.6; margin: 0; }
-.loading { color: #86868b; font: 12px -apple-system; }
-.layout { display: grid; grid-template-columns: 1fr 260px; gap: 24px; align-items: start; }
-.main { min-width: 0; }
-.layout > aside { background: rgba(255,255,255,.025); border: 1px solid var(--board-hair); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 12px; font: 12px -apple-system; color: #d2d2d7; }
-.layout > aside h4 { font: 600 10.5px -apple-system; color: #86868b; margin: 0 0 4px; text-transform: uppercase; letter-spacing: .5px; }
-.layout > aside input { background: rgba(255,255,255,.05); border: 1px solid var(--board-hair); color: #f5f5f7; border-radius: 6px; padding: 4px 8px; font: 12px -apple-system; width: 100%; outline: none; }
-.layout > aside input:focus { border-color: rgba(34,211,238,.5); }
-.layout > aside [role="button"] { cursor: pointer; }
-.layout > aside [role="button"]:hover { color: #fff; }
+.body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 24px 24px; }
+.layout { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+.main { display: flex; flex: 1 1 360px; flex-direction: column; gap: 16px; min-width: 0; }
+.title { margin: 0; font-size: 22px; font-weight: 700; line-height: 28px; overflow-wrap: anywhere; }
+.statusLine { margin: 0; font-size: 14px; color: color-mix(in srgb, var(--color-shell-text) 70%, transparent); }
+.bodyText { margin: 0; font-size: 14px; line-height: 21px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.loading { font-size: 14px; }
+
+/* the sections of the card are filled groups; kept as global hooks so that a new section gets the look */
+.frame :global(.board-section), .frame :global(.board-meta) { padding: 14px 18px; border-radius: 20px; background: var(--color-shell-surface); font-size: 14px; overflow-wrap: anywhere; }
+.frame :global(.board-meta) { display: flex; flex: 1 1 220px; flex-direction: column; gap: 12px; }
+.frame :global(h3), .frame :global(h4) { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: color-mix(in srgb, var(--color-shell-text) 70%, transparent); }
+.frame :global(ul) { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.frame :global(.board-section form) { display: flex; gap: 8px; margin-top: 10px; }
+.frame :global(.board-section form input), .frame :global(.board-meta input) { flex: 1; min-width: 0; height: 36px; padding: 0 14px; border-radius: 999px; background: var(--color-shell-surface-active); color: var(--color-shell-text); }
+.frame :global(.board-section form button) { height: 36px; padding: 0 16px; border-radius: 999px; background: var(--color-accent); color: var(--color-on-accent); font-weight: 600; }
+.frame :global(button:disabled) { opacity: 0.45; }
+.frame :global(.board-meta span[role="button"]) { display: inline-block; min-width: 40px; min-height: 28px; cursor: pointer; }
+.frame :global([role="alert"]) { color: var(--color-shell-danger); }
