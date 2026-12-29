@@ -2586,7 +2586,7 @@ and notification of any request (collector or device pairing) that ran out.
 
 Route module `tinyagentos/routes/hardware_wifi.py`:
 
-- `GET /api/hardware/wifi` reads Wi-Fi state and access points via NetworkManager D-Bus.
+- `GET /api/hardware/wifi` reads Wi-Fi state and access points via NetworkManager D-Bus. Each access point carries `ssid`, `strength`, `frequency`, `secured`, `key_mgmt` (one of `open`, `psk`, `sae`, `enterprise`, derived from the NetworkManager WpaFlags/RsnFlags bits), `active`, and `iface`. The Settings Wi-Fi panel uses `key_mgmt` to withhold the password Join on `enterprise` networks, which cannot join with a WPA pre-shared key.
 - `POST /api/hardware/wifi/enabled` enables or disables the Wi-Fi radio.
 - `POST /api/hardware/wifi/disconnect` disconnects a Wi-Fi interface.
 - `POST /api/hardware/wifi/connect` connects to a Wi-Fi network; the PSK travels to NetworkManager over dbus-fast in-process and never on a busctl argv.
