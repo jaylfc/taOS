@@ -1,0 +1,179 @@
+"""tsk-m3lqio: hardware.gpu must be the primary COMPUTE GPU, not the first by PCI.
+
+On a mixed machine (Intel iGPU at 0000:00:02.0 + an NVIDIA discrete card) the
+old ``detect_hardware`` set ``gpu = all_gpus[0]`` and ``_detect_gpus`` sorts by
+PCI address, so the iGPU won and every reader of ``hardware["gpu"]`` (tier id,
+VRAM accounting, gpu type) mis-tiered the worker. The fix is ``primary_gpu``:
+an entry with cuda/rocm/apple beats one without, then larger vram_mb, then the
+existing list order; the controller also normalises a worker's stored hardware
+so an OLD worker that still sends the iGPU as ``gpu`` is corrected on ingest.
+
+These tests are RED on origin/dev (no ``primary_gpu``; ``detect_hardware`` still
+picks the iGPU; the manager stores the worker's own ``gpu``). The test file is
+new because tests/test_hardware.py is at its size baseline.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import asdict
+
+from tinyagentos import hardware as hw
+from tinyagentos.hardware import GpuInfo, detect_hardware
+from tinyagentos.cluster.capabilities import worker_tier_id
+from tinyagentos.cluster.manager import ClusterManager
+from tinyagentos.cluster.worker_protocol import WorkerInfo
+
+
+# ── the mixed machine the card measured (an Intel iGPU + two NVIDIA cards) ──
+
+def _gpu(type_: str, model: str, vram_mb: int, *, cuda=False, rocm=False,
+         vulkan=False, pci="") -> GpuInfo:
+    g = GpuInfo()
+    g.type = type_
+    g.model = model
+    g.vram_mb = vram_mb
+    g.cuda = cuda
+    g.rocm = rocm
+    g.vulkan = vulkan
+    g.pci_address = pci
+    return g
+
+
+_MIXED = [
+    # PCI order is what _detect_gpus returns: the iGPU sorts first.
+    _gpu("intel", "Intel UHD Graphics 750", 0, vulkan=True, pci="0000:00:02.0"),
+    _gpu("nvidia", "NVIDIA GeForce RTX 3090", 24576, cuda=True, vulkan=True, pci="0000:01:00.0"),
+    _gpu("nvidia", "NVIDIA GeForce RTX 3060", 12288, cuda=True, vulkan=True, pci="0000:0a:00.0"),
+]
+
+
+# ── primary_gpu (the new helper) ───────────────────────────────────────────
+
+def test_primary_gpu_picks_the_compute_card_over_the_igpu():
+    """intel iGPU + RTX 3090 + RTX 3060 -> the 3090 (compute beats iGPU, then VRAM)."""
+    from tinyagentos.hardware import primary_gpu
+    dicts = [asdict(g) for g in _MIXED]
+    picked = primary_gpu(dicts)
+    assert picked["model"] == "NVIDIA GeForce RTX 3090"
+    assert picked["cuda"] is True
+
+
+def test_primary_gpu_intel_only_stays_intel():
+    """intel only -> intel (no compute card to prefer)."""
+    from tinyagentos.hardware import primary_gpu
+    intel = [_gpu("intel", "Intel UHD Graphics 750", 0, vulkan=True, pci="0000:00:02.0")]
+    picked = primary_gpu([asdict(g) for g in intel])
+    assert picked["type"] == "intel"
+
+
+def test_primary_gpu_larger_vram_wins_among_compute_cards():
+    """two nvidia 12 GB + 24 GB in reverse PCI order -> the 24 GB card."""
+    from tinyagentos.hardware import primary_gpu
+    gpus = [
+        _gpu("nvidia", "NVIDIA GeForce RTX 3060", 12288, cuda=True, vulkan=True, pci="0000:0a:00.0"),
+        _gpu("nvidia", "NVIDIA GeForce RTX 3090", 24576, cuda=True, vulkan=True, pci="0000:01:00.0"),
+    ]
+    picked = primary_gpu([asdict(g) for g in gpus])
+    assert picked["model"] == "NVIDIA GeForce RTX 3090"
+    assert picked["vram_mb"] == 24576
+
+
+def test_primary_gpu_empty_returns_empty_dict():
+    from tinyagentos.hardware import primary_gpu
+    assert primary_gpu([]) == {}
+
+
+def test_primary_gpu_tie_keeps_existing_list_order():
+    """two identical compute cards -> the first in list order (stable)."""
+    from tinyagentos.hardware import primary_gpu
+    gpus = [
+        _gpu("nvidia", "RTX 3090 A", 24576, cuda=True, vulkan=True, pci="0000:01:00.0"),
+        _gpu("nvidia", "RTX 3090 B", 24576, cuda=True, vulkan=True, pci="0000:02:00.0"),
+    ]
+    picked = primary_gpu([asdict(g) for g in gpus])
+    assert picked["model"] == "RTX 3090 A"
+
+
+# ── detect_hardware uses primary_gpu for gpu= ──────────────────────────────
+
+def _stub_detect(monkeypatch, gpus):
+    """Make _detect_gpus return *gpus* (list[GpuInfo]) so detect_hardware's
+    gpu= selection is what we exercise, without touching the host."""
+    monkeypatch.setattr(hw, "_detect_gpus", lambda: list(gpus))
+
+
+def test_detect_hardware_gpu_is_the_compute_card(monkeypatch):
+    _stub_detect(monkeypatch, _MIXED)
+    profile = detect_hardware()
+    assert profile.gpu.model == "NVIDIA GeForce RTX 3090"
+    # gpus keeps its content and PCI order (gpu_device_probe indices depend on it)
+    assert [g.model for g in profile.gpus] == [g.model for g in _MIXED]
+
+
+def test_detect_hardware_mixed_case_tiers_as_cuda(monkeypatch):
+    """asdict(detect_hardware()) of the mixed case -> worker_tier_id starts x86-cuda-."""
+    _stub_detect(monkeypatch, _MIXED)
+    profile = detect_hardware()
+    hardware = asdict(profile)
+    tier = worker_tier_id(hardware)
+    assert tier.startswith("x86-cuda-"), tier
+
+
+# ── controller side: an OLD worker sending the iGPU is corrected on ingest ──
+
+def _old_worker_payload():
+    """An OLD worker (runs pre-fix code) sends hardware.gpu = the iGPU and
+    hardware.gpus = the three real cards, exactly as a mixed host reports."""
+    return {
+        "cpu": {"arch": "x86_64", "model": "Intel", "cores": 16, "soc": ""},
+        "ram_mb": 131072,
+        "npu": {"type": "none", "device": "", "tops": 0, "cores": 0},
+        "gpu": asdict(_MIXED[0]),  # the iGPU, the bug
+        "gpus": [asdict(g) for g in _MIXED],
+        "disk": {"total_gb": 0, "free_gb": 0, "type": ""},
+        "os": {"distro": "linux", "kernel": "x"},
+    }
+
+
+def test_register_normalises_old_worker_gpu_to_compute_card():
+    async def run():
+        mgr = ClusterManager()
+        info = WorkerInfo(name="w1", url="http://w1:9000", platform="linux",
+                          hardware=_old_worker_payload())
+        ok, reason = await mgr.register_worker(info)
+        assert ok, reason
+        stored = mgr._workers["w1"].hardware
+        assert stored["gpu"]["model"] == "NVIDIA GeForce RTX 3090"
+        tier = worker_tier_id(stored)
+        assert tier.startswith("x86-cuda-"), tier
+    asyncio.run(run())
+
+
+def test_heartbeat_normalises_old_worker_gpu_to_compute_card():
+    async def run():
+        mgr = ClusterManager()
+        info = WorkerInfo(name="w1", url="http://w1:9000", platform="linux",
+                          hardware=_old_worker_payload())
+        await mgr.register_worker(info)
+        # a fresh heartbeat from the same OLD worker, still sending the iGPU
+        mgr.heartbeat("w1", hardware=_old_worker_payload())
+        stored = mgr._workers["w1"].hardware
+        assert stored["gpu"]["model"] == "NVIDIA GeForce RTX 3090"
+        assert worker_tier_id(stored).startswith("x86-cuda-")
+    asyncio.run(run())
+
+
+def test_worker_without_gpus_list_is_left_untouched():
+    """a worker that sends only hardware.gpu (no gpus list) is not rewritten."""
+    async def run():
+        mgr = ClusterManager()
+        hw_payload = {"cpu": {"arch": "x86_64"}, "ram_mb": 16384,
+                      "gpu": {"type": "nvidia", "model": "RTX 3090", "cuda": True,
+                              "vram_mb": 24576}, "gpus": []}
+        info = WorkerInfo(name="w1", url="http://w1:9000", platform="linux",
+                          hardware=hw_payload)
+        await mgr.register_worker(info)
+        stored = mgr._workers["w1"].hardware
+        assert stored["gpu"]["model"] == "RTX 3090"
+    asyncio.run(run())

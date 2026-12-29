@@ -14,6 +14,7 @@ from tinyagentos.cluster.gpu_devices import (
     apply_vram_report,
     device_views,
     find_device,
+    normalize_primary_gpu,
     resolve_resource,
     vram_refusal,
 )
@@ -404,6 +405,7 @@ class ClusterManager:
         # a worker that has not upgraded yet keeps routing under the long
         # names (speech-to-text / text-to-speech).
         info.capabilities = canonical_capabilities(info.capabilities)
+        normalize_primary_gpu(info.hardware)  # tsk-m3lqio: compute card, not iGPU
         info.registered_at = time.time()
         info.last_heartbeat = time.time()
         if info.free_vram_mb is not None:
@@ -678,7 +680,7 @@ class ClusterManager:
         if hardware is not None:
             # Reject empty dict — same guard as host_lan_ip above.
             if hardware:
-                worker.hardware = hardware
+                worker.hardware = normalize_primary_gpu(hardware)
         # LXC storage byte counters (taOS #1538): forward from worker
         # heartbeat so capacity reports stay current across restarts.
         if storage_cap_bytes is not None:
@@ -1385,7 +1387,7 @@ class ClusterManager:
                 worker = WorkerInfo(
                     name=name,
                     url=row.get("url", ""),
-                    hardware=json.loads(row.get("hardware", "{}")),
+                    hardware=normalize_primary_gpu(json.loads(row.get("hardware", "{}"))),
                     backends=json.loads(row.get("backends", "[]")),
                     models=json.loads(row.get("models", "[]")),
                     available_models=json.loads(row.get("available_models", "[]")),
