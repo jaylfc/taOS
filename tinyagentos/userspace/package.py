@@ -57,6 +57,9 @@ def parse_manifest(text: str) -> dict:
     for key in _REQUIRED:
         if not data.get(key):
             raise PackageError(f"manifest missing required field: {key}")
+    # Text, as the registry stores it: YAML also reads `name: true`, `version: 1.0`.
+    for key in ("name", "version"):
+        data[key] = str(data[key])
     if not isinstance(data["id"], str) or not _APP_ID_RE.fullmatch(data["id"]):
         raise PackageError(
             f"unsafe path in package: id {data['id']!r} must be 1 to 64 letters, "

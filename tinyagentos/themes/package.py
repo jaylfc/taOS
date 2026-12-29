@@ -63,6 +63,9 @@ def parse_theme_manifest(text: str) -> dict:
     for key in _REQUIRED:
         if not data.get(key):
             raise ThemePackageError(f"theme manifest missing required field: {key}")
+    # Text, as the registry stores it: YAML also reads `name: true`, `version: 1.0`.
+    for key in ("name", "version"):
+        data[key] = str(data[key])
     if not is_theme_id(data["id"]):
         raise ThemePackageError(f"unsafe theme id: {data['id']!r}")
     try:
@@ -89,7 +92,7 @@ def is_registered_theme(rows: list[dict], name: str, folder: Path) -> bool:
     except (OSError, ValueError, ThemePackageError):
         return False
     return row is not None and (row["name"], row["version"], row["config"]) == (
-        str(manifest["name"]), str(manifest["version"]),
+        manifest["name"], manifest["version"],
         json.loads(json.dumps(theme_config(manifest))),
     )
 
