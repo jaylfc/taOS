@@ -323,8 +323,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     agent_scope_requests_store = AgentScopeRequestsStore(data_dir / "agent_scope_requests.db")
     from tinyagentos.agent_grants_store import AgentGrantsStore
     agent_grants_store = AgentGrantsStore(data_dir / "agent_grants.db")
-    from tinyagentos.user_shares_store import UserSharesStore
-    user_shares_store = UserSharesStore(data_dir / "user_shares.db")
+    from tinyagentos.share_ownership import checked_shares_store
+    user_shares_store = checked_shares_store(data_dir / "user_shares.db", lambda: app)
     from tinyagentos.app_grants_store import AppGrantsStore
     app_grants_store = AppGrantsStore(data_dir / "app_grants.db")
     from tinyagentos.knowledge_fetchers.x import XWatchStore

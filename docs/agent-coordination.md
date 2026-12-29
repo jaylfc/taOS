@@ -1250,14 +1250,18 @@ notification and a Decision record (type `approve_deny`) are raised to the
 target user so the desktop consent actions can approve or deny:
 
 - `POST /api/shares {resource_type, resource_id, to_username, permission}` --
-  share a resource with another user by username. Resolves the target via
-  AuthManager; self-share is rejected (400). Duplicate shares (same owner,
-  resource, target, permission) are idempotent.
+  share a resource with another user by username. Only its owner or an
+  administrator may (403 otherwise, also for an agent token), and only kinds
+  with a known owner, `agent` and `project` (400 otherwise;
+  `tinyagentos/share_ownership.py`). Resolves the target via AuthManager;
+  self-share is rejected (400). Duplicate shares (same owner, resource, target,
+  permission) are idempotent.
 - `GET /api/shares?direction=out|in` -- list shares. `out` (default) returns
   shares the user owns; `in` returns shares where the user is the target.
 - `POST /api/shares/{id}/accept` -- accept a pending share (target user only).
-  Once accepted, the module-level helper `user_can_access()` returns True for
-  that resource.
+  Once accepted, `user_can_access()` returns True for that resource for as long
+  as the sender still owns it or is an administrator; this is checked on every
+  use. A share whose sender may not share the resource cannot be accepted (403).
 - `POST /api/shares/{id}/deny` -- deny a pending share (target user only).
   The share row is preserved with `status=denied` for audit.
 - `DELETE /api/shares/{id}` -- revoke a share. Owner or admin only

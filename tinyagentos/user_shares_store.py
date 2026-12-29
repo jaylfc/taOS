@@ -11,7 +11,9 @@ is the feed @taOSmd polls later.
 """
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional
 
 import aiosqlite
@@ -35,6 +37,10 @@ CREATE TABLE IF NOT EXISTS user_shares (
 """
 
 
+#: ``(resource_type, resource_id, sharer_user_id) -> may this person share it?``
+SharerCheck = Callable[[str, str, str], Awaitable[bool]]
+
+
 def _row_to_dict(row: aiosqlite.Row) -> dict:
     return {k: row[k] for k in row.keys()}
 
@@ -52,6 +58,11 @@ class UserSharesStore(BaseStore):
     # The lock makes each write atomic against others on this single
     # connection.
     _write_lock: asyncio.Lock
+
+    def __init__(self, db_path: Path, sharer_check: SharerCheck | None = None) -> None:
+        super().__init__(db_path)
+        # Asked on every use of a share. Without it no share grants anything.
+        self._sharer_check = sharer_check
 
     async def init(self) -> None:
         await super().init()
@@ -245,22 +256,29 @@ class UserSharesStore(BaseStore):
     async def user_can_access(
         self, resource_type: str, resource_id: str, user_id: str
     ) -> bool:
-        """Return True if there is at least one active, non-expired share
-        for *user_id* on (*resource_type*, *resource_id*)."""
+        """Return True if *user_id* holds an accepted, non-expired share on
+        (*resource_type*, *resource_id*) from somebody who may share it.
+
+        The sharer is checked now, not only when the share was made, so a share
+        by a person who does not own the thing (any more) grants nothing.
+        """
         if self._db is None:
             raise RuntimeError("UserSharesStore not initialised")
+        if self._sharer_check is None:
+            return False
         now = datetime.now(timezone.utc).isoformat()
         cursor = await self._db.execute(
-            "SELECT 1 FROM user_shares "
+            "SELECT DISTINCT owner_user_id FROM user_shares "
             "WHERE resource_type = ? AND resource_id = ? "
             "AND shared_with_user_id = ? "
             "AND status = 'accepted' "
-            "AND (expires_at IS NULL OR expires_at > ?) "
-            "LIMIT 1",
+            "AND (expires_at IS NULL OR expires_at > ?)",
             (resource_type, resource_id, user_id, now),
         )
-        row = await cursor.fetchone()
-        return row is not None
+        for row in await cursor.fetchall():
+            if await self._sharer_check(resource_type, resource_id, row["owner_user_id"]):
+                return True
+        return False
 
     # ------------------------------------------------------------------
     # Accept / Deny (consent gate)
