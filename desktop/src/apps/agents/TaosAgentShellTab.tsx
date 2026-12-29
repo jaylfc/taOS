@@ -6,6 +6,8 @@ import {
   type ShellEffect,
   type ShellProfile,
 } from "@/lib/taos-agent-shell-api";
+import { PillButton } from "@/components/look";
+import { HEADING } from "./look";
 
 /* ------------------------------------------------------------------ */
 /*  TaosAgentShellTab                                                  */
@@ -39,41 +41,40 @@ export function TaosAgentShellTab() {
 
   if (loadErr) {
     return (
-      <div className="text-xs text-red-400" role="alert">
+      <div className="text-sm text-shell-danger" role="alert">
         Failed to load shell permissions: {loadErr}
       </div>
     );
   }
-  if (!profile) return <div className="text-sm opacity-60">Loading…</div>;
+  if (!profile) return <div className="text-sm text-shell-text/70">Loading…</div>;
 
   function ruleList(effect: ShellEffect, label: string, rules: string[]) {
     const flip: ShellEffect = effect === "allow" ? "deny" : "allow";
     return (
       <section aria-label={label}>
-        <div className="opacity-60 text-sm mb-2">{label}</div>
+        <h3 className={`${HEADING} mb-2`}>{label}</h3>
         {rules.length === 0 ? (
-          <p className="text-xs opacity-50">None.</p>
+          <p className="m-0 text-sm text-shell-text/70">None.</p>
         ) : (
           <ul className="flex flex-col gap-1">
             {rules.map((rule) => (
-              <li key={rule} className="flex items-center gap-2 text-xs">
-                <code className="bg-white/5 px-2 py-0.5 rounded">{rule}</code>
-                <button
+              <li key={rule} className="flex flex-wrap items-center gap-2 text-xs">
+                <code className="rounded-full bg-shell-surface-active px-3 py-1 [overflow-wrap:anywhere]">{rule}</code>
+                <PillButton
                   onClick={() => run(rule, () => setShellRule(rule, flip))}
                   disabled={busy === rule}
-                  aria-label={`${flip === "allow" ? "Allow" : "Deny"} ${rule}`}
-                  className="bg-white/10 hover:bg-white/15 px-2 py-0.5 rounded disabled:opacity-50"
+                  accessibleName={`${flip === "allow" ? "Allow" : "Deny"} ${rule}`}
                 >
                   {flip === "allow" ? "Allow" : "Deny"}
-                </button>
-                <button
+                </PillButton>
+                <PillButton
+                  danger
                   onClick={() => run(rule, () => revokeShellRule(rule))}
                   disabled={busy === rule}
-                  aria-label={`Revoke ${rule}`}
-                  className="opacity-60 hover:opacity-100 disabled:opacity-20"
+                  accessibleName={`Revoke ${rule}`}
                 >
                   Revoke
-                </button>
+                </PillButton>
               </li>
             ))}
           </ul>
@@ -96,17 +97,17 @@ export function TaosAgentShellTab() {
       {ruleList("deny", "Denied commands", profile.deny)}
       {waiting.length > 0 && (
         <section aria-label="Waiting for your answer">
-          <div className="opacity-60 text-sm mb-2">Waiting for your answer</div>
+          <h3 className={`${HEADING} mb-2`}>Waiting for your answer</h3>
           <ul className="flex flex-wrap gap-2">
             {waiting.map((rule) => (
               <li key={rule}>
-                <code className="text-xs bg-white/5 px-2 py-0.5 rounded">{rule}</code>
+                <code className="text-xs rounded-full bg-shell-surface-active px-3 py-1 [overflow-wrap:anywhere]">{rule}</code>
               </li>
             ))}
           </ul>
         </section>
       )}
-      {actionErr && <div className="text-xs text-red-400">{actionErr}</div>}
+      {actionErr && <div className="text-sm text-shell-danger">{actionErr}</div>}
     </div>
   );
 }

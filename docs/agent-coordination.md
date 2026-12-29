@@ -1573,6 +1573,15 @@ lock-feed's node name.
   paired under that name.
 - In `/api/cluster/resources` an `id` may occur twice (two backends without a
   name on one worker). Read the rows by place, not by `id`.
+- A Store install names its target with `target_remote`. The docker and pip
+  backends can only install on the controller today, so a non-local
+  `target_remote` for them is refused with `409` (`reason: target_not_supported`,
+  `error: "<app> can only be installed on this controller for now"`); nothing is
+  installed and the progress entry ends failed with the same message. LXC on a
+  registered incus remote and rkllama installs still place remotely. A
+  manifest's own default target applies only when the request leaves
+  `target_remote` out; an empty string or `null` means this controller. The
+  progress entry follows the answer, also for an app with no manifest.
 
 `GET /api/cluster/this-computer` (any signed-in caller) answers which computer
 the SESSION was signed in on: `{device_id, device_name, is_controller,
@@ -2194,8 +2203,8 @@ therefore indistinguishable from a successful one, and a retry meant minting a
 duplicate request that pushed the agent closer to locking itself out. Agents
 should poll the list route rather than re-requesting a scope they cannot see.
 The desktop Agents app renders each active agent's pending requests inline
-(`PendingScopeRequests` in `desktop/src/apps/agents/RegistryPanel.tsx`, reusing
-the same `ConsentActions` Allow/Deny control the notification renders), so
+(Registry page, `PendingScopeRequests` in
+`desktop/src/apps/agents/registry/PendingScopeRequests.tsx`, reusing the same `ConsentActions` Allow/Deny control the notification renders), so
 approval no longer depends on an ephemeral toast. The Decisions app lists every
 pending scope request the caller may decide (`GET /api/agents/scope-requests?status=pending`)
 in a "Scope requests" section beside access requests (tsk-6ghcrv): each row

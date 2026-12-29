@@ -33,9 +33,11 @@ describe("ArchivedAgentRow (mobile)", () => {
     render(<ArchivedAgentRow entry={entry} onRestore={vi.fn()} onPurge={vi.fn()} />);
     const restore = screen.getByRole("button", { name: /restore/i });
     const del = screen.getByRole("button", { name: /permanently delete/i });
-    expect(restore.className).toContain("h-11");
-    expect(restore.className).toContain("w-11");
-    expect(del.className).toContain("h-11");
-    expect(del.className).toContain("w-11");
+    // 44px high on a phone, and at least 72px wide (a word, not only an icon).
+    expect(restore.className).toContain("max-md:h-11");
+    expect(restore.className).toContain("min-w-[72px]");
+    // 44px high on a phone, and at least 72px wide (a word, not only an icon).
+    expect(del.className).toContain("max-md:h-11");
+    expect(del.className).toContain("min-w-[72px]");
   });
 });

@@ -189,17 +189,17 @@ async function advanceToModelSummary() {
   await waitFor(() => screen.getByRole("button", { name: /openclaw/i }));
   fireEvent.click(screen.getByRole("button", { name: /openclaw/i }));
   fireEvent.click(screen.getByRole("button", { name: /next/i }));
-  await waitFor(() => screen.getByText("Selected Model"));
+  await waitFor(() => screen.getByRole("group", { name: "Selected Model" }));
 }
 
 async function advanceToFailurePolicy() {
   await advanceToModelSummary();
   fireEvent.click(screen.getByRole("button", { name: /next/i })); // → Memory
-  await waitFor(() => screen.getByText("Memory Mode"));
+  await waitFor(() => screen.getByRole("group", { name: "Memory mode" }));
   fireEvent.click(screen.getByRole("button", { name: /next/i })); // → Permissions
   await waitFor(() => screen.getByRole("button", { name: /next/i }));
   fireEvent.click(screen.getByRole("button", { name: /next/i })); // → Failure Policy
-  await waitFor(() => screen.getByText("Worker Failure Policy"));
+  await waitFor(() => screen.getByRole("group", { name: "Worker Failure Policy" }));
 }
 
 describe("DeployWizard — badges withheld when a model source fails (#760)", () => {
@@ -229,7 +229,7 @@ describe("DeployWizard — badges withheld when a model source fails (#760)", ()
     expect(screen.queryByRole("img", { name: "Hosted on gpu-box" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /next/i })); // → Review
-    await waitFor(() => screen.getByText("Review Configuration"));
+    await waitFor(() => screen.getByRole("group", { name: "Review Configuration" }));
     expect(screen.queryByRole("img", { name: "Hosted on gpu-box" })).toBeNull();
   });
 
