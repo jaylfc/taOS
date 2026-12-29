@@ -16,13 +16,13 @@ interface Props {
 }
 
 const CATEGORY_COLORS: Record<string, string> = {
-  search: "bg-blue-500/20 text-blue-400",
-  files: "bg-amber-500/20 text-amber-400",
+  search: "bg-accent/20 text-accent-strong",
+  files: "bg-[var(--color-shell-hue-orange)]/20 text-[var(--color-shell-hue-orange)]",
   code: "bg-slate-500/20 text-slate-400",
   media: "bg-pink-500/20 text-pink-400",
-  browser: "bg-cyan-500/20 text-cyan-400",
-  data: "bg-emerald-500/20 text-emerald-400",
-  comms: "bg-cyan-500/20 text-cyan-400",
+  browser: "bg-accent/20 text-accent-strong",
+  data: "bg-[var(--color-shell-hue-green)]/20 text-[var(--color-shell-hue-green)]",
+  comms: "bg-accent/20 text-accent-strong",
   system: "bg-slate-500/20 text-slate-400",
 };
 
@@ -97,19 +97,19 @@ export function AgentSkillsPanel({ agentId, framework }: Props) {
     return (
       <div
         key={skill.id}
-        className={`flex items-start gap-3 p-3 rounded-xl border border-white/5 bg-white/[0.02] hover:bg-white/[0.04] transition-colors ${isGreyed ? "opacity-40" : ""}`}
+        className={`flex items-start gap-3 p-3 rounded-xl border border-shell-border bg-shell-surface-active hover:bg-shell-surface-active transition-colors ${isGreyed ? "opacity-40" : ""}`}
       >
-        <div className="w-8 h-8 rounded-lg bg-white/5 flex items-center justify-center shrink-0">
+        <div className="w-8 h-8 rounded-lg bg-shell-surface-active flex items-center justify-center shrink-0">
           <Wrench size={14} className="text-shell-text-secondary" />
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-1">
             <span className="text-sm font-medium text-shell-text">{skill.name}</span>
-            <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${CATEGORY_COLORS[skill.category] ?? "bg-white/10 text-white/60"}`}>
+            <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${CATEGORY_COLORS[skill.category] ?? "bg-shell-surface-active text-white/60"}`}>
               {skill.category}
             </span>
             {!isGreyed && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/5 text-white/50">
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-shell-surface-active text-white/50">
                 {level}
               </span>
             )}
@@ -131,7 +131,7 @@ export function AgentSkillsPanel({ agentId, framework }: Props) {
           <button
             onClick={() => toggle(skill, !isEnabled)}
             disabled={isBusy}
-            className={`relative w-10 h-6 rounded-full transition-colors ${isEnabled ? "bg-accent" : "bg-white/10"} disabled:opacity-50`}
+            className={`relative w-10 h-6 rounded-full transition-colors ${isEnabled ? "bg-accent" : "bg-shell-surface-active"} disabled:opacity-50`}
             aria-label={isEnabled ? "Disable skill" : "Enable skill"}
           >
             <div
@@ -148,7 +148,7 @@ export function AgentSkillsPanel({ agentId, framework }: Props) {
       {enabled.length > 0 && (
         <section>
           <h3 className="text-[10px] font-semibold uppercase tracking-wider text-shell-text-tertiary mb-2 flex items-center gap-1.5">
-            <Check size={12} className="text-emerald-400" />
+            <Check size={12} className="text-[var(--color-shell-hue-green)]" />
             Enabled ({enabled.length})
           </h3>
           <div className="flex flex-col gap-2">

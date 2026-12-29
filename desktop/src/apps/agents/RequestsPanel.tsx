@@ -149,7 +149,7 @@ export function RequestsPanel() {
             {[0, 1, 2].map((i) => (
               <div
                 key={i}
-                className="h-16 rounded-lg border border-shell-border bg-white/3 taos-shimmer"
+                className="h-16 rounded-lg border border-shell-border bg-shell-surface taos-shimmer"
               />
             ))}
           </div>
@@ -176,7 +176,7 @@ export function RequestsPanel() {
               return (
                 <li
                   key={req.id}
-                  className="px-4 py-3 hover:bg-white/3 transition-colors"
+                  className="px-4 py-3 hover:bg-shell-surface transition-colors"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex-1 min-w-0">

@@ -159,7 +159,7 @@ export function FrameworkTab(
     finally { setSubmitting(false); setConfirming(false); }
   }
 
-  if (err) return <div className="p-4 text-sm text-red-400">Error: {err}</div>;
+  if (err) return <div className="p-4 text-sm text-[var(--color-shell-hue-red)]">Error: {err}</div>;
   if (!state) return <div className="p-4 text-sm opacity-60">Loading…</div>;
 
   return (
@@ -173,12 +173,12 @@ export function FrameworkTab(
         <button
           onClick={openPicker}
           aria-label="Change model"
-          className="bg-white/10 hover:bg-white/15 px-2.5 py-1 rounded text-xs"
+          className="bg-shell-surface-active hover:bg-shell-surface-active px-2.5 py-1 rounded text-xs"
         >
           Change model
         </button>
       </div>
-      {modelErr && <div className="text-xs text-red-400">{modelErr}</div>}
+      {modelErr && <div className="text-xs text-[var(--color-shell-hue-red)]">{modelErr}</div>}
 
       {/* Permitted models — the set of models this agent is allowed to use. */}
       {permittedLoaded && (
@@ -188,7 +188,7 @@ export function FrameworkTab(
             <button
               onClick={openAddPicker}
               aria-label="Add permitted model"
-              className="bg-white/10 hover:bg-white/15 px-2.5 py-1 rounded text-xs"
+              className="bg-shell-surface-active hover:bg-shell-surface-active px-2.5 py-1 rounded text-xs"
             >
               + Add
             </button>
@@ -203,12 +203,12 @@ export function FrameworkTab(
                 return (
                   <li
                     key={m}
-                    className="flex items-center gap-1.5 bg-white/10 rounded px-2 py-0.5 text-xs"
+                    className="flex items-center gap-1.5 bg-shell-surface-active rounded px-2 py-0.5 text-xs"
                   >
                     <code>{m}</code>
                     {isCurrent && (
                       <span
-                        className="bg-blue-600/50 text-blue-200 px-1.5 py-0.5 rounded text-[10px] leading-none"
+                        className="bg-accent/50 text-blue-200 px-1.5 py-0.5 rounded text-[10px] leading-none"
                         aria-label="current primary model"
                       >
                         current
@@ -229,7 +229,7 @@ export function FrameworkTab(
           )}
 
           {permittedErr && (
-            <div className="text-xs text-red-400 mt-2">{permittedErr}</div>
+            <div className="text-xs text-[var(--color-shell-hue-red)] mt-2">{permittedErr}</div>
           )}
 
           {draftDirty && (
@@ -238,7 +238,7 @@ export function FrameworkTab(
               disabled={permittedSaving}
               aria-label="Save permitted models"
               aria-busy={permittedSaving}
-              className="mt-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-3 py-1.5 rounded text-xs"
+              className="mt-2 bg-accent text-on-accent hover:bg-accent/90 disabled:opacity-50 px-3 py-1.5 rounded text-xs"
             >
               {permittedSaving ? "Saving…" : "Save"}
             </button>
@@ -260,20 +260,20 @@ export function FrameworkTab(
 
       {state.update_available && state.update_status === "idle" && (
         <div className="flex items-center gap-2">
-          <span className="bg-yellow-700/30 text-yellow-200 px-2 py-0.5 rounded text-xs">Update available</span>
+          <span className="bg-yellow-700/30 text-[var(--color-shell-hue-orange)] px-2 py-0.5 rounded text-xs">Update available</span>
           <button onClick={() => setConfirming(true)} disabled={submitting}
-                  className="bg-blue-600 px-3 py-1.5 rounded text-sm">
+                  className="bg-accent text-on-accent px-3 py-1.5 rounded text-sm">
             Update Framework
           </button>
         </div>
       )}
 
       {!state.update_available && state.update_status === "idle" && state.latest && (
-        <div className="text-sm text-green-400">✓ You're on the latest version</div>
+        <div className="text-sm text-[var(--color-shell-hue-green)]">✓ You're on the latest version</div>
       )}
 
       {state.update_status === "updating" && (
-        <div className="bg-white/5 border border-white/10 rounded px-3 py-2 text-sm">
+        <div className="bg-shell-surface-active border border-shell-border rounded px-3 py-2 text-sm">
           Updating {state.framework}… started {elapsed}s ago.
         </div>
       )}
@@ -289,14 +289,14 @@ export function FrameworkTab(
 
       {confirming && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
-          <div className="bg-shell-bg border border-white/10 rounded p-4 max-w-sm">
+          <div className="bg-shell-bg border border-shell-border rounded p-4 max-w-sm">
             <p className="text-sm mb-3">
               Update {agent.name}'s {state.framework} to <code>{state.latest?.tag ?? "latest"}</code>?
               The agent will go offline for up to 2 minutes. Messages will queue.
             </p>
             <div className="flex justify-end gap-2">
               <button onClick={() => setConfirming(false)} className="opacity-60 text-sm">Cancel</button>
-              <button onClick={doUpdate} disabled={submitting} className="bg-blue-600 px-3 py-1.5 rounded text-sm">
+              <button onClick={doUpdate} disabled={submitting} className="bg-accent text-on-accent px-3 py-1.5 rounded text-sm">
                 {submitting ? "Starting…" : "Update"}
               </button>
             </div>

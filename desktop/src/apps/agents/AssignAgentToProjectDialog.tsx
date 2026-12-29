@@ -281,7 +281,7 @@ export function AssignAgentToProjectDialog({
                 disabled={
                   submitting || !selectedProjectId || loadingProjects || heldLoading || !!heldErr
                 }
-                className="px-3 py-1 bg-blue-600 rounded text-sm disabled:opacity-50"
+                className="px-3 py-1 bg-accent text-on-accent rounded text-sm disabled:opacity-50"
               >
                 {submitting ? "Assigning…" : "Assign to project"}
               </button>

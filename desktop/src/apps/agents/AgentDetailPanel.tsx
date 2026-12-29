@@ -77,6 +77,7 @@ export function AgentDetailPanel({
         <PillTabs
           id="agent"
           label="Agent detail tabs"
+          className="md:rounded-[20px] md:[&_[role=tablist]]:flex-wrap"
           tabs={all ? TABS.map((t) => ({ ...t, panelId: "agent-panel" })) : [TABS[0]]}
           active={current}
           onSelect={(id) => onTab(id as DetailTab)}

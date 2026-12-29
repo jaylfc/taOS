@@ -92,7 +92,7 @@ export function BundleStep({ bundle, setBundle }: { bundle: File | null; setBund
                 className={`flex flex-col items-center justify-center gap-2 px-4 py-8 rounded-lg border border-dashed text-center cursor-pointer transition-colors ${
                   dragging
                     ? "border-accent bg-accent/10"
-                    : "border-white/15 bg-shell-bg-deep hover:bg-shell-surface-active"
+                    : "border-shell-border-strong bg-shell-bg-deep hover:bg-shell-surface-active"
                 }`}
               >
                 <Upload size={22} className="text-shell-text-tertiary" />

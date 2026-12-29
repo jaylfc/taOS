@@ -99,7 +99,7 @@ export function PermissionsTab({ agent, onUpdated }: PermissionsTabProps) {
   };
 
   const selectCls =
-    "border border-white/10 rounded bg-shell-bg px-2 py-1 text-sm text-shell-text-secondary focus:outline-none focus:ring-1 focus:ring-white/20 disabled:opacity-50";
+    "border border-shell-border rounded bg-shell-bg px-2 py-1 text-sm text-shell-text-secondary focus:outline-none focus:ring-1 focus:ring-accent disabled:opacity-50";
 
   const field = (
     label: string,
@@ -154,8 +154,8 @@ export function PermissionsTab({ agent, onUpdated }: PermissionsTabProps) {
         <Button variant="outline" size="sm" onClick={save} disabled={saving}>
           {saving ? "Saving…" : "Save permissions"}
         </Button>
-        {saved && <span className="text-xs text-emerald-400">Saved</span>}
-        {error && <span role="alert" className="text-xs text-red-400">{error}</span>}
+        {saved && <span className="text-xs text-[var(--color-shell-hue-green)]">Saved</span>}
+        {error && <span role="alert" className="text-xs text-[var(--color-shell-hue-red)]">{error}</span>}
       </div>
     </div>
   );

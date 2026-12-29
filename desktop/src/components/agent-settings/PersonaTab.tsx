@@ -74,7 +74,7 @@ export function PersonaTab({ agent, onUpdated }: PersonaTabProps) {
         <span className="text-xs uppercase opacity-60">{sourceLabel}</span>
         <button
           onClick={() => setShowPicker(true)}
-          className="text-xs px-2 py-1 rounded border border-white/10 hover:bg-white/5 transition-colors"
+          className="text-xs px-2 py-1 rounded border border-shell-border hover:bg-shell-surface-active transition-colors"
         >
           Swap persona…
         </button>
@@ -85,7 +85,7 @@ export function PersonaTab({ agent, onUpdated }: PersonaTabProps) {
           value={soul}
           onChange={(e) => setSoul(e.target.value)}
           rows={10}
-          className="border border-white/10 rounded bg-shell-bg px-2 py-1 font-mono text-xs text-shell-text-secondary resize-none focus:outline-none focus:ring-1 focus:ring-white/20"
+          className="border border-shell-border rounded bg-shell-bg px-2 py-1 font-mono text-xs text-shell-text-secondary resize-none focus:outline-none focus:ring-1 focus:ring-accent"
           aria-label="Agent soul (identity)"
         />
       </label>
@@ -95,14 +95,14 @@ export function PersonaTab({ agent, onUpdated }: PersonaTabProps) {
           value={agentMd}
           onChange={(e) => setAgentMd(e.target.value)}
           rows={8}
-          className="border border-white/10 rounded bg-shell-bg px-2 py-1 font-mono text-xs text-shell-text-secondary resize-none focus:outline-none focus:ring-1 focus:ring-white/20"
+          className="border border-shell-border rounded bg-shell-bg px-2 py-1 font-mono text-xs text-shell-text-secondary resize-none focus:outline-none focus:ring-1 focus:ring-accent"
           aria-label="Agent operational rules"
         />
       </label>
       <button
         disabled={saving}
         onClick={save}
-        className="self-end bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-3 py-1.5 rounded text-sm text-white transition-colors"
+        className="self-end bg-accent text-on-accent hover:bg-accent/90 disabled:opacity-50 px-3 py-1.5 rounded text-sm transition-colors"
       >
         {saving ? "Saving…" : "Save"}
       </button>
@@ -114,7 +114,7 @@ export function PersonaTab({ agent, onUpdated }: PersonaTabProps) {
           onClick={() => { setPendingSelection(null); setShowPicker(false); }}
         >
           <div
-            className="bg-shell-bg border border-white/10 rounded-lg p-4 w-[480px] max-h-[80vh] overflow-auto flex flex-col gap-3"
+            className="bg-shell-bg border border-shell-border rounded-lg p-4 w-[480px] max-h-[80vh] overflow-auto flex flex-col gap-3"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
@@ -139,7 +139,7 @@ export function PersonaTab({ agent, onUpdated }: PersonaTabProps) {
           onClick={() => setPendingSelection(null)}
         >
           <div
-            className="bg-shell-bg border border-white/10 rounded-lg p-5 w-[360px] flex flex-col gap-4"
+            className="bg-shell-bg border border-shell-border rounded-lg p-5 w-[360px] flex flex-col gap-4"
             onClick={(e) => e.stopPropagation()}
           >
             <p className="text-sm">
@@ -148,13 +148,13 @@ export function PersonaTab({ agent, onUpdated }: PersonaTabProps) {
             <div className="flex justify-end gap-2">
               <button
                 onClick={() => setPendingSelection(null)}
-                className="text-xs px-3 py-1.5 rounded border border-white/10 hover:bg-white/5 transition-colors"
+                className="text-xs px-3 py-1.5 rounded border border-shell-border hover:bg-shell-surface-active transition-colors"
               >
                 Cancel
               </button>
               <button
                 onClick={confirmSwap}
-                className="text-xs px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white transition-colors"
+                className="text-xs px-3 py-1.5 rounded bg-accent text-on-accent hover:bg-accent/90 transition-colors"
               >
                 Confirm
               </button>

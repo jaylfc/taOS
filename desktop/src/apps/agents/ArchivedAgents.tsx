@@ -1,6 +1,5 @@
 import { useState } from "react";
-import { Trash2, RotateCcw, ChevronRight, Archive } from "lucide-react";
-import { resolveAgentEmoji } from "@/lib/agent-emoji";
+import { Bot, Trash2, RotateCcw, ChevronRight, Archive } from "lucide-react";
 import { Avatar, PillButton, useMenu } from "@/components/look";
 import { agentPicture } from "./agent-picture";
 import { CARD, QUIET_TEXT } from "./look";
@@ -40,7 +39,6 @@ export function ArchivedAgentRow({
   onPurge: (id: string, name: string) => void;
 }) {
   const displayName = entry.original?.display_name || entry.original?.name || entry.archived_slug;
-  const emoji = resolveAgentEmoji(entry.original?.emoji, entry.original?.framework);
   const model = entry.original?.model;
   const menu = useMenu(() => [
     { label: "Restore", action: () => onRestore(entry.id, displayName) },
@@ -50,7 +48,7 @@ export function ArchivedAgentRow({
   return (
     <div {...menu.bind} className={`${CARD} flex min-w-0 flex-wrap items-center gap-3 px-4 py-3`}>
       <div className="flex min-w-0 flex-[1_1_16rem] items-center gap-3">
-        <Avatar id={entry.archived_slug} size={40} color={entry.original?.color || "#6b7280"} picture={agentPicture(emoji, entry.original?.framework)} />
+        <Avatar id={entry.archived_slug} size={40} color={entry.original?.color || "#6b7280"} icon={Bot} picture={agentPicture(entry.original?.emoji)} />
         <div className="min-w-0">
           <p className="m-0 truncate text-[15px] font-semibold">{displayName}</p>
           <p className={`m-0 truncate text-xs ${QUIET_TEXT}`}>

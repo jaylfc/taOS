@@ -1,3 +1,4 @@
+import { Bot } from "lucide-react";
 import { PersonRow, avatarColor, useMenu } from "@/components/look";
 import type { MenuItem } from "@/components/ContextMenu";
 import { type Agent, type DiskState } from "./types";
@@ -34,7 +35,8 @@ export function AgentListRow({
         labels={framework ? [{ text: framework, tone: avatarColor(framework) }] : []}
         problem={state === "error" || diskState?.state === "hard"}
         color={agent.color}
-        picture={agentPicture(agent.emoji, agent.framework)}
+        icon={Bot}
+        picture={agentPicture(agent.emoji)}
         title={agent.model ? `${agentName(agent)}, ${agent.model}` : agentName(agent)}
         selected={selected}
         onClick={onOpen}

@@ -3,7 +3,6 @@ import { Bot } from "lucide-react";
 import { GroupHeader, PersonRow, PillButton, useMenu } from "@/components/look";
 import { type Agent } from "./types";
 import { agentName } from "./agent-state";
-import { agentPicture } from "./agent-picture";
 import { agentMenu, type AgentActions } from "./agent-menu";
 import { AgentListRow } from "./AgentListRow";
 import type { AgentsData } from "./use-agents-data";
@@ -63,7 +62,7 @@ export function AgentRows({
             name="taOS Agent"
             status="Running · system agent"
             color="#06b6d4"
-            picture={agentPicture("🤖", "opencode")}
+            icon={Bot}
             title={taosModel ? `taOS Agent, ${taosModel}` : "taOS Agent"}
             selected={taosSelected}
             onClick={onTaos}

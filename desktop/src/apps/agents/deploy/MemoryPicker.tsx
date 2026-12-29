@@ -114,7 +114,7 @@ export function MemoryPicker({
                   type="checkbox"
                   checked={memorySkipModels}
                   onChange={e => setMemorySkipModels(e.target.checked)}
-                  className="rounded border-white/20 bg-shell-bg-deep"
+                  className="rounded border-shell-border-strong bg-shell-bg-deep"
                 />
                 Skip model downloads (defer to first memory use)
               </label>

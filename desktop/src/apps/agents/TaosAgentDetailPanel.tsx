@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { X } from "lucide-react";
+import { Bot, X } from "lucide-react";
 import { ModelPickerModal } from "@/components/ModelPickerModal";
 import { Avatar, PillTabs, RoundButton } from "@/components/look";
 import { TaosAgentShellTab } from "./TaosAgentShellTab";
@@ -7,7 +7,6 @@ import { TaosAgentActivity } from "./TaosAgentActivity";
 import { useTaosAgent } from "./taos/use-taos-agent";
 import { SettingsTab } from "./taos/SettingsTab";
 import { PersonaPane } from "./taos/PersonaPane";
-import { agentPicture } from "./agent-picture";
 import { COLUMN, QUIET_TEXT } from "./look";
 
 type TaosDetailTab = "settings" | "persona" | "activity" | "shell";
@@ -32,7 +31,7 @@ export function TaosAgentDetailPanel({ onClose, fullHeight = false }: { onClose:
     <div className={`flex min-h-0 flex-col overflow-auto px-6 py-5 max-md:px-4 ${fullHeight ? "h-full" : "h-[22rem]"}`}>
       <div className={`${COLUMN} flex min-h-full flex-col gap-4`}>
         <header className="flex items-center gap-4">
-          <Avatar id="taos-agent" size={64} color="#06b6d4" picture={agentPicture("🤖", "opencode")} />
+          <Avatar id="taos-agent" size={64} color="#06b6d4" icon={Bot} />
           <div className="min-w-0 flex-1">
             <h2 className="m-0 truncate text-2xl font-bold leading-8 max-md:text-[22px]">taOS Agent</h2>
             <p aria-label="System agent" className={`m-0 text-sm ${QUIET_TEXT}`}>Running, built into taOS</p>

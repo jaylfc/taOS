@@ -27,7 +27,7 @@ export function WizardFrame({
   children: ReactNode;
 }) {
   return (
-    <Dialog title={title} onClose={onClose} busy={busy} actions={actions} className="h-[44rem] w-[34rem]">
+    <Dialog title={title} onClose={onClose} busy={busy} actions={actions} className="w-[34rem]">
       <div className="flex shrink-0 items-center gap-3">
         <ol aria-label="Steps" className="m-0 flex min-w-0 flex-1 list-none items-center gap-1.5 p-0">
           {steps.map((label, i) => (
@@ -47,7 +47,7 @@ export function WizardFrame({
       <p className={`m-0 shrink-0 text-xs font-semibold ${QUIET_TEXT}`}>
         Step {step + 1} of {steps.length}: {steps[step]}
       </p>
-      <div className="min-h-0 flex-1">{children}</div>
+      <div className="min-h-[22rem]">{children}</div>
       {error && (
         <div className="flex shrink-0 items-start justify-between gap-2">
           <p role="alert" className={`m-0 min-w-0 text-sm [overflow-wrap:anywhere] ${DANGER_TEXT}`}>{error}</p>

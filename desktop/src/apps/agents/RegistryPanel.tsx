@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PillButton } from "@/components/look";
 import { ChevronRight, ShieldCheck, RefreshCw, Archive } from "lucide-react";
 import { AssignAgentToProjectDialog } from "./AssignAgentToProjectDialog";
 import { AgentGrantsPanel } from "./AgentGrantsPanel";
@@ -221,14 +222,13 @@ export function RegistryPanel({ page = false }: { page?: boolean } = {}) {
         />
       )}
       {isAdmin && (
-        <button
-          type="button"
+        <PillButton
+          className="mt-2"
           onClick={() => setInvitePickerOpen(true)}
-          className="mt-2 px-3 py-1 text-xs bg-accent text-on-accent rounded hover:bg-accent/90 transition-colors"
-          aria-label="Invite external agent"
+          accessibleName="Invite external agent"
         >
           Invite external agent
-        </button>
+        </PillButton>
       )}
     </section>
   );

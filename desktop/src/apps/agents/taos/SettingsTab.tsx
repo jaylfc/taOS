@@ -94,7 +94,7 @@ export function SettingsTab({ t }: { t: TaosAgentState }) {
                       disabled={permittedSaving}
                       aria-label="Save taOS Agent permitted models"
                       aria-busy={permittedSaving}
-                      className="mt-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-3 py-1.5 rounded text-xs"
+                      className="mt-2 bg-accent text-on-accent hover:bg-accent/90 disabled:opacity-50 px-3 py-1.5 rounded text-xs"
                     >
                       {permittedSaving ? "Saving…" : "Save"}
                     </button>

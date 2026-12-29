@@ -71,7 +71,7 @@ export function MemoryTab({ agent, onUpdated }: MemoryTabProps) {
           <select
             value={plugin}
             onChange={(e) => changePlugin(e.target.value)}
-            className="border border-white/10 rounded bg-shell-bg px-2 py-1 text-sm text-shell-text-secondary focus:outline-none focus:ring-1 focus:ring-white/20"
+            className="border border-shell-border rounded bg-shell-bg px-2 py-1 text-sm text-shell-text-secondary focus:outline-none focus:ring-1 focus:ring-accent"
             aria-label="Memory plugin"
           >
             <option value="taosmd">taOSmd (built-in)</option>
@@ -79,7 +79,7 @@ export function MemoryTab({ agent, onUpdated }: MemoryTabProps) {
           </select>
           <a
             href="#store?category=memory"
-            className="text-blue-400 text-sm hover:text-blue-300 transition-colors"
+            className="text-accent-strong text-sm hover:text-accent-strong transition-colors"
           >
             Get more plugins →
           </a>
@@ -112,7 +112,7 @@ export function MemoryTab({ agent, onUpdated }: MemoryTabProps) {
 
       {/* Librarian controls */}
       {plugin === "taosmd" && librarian && (
-        <section className="border-t border-white/5 pt-4 flex flex-col gap-3">
+        <section className="border-t border-shell-border pt-4 flex flex-col gap-3">
           <div className="text-xs uppercase opacity-60">Librarian</div>
 
           <label className="flex items-center justify-between text-sm">
@@ -127,13 +127,13 @@ export function MemoryTab({ agent, onUpdated }: MemoryTabProps) {
 
           <button
             onClick={() => setAdvanced((a) => !a)}
-            className="self-start text-sm text-blue-400 hover:text-blue-300 transition-colors"
+            className="self-start text-sm text-accent-strong hover:text-accent-strong transition-colors"
           >
             {advanced ? "Hide advanced" : "Show advanced…"}
           </button>
 
           {advanced && (
-            <div className="flex flex-col gap-2 pl-4 border-l border-white/10">
+            <div className="flex flex-col gap-2 pl-4 border-l border-shell-border">
               {Object.entries(librarian.tasks || {}).map(([task, enabled]) => (
                 <label
                   key={task}
@@ -156,7 +156,7 @@ export function MemoryTab({ agent, onUpdated }: MemoryTabProps) {
                 <select
                   value={librarian.fanout?.default || "low"}
                   onChange={(e) => patchLib({ fanout: e.target.value })}
-                  className="border border-white/10 rounded bg-shell-bg px-2 py-1 text-sm text-shell-text-secondary focus:outline-none focus:ring-1 focus:ring-white/20"
+                  className="border border-shell-border rounded bg-shell-bg px-2 py-1 text-sm text-shell-text-secondary focus:outline-none focus:ring-1 focus:ring-accent"
                   aria-label="Librarian fanout level"
                 >
                   {["off", "low", "med", "high"].map((l) => (

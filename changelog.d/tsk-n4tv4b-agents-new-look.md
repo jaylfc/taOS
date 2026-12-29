@@ -1,0 +1,11 @@
+### Changed
+
+- The web Agents app has the new look. Your agents are a list at the side, each row saying in words how the agent is (Running, Paused, Stopped, Error) and which machine it is on. Choosing one opens its page: a header with Message, Start, Resume, Pause, Restart and Stop, and tabs for Overview, Logs, Traces, Persona, Memory, Framework, Permissions, Skills, Messages and Shortcuts. On a phone the list and the page are two full screens.
+- Registry, Archived, Base images and Requests are pages of their own, reached from under the list, where Import an existing agent also lives. Their icon-only buttons now carry words.
+- Right-click or long-press an agent, a registry entry, an archived agent or a base image for everything that can be done with it.
+- Archive, restore, permanent delete, stop, restart, revoke a grant and prune a base image are asked in the app's own dialog instead of the browser's. The dialog stays open while the request runs and shows the reason when the server refuses.
+- The deploy and import dialogs hold the keyboard focus, and stay open while an agent is being created. Escape closes an open model picker first.
+
+### Fixed
+
+- When the agent list cannot be read the app now says so and offers Try again, and keeps the list it had, instead of looking as if you had no agents.

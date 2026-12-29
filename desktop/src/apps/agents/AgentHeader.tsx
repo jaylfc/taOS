@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { MessageSquare, MoreHorizontal, Pause, Play, RotateCw, Square } from "lucide-react";
+import { Bot, MessageSquare, MoreHorizontal, Pause, Play, RotateCw, Square } from "lucide-react";
 import { Avatar, PillButton, RoundButton } from "@/components/look";
 import { ContextMenu, type MenuItem } from "@/components/ContextMenu";
 import { LatestVersion } from "@/lib/framework-api";
@@ -51,7 +51,7 @@ export function AgentHeader({
   return (
     <header className="flex flex-wrap items-center gap-x-4 gap-y-3">
       <div className="flex min-w-0 flex-[1_1_18rem] items-center gap-4">
-        <Avatar id={n} size={64} color={agent.color} picture={agentPicture(agent.emoji, agent.framework)} />
+        <Avatar id={n} size={64} color={agent.color} icon={Bot} picture={agentPicture(agent.emoji)} />
         <div className="min-w-0">
           <h2 className="m-0 truncate text-2xl font-bold leading-8 max-md:text-[22px]" title={agentName(agent)}>
             {agentName(agent)}

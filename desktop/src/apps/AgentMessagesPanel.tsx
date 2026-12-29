@@ -80,7 +80,7 @@ function PreBlock({ content, label }: { content: unknown; label: string }) {
           {copied ? <Check size={10} /> : <Copy size={10} />}
         </button>
       </div>
-      <pre className="text-[10px] text-shell-text-secondary p-2 rounded bg-shell-bg-deep border border-white/5 overflow-x-auto select-text whitespace-pre-wrap break-all">
+      <pre className="text-[10px] text-shell-text-secondary p-2 rounded bg-shell-bg-deep border border-shell-border overflow-x-auto select-text whitespace-pre-wrap break-all">
         {text}
       </pre>
     </div>
@@ -201,7 +201,7 @@ export function AgentMessagesPanel({ agentName }: Props) {
                     <p className="text-[10px] text-shell-text-tertiary uppercase tracking-wide mb-0.5">
                       Reasoning
                     </p>
-                    <p className="text-xs text-shell-text-secondary pl-2 border-l border-white/10 whitespace-pre-wrap select-text">
+                    <p className="text-xs text-shell-text-secondary pl-2 border-l border-shell-border whitespace-pre-wrap select-text">
                       {msg.reasoning}
                     </p>
                   </div>
@@ -221,7 +221,7 @@ export function AgentMessagesPanel({ agentName }: Props) {
       </div>
 
       {/* Send form */}
-      <div className="border-t border-white/10 p-3 space-y-2 bg-shell-surface/30 shrink-0">
+      <div className="border-t border-shell-border p-3 space-y-2 bg-shell-surface/30 shrink-0">
         <div className="flex gap-2">
           <div className="flex-1">
             <Label htmlFor="from-agent" className="text-[10px] mb-0.5 block">

@@ -219,7 +219,7 @@ export function InviteExternalAgentPicker({
             <button
               type="submit"
               disabled={submitting}
-              className="px-3 py-1 bg-blue-600 rounded text-sm disabled:opacity-50"
+              className="px-3 py-1 bg-accent text-on-accent rounded text-sm disabled:opacity-50"
             >
               {selected ? "Continue" : submitting ? "Creating…" : "Create invite"}
             </button>

@@ -23,7 +23,7 @@ export function PersonaPane({ t }: { t: TaosAgentState }) {
                     rows={10}
                     aria-label="taOS Agent persona — system-prompt override"
                     placeholder="Leave empty to use the built-in manual as the system prompt."
-                    className="border border-shell-border rounded bg-shell-bg px-2 py-1 font-mono text-xs text-shell-text-secondary resize-none focus:outline-none focus:ring-1 focus:ring-white/20"
+                    className="border border-shell-border rounded bg-shell-bg px-2 py-1 font-mono text-xs text-shell-text-secondary resize-none focus:outline-none focus:ring-1 focus:ring-accent"
                   />
                 </label>
                 {personaErr && <div className="text-xs text-[var(--color-shell-hue-red)]">{personaErr}</div>}
@@ -33,7 +33,7 @@ export function PersonaPane({ t }: { t: TaosAgentState }) {
                     disabled={personaSaving}
                     aria-label="Save taOS Agent persona"
                     aria-busy={personaSaving}
-                    className="self-end bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-3 py-1.5 rounded text-sm text-white transition-colors"
+                    className="self-end bg-accent text-on-accent hover:bg-accent/90 disabled:opacity-50 px-3 py-1.5 rounded text-sm transition-colors"
                   >
                     {personaSaving ? "Saving…" : "Save"}
                   </button>
