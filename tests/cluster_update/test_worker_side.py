@@ -2,11 +2,19 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 
 import pytest
 
 import tinyagentos.worker.self_update as su
 from tinyagentos.worker.agent import WorkerAgent
+
+
+def _git(cwd, *args: str) -> str:
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args], cwd=cwd,
+                          check=True, capture_output=True, text=True).stdout.strip()
+
 
 pytestmark = pytest.mark.asyncio
 
@@ -103,6 +111,32 @@ async def test_exactly_the_commit_is_checked_out(repo, monkeypatch):
     done = await su.pull_update("master", repo.target)
     assert done["ok"], done
     assert repo.head() == repo.target != newest
+    # on its branch, not detached: the next update starts from there
+    assert _git(repo.checkout, "rev-parse", "--abbrev-ref", "HEAD") == "master"
+
+
+async def test_a_branch_with_a_slash_in_its_name(repo, tmp_path, monkeypatch):
+    """The part before the slash is not the name of a remote."""
+    from tinyagentos.worker import update_requests
+
+    _git(repo.remote, "checkout", "-q", "-b", "feat/new", repo.target)
+    wanted = repo.commit("on the feature branch")
+    monkeypatch.setattr(su, "_repo_dir", lambda: repo.checkout)
+    assert update_requests.accept(tmp_path, {"id": "p:1:1", "commit": wanted, "branch": "feat/new"})
+    trigger = json.loads((tmp_path / "update-trigger.json").read_text())
+    done = await su.pull_update(trigger["target_ref"], trigger["commit"])
+    assert done["ok"], done
+    assert repo.head() == wanted
+    assert _git(repo.checkout, "rev-parse", "--abbrev-ref", "HEAD") == "feat/new"
+
+
+async def test_the_worker_needs_nothing_of_the_controller():
+    """A worker installs the worker extra only: the plan's own code stays out of it."""
+    code = ("import sys, tinyagentos.worker.update_requests\n"
+            "print([m for m in sys.modules if m.split('.')[0] in ('fastapi', 'aiosqlite')"
+            " or m.startswith('tinyagentos.cluster_update.') and not m.endswith('.machine')])")
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == "[]"
 
 
 async def test_a_worker_never_goes_backwards(repo, monkeypatch):

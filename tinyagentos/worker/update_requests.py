@@ -85,7 +85,7 @@ def accept(state_dir: Path, order) -> bool:
         {"id": ident, "commit": commit, "branch": branch, "state": ACCEPTED, "reason": ""}))
     # graceful false: the controller sends the order only when no work is left.
     atomic_write_text(state_dir / TRIGGER_FILE, json.dumps(
-        {"target_ref": branch, "commit": commit, "graceful": False, "requested_by": "controller"}))
+        {"target_ref": f"origin/{branch}", "commit": commit, "graceful": False, "requested_by": "controller"}))
     logger.info("update order %s taken: %s", ident, commit[:12])
     return True
 

@@ -2426,8 +2426,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.cluster_pairing = cluster_pairing_store
     from tinyagentos.cluster.service_registry import init_cluster_services
     cluster_service_store = init_cluster_services(app, data_dir, config.server)
-    from tinyagentos.cluster_update.wiring import init_cluster_updates, start_cluster_updates
-    cluster_update_store = init_cluster_updates(app, data_dir)  # a ClusterUpdateStore
+    from tinyagentos.cluster_update.wiring import ClusterUpdateStore, init_cluster_updates, start_cluster_updates
+    cluster_update_store: ClusterUpdateStore = init_cluster_updates(app, data_dir)
     app.state.ble_pairing = ble_pairing_manager
     app.state.capability_map = capability_map_store
     app.state.council_roles = council_role_registry
