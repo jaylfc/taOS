@@ -13,6 +13,8 @@
 #include "menuhost.h"
 #include "pluginfaces.h"
 #include "theme.h"
+#include <algorithm>
+#include <functional>
 
 class TestAudioMenu : public QObject {
     Q_OBJECT
@@ -47,12 +49,32 @@ class TestAudioMenu : public QObject {
         for (QQuickItem *i : all()) if (i->objectName() == name && i->isVisible()) out << i;
         return out;
     }
-    void click(QQuickItem *i) {
-        QVERIFY(i);
-        QVERIFY(i->isVisible());
-        const QPointF c = i->mapToScene(QPointF(i->width() / 2, i->height() / 2));
-        QTest::mouseClick(view.get(), Qt::LeftButton, {}, c.toPoint());
+    // The item a press at this point would reach: the topmost one that takes the left button.
+    static QQuickItem *pressTarget(QQuickItem *i, const QPointF &scene) {
+        if (!i->isVisible() || !i->isEnabled() || (i->clip() && !i->contains(i->mapFromScene(scene)))) return nullptr;
+        QList<QQuickItem *> kids = i->childItems();
+        std::stable_sort(kids.begin(), kids.end(), [](QQuickItem *a, QQuickItem *b) { return a->z() < b->z(); });
+        for (auto k = kids.crbegin(); k != kids.crend(); ++k) if (QQuickItem *hit = pressTarget(*k, scene)) return hit;
+        return i->acceptedMouseButtons().testFlag(Qt::LeftButton) && i->contains(i->mapFromScene(scene)) ? i : nullptr;
     }
+    // Clicks an item as a person would: laid out, at rest, and with nothing on top of it. A row that has just
+    // been added lies over its neighbour until the next frame puts it in place, and would take the click.
+    void click(const std::function<QQuickItem *()> &find) {
+        QPointF last(-1, -1);
+        QTRY_VERIFY_WITH_TIMEOUT([&] {
+            view->grabWindow();  // runs the layout that is still waiting for a frame
+            QQuickItem *i = find();
+            const bool shown = i && i->isVisible();
+            const QPointF now = shown ? i->mapToScene(QPointF(i->width() / 2, i->height() / 2)) : QPointF(-1, -1);
+            const bool still = shown && now == last;
+            last = now;
+            if (!still) return false;
+            QQuickItem *hit = pressTarget(view->rootObject(), now);
+            return hit && (hit == i || i->isAncestorOf(hit));
+        }(), 15000);
+        QTest::mouseClick(view.get(), Qt::LeftButton, {}, last.toPoint());
+    }
+    void click(const QString &name) { click([this, name] { return item(name); }); }
 
 private slots:
     void initTestCase() {
@@ -146,18 +168,18 @@ private slots:
         QTest::qWait(200);
         QVERIFY(!bz->called(AM + ".RegisterAgent"));
         QVERIFY(!bt->discovering());
-        click(item("btPairNew"));
+        click(QStringLiteral("btPairNew"));
         QTRY_VERIFY_WITH_TIMEOUT(bz->called(AM + ".RegisterAgent"), 15000);
         QTRY_VERIFY(bt->discovering());
         QTRY_COMPARE(items("btNearby").size(), 1);
         QCOMPARE(items("btNearby").first()->property("title").toString(), QStringLiteral("Speaker"));
-        click(item("btPairDone"));
+        click(QStringLiteral("btPairDone"));
         QTRY_VERIFY(!bt->discovering());
         QTRY_VERIFY(bz->called(AM + ".UnregisterAgent"));
     }
     // A question while pairing: the safe answer has the focus, so Return never pairs by accident.
     void requestFocusesCancel() {
-        click(item("btPairNew"));
+        click(QStringLiteral("btPairNew"));
         QTRY_VERIFY_WITH_TIMEOUT(bz->count(AM + ".RegisterAgent") >= 2, 15000);
         QQuickItem *card = item("btRequest");
         QVERIFY(card);
@@ -170,17 +192,18 @@ private slots:
         QTRY_VERIFY(answer.isFinished());
         QVERIFY(answer.isError());  // refused
         QTRY_VERIFY(!card->isVisible());
-        click(item("btPairDone"));
+        click(QStringLiteral("btPairDone"));
         QTRY_VERIFY(!bt->discovering());
     }
     void connectsADevice() {
-        QQuickItem *row = nullptr;
-        for (QQuickItem *i : items("btDevice")) if (i->property("title").toString() == "Studio Headphones") row = i;
-        click(row);
+        click([this]() -> QQuickItem * {
+            for (QQuickItem *i : items("btDevice")) if (i->property("title").toString() == "Studio Headphones") return i;
+            return nullptr;
+        });
         QTRY_VERIFY(bz->objs[HCI + "/dev_02"][DV]["Connected"].toBool());
     }
     void closingTheMenuLetsGoOfTheAgent() {
-        click(item("btPairNew"));
+        click(QStringLiteral("btPairNew"));
         QTRY_VERIFY(bt->discovering());
         const int before = bz->count(AM + ".UnregisterAgent");
         host->setOpen(false, QStringLiteral("audio"));
