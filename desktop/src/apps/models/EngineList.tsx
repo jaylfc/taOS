@@ -1,4 +1,4 @@
-import { statusText } from "./providerStatus";
+import { engineLabel, statusText } from "./providerStatus";
 import type { Provider } from "./types";
 
 export function EngineList({ engines, onOpen }: { engines: Provider[]; onOpen: (name: string) => void }) {
@@ -15,7 +15,7 @@ export function EngineList({ engines, onOpen }: { engines: Provider[]; onOpen: (
             className="text-left p-3 rounded-lg border border-white/10 bg-white/[0.02] hover:bg-white/[0.05] transition-colors flex items-center justify-between gap-2"
           >
             <div className="min-w-0">
-              <p className="text-xs font-semibold truncate">{p.worker_name || p.name}</p>
+              <p className="text-xs font-semibold truncate">{engineLabel(p)}</p>
               <p className="text-[11px] text-shell-text-tertiary">
                 {p.type} · {p.models?.length ?? 0} models
               </p>

@@ -14,7 +14,7 @@ import { EditProviderDialog } from "./EditProviderDialog";
 import { ProviderKeyAndPriority } from "./ProviderKeyAndPriority";
 import { ProviderLifecycleCard } from "./ProviderLifecycleCard";
 import { ProviderModelsCard } from "./ProviderModelsCard";
-import { statusText } from "./providerStatus";
+import { engineLabel, statusText } from "./providerStatus";
 import { RemoveProviderDialog } from "./RemoveProviderDialog";
 import type { AgentSummary, Provider, TestResult } from "./types";
 
@@ -120,7 +120,7 @@ export function ProviderDetailPanel({
       <div className="flex items-start justify-between gap-2 px-4 py-3 border-b border-white/5 flex-wrap">
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <h2 className="text-sm font-semibold truncate">{provider.worker_name || provider.name}</h2>
+            <h2 className="text-sm font-semibold truncate">{engineLabel(provider)}</h2>
             <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-shell-text-secondary">
               {provider.type}
             </span>

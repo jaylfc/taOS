@@ -16,7 +16,7 @@ export function ProviderModelsCard({ models }: { models: ProviderModel[] }) {
           <span className="text-[10px] uppercase tracking-wide text-shell-text-tertiary">
             Models ({models.length})
           </span>
-          {(models.length) > 4 && (
+          {(models.length > 4 || modelSearch !== "") && (
             <Input
               value={modelSearch}
               onChange={(e) => setModelSearch(e.target.value)}

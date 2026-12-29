@@ -22,11 +22,27 @@ export function DialogShell({
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closeRef.current();
+    // Which side was last used. Focus can fall to the page itself (a focused
+    // button that is disabled), and then only this tells whose Escape it is.
+    let lastHere = true;
+    const note = (e: Event) => {
+      lastHere = ref.current?.contains(e.target as Node) ?? false;
     };
+    const onKey = (e: KeyboardEvent) => {
+      const box = ref.current;
+      // A minimised window is inert: its dialog keeps what was typed.
+      if (e.key !== "Escape" || !box || box.closest("[inert]")) return;
+      const active = document.activeElement;
+      if (active && active !== document.body ? box.contains(active) : lastHere) closeRef.current();
+    };
+    document.addEventListener("focusin", note, true);
+    document.addEventListener("pointerdown", note, true);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("focusin", note, true);
+      document.removeEventListener("pointerdown", note, true);
+      window.removeEventListener("keydown", onKey);
+    };
   }, []);
 
   return (

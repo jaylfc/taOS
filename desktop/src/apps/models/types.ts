@@ -1,3 +1,5 @@
+import type { MachineRow } from "@/lib/machines";
+
 export type ModelsPageId = "computers" | "cloud" | "offline";
 
 export interface DownloadedModel {
@@ -8,6 +10,8 @@ export interface DownloadedModel {
   quantization?: string;
   host: string;
   hostKind: "controller" | "worker" | "cloud";
+  /** The computer's own row: its identity fields say which machine it is. */
+  hostRow?: MachineRow;
   backend?: string;
   modelId?: string;
 }

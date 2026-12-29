@@ -34,11 +34,14 @@ export function AddProviderDialog({
   const [priority, setPriority] = useState("99");
   const [apiKey, setApiKey] = useState("");
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<TestResult>(null);
+  // Kept with what was checked, so it is never shown beside anything else.
+  const [checked, setChecked] = useState<{ target: string; result: TestResult } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const isCloud = kind === "cloud";
+  const target = JSON.stringify([kind, type, url]);
+  const testResult = checked?.target === target ? checked.result : null;
   const typeOptions = isCloud ? cloudTypes : localTypes;
   const cloudMeta = CLOUD_PROVIDER_META[type];
 
@@ -46,17 +49,17 @@ export function AddProviderDialog({
     setType(next);
     setUrl(CLOUD_PROVIDER_META[next]?.url ?? DEFAULT_PROVIDER_URLS[next] ?? "");
     if (!name.trim()) setName(CLOUD_PROVIDER_META[next]?.label ?? next);
-    setTestResult(null);
+    setChecked(null);
   }
 
   async function handleTest() {
     setTesting(true);
-    setTestResult(null);
+    setChecked(null);
     setError(null);
     try {
-      setTestResult(await testProvider(type, url));
+      setChecked({ target, result: await testProvider(type, url) });
     } catch (e) {
-      setTestResult({ reachable: false, error: e instanceof Error ? e.message : "Network error" });
+      setChecked({ target, result: { reachable: false, error: e instanceof Error ? e.message : "Network error" } });
     } finally {
       setTesting(false);
     }

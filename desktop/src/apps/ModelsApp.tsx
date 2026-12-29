@@ -43,6 +43,7 @@ function aggregatedToDownloaded(a: AggregatedModel, controllerName: string): Dow
     quantization: a.quantization,
     host: a.hostKind === "controller" ? controllerName : a.host,
     hostKind: a.hostKind,
+    hostRow: a.hostRow,
     backend: a.backend,
     modelId: a.modelId,
   };
@@ -503,7 +504,7 @@ export function ModelsApp({
                                 <p className="text-sm font-medium truncate" title={m.filename}>
                                   {m.filename}
                                 </p>
-                                <HostBadge host={m.host} hostKind={m.hostKind} />
+                                <HostBadge host={m.host} hostKind={m.hostKind} row={m.hostRow} />
                               </div>
                               {isAdmin && m.hostKind === "controller" && m.modelId && (
                                 <Button
