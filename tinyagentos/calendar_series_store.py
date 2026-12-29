@@ -88,7 +88,8 @@ class CalendarSeriesMixin:
             if not series["rrule"]:
                 raise ValueError("this event does not repeat, so it has no occurrence to name")
             when = time_from_row(row)
-            key = occurrence_key(occurrence, when)
+            # The series may have moved since the caller read the occurrence: its row has the name of now.
+            key = event_from_row(named)["recurrence_id"] if via else occurrence_key(occurrence, when)
             changed = next((
                 event_from_row(r) for r in await self._changed_rows(series_id, user_id)
                 if event_from_row(r)["recurrence_id"] == key), None)

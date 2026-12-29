@@ -115,6 +115,8 @@ class CalendarEventsMixin:
         out = [(r[4], r[0], event_from_row(r)) for r in singles]
         if series:  # working out rules takes time: off the event loop
             out += await asyncio.to_thread(_expand, series, skip, span)
+            if len(out) - sum(not event["parent_id"] for _, _, event in out[:len(singles)]) > MAX_OCCURRENCES:
+                raise TooManyOccurrences()
         return [event for _, _, event in sorted(out, key=lambda item: item[:2])]
 
     async def get_event(self, event_id: str, user_id: str, include_deleted: bool = False) -> dict | None:
@@ -233,6 +235,9 @@ class CalendarEventsMixin:
             if exdates is not None:
                 out["exdates"] = exdate_keys(exdates, new, rule)
                 await self._drop_changed(event, user_id, set(json.loads(out["exdates"])))
+            if out and event["parent_id"]:  # the series counts as changed too, as in change_occurrence
+                series = await self._row("events", EVENT_COLUMNS, event["parent_id"], user_id)
+                await self._write_event(event_from_row(series), user_id, {})
             return out
 
         return await self._change_event(

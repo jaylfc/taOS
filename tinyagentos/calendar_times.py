@@ -112,11 +112,14 @@ def changed_time(
 
 def shifted(old: EventTime, days: int) -> EventTime:
     """*old* moved by whole days, at the same local clock time in its zone."""
+    if not days:  # working it out again would lose which of two repeated hours it is in
+        return old
     step = timedelta(days=days)
     try:
         if old.all_day:
             moved = all_day(parse_date(old.start_date) + step, parse_date(old.end_date) + step)
-            _in_years(parse_date(moved.end_date))
+            parse_date(moved.start_date)
+            parse_date(moved.end_date)
             return moved
         zone = ZoneInfo(old.timezone)
         ends = [datetime.fromtimestamp(ts, zone) + step for ts in (old.start_ts, old.end_ts)]

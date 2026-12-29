@@ -40,7 +40,7 @@ class PreconditionFailed(Exception):
 
 def check_unchanged(record: dict, version: int | None, if_match: tuple[str, ...] | None) -> None:
     """Refuse a write made from an older copy than the stored one."""
-    if if_match is not None and "*" not in if_match and record.get("etag") not in if_match:
+    if if_match is not None and record.get("etag") not in if_match:
         raise PreconditionFailed("the event changed since it was read")
     if version is not None and version != record["version"]:
         raise VersionConflict(record)

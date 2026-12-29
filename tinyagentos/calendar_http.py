@@ -1,6 +1,8 @@
 """What the calendar route files share: who may call, and what an outcome answers."""
 from __future__ import annotations
 
+import re
+
 from fastapi import Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
@@ -14,6 +16,7 @@ from tinyagentos.calendar_store import (
     VersionConflict,
 )
 
+_ETAG = re.compile(r'(W/)?"([^"]*)"')
 VERSION_QUERY = Query(None, ge=1, description="Refuse with 409 if the stored version differs")
 
 
@@ -24,10 +27,13 @@ def people_only(request: Request) -> None:
 
 
 def if_match(value: str | None = Header(None, alias="If-Match")) -> tuple[str, ...] | None:
-    """The etags of an If-Match header; the write answers 412 when none is the stored one."""
-    if value is None:
+    """The etags of an If-Match header; the write answers 412 when none is the stored one.
+
+    None = any (no header, or ``*``). Weak tags never match (RFC 9110, 13.1.1).
+    """
+    if value is None or value.strip() == "*":
         return None
-    return tuple(tag.strip().removeprefix("W/").strip('"') for tag in value.split(","))
+    return tuple(tag for weak, tag in _ETAG.findall(value) if not weak)
 
 
 def get_store(request: Request) -> CalendarStore:

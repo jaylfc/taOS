@@ -4485,7 +4485,7 @@ Routes:
 
 Calendar fields: `id`, `name`, `color`, `description`, `is_default`, `version`, `change_seq`, `deleted`, `deleted_at`, `created_at`, `updated_at`, `user_id`.
 
-Event fields: `id`, `ical_uid` (unique in a calendar; made when you give none), `calendar_id`, `title`, `start`, `end`, `all_day`, `tzid`, `rrule`, `exdates`, `recurrence_id`, `parent_id`, `location`, `notes`, `attendees` (`name`, `email`, `status` = `pending|accepted|declined|tentative`), `raw_ics` (original text of an imported event; `""` here), `etag`, `version`, `change_seq`, `deleted`, `deleted_at`, `created_at`, `updated_at`, `user_id`. Unknown fields in a request are refused (422).
+Event fields: `id`, `ical_uid` (made when you give none; a changed occurrence has the one of its series, so `ical_uid` and `recurrence_id` together are unique in a calendar), `calendar_id`, `title`, `start`, `end`, `all_day`, `tzid`, `rrule`, `exdates`, `recurrence_id`, `parent_id`, `location`, `notes`, `attendees` (`name`, `email`, `status` = `pending|accepted|declined|tentative`), `raw_ics` (original text of an imported event; `""` here), `etag`, `version`, `change_seq`, `deleted`, `deleted_at`, `created_at`, `updated_at`, `user_id`. Unknown fields in a request are refused (422).
 
 Times:
 
@@ -4497,13 +4497,13 @@ Times:
 Repeating events:
 
 - `rrule` (`""` = no repeat) takes `FREQ` (`DAILY|WEEKLY|MONTHLY|YEARLY`), `INTERVAL`, `COUNT` or `UNTIL`, `BYDAY`, `BYMONTHDAY`, `BYMONTH`, `BYSETPOS`, `WKST`. `UNTIL` is a date for all-day events, else a UTC time ending in `Z`. A rule that is wrong or could never end being worked out answers 400 with a sentence. `FREQ=DAILY` with `INTERVAL` above 1 takes no `BY` parts.
-- A range answer holds one entry per occurrence, all with the series' `id`, `etag` and `version`, each with its own `recurrence_id`. More than 2000 occurrences in one answer is refused (400): ask for a shorter range.
+- A range answer holds one entry per occurrence, each with its own `recurrence_id`. Unchanged ones have the series' `id`, `etag` and `version`; a changed one has its own, and `parent_id` names the series. More than 2000 occurrences in one answer is refused (400): ask for a shorter range.
 - To change, move or delete ONE occurrence, send its `recurrence_id` as `occurrence` (body field on `PATCH` and move, query on `DELETE` and restore) to the series' `id`. Without `occurrence` the whole series changes. A changed occurrence becomes an event of its own with `parent_id` and `recurrence_id`; use its `id` (no `occurrence`) from then on. It keeps its own time when the series moves.
 - `exdates` are occurrences left out, as `recurrence_id` values.
 
 Concurrency and sync:
 
-- `etag` changes on every write and is also sent as the `ETag` header. A write with `If-Match` naming another one answers 412. A body or query `version` that is old answers 409 with `current`. A change to one occurrence also changes the series' `etag`.
+- `etag` changes on every write and is also sent as the `ETag` header. An event write with `If-Match` naming another one answers 412 (weak `W/` tags never match, `*` means any). Calendars have no `etag` and ignore `If-Match`: send `version`. A body or query `version` that is old answers 409 with `current`. A change to one occurrence also changes the series' `etag`.
 - A calendar's `change_seq` rises in the same transaction as every write in it. `changes` returns `{"calendar_id", "change_seq", "events", "removed"}`: events (series and changed occurrences as stored, deleted ones included) written after `since`, and the events that moved to another calendar. Keep `change_seq` and send it as the next `since`.
 
 Delete only marks. A calendar with live events is not deleted (409), and a calendar is restored before its events. Live frames are `calendar.event_created|updated|deleted` with `entity_type` (`calendars` or `events`) and `id` only.

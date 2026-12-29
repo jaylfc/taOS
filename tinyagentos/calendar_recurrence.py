@@ -23,6 +23,8 @@ MAX_OCCURRENCES = 2000
 # The library compares wall times, and one in the missing spring hour sorts
 # before the instant it becomes: start looking a day early and filter here.
 _MARGIN = timedelta(days=1)
+_WINDOW, _LONGEST_WINDOW = timedelta(days=64), timedelta(days=366 * 40)
+_LAST_YEAR = 9900  # room for one more window before dates run out
 _FREQS = ("DAILY", "WEEKLY", "MONTHLY", "YEARLY")
 _PARTS = {"FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "BYMONTHDAY", "BYMONTH", "BYSETPOS", "WKST"}
 _DAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
@@ -134,8 +136,23 @@ def _walk(when: EventTime, rrule: str, after: date | datetime) -> Iterator[date 
     event["rrule"] = icalendar.vRecur.from_ical(rrule)
     calendar = icalendar.Calendar()
     calendar.add_component(event)
-    for found in recurring_ical_events.of(calendar).after(after):
-        yield found["dtstart"].dt
+    query = recurring_ical_events.of(calendar)
+    # Not query.after(): it halves its step down to 15 minutes while it finds
+    # something and works the rule out anew each time, minutes for a daily event.
+    size, seen = _WINDOW, set()
+    low = max(after, start - (end - start) - _MARGIN)  # nothing before the first one
+    while low.year < _LAST_YEAR:
+        high = low + size
+        found = sorted(event["dtstart"].dt for event in query.between(low, high))
+        for one in found:
+            if one not in seen:  # one that lies across the border is in both windows
+                seen.add(one)
+                yield one
+        if not found:
+            size = min(size * 2, _LONGEST_WINDOW)
+        elif len(found) > 100:
+            size = max(size / 2, _MARGIN)
+        low = high
 
 
 def key_of(when: EventTime) -> str:
