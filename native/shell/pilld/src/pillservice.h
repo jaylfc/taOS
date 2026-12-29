@@ -49,13 +49,14 @@ public:
     void pushTimer(const QString &timerId, const QString &label, qint64 remainingMs, bool ended);
     void clearTimer(const QString &timerId);
     void pushPrivacy(const QString &kind, bool active);
+    QString peekCode(const QString &id);  // faces only: copy first, consume once the clipboard has it
     QString consumeCode(const QString &id);
     void dismiss(const QString &id);
     void invokeAction(quint32 notifyId, const QString &key);
     void reply(quint32 notifyId, const QString &text);
     // Faces only. Play, pause and skip also work on a locked screen; seeking and the timer do not.
     void mediaControl(const QString &id, const QString &action);
-    void mediaSeek(const QString &id, qlonglong positionMs);
+    void mediaSeek(const QString &id, qlonglong positionMs, uint track);
     void refreshMedia(const QString &id);
     void startTimer(int seconds, const QString &kind);
     void pauseTimer();
@@ -115,12 +116,15 @@ public Q_SLOTS:
     }
     void ClearTimer(const QString &timerId) { m_svc->clearTimer(timerId); }
     void PushPrivacy(const QString &kind, bool active) { m_svc->pushPrivacy(kind, active); }
+    QString PeekCode(const QString &id) { return m_svc->peekCode(id); }
     QString ConsumeCode(const QString &id) { return m_svc->consumeCode(id); }
     void Dismiss(const QString &id) { m_svc->dismiss(id); }
     void InvokeAction(quint32 notifyId, const QString &key) { m_svc->invokeAction(notifyId, key); }
     void Reply(quint32 notifyId, const QString &text) { m_svc->reply(notifyId, text); }
     void MediaControl(const QString &id, const QString &action) { m_svc->mediaControl(id, action); }
-    void MediaSeek(const QString &id, qlonglong positionMs) { m_svc->mediaSeek(id, positionMs); }
+    void MediaSeek(const QString &id, qlonglong positionMs, uint track) {
+        m_svc->mediaSeek(id, positionMs, track);
+    }
     void RefreshMedia(const QString &id) { m_svc->refreshMedia(id); }
     void StartTimer(int seconds, const QString &kind) { m_svc->startTimer(seconds, kind); }
     void PauseTimer() { m_svc->pauseTimer(); }

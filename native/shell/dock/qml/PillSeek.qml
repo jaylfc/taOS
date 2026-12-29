@@ -12,10 +12,21 @@ Item {
     readonly property double position: Math.min(length, (media.positionMs || 0)
             + (media.playing === true && media.positionAtMs > 0 ? Math.max(0, now - media.positionAtMs) : 0))
     objectName: visible ? "pillMediaSeek" : ""
+    // One stop for the keyboard: Left and Right move ten seconds, Home goes to the start, Enter does nothing.
+    property bool focusedByKeys: false
+    signal activated()
+    function seekTo(ms) { Pill.seekMedia(Math.max(0, Math.min(length, ms)), media.track || 0) }
+    function keyPressed(code) {
+        if (code === Qt.Key_Left) seekTo(position - 10000)
+        else if (code === Qt.Key_Right) seekTo(position + 10000)
+        else if (code === Qt.Key_Home) seekTo(0)
+        else return false
+        return true
+    }
     Accessible.role: Accessible.Slider
     Accessible.name: qsTr("Position in track")
-    Accessible.onIncreaseAction: Pill.seekMedia(position + 10000)
-    Accessible.onDecreaseAction: Pill.seekMedia(Math.max(0, position - 10000))
+    Accessible.onIncreaseAction: seekTo(position + 10000)
+    Accessible.onDecreaseAction: seekTo(position - 10000)
     onMediaChanged: now = Date.now()
 
     Timer {
@@ -24,6 +35,15 @@ Item {
         running: seek.ticking && seek.visible && seek.media.playing === true
         onRunningChanged: if (running) seek.now = Date.now()
         onTriggered: seek.now = Date.now()
+    }
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: -3
+        radius: height / 2
+        color: "transparent"
+        visible: seek.focusedByKeys
+        border.width: 2
+        border.color: Theme.focusRing
     }
     Rectangle {
         anchors.verticalCenter: parent.verticalCenter
@@ -41,6 +61,6 @@ Item {
     MouseArea {
         anchors.fill: parent
         cursorShape: Qt.PointingHandCursor
-        onClicked: (e) => Pill.seekMedia(seek.length * Math.max(0, Math.min(1, e.x / width)))
+        onClicked: (e) => seek.seekTo(seek.length * e.x / width)
     }
 }

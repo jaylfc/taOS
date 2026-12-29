@@ -171,6 +171,7 @@ private slots:
         QVERIFY(!r->shows(u"pillMediaCard"_s));
         QVERIFY(r->client->title().isEmpty());
         QVERIFY(r->shows(u"pillMediaPlayPause"_s) && r->shows(u"pillMediaNext"_s));
+        QTest::qWait(60);  // the row is laid out a frame after it appears (missed once with two jobs running)
         f->calls.clear();
         r->click(u"pillMediaPlayPause"_s);
         QTRY_COMPARE_WITH_TIMEOUT(f->calls, QStringList{u"PlayPause"_s}, 3000);

@@ -206,6 +206,7 @@ QJsonObject itemToJson(const PillItem &item, bool locked) {
         o.insert(u"canNext"_s, item.canNext);
         o.insert(u"canPrevious"_s, item.canPrevious);
         o.insert(u"canSeek"_s, item.canSeek);
+        o.insert(u"track"_s, qint64(item.track));
         o.insert(u"positionMs"_s, item.positionMs);
         o.insert(u"positionAtMs"_s, item.positionAtMs);
         o.insert(u"lengthMs"_s, item.lengthMs);

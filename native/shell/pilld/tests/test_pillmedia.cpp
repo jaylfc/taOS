@@ -62,6 +62,16 @@ QList<QJsonObject> itemsOf(const PillStore &s, const QString &kind) {
 QJsonObject first(const PillStore &s, const QString &kind) { return itemsOf(s, kind).value(0); }
 }  // namespace
 
+// The D-Bus error name of a call, empty when it was accepted.
+static QString call(QDBusConnection &bus, const QString &method, const QVariantList &args) {
+    QDBusMessage m = QDBusMessage::createMethodCall(
+        QLatin1String(kServiceName), QLatin1String(kObjectPath), QLatin1String(kInterface), method);
+    m.setArguments(args);
+    QDBusPendingCall c = bus.asyncCall(m);
+    (void)QTest::qWaitFor([&c] { return c.isFinished(); }, 3000);
+    return c.isError() ? c.error().name() : QString();
+}
+
 class PillMediaTest : public QObject {
     Q_OBJECT
     Bus m_bus;
@@ -167,24 +177,18 @@ private slots:
         PillService svc(&store);
         svc.setSources(&mpris, &timer);
         svc.setTrustedDirs({QCoreApplication::applicationDirPath()});
-        QVERIFY(svc.attach(connection(u"svc"_s)));
+        QDBusConnection srv = connection(u"svc"_s);
+        QVERIFY(svc.attach(srv));
+        const auto release = qScopeGuard([&srv] { srv.unregisterService(QLatin1String(kServiceName)); });
         std::unique_ptr<FakePlayer> p(FakePlayer::full(m_bus.address, u"c"_s));
         QVERIFY(p->appear());
         QTRY_COMPARE_WITH_TIMEOUT(itemsOf(store, u"media"_s).size(), 1, 3000);
         const QString id = first(store, u"media"_s).value(u"id"_s).toString();
 
         QDBusConnection face = connection(u"face"_s), stranger = connection(u"stranger"_s);
-        auto call = [](QDBusConnection &bus, const QString &method, const QVariantList &args) {
-            QDBusMessage m = QDBusMessage::createMethodCall(
-                QLatin1String(kServiceName), QLatin1String(kObjectPath), QLatin1String(kInterface), method);
-            m.setArguments(args);
-            QDBusPendingCall c = bus.asyncCall(m);
-            (void)QTest::qWaitFor([&c] { return c.isFinished(); }, 3000);
-            return c.isError() ? c.error().name() : QString();
-        };
         const QString denied = u"org.freedesktop.DBus.Error.AccessDenied"_s;
         QCOMPARE(call(stranger, u"MediaControl"_s, {id, u"next"_s}), denied);
-        QCOMPARE(call(stranger, u"MediaSeek"_s, {id, qlonglong(1000)}), denied);
+        QCOMPARE(call(stranger, u"MediaSeek"_s, {id, qlonglong(1000), 1u}), denied);
         QCOMPARE(call(stranger, u"RefreshMedia"_s, {id}), denied);
         QCOMPARE(call(stranger, u"StartTimer"_s, {300, u"timer"_s}), denied);
         QCOMPARE(call(stranger, u"PauseTimer"_s, {}), denied);
@@ -199,7 +203,8 @@ private slots:
         QCOMPARE(call(face, u"MediaControl"_s, {id, u"next"_s}), QString());
         QTRY_COMPARE_WITH_TIMEOUT(p->calls, QStringList{u"Next"_s}, 3000);
         QCOMPARE(call(face, u"MediaControl"_s, {id, u"previous"_s}), QString());
-        QCOMPARE(call(face, u"MediaSeek"_s, {id, qlonglong(5000)}), QString());
+        const quint32 track = quint32(first(store, u"media"_s).value(u"track"_s).toInteger());
+        QCOMPARE(call(face, u"MediaSeek"_s, {id, qlonglong(5000), track}), QString());
         QCOMPARE(call(face, u"MediaControl"_s, {id, u"playpause"_s}), QString());
         QTRY_COMPARE_WITH_TIMEOUT(p->calls.size(), 4, 3000);
         QCOMPARE(p->calls.mid(1), (QStringList{u"Previous"_s, u"SetPosition 5000000"_s, u"PlayPause"_s}));
@@ -208,7 +213,7 @@ private slots:
         store.setLocked(true);
         p->calls.clear();
         QCOMPARE(call(face, u"MediaControl"_s, {id, u"playpause"_s}), QString());
-        call(face, u"MediaSeek"_s, {id, qlonglong(9000)});
+        call(face, u"MediaSeek"_s, {id, qlonglong(9000), track});
         call(face, u"StartTimer"_s, {300, u"timer"_s});
         QTRY_COMPARE_WITH_TIMEOUT(p->calls, QStringList{u"PlayPause"_s}, 3000);
         store.setLocked(false);
@@ -219,12 +224,69 @@ private slots:
         QVERIFY(q->appear());
         QTRY_COMPARE_WITH_TIMEOUT(itemsOf(store, u"media"_s).size(), 2, 3000);
         QString qid;
+        quint32 qtrack = 0;
         for (const QJsonObject &o : itemsOf(store, u"media"_s))
-            if (o.value(u"title"_s).toString() == u"Night Radio"_s) qid = o.value(u"id"_s).toString();
+            if (o.value(u"title"_s).toString() == u"Night Radio"_s) {
+                qid = o.value(u"id"_s).toString();
+                qtrack = quint32(o.value(u"track"_s).toInteger());
+            }
         call(face, u"MediaControl"_s, {qid, u"next"_s});
-        call(face, u"MediaSeek"_s, {qid, qlonglong(1000)});
+        call(face, u"MediaSeek"_s, {qid, qlonglong(1000), qtrack});
         QTest::qWait(80);
         QVERIFY(q->calls.isEmpty());
+    }
+
+    // Copy reads the code first and consumes it only once the clipboard has it.
+    void a_code_can_be_read_without_being_consumed() {
+        PillStore store;
+        store.setLocked(false);
+        PillService service(&store);
+        service.setTrustedDirs({QCoreApplication::applicationDirPath()});
+        QVERIFY(service.attach(connection(u"srv-peek"_s)));
+        QDBusConnection face = connection(u"face-peek"_s);
+        store.ingestNotification(1, u"Messages"_s, u"Sign in"_s, u"Your login code is 482913"_s, {}, false);
+        const QString id = first(store, u"code"_s).value(u"id"_s).toString();
+        QVERIFY(!id.isEmpty());
+        auto peek = [&] {
+            QDBusMessage m = QDBusMessage::createMethodCall(u"my.taos.Pilld"_s, u"/my/taos/Pilld"_s, u"my.taos.Pilld1"_s,
+                                                            u"PeekCode"_s);
+            m.setArguments({id});
+            QDBusPendingCallWatcher w(face.asyncCall(m));
+            QSignalSpy done(&w, &QDBusPendingCallWatcher::finished);
+            if (!w.isFinished()) done.wait(3000);
+            return w.reply();
+        };
+        QCOMPARE(peek().errorName(), u"org.freedesktop.DBus.Error.AccessDenied"_s);  // not a registered face
+        QCOMPARE(call(face, u"RegisterFace"_s, {}), QString());
+        QCOMPARE(peek().arguments().value(0).toString(), u"482913"_s);
+        QCOMPARE(peek().arguments().value(0).toString(), u"482913"_s);
+        QVERIFY(!store.toJson().contains(u"482913"_s));
+        store.setLocked(true);
+        QCOMPARE(peek().arguments().value(0).toString(), QString());
+    }
+
+    // The bar was drawn for one track and clicked after the player moved on: the new track is left alone.
+    void a_seek_for_the_previous_track_is_refused() {
+        PillStore store;
+        store.setLocked(false);
+        MprisSource mpris(&store);
+        mpris.start(connection(u"pilld"_s));
+        std::unique_ptr<FakePlayer> p(FakePlayer::full(m_bus.address, u"tracks"_s));
+        QVERIFY(p->appear());
+        QTRY_COMPARE_WITH_TIMEOUT(itemsOf(store, u"media"_s).size(), 1, 3000);
+        const QString id = first(store, u"media"_s).value(u"id"_s).toString();
+        auto track = [&store] { return quint32(first(store, u"media"_s).value(u"track"_s).toInteger()); };
+        const quint32 before = track();
+        QVERIFY(before > 0);
+        p->title = u"High Tide"_s;  // same track id and player, as some players reuse them
+        p->lengthUs = 90000000;
+        p->changed();
+        QTRY_VERIFY_WITH_TIMEOUT(track() != before, 3000);
+        QVERIFY(!mpris.seek(id, 150000, before));
+        QTest::qWait(80);
+        QVERIFY(p->calls.isEmpty());
+        QVERIFY(mpris.seek(id, 5000, track()));
+        QTRY_COMPARE_WITH_TIMEOUT(p->calls, QStringList{u"SetPosition 5000000"_s}, 3000);
     }
 
     void timer_survives_restart() {

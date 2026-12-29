@@ -66,7 +66,7 @@ set(TAOS_DOCK_SHARED_BAR_QML
     ../bar/qml/DisplayMenuBody.qml
 )
 
-qt_add_executable(taos-dock src/main.cpp src/dockmanager.cpp src/dockmanager.h ../bar/src/menuhost.cpp ../bar/src/menuhost.h)
+qt_add_executable(taos-dock src/main.cpp src/dockmanager.cpp src/dockmanager.h src/dockcard.cpp src/dockcard.h ../bar/src/menuhost.cpp ../bar/src/menuhost.h)
 qt_add_resources(taos-dock dock_resources
     PREFIX /taos/dock
     BASE ${CMAKE_CURRENT_SOURCE_DIR}
@@ -180,7 +180,7 @@ target_compile_definitions(test_dockstatusqml PRIVATE TAOS_DOCK_QML_DIR="${CMAKE
 add_test(NAME test_dockstatusqml COMMAND test_dockstatusqml)
 set_tests_properties(test_dockstatusqml PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
 
-qt_add_executable(test_dockpill tests/test_dockpill.cpp src/dockmanager.cpp src/dockmanager.h ../bar/src/barmanager.cpp ../bar/src/barmanager.h ../bar/src/menuhost.cpp ../bar/src/menuhost.h ../toasts/src/toastmanager.cpp ../toasts/src/toastmanager.h)
+qt_add_executable(test_dockpill tests/test_dockpill.cpp src/dockmanager.cpp src/dockmanager.h src/dockcard.cpp src/dockcard.h ../bar/src/barmanager.cpp ../bar/src/barmanager.h ../bar/src/menuhost.cpp ../bar/src/menuhost.h ../toasts/src/toastmanager.cpp ../toasts/src/toastmanager.h)
 qt_add_resources(test_dockpill dockpill_dock_resources
     PREFIX /taos/dock
     BASE ${CMAKE_CURRENT_SOURCE_DIR}
@@ -208,3 +208,19 @@ target_include_directories(test_dockmedia PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..
 target_compile_definitions(test_dockmedia PRIVATE TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_DBUS_DAEMON="dbus-daemon")
 add_test(NAME test_dockmedia COMMAND test_dockmedia)
 set_tests_properties(test_dockmedia PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
+
+qt_add_executable(test_dockcard tests/test_dockcard.cpp ../pilld/tests/fakeplayer.h src/dockmanager.cpp src/dockmanager.h src/dockcard.cpp src/dockcard.h ../bar/src/menuhost.cpp ../bar/src/menuhost.h)
+qt_add_resources(test_dockcard dockcard_resources
+    PREFIX /taos/dock
+    BASE ${CMAKE_CURRENT_SOURCE_DIR}
+    FILES qml/Dock.qml qml/Taskbar.qml qml/TaskbarButton.qml qml/DockItem.qml qml/DockMenu.qml
+        qml/DockSettings.qml qml/Tip.qml qml/MenuGlyph.qml qml/MenuPanel.qml qml/DockGlass.qml
+        qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml qml/StatusFace.qml qml/PillFace.qml
+        qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml qml/PillTransport.qml
+        qml/PillTimerText.qml qml/PillTimerStatus.qml qml/PillCard.qml qml/PillSeek.qml qml/PillCode.qml
+        qml/MetricFace.qml qml/QuickSettings.qml)
+target_link_libraries(test_dockcard PRIVATE taosdock_core taosbar_core taospilld_core taosplugins_core LayerShellQt::Interface Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)
+target_include_directories(test_dockcard PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../bar/tests ${CMAKE_CURRENT_SOURCE_DIR}/../pilld/tests)
+target_compile_definitions(test_dockcard PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" TAOS_DBUS_DAEMON="dbus-daemon")
+add_test(NAME test_dockcard COMMAND test_dockcard)
+set_tests_properties(test_dockcard PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)

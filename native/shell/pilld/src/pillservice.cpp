@@ -140,6 +140,11 @@ void PillService::pushPrivacy(const QString &kind, bool active) {
     m_store->pushPrivacy(kind, active, currentSender());
 }
 
+QString PillService::peekCode(const QString &id) {
+    if (!requireFace()) return {};
+    return m_store->peekCode(id);
+}
+
 QString PillService::consumeCode(const QString &id) {
     if (!requireFace()) return {};
     return m_store->consumeCode(id);
@@ -174,8 +179,8 @@ void PillService::mediaControl(const QString &id, const QString &action) {
     if (requireFace() && m_mpris) m_mpris->control(id, action);
 }
 
-void PillService::mediaSeek(const QString &id, qlonglong positionMs) {
-    if (requireFace() && m_mpris && !m_store->locked()) m_mpris->seek(id, positionMs);
+void PillService::mediaSeek(const QString &id, qlonglong positionMs, uint track) {
+    if (requireFace() && m_mpris && !m_store->locked()) m_mpris->seek(id, positionMs, track);
 }
 
 void PillService::refreshMedia(const QString &id) {

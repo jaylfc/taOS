@@ -90,6 +90,13 @@ public:
         if (member == QLatin1String("PlayPause"))
             status = status == QLatin1String("Playing") ? QStringLiteral("Paused") : QStringLiteral("Playing");
         c.send(m.createReply());
+        if (member == QLatin1String("SetPosition")) {  // as the spec asks: say where it jumped to
+            positionUs = m.arguments().value(1).toLongLong();
+            QDBusMessage seeked = QDBusMessage::createSignal(QStringLiteral("/org/mpris/MediaPlayer2"),
+                QStringLiteral("org.mpris.MediaPlayer2.Player"), QStringLiteral("Seeked"));
+            seeked.setArguments({positionUs});
+            m_bus.send(seeked);
+        }
         if (member == QLatin1String("PlayPause")) changed();
         return true;
     }

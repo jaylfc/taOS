@@ -245,6 +245,12 @@ void PillStore::pushPrivacy(const QString &kind, bool active, const QString &sen
     upsert(std::move(it));
 }
 
+QString PillStore::peekCode(const QString &id) const {
+    if (m_locked) return {};
+    const auto it = m_items.find(id);
+    return it != m_items.end() && it->kind == PillKind::Code ? it->code : QString();
+}
+
 QString PillStore::consumeCode(const QString &id) {
     if (m_locked) return {};
     auto it = m_items.find(id);

@@ -51,6 +51,7 @@ public:
 
     // Returns the login code once (empty if locked, missing, or expired) and deletes it immediately.
     QString consumeCode(const QString &id);
+    QString peekCode(const QString &id) const;  // read without consuming; nothing while locked
 
     QList<PillItem> orderedItems() const;
     QString toJson() const;

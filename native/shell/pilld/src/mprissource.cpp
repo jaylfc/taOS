@@ -150,7 +150,7 @@ void MprisSource::onSeeked(const QDBusMessage &msg) {
 void MprisSource::publish(const QString &name) {
     const auto it = m_players.find(name);
     if (it == m_players.end() || !it->second.ready) return;
-    const Player &p = it->second;
+    Player &p = it->second;
     const QString status = p.props.value(u"PlaybackStatus"_s).toString();
     if (status != u"Playing"_s && status != u"Paused"_s) {
         m_store->remove(p.itemId);
@@ -176,13 +176,20 @@ void MprisSource::publish(const QString &name) {
     const QVariant track = meta.value(u"mpris:trackid"_s);
     item.trackId = track.metaType() == QMetaType::fromType<QDBusObjectPath>()
                        ? track.value<QDBusObjectPath>().path() : track.toString();
+    // Some players keep one track id for everything they play, so the title and the length count too.
+    const QString key = item.trackId + u'\n' + item.title + u'\n' + QString::number(item.lengthMs);
+    if (key != p.trackKey) {
+        p.trackKey = key;
+        p.track = ++m_tracks;
+    }
+    item.track = p.track;
     item.canSeek = item.canControl && p.props.value(u"CanSeek"_s).toBool() && item.lengthMs > 0
                    && item.trackId.startsWith(u'/');
     item.positionMs = item.lengthMs > 0 ? qMin(p.positionMs, item.lengthMs) : p.positionMs;
     item.positionAtMs = p.positionAtMs;
     // A re-read that agrees with what faces already count on from is not news.
     const PillItem old = m_store->item(p.itemId);
-    if (!old.id.isEmpty() && old.playing == item.playing && old.trackId == item.trackId) {
+    if (!old.id.isEmpty() && old.playing == item.playing && old.track == item.track) {
         const qint64 expected = old.positionMs + (old.playing ? item.positionAtMs - old.positionAtMs : 0);
         if (qAbs(expected - item.positionMs) < 1500) {
             item.positionMs = old.positionMs;
@@ -219,10 +226,10 @@ bool MprisSource::control(const QString &itemId, const QString &action) {
     return true;
 }
 
-bool MprisSource::seek(const QString &itemId, qint64 positionMs) {
+bool MprisSource::seek(const QString &itemId, qint64 positionMs, quint32 track) {
     const Player *p = byItem(itemId);
     const PillItem item = m_store->item(itemId);
-    if (!p || !item.canSeek) return false;
+    if (!p || !item.canSeek || item.track != track) return false;
     const qint64 to = qBound<qint64>(0, positionMs, item.lengthMs);
     send(*p, u"SetPosition"_s, {QVariant::fromValue(QDBusObjectPath(item.trackId)), qlonglong(to * 1000)});
     return true;

@@ -64,6 +64,7 @@ struct PillItem {
     qint64 positionAtMs = 0;  // wall clock
     qint64 lengthMs = 0;
     QString trackId;          // for SetPosition; never serialized
+    quint32 track = 0;        // a number per track, so a seek can say which one it was drawn for
     QString icon;             // the player's desktop id, shown when there is no usable cover
 
     // Timer

@@ -24,6 +24,7 @@ class PillClient : public QObject {
     Q_PROPERTY(bool locked READ locked NOTIFY changed)
     Q_PROPERTY(bool expanded READ expanded NOTIFY changed)
     Q_PROPERTY(bool cardShown READ cardShown NOTIFY changed)
+    Q_PROPERTY(bool copyFailed READ copyFailed NOTIFY changed)
     Q_PROPERTY(QVariantMap media READ media NOTIFY changed)
     Q_PROPERTY(QVariantMap timer READ timer NOTIFY changed)
     Q_PROPERTY(bool connected READ connected NOTIFY changed)
@@ -57,14 +58,21 @@ public:
 
     Q_INVOKABLE void invokeAction(quint32 notifyId, const QString &key);
     Q_INVOKABLE void dismiss(const QString &id);
-    Q_INVOKABLE void consumeCode(const QString &id);
     Q_INVOKABLE void openCard(quint32 notifyId, const QString &output = QString());
 
     void setOpenCardHandler(std::function<void(quint32, const QString &)> fn) { m_openCardHandler = std::move(fn); }
     void setAnswerGuardMs(int ms) { m_answerGuardMs = ms; }
     Q_INVOKABLE void setOpen(bool open);
+    // Copy: the code goes on the clipboard, and is consumed only once that has held.
+    Q_INVOKABLE void copyCode(const QString &id);
+    bool copyFailed() const { return m_copyFailed; }
+    // Tests replace the desktop clipboard; an empty pair restores it.
+    void setClipboard(std::function<void(const QString &)> set, std::function<bool()> held) {
+        m_clipSet = std::move(set);
+        m_clipHeld = std::move(held);
+    }
     Q_INVOKABLE void mediaControl(const QString &action);
-    Q_INVOKABLE void seekMedia(double positionMs);
+    Q_INVOKABLE void seekMedia(double positionMs, double track);
     Q_INVOKABLE void startTimer(int seconds, const QString &kind) { call(QStringLiteral("StartTimer"), {seconds, kind}); }
     Q_INVOKABLE void pauseTimer() { call(QStringLiteral("PauseTimer")); }
     Q_INVOKABLE void resumeTimer() { call(QStringLiteral("ResumeTimer")); }
@@ -106,6 +114,11 @@ private:
     QVariantMap m_media;
     QVariantMap m_timer;
     bool m_open = false;
+    bool m_copying = false;
+    bool m_copyFailed = false;
+    std::function<void(const QString &)> m_clipSet;
+    std::function<bool()> m_clipHeld;
+    void copyDone(const QString &id, bool held);
     QString m_lastAnnouncedQuestionId;
     QString m_announcement;
     QElapsedTimer m_itemChangedTimer;

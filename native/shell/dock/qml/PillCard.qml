@@ -31,6 +31,19 @@ Column {
         var list = controls()
         for (var i = 0; i < list.length; i++) list[i].focusedByKeys = (i === focusedControl)
     }
+    // The keyboard opens the card on its first button, not on the position bar.
+    function firstStop() {
+        var list = controls()
+        for (var i = 0; i < list.length; i++) if (list[i].keyPressed === undefined) return i
+        return 0
+    }
+    // A control that takes keys of its own (the position bar) gets them first. "" leaves the key to the dock.
+    function key(code) {
+        var c = controls()[focusedControl]
+        if (c === undefined || c.keyPressed === undefined) return ""
+        if (code === Qt.Key_Tab || code === Qt.Key_Down) return "next"
+        return c.keyPressed(code) ? "used" : ""
+    }
     onFocusedControlChanged: mark()
     Component.onCompleted: mark()
 
@@ -89,6 +102,7 @@ Column {
                     visible: card.media.canSeek === true
                     media: card.media
                     ticking: card.ticking
+                    onVisibleChanged: card.mark()
                 }
             }
             PillTransport {

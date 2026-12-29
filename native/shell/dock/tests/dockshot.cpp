@@ -180,7 +180,7 @@ int main(int argc, char **argv) {
     } else if (pillMode == QLatin1String("code")) {
         shotPill.applyItemsJson(QStringLiteral(R"([{"id":"c:1","kind":"code","priority":90,"notifyId":9,"appName":"Messages","codeLength":6}])"));
     } else if ((pillMode != QLatin1String("card-rest") && (pillMode.startsWith(QLatin1String("music")) || pillMode.startsWith(QLatin1String("card"))))) {
-        // music | music-paused | music-locked | card | card-timer; --cover file.png is the track's picture
+        // music | music-paused | music-locked | card | card-timer | card-seek (keyboard on the position bar); --cover file.png is the track's picture
         const bool paused = pillMode == QLatin1String("music-paused");
         QJsonObject media{{u"id"_s, u"player:1"_s}, {u"kind"_s, u"media"_s}, {u"playing"_s, !paused},
                           {u"canControl"_s, true}, {u"canPlayPause"_s, true}, {u"canNext"_s, true}, {u"canPrevious"_s, true}};
@@ -289,6 +289,14 @@ int main(int argc, char **argv) {
                 v.rootObject()->setProperty("ax", it->mapToItem(v.rootObject(), QPointF(it->width() / 2, 0)).x());
         });
     }
+    if (pillMode == QLatin1String("card-seek")) QTimer::singleShot(500, [&] {
+        std::function<bool(QQuickItem *)> ring = [&](QQuickItem *i) {
+            if (i->objectName() == QLatin1String("pillMediaSeek")) return i->setProperty("focusedByKeys", true);
+            for (QQuickItem *c : i->childItems()) if (ring(c)) return true;
+            return false;
+        };
+        if (!ring(v.rootObject())) fprintf(stderr, "no position bar to focus\n");
+    });
     QTimer::singleShot(900, [&] {
         const QImage img = v.grabWindow();
         if (!img.save(a.at(1))) { fprintf(stderr, "cannot save %s\n", qPrintable(a.at(1))); app.exit(1); return; }

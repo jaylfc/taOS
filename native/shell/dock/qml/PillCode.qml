@@ -19,7 +19,11 @@ RowLayout {
     Text {
         Layout.fillWidth: true
         Layout.alignment: Qt.AlignVCenter
-        text: row.hasPill && Pill.appName !== "" ? qsTr("Code from %1").arg(Pill.appName) : qsTr("Login code")
+        objectName: "pillCodeLabel"
+        text: row.hasPill && Pill.copyFailed ? qsTr("Could not copy")
+              : row.hasPill && Pill.appName !== "" ? qsTr("Code from %1").arg(Pill.appName) : qsTr("Login code")
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
         textFormat: Text.PlainText
         elide: Text.ElideRight
         font.family: Theme.fontStack
@@ -36,7 +40,7 @@ RowLayout {
         color: Theme.accent
         Accessible.role: Accessible.Button
         Accessible.name: qsTr("Copy login code")
-        Accessible.onPressAction: if (row.hasPill) Pill.consumeCode(Pill.itemId)
+        Accessible.onPressAction: if (row.hasPill) Pill.copyCode(Pill.itemId)
         Text {
             id: copyLbl
             anchors.centerIn: parent
@@ -50,7 +54,7 @@ RowLayout {
         MouseArea {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
-            onClicked: if (row.hasPill) Pill.consumeCode(Pill.itemId)
+            onClicked: if (row.hasPill) Pill.copyCode(Pill.itemId)
         }
     }
 }

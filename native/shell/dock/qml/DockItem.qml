@@ -67,6 +67,11 @@ Item {
     height: Dock.vertical ? geom.length : (flowItem.height + (isPill ? Dock.pillExtraCross : 0))
     function activatePill() { pillFace.activatePrimary() }
     function movePillAction(delta) { return pillFace.moveActionFocus(delta) }
+    function pillKey(code) {
+        var r = pillFace.card ? pillFace.card.key(code) : ""
+        if (r === "next") movePillAction(1)
+        return r !== ""
+    }
 
     readonly property bool hasMetrics: typeof Metrics !== "undefined" && Metrics !== null
     readonly property string metricAccessibleName: {

@@ -49,7 +49,7 @@ Item {
 
     // Reset focused action index to primary (last) button whenever a new question arrives.
     onActionsChanged: {
-        focusedActionIndex = actions.length > 0 ? actions.length - 1 : 0
+        if (!cardShown) focusedActionIndex = actions.length > 0 ? actions.length - 1 : 0  // the card keeps its place
     }
 
     function outputName() {
@@ -58,8 +58,8 @@ Item {
 
     function openCard() {
         if (!hasPill || vertical) return
-        focusedActionIndex = 0
         Pill.setOpen(true)
+        focusedActionIndex = cardLoader.item ? cardLoader.item.firstStop() : 0
     }
 
     function activatePrimary() {
@@ -79,11 +79,13 @@ Item {
                 Pill.openCard(Pill.notifyId, outputName())
             }
         } else if (kind === "code" && Pill.itemId !== "") {
-            Pill.consumeCode(Pill.itemId)
+            Pill.copyCode(Pill.itemId)
         } else if (kind === "notification" && Pill.notifyId > 0) {
             Pill.openCard(Pill.notifyId, outputName())
         }
     }
+
+    readonly property Item card: cardLoader.item
 
     function moveActionFocus(delta) {
         var count = cardShown && cardLoader.item ? cardLoader.item.controls().length : actions.length
@@ -470,7 +472,7 @@ Item {
             }
         }
 
-        // 5. Login code state (never displays raw code; ConsumeCode copies & clears on click)
+        // 5. Login code state (never displays raw code; Copy puts it on the clipboard, then consumes it)
         PillCode {
             objectName: "pillCodeRow"
             visible: !pf.locked && !pf.cardShown && pf.kind === "code"

@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "pillclient.h"
 
+#include <QClipboard>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
 #include <QDBusPendingCall>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalSocket>
+#include <QMimeData>
+#include <QTimer>
 #include <unistd.h>
 
 using namespace Qt::StringLiterals;
@@ -22,6 +26,14 @@ constexpr const char *kPillIface = "my.taos.Pilld1";
 
 PillClient::PillClient(const QDBusConnection &bus, QObject *parent)
     : QObject(parent), m_bus(bus) {}
+
+// Clipboard histories that follow the KDE hint leave a secret out.
+static void copyToClipboard(const QString &code) {
+    auto *data = new QMimeData;
+    data->setText(code);
+    data->setData(QStringLiteral("x-kde-passwordManagerHint"), QByteArrayLiteral("secret"));
+    QGuiApplication::clipboard()->setMimeData(data);
+}
 
 void PillClient::start() {
     if (!m_bus.isConnected()) return;
@@ -231,9 +243,9 @@ void PillClient::mediaControl(const QString &action) {
     if (!id.isEmpty()) call(u"MediaControl"_s, {id, action});
 }
 
-void PillClient::seekMedia(double positionMs) {
+void PillClient::seekMedia(double positionMs, double track) {
     const QString id = m_media.value(u"id"_s).toString();
-    if (!id.isEmpty()) call(u"MediaSeek"_s, {id, qlonglong(positionMs)});
+    if (!id.isEmpty()) call(u"MediaSeek"_s, {id, qlonglong(positionMs), uint(track)});
 }
 
 void PillClient::openCard(quint32 notifyId, const QString &output) {
@@ -265,11 +277,35 @@ void PillClient::dismiss(const QString &id) {
     m_bus.asyncCall(m);
 }
 
-void PillClient::consumeCode(const QString &id) {
-    if (!m_bus.isConnected() || id.isEmpty()) return;
+void PillClient::copyCode(const QString &id) {
+    if (!m_bus.isConnected() || id.isEmpty() || m_copying) return;
+    m_copying = true;
+    if (m_copyFailed) {
+        m_copyFailed = false;
+        emit changed();
+    }
     QDBusMessage m = QDBusMessage::createMethodCall(
         QString::fromLatin1(kPillService), QString::fromLatin1(kPillPath),
-        QString::fromLatin1(kPillIface), QStringLiteral("ConsumeCode"));
+        QString::fromLatin1(kPillIface), QStringLiteral("PeekCode"));
     m.setArguments({id});
-    m_bus.asyncCall(m);
+    auto *watch = new QDBusPendingCallWatcher(m_bus.asyncCall(m), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, id, watch] {
+        watch->deleteLater();
+        const QDBusPendingReply<QString> reply = *watch;
+        const QString code = reply.isError() ? QString() : reply.value();
+        if (code.isEmpty()) return copyDone(id, false);
+        if (m_clipSet) m_clipSet(code);
+        else copyToClipboard(code);
+        // A compositor that refuses the selection cancels it a round trip later; ask after that.
+        QTimer::singleShot(250, this, [this, id] {
+            copyDone(id, m_clipHeld ? m_clipHeld() : QGuiApplication::clipboard()->ownsClipboard());
+        });
+    });
+}
+
+void PillClient::copyDone(const QString &id, bool held) {
+    m_copying = false;
+    if (held) return call(u"ConsumeCode"_s, {id});
+    m_copyFailed = true;
+    emit changed();
 }

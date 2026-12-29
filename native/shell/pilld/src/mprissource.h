@@ -25,7 +25,8 @@ public:
     // action: "playpause", "next" or "previous". The player is found by our own item id, never by a bus name a
     // caller supplies, and the capability is checked again here.
     bool control(const QString &itemId, const QString &action);
-    bool seek(const QString &itemId, qint64 positionMs);
+    // `track` is the number the item showed when the position was picked: a later track is left alone.
+    bool seek(const QString &itemId, qint64 positionMs, quint32 track);
     // Re-reads the position (and the rest) once, for a face that is about to show a seek bar.
     bool refresh(const QString &itemId);
 
@@ -43,6 +44,8 @@ private:
         QString desktopEntry;
         qint64 positionMs = 0;
         qint64 positionAtMs = 0;
+        QString trackKey;  // what `track` was numbered for
+        quint32 track = 0;
         bool ready = false;
     };
     void add(const QString &name, const QString &owner);
@@ -56,6 +59,7 @@ private:
     QDBusConnection m_bus{QString()};
     std::map<QString, Player> m_players;  // by well-known name
     quint64 m_next = 0;
+    quint32 m_tracks = 0;
 };
 
 }  // namespace Taos::Pilld

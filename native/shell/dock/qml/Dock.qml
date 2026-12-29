@@ -65,7 +65,9 @@ Item {
         var ctrl = e.modifiers & Qt.ControlModifier
         var back = Dock.vertical ? Qt.Key_Up : Qt.Key_Left
         var fwd = Dock.vertical ? Qt.Key_Down : Qt.Key_Right
-        if (e.key === back || e.key === fwd) {
+        var pillItem = focusIndex >= 0 ? items.itemAt(focusIndex) : null
+        if (!ctrl && pillItem && pillItem.isPill && Dock.pillExpanded && pillItem.pillKey(e.key)) e.accepted = true
+        else if (e.key === back || e.key === fwd) {
             var delta = e.key === fwd ? 1 : -1
             var focusedItem = focusIndex >= 0 ? items.itemAt(focusIndex) : null
             if (!ctrl && focusedItem && focusedItem.isPill && Dock.pillExpanded && focusedItem.movePillAction(delta)) {
