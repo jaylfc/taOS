@@ -77,6 +77,11 @@ describe.each(themes)("%s", (themeId) => {
     expect(ratio(token("--color-on-accent"), token("--color-accent"))).toBeGreaterThanOrEqual(4.5);
   });
 
+  it("draws the focus ring in the accent, as the native file does", () => {
+    const [set, scheme] = [COLOUR_SETS.find((x) => themeId === `${x.id}-dark` || themeId === `${x.id}-light`)!, themeId.endsWith("light") ? "light" : "dark"] as const;
+    expect(set.data.colors[scheme].focusRing).toBe(set.data.colors[scheme].accent);
+  });
+
   it("controls show at 3:1", () => {
     // focus ring and accent fills (the ring is the accent), and the off switch
     expect(weak(["--color-accent", "--color-switch-off"], ["bg", "deep", "surface"], 3)).toEqual([]);

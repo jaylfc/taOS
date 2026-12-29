@@ -11,13 +11,10 @@
 ### Changed
 
 - **If you never chose a theme, the desktop is now Graphite dark** (graphite grey with a mint green accent). A theme you chose, taOS Dark included, stays exactly as it was. The older themes are all still there under More themes. To go back, choose taOS Dark there and press Keep.
-  - On an account that is not an administrator a choice cannot be saved (unchanged), so those accounts start in Graphite dark; Settings now says when a choice was not saved.
+  - The saved theme is one setting for the whole installation and only an administrator can change it (unchanged). Settings now says when a choice was not saved.
 
 ### Fixed
 
 - Revert after previewing a theme now returns to the theme in use instead of always to taOS Dark.
-
-### Known limitations
-
-- Screens that paint their own fixed colours (for example blue highlights in Settings) look the same in every set.
-- The scrollbar takes the native colour, which is faint (under 3:1 against its ground).
+- Known limitation: screens that paint their own fixed colours (for example blue highlights in Settings) look the same in every set.
+- Known limitation: the scrollbar takes the native colour, which is faint (under 3:1 against its ground).

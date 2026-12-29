@@ -26,7 +26,17 @@
   color: var(--color-on-accent);
 }
 
-/* Accent words on the bare ground of a light set are under 4.5:1 as they come. */
-:root[data-colour-set][data-scheme="light"] [class~="text-accent"] {
-  color: var(--color-accent-strong);
+/* The knob of a switch that is on: white would vanish on Mono's accent. */
+:root[data-colour-set] [class~="data-[state=checked]:bg-accent"][data-state="checked"] > span,
+:root[data-colour-set] [class~="bg-accent"] > [class~="bg-white"] {
+  background-color: var(--color-on-accent);
+}
+
+/* Accent words on the bare ground of a light set can be under 4.5:1 as they
+   come, however the screen spells them. */
+:root[data-colour-set][data-scheme="light"] [class~="text-accent"],
+:root[data-colour-set][data-scheme="light"] [class~="text-accent/70"],
+:root[data-colour-set][data-scheme="light"] [class~="hover:text-accent"]:hover,
+:root[data-colour-set][data-scheme="light"] [style*="color: var(--color-accent)"] {
+  color: var(--color-accent-strong) !important;
 }
