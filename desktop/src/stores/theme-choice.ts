@@ -42,21 +42,32 @@ let _shown: ThemeConfig | null = null;
 function show(cfg: ThemeConfig) {
   _shown = cfg;
   applyThemeConfig(cfg);
+  sayCovered();
 }
 function showBase() {
   _shown = null;
   revertTheme();
+  sayCovered();
+}
+/** Whether a preview is on the page in place of the choice that was not saved. */
+function sayCovered() {
+  const { unsaved } = useUnsavedTheme.getState();
+  useUnsavedTheme.setState({ covered: Boolean(unsaved && _previewing && _shown !== unsaved.cfg) });
 }
 
 export function previewTheme(cfg: ThemeConfig, priorCfg: ThemeConfig | null) {
-  _priorConfig = priorCfg;
+  // not told: the one an open preview would go back to, else what is on the page
+  _priorConfig = priorCfg ?? (_previewing ? _priorConfig : _shown);
   _previewing = true;
   _undoKeep = null;
   show(cfg);
 }
 
-/** Back to the theme from before the preview, also after a Keep that was not saved. */
+/** Back to the theme from before the preview, also after a Keep that was not
+ *  saved. A preview over a theme that was not saved goes back to that one. */
 export function revertPreview() {
+  const { unsaved } = useUnsavedTheme.getState();
+  if (unsaved && _previewing && _shown !== unsaved.cfg) return showUnsaved();
   if (_undoKeep) _undoKeep();
   else if (_priorConfig) show(_priorConfig);
   else showBase();
@@ -132,8 +143,12 @@ export function onThemeKept(listener: () => void): () => void {
 
 /** The newest choice, when it could not be saved. Kept here, not in the page
  *  that made it: it is still true after that page is left and opened again. */
-export const useUnsavedTheme = create<{ unsaved: { id: string; cfg: ThemeConfig; undo: (() => void) | null } | null }>(() => ({ unsaved: null }));
-export const dismissUnsavedTheme = () => useUnsavedTheme.setState({ unsaved: null });
+// `undo` goes back to the last theme that was saved.
+export const useUnsavedTheme = create<{
+  unsaved: { id: string; cfg: ThemeConfig; undo: (() => void) | null } | null;
+  covered: boolean;
+}>(() => ({ unsaved: null, covered: false }));
+export const dismissUnsavedTheme = () => useUnsavedTheme.setState({ unsaved: null, covered: false });
 // every choice takes a number: only the newest one's answer is heard
 let _choice = 0;
 
@@ -142,10 +157,12 @@ let _choice = 0;
 export function showUnsaved() {
   const { unsaved } = useUnsavedTheme.getState();
   if (!unsaved) return;
-  if (_shown !== unsaved.cfg) show(unsaved.cfg);
-  _undoKeep = unsaved.undo;
-  _priorConfig = null;
   _previewing = false;
+  if (_shown !== unsaved.cfg) show(unsaved.cfg);
+  else sayCovered();
+  // a colour set has no preview bar to go back from
+  _undoKeep = parseColourThemeId(unsaved.id) ? null : unsaved.undo;
+  _priorConfig = null;
 }
 
 /** Makes a theme the person's choice. A colour set is applied here; it keeps the
@@ -162,7 +179,9 @@ export function keepTheme(themeId: string, cfg = builtinConfig(themeId)!): Promi
   }
   const choice = ++_choice;
   dismissUnsavedTheme();
-  const undo = colourSet ? null : _previewing ? undoTo(_priorConfig) : _undoKeep;
+  // over one that was not saved, the way back stays the way to the saved one
+  const back = unsaved?.undo ?? (_previewing ? undoTo(_priorConfig) : _undoKeep ?? (colourSet ? undoTo(_shown) : null));
+  const undo = colourSet ? null : back;
   _undoKeep = undo;
   _priorConfig = null;
   _previewing = false;
@@ -195,7 +214,10 @@ export function keepTheme(themeId: string, cfg = builtinConfig(themeId)!): Promi
     body: JSON.stringify({ active_theme_id: themeId }),
   }).then((r) => r.ok, () => false).then((saved) => {
     if (saved && _undoKeep === undo) _undoKeep = null;
-    if (!saved && choice === _choice) useUnsavedTheme.setState({ unsaved: { id: themeId, cfg, undo } });
+    if (!saved && choice === _choice) {
+      useUnsavedTheme.setState({ unsaved: { id: themeId, cfg, undo: back } });
+      sayCovered();
+    }
     return saved;
   });
 }

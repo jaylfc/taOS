@@ -8,7 +8,7 @@ import { useThemeStore, previewTheme, revertPreview, onThemeKept, builtinConfig 
 import { useTaosAgentStore } from "@/stores/taos-agent-store";
 import { Loading, Nothing, Problem, Spot } from "./parts";
 import { useRead } from "./use-read";
-import { NOT_SAVED, type ThemeSave } from "./use-theme-save";
+import type { ThemeSave } from "./use-theme-save";
 
 interface InstalledTheme {
   theme_id: string;
@@ -17,7 +17,6 @@ interface InstalledTheme {
   config: ThemeConfig;
 }
 
-const EMPTY_CONFIG: ThemeConfig = { tokens: {}, structure: {}, effects: [], requires: [] };
 const DEFAULT = COLOUR_SETS[0]!.data.swatches.dark;
 const BUILTIN_IDS = new Set(BUILTIN_THEMES.map((b) => b.theme_id));
 
@@ -78,10 +77,7 @@ export function MoreThemes({ saving, previewId, onPreview }: { saving: ThemeSave
     preview.current += 1;
     // the one that was not saved keeps its way back
     if (theme.theme_id === failed?.id) saving.showUnsaved();
-    else {
-      if (failed) saving.clear();
-      previewTheme(theme.config, inUse ?? EMPTY_CONFIG);
-    }
+    else previewTheme(theme.config, inUse ?? null);
     onPreview(theme.theme_id);
   };
   // the bar stays until the theme is saved, so Keep can be pressed again
@@ -102,7 +98,8 @@ export function MoreThemes({ saving, previewId, onPreview }: { saving: ThemeSave
   const revert = () => {
     preview.current += 1;
     // Only the unsaved theme's own bar gives it up, also when another preview has
-    // covered it since. Going back from another one lands on it: still unsaved.
+    // covered it since. Going back from another one lands on it: still unsaved,
+    // with its warning and its Keep.
     if (failed && shown === failed.id) {
       saving.showUnsaved();
       saving.clear();
@@ -124,7 +121,7 @@ export function MoreThemes({ saving, previewId, onPreview }: { saving: ThemeSave
         </Problem>
       )}
       {waiting && !unread && <Loading />}
-      {saving.unsaved === "more" && <Problem>{NOT_SAVED}</Problem>}
+      {saving.unsaved === "more" && <Problem>{saving.warning}</Problem>}
       <div role="group" aria-label="More themes" className="grid grid-cols-2 gap-3 @xl:grid-cols-3">
         {themes.map((theme) => (
           <ThemeTile key={theme.theme_id} theme={theme} active={theme.theme_id === activeThemeId} previewing={theme.theme_id === shown} off={waiting}

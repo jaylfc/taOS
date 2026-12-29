@@ -76,3 +76,6 @@
   newer version check, or brings back a finished start or conversion (Offline
   model, Memory store).
 - "Saved" is not shown for a name or email you changed while it was saving.
+- After a theme that could not be saved you can look at others: Go back returns
+  to it, with its warning and Keep, and Go back once more returns to the last
+  saved theme, also when a second theme could not be saved either.

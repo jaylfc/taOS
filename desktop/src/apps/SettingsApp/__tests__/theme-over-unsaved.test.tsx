@@ -1,0 +1,148 @@
+/** A theme that was not saved, and what is looked at or chosen after it. */
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { ThemesPanel } from "../ThemesPanel";
+import { ThemesPage } from "../../StoreApp/ThemesPage";
+import { builtinConfig, keepTheme, previewTheme, useThemeStore } from "@/stores/theme-store";
+
+const MINE = { theme_id: "mine", name: "Mine", config: { tokens: { "--color-accent": "rgb(1, 2, 3)" }, structure: {}, effects: [], requires: [] } };
+let saves: { id: string; answer: (status: number) => Promise<void> }[];
+let themes: "ok" | "held" | "down";
+
+beforeEach(() => {
+  saves = [];
+  themes = "ok";
+  useThemeStore.setState({ activeThemeId: "graphite-dark", scheme: "dark", wallpaperIdByTheme: {} });
+  void keepTheme("graphite-dark");
+  vi.stubGlobal("fetch", vi.fn((_: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== "PUT") {
+      if (themes === "down") return Promise.resolve(new Response("{}", { status: 500 }));
+      if (themes === "held") return new Promise<Response>(() => {});
+      return Promise.resolve(new Response(JSON.stringify([MINE])));
+    }
+    return new Promise<Response>((done) => saves.push({
+      id: JSON.parse(String(init.body)).active_theme_id,
+      answer: (status) => act(async () => { done(new Response("{}", { status })); }),
+    }));
+  }));
+  // a saved theme to start from, on the page as after start-up
+  void keepTheme("graphite-dark");
+});
+afterEach(async () => {
+  cleanup();
+  const done = keepTheme("graphite-dark");
+  await saves[saves.length - 1]!.answer(200);
+  await done;
+  vi.unstubAllGlobals();
+});
+
+const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+const pick = (name: string) => press(`Preview ${name} theme`);
+const apply = (name: string) => press(`Apply the ${name} theme`);
+const bar = () => screen.queryByRole("region", { name: "Theme preview controls" });
+const alert = () => screen.queryByRole("alert");
+const accent = () => document.documentElement.style.getPropertyValue("--color-accent");
+const inUse = () => useThemeStore.getState().activeThemeId;
+const saved = () => builtinConfig("graphite-dark")!.tokens!["--color-accent"];
+const show = async (page: React.ReactElement) => {
+  const view = render(page);
+  await act(async () => {});
+  return view;
+};
+const lastSave = () => saves[saves.length - 1]!;
+
+describe("Settings: looking at another theme after a Keep that failed", () => {
+  const failThenLook = async () => {
+    await show(<ThemesPanel />);
+    pick("taOS Indigo");
+    const indigo = accent();
+    press("Keep");
+    await lastSave().answer(403);
+    pick("Mine");
+    return indigo;
+  };
+
+  it("Go back gives the warning and the theme again, and Go back once more the saved one", async () => {
+    const indigo = await failThenLook();
+    // not true of the screen while something else is looked at
+    expect(alert()).not.toHaveTextContent(/shown on this screen/i);
+    press("Revert");
+    expect(accent()).toBe(indigo);
+    expect(alert()).toHaveTextContent(/shown on this screen but not saved/i);
+    expect(bar()).toBeInTheDocument();
+    press("Revert");
+    expect(inUse()).toBe("graphite-dark");
+    expect(accent()).toBe(saved());
+    expect(alert()).toBeNull();
+  });
+
+  it("Go back and then Keep tries the failed one again", async () => {
+    await failThenLook();
+    press("Revert");
+    press("Keep");
+    expect(lastSave().id).toBe("indigo");
+  });
+
+  it("keeping the other one, which fails too, still goes back to the saved theme", async () => {
+    await failThenLook();
+    press("Keep");
+    await lastSave().answer(403);
+    press("Revert");
+    expect(inUse()).toBe("graphite-dark");
+    expect(accent()).toBe(saved());
+  });
+
+  it("after a colour that was not saved, too", async () => {
+    await show(<ThemesPanel />);
+    fireEvent.click(screen.getByRole("radio", { name: "Ice" }));
+    await lastSave().answer(403);
+    pick("Mine");
+    press("Keep");
+    await lastSave().answer(403);
+    press("Revert");
+    expect(inUse()).toBe("graphite-dark");
+    expect(accent()).toBe(saved());
+  });
+});
+
+describe("Store", () => {
+  it("says only that it was not saved while something else is looked at", async () => {
+    await show(<ThemesPage query="" />);
+    apply("taOS Indigo");
+    await lastSave().answer(403);
+    act(() => previewTheme(MINE.config, null));
+    expect(alert()).toHaveTextContent("taOS Indigo could not be saved");
+    expect(alert()).not.toHaveTextContent("is on for now");
+  });
+
+  it("two Applies that fail: Go back in Settings returns to the saved theme", async () => {
+    const store = await show(<ThemesPage query="" />);
+    apply("taOS Indigo");
+    await lastSave().answer(403);
+    apply("taOS Light");
+    // a colour set has no preview bar; an installed one after it does
+    await lastSave().answer(403);
+    apply("Mine");
+    await lastSave().answer(403);
+    store.unmount();
+    await show(<ThemesPanel />);
+    press("Revert");
+    expect(inUse()).toBe("graphite-dark");
+    expect(accent()).toBe(saved());
+  });
+
+  it.each(["held", "down"] as const)("an installed theme in use is the way back though the list is %s", async (how) => {
+    previewTheme(MINE.config, null);
+    void keepTheme("mine", MINE.config);
+    await lastSave().answer(200);
+    themes = how;
+    const store = await show(<ThemesPage query="" />);
+    apply("taOS Indigo");
+    await lastSave().answer(403);
+    store.unmount();
+    themes = "ok";
+    await show(<ThemesPanel />);
+    press("Revert");
+    expect(inUse()).toBe("mine");
+    expect(accent()).toBe("rgb(1, 2, 3)");
+  });
+});

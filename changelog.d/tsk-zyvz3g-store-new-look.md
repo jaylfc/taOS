@@ -37,4 +37,5 @@
 - Store (web), phone: after "Clear" in the device filter, Escape still closes the sheet.
 - Store (web): installing a framework whose base image is already there no longer keeps asking about a download; after a minute without news it stops.
 - Store (web): where an app runs is no longer filled in from an answer asked before you installed or removed it.
-- Store (web): a picture from the web that you chose for a theme comes back when you return to that theme, as long as the page has not been reloaded meanwhile.
+- Store (web): a picture from the web that you chose for a theme comes back when you return to that theme, as long as the page has not been reloaded meanwhile. Colour sets share that picture when you go straight from one to another.
+- Store (web): after a theme that could not be saved, the way back in Settings leads to the last saved theme, also after a second Apply or when the list of installed themes did not come.

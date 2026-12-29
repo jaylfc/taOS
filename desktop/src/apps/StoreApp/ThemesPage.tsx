@@ -16,6 +16,8 @@ export function ThemesPage({ query }: { query: string }) {
   // also after this page was left
   const unsaved = useUnsavedTheme((s) => s.unsaved?.id ?? null);
 
+  const covered = useUnsavedTheme((s) => s.covered);
+
   useEffect(() => {
     let cancelled = false;
     fetch("/api/themes", { credentials: "include" })
@@ -45,7 +47,7 @@ export function ThemesPage({ query }: { query: string }) {
       {error && <p role="alert" className="m-0 text-sm text-shell-hue-orange">Could not load installed themes. Showing built-in themes.</p>}
       {failed && (
         <p role="alert" className="m-0 text-sm text-shell-hue-orange">
-          {failed.name} is on for now but could not be saved. Apply it again to retry.
+          {failed.name} {covered ? "could not be saved" : "is on for now but could not be saved"}. Apply it again to retry.
         </p>
       )}
       {rows.length === 0 ? (
