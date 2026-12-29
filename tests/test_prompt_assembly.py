@@ -43,8 +43,8 @@ def test_soul_and_agent_md_concatenated_in_order(monkeypatch):
 def test_empty_soul_and_agent_md_are_skipped(monkeypatch):
     monkeypatch.setattr("tinyagentos.prompt_assembly._load_agent_rules", lambda: "M")
     out = assemble_system_prompt(_Agent(soul="", agent_md=""))
-    # Only directive + memory block
-    assert out.count("\n\n---\n\n") == 1
+    # Only directive + list rule + memory block
+    assert out.count("\n\n---\n\n") == 2
 
 def test_missing_agent_rules_logs_and_returns_empty(monkeypatch, caplog):
     monkeypatch.setattr(
