@@ -46,6 +46,7 @@ from tinyagentos.containers import (
 )
 from tinyagentos.cli_agent_provision import GitOwner, provision_cli_agent, split_cli_agent_secret
 from tinyagentos.llm_proxy import EMBEDDING_ALIAS
+from tinyagentos.agent_link.connect import connect_agent, registers_deploy
 from tinyagentos.deploy_ports import _agent_controller_port_for, _gateway_port_for
 
 logger = logging.getLogger(__name__)
@@ -267,6 +268,7 @@ async def push_framework_bridge_dir(
     return pushed
 
 
+@registers_deploy
 async def deploy_agent(req: DeployRequest) -> dict:
     """Full agent deployment: create container → install framework → start.
 
@@ -561,16 +563,11 @@ async def deploy_agent(req: DeployRequest) -> dict:
         container_name = f"{req.remote}:{container_name}"
 
     try:
-        # Incus proxy devices: let the container reach host services via
-        # its own 127.0.0.1.
-        #
-        # Each tuple: (device_name, container_listen_port, host_connect_port).
-        # LLM: the container-side address is always tcp:127.0.0.1:4000 (baked
-        # into OPENAI_BASE_URL and openclaw.json); the host side is the LLM
-        # gateway's agent listener. The device keeps its historical
-        # ``taos-proxy-litellm`` name (renaming would mean re-adding it on
-        # every existing container). Proxy devices only work for a LOCAL
-        # deploy; remote deploys were refused above.
+        # How the agent reaches the controller is wired after "network_ready"
+        # (agent_link: the agents' bridge, or proxy devices where this machine
+        # already allows them). Only for a LOCAL deploy; remote deploys were
+        # refused above. The container side stays 127.0.0.1:4000 (baked into
+        # OPENAI_BASE_URL and openclaw.json) and 127.0.0.1:<taos port>.
         if not req.remote:
             from tinyagentos import llm_gateway
 
@@ -603,24 +600,6 @@ async def deploy_agent(req: DeployRequest) -> dict:
                         "deploy %s: gateway key not minted from the key-store row; the "
                         "gateway still accepts the plain key", req.name,
                     )
-            steps.append("llm: proxy device on the LLM gateway")
-            proxy_devices = [
-                ("taos-proxy-litellm", AGENT_LLM_LISTEN_PORT, llm_host_port),
-                ("taos-proxy-taos", req.taos_port, agent_controller_port),
-            ]
-            for dev_name, listen_port, connect_port in proxy_devices:
-                res = await add_proxy_device(
-                    container_name,
-                    dev_name,
-                    listen=f"tcp:127.0.0.1:{listen_port}",
-                    connect=f"tcp:127.0.0.1:{connect_port}",
-                    bind_mode="instance",
-                )
-                if not res.get("success"):
-                    raise RuntimeError(
-                        f"failed to attach proxy device {dev_name}: {res.get('output', '')}"
-                    )
-            steps.append("proxy_devices_attached")
 
         # Step 2: Wait for network
         for _ in range(10):
@@ -629,6 +608,10 @@ async def deploy_agent(req: DeployRequest) -> dict:
                 break
             await asyncio.sleep(2)
         steps.append("network_ready")
+        record = {} if req.remote else await connect_agent(
+            container_name, project=incus_project, taos_port=req.taos_port,
+            llm_host_port=llm_host_port, ctl_host_port=agent_controller_port,
+            add_device=add_proxy_device, steps=steps)
 
         # Step 2b: Materialize SSH key secrets as ~/.ssh/<name> inside the container.
         # Secrets with category "ssh-keys" are written verbatim to files so tools
@@ -988,6 +971,7 @@ WantedBy=multi-user.target
             "ip": container_ip,
             "incus_project": incus_project,
             "llm_key": llm_key,
+            "record": record,
             "steps": steps,
             "versioning": versioning,
             "versioning_error": versioning_error,

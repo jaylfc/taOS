@@ -12,6 +12,7 @@ logger = logging.getLogger("tinyagentos.containers")
 async def add_proxy_device(
     name: str, device_name: str, listen: str, connect: str,
     bind_mode: str | None = None,
+    allow_project_change: bool = True,
 ) -> dict:
     """Attach an incus proxy device so the container can reach a host
     service via its own localhost.
@@ -25,6 +26,9 @@ async def add_proxy_device(
     address inside the container rather than on the host.  Use this
     when the host service already owns the port (e.g. litellm on 4000)
     so incus does not try to re-bind it on the host side.
+
+    `allow_project_change`: False on the path of creating an agent, which may
+    never change an Incus project setting; a refusal is then just a failure.
     """
     cmd = [
         "incus", "config", "device", "add", name, device_name, "proxy",
@@ -34,7 +38,7 @@ async def add_proxy_device(
     if bind_mode:
         cmd.append(f"bind={bind_mode}")
     code, output = await containers._run(cmd)
-    if code != 0 and "Proxy devices are forbidden" in (output or ""):
+    if code != 0 and allow_project_change and "Proxy devices are forbidden" in (output or ""):
         # Multi-user installs put agent containers in a restricted incus
         # project (e.g. user-999) which blocks proxy devices by default. taOS
         # needs proxy devices to wire the container's localhost to host
