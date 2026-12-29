@@ -10,6 +10,7 @@
 #include <QScreen>
 #include <cstdio>
 
+#include "agentspanel.h"
 #include "dockmetrics.h"
 #include "dockpresence.h"
 #include "glasspanels.h"
@@ -57,8 +58,9 @@ void DockManager::rebuild() {
 
 DockManager::~DockManager() {
     if (m_presence) m_presence->stop();
-    if (m_menu) { delete m_menuBlur; m_menuBlur = nullptr; m_menu->destroy(); delete m_menu; }
-    if (m_tip) { delete m_tipBlur; m_tipBlur = nullptr; m_tip->destroy(); delete m_tip; }
+    // Forgotten before the dock's windows go: a pointer over an item leaving calls hideTip() from inside their destroy().
+    if (m_menu) { delete m_menuBlur; m_menuBlur = nullptr; m_menu->destroy(); delete m_menu; m_menu = nullptr; }
+    if (m_tip) { delete m_tipBlur; m_tipBlur = nullptr; m_tip->destroy(); delete m_tip; m_tip = nullptr; }
     for (QQuickView *v : std::as_const(m_views)) { delete m_blurs.take(v); v->destroy(); delete v; }
 }
 
@@ -88,6 +90,7 @@ void DockManager::start() {
     if (m_pill) connect(m_pill, &PillClient::changed, this, &DockManager::syncPresence);
     connect(m_c, &DockController::menuRequested, this, &DockManager::openMenu);
     connect(m_c, &DockController::quickSettingsRequested, this, [this](qreal x, qreal y, const QString &outputName) {
+        if (quickSettingsOpen()) { m_c->closeMenu(); return; }   // asked a second time
         QScreen *target = nullptr;
         if (!outputName.isEmpty()) {
             for (auto it = m_views.cbegin(); it != m_views.cend(); ++it) {
@@ -95,7 +98,10 @@ void DockManager::start() {
             }
         }
         openOverlay(QStringLiteral("QuickSettings.qml"), QPointF(x, y), target);
+        if (m_menu) m_c->overlayOpened();
     });
+    connect(m_c, &DockController::agentsRequested, this, &DockManager::openAgents);
+    connect(m_c, &DockController::limitsRequested, this, &DockManager::openLimits);
     connect(m_c, &DockController::shrunkChanged, this, &DockManager::apply);
     connect(m_c, &DockController::tipRequested, this, &DockManager::showTip);
     connect(m_c, &DockController::tipHidden, this, &DockManager::hideTip);
@@ -179,7 +185,7 @@ void DockManager::addScreen(QScreen *s) {
 }
 
 void DockManager::removeScreen(QScreen *s) {
-    if (s == m_menuScreen) { m_c->endEdit(); closeMenu(); }
+    if (s == m_menuScreen) { m_c->closeMenu(); closeMenu(); }   // the controller too: the dock may hide again
     QQuickView *v = m_views.take(s);
     if (!v) return;
     delete m_blurs.take(v);
@@ -349,8 +355,9 @@ void DockManager::openQuickSettingsPage(const QString &kind, const QString &outp
                       : kind == QLatin1String("audio") ? QStringLiteral("audio")
                       : kind == QLatin1String("display") ? QStringLiteral("display")
                       : QString();
-    if (m_menu && m_menu->rootObject() && m_menu->source().fileName() == QLatin1String("QuickSettings.qml")) {
-        m_menu->rootObject()->setProperty("subpage", sub);
+    if (quickSettingsOpen()) {   // another page is shown; the same one asked again closes
+        if (m_menu->rootObject()->property("subpage").toString() == sub) m_c->closeMenu();
+        else m_menu->rootObject()->setProperty("subpage", sub);
         return;
     }
     QScreen *target = nullptr;
@@ -373,6 +380,11 @@ void DockManager::openQuickSettingsPage(const QString &kind, const QString &outp
     QVariantMap extra;
     if (!sub.isEmpty()) extra.insert(QStringLiteral("subpage"), sub);
     openOverlay(QStringLiteral("QuickSettings.qml"), anchor, target, extra);
+    if (m_menu) m_c->overlayOpened();
+}
+
+bool DockManager::quickSettingsOpen() const {
+    return m_menu && m_menu->rootObject() && m_menu->source().fileName() == QLatin1String("QuickSettings.qml");
 }
 
 // Tooltips live in their own small surface (sized to the text, input-transparent), so they never

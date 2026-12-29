@@ -38,10 +38,11 @@ struct DockConfig {
     QStringList hiddenMetrics;  // measuring islands switched off by the person (agents, cpu, memory, limits, disk)
     QStringList sections;       // the person's order over all islands (docksections.h); empty: the zones' order
     QString zoneStyle = QStringLiteral("theme");      // theme | pills | dividers | gaps
+    QString limitsStyle = QStringLiteral("rings");    // the AI limits island on a bottom dock: rings | numbers | names
     bool operator==(const DockConfig &o) const {
         return position == o.position && attached == o.attached && autohide == o.autohide && size == o.size
             && magnify == o.magnify && hideInTiling == o.hideInTiling && pinned == o.pinned && pinnedSet == o.pinnedSet && outputs == o.outputs
-            && gap == o.gap && zones == o.zones && zonesSet == o.zonesSet && hiddenMetrics == o.hiddenMetrics && sections == o.sections && zoneStyle == o.zoneStyle
+            && gap == o.gap && zones == o.zones && zonesSet == o.zonesSet && hiddenMetrics == o.hiddenMetrics && sections == o.sections && zoneStyle == o.zoneStyle && limitsStyle == o.limitsStyle
             && previews == o.previews && previewDelay == o.previewDelay;
     }
     bool operator!=(const DockConfig &o) const { return !(*this == o); }
@@ -79,6 +80,7 @@ class DockSettings : public QObject {
     Q_PROPERTY(bool previews READ previews NOTIFY changed)
     Q_PROPERTY(int previewDelay READ previewDelay NOTIFY changed)
     Q_PROPERTY(QString zoneStyle READ zoneStyle NOTIFY changed)
+    Q_PROPERTY(QString limitsStyle READ limitsStyle NOTIFY changed)
     Q_PROPERTY(QVariantMap zonesShown READ zonesShown NOTIFY changed)
     Q_PROPERTY(QVariantMap metricsShown READ metricsShown NOTIFY changed)
 public:
@@ -103,6 +105,7 @@ public:
     bool hideInTiling() const { return m_c.hideInTiling; }
     QString outputs() const { return m_c.outputs; }
     QString zoneStyle() const { return m_c.zoneStyle; }
+    QString limitsStyle() const { return m_c.limitsStyle; }
     QVariantMap zonesShown() const;   // {system: true, pinned: true, ...} for the settings popover
     QVariantMap metricsShown() const; // {agents: true, cpu: true, memory: true, limits: true, disk: true}
 

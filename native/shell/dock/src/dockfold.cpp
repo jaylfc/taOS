@@ -17,7 +17,7 @@ int halvesForPx(int px, int nominalCell, bool vertical) {
 }
 
 int dockItemHalves(const QString &iid, int statusHalves, int agentsSquares, bool agentsCompact,
-                   int nominalCell, bool vertical) {
+                   int nominalCell, bool vertical, int limitsPx) {
     // the island widths are drawn for a 32 px cell (a 28 px icon)
     const auto wide = [&](int px) { return halvesForPx(int(std::lround(px * nominalCell / 32.0)), nominalCell, vertical); };
     if (iid == QLatin1String("clock")) return 3;
@@ -27,7 +27,7 @@ int dockItemHalves(const QString &iid, int statusHalves, int agentsSquares, bool
     }
     if (iid == QLatin1String("cpu")) return wide(122);
     if (iid == QLatin1String("memory")) return wide(132);
-    if (iid == QLatin1String("limits")) return wide(26);
+    if (iid == QLatin1String("limits")) return wide(limitsPx);
     if (iid == QLatin1String("disk")) return wide(112);
     return 2;
 }
@@ -44,6 +44,14 @@ void DockController::fillZones(LayoutInput *in, const QVector<DockItem> &items, 
     const int statusReqPx = int(std::lround((92 + (m_statusBtOn ? 28 : 0) + (m_statusBatteryPresent ? 62 : 0)) * kn));
     const int statusHalves = vertical ? 2 : std::max(3, halvesForPx(statusReqPx, nominalCell, vertical));
     const int agentsSquares = m_metrics ? std::min(int(m_metrics->agentStates().size()), DockMetrics::kMaxAgentSquares) : 0;
+    // the AI limits island: rings (a side dock always), else as wide as its numbers or names
+    const QString limitsStyle = vertical ? QStringLiteral("rings") : m_settings.config().limitsStyle;
+    int limitsPx = 26;
+    if (m_metrics && limitsStyle != QLatin1String("rings")) {
+        const QStringList words = limitsStyle == QLatin1String("names") ? m_metrics->limitsNameLabels() : m_metrics->limitsNumberLabels();
+        limitsPx = 24;
+        for (const QString &w : words) limitsPx += int(std::lround(w.size() * 7.6)) + (limitsPx > 24 ? 14 : 0);
+    }
     const bool expanded = m_pillExpanded && !m_editing;   // no open card while the dock is being customised
     in->pillZoneIndex = -1;
     in->roundZoneIndex = -1;
@@ -54,10 +62,10 @@ void DockController::fillZones(LayoutInput *in, const QVector<DockItem> &items, 
     for (int zi = 0; zi < runs.size(); ++zi) {
         const DockModel::ZoneRun &run = runs[zi];
         if (run.zone == QLatin1String("pill")) in->pillZoneIndex = zi;
-        if (run.zone == QLatin1String("metric:limits")) in->roundZoneIndex = zi;   // the AI limits ring sits in a circle
+        if (run.zone == QLatin1String("metric:limits") && limitsStyle == QLatin1String("rings")) in->roundZoneIndex = zi;   // the AI limits ring sits in a circle
         QVector<int> lengths;
         for (int i = run.first; i < run.first + run.count; ++i)
-            lengths << dockItemHalves(items[i].itemId, statusHalves, agentsSquares, agentsCompact, nominalCell, vertical);
+            lengths << dockItemHalves(items[i].itemId, statusHalves, agentsSquares, agentsCompact, nominalCell, vertical, limitsPx);
         in->zones << lengths;
     }
 }

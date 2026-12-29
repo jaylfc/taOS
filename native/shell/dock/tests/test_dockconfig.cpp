@@ -147,6 +147,26 @@ private slots:
         QVERIFY(r.pinned.contains(QStringLiteral("foot")));
         QCOMPARE(r.position, QStringLiteral("left"));   // pin did not disturb the other keys
     }
+    // Row 14: how the AI limits island draws itself. Kept in dock.json; anything else means rings.
+    void limitsStyleRoundTripsAndValidates() {
+        DockConfig c;
+        QVERIFY(DockConfigFile::setKey(&c, QStringLiteral("limitsStyle"), QStringLiteral("names")));
+        QCOMPARE(DockConfigFile::getKey(c, QStringLiteral("limitsStyle")), QStringLiteral("names"));
+        QVERIFY(c != DockConfig());
+        QVERIFY(!DockConfigFile::setKey(&c, QStringLiteral("limitsStyle"), QStringLiteral("pies")));
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("dock.json"));
+        QVERIFY(DockConfigFile::write(path, c));
+        DockConfig back;
+        QVERIFY(DockConfigFile::read(path, &back));
+        QCOMPARE(DockConfigFile::getKey(back, QStringLiteral("limitsStyle")), QStringLiteral("names"));
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write("{\"limitsStyle\":7}");
+        f.close();
+        QVERIFY(DockConfigFile::read(path, &back));
+        QCOMPARE(DockConfigFile::getKey(back, QStringLiteral("limitsStyle")), QStringLiteral("rings"));
+    }
 };
 QTEST_MAIN(DockConfigTest)
 #include "test_dockconfig.moc"
