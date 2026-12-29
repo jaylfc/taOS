@@ -15,6 +15,7 @@ Rectangle {
     property var catalog
     property var providers
     readonly property bool compact: Look.isCompact(Window.width)
+    property bool clusterFailed: false
     signal addEngineAsked()
     signal openEngine(string name)
 
@@ -53,7 +54,7 @@ Rectangle {
                     objectName: "addComputerBtn"
                     glyph: "cpu"
                     text: qsTr("Add a computer")
-                    onClicked: root.catalog.openClusterApp()
+                    onClicked: root.clusterFailed = !root.catalog.openClusterApp()
                 }
                 PillButton {
                     objectName: "addLocalEngineBtn"
@@ -62,6 +63,16 @@ Rectangle {
                     text: qsTr("Add engine")
                     onClicked: root.addEngineAsked()
                 }
+            }
+
+            NoteCard {
+                objectName: "addComputerError"
+                Layout.fillWidth: true
+                visible: root.clusterFailed
+                tone: "danger"
+                glyph: "alert"
+                title: qsTr("Cluster could not be opened")
+                detail: qsTr("Open Cluster from the launcher and choose Add a computer there.")
             }
 
             // Search + source filter
@@ -194,7 +205,7 @@ Rectangle {
                                     }
                                     PillButton {
                                         objectName: "retryDownloadBtn_" + index
-                                        visible: modelData.status === "error" && root.catalog.admin
+                                        visible: modelData.status === "error" && modelData.canRetry === true && root.catalog.admin
                                         text: qsTr("Retry")
                                         onClicked: root.catalog.retryDownload(modelData.modelId)
                                     }

@@ -45,7 +45,10 @@ class ProvidersEngine : public QObject
     /// What is being done now: "", "add", "key", "switch", "address", "check",
     /// "start", "stop", "manage", "remove". One change at a time.
     Q_PROPERTY(QString busy READ busy NOTIFY changed)
+    /// The provider that change is about, empty while adding.
+    Q_PROPERTY(QString busyName READ busyName NOTIFY changed)
     /// Why the last change did not happen, in our own words. Never the server's.
+    /// Both this and `notice` are kept back while another provider is open.
     Q_PROPERTY(QString actionError READ actionError NOTIFY changed)
     /// Something worth saying after a change that did happen.
     Q_PROPERTY(QString notice READ notice NOTIFY changed)
@@ -74,8 +77,9 @@ public:
     QVariantMap current() const { return row(m_selected); }
     bool admin() const;
     QString busy() const { return m_busy; }
-    QString actionError() const { return m_actionError; }
-    QString notice() const { return m_notice; }
+    QString busyName() const { return m_busyName; }
+    QString actionError() const { return messageShows() ? m_actionError : QString(); }
+    QString notice() const { return messageShows() ? m_notice : QString(); }
     QVariantMap choices() const;
 
     /// One provider as the window shows it; empty for an unknown name.
@@ -87,9 +91,12 @@ public:
     // Changes. Each one is one client operation or a short, ordered row of them.
     /// `fields`: {type, name, url}. An empty key adds a provider without one.
     Q_INVOKABLE void add(const QVariantMap &fields, const QString &key);
-    Q_INVOKABLE void replaceKey(const QString &name, const QString &key);
+    /// A key that other providers use too is left as it is and `name` gets its own,
+    /// unless `everyone` asks for the shared one to be written over.
+    Q_INVOKABLE void replaceKey(const QString &name, const QString &key, bool everyone = false);
     Q_INVOKABLE void setEnabled(const QString &name, bool on);
     Q_INVOKABLE void setUrl(const QString &name, const QString &url);
+    /// 1 to 999. Succeeds only when the controller then reports that number.
     Q_INVOKABLE void setPriority(const QString &name, int priority);
     Q_INVOKABLE void setAutoManage(const QString &name, bool on);
     Q_INVOKABLE void setKeepAlive(const QString &name, int minutes);
@@ -137,6 +144,9 @@ private:
     void addProvider(const QJsonObject &fields, const QString &secret);
     void dropNewKey(const QString &secret, const QString &why);
     void pointAt(const QString &name, const QString &secret, bool newSecret);
+    /// The second half of replaceKey(), once it is known whose key `secret` is.
+    void storeKey(const QString &name, const QString &key, const QString &secret);
+    bool messageShows() const { return m_messageFor.isEmpty() || m_selected.isEmpty() || m_messageFor == m_selected; }
 
     QPointer<Taos::Session> m_session;
     QPointer<Taos::Machines> m_machines;
@@ -144,6 +154,7 @@ private:
     bool m_loaded = false, m_loading = false, m_again = false, m_forbidden = false;
     bool m_agentsKnown = false, m_agentsFailed = false;
     QString m_errorText, m_query, m_selected, m_busy, m_actionError, m_notice;
+    QString m_busyName, m_messageFor;
     QJsonArray m_providers, m_agents;
     QJsonObject m_types;
     /// name -> {reachable, response_ms, at} from "Check now", newer than the list.

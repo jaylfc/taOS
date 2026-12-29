@@ -2,6 +2,7 @@
 #include "modelscatalogengine.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QProcess>
 #include <QtQml/qqml.h>
 
@@ -10,6 +11,10 @@
 using namespace Qt::StringLiterals;
 
 namespace Taos::Apps {
+
+namespace {
+double nowSeconds() { return double(QDateTime::currentMSecsSinceEpoch()) / 1000.0; }
+}
 
 ModelsCatalogEngine::ModelsCatalogEngine(QObject *parent) : QObject(parent)
 {
@@ -233,6 +238,8 @@ void ModelsCatalogEngine::fetchDownloads()
             item.percent = qBound(0, qRound(d.value("percent"_L1).toDouble()), 100);
             item.status = st;
             item.error.clear();
+            if (item.started <= 0)
+                item.started = d.value("started_at"_L1).toDouble(nowSeconds());
             m_downloads.insert(key, item);
             anyChange = true;
         }
@@ -260,7 +267,7 @@ void ModelsCatalogEngine::pollDownloads()
             if (!r.ok()) {
                 if (++it.pollFailures >= 3) {
                     it.status = u"error"_s;
-                    it.error = tr("Lost contact with the download; retry to continue");
+                    it.error = tr("Lost contact with the download");
                     syncTimers();
                     Q_EMIT changed();
                 }
@@ -301,6 +308,10 @@ void ModelsCatalogEngine::startDownload(const QString &modelId, const QString &v
         it.name = modelId;
         it.status = u"error"_s;
         it.error = tr("No downloadable variant for this model");
+        if (it.started <= 0) {
+            it.started = nowSeconds();
+            it.turn = ++m_turns;
+        }
         m_downloads.insert(modelId, it);
         Q_EMIT changed();
         return;
@@ -313,7 +324,14 @@ void ModelsCatalogEngine::startDownload(const QString &modelId, const QString &v
             break;
         }
     }
-    DownloadItem it;
+    DownloadItem it = m_downloads.value(modelId); // a retry keeps its place
+    if (it.started <= 0) {
+        it.started = nowSeconds();
+        it.turn = ++m_turns;
+    }
+    it.downloadId.clear();
+    it.error.clear();
+    it.pollFailures = 0;
     it.modelId = modelId;
     it.name = displayName;
     it.percent = 0;

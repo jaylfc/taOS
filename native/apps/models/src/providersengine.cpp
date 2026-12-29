@@ -87,6 +87,8 @@ void ProvidersEngine::forget()
     m_checked.clear();
     m_selected.clear();
     m_busy.clear();
+    m_busyName.clear();
+    m_messageFor.clear();
     m_errorText.clear();
     m_actionError.clear();
     m_notice.clear();
@@ -165,9 +167,13 @@ void ProvidersEngine::select(const QString &name)
 {
     if (m_selected == name)
         return;
+    // what was said about another provider and not yet seen waits for it
+    if (m_messageFor.isEmpty() || m_messageFor == m_selected) {
+        m_actionError.clear();
+        m_notice.clear();
+        m_messageFor.clear();
+    }
     m_selected = provider(name).isEmpty() ? QString() : name;
-    m_actionError.clear();
-    m_notice.clear();
     Q_EMIT changed();
 }
 

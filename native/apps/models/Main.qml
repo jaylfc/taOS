@@ -127,7 +127,8 @@ TaosWindow {
     }
     onWidthChanged: {
         const narrow = Look.isCompact(width)
-        if (narrow && !wasCompact && pendingProvider === "" && eng.selected === autoPicked)
+        if (narrow && !wasCompact && pendingProvider === "" && eng.selected === autoPicked
+            && !edit.visible && !removal.visible)
             eng.select("")
         wasCompact = narrow
         choose()

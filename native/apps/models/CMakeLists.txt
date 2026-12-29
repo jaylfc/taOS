@@ -5,6 +5,7 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Qml Quick QuickControls2)
 # so its QML registrations are not dropped.
 add_library(taos_models_engine OBJECT
   src/providersengine.cpp src/providersengine.h src/providerrows.cpp src/providerchanges.cpp
+  src/providerkeys.cpp src/providerpriority.cpp
   src/providerkinds.cpp src/providerkinds.h
   src/modelscatalogengine.cpp src/modelscatalogengine.h src/modelscatalogrows.cpp
   src/offlinemodelengine.cpp src/offlinemodelengine.h)

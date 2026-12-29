@@ -77,7 +77,7 @@ Rectangle {
                         TaosText {
                             objectName: "statusLine"
                             Layout.fillWidth: true
-                            text: root.engine.busy === "check" ? qsTr("Checking...") : root.p.statusLine || ""
+                            text: root.engine.busy === "check" && root.engine.busyName === root.p.name ? qsTr("Checking...") : root.p.statusLine || ""
                             wrapMode: Text.Wrap
                             font.pixelSize: Look.line
                             color: root.p.state === "bad" ? Look.danger : Look.textSecondary

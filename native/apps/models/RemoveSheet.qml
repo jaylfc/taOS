@@ -35,6 +35,9 @@ ConfirmSheet {
             // not `opened`: that turns true only once the sheet has arrived, and the answer can be quicker
             if (root.visible && root.engine.current.name === root.row.name)
                 root.row = root.engine.current
+            // another provider is shown now: the question was about the one before
+            else if (root.visible && root.engine.busy === "" && root.engine.selected !== root.row.name)
+                root.close()
         }
         function onDone(op, ok) {
             if (op !== "remove")

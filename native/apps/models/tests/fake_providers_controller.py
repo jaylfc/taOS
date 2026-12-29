@@ -86,6 +86,7 @@ def seed(which):
     fc.state["workers"] = copy.deepcopy(WORKERS) if which == "design" else []
     fc.state["downloads"] = {}
     fc.state["offline_model"] = copy.deepcopy(DEFAULT_OFFLINE)
+    fc.state["accept_reply"] = None  # another 2xx body for accept-licence
 
 
 class H(fc.H):
@@ -113,7 +114,7 @@ class H(fc.H):
             with fc.lock:
                 seed(b["seed"])
         for k in ("agents", "add_then_fail", "catalog_models", "downloaded_files",
-                  "workers", "downloads", "offline_model"):
+                  "workers", "downloads", "offline_model", "accept_reply"):
             if k in b:
                 with fc.lock:
                     fc.state[k] = b[k]
@@ -163,8 +164,9 @@ class H(fc.H):
         if path == "/api/system/offline-model/accept-licence":
             with fc.lock:
                 om = fc.state.setdefault("offline_model", copy.deepcopy(DEFAULT_OFFLINE))
-                om["licence_accepted"] = True
-            return self.send_json({"accepted": True})
+                reply = fc.state.get("accept_reply")
+                om["licence_accepted"] = not (reply and reply.get("accepted") is False)
+            return self.send_json({"accepted": True} if reply is None else reply)
         return super().r_POST(path, q)
 
     def r_PUT(self, path, q):

@@ -103,6 +103,8 @@ private:
         QString status; // starting, downloading, complete, error
         QString error;
         int pollFailures = 0;
+        double started = 0; // seconds since 1970, the controller's own where it says
+        int turn = 0;       // the order among those started here
     };
 
     QPointer<Taos::Session> m_session;
@@ -122,6 +124,7 @@ private:
     QTimer m_pollTimer;
     QTimer m_refreshTimer;
     int m_gen = 0;
+    int m_turns = 0;
 };
 
 } // namespace Taos::Apps

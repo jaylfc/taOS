@@ -23,6 +23,7 @@ function(taos_models_test name)
   set_tests_properties(apps_${name} PROPERTIES TIMEOUT 300)
 endfunction()
 
-foreach(t tst_providers_engine tst_models_engine tst_providers_ui tst_providers_touch)
+foreach(t tst_providers_engine tst_models_engine tst_providers_ui tst_providers_touch
+          tst_models_fixes)
   taos_models_test(${t})
 endforeach()

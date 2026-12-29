@@ -89,6 +89,7 @@ if [ -x "$prefix/bin/taos-models" ]; then
     printf '#!/bin/sh\nexec "%s/bin/taos-models" --page cloud "$@"\n' "$prefix" >"$prefix/bin/taos-providers.tmp"
     chmod 0755 "$prefix/bin/taos-providers.tmp"
     mv -f "$prefix/bin/taos-providers.tmp" "$prefix/bin/taos-providers"
+    rm -f "$app_dir/bin/taos-providers" # the separate Providers program of an earlier install: nothing runs it now
 fi
 # Command line tools of the apps: the binary and the same wrapper (so the Qt environment is set), no launcher entry.
 #   taos-webapp   the web apps engine: web app instances launch as `taos-webapp launch <id>` from their .desktop files

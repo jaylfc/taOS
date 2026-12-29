@@ -232,11 +232,11 @@ The Machines page, reached with the same segmented control, lists each cluster m
 
 Covered by `apps_tst_cluster_logic`, `apps_tst_cluster_ui` and `apps_tst_cluster_touch`.
 
-## Providers
+## Models and providers
 
-The native Providers app (`apps/providers`, `taos-providers`) is where the AI services and programs agents use are added and looked after. Its engine (`ProvidersEngine`) holds what each row and page says and every change; the QML only shows and calls. `apps/PARITY-providers.md` lists what it matches and the client operations behind each change, so an agent can do the same.
+The native Models app (`apps/models`, `taos-models`) holds the models on your computers, the online AI services and the offline model; `taos-providers` still works and opens it on Cloud services. The provider engine (`ProvidersEngine`) holds what each row and page says and every change; the QML only shows and calls. `apps/PARITY-models.md` and `apps/PARITY-providers.md` list what it matches and the client operations behind each change, so an agent can do the same.
 
-A key is an argument of one call and is never a property or part of any text. A list request asks every provider and can take over ten seconds, so there is only one in flight, the last list stays on the screen, and what the controller has just taken is shown at once. Tests: `ctest -R providers`, against `apps/providers/tests/fake_providers_controller.py`.
+A key is an argument of one call and is never a property or part of any text. Replacing a key that other providers use gives this provider its own unless the person asks to change it for all of them. A list request asks every provider and can take over ten seconds, so there is only one in flight, the last list stays on the screen, and what the controller has just taken is shown at once; the order of a provider is the exception, it is shown as the controller then reports it. A message about one provider is shown under that provider only. Tests: `ctest -R 'apps_tst_(models|providers)'`, against `apps/models/tests/fake_providers_controller.py`.
 
 ## Controller behaviours the typed API accounts for
 

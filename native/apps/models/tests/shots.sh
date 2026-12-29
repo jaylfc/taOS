@@ -3,7 +3,9 @@
 # Offscreen renders of the real taos-models executable against the fake controller.
 #   shots.sh <build dir> <out dir> [theme ...]      (default themes: graphite)
 # Renders On your computers, Cloud services, and Offline model in dark and light
-# at desktop (1240x800) and phone (390x844).
+# at desktop (1240x800) and phone (390x844), or at the sizes in SHOT_SIZES.
+# States that need a press (a refusal, a shared key) are saved by tst_models_fixes
+# when TAOS_SHOT_DIR is set.
 set -euo pipefail
 B=$1; OUT=$2; shift 2
 THEMES=${*:-graphite}
@@ -33,11 +35,12 @@ for theme in $THEMES; do for variant in dark light; do
   export TAOS_THEME=$theme TAOS_THEME_VARIANT=$variant
   p="$theme-$variant"
   clean
-  for size in 1240x800 390x844; do
+  for size in ${SHOT_SIZES:-1240x800 390x844}; do
     w=${size%x*}
     shot "computers-$w-$p" "$size" --page computers
     shot "cloud-$w-$p" "$size" --page cloud --provider OpenRouter
     shot "offline-$w-$p" "$size" --page offline
+    shot "priority-sheet-$w-$p" "$size" --page cloud --provider OpenRouter --sheet priority
   done
   shot "cloud-list-390-$p" 390x844 --page cloud
 done; done

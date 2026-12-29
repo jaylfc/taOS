@@ -58,6 +58,8 @@ bool ProvidersEngine::begin(const QString &op, const QString &name)
     if (!name.isEmpty() && !row(name).value(u"editable"_s).toBool())
         return false;
     m_busy = op;
+    m_busyName = name;
+    m_messageFor.clear();
     m_actionError.clear();
     m_notice.clear();
     Q_EMIT changed();
@@ -67,6 +69,8 @@ bool ProvidersEngine::begin(const QString &op, const QString &name)
 void ProvidersEngine::succeed(const QString &notice)
 {
     const QString op = std::exchange(m_busy, {});
+    const QString about = std::exchange(m_busyName, {});
+    m_messageFor = op == u"remove"_s ? QString() : about; // a removed provider has no page to wait for
     m_notice = notice;
     Q_EMIT changed();
     if (op != u"check"_s)
@@ -77,6 +81,7 @@ void ProvidersEngine::succeed(const QString &notice)
 void ProvidersEngine::fail(const QString &why)
 {
     const QString op = std::exchange(m_busy, {});
+    m_messageFor = std::exchange(m_busyName, {});
     m_actionError = why;
     Q_EMIT changed();
     refresh(); // something may have changed on the way
@@ -116,12 +121,6 @@ void ProvidersEngine::setUrl(const QString &name, const QString &url)
 {
     if (!url.trimmed().isEmpty())
         patch(u"address"_s, name, {{u"url"_s, url.trimmed()}});
-}
-
-void ProvidersEngine::setPriority(const QString &name, int priority)
-{
-    if (priority >= 1 && priority <= 999)
-        patch(u"priority"_s, name, {{u"priority"_s, priority}});
 }
 
 void ProvidersEngine::setAutoManage(const QString &name, bool on)
@@ -298,70 +297,6 @@ void ProvidersEngine::dropNewKey(const QString &secret, const QString &why)
     });
 }
 
-void ProvidersEngine::replaceKey(const QString &name, const QString &pasted)
-{
-    const QString key = pasted.trimmed();
-    const QString secret = provider(name).value("api_key_secret"_L1).toString();
-    if (!begin(u"key"_s, name))
-        return;
-    if (key.isEmpty())
-        return fail(tr("Paste the key first."));
-    auto lost = [this](const Taos::Error &e) {
-        if (refused(e))
-            return;
-        fail(e.kind() == Taos::Error::Conflict ? tr("This saved key cannot be changed.")
-                                               : tr("The key could not be saved. Nothing changed."));
-    };
-    if (secret.isEmpty()) {
-        saveNewKey(name, key, 1, [this, name](const QString &s) { pointAt(name, s, true); }, lost);
-        return;
-    }
-    on(Taos::Secrets(client()).replace(secret, key), [=, this](const Taos::Result &r) {
-        if (r.ok())
-            return pointAt(name, secret, false);
-        if (r.error.kind() != Taos::Error::NotFound)
-            return lost(r.error);
-        // the provider names a key that is gone: save it under that name again
-        on(Taos::Secrets(client()).create(secret, key, u"API key for %1 provider"_s.arg(name)),
-           [=, this](const Taos::Result &c) {
-               if (c.ok())
-                   return pointAt(name, secret, false);
-               lost(c.error);
-           });
-    });
-}
-
-// Saving a secret does not make the controller look at the provider again; this PATCH does.
-void ProvidersEngine::pointAt(const QString &name, const QString &secret, bool newSecret)
-{
-    on(Taos::Providers(client()).patch(name, {{u"api_key_secret"_s, secret}}), [=, this](const Taos::Result &r) {
-        if (r.ok()) {
-            apply(name, {{u"api_key_secret"_s, secret}});
-            return succeed(tr("Key saved."));
-        }
-        if (!newSecret)
-            return fail(tr("The key is saved, but the controller did not look again. Press Check now."));
-        const bool forbidden = r.error.kind() == Taos::Error::Forbidden;
-        m_forbidden = m_forbidden || forbidden;
-        auto drop = [=, this] {
-            on(Taos::Secrets(client()).remove(secret), [=, this](const Taos::Result &d) {
-                fail(d.ok() ? tr("The key could not be used. Nothing changed.")
-                            : tr("The key could not be used. It stayed in Secrets as %1.").arg(secret));
-            });
-        };
-        if (!unsure(r.error))
-            return drop();
-        on(Taos::Providers(client()).list(), [=, this](const Taos::Result &l) {
-            if (!l.ok())
-                return fail(tr("The controller did not answer. The key is in Secrets as %1.").arg(secret));
-            for (const QJsonValue &v : l.value.toArray())
-                if (v.toObject().value("api_key_secret"_L1).toString() == secret)
-                    return succeed(tr("Key saved."));
-            drop();
-        });
-    });
-}
-
 void ProvidersEngine::remove(const QString &name, bool deleteKey)
 {
     const QString secret = provider(name).value("api_key_secret"_L1).toString();
@@ -379,14 +314,14 @@ void ProvidersEngine::remove(const QString &name, bool deleteKey)
         // ask now who uses the key, not the list on the screen
         on(Taos::Providers(client()).list(), [=, this](const Taos::Result &l) {
             if (!l.ok())
-                return succeed(tr("Removed. The key stayed, because it could not be seen who else uses it."));
+                return succeed(tr("%1: removed. The key stayed, because it could not be seen who else uses it.").arg(name));
             for (const QJsonValue &v : l.value.toArray())
                 if (v.toObject().value("api_key_secret"_L1).toString() == secret)
-                    return succeed(tr("Removed. Another provider uses the key, so it stayed."));
+                    return succeed(tr("%1: removed. Another provider uses the key, so it stayed.").arg(name));
             on(Taos::Secrets(client()).remove(secret), [=, this](const Taos::Result &d) {
                 succeed(d.ok() || d.error.kind() == Taos::Error::NotFound
-                            ? tr("Removed, and its key deleted.")
-                            : tr("Removed. The key stayed in Secrets as %1.").arg(secret));
+                            ? tr("%1: removed, and its key deleted.").arg(name)
+                            : tr("%1: removed. The key stayed in Secrets as %2.").arg(name, secret));
             });
         });
     });

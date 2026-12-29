@@ -163,7 +163,8 @@ void OfflineModelEngine::acceptLicence()
         body.insert("sha256"_L1, m_data.value("sha256"_L1));
     on(client()->http(u"POST"_s, u"/api/system/offline-model/accept-licence"_s, {}, body), [this](const Taos::Result &r) {
         m_busy = false;
-        if (!r.ok() || !r.value.toObject().value("accepted"_L1).toBool()) {
+        const QJsonValue accepted = r.value.toObject().value("accepted"_L1);
+        if (!r.ok() || (accepted.isBool() && !accepted.toBool())) {
             if (r.error.httpStatus() == 403)
                 m_forbidden = true;
             m_errorMessage = kPlainError;
@@ -171,8 +172,11 @@ void OfflineModelEngine::acceptLicence()
             Q_EMIT changed();
             return;
         }
-        m_data.insert("licence_accepted"_L1, true);
+        if (accepted.toBool())
+            m_data.insert("licence_accepted"_L1, true);
         Q_EMIT changed();
+        if (!accepted.toBool())
+            refresh(); // it did not say: the status does
     });
 }
 

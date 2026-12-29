@@ -5,6 +5,9 @@
 
 #include <QSet>
 
+#include <algorithm>
+#include <tuple>
+
 using namespace Qt::StringLiterals;
 
 namespace Taos::Apps {
@@ -142,8 +145,20 @@ QVariantList ModelsCatalogEngine::downloadedModels() const
 
 QVariantList ModelsCatalogEngine::activeDownloads() const
 {
+    // the hash has no order of its own: start order, then name
+    QList<DownloadItem> items = m_downloads.values();
+    std::sort(items.begin(), items.end(), [](const DownloadItem &a, const DownloadItem &b) {
+        return std::tie(a.started, a.turn, a.name, a.downloadId) < std::tie(b.started, b.turn, b.name, b.downloadId);
+    });
+    // Retry asks the catalogue for the model: without one there it could only fail
+    QSet<QString> known;
+    for (const QJsonValue &v : m_catalogModels) {
+        const QJsonObject m = v.toObject();
+        if (!m.value("variants"_L1).toArray().isEmpty())
+            known.insert(m.value("id"_L1).toString());
+    }
     QVariantList out;
-    for (const auto &it : m_downloads) {
+    for (const DownloadItem &it : std::as_const(items)) {
         out << QVariantMap{
             {u"downloadId"_s, it.downloadId},
             {u"modelId"_s, it.modelId},
@@ -151,6 +166,7 @@ QVariantList ModelsCatalogEngine::activeDownloads() const
             {u"percent"_s, it.percent},
             {u"status"_s, it.status},
             {u"error"_s, it.error},
+            {u"canRetry"_s, !it.modelId.isEmpty() && known.contains(it.modelId)},
         };
     }
     return out;
