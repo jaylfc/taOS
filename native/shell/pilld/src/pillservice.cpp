@@ -114,6 +114,11 @@ void PillService::closeNotification(quint32 notifyId) {
     m_store->closeNotification(notifyId);
 }
 
+void PillService::expireNotification(quint32 notifyId) {
+    if (!requireNotifyd()) return;
+    m_store->expireNotification(notifyId);
+}
+
 void PillService::pushMedia(const QString &playerId, const QString &title, const QString &artist,
                             const QString &artUrl, bool playing, bool canControl) {
     m_store->pushMedia(playerId, title, artist, artUrl, playing, canControl, currentSender());

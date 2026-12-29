@@ -9,9 +9,9 @@ add_library(taosnotifyd_core STATIC
     src/forwarder.cpp src/forwarder.h
     src/lockgate.cpp src/lockgate.h
     ../common/session/desktopcreds.cpp ../common/session/desktopcreds.h
-    src/presenter.cpp src/presenter.h
+    src/presenter.cpp src/presenter.h src/presenterpilld.cpp
     src/controllerfeed.cpp src/controllerfeed.h src/controllerchat.cpp
-    src/controllersession.cpp
+    src/controllersession.cpp src/controlleranswer.cpp src/controllerclose.cpp
     src/controllerhttp.cpp src/controllerhttp.h
     src/ssestream.cpp src/ssestream.h
     src/wsclient.cpp src/wsclient.h
@@ -44,7 +44,7 @@ taos_notifyd_test(test_lockgate)
 taos_notifyd_test(test_service)
 taos_notifyd_test(test_presenter)
 # The controller feed against the shared fake controller (python3, stdlib only; 127.0.0.1 only).
-foreach(name test_controllerfeed test_controlleraccount)
+foreach(name test_controllerfeed test_controlleraccount test_controllerwaiting)
     taos_notifyd_test(${name})
     target_compile_definitions(${name} PRIVATE
         TAOS_FAKE_CHAT_CONTROLLER="${CMAKE_CURRENT_SOURCE_DIR}/../../apps/messages/tests/fake_chat_controller.py")

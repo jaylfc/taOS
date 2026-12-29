@@ -197,6 +197,22 @@ private slots:
         QVERIFY(!d->set(QStringLiteral("nope"), 1));
         QCOMPARE(d->position(), QStringLiteral("left"));
     }
+    void dockWindowPreviews() {
+        Rig r;
+        const QString file = r.path("config/taos/dock.json");
+        DockSettings *d = r.ctx->dock();
+        QCOMPARE(d->property("previews").toBool(), true);          // nothing said: on
+        QCOMPARE(d->property("previewDelay").toInt(), 450);
+        writeText(file, "{\"previews\":\"maybe\",\"previewDelay\":9000}");
+        d->file()->reload();
+        QCOMPARE(d->property("previews").toBool(), true);          // broken: on, at the usual delay
+        QCOMPARE(d->property("previewDelay").toInt(), 450);
+        QVERIFY(d->set(QStringLiteral("previews"), false));
+        QVERIFY(d->set(QStringLiteral("previewDelay"), 900));
+        QVERIFY(!d->set(QStringLiteral("previewDelay"), 5000));
+        QCOMPARE(readJson(file)["previews"].toBool(), false);
+        QCOMPARE(readJson(file)["previewDelay"].toInt(), 900);
+    }
     void dockDefaultsAndExternalChange() {
         Rig r;
         DockSettings *d = r.ctx->dock();
