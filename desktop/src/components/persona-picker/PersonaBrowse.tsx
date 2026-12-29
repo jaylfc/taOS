@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Search, Check } from "lucide-react";
+import { PillButton } from "@/components/look";
 import { fetchLibrary, fetchPersonaDetail } from "@/lib/personas-api";
 import type { PersonaSource, PersonaSummary, PersonaSelection } from "./types";
 
@@ -42,6 +43,7 @@ export function PersonaBrowse({ onSelect }: { onSelect: (s: PersonaSelection) =>
   const [personas, setPersonas] = useState<PersonaSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   const [selected, setSelected] = useState<PersonaSummary | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -59,9 +61,12 @@ export function PersonaBrowse({ onSelect }: { onSelect: (s: PersonaSelection) =>
     setError(null);
     fetchLibrary({ source: source || undefined, q: q || undefined })
       .then(setPersonas)
-      .catch((e) => setError(String(e)))
+      .catch((e) => {
+        setPersonas([]);
+        setError(e instanceof Error ? e.message : String(e));
+      })
       .finally(() => setLoading(false));
-  }, [source, q]);
+  }, [source, q, attempt]);
 
   function handleSelect(persona: PersonaSummary) {
     setSelected(persona);
@@ -121,8 +126,9 @@ export function PersonaBrowse({ onSelect }: { onSelect: (s: PersonaSelection) =>
         </select>
 
         {error && (
-          <div role="alert" className="rounded-lg border border-red-500/20 bg-red-500/10 px-2.5 py-1.5 text-xs text-red-300">
-            {error}
+          <div role="alert" className="flex flex-col items-start gap-2 text-sm text-[var(--color-shell-hue-red)]">
+            <span>{error}</span>
+            <PillButton onClick={() => setAttempt((n) => n + 1)}>Try again</PillButton>
           </div>
         )}
 

@@ -9,3 +9,4 @@
 ### Fixed
 
 - When the agent list cannot be read the app now says so and offers Try again, and keeps the list it had, instead of looking as if you had no agents.
+- The persona list says why it could not be loaded and offers Try again, where it used to stop the whole screen.
