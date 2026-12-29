@@ -13,9 +13,6 @@ from httpx import ASGITransport, AsyncClient
 
 from taos_test_csrf import csrf_event_hooks
 
-CONV = "/api/chat/agents/bob-agent/conversations"
-
-
 def _member(app, name: str) -> str:
     auth = app.state.auth
     code = auth.add_user_invite(name, invited_by_username="admin")
@@ -68,11 +65,14 @@ def _body(resource_id="bob-agent", kind="agent", to="alice"):
 
 
 async def _status(home, who="alice"):
-    c = home["c"][who]
-    listed = (await c.get(CONV)).status_code
-    made = (await c.post(CONV, json={})).status_code
-    assert listed == made
-    return listed
+    """200 when the accepted share gives *who* the agent, else 403.
+
+    This line has no route that reads a share yet, so the check every such route
+    must use (``user_can_access``) is asked directly.
+    """
+    allowed = await home["app"].state.user_shares.user_can_access(
+        "agent", "bob-agent", home["ids"][who])
+    return 200 if allowed else 403
 
 
 @pytest.mark.asyncio

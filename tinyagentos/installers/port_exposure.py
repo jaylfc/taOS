@@ -17,11 +17,11 @@ from __future__ import annotations
 import json
 import os
 import re
-import tempfile
 from pathlib import Path
 
 import yaml
 
+from tinyagentos.atomic_io import atomic_write_text
 from tinyagentos.installers.base import run_cmd
 
 LOOPBACK = "127.0.0.1"
@@ -52,30 +52,8 @@ def bind_address(app_dir: Path) -> str:
     return ALL_INTERFACES if lan_exposed(app_dir) else LOOPBACK
 
 
-def _atomic_write(path: Path, text: str, mode: int) -> None:
-    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w") as fh:
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.chmod(tmp, mode)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-    dir_fd = os.open(str(path.parent), os.O_RDONLY)
-    try:
-        os.fsync(dir_fd)
-    finally:
-        os.close(dir_fd)
-
-
 def set_lan_exposed(app_dir: Path, enabled: bool) -> None:
-    _atomic_write(app_dir / EXPOSURE_FILE, json.dumps({"lan": bool(enabled)}) + "\n", 0o600)
+    atomic_write_text(app_dir / EXPOSURE_FILE, json.dumps({"lan": bool(enabled)}) + "\n", mode=0o600)
 
 
 def publish_entry(host_port: int, container_port: int, bind: str) -> str:
@@ -123,7 +101,7 @@ def rebind_compose_file(compose_path: Path, bind: str) -> bool:
     compose = yaml.safe_load(compose_path.read_text()) or {}
     if not rebind_compose(compose, bind):
         return False
-    _atomic_write(compose_path, yaml.dump(compose, default_flow_style=False), 0o600)
+    atomic_write_text(compose_path, yaml.dump(compose, default_flow_style=False), mode=0o600)
     return True
 
 

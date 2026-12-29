@@ -68,14 +68,7 @@ def test_existing_open_install_is_closed_at_start_and_said_so(old_install, caplo
 
 
 @pytest.mark.asyncio
-async def test_after_a_full_start_nothing_is_open(old_install, monkeypatch):
-    # The memory store check is an external command with its own tests.
-    from tinyagentos import memory_store_guard
-
-    async def _ok(_data_dir):
-        return None
-
-    monkeypatch.setattr(memory_store_guard, "check_at_startup", _ok)
+async def test_after_a_full_start_nothing_is_open(old_install):
     app = create_app(data_dir=old_install)
     async with app.router.lifespan_context(app):
         open_entries = [
