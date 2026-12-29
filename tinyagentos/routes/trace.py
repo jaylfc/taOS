@@ -9,6 +9,9 @@ they carry.
 
 GET /api/trace/search: text search over every agent the caller may read.
 
+GET /api/trace/failures: the failures over every agent the caller may read,
+grouped so the same failure is one line with a count.
+
 GET /api/agents/{name}/otel-spans — OTel span store (Phase 1 foundation).
 
 POST /api/lifecycle/notify — LiteLLM callback resets keep-alive timer.
@@ -24,6 +27,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from tinyagentos.otel.span_store import _safe_slug
+from tinyagentos.trace_failures import failures
 from tinyagentos.trace_rules import visible_to
 from tinyagentos.trace_search import BadSearch, Filters, search, trace_agents
 from tinyagentos.trace_store import SCHEMA_VERSION, SERVER_ONLY_KINDS, VALID_KINDS
@@ -142,6 +146,41 @@ async def search_trace(
                       errors_only=errors_only, since=since, until=until)
     try:
         return await asyncio.to_thread(search, data_dir, agents, filters, limit=limit, cursor=cursor)
+    except BadSearch as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+@router.get("/api/trace/failures")
+async def trace_failures(
+    request: Request,
+    agent: str | None = None,
+    kind: str | None = None,
+    since: float | None = Query(None, allow_inf_nan=False),
+    until: float | None = Query(None, allow_inf_nan=False),
+    cursor: str | None = Query(None, max_length=1000),
+):
+    """The failures of every agent the caller may read, grouped: the same failure, once.
+
+    Same access as ``GET /api/agents/{name}/trace``, asked per agent before any
+    of its files is opened. An agent left out is not mentioned in the answer.
+    A group counts only the stretch this answer read; when ``complete`` is
+    false, go on with ``next_cursor`` and add the counts up.
+    """
+    data_dir = Path(request.app.state.data_dir)
+    if agent is not None:
+        slug = _safe_slug(agent)
+        await require_agent_access(request, slug)
+        if slug == "_system":
+            return JSONResponse({"error": f"invalid agent {agent!r}"}, status_code=400)
+        agents = [slug]
+    else:
+        folders = await asyncio.to_thread(trace_agents, data_dir)
+        agents = [slug for slug in folders if await can_access_agent(request, slug)]
+    if kind is not None and kind not in VALID_KINDS:
+        return JSONResponse({"error": f"unknown kind {kind!r}"}, status_code=400)
+    filters = Filters(q="", user_id=getattr(request.state, "user_id", None), kind=kind,
+                      errors_only=True, since=since, until=until)
+    try:
+        return await asyncio.to_thread(failures, data_dir, agents, filters, cursor=cursor)
     except BadSearch as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
 

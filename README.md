@@ -167,7 +167,7 @@ taOS ships with a full browser-based desktop environment. Open it at `http://you
 
 **Games & studios (5):** LoRA Studio (archive Civitai LoRAs by URL -- safetensors, previews, trigger words, and tags stored on your own cluster), Game Studio (AI-assisted game maker -- describe an idea or start from a real three.js/canvas template, edit the generated files with a live preview and an AI chat sidebar, then install locally or export a .taosapp package), Chess (plays against real agents via LLM), Wordle, Crosswords.
 
-The Activity app includes a Cluster overview panel showing live worker status and resource stats alongside the process monitor. The Model Browser surfaces cloud models (from configured providers) alongside local catalog models, with a provider badge per entry. The deploy wizard accepts cloud models as inference targets.
+The Activity app has five pages: Now (a line and a small chart per part of the controller, what is in memory, and system health), Models, Jobs, Devices (live worker status and hardware) and Programs. The Model Browser surfaces cloud models (from configured providers) alongside local catalog models, with a provider badge per entry. The deploy wizard accepts cloud models as inference targets.
 
 <p align="center">
   <img src="docs/images/desktop-store.jpg" alt="App store -- 130+ catalog apps, 20 agent frameworks, hardware-filtered" width="100%">

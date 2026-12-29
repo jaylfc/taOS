@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useIsMobile } from "@/hooks/use-is-mobile";
+import { useProcessStore } from "@/stores/process-store";
+import { WindowOwner } from "./window/owner";
 
 export interface MenuItem {
   /** Says which action this is when its words or place may change while open. */
@@ -35,6 +37,16 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
   }, [onClose]);
+
+  // The menu is on <body>, so it does not go away with its window when that is minimised
+  const owner = useContext(WindowOwner);
+  useEffect(() => {
+    if (!owner) return;
+    const hidden = (windows: { id: string; minimized: boolean }[]) => windows.find((w) => w.id === owner)?.minimized;
+    return useProcessStore.subscribe((now, before) => {
+      if (hidden(now.windows) && !hidden(before.windows)) onClose();
+    });
+  }, [owner, onClose]);
 
   // Focus the first enabled item on open. Items rebuilt while open (a caller
   // that re-renders, a label that changes) keep the focus where the person put
