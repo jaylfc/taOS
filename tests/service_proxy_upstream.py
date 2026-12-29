@@ -124,7 +124,7 @@ class Upstream:
             Route("/", page),
             Route("/static/app.css", css),
             Route("/static/app.js", js),
-            Route("/search", search, methods=["GET", "POST"]),
+            Route("/search", search, methods=["GET", "POST", "HEAD", "OPTIONS"]),
             Route("/go-prefixed", redirect_prefixed),
             Route("/download", download),
             Route("/domain-cookie", domain_cookie),
