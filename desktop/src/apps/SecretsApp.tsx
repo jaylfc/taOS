@@ -9,7 +9,7 @@ import { withCsrf } from "@/lib/csrf";
 import { AddEditDialog, MASKED } from "./secrets/AddEditDialog";
 import { SecretsMobileList } from "./secrets/SecretsMobileList";
 import { SecretsTable } from "./secrets/SecretsTable";
-import { clearAuditStateFor, fetchSecretMutation, isInvalidSecretName, INVALID_SECRET_NAME_MESSAGE, readError } from "./secrets/secret-requests";
+import { clearAuditStateFor, isInvalidSecretName, INVALID_SECRET_NAME_MESSAGE, sendSecretMutation } from "./secrets/secret-requests";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -116,6 +116,7 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
         const ct = res.headers.get("content-type") ?? "";
         if (ct.includes("application/json")) {
           const data = await res.json();
+          if (!isCurrent()) return;
           if (Array.isArray(data)) {
             setSecrets(
               data.map((s: Record<string, unknown>) => ({
@@ -295,6 +296,7 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
         const ct = res.headers.get("content-type") ?? "";
         if (ct.includes("application/json")) {
           const data = await res.json();
+          if (!isCurrent()) return;
           if (data.value) {
             setSecrets((prev) =>
               prev.map((s) =>
@@ -325,18 +327,19 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
     setDeleteError(null);
     setActionError(null);
     try {
-      const res = await fetchSecretMutation(
+      const refused = await sendSecretMutation(
         `/api/secrets/${encodeURIComponent(name)}`,
         withCsrf({
           method: "DELETE",
           credentials: "include",
           headers: { Accept: "application/json" },
         })!,
+        "Failed to delete secret",
       );
-      if (!res.ok) {
+      if (refused) {
         // Keep the dialog open with its own inline error and busy state so a
         // failed delete is retryable from where it happened.
-        setDeleteError(await readError(res, "Failed to delete secret"));
+        setDeleteError(refused);
         return;
       }
       // Invalidate any in-flight reveal and audit fetch for this name, and
@@ -391,7 +394,7 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
             description: secret.description,
             agents: secret.agents,
           };
-      const res = await fetchSecretMutation(
+      const refused = await sendSecretMutation(
         url,
         withCsrf({
           method: isEdit ? "PUT" : "POST",
@@ -402,9 +405,10 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
           },
           body: JSON.stringify(payload),
         })!,
+        isEdit ? "Failed to update secret" : "Failed to add secret",
       );
-      if (!res.ok) {
-        setDialogError(await readError(res, isEdit ? "Failed to update secret" : "Failed to add secret"));
+      if (refused) {
+        setDialogError(refused);
         return;
       }
       setDialog({ open: false, editing: null });

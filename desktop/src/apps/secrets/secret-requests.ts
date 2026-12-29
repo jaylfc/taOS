@@ -15,18 +15,20 @@ export const INVALID_SECRET_NAME_MESSAGE =
 export const MUTATION_TIMEOUT_MS = 10_000;
 
 /**
- * fetch for a mutation with a deadline. Aborting the request rejects the
- * promise, so the caller's existing catch path shows an error and releases
- * the busy state instead of leaving the dialog stuck saving forever.
+ * Send a mutation with a deadline: null when the server did it, else the
+ * message to show. The deadline covers the error body too, so a refusal whose
+ * reason never arrives cannot leave the dialog busy. No answer at all rejects.
  */
-export async function fetchSecretMutation(
+export async function sendSecretMutation(
   url: string,
   init: RequestInit,
-): Promise<Response> {
+  fallback: string,
+): Promise<string | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), MUTATION_TIMEOUT_MS);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    return res.ok ? null : await readError(res, fallback);
   } finally {
     clearTimeout(timer);
   }
@@ -63,7 +65,7 @@ export function clearAuditStateFor<T>(
 }
 
 /** Read an error message out of a failed response body, with a status fallback. */
-export async function readError(res: Response, fallback: string): Promise<string> {
+async function readError(res: Response, fallback: string): Promise<string> {
   try {
     const data = await res.json();
     if (data && typeof data === "object") {
