@@ -55,6 +55,14 @@ async function addSecret(name: string) {
   await settle();
 }
 
+async function editValue(value: string) {
+  fireEvent.click(screen.getByLabelText(/edit openai_api_key/i));
+  await settle();
+  fireEvent.change(screen.getByLabelText(/^(new )?value/i), { target: { value } });
+  fireEvent.click(screen.getByRole("button", { name: /^(save|update)/i }));
+  await settle();
+}
+
 async function askDelete() {
   fireEvent.click(screen.getByLabelText(/delete openai_api_key/i));
   await settle();
@@ -114,6 +122,37 @@ describe("SecretsApp and answers whose body is late", () => {
     await settle();
     expect(screen.getByText("OPENAI_API_KEY")).toBeTruthy();
     expect(screen.queryByText("stale-old-value")).toBeNull();
+  });
+
+  it("a revealed value whose body arrives after an edit was saved is not shown", async () => {
+    const reveal = held();
+    serve(() => now([secret]), (method) => (method === "PUT" ? now({ status: "updated" }) : answer(reveal.json)));
+    render(<SecretsApp windowId="win-1" />);
+    await settle();
+    fireEvent.click(screen.getByLabelText(/reveal openai_api_key/i));
+    await settle();
+    await editValue("new-value");
+
+    reveal.release({ value: "stale-old-value" });
+    await settle();
+    expect(screen.getByText("OPENAI_API_KEY")).toBeTruthy();
+    expect(screen.queryByText("stale-old-value")).toBeNull();
+  });
+
+  it("a value shown before an edit is hidden after it, also when the list cannot be read again", async () => {
+    let lists = 0;
+    serve(() => {
+      lists += 1;
+      return lists === 1 ? now([secret]) : now({ error: "no" }, 500);
+    }, (method) => (method === "PUT" ? now({ status: "updated" }) : now({ value: "stale-old-value" })));
+    render(<SecretsApp windowId="win-1" />);
+    await settle();
+    fireEvent.click(screen.getByLabelText(/reveal openai_api_key/i));
+    await settle();
+    expect(screen.getByText("stale-old-value")).toBeTruthy();
+    await editValue("new-value");
+    expect(screen.queryByText("stale-old-value")).toBeNull();
+    expect(screen.getByText("OPENAI_API_KEY")).toBeTruthy();
   });
 
   it("a refused delete whose reason never arrives frees the dialog after the deadline", async () => {

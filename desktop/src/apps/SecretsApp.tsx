@@ -411,6 +411,11 @@ export function SecretsApp({ windowId: _windowId }: { windowId: string }) {
         setDialogError(refused);
         return;
       }
+      // What was shown, or is still on its way, is the value from before this save.
+      revealGenRef.current.set(secret.name, (revealGenRef.current.get(secret.name) ?? 0) + 1);
+      setSecrets((prev) =>
+        prev.map((s) => (s.name === secret.name ? { ...s, value: MASKED, revealed: false } : s)),
+      );
       setDialog({ open: false, editing: null });
       setDialogError(null);
       await fetchSecrets();
