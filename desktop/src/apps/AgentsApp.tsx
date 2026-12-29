@@ -132,7 +132,7 @@ export function AgentsApp({ windowId: _windowId }: { windowId: string }) {
   }
 
   return (
-    <div ref={root} className="relative flex h-full min-h-0 overflow-hidden bg-shell-bg text-shell-text">
+    <div ref={root} className="relative flex h-full min-h-0 overflow-hidden bg-shell-bg text-shell-text max-md:[&_button:not([role=switch])]:min-h-11 max-md:[&_select]:min-h-11">
       {(!compact || !paneOpen) && side}
       {compact ? (
         paneOpen && (

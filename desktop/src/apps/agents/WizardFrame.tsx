@@ -27,7 +27,7 @@ export function WizardFrame({
   children: ReactNode;
 }) {
   return (
-    <Dialog title={title} onClose={onClose} busy={busy} actions={actions} className="w-[34rem]">
+    <Dialog title={title} onClose={onClose} busy={busy} actions={actions} className="w-[34rem] max-md:[&_button:not([role=switch])]:min-h-11 max-md:[&_select]:min-h-11">
       <div className="flex shrink-0 items-center gap-3">
         <ol aria-label="Steps" className="m-0 flex min-w-0 flex-1 list-none items-center gap-1.5 p-0">
           {steps.map((label, i) => (

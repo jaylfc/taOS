@@ -205,7 +205,7 @@ export function BaseImagesPanel({ page = false }: { page?: boolean } = {}) {
               aria-label="Prefetch base images on boot"
               onClick={() => handlePrefetchToggle(!view.prefetchEnabled)}
               disabled={prefetchBusy}
-              className={view.prefetchEnabled ? "border-accent/40 text-accent" : ""}
+              className={view.prefetchEnabled ? "border-accent/40 text-accent max-md:h-11" : "max-md:h-11"}
             >
               {view.prefetchEnabled ? "On" : "Off"}
             </Button>

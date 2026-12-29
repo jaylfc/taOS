@@ -124,4 +124,16 @@ describe("Agents, the new look", () => {
     await act(() => new Promise((r) => setTimeout(r, 600)));
     await waitFor(() => expect(fetchMock.mock.calls.length).toBe(settled));
   });
+
+  it("holds the deploy dialog open while text is being composed, then closes it on Escape", async () => {
+    serve([agent("ada")]);
+    render(<AgentsApp windowId="t" />);
+    fireEvent.click(screen.getByRole("button", { name: "Deploy new agent" }));
+    const box = await screen.findByRole("dialog", { name: "Deploy Agent" });
+    expect(box.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(box, { key: "Escape", isComposing: true });
+    expect(screen.getByRole("dialog", { name: "Deploy Agent" })).toBeInTheDocument();
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
 });
