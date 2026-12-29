@@ -37,6 +37,8 @@ class ThemeManager : public QObject {
     Q_PROPERTY(QStringList notes READ notes NOTIFY appearanceChanged)
     Q_PROPERTY(QVariantList wallpapers READ wallpapers NOTIFY wallpapersChanged)
     Q_PROPERTY(QString wallpaperId READ wallpaperId NOTIFY appearanceChanged)
+    Q_PROPERTY(bool wallpaperNamed READ wallpaperNamed NOTIFY appearanceChanged)
+    Q_PROPERTY(bool wallpaperNameChoice READ wallpaperNameChoice NOTIFY appearanceChanged)
     Q_PROPERTY(QString wallpaperChoice READ wallpaperChoice NOTIFY appearanceChanged)
     Q_PROPERTY(QString themeWallpaperPreview READ themeWallpaperPreview NOTIFY appearanceChanged)
     Q_PROPERTY(QString themeWallpaperTitle READ themeWallpaperTitle NOTIFY appearanceChanged)
@@ -71,11 +73,16 @@ public:
     const Appearance &requested() const { return m_app; }
     QVariantList themes() const;     // [{id,name,description,swatches:[css,css,css],current}]
     QVariantList modes() const;      // [{id,label,current}] dark, light, auto
-    QVariantList wallpapers() const; // [{id,title,preview,current}]
+    // One entry per picture: [{id,picture,title,preview,current}]. `picture` is the id with the taOS name; `id` is the
+    // version (with or without the name) that choosing it sets, the same version as the one showing now.
+    QVariantList wallpapers() const;
+    bool wallpaperNamed() const;       // the picture showing now is the one with the taOS name on it
+    bool wallpaperNameChoice() const;  // the picture showing now comes with and without the name
     QString wallpaperId() const { return m_theme->wallpaperId(); }
     QString wallpaperChoice() const; // "theme" or the wallpaper id chosen for the current theme
     QString themeWallpaperPreview() const;
     QString themeWallpaperTitle() const;
+    const WallpaperEntry *shownWallpaper() const;   // null while a theme's own picture shows
     const ThemeCatalog &catalog() const { return m_cat; }
     const WallpaperCatalog &wallpaperCatalog() const { return m_wallpapers; }
     // "Theme: Graphite + Ice, dark" (auto: "Theme: Graphite, auto, light now").
@@ -87,6 +94,8 @@ public:
     // The side of the window buttons: "left", "right" or "theme" (follow the theme's windowButtons). Live and saved.
     Q_INVOKABLE bool setWindowButtons(const QString &choice);
     Q_INVOKABLE bool setWallpaper(const QString &choice);
+    // Shows the same picture with or without the taOS name. False when it has only one version.
+    Q_INVOKABLE bool setWallpaperNamed(bool named);
     QString windowButtons() const { return m_theme->windowButtons(); }                 // the side in effect
     QString windowButtonsChoice() const { return m_app.windowButtons.isEmpty() ? QStringLiteral("theme") : m_app.windowButtons; }
     Q_INVOKABLE bool choose(const QString &id, const QString &mode);

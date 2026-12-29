@@ -34,6 +34,7 @@ bool WallpaperCatalog::load(const QString &dir) {
         WallpaperEntry e;
         e.id = o.value(QStringLiteral("id")).toString();
         e.title = o.value(QStringLiteral("title")).toString();
+        e.plainOf = o.value(QStringLiteral("plainOf")).toString();
         e.isDefault = o.value(QStringLiteral("default")).toBool(false);
         if (e.id.isEmpty()) continue;
         if (e.title.isEmpty()) e.title = e.id;
@@ -61,6 +62,13 @@ bool WallpaperCatalog::load(const QString &dir) {
 const WallpaperEntry *WallpaperCatalog::find(const QString &id) const {
     for (const WallpaperEntry &e : m_entries) {
         if (e.id == id) return &e;
+    }
+    return nullptr;
+}
+
+const WallpaperEntry *WallpaperCatalog::plainFor(const QString &id) const {
+    for (const WallpaperEntry &e : m_entries) {
+        if (!id.isEmpty() && e.plainOf == id) return &e;
     }
     return nullptr;
 }

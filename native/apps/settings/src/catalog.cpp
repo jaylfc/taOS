@@ -175,6 +175,8 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("graphite"), tr("colours"), tr("palette"), tr("accent")});
     set(u"appearance.wallpaper", u"appearance", tr("Wallpaper"), tr("The picture behind your windows and on the lock screen."),
         {tr("background"), tr("picture"), tr("desktop"), tr("lock screen")});
+    set(u"appearance.wallpaperName", u"appearance", tr("taOS name on the wallpaper"), tr("Show the picture with or without the taOS name."),
+        {tr("wallpaper"), tr("name"), tr("wordmark"), tr("logo"), tr("text"), tr("branding"), tr("plain")});
     set(u"appearance.windowButtons", u"appearance", tr("Window buttons"), tr("Which side the close, minimise and full size buttons are on."),
         {tr("close"), tr("minimise"), tr("title bar"), tr("left"), tr("right")});
     set(u"appearance.reduceMotion", u"appearance", tr("Reduce motion"), tr("Fewer animations."),
