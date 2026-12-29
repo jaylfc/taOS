@@ -42,6 +42,10 @@ RoundButton 1.0 RoundButton.qml
 SearchField 1.0 SearchField.qml
 AskCard 1.0 AskCard.qml
 SideList 1.0 SideList.qml
+CardGroup 1.0 CardGroup.qml
+CardRow 1.0 CardRow.qml
+NoteCard 1.0 NoteCard.qml
+FormSheet 1.0 FormSheet.qml
 StatusBanner 1.0 StatusBanner.qml
 ConfirmSheet 1.0 ConfirmSheet.qml
 CardTile 1.0 CardTile.qml
@@ -53,3 +57,4 @@ CopyField 1.0 CopyField.qml
 FormField 1.0 FormField.qml
 TaosScrollBar 1.0 TaosScrollBar.qml
 ListDetail 1.0 ListDetail.qml
+TaosSwitch 1.0 TaosSwitch.qml
