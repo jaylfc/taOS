@@ -1,0 +1,50 @@
+import { render, screen } from "@testing-library/react";
+import { PersonRow } from "./PersonRow";
+
+describe("PersonRow", () => {
+  it("is a button named after the person, described by its status line", () => {
+    render(<PersonRow id="a" name="Baker" status="Writing tests" time="2 min" newCount={3} labels={[{ text: "leads", tone: "purple" }]} />);
+    const row = screen.getByRole("button", { name: "Baker" });
+    expect(row).toHaveAccessibleDescription("Writing tests, 2 min, leads, 3 new");
+    expect(screen.getByText("3")).toBeInTheDocument();
+  });
+
+  it("caps the badge and shows a dot instead of a count when asked", () => {
+    const { rerender } = render(<PersonRow id="a" name="B" newCount={120} />);
+    expect(screen.getByText("99+")).toBeInTheDocument();
+    rerender(<PersonRow id="a" name="B" dot />);
+    expect(screen.getByRole("button")).toHaveAccessibleDescription("new");
+    expect(screen.getByTestId("person-mark")).toBeInTheDocument();
+  });
+
+  it("is chosen with a click, is reachable by keyboard and shows a focus ring", () => {
+    const onClick = vi.fn();
+    render(<PersonRow id="a" name="Baker" onClick={onClick} />);
+    const row = screen.getByRole("button");
+    expect(row).toHaveAttribute("type", "button");
+    expect(row.className).toContain("focus-visible:ring-2");
+    row.focus();
+    expect(row).toHaveFocus();
+    row.click();
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("says when it is selected, offline or disabled", () => {
+    const onClick = vi.fn();
+    const { rerender } = render(<PersonRow id="a" name="Baker" selected />);
+    expect(screen.getByRole("button")).toHaveAttribute("aria-current", "true");
+    rerender(<PersonRow id="a" name="Baker" offline />);
+    expect(screen.getByRole("button")).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("button")).toHaveAccessibleDescription("offline");
+    rerender(<PersonRow id="a" name="Baker" disabled onClick={onClick} />);
+    expect(screen.getByRole("button")).toBeDisabled();
+    screen.getByRole("button").click();
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it("uses a 38 px avatar on desktop and 44 on a phone", () => {
+    const { container } = render(<PersonRow id="a" name="Baker" />);
+    const avatar = container.querySelector("[data-avatar]")!;
+    expect(avatar).toHaveClass("size-[38px]", "max-md:size-11");
+  });
+});

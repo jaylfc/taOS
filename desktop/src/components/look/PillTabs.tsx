@@ -1,0 +1,77 @@
+import { useEffect, useId, useRef, type KeyboardEvent } from "react";
+import { cn } from "@/lib/utils";
+import { FOCUS_INSET, MOTION } from "./styles";
+
+export interface PillTabItem {
+  id: string;
+  label: string;
+  /** Id of the panel this tab shows. */
+  panelId?: string;
+}
+
+export interface PillTabsProps {
+  /** Name of the tab bar. */
+  label: string;
+  tabs: ReadonlyArray<PillTabItem>;
+  active: string;
+  onSelect: (id: string) => void;
+  className?: string;
+}
+
+/** The pill-shaped tab bar. Left, Right, Home and End move and choose; it
+ *  scrolls sideways when there is no room. */
+export function PillTabs({ label, tabs, active, onSelect, className }: PillTabsProps) {
+  const base = useId();
+  const list = useRef<HTMLDivElement>(null);
+  const current = Math.max(0, tabs.findIndex((t) => t.id === active));
+
+  // only the bar scrolls: scrollIntoView would also move the page under it
+  useEffect(() => {
+    const tab = list.current?.children[current] as HTMLElement | undefined;
+    const box = list.current?.parentElement;
+    if (!tab || !box) return;
+    const end = tab.offsetLeft + tab.offsetWidth;
+    if (tab.offsetLeft < box.scrollLeft) box.scrollLeft = tab.offsetLeft;
+    else if (end > box.scrollLeft + box.clientWidth) box.scrollLeft = end - box.clientWidth;
+  }, [current]);
+
+  const move = (e: KeyboardEvent<HTMLButtonElement>, from: number) => {
+    const n = tabs.length;
+    const to = e.key === "ArrowRight" ? (from + 1) % n
+      : e.key === "ArrowLeft" ? (from - 1 + n) % n
+      : e.key === "Home" ? 0
+      : e.key === "End" ? n - 1
+      : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    (list.current?.children[to] as HTMLButtonElement | undefined)?.focus();
+    onSelect(tabs[to]!.id);
+  };
+
+  return (
+    <div className={cn("relative max-w-full shrink-0 self-start overflow-x-auto [scrollbar-width:none]", className)}>
+      <div ref={list} role="tablist" aria-label={label} className="flex w-max gap-1 rounded-full bg-shell-surface-active p-[3px]">
+        {tabs.map((t, i) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            id={`${base}-${t.id}`}
+            aria-selected={t.id === active}
+            aria-controls={t.panelId}
+            tabIndex={i === current ? 0 : -1}
+            onClick={() => onSelect(t.id)}
+            onKeyDown={(e) => move(e, i)}
+            className={cn(
+              "h-[30px] shrink-0 whitespace-nowrap rounded-full px-3.5 text-[13px] font-semibold max-md:h-[38px]",
+              t.id === active ? "bg-shell-bg text-shell-text" : "text-shell-text-secondary hover:text-shell-text",
+              FOCUS_INSET, MOTION,
+            )}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}

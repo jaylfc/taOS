@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./look-tokens.css";
 
 @theme {
   /* Shell typeface: Inter, self-hosted (@fontsource-variable/inter) so every
