@@ -20,6 +20,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from tinyagentos.auth_context import agent_bound_name, is_agent_caller
+from tinyagentos.projects.member_ids import project_agent_ids
 from tinyagentos.routes.agent_list_support import (
     AddItemIn,
     BulkAddIn,
@@ -229,17 +230,19 @@ async def project_agent_lists(project_id: str, request: Request):
     """Only that project's items of agents that belong to the project.
 
     A person sees the project's items only after the same membership check the
-    project's lists have today; everybody else gets 404. The view gives no hint
-    of the others: no count, title or order.
+    project's lists have today; everybody else gets 404. Owning the project is
+    not owning its agents: a person sees the items of their own agents, an
+    admin those of all. The view gives no hint of the others: no count, title
+    or order.
     """
     store = get_store(request)
     pstore = getattr(request.app.state, "project_store", None)
     if pstore is None:
         return JSONResponse({"error": "not found"}, status_code=404)
 
-    # An agent's local token stands for its owner elsewhere; here it would show
-    # the agent every other agent's list, and an agent reads only its own.
-    user = None if is_agent_caller(request) else session_user(request)
+    # None for an agent's token too: it stands for its owner elsewhere, but an
+    # agent reads only its own list, not the project's.
+    user = session_user(request)
     project = await pstore.get_project(project_id)
     if project is None:
         return JSONResponse({"error": "not found"}, status_code=404)
@@ -248,9 +251,12 @@ async def project_agent_lists(project_id: str, request: Request):
 
     # The view gives only this project's items; no hint of the others.
     # Only agents that are in the project now; an agent that left keeps its items on its own list.
-    members = {m["member_id"] for m in await pstore.list_members(project_id)}
+    visible = await project_agent_ids(request.app.state, pstore, project_id)
+    if not user.is_admin:
+        own = await request.app.state.agent_registry.list_for_user(user.user_id)
+        visible &= {record["canonical_id"] for record in own}
     items = await store.list_items(project_id=project_id)
-    return {"items": [i for i in items if i["agent_id"] in members]}
+    return {"items": [i for i in items if i["agent_id"] in visible]}
 
 
 # ------------------------------------------------------------------ membership
@@ -259,17 +265,17 @@ async def _check_project_membership(request: Request, canonical: str,
                                     project_id: str | None):
     """Return a JSONResponse when the agent may NOT write into *project_id*.
 
-    An item may only land in a project the agent is a member of: the same
-    membership check the project's lists use today (``is_project_member``), not
-    a re-written owner check. A project the agent is not in is refused 404, so
-    it cannot confirm the project exists. ``None`` when the item stays out of a
-    project or the agent is a member.
+    An item may only land in a project the agent is a member of, under
+    whichever spelling the member row holds (``projects/member_ids.py``). A
+    project the agent is not in is refused 404, so it cannot confirm the
+    project exists. ``None`` when the item stays out of a project or the agent
+    is a member.
     """
     if not project_id:
         return None
     pstore = getattr(request.app.state, "project_store", None)
     if pstore is None:
         return JSONResponse({"error": "not found"}, status_code=404)
-    if not await pstore.is_project_member(project_id, canonical):
+    if canonical not in await project_agent_ids(request.app.state, pstore, project_id):
         return JSONResponse({"error": "not found"}, status_code=404)
     return None

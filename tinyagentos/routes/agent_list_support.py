@@ -23,12 +23,16 @@ from pydantic import BaseModel, Field
 from tinyagentos.auth_context import (
     CurrentUser,
     agent_bound_name,
+    is_agent_caller,
     resolve_agent_record,
 )
 from tinyagentos.events import SystemEvent, emit_event
 from tinyagentos.todo.agent_list_store import AgentListStore
 
 logger = logging.getLogger(__name__)
+
+# How a person signs in, as AuthMiddleware names it on ``request.state.via``.
+_PERSON_VIA = frozenset({"session", "local_token"})
 
 # The five states an item can be in (the card's words).
 AgentListState = Literal["open", "working", "asks", "done", "dropped"]
@@ -83,7 +87,13 @@ def get_store(request: Request) -> AgentListStore:
 
 
 def session_user(request: Request) -> CurrentUser | None:
-    """The session user, or None for an agent-token / unauthenticated caller."""
+    """The person who signed in (a session, or the host's own token), else None.
+
+    ``request.state.user_id`` alone does not tell: the middleware also sets it
+    for an agent's token, to the agent's owner.
+    """
+    if is_agent_caller(request) or getattr(request.state, "via", None) not in _PERSON_VIA:
+        return None
     uid = getattr(request.state, "user_id", None)
     if not uid:
         return None
@@ -108,11 +118,14 @@ async def authorize(request: Request, agent_id: str) -> tuple[str, dict] | JSONR
       resolved through the configured entry's canonical id; a path that does not
       name it gets 404, so one agent cannot confirm another exists;
     - an agent with a registry JWT: only its own canonical id (the path must
-      equal the token's ``sub``), else 404;
+      equal the token's ``sub``), else 404; a token that is refused here is
+      nobody's sign-in and never falls back to the agent's owner;
     - a session: the agent's registry owner or an admin, else 404;
     - an agent that cannot be attributed: 404.
     """
-    record = await resolve_agent_record(request, agent_id)
+    # The path names a canonical id first: a configured name may be spelled like
+    # another agent's id. Only the returned record is used from here on.
+    record = await resolve_agent_record(request, agent_id, canonical_first=True)
     if record is None:
         return JSONResponse({"error": "not found"}, status_code=404)
     canonical = record.get("canonical_id")
@@ -216,7 +229,7 @@ def _post_taosmd_later(request: Request, canonical: str, item: dict, what: str) 
 
             client = getattr(request.app.state, "http_client", None)
             if client is not None:
-                await client.post(
+                resp = await client.post(
                     f"{taosmd_base_url(request.app.state)}/ingest",
                     json={
                         "text": f"agent list {what}: {item.get('text', '')}",
@@ -225,6 +238,7 @@ def _post_taosmd_later(request: Request, canonical: str, item: dict, what: str) 
                     },
                     timeout=10,
                 )
+                resp.raise_for_status()
         except Exception:  # noqa: BLE001
             logger.warning("agent list: taosmd line failed for %s", item.get("id"))
 

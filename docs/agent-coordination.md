@@ -4557,33 +4557,51 @@ in `auth_context.py`). A CONFIGURED agent is attributed through its
 `registry_canonical_id` and nothing else: its name is a config slug another
 agent may also hold as a registry slug or handle, so resolving the name by slug
 or handle would hand the list to somebody else's agent. An ambiguous slug
-attributes nobody. The path id is that canonical id. `tools/todo_tools.py`'s
+attributes nobody. The path id is that canonical id: a registry row with that
+id is taken before a configured agent of the same name; every other spelling
+resolves as usual. Only the list routes read the path in this order
+(`canonical_first`). Routes keyed by the configured name keep the name first,
+because they act on that name. `tools/todo_tools.py`'s
 `agent_name`-argument pattern is deliberately NOT copied here.
 
 The four agent routes are allowlisted in `auth_middleware.py`
 (`tinyagentos/agent_list_allowlist.py`), so an agent with a registry JWT (all
 our own seats) can reach its own list: the route verifies the JWT identity ==
 the path canonical id, and the middleware enforces the same rotation cutoff as
-every other identity path, so a suspended or superseded token is refused.
+every other identity path, so a suspended or superseded token is refused. A
+refused agent token never counts as its owner: person rights need a session or
+the host's own token.
 
-- `GET /api/agents/{id}/list?project_id=&state=` — read the list, filterable.
-- `POST /api/agents/{id}/list/items` — add one item (`text`, optional `asked`,
+- `GET /api/agents/{id}/list?project_id=&state=`: read the list, filterable.
+- `POST /api/agents/{id}/list/items`: add one item (`text`, optional `asked`,
   `project_id`, `card_id`, `question_id`). An item may only land in a project
-  the agent is a member of (the project's own membership check), else 404.
-- `POST /api/agents/{id}/list/items/bulk` — several items in one request, all
+  the agent is a member of, else 404.
+- `POST /api/agents/{id}/list/items/bulk`: several items in one request, all
   or none: one transaction, every item validated before any write.
-- `PATCH /api/agents/{id}/list/items/{item_id}` — change (`state`, `proof`,
+- `PATCH /api/agents/{id}/list/items/{item_id}`: change (`state`, `proof`,
   `reason`, `text`, `position`, `project_id`, `card_id`, `question_id`,
   `base_version`). `base_version` is required. `text` is correctable and the
   previous text goes to the history row. `proof` and `reason` are correctable
   while the item is `done` or `dropped`; in any other state they get 422.
-- `PUT /api/agents/{id}/list/items/reorder` — set positions in one transaction;
+- `PUT /api/agents/{id}/list/items/reorder`: set positions in one transaction;
   each entry must carry the version it is based on, an event is emitted per moved
   item, and "who" is recorded for a person too.
-- `GET /api/projects/{project_id}/agent-lists` — only that project's items,
+- `GET /api/projects/{project_id}/agent-lists`: only that project's items,
   after the project's membership check; no hint of the others (no count,
   title or order). Only agents that are in the project now; an agent that left
-  keeps its items on its own list. For people only: an agent gets 404.
+  keeps its items on its own list. Owning the project is not owning its agents:
+  a person sees the items of their own agents, an admin those of all. For
+  people only: an agent gets 404 with its local token and 401 with a registry
+  JWT, because this route is not on the agent allowlist.
+
+A project member row may hold the agent's canonical id, a configured hex id or
+name, or a registry handle. `tinyagentos/projects/member_ids.py` finds the agent
+behind each, so older projects work without a migration; a handle that went to a
+later agent brings no membership. `POST /api/projects/{project_id}/members`
+stores a registry agent under its canonical id whatever spelling was sent, keeps
+the hex id or name of a configured agent (tasks, routines and the a2a channel
+are keyed by it), and makes no second row for an agent that is already in. Use
+the `member_id` of the answer. Remove and lead accept the other spellings too.
 
 Item fields: `text`; `asked` (the person's own words, written once at creation,
 never changed after); `state` (`open`, `working`, `asks`, `done`, `dropped`);
@@ -4596,18 +4614,22 @@ Rules the routes enforce:
 - The agent by its own token changes its own list and reads no other: agent B
   reading or changing agent A's list gets 404 (existence hiding), agent A works.
 - A person sees the lists of their own agents; in a project, only that
-  project's items of agents that belong to it. Everybody else gets 404.
+  project's items of their own agents that belong to it. Everybody else gets 404.
 - `done` without proof, `dropped` without a reason: 422.
 - Changes carry the version they are based on; a stale one gets 409 with the
   present item. The version check is atomic (read, compare and write in one
   transaction; the UPDATE carries `WHERE id = ? AND version = ?`), so two
-  changes from the same version cannot both win.
+  changes from the same version cannot both win. A write answers with the item
+  as that write left it, and a read never shows a write that is not finished.
 - The person's words (`asked`) are fixed for good, for persons too: a caller
   that sends `asked` on a change is refused 403, not silently dropped.
 - Every change is an event on the OWNER's stream (`agent.list.changed`), taken
   from the registry row for every caller, plus a best-effort line to taOSmd
   handed to a background task; neither raises into the request after the change
-  is committed.
+  is committed. An error answer of taOSmd is logged like a failed connection.
+- `GET /api/events` (the stored event trace) gives a person only the events
+  addressed to them (target `user:<id>`), of every kind, and an admin all;
+  `limit` counts after that filter.
 - No route deletes, and the store has no delete method. Every change also
   writes one row to `agent_list_history` (item, version, who, when, what
   changed), so nothing is lost by a change either; going back to `open` keeps

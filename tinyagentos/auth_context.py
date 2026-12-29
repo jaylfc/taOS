@@ -145,7 +145,7 @@ def is_local_token_caller(request: Request) -> bool:
 
 
 async def resolve_agent_record(
-    request: Request, agent_id: str, *, exact: bool = False
+    request: Request, agent_id: str, *, exact: bool = False, canonical_first: bool = False
 ) -> dict | None:
     """Return the registry RECORD that *agent_id* resolves to, or ``None``.
 
@@ -172,6 +172,12 @@ async def resolve_agent_record(
     With *exact*, *agent_id* is a canonical id and only the registry row with
     that id counts: no configured name, slug or handle may stand in for it
     (an archive's canonical id can equal another agent's configured name).
+
+    With *canonical_first*, a registry row with the id *agent_id* wins over a
+    configured agent of that name; any other spelling resolves as usual. Only
+    for routes that act on the returned RECORD. A route that goes on to use
+    *agent_id* as the configured name must keep the default: it would check
+    the owner of one agent and act on another.
     """
     if not agent_id:
         # get_by_handle("") matches every agent registered without a handle,
@@ -185,6 +191,10 @@ async def resolve_agent_record(
     # match someone else's slug: nobody owns it.
     config = getattr(request.app.state, "config", None)
     configured = False
+    if canonical_first and not exact:
+        record = await resolve_agent_record(request, agent_id, exact=True)
+        if record is not None:
+            return record
     for agent in [] if exact else getattr(config, "agents", None) or []:
         if agent.get("name") == agent_id:
             agent_id = agent.get("registry_canonical_id") or ""
