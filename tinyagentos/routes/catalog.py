@@ -6,14 +6,30 @@ import logging
 import re
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from taosmd import SessionCatalog, CatalogPipeline
 
+from tinyagentos.auth_context import require_admin
+
 logger = logging.getLogger(__name__)
 
-router = APIRouter(tags=["catalog"])
+# The catalog holds the sessions of the whole house and its entries carry no
+# owner, so there is nobody but an admin to show them to.
+router = APIRouter(tags=["catalog"], dependencies=[Depends(require_admin)])
+
+# Paths on this machine: of no use to a client.
+_HOST_PATH_KEYS = frozenset({"archive_file", "split_file", "split_files"})
+
+
+def _without_host_paths(answer):
+    """The answer without the keys that name files on the controller."""
+    if isinstance(answer, dict):
+        return {k: _without_host_paths(v) for k, v in answer.items() if k not in _HOST_PATH_KEYS}
+    if isinstance(answer, list):
+        return [_without_host_paths(v) for v in answer]
+    return answer
 
 _DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
@@ -55,28 +71,29 @@ async def catalog_stats(request: Request):
     try:
         catalog = await _get_catalog(request)
         return await catalog.stats()
-    except Exception as e:
-        return JSONResponse({"error": str(e)}, status_code=500)
+    except Exception:
+        logger.exception("session catalog: stats failed")
+        return JSONResponse({"error": "The session catalog could not be read."}, status_code=500)
 
 
 @router.get("/api/memory/catalog/date/{date}")
 async def catalog_date(date: str, request: Request):
     catalog = await _get_catalog(request)
     sessions = await catalog.lookup_date(date)
-    return sessions
+    return _without_host_paths(sessions)
 
 
 @router.get("/api/memory/catalog/range")
 async def catalog_range(start: str, end: str, request: Request):
     catalog = await _get_catalog(request)
     sessions = await catalog.lookup_range(start, end)
-    return sessions
+    return _without_host_paths(sessions)
 
 
 @router.get("/api/memory/catalog/search")
 async def catalog_search(q: str, request: Request, limit: int = 20):
     catalog = await _get_catalog(request)
-    return await catalog.search_topic(q, limit=limit)
+    return _without_host_paths(await catalog.search_topic(q, limit=limit))
 
 
 @router.get("/api/memory/catalog/session/{session_id}")
@@ -85,7 +102,7 @@ async def catalog_session(session_id: int, request: Request):
     session = await catalog.get_session(session_id)
     if not session:
         raise HTTPException(404, "Session not found")
-    return session
+    return _without_host_paths(session)
 
 
 @router.get("/api/memory/catalog/session/{session_id}/context")
@@ -94,13 +111,13 @@ async def catalog_session_context(session_id: int, request: Request):
     ctx = await catalog.get_session_context(session_id)
     if not ctx:
         raise HTTPException(404, "Session not found")
-    return ctx
+    return _without_host_paths(ctx)
 
 
 @router.get("/api/memory/catalog/recent")
 async def catalog_recent(request: Request, limit: int = 20):
     catalog = await _get_catalog(request)
-    return await catalog.recent(limit=limit)
+    return _without_host_paths(await catalog.recent(limit=limit))
 
 
 @router.post("/api/memory/catalog/index")
@@ -134,7 +151,7 @@ async def catalog_index(request: Request):
             result = await pipeline.index_range(start_date, end_date, force=force)
         else:
             result = await pipeline.index_yesterday()
-        return result
+        return _without_host_paths(result)
     finally:
         await pipeline.close()
 
@@ -154,6 +171,6 @@ async def catalog_rebuild(request: Request):
     )
     await pipeline.init()
     try:
-        return await pipeline.rebuild()
+        return _without_host_paths(await pipeline.rebuild())
     finally:
         await pipeline.close()
