@@ -107,6 +107,26 @@ async def test_a_stopped_agent_gets_the_target_when_it_starts(rig):
 
 
 @pytest.mark.asyncio
+async def test_an_agent_that_is_still_booting_is_tried_again(rig, monkeypatch):
+    monkeypatch.setattr(link_mod, "RETRY_DELAY_SECS", 0.05)
+    rig.files["/etc/taos/link.env"] = _env(rig, "127.0.0.9")
+    rig.booting = 3
+    assert (await containers.start_container("taos-agent-new"))["success"]
+    await rig.link.settled()
+    assert rig.files["/etc/taos/link.env"] == _env(rig, "127.0.0.1")
+
+
+@pytest.mark.asyncio
+async def test_an_agent_that_never_comes_up_is_given_up_on(rig, monkeypatch, caplog):
+    monkeypatch.setattr(link_mod, "RETRY_DELAY_SECS", 0.01)
+    rig.files["/etc/taos/link.env"] = _env(rig, "127.0.0.9")
+    rig.booting = 1000
+    await rig.link.update_agents()
+    assert len(rig.of("taos-link-retarget")) == link_mod.UPDATE_ATTEMPTS
+    assert "not reaching taOS" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_saved_state_of_an_older_install_is_left_untouched(rig):
     old = [{"name": "new", "host": "10.0.0.5", "llm_key": "sk-x"},
            {"name": "far", "remote": "worker", "link": "network"},

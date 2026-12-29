@@ -26,6 +26,7 @@ class FakeContainerHost:
         self.filters_refused = False
         self.blocked = False  # a firewall between the card and the container
         self.ipv4_filtering = "true"
+        self.booting = 0  # execs of the retarget that fail while systemd comes up
 
     def of(self, *words) -> list[list[str]]:
         return [c for c in self.calls if all(w in c for w in words)]
@@ -70,6 +71,9 @@ class FakeContainerHost:
             self.files["install"] = argv[2]
             self._keep_env(argv[2])
         elif tag == "taos-link-retarget":
+            if self.booting:
+                self.booting -= 1
+                return 1, "Failed to connect system bus: No such file or directory"
             self.files["retarget"] = argv[2]
             self._keep_env(argv[2])
         elif tag == "taos-link-remove":

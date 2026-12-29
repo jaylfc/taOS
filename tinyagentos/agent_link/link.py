@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 LOOKUP_DELAYS = (5.0, 10.0, 20.0, 40.0, 60.0)
 # After the first pass: containers that were still starting with the machine.
 SECOND_PASS_SECS = 60.0
+# A container that has just started may not have its systemd up yet.
+UPDATE_ATTEMPTS = 8
+RETRY_DELAY_SECS = 3.0
 
 
 def link_apps(main_app, card: str, directory, *, llm_port: int, ctl_port: int) -> dict:
@@ -129,13 +132,17 @@ class AgentLink:
             await asyncio.wait(set(self._updates))
 
     async def _update_one(self, container: str) -> None:
-        async with self._update_lock:
-            try:
-                problem = await update_container(self, container)
-            except (LinkError, forwarder.ForwarderError, OSError, asyncio.TimeoutError) as exc:
-                problem = str(exc) or type(exc).__name__
-            if problem:
-                logger.warning("agent link: %s is not reaching taOS: %s", container, problem)
+        for attempt in range(UPDATE_ATTEMPTS):
+            if attempt:
+                await asyncio.sleep(RETRY_DELAY_SECS)
+            async with self._update_lock:
+                try:
+                    problem = await update_container(self, container)
+                except (LinkError, forwarder.ForwarderError, OSError, asyncio.TimeoutError) as exc:
+                    problem = str(exc) or type(exc).__name__
+            if not problem:
+                return
+        logger.warning("agent link: %s is not reaching taOS: %s", container, problem)
 
     async def update_agents(self) -> None:
         """Every running linked agent gets the current target."""
