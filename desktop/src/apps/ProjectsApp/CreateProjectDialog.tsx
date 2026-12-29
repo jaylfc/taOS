@@ -40,11 +40,14 @@ export function CreateProjectDialog({
 
   const box = useRef<HTMLDivElement>(null);
   useFocusTrap(box, true);
+  // While the project is being made the dialog stays: its error would be lost.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.isComposing) onClose(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.isComposing && !submitting) onClose();
+    };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, submitting]);
 
   const createProject = async () => {
     const trimmedName = name.trim();
@@ -221,7 +224,7 @@ export function CreateProjectDialog({
         {error && <div role="alert" className="mt-2 text-sm text-shell-danger">{error}</div>}
 
         <div className="flex flex-wrap justify-end gap-2">
-          <button type="button" onClick={onClose} className="min-h-9 rounded-full bg-shell-surface-active px-4 text-[13px] font-semibold disabled:opacity-45 max-md:min-h-11">
+          <button type="button" onClick={onClose} disabled={submitting} className="min-h-9 rounded-full bg-shell-surface-active px-4 text-[13px] font-semibold disabled:opacity-45 max-md:min-h-11">
             Cancel
           </button>
           {step === 1 ? (
