@@ -127,6 +127,14 @@ async def test_an_agent_that_never_comes_up_is_given_up_on(rig, monkeypatch, cap
 
 
 @pytest.mark.asyncio
+async def test_not_knowing_whether_it_runs_is_said_not_skipped(rig, monkeypatch, caplog):
+    monkeypatch.setattr(link_mod, "RETRY_DELAY_SECS", 0.01)
+    rig.exists = False
+    await rig.link.update_agents()
+    assert "could not say whether it is running" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_saved_state_of_an_older_install_is_left_untouched(rig):
     old = [{"name": "new", "host": "10.0.0.5", "llm_key": "sk-x"},
            {"name": "far", "remote": "worker", "link": "network"},

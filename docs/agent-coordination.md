@@ -3984,8 +3984,11 @@ runs `incus project set`.
   `security.mac_filtering` and `security.ipv4_filtering` where Incus takes it.
 - **Restart and new address.** At controller start, on a new bridge address
   and when a linked container is started through taOS, `link.env` is
-  rewritten if it differs, followed by `networkctl reconfigure eth0` and the
-  check from inside.
+  rewritten if it differs, `security.ipv4_filtering` is set again (Incus pins
+  the old address on a running nic and would drop the new lease),
+  `networkctl reconfigure eth0` runs and the container checks from inside. A
+  container started outside taOS after an address change gets the new target
+  at the next controller start.
 - **Firewall.** `scripts/agent-link-firewall.sh <install dir>` (run by the
   installer) allows the two ports on the bridge when ufw or firewalld is
   already active. With firewalld it is a rich rule on the bridge's address;

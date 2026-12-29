@@ -39,7 +39,9 @@ async def update_container(link, container: str) -> str | None:
     """Bring one linked container up to date. None when it is fine or not
     running (it gets the target when it starts); otherwise the problem."""
     state = await containers.get_container_state(container)
-    if state is None or state["status"] != "Running":
+    if state is None:
+        return "Incus could not say whether it is running"
+    if state["status"] != "Running":
         return None
     _, address = link._address()
     old = await forwarder.read_env(container)
