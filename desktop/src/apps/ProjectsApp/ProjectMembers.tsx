@@ -11,6 +11,11 @@ import {
 import { MemberRow } from "./members/MemberRow";
 import { useExternalRegistry } from "./members/use-external-registry";
 import { formatExternalMemberLabel, formatMemberLabel, type AgentSummary, type ExternalAgentSummary } from "./members/names";
+import { Plus } from "lucide-react";
+import { PillButton } from "@/components/look";
+import { ERROR, HEADING } from "./shell/form";
+
+const LIST = "m-0 list-none divide-y divide-shell-border rounded-[20px] bg-shell-surface px-[18px] py-0.5 empty:hidden";
 
 export function ProjectMembers({ project, onChanged, invite = 0 }: { project: Project; onChanged: () => void; /** goes up when the header asks to invite */ invite?: number }) {
   const [members, setMembers] = useState<ProjectMember[]>([]);
@@ -29,14 +34,17 @@ export function ProjectMembers({ project, onChanged, invite = 0 }: { project: Pr
     setLeadMemberId(project.lead_member_id ?? null);
   }, [project.lead_member_id]);
 
+  const [failed, setFailed] = useState("");
   const handleLeadChange = async (value: string) => {
     const next = value || null;
+    setFailed("");
     setLeadMemberId(next);
     try {
       await projectsApi.setLead(project.id, next);
     } catch {
       // Revert on failure so the UI stays consistent with the server.
       setLeadMemberId(project.lead_member_id ?? null);
+      setFailed("Could not change the lead.");
     }
     onChanged();
   };
@@ -65,7 +73,8 @@ export function ProjectMembers({ project, onChanged, invite = 0 }: { project: Pr
   }, [refreshInvites]);
 
   const cancelInvite = async (invite: PendingInvite) => {
-    await revokeProjectInvite(project.id, invite.invite_id);
+    setFailed("");
+    if (!(await revokeProjectInvite(project.id, invite.invite_id))) setFailed("Could not cancel the invite.");
     refreshInvites();
   };
 
@@ -157,26 +166,14 @@ export function ProjectMembers({ project, onChanged, invite = 0 }: { project: Pr
   );
 
   return (
-    <section>
-      <header className="flex justify-between mb-3">
-        <h3 className="font-medium">Members</h3>
-        <button
-          type="button"
-          onClick={() => setDialogOpen(true)}
-          className="text-sm px-2 py-1 bg-zinc-800 rounded hover:bg-zinc-700"
-        >
-          + Add agent
-        </button>
-        <button
-          type="button"
-          onClick={() => setInviteOpen(true)}
-          className="text-sm px-2 py-1 bg-zinc-800 rounded hover:bg-zinc-700"
-        >
-          Invite external agent
-        </button>
+    <section className="mx-auto w-full max-w-4xl">
+      <header className="mb-3 flex flex-wrap items-center gap-2">
+        <h3 className={`${HEADING} flex-1`}>Members</h3>
+        <PillButton icon={Plus} onClick={() => setDialogOpen(true)}>Add agent</PillButton>
+        <PillButton variant="primary" onClick={() => setInviteOpen(true)}>Invite external agent</PillButton>
       </header>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <label htmlFor="project-lead-select" className="text-xs text-zinc-400">
+        <label htmlFor="project-lead-select" className="text-xs text-shell-text/70">
           Lead
         </label>
         <select
@@ -186,7 +183,7 @@ export function ProjectMembers({ project, onChanged, invite = 0 }: { project: Pr
           onChange={(e) => {
             void handleLeadChange(e.target.value);
           }}
-          className="text-xs bg-zinc-800 border border-zinc-700 rounded px-2 py-1"
+          className="h-9 rounded-full bg-shell-surface-active px-3 text-[13px] max-md:h-11"
         >
           <option value="">No lead</option>
           {leadOptions.map((m) => (
@@ -195,11 +192,12 @@ export function ProjectMembers({ project, onChanged, invite = 0 }: { project: Pr
             </option>
           ))}
         </select>
-        <span className="text-[10px] text-zinc-500">
+        <span className="text-xs text-shell-text/70">
           exclusive per project
         </span>
       </div>
-      <ul className="space-y-1" aria-label="Project members">
+      {failed && <p role="alert" className={`${ERROR} mb-2`}>{failed}</p>}
+      <ul className={LIST} aria-label="Project members">
         {mainMembers.map((m) => {
           const { label, emoji, hint } = formatMemberLabel(m.member_id, byId);
           return (
@@ -218,9 +216,9 @@ export function ProjectMembers({ project, onChanged, invite = 0 }: { project: Pr
         })}
       </ul>
       {externalMembers.length > 0 && (
-        <section className="mt-5 pt-4 border-t border-zinc-800">
-          <h4 className="text-sm font-medium text-zinc-300 mb-2">External / Connected agents</h4>
-          <ul className="space-y-1" aria-label="External project members">
+        <section className="mt-5">
+          <h4 className="text-sm font-medium text-shell-text mb-2">External / Connected agents</h4>
+          <ul className={LIST} aria-label="External project members">
             {externalMembers.map((m) => {
               const { label, hint } = formatExternalMemberLabel(m.member_id, byHandle);
               return (
@@ -243,8 +241,8 @@ export function ProjectMembers({ project, onChanged, invite = 0 }: { project: Pr
           </ul>
         </section>
       )}
-      <section className="mt-5 pt-4 border-t border-zinc-800" aria-label="Pending invites">
-        <h4 className="text-sm font-medium text-zinc-300 mb-2">Pending invites</h4>
+      <section className="mt-5" aria-label="Pending invites">
+        <h4 className="text-sm font-medium text-shell-text mb-2">Pending invites</h4>
         <PendingInvitesList invites={pendingInvites} onRevoke={cancelInvite} />
       </section>
       {dialogOpen && (

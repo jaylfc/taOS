@@ -107,7 +107,7 @@ describe("ProjectLists", () => {
     });
     const newPills = screen.getAllByText("new");
     expect(newPills.length).toBeGreaterThanOrEqual(1);
-    expect(newPills[0]!.className).toContain("bg-blue-500/15");
+    expect(newPills[0]!.className).toContain("--color-shell-hue-blue");
     const actionedPills = screen.getAllByText("actioned");
     expect(actionedPills.length).toBeGreaterThanOrEqual(1);
     const discussPills = screen.getAllByText("discuss");

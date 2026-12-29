@@ -1,4 +1,6 @@
 import type { Routine } from "@/lib/projects";
+import { useMenu } from "@/components/look";
+import { BOX, CARD, CHIP } from "../shell/form";
 
 function relativeTime(ts: number | null): string {
   if (!ts) return "never";
@@ -32,18 +34,26 @@ export function RoutineRow({ routine: r, onToggle, onRun, onDelete }: {
               r.trigger_kind === "webhook" && r.webhook_token
                 ? `${window.location.origin}/api/webhooks/routines/${r.webhook_token}`
                 : null;
-            return (
+            const menu = useMenu(() => [
+    { label: "Run now", action: onRun },
+    { label: r.enabled ? "Turn off" : "Turn on", action: onToggle },
+    ...(webhookUrl && navigator.clipboard ? [{ label: "Copy webhook address", action: () => void navigator.clipboard.writeText(webhookUrl) }] : []),
+    { label: "Delete", action: onDelete },
+  ]);
+  return (
               <li
-                className="flex flex-col gap-1.5 rounded-xl border border-shell-border bg-shell-surface p-3.5"
+      {...menu.bind}
+                className={`${CARD} flex flex-col gap-1.5`}
               >
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium capitalize text-accent">
+                  <span className="inline-flex items-center rounded-full bg-shell-surface-active px-2 py-0.5 text-xs font-semibold capitalize">
                     {r.trigger_kind}
                   </span>
                   <p className="text-sm font-medium text-shell-text">{r.title}</p>
-                  <label className="ml-auto flex items-center gap-1.5 text-xs text-shell-text-secondary">
+                  <label className="ml-auto flex items-center gap-1.5 text-xs text-shell-text/70">
                     <input
                       type="checkbox"
+                      className={BOX}
                       checked={!!r.enabled}
                       onChange={onToggle}
                       aria-label={`Toggle enabled for ${r.title}`}
@@ -52,36 +62,37 @@ export function RoutineRow({ routine: r, onToggle, onRun, onDelete }: {
                   </label>
                 </div>
                 {r.trigger_kind === "cron" && (
-                  <p className="text-xs text-shell-text-tertiary">
+                  <p className="text-xs text-shell-text/70">
                     <code>{r.cron_expr}</code> · last fired {relativeTime(r.last_fired)} · next fire{" "}
                     {untilTime(r.next_fire)}
                   </p>
                 )}
                 {webhookUrl && (
-                  <p className="truncate text-xs text-shell-text-tertiary" title={webhookUrl}>
+                  <p className="truncate text-xs text-shell-text/70" title={webhookUrl}>
                     {webhookUrl}
                   </p>
                 )}
                 {r.assignee_id && (
-                  <p className="text-xs text-shell-text-tertiary">Assignee: {r.assignee_id}</p>
+                  <p className="text-xs text-shell-text/70">Assignee: {r.assignee_id}</p>
                 )}
                 <div className="flex justify-end gap-3 text-xs">
                   <button
                     type="button"
                     onClick={onRun}
-                    className="text-accent hover:underline"
+                    className={`${CHIP} bg-shell-surface-active`}
                   >
                     Run now
                   </button>
                   <button
                     type="button"
                     onClick={onDelete}
-                    className="text-red-400 hover:underline"
+                    className={`${CHIP} bg-shell-surface-active text-shell-danger`}
                     aria-label={`Delete ${r.title}`}
                   >
                     Delete
                   </button>
                 </div>
+              {menu.node}
               </li>
             );
 }

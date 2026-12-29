@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
 import { copyText } from "@/lib/clipboard";
 import {
   fetchProjectInvites,
@@ -9,6 +8,8 @@ import {
 import { SCOPE_PRESETS, INTERVAL_PRESETS, MintResult, AgentKind, CLOUD_AGENT_NOTE, NOT_REACHABLE, mintErrorMessage, inviteUrl } from "./invite/presets";
 import { InviteResult } from "./invite/InviteResult";
 import { InvitePending } from "./invite/InvitePending";
+import { Dialog, PillButton } from "@/components/look";
+import { CHECK, FIELD, GROUP, LABEL } from "./shell/form";
 
 export function InviteAgentDialog({
   projectId,
@@ -122,27 +123,18 @@ export function InviteAgentDialog({
     return `Fetch ${link} and redeem with PIN ${result.pin}; follow the returned JSON instructions to join the taOS project.`;
   }, [result, link]);
 
-  return createPortal(
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Invite external agent"
-      className="fixed inset-0 z-[10001] bg-black/50 flex items-center justify-center p-4"
-    >
-      <form
-        onSubmit={onSubmit}
-        className="bg-zinc-900 text-zinc-100 p-4 rounded shadow w-full max-w-lg space-y-3 max-h-[90vh] overflow-y-auto"
-      >
-        <h3 className="text-lg font-semibold">Invite external agent</h3>
-
+  return (
+    <Dialog title="Invite external agent" onClose={onClose} busy={submitting || !!result} className="w-[32rem]">
+      <form onSubmit={onSubmit} className="flex flex-col gap-3 text-shell-text">
+        
         {result ? (
           <InviteResult link={link} pin={result.pin} instruction={instruction} copy={copy} onDone={() => { setResult(null); onClose(); }} />
         ) : (
           <>
-            <fieldset className="border border-zinc-800 p-2 rounded">
-              <legend className="text-xs px-1">Where does the agent run?</legend>
+            <fieldset className={GROUP}>
+              <legend className={`${LABEL} float-left mb-1 w-full`}>Where does the agent run?</legend>
               <div className="flex flex-col gap-1 sm:flex-row sm:gap-4">
-                <label className="flex items-center gap-2 text-sm py-0.5">
+                <label className={CHECK}>
                   <input
                     type="radio"
                     name="invite-agent-kind"
@@ -152,7 +144,7 @@ export function InviteAgentDialog({
                   />
                   <span>Agent on my own network</span>
                 </label>
-                <label className="flex items-center gap-2 text-sm py-0.5">
+                <label className={CHECK}>
                   <input
                     type="radio"
                     name="invite-agent-kind"
@@ -163,13 +155,13 @@ export function InviteAgentDialog({
                   <span>Cloud agent</span>
                 </label>
               </div>
-              {cloud && <p className="text-xs text-amber-300 mt-1">{CLOUD_AGENT_NOTE}</p>}
+              {cloud && <p className="text-xs text-shell-text mt-1">{CLOUD_AGENT_NOTE}</p>}
             </fieldset>
 
-            <fieldset className="border border-zinc-800 p-2 rounded">
-              <legend className="text-xs px-1">What it may do</legend>
+            <fieldset className={GROUP}>
+              <legend className={`${LABEL} float-left mb-1 w-full`}>What it may do</legend>
               {SCOPE_PRESETS.map((s) => (
-                <label key={s.value} className="flex items-center gap-2 text-sm py-0.5">
+                <label key={s.value} className={CHECK}>
                   <input
                     type="checkbox"
                     checked={scopes[s.value]}
@@ -179,18 +171,18 @@ export function InviteAgentDialog({
                   />
                   <span>{s.label}</span>
                   {s.disabled && s.hint && (
-                    <span className="text-[10px] text-zinc-400">({s.hint})</span>
+                    <span className="text-[10px] text-shell-text/70">({s.hint})</span>
                   )}
                 </label>
               ))}
-              <p className="text-[11px] text-zinc-400 mt-1">
+              <p className="text-[11px] text-shell-text/70 mt-1">
                 Lead is assigned after the agent registers. Set it from the
                 project&apos;s members view.
               </p>
             </fieldset>
 
-            <fieldset className="border border-zinc-800 p-2 rounded">
-              <legend className="text-xs px-1">How often it checks in</legend>
+            <fieldset className={GROUP}>
+              <legend className={`${LABEL} float-left mb-1 w-full`}>How often it checks in</legend>
               <div className="flex flex-wrap gap-2 mb-2">
                 {INTERVAL_PRESETS.map((p) => (
                   <button
@@ -199,8 +191,8 @@ export function InviteAgentDialog({
                     onClick={() => setIntervalSecs(p.secs)}
                     className={
                       intervalSecs === p.secs
-                        ? "text-xs px-2 py-1 rounded bg-blue-600 text-zinc-100"
-                        : "text-xs px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700"
+                        ? "min-h-8 rounded-full bg-accent px-3 text-xs font-semibold text-on-accent max-md:min-h-11"
+                        : "min-h-8 rounded-full bg-shell-surface-active px-3 text-xs font-semibold max-md:min-h-11"
                     }
                     aria-label={`Set interval ${p.label}`}
                   >
@@ -208,20 +200,20 @@ export function InviteAgentDialog({
                   </button>
                 ))}
               </div>
-              <label className="block text-sm">
+              <label className={LABEL}>
                 Seconds
                 <input
                   type="number"
                   min={0}
                   value={intervalSecs}
                   onChange={(e) => setIntervalSecs(Number(e.target.value) || 0)}
-                  className="w-full mt-1 px-2 py-1 bg-zinc-800 rounded"
+                  className={FIELD}
                   aria-label="How often it checks in, in seconds"
                 />
               </label>
             </fieldset>
 
-            <label className="flex items-center gap-2 text-sm">
+            <label className={CHECK}>
               <input
                 type="checkbox"
                 checked={manualApproval}
@@ -233,35 +225,32 @@ export function InviteAgentDialog({
               <span>Require manual approval</span>
             </label>
             {cloud && (
-              <p id="invite-cloud-approval-why" className="text-xs text-zinc-400">
+              <p id="invite-cloud-approval-why" className="text-xs text-shell-text/70">
                 A cloud agent always waits until you approve it.
               </p>
             )}
 
-            {error && <div role="alert" className="text-red-400 text-xs">{error}</div>}
+            {error && <div role="alert" className="text-shell-danger text-xs">{error}</div>}
             <div className="flex justify-end gap-2">
-              <button
+              <PillButton
                 type="button"
                 onClick={onClose}
                 disabled={submitting}
-                className="px-3 py-1 text-sm disabled:opacity-50"
               >
                 Cancel
-              </button>
-              <button
+              </PillButton>
+              <PillButton
                 type="submit"
                 disabled={submitting}
-                className="px-3 py-1 bg-blue-600 rounded text-sm"
-              >
+               variant="primary">
                 {submitting ? "Creating…" : "Create invite"}
-              </button>
+              </PillButton>
             </div>
           </>
         )}
 
         <InvitePending pending={pending} now={now} onRevoke={onRevoke} />
       </form>
-    </div>,
-    document.body,
+    </Dialog>
   );
 }

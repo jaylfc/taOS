@@ -26,6 +26,16 @@ export function TaskCreateSheet({ open, onClose, onSubmit }: Props) {
     }
   }, [open]);
 
+  // Escape closes, and the focus goes back to what opened the sheet
+  useEffect(() => {
+    if (!open) return;
+    const from = document.activeElement as HTMLElement | null;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("keydown", onKey); from?.focus(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
   if (!open) return null;
 
   const submit = async (e: React.FormEvent) => {
@@ -47,24 +57,24 @@ export function TaskCreateSheet({ open, onClose, onSubmit }: Props) {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="New task"
+      aria-label="New card"
       data-testid="task-create-sheet"
-      className="fixed inset-0 z-50 flex items-end"
+      className="fixed inset-0 z-50 flex items-end justify-center md:items-center md:p-4"
     >
       <button
         type="button"
         aria-label="Dismiss"
-        className="absolute inset-0 bg-black/50 disabled:cursor-not-allowed"
+        className="absolute inset-0 bg-shell-bg-deep/70 disabled:cursor-not-allowed"
         onClick={onClose}
         disabled={submitting}
       />
       <form
         onSubmit={submit}
-        className="relative z-10 w-full rounded-t-2xl bg-zinc-900 p-4 shadow-xl border-t border-zinc-800"
+        className="relative z-10 w-full rounded-t-3xl bg-shell-bg p-5 text-shell-text shadow-2xl ring-1 ring-shell-border-strong md:max-w-md md:rounded-3xl"
         style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 1rem)" }}
       >
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-zinc-700" />
-        <h2 className="mb-3 text-base font-semibold">New task</h2>
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-shell-border-strong md:hidden" />
+        <h2 className="mb-3 text-base font-semibold">New card</h2>
         <input
           ref={inputRef}
           type="text"
@@ -72,11 +82,11 @@ export function TaskCreateSheet({ open, onClose, onSubmit }: Props) {
           placeholder="Task title"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          className="w-full rounded-lg bg-zinc-800 px-3 py-3 text-base outline-none focus:ring-2 focus:ring-zinc-600"
+          className="w-full rounded-full bg-shell-surface-active px-4 py-3 text-base outline-none focus:ring-2 focus:ring-accent"
           disabled={submitting}
         />
         {error && (
-          <div role="alert" className="mt-2 text-sm text-red-400">
+          <div role="alert" className="mt-2 text-sm text-shell-danger">
             {error}
           </div>
         )}
@@ -84,14 +94,14 @@ export function TaskCreateSheet({ open, onClose, onSubmit }: Props) {
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg px-4 py-2 text-sm text-zinc-400 disabled:opacity-50"
+            className="min-h-11 rounded-full bg-shell-surface-active px-5 text-sm font-semibold disabled:opacity-45"
             disabled={submitting}
           >
             Cancel
           </button>
           <button
             type="submit"
-            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+            className="min-h-11 rounded-full bg-accent px-5 text-sm font-semibold text-on-accent disabled:opacity-45"
             disabled={!title.trim() || submitting}
           >
             {submitting ? "Creating…" : "Create"}

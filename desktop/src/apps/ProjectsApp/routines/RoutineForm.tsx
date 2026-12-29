@@ -1,5 +1,6 @@
 import type { FormEvent } from "react";
 import type { ProjectMember } from "@/lib/projects";
+import { CARD, CHIP, FIELD, LABEL } from "../shell/form";
 
 const CRON_PRESETS: { label: string; expr: string }[] = [
   { label: "Every hour", expr: "0 * * * *" },
@@ -28,10 +29,10 @@ export function RoutineForm({ title, setTitle, body, setBody, assigneeId, setAss
   return (
       <form
         onSubmit={create}
-        className="flex flex-col gap-2 rounded-xl border border-shell-border bg-shell-surface p-3.5"
+        className={`${CARD} flex flex-col gap-3`}
         aria-label="Create routine"
       >
-        <label className="text-sm text-shell-text-secondary">
+        <label className={LABEL}>
           Title
           <input
             aria-label="Routine title"
@@ -39,27 +40,27 @@ export function RoutineForm({ title, setTitle, body, setBody, assigneeId, setAss
             onChange={(e) => setTitle(e.target.value)}
             placeholder="e.g. Weekly report"
             required
-            className="mt-1 w-full rounded bg-shell-bg-deep px-2 py-1 text-sm text-shell-text outline-none focus:ring-2 focus:ring-accent-line"
+            className={FIELD}
           />
         </label>
-        <label className="text-sm text-shell-text-secondary">
+        <label className={LABEL}>
           Task body
           <textarea
             aria-label="Routine task body"
             value={body}
             onChange={(e) => setBody(e.target.value)}
             rows={2}
-            className="mt-1 w-full rounded bg-shell-bg-deep px-2 py-1 text-sm text-shell-text outline-none focus:ring-2 focus:ring-accent-line"
+            className={FIELD}
           />
         </label>
         <div className="flex flex-wrap gap-3">
-          <label className="flex-1 text-sm text-shell-text-secondary">
+          <label className={`${LABEL} flex-1`}>
             Assignee
             <select
               aria-label="Assignee"
               value={assigneeId}
               onChange={(e) => setAssigneeId(e.target.value)}
-              className="mt-1 w-full rounded bg-shell-bg-deep px-2 py-1 text-sm text-shell-text"
+              className={FIELD}
             >
               <option value="">Unassigned</option>
               {members.map((m) => (
@@ -69,13 +70,13 @@ export function RoutineForm({ title, setTitle, body, setBody, assigneeId, setAss
               ))}
             </select>
           </label>
-          <label className="flex-1 text-sm text-shell-text-secondary">
+          <label className={`${LABEL} flex-1`}>
             Trigger
             <select
               aria-label="Trigger kind"
               value={triggerKind}
               onChange={(e) => setTriggerKind(e.target.value as "cron" | "webhook" | "api")}
-              className="mt-1 w-full rounded bg-shell-bg-deep px-2 py-1 text-sm text-shell-text"
+              className={FIELD}
             >
               <option value="cron">Schedule (cron)</option>
               <option value="webhook">Webhook</option>
@@ -85,7 +86,7 @@ export function RoutineForm({ title, setTitle, body, setBody, assigneeId, setAss
         </div>
         {triggerKind === "cron" && (
           <div className="flex flex-col gap-2">
-            <label className="text-sm text-shell-text-secondary">
+            <label className={LABEL}>
               Cron schedule
               <input
                 aria-label="Cron expression"
@@ -93,7 +94,7 @@ export function RoutineForm({ title, setTitle, body, setBody, assigneeId, setAss
                 onChange={(e) => setCronExpr(e.target.value)}
                 placeholder="0 3 * * *"
                 required
-                className="mt-1 w-full rounded bg-shell-bg-deep px-2 py-1 font-mono text-sm text-shell-text outline-none focus:ring-2 focus:ring-accent-line"
+                className={`${FIELD} font-mono`}
               />
             </label>
             <div className="flex flex-wrap gap-2">
@@ -102,7 +103,7 @@ export function RoutineForm({ title, setTitle, body, setBody, assigneeId, setAss
                   key={p.expr}
                   type="button"
                   onClick={() => setCronExpr(p.expr)}
-                  className="rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent hover:bg-accent/20"
+                  className={`${CHIP} bg-shell-surface-active`}
                 >
                   {p.label}
                 </button>
@@ -111,12 +112,12 @@ export function RoutineForm({ title, setTitle, body, setBody, assigneeId, setAss
           </div>
         )}
         {triggerKind === "webhook" && (
-          <p className="text-xs text-shell-text-tertiary">
+          <p className="text-xs text-shell-text/70">
             A unique webhook URL is generated once the routine is created.
           </p>
         )}
         {error && (
-          <div role="alert" className="text-xs text-red-400">
+          <div role="alert" className="text-xs text-shell-danger">
             {error}
           </div>
         )}
@@ -124,7 +125,7 @@ export function RoutineForm({ title, setTitle, body, setBody, assigneeId, setAss
           <button
             type="submit"
             disabled={submitting}
-            className="rounded bg-accent/10 px-3 py-1 text-sm font-medium text-accent hover:bg-accent/20 disabled:opacity-50"
+            className="min-h-9 rounded-full bg-accent px-5 text-[13px] font-semibold text-on-accent disabled:opacity-45 max-md:min-h-11"
           >
             {submitting ? "Creating…" : "Create routine"}
           </button>

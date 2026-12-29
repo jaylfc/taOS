@@ -109,17 +109,17 @@ export function ProjectRoutines({ project }: { project: Project }) {
   };
 
   return (
-    <section className="flex flex-col gap-4">
+    <section className="mx-auto flex w-full max-w-3xl flex-col gap-4">
       <RoutineForm
         {...{ title, setTitle, body, setBody, assigneeId, setAssigneeId, triggerKind, setTriggerKind, cronExpr, setCronExpr, submitting, members, error, create }}
       />
 
       {loading ? (
-        <p className="text-sm text-shell-text-tertiary">Loading routines…</p>
+        <p className="text-sm text-shell-text/70">Loading routines…</p>
       ) : items.length === 0 ? (
-        <p className="text-sm text-shell-text-secondary">No routines for this project yet.</p>
+        <p className="text-sm text-shell-text/70">No routines for this project yet.</p>
       ) : (
-        <ul className="flex flex-col gap-2" aria-label="Project routines">
+        <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label="Project routines">
           {items.map((r) => (
             <RoutineRow key={r.id} routine={r} onToggle={() => toggleEnabled(r)} onRun={() => runNow(r)} onDelete={() => remove(r)} />
           ))}

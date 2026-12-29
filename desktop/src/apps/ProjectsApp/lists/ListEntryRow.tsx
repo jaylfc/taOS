@@ -1,10 +1,10 @@
 import type { ProjectListEntry } from "@/lib/projects";
 
 const STATUS_STYLE: Record<string, string> = {
-  new: "bg-blue-500/15 text-blue-400",
-  seen: "bg-shell-bg-deep text-shell-text-tertiary",
-  actioned: "bg-green-500/15 text-green-400",
-  discuss: "bg-amber-500/15 text-amber-400",
+  new: "bg-shell-surface-active text-(--color-shell-hue-blue)",
+  seen: "bg-shell-surface-active text-shell-text/70",
+  actioned: "bg-shell-surface-active text-(--color-shell-hue-green)",
+  discuss: "bg-shell-surface-active text-(--color-shell-hue-orange)",
 };
 
 export function ListEntryRow({ entry, showOriginal, onShowOriginal, onToggleDone, onStatus, onDelete }: {
@@ -18,26 +18,26 @@ export function ListEntryRow({ entry, showOriginal, onShowOriginal, onToggleDone
   const tidied = entry.text !== entry.original_text;
   return (
                       <li
-                        className="flex flex-col gap-1.5 rounded-xl border border-shell-border bg-shell-surface p-3.5"
+                        className="flex flex-col gap-1.5 rounded-[20px] bg-shell-surface px-[18px] py-3"
                       >
                         <div className="flex flex-wrap items-center gap-2">
-                          <label className="flex items-center gap-1.5 text-xs text-shell-text-secondary">
+                          <label className="flex items-center gap-1.5 text-xs text-shell-text/70">
                             <input
                               type="checkbox"
                               checked={!!entry.done}
                               onChange={onToggleDone}
                               aria-label={`Mark ${entry.text} as done`}
-                              className="rounded border-shell-border"
+                              className="size-4 accent-[var(--color-accent)] max-md:size-5"
                             />
                             Done
                           </label>
                           {entry.category && (
-                            <span className="inline-flex items-center rounded-full bg-shell-border px-2 py-0.5 text-xs font-medium text-shell-text-secondary">
+                            <span className="inline-flex items-center rounded-full bg-shell-border px-2 py-0.5 text-xs font-medium text-shell-text/70">
                               {entry.category}
                             </span>
                           )}
                           <span
-                            className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium capitalize ${STATUS_STYLE[entry.status] ?? "bg-shell-border text-shell-text-secondary"}`}
+                            className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium capitalize ${STATUS_STYLE[entry.status] ?? "bg-shell-border text-shell-text/70"}`}
                           >
                             {entry.status}
                           </span>
@@ -45,7 +45,7 @@ export function ListEntryRow({ entry, showOriginal, onShowOriginal, onToggleDone
                             <span className="relative inline-flex">
                               <button
                                 type="button"
-                                className="inline-flex items-center gap-1 text-xs text-shell-text-tertiary hover:text-shell-text"
+                                className="inline-flex items-center gap-1 text-xs text-shell-text/70 hover:text-shell-text"
                                 title={entry.original_text}
                                 onClick={onShowOriginal}
                                 aria-label={`View original text for ${entry.text}`}
@@ -68,7 +68,7 @@ export function ListEntryRow({ entry, showOriginal, onShowOriginal, onToggleDone
                               value={entry.status}
                               onChange={(e) => onStatus(e.target.value)}
                               aria-label={`Change status for ${entry.text}`}
-                              className="rounded bg-shell-bg-deep px-1.5 py-0.5 text-xs text-shell-text border border-shell-border"
+                              className="h-8 rounded-full bg-shell-surface-active px-2 text-xs text-shell-text max-md:h-11"
                             >
                               <option value="new">new</option>
                               <option value="seen">seen</option>
@@ -79,13 +79,13 @@ export function ListEntryRow({ entry, showOriginal, onShowOriginal, onToggleDone
                               type="button"
                               onClick={onDelete}
                               aria-label={`Delete entry ${entry.text}`}
-                              className="text-red-400 hover:underline"
+                              className="min-h-8 rounded-full px-2 font-semibold text-shell-danger max-md:min-h-11"
                             >
                               Delete
                             </button>
                           </div>
                         </div>
-                        <p className={`text-sm ${entry.done ? "line-through text-shell-text-tertiary" : "text-shell-text"}`}>
+                        <p className={`text-sm ${entry.done ? "line-through text-shell-text/70" : "text-shell-text"}`}>
                           {entry.text}
                         </p>
                       </li>

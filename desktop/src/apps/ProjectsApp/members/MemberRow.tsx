@@ -4,6 +4,8 @@ import { canvasApi } from "../canvas/canvas-api";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { withCsrf } from "@/lib/csrf";
 import { frameworkLabel } from "./names";
+import { Avatar, useMenu } from "@/components/look";
+import { BOX } from "../shell/form";
 
 export function MemberRow({
   member,
@@ -35,6 +37,18 @@ export function MemberRow({
   const typeLabel = frameworkLabel(framework);
   const isAgent = member.member_kind === "native" || member.member_kind === "clone";
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [failed, setFailed] = useState("");
+  async function attempt(what: string, step: () => Promise<unknown>) {
+    setFailed("");
+    try {
+      await step();
+    } catch (err) {
+      console.error(what, err);
+      setFailed(what);
+    }
+    onRefresh();
+    onChanged();
+  }
   // Registry-backed (external) agents can be renamed. display_name is a
   // registry-wide field, so the new name shows here and anywhere the agent
   // appears. Prefer the canonical id (member_id may be a legacy handle).
@@ -80,15 +94,15 @@ export function MemberRow({
       setSavingRename(false);
     }
   }
+  const menu = useMenu(() => [
+    ...(canRename ? [{ label: "Rename", action: () => { setNameDraft(label); setRenaming(true); } }] : []),
+    { label: "Remove from project", action: () => setConfirmRemove(true) },
+  ]);
   return (
-    <li
-      className={
-        isExternal
-          ? "flex flex-col gap-2 border border-zinc-700/60 bg-zinc-900/60 px-3 py-3 rounded md:flex-row md:items-center md:justify-between md:gap-4 md:py-2"
-          : "flex flex-col gap-2 bg-zinc-900 px-3 py-3 rounded md:flex-row md:items-center md:justify-between md:gap-4 md:py-2"
-      }
-    >
-      <div className="min-w-0">
+    <li {...menu.bind} className="flex min-h-14 flex-wrap items-center gap-x-3.5 gap-y-2 py-2.5">
+      {menu.node}
+      <Avatar id={member.member_id} person={member.member_kind === "human"} size="row" />
+      <div className="min-w-0 flex-1 basis-40">
         {renaming ? (
           <div className="flex items-center gap-1 text-sm">
             <input
@@ -106,13 +120,13 @@ export function MemberRow({
                   setRenameError("");
                 }
               }}
-              className="bg-zinc-800 rounded px-2 py-0.5 text-sm w-48"
+              className="h-9 w-48 rounded-full bg-shell-surface-active px-3 text-sm"
             />
             <button
               type="button"
               onClick={saveRename}
               disabled={savingRename}
-              className="text-xs px-2 py-0.5 bg-blue-600 rounded hover:bg-blue-500 text-white disabled:opacity-50"
+              className="text-xs min-h-8 rounded-full bg-accent px-3 font-semibold text-on-accent max-md:min-h-11 disabled:opacity-50"
             >
               {savingRename ? "Saving..." : "Save"}
             </button>
@@ -123,13 +137,13 @@ export function MemberRow({
                 setNameDraft(label);
                 setRenameError("");
               }}
-              className="text-xs px-2 py-0.5 bg-zinc-800 rounded hover:bg-zinc-700"
+              className="text-xs min-h-8 rounded-full bg-shell-surface-active px-3 max-md:min-h-11"
             >
               Cancel
             </button>
           </div>
         ) : (
-          <div className="truncate text-sm flex items-center gap-1" title={hint || member.member_id}>
+          <div className="flex min-w-0 items-center gap-1 text-sm font-semibold [overflow-wrap:anywhere]" title={hint || member.member_id}>
             {emoji && <span aria-hidden>{emoji}</span>}
             <span>{label}</span>
             {canRename && (
@@ -139,7 +153,7 @@ export function MemberRow({
                   setNameDraft(label);
                   setRenaming(true);
                 }}
-                className="text-[11px] text-zinc-500 hover:text-zinc-300"
+                className="size-8 shrink-0 rounded-full text-shell-text/70 hover:bg-shell-surface-hover max-md:size-11"
                 aria-label={`Rename ${label}`}
                 title="Rename"
               >
@@ -147,44 +161,45 @@ export function MemberRow({
               </button>
             )}
             {isExternal && (
-              <span className="ml-1 text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/25">
+              <span className="ml-1 shrink-0 rounded-full bg-shell-surface-active px-2 py-0.5 text-[11px] font-semibold">
                 external
               </span>
             )}
             {typeLabel && (
               <span
-                className="ml-1 text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-zinc-700/40 text-zinc-300 border border-zinc-600/40"
+                className="ml-1 shrink-0 rounded-full bg-shell-surface-active px-2 py-0.5 text-[11px] font-semibold"
                 title="Agent type"
               >
                 {typeLabel}
               </span>
             )}
             {isLead && (
-              <span className="ml-1 text-xs text-yellow-400 font-medium" aria-label="Lead agent">
+              <span className="ml-1 text-xs font-semibold text-accent-strong" aria-label="Lead agent">
                 ★ Lead
               </span>
             )}
           </div>
         )}
-        {renameError && <div className="text-xs text-red-400">{renameError}</div>}
+        {failed && <div role="alert" className="text-[13px] text-shell-danger">{failed}.</div>}
+        {renameError && <div className="text-xs text-shell-danger">{renameError}</div>}
         {member.member_kind === "clone" && (
-          <div className="text-xs text-zinc-500">clone · {member.memory_seed}</div>
+          <div className="text-xs text-shell-text/70">clone · {member.memory_seed}</div>
         )}
       </div>
       <div className="flex flex-wrap items-center gap-2 md:flex-nowrap">
         {isAgent && (
           <label
-            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+            className="inline-flex min-h-9 items-center gap-1.5 max-md:min-h-11"
             title="When on, this agent can read (list, stream, snapshot) the canvas."
           >
             <input
               type="checkbox"
+              className={BOX}
               checked={!!member.can_read_canvas}
               aria-label={`Can read canvas for ${label}`}
               onChange={async (e) => {
-                await canvasApi.setPermission(projectId, member.member_id, "read", e.target.checked);
-                onRefresh();
-                onChanged();
+                const on = e.target.checked;
+                await attempt(`Could not change what ${label} may read`, () => canvasApi.setPermission(projectId, member.member_id, "read", on));
               }}
             />
             <span className="text-xs">Can read canvas</span>
@@ -192,17 +207,17 @@ export function MemberRow({
         )}
         {isAgent && (
           <label
-            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+            className="inline-flex min-h-9 items-center gap-1.5 max-md:min-h-11"
             title="When off, this agent can add new elements but cannot modify or delete existing ones."
           >
             <input
               type="checkbox"
+              className={BOX}
               checked={!!member.can_edit_canvas}
               aria-label={`Can edit canvas for ${label}`}
               onChange={async (e) => {
-                await canvasApi.setPermission(projectId, member.member_id, "edit", e.target.checked);
-                onRefresh();
-                onChanged();
+                const on = e.target.checked;
+                await attempt(`Could not change what ${label} may edit`, () => canvasApi.setPermission(projectId, member.member_id, "edit", on));
               }}
             />
             <span className="text-xs">Can edit canvas</span>
@@ -211,7 +226,7 @@ export function MemberRow({
         <button
           type="button"
           onClick={() => setConfirmRemove(true)}
-          className="text-xs text-red-400 hover:underline"
+          className="min-h-8 rounded-full bg-shell-surface-active px-3 text-xs font-semibold text-shell-danger max-md:min-h-11"
           aria-label={`Remove ${label}`}
         >
           Remove
@@ -226,9 +241,7 @@ export function MemberRow({
         onCancel={() => setConfirmRemove(false)}
         onConfirm={async () => {
           setConfirmRemove(false);
-          await projectsApi.members.remove(projectId, member.member_id);
-          onRefresh();
-          onChanged();
+          await attempt(`Could not remove ${label}`, () => projectsApi.members.remove(projectId, member.member_id));
         }}
       />
     </li>
