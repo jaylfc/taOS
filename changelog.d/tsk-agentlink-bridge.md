@@ -17,7 +17,10 @@
 - New agents get MAC and IPv4 filtering on their network card where Incus
   accepts it.
 - Upgrade note: agents you already have keep their proxy devices and are not
-  touched. An agent created by this release (its record says `link: network`)
-  has no route to the controller on 1.0.0-beta.64 or older. If you go back to
-  such a version, either stay on this release, or remove the agent and create
-  it again.
+  touched. If ufw or firewalld is on and you update from inside the app, run
+  `sudo bash <install dir>/scripts/agent-link-firewall.sh <install dir>` once
+  before creating an agent: an update does not run the installer.
+- Upgrade note, going back: an agent created by this release (its record says
+  `link: network`) has no route to the controller on 1.0.0-beta.64 or older.
+  Stay on this release to keep using it. Only on a machine that already allows
+  Incus proxy devices can you instead go back and create the agent again.

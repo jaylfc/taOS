@@ -72,6 +72,7 @@ class CardSockets:
                 app, lifespan="off", log_config=None,
                 # The sender check needs the real peer: no forwarded headers.
                 proxy_headers=False,
+                backlog=128,
                 timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECS,
             ))
             self._servers.append((server, asyncio.create_task(self._serve(server, sock))))

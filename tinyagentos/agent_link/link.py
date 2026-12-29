@@ -11,7 +11,7 @@ from tinyagentos.agent_link import credentials, forwarder
 from tinyagentos.agent_link.bridge import default_bridges
 from tinyagentos.agent_link.directory import AgentDirectory, container_of
 from tinyagentos.agent_link.sender import create_sender_app
-from tinyagentos.agent_link.updates import is_linked, update_container
+from tinyagentos.agent_link.updates import NotReady, is_linked, update_container
 from tinyagentos.agent_link.watcher import LinkListeners
 from tinyagentos.llm_gateway.listener import create_agent_listener_app
 
@@ -138,10 +138,14 @@ class AgentLink:
             async with self._update_lock:
                 try:
                     problem = await update_container(self, container)
-                except (LinkError, forwarder.ForwarderError, OSError, asyncio.TimeoutError) as exc:
+                    break  # it was worked on; a failed check is not repeated
+                except (NotReady, forwarder.ForwarderError, OSError, asyncio.TimeoutError) as exc:
                     problem = str(exc) or type(exc).__name__
-            if not problem:
-                return
+                except LinkError as exc:
+                    problem = str(exc)
+                    break
+        if not problem:
+            return
         logger.warning("agent link: %s is not reaching taOS: %s", container, problem)
 
     async def update_agents(self) -> None:

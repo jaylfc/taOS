@@ -10,6 +10,12 @@ import logging
 from tinyagentos import containers
 from tinyagentos.agent_link import forwarder
 
+logger = logging.getLogger(__name__)
+
+
+class NotReady(RuntimeError):
+    """The container could not be asked yet; worth trying again."""
+
 
 def is_linked(agent) -> bool:
     return (isinstance(agent, dict) and agent.get("link") == "network"
@@ -37,10 +43,11 @@ async def reapply_address_filter(container: str, project: str) -> None:
 
 async def update_container(link, container: str) -> str | None:
     """Bring one linked container up to date. None when it is fine or not
-    running (it gets the target when it starts); otherwise the problem."""
+    running (it gets the target when it starts); otherwise the problem.
+    Raises ``NotReady`` or ``ForwarderError`` when nothing could be done in it."""
     state = await containers.get_container_state(container)
     if state is None:
-        return "Incus could not say whether it is running"
+        raise NotReady("Incus could not say whether it is running")
     if state["status"] != "Running":
         return None
     _, address = link._address()

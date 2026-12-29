@@ -79,6 +79,15 @@ async def test_a_nic_without_the_filter_is_not_given_one(rig):
 
 
 @pytest.mark.asyncio
+async def test_a_refused_filter_is_logged_and_the_update_goes_on(rig, caplog):
+    rig.filter_set_refused = True
+    rig.files["/etc/taos/link.env"] = _env(rig, "127.0.0.9")
+    await rig.link.update_agents()
+    assert "address filter" in caplog.text
+    assert rig.files["/etc/taos/link.env"] == _env(rig, "127.0.0.1")
+
+
+@pytest.mark.asyncio
 async def test_a_right_target_is_only_checked(rig):
     rig.files["/etc/taos/link.env"] = _env(rig, "127.0.0.1")
     await rig.link.update_agents()
@@ -124,6 +133,17 @@ async def test_an_agent_that_never_comes_up_is_given_up_on(rig, monkeypatch, cap
     await rig.link.update_agents()
     assert len(rig.of("taos-link-retarget")) == link_mod.UPDATE_ATTEMPTS
     assert "not reaching taOS" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_an_answered_check_that_fails_is_not_repeated(rig, monkeypatch):
+    """Each round toggles the filter and restarts the forwarders: only a
+    container that could not be worked on is tried again."""
+    monkeypatch.setattr(link_mod, "RETRY_DELAY_SECS", 0.01)
+    rig.files["/etc/taos/link.env"] = _env(rig, "127.0.0.9")
+    rig.blocked = True
+    await rig.link.update_agents()
+    assert len(rig.of("taos-link-retarget")) == 1
 
 
 @pytest.mark.asyncio

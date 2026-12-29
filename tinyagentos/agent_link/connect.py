@@ -52,6 +52,18 @@ async def apply_nic_filters(container: str, project: str | None) -> None:
                        container, output.strip()[-200:])
 
 
+async def drop_address_filter(container: str, project: str | None) -> None:
+    """A proxy-device agent has nobody to apply ``ipv4_filtering`` again after
+    a new bridge address, and Incus would drop its new lease: take it off."""
+    command = ["incus", "config", "device", "unset", container, "eth0", "security.ipv4_filtering"]
+    if project:
+        command += ["--project", project]
+    code, output = await containers._run(command, timeout=60)
+    if code != 0:
+        logger.warning("agent link: address filter of %s not removed: %s",
+                       container, output.strip()[-200:])
+
+
 async def connect_agent(container: str, *, project: str | None, taos_port: int,
                         llm_host_port: int, ctl_host_port: int, add_device, steps: list) -> dict:
     """Give a new local agent its route to the controller.
@@ -76,6 +88,7 @@ async def connect_agent(container: str, *, project: str | None, taos_port: int,
                 "project, so the agent would have no way to reach taOS.")
         logger.warning("agent link: %s uses proxy devices instead, because %s", container, reason)
         await forwarder.remove(container)
+        await drop_address_filter(container, project)
     for device, listen, target in (("taos-proxy-litellm", 4000, llm_host_port),
                                    ("taos-proxy-taos", taos_port, ctl_host_port)):
         result = await add_device(
@@ -87,4 +100,4 @@ async def connect_agent(container: str, *, project: str | None, taos_port: int,
             raise RuntimeError(
                 f"failed to attach proxy device {device}: {result.get('output', '')}{because}")
     steps.append("proxy_devices_attached")
-    return {}
+    return {"link": None}  # clears what an earlier deploy of this record said

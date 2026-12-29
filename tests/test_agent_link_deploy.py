@@ -121,7 +121,7 @@ async def test_a_machine_that_allows_proxy_devices_keeps_working(rig, tmp_path, 
     rig.project = project
     result = await deploy_agent(_request(tmp_path))
     assert result["success"] is True, result
-    assert result["record"] == {}
+    assert result["record"] == {"link": None}, "a stale link on a redeploy is cleared"
     added = [c[5] for c in rig.of("device", "add", "proxy")]
     assert added == ["taos-proxy-litellm", "taos-proxy-taos"]
     assert rig.of("project", "set") == []
@@ -130,6 +130,16 @@ async def test_a_machine_that_allows_proxy_devices_keeps_working(rig, tmp_path, 
         removed = next(i for i, w in enumerate(words) if "taos-link-remove" in w)
         first_add = next(i for i, w in enumerate(words) if "device add" in w and "proxy" in w)
         assert removed < first_add, "the forwarder must free the ports first"
+
+
+@pytest.mark.asyncio
+async def test_a_fallback_agent_keeps_no_address_filter(rig, tmp_path):
+    """Nothing applies it again for a proxy-device agent after a new address."""
+    _break(rig, "firewall")
+    rig.project = {"restricted": "false", "restricted.devices.proxy": ""}
+    assert (await deploy_agent(_request(tmp_path)))["success"] is True
+    unset = rig.of("device", "unset", "security.ipv4_filtering")
+    assert len(unset) == 1
 
 
 @pytest.mark.asyncio

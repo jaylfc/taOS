@@ -207,6 +207,16 @@ async def test_watcher_loop_picks_up_a_change_without_asking_incus(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_link_servers_use_the_same_backlog_as_the_other_listeners():
+    link = _listeners(_free_port(), {"lo": ("127.0.0.2", 1)})
+    try:
+        await link.tick()
+        assert [s.config.backlog for s, _ in link._bound["lo"]._servers] == [128]
+    finally:
+        await link.close()
+
+
+@pytest.mark.asyncio
 async def test_link_servers_leave_the_signal_handlers_alone():
     import signal
 

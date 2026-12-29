@@ -26,6 +26,7 @@ class FakeContainerHost:
         self.filters_refused = False
         self.blocked = False  # a firewall between the card and the container
         self.ipv4_filtering = "true"
+        self.filter_set_refused = False
         self.booting = 0  # execs of the retarget that fail while systemd comes up
 
     def of(self, *words) -> list[list[str]]:
@@ -57,6 +58,8 @@ class FakeContainerHost:
         if cmd[1:4] == ["config", "device", "add"] and "proxy" in cmd:
             if self.project["restricted"] == "true" and self.project["restricted.devices.proxy"] != "allow":
                 return 1, 'Error: project "user-999" ... Proxy devices are forbidden'
+        if cmd[1:4] == ["config", "device", "set"] and self.filter_set_refused:
+            return 1, "Error: not allowed"
         if verb == "exec":
             return await self._exec(cmd[cmd.index("--") + 1:])
         return 0, ""

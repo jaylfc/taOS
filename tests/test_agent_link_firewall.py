@@ -74,6 +74,7 @@ def test_active_firewalld_allows_the_two_ports_to_the_bridge_address_only(tmp_pa
 
 def test_firewalld_card_without_a_zone_uses_the_default_zone(tmp_path):
     _, calls = _run(tmp_path, firewalld="running")
+    assert len(_changes(calls)) == 4
     assert all("--zone=public" in c for c in _changes(calls))
 
 
