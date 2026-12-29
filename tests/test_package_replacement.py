@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.test_package_install_guards import _app_pkg, _theme_pkg, _upload, ready, stubs  # noqa: F401
+from test_package_install_guards import _app_pkg, _theme_pkg, _upload, ready  # noqa: F401
 from tinyagentos import safe_archive
 from tinyagentos.safe_archive import put_in_place, staging_dir, sweep_work_dirs
 
