@@ -97,7 +97,8 @@ export function ModelsApp({
   const [selectedLocalEngine, setSelectedLocalEngine] = useState<string | null>(null);
   const [addDialogKind, setAddDialogKind] = useState<"cloud" | "local" | null>(null);
 
-  const [keyLeft, setKeyLeft] = useState<KeyLeft | null>(null);
+  const [keysLeft, setKeysLeft] = useState<KeyLeft[]>([]);
+  const addKeyLeft = useCallback((left: KeyLeft) => setKeysLeft((prev) => [...prev, left]), []);
 
   const fetchSeqRef = useRef(0);
   const downloadedRef = useRef(downloaded);
@@ -358,7 +359,13 @@ export function ModelsApp({
         </div>
       </div>
 
-      {keyLeft && <KeyLeftNotice key={keyLeft.secret} left={keyLeft} onDone={() => setKeyLeft(null)} />}
+      {keysLeft.map((left) => (
+        <KeyLeftNotice
+          key={left.secret}
+          left={left}
+          onDone={() => setKeysLeft((prev) => prev.filter((k) => k !== left))}
+        />
+      ))}
 
       {/* Page 1: On your computers */}
       {page === "computers" &&
@@ -378,7 +385,7 @@ export function ModelsApp({
                 isAdmin={isAdmin}
                 isCloud={false}
                 onRefresh={() => void fetchProviders()}
-                onKeyLeft={setKeyLeft}
+                onKeyLeft={addKeyLeft}
                 onRemoved={() => {
                   setSelectedLocalEngine(null);
                   void fetchProviders();
@@ -620,7 +627,7 @@ export function ModelsApp({
           onSelect={setSelectedCloud}
           onAddAsked={() => setAddDialogKind("cloud")}
           onRefresh={() => void fetchProviders()}
-          onKeyLeft={setKeyLeft}
+          onKeyLeft={addKeyLeft}
         />
       )}
 

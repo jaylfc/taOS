@@ -54,6 +54,33 @@ describe("removing a service when its key cannot be deleted", () => {
     expect(calls(server, "DELETE", "/api/secrets/provider-Alpha-key")).toHaveLength(2);
   });
 
+  it("keeps the first notice when a second key is left behind", async () => {
+    const state = {
+      providers: ["Alpha", "Beta"].map((name) => provider({ name, api_key_secret: `provider-${name}-key` })),
+    };
+    const server = fakeServer(state);
+    const usual = server.getMockImplementation()!;
+    server.mockImplementation(async (url, init) => {
+      if (init?.method === "DELETE" && url.startsWith("/api/providers/")) {
+        state.providers = state.providers.filter((p) => !url.endsWith(`/${p.name}`));
+      }
+      if (init?.method === "DELETE" && url.startsWith("/api/secrets/")) {
+        return answer(500) as Awaited<ReturnType<typeof usual>>;
+      }
+      return usual(url, init);
+    });
+    global.fetch = server as unknown as typeof fetch;
+    render(<ModelsApp windowId="w" initialPage="cloud" />);
+    for (const name of ["Alpha", "Beta"]) {
+      fireEvent.click(await screen.findByRole("button", { name: `Remove ${name}` }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("checkbox"));
+      fireEvent.click(within(dialog).getByRole("button", { name: /^remove$/i }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+  });
+
   it("says nothing when the key is deleted", async () => {
     await removeWithKey(() => answer(200));
     expect(screen.queryByRole("alert")).toBeNull();
