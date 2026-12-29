@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { createPortal } from "react-dom";
+import { Dialog } from "@/components/look";
 import { projectsApi } from "@/lib/projects";
 import { copyText } from "@/lib/clipboard";
 
@@ -98,19 +98,13 @@ export function InviteExternalAgentPicker({
     ? `Fetch ${osInviteUrl(result.invite_id)} and redeem with PIN ${result.pin}; follow the returned JSON instructions to join taOS as an external agent.`
     : "";
 
-  return createPortal(
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Invite external agent"
-      className="fixed inset-0 z-[10001] bg-shell-bg-deep/70 flex items-center justify-center p-4"
-    >
+  return (
+    <Dialog title="Invite external agent" label="Invite external agent" onClose={onCancel} className="w-[32rem]">
       {result ? (
         <section
-          className="bg-shell-surface-active p-4 rounded shadow w-full max-w-lg space-y-3"
+          className="space-y-3"
           aria-label="Invite result"
         >
-          <h3 className="text-lg font-semibold">Invite external agent</h3>
           <div className="space-y-1">
             <div className="text-xs text-shell-text/70">Invite URL</div>
             <div className="flex items-center gap-2">
@@ -170,9 +164,8 @@ export function InviteExternalAgentPicker({
       ) : (
         <form
           onSubmit={onSubmit}
-          className="bg-shell-surface-active p-4 rounded shadow w-full max-w-md space-y-3"
+          className="space-y-3"
         >
-          <h3 className="text-lg font-semibold">Invite external agent</h3>
           <label className="block text-sm">
             <span className="text-shell-text/70">Name / alias</span>
             <input
@@ -226,7 +219,6 @@ export function InviteExternalAgentPicker({
           </div>
         </form>
       )}
-    </div>,
-    document.body,
+    </Dialog>
   );
 }

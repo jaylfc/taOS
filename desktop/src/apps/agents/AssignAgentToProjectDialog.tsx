@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import { Dialog } from "@/components/look";
 import { projectsApi, type Project } from "@/lib/projects";
 import { RegistryEntry } from "./RegistryPanel";
 
@@ -165,19 +165,9 @@ export function AssignAgentToProjectDialog({
     }
   };
 
-  return createPortal(
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Assign agent to project"
-      className="fixed inset-0 z-[10001] bg-shell-bg-deep/70 flex items-center justify-center p-4"
-    >
-      <form
-        onSubmit={onSubmit}
-        className="bg-shell-surface-active p-4 rounded shadow w-full max-w-md space-y-3"
-      >
-        <h3 className="text-lg font-semibold">Assign {entry.handle} to project</h3>
-
+  return (
+    <Dialog title={`Assign ${entry.handle} to project`} label="Assign agent to project" onClose={onClose} busy={submitting}>
+      <form onSubmit={onSubmit} className="flex flex-col gap-3">
         {confirmation ? (
           <section className="space-y-3" aria-label="Assignment result">
             <p className="text-sm text-[var(--color-shell-hue-green)]">{confirmation}</p>
@@ -289,7 +279,6 @@ export function AssignAgentToProjectDialog({
           </>
         )}
       </form>
-    </div>,
-    document.body,
+    </Dialog>
   );
 }

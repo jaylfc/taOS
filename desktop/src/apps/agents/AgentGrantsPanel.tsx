@@ -175,7 +175,7 @@ export function AgentGrantsPanel({
         role="dialog"
         aria-modal="true"
         aria-label={`Manage grants for ${agentLabel(target)}`}
-        className="relative bg-shell-surface-active rounded-md shadow-xl border border-shell-border w-[560px] max-w-full max-h-[80vh] flex flex-col"
+        className="relative bg-shell-bg text-shell-text rounded-3xl shadow-xl border border-shell-border w-[560px] max-w-full max-h-[80vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         <header className="flex items-center justify-between px-4 py-3 border-b border-shell-border shrink-0">

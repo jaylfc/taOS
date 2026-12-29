@@ -97,7 +97,7 @@ export function NameStep({ w }: { w: DeployWizardState }) {
                   onChange={(e) => {
                     setEmoji(e.target.value);
                   }}
-                  placeholder="\u{1F916}"
+                  placeholder={"\u{1F916}"}
                   aria-describedby="agent-emoji-desc"
                   className="max-w-[8rem] text-lg"
                 />
