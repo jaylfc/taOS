@@ -105,7 +105,9 @@ optional_pieces="taos-overview taos-frame taos-bluetooth taos-plugins taos-deskt
 # Programs of the shell build that only another taOS program starts: beside the pieces in /opt/taos/shell/bin, with no
 # command in usr/local/bin. Never into /opt/taos/kwin: a desktop update takes that folder from the session package alone,
 # which has no compiled program. Installed when the shell build has them.
-inner_pieces="taos-saver-host"
+# taos-piece-host is what a supervisor holds for a piece that is a script (the wallpaper): the updaters already
+# installed need it there, so no later version may leave it out while such a piece runs.
+inner_pieces="taos-saver-host taos-piece-host"
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/taos-install-stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
