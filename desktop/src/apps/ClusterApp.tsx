@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { machineName, machineLabel, useComputers, type MachineRow } from "@/lib/machines";
 import { MobileSplitView } from "@/components/mobile/MobileSplitView";
 import {
   Network, RefreshCw, ExternalLink, Copy, Check, Trash2, Wand2,
@@ -8,6 +9,7 @@ import {
 } from "lucide-react";
 import { Button, Card, CardContent, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { OptimiserSuggestionItem, type OptimiserSuggestion } from "./ClusterApp.suggestions";
 import type { ClusterWorker, ClusterDevice, WorkerStatus, BleScanDevice, ClusterMap, ClusterResources } from "@/lib/cluster";
 import {
   CapabilityMapList,
@@ -84,6 +86,8 @@ function WorkerListCard({
 }) {
   const status = workerStatus(worker);
   const isDevice = worker.kind === "device";
+  const computers = useComputers();
+  const shown = machineName(worker as MachineRow, computers, worker.name);
   const backends = worker.backends ?? [];
   const capabilities = worker.capabilities ?? [];
   const activeSet = new Set(capabilities);
@@ -95,7 +99,7 @@ function WorkerListCard({
       type="button"
       onClick={onSelect}
       aria-pressed={selected}
-      aria-label={`Select worker ${worker.name}`}
+      aria-label={`Select worker ${shown}`}
       className={`w-full text-left p-2.5 rounded-lg border transition-colors ${
         selected
           ? "border-accent/50 bg-accent/10"
@@ -105,7 +109,7 @@ function WorkerListCard({
       <div className="flex items-center justify-between gap-2 mb-1">
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="text-[12px] font-semibold text-shell-text truncate">
-            {worker.name}
+            {machineLabel(worker as MachineRow, computers, worker.name)}
           </span>
           <span className="text-[10px] text-shell-text-tertiary">
             {"\u00b7"} {workerShortIp(worker)}
@@ -325,6 +329,8 @@ function WorkerDetail({
   const [copied, setCopied] = useState<"name" | "url" | null>(null);
   const status = workerStatus(worker);
   const isDevice = worker.kind === "device";
+  const computers = useComputers();
+  const shown = machineName(worker as MachineRow, computers, worker.name);
   const hw = worker.hardware ?? {};
   const cpu = hw.cpu ?? {};
   const gpu = hw.gpu ?? {};
@@ -360,7 +366,7 @@ function WorkerDetail({
       <div className="flex flex-wrap items-start justify-between gap-2 px-4 py-3 border-b border-white/5 shrink-0">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
-            <h2 className="text-sm font-semibold text-shell-text">{worker.name}</h2>
+            <h2 className="text-sm font-semibold text-shell-text">{machineLabel(worker as MachineRow, computers, worker.name)}</h2>
             <StatusPill status={status} />
             {isDevice && <DeviceBadge />}
             {worker.tier_id && (
@@ -377,7 +383,7 @@ function WorkerDetail({
             {worker.last_heartbeat
               ? `  \u00b7  last seen ${formatRelativeSeconds(worker.last_heartbeat)}`
               : ""}
-            {worker.platform ? `  \u00b7  ${worker.platform}` : ""}
+            {worker.platform && worker.platform !== "local" ? `  \u00b7  ${worker.platform}` : ""}
           </p>
         </div>
         <a
@@ -385,7 +391,7 @@ function WorkerDetail({
           target="_blank"
           rel="noopener noreferrer"
           className="shrink-0 inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1.5 rounded-md bg-white/5 border border-white/10 text-shell-text-secondary hover:bg-white/10 transition-colors min-h-[44px]"
-          aria-label={`Open worker ${worker.name} UI in a new tab`}
+          aria-label={`Open worker ${shown} UI in a new tab`}
         >
           <ExternalLink size={12} />
           Open worker UI
@@ -614,7 +620,7 @@ function WorkerDetail({
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 text-xs px-3 h-8 rounded-lg border border-white/10 bg-white/5 text-shell-text-secondary hover:bg-white/10 transition-colors"
-              aria-label={`Open worker ${worker.name} URL`}
+              aria-label={`Open worker ${shown} URL`}
             >
               <ExternalLink size={13} />
               Open worker URL
@@ -657,8 +663,8 @@ function WorkerDetail({
               disabled={busy}
               aria-label={
                 worker.status === "draining"
-                  ? `Cancel drain ${worker.name}`
-                  : `Drain worker ${worker.name}`
+                  ? `Cancel drain ${shown}`
+                  : `Drain worker ${shown}`
               }
               title={
                 worker.status === "draining"
@@ -687,7 +693,7 @@ function WorkerDetail({
                 variant="outline"
                 onClick={() => onNodeUnblock(worker.name)}
                 disabled={busy}
-                aria-label={`Unblock node ${worker.name}`}
+                aria-label={`Unblock node ${shown}`}
                 title="Clear the block. The old signing key stays dead; the node must re-pair."
               >
                 <ShieldOff size={13} />
@@ -702,7 +708,7 @@ function WorkerDetail({
                     onClick={() => onNodeRevoke(worker.name)}
                     disabled={busy}
                     className="hover:bg-red-500/15 hover:text-red-300"
-                    aria-label={`Revoke node ${worker.name}`}
+                    aria-label={`Revoke node ${shown}`}
                     title="Revoke this node's signing key. The node is signed out; nothing already approved is cancelled."
                   >
                     <LogOut size={13} />
@@ -714,7 +720,7 @@ function WorkerDetail({
                   variant="outline"
                   onClick={() => onNodeBlock(worker.name)}
                   disabled={busy}
-                  aria-label={`Block node ${worker.name}`}
+                  aria-label={`Block node ${shown}`}
                   title="Block this node. It stays signed out and cannot re-pair until unblocked."
                 >
                   <Shield size={13} />
@@ -728,7 +734,7 @@ function WorkerDetail({
               onClick={() => onDeregister(worker.name)}
               disabled={busy}
               className="hover:bg-red-500/15 hover:text-red-300"
-              aria-label={`Deregister worker ${worker.name}`}
+              aria-label={`Deregister worker ${shown}`}
               title="Remove this worker from the controller registry"
             >
               <Trash2 size={13} />
@@ -879,12 +885,7 @@ export function ClusterApp({ windowId: _windowId }: { windowId: string }) {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [optimiseResult, setOptimiseResult] = useState<{
-    suggestions: Array<{
-      model_or_service: string;
-      suggested_worker: string;
-      reason: string;
-      improvement?: string;
-    }>;
+    suggestions: Array<OptimiserSuggestion>;
     summary: string;
   } | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<{
@@ -1683,16 +1684,7 @@ export function ClusterApp({ windowId: _windowId }: { windowId: string }) {
                   <p className="text-xs font-medium text-shell-text-tertiary">Suggestions</p>
                   <ul className="space-y-1" role="list">
                     {(optimiseResult.suggestions ?? []).map((s, i) => (
-                      <li
-                        key={`suggestion-${i}`}
-                        className="text-xs text-shell-text bg-white/[0.03] rounded p-2 border border-white/5"
-                      >
-                        <div className="font-medium">{s.model_or_service}</div>
-                        <div className="text-shell-text-tertiary">
-                          → {s.suggested_worker}
-                        </div>
-                        <div className="text-shell-text-tertiary">{s.reason}</div>
-                      </li>
+                      <OptimiserSuggestionItem key={`suggestion-${i}`} suggestion={s} />
                     ))}
                   </ul>
                 </div>

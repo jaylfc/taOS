@@ -1,3 +1,4 @@
+import { MachineLabel } from "@/components/MachineLabel";
 import { useState, useEffect, useCallback } from "react";
 import {
   Globe,
@@ -10,6 +11,7 @@ import {
   ChevronLeft,
 } from "lucide-react";
 import { Button, Card, CardContent, Input } from "@/components/ui";
+import { HostBadge } from "@/components/HostBadge";
 import {
   listProfiles,
   createProfile,
@@ -56,14 +58,6 @@ function StatusBadge({ status }: { status: BrowserProfile["status"] }) {
   return (
     <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium ${cls}`}>
       {status}
-    </span>
-  );
-}
-
-function NodeBadge({ node }: { node: string }) {
-  return (
-    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-accent/10 text-accent border border-accent/20">
-      {node}
     </span>
   );
 }
@@ -134,7 +128,7 @@ function ProfileCard({ profile, loginStatus, selected, onSelect, onToggle, toggl
         </div>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5">
-            <NodeBadge node={profile.node} />
+            <HostBadge host={profile.node} hostKind={profile.node === "local" ? "controller" : "worker"} />
             <LoginDots status={loginStatus} />
           </div>
           <Button
@@ -481,7 +475,7 @@ export function AgentBrowsersApp({ windowId: _windowId }: { windowId: string }) 
           )}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
-          <NodeBadge node={selectedProfile.node} />
+          <HostBadge host={selectedProfile.node} hostKind={selectedProfile.node === "local" ? "controller" : "worker"} />
           <StatusBadge status={selectedProfile.status} />
         </div>
       </div>
@@ -649,7 +643,7 @@ export function AgentBrowsersApp({ windowId: _windowId }: { windowId: string }) 
                   onChange={(e) => setNodeValue(e.target.value)}
                   className="flex-1 h-8 rounded-md border border-white/10 bg-shell-surface/50 px-2 text-xs text-shell-text focus:outline-none focus:ring-1 focus:ring-accent"
                 >
-                  <option value="local">local</option>
+                  <option value="local"><MachineLabel row={{ name: "local" }} /></option>
                 </select>
                 <Button
                   variant="secondary"

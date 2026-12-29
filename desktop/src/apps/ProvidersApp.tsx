@@ -1,3 +1,4 @@
+import { WorkerBadge } from "@/components/WorkerBadge";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { Cloud, Plus, Trash2, Copy, Check, RefreshCw, Edit, X, ExternalLink } from "lucide-react";
 import {
@@ -99,7 +100,7 @@ interface Provider {
 }
 
 const CATEGORY_LABELS: Record<ProviderCategory, string> = {
-  local: "Local / On Device",
+  local: "Local / On the controller",
   network: "Network / Cluster",
   cloud: "Cloud",
 };
@@ -177,21 +178,6 @@ function LifecycleStatePill({ state }: { state: string }) {
         </svg>
       )}
       {label}
-    </span>
-  );
-}
-
-function WorkerBadge({ name, platform }: { name: string; platform?: string }) {
-  const platformLabel = platform ? ` · ${platform}` : "";
-  return (
-    <span
-      className="text-[10px] px-1.5 py-0.5 rounded-full font-medium bg-blue-500/20 text-blue-300 inline-flex items-center gap-1"
-      title={`Backend on worker ${name}${platformLabel}`}
-    >
-      <svg width="8" height="8" viewBox="0 0 8 8" fill="none">
-        <circle cx="4" cy="4" r="3" stroke="currentColor" strokeWidth="1.5" />
-      </svg>
-      {name}
     </span>
   );
 }
@@ -425,7 +411,7 @@ function ProviderForm({
             <div className="grid grid-cols-3 gap-3" role="group" aria-label="Provider category">
               {(["local", "cluster", "cloud"] as WizardCategory[]).map((cat) => {
                 const meta: Record<WizardCategory, { icon: string; label: string; desc: string }> = {
-                  local: { icon: "🖥️", label: "Local", desc: "On-device AI" },
+                  local: { icon: "🖥️", label: "Local", desc: "On the controller" },
                   cluster: { icon: "🌐", label: "Cluster", desc: "Linked workers" },
                   cloud: { icon: "☁️", label: "Cloud", desc: "Hosted APIs" },
                 };
@@ -1311,7 +1297,7 @@ export function ProvidersApp({ windowId: _windowId }: { windowId: string }) {
                                   </div>
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     <TypePill type={p.type} />
-                                    {p.worker_name && <WorkerBadge name={p.worker_name} platform={p.worker_platform} />}
+                                    {p.worker_name && <WorkerBadge name={p.worker_name} platform={p.worker_platform} row={p} />}
                                     <span className="text-[11px] text-shell-text-tertiary">priority {p.priority}</span>
                                     {p.models.length > 0 && (
                                       <span className="text-[11px] text-shell-text-tertiary">
@@ -1358,7 +1344,7 @@ export function ProvidersApp({ windowId: _windowId }: { windowId: string }) {
                           </div>
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <TypePill type={p.type} />
-                            {p.worker_name && <WorkerBadge name={p.worker_name} platform={p.worker_platform} />}
+                            {p.worker_name && <WorkerBadge name={p.worker_name} platform={p.worker_platform} row={p} />}
                             <span className="text-[10px] text-shell-text-tertiary">#{p.priority}</span>
                             {p.models.length > 0 && (
                               <span className="text-[10px] text-shell-text-tertiary">

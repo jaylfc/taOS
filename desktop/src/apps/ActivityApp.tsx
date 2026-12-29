@@ -6,6 +6,9 @@ import {
   Gauge, Layers, RefreshCw, Loader2, Server,
 } from "lucide-react";
 import { Card, CardContent, Button } from "@/components/ui";
+import { ModelHostBadge } from "./ActivityApp.hostBadge";
+import { MachineLabel } from "@/components/MachineLabel";
+import { isControllerRow, type MachineRow } from "@/lib/machines";
 import { AiStackRecovery } from "./ActivityApp.aiStack";
 import { ModelActivityPanel } from "./ActivityApp.modelActivity";
 import { SystemHealthCard } from "./ActivityApp.systemHealth";
@@ -382,7 +385,7 @@ const { hardware, cpu, memory, npu, gpu, gpus, thermal, zram, disk, network, pro
         <div>
           <div className="flex items-center gap-2">
             <Activity size={16} className="text-accent" />
-            <h1 className="text-base font-semibold text-shell-text">Activity</h1>
+            <h1 className="text-base font-semibold text-shell-text">Activity{(data as MachineRow | null)?.device_name && <span className="ml-2 text-[11px] font-normal text-shell-text-tertiary"><MachineLabel row={data as MachineRow} /></span>}</h1>
           </div>
           <p className="text-xs text-shell-text-tertiary mt-0.5">
             {hardware.board ?? hardware.cpu?.model ?? "System"}
@@ -592,11 +595,7 @@ const { hardware, cpu, memory, npu, gpu, gpus, thermal, zram, disk, network, pro
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="text-[11px] font-medium text-shell-text truncate">{m.name}</span>
-                        {m.host && m.host !== "controller" && (
-                          <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-teal-500/15 text-teal-200 font-semibold whitespace-nowrap">
-                            {m.host}
-                          </span>
-                        )}
+                        {m.host && <ModelHostBadge host={m.host} row={m as MachineRow} />}
                       </div>
                       <div className="flex items-center gap-2 text-[10px] text-shell-text-tertiary flex-wrap">
                         {m.purpose && <span>{m.purpose}</span>}
@@ -861,7 +860,7 @@ const { hardware, cpu, memory, npu, gpu, gpus, thermal, zram, disk, network, pro
                         </span>
                       </div>
                       <div className="text-[10px] text-shell-text-tertiary truncate">
-                        <span className="text-shell-text/60">controller</span> · {r.platform} · {r.runtime}
+                        <span className="text-shell-text/60"><MachineLabel row={r as MachineRow} fallback="controller" /></span> · {r.platform} · {r.runtime}
                         {r.runtime_version && ` ${r.runtime_version}`}
                       </div>
                       <div className="mt-1 flex flex-wrap gap-1">
@@ -908,7 +907,7 @@ const { hardware, cpu, memory, npu, gpu, gpus, thermal, zram, disk, network, pro
                   // (e.g. an integrated GPU it does not schedule on). This
                   // avoids the same physical hardware appearing twice.
                   const isSelf =
-                    w.name === "local" ||
+                    ((w as MachineRow).is_controller ?? w.name === "local") ||
                     /\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(w.url || "");
                   const controllerTiers = new Set(schedulerStats.resources.map((res) => res.tier));
                   const visibleCards = isSelf
@@ -941,7 +940,7 @@ const { hardware, cpu, memory, npu, gpu, gpus, thermal, zram, disk, network, pro
                         </span>
                       </div>
                       <div className="text-[10px] text-shell-text-tertiary truncate">
-                        <span className="text-blue-400/80">worker</span> · {w.name}
+                        <span className="text-blue-400/80">{isControllerRow(w as MachineRow) ? "host" : "worker"}</span> · <MachineLabel row={w as MachineRow} fallback={w.name} />
                         {hw?.cpu?.cores && card.kind === "cpu" && ` · ${hw.cpu.cores} cores`}
                         {hw?.npu?.cores && card.kind === "npu" && ` · ${hw.npu.cores} cores`}
                       </div>

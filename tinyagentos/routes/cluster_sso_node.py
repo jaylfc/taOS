@@ -18,7 +18,6 @@ ends every session issued through it (``install_node_revoke_hook``).
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import re
@@ -26,6 +25,7 @@ import re
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from tinyagentos.cluster.identity import node_did_for
 from tinyagentos.routes.auth import _require_admin
 from tinyagentos.cluster.worker_auth import _HMACError, require_worker_hmac
 from tinyagentos.coding_live.containers import end_worker
@@ -51,10 +51,6 @@ LINK_DECISION_KIND = "node_signin_link"
 UID_MIN, UID_MAX = 1000, 60000
 _KIND = re.compile(r"^[a-z0-9-]{1,16}$")
 _NONCE = re.compile(r"^[0-9a-f]{16,128}$")
-
-
-def node_did_for(name: str, key: bytes) -> str:
-    return f"worker:{name}:{hashlib.sha256(key).hexdigest()[:16]}"
 
 
 def _err(code: str, status: int, detail: str = "") -> JSONResponse:

@@ -17,6 +17,7 @@ from typing import Any, Callable
 
 import httpx
 
+from tinyagentos.cluster.identity import controller_device_id
 from tinyagentos.saver_tokens import SaverTokenStore
 from tinyagentos.sso_store import ClusterSsoStore
 
@@ -206,6 +207,8 @@ def wire_cluster_sso(app: Any, data_dir: Path) -> Any:
     from tinyagentos.routes.cluster_sso_node import install_node_revoke_hook
 
     install_node_revoke_hook(app)
+    # Made now so that no request has to write it.
+    controller_device_id(data_dir)
     return store
 
 

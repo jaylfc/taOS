@@ -10,6 +10,7 @@ export interface MobileTaskModalTask {
   assignee_id?: string | null;
   labels?: string[];
   parent_task_id?: string | null;
+  status_note?: string;
 }
 
 interface Props {
@@ -140,6 +141,15 @@ export function MobileTaskModal({
           ✕
         </button>
       </div>
+
+      {task.status_note && (
+        <div
+          className="break-words border-b border-zinc-800 px-4 py-2 text-center text-[13px] leading-[18px] text-zinc-400"
+          data-testid="status-line"
+        >
+          {task.status_note}
+        </div>
+      )}
 
       {/* Scrollable body */}
       <div className="flex-1 overflow-y-auto">

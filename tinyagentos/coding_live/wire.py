@@ -2,7 +2,8 @@
 
 Anything that is not on this list is refused, never dropped: that is how a
 full path, user name, command line or argument list stays out of taOS. Errors
-name the field and never repeat the value.
+name the field and never repeat the value. ``limits`` is the exception: what is
+wrong in it is dropped, and only known words and numbers are kept.
 """
 from __future__ import annotations
 
@@ -20,6 +21,8 @@ from pydantic import (
     field_validator,
 )
 
+from tinyagentos.coding_live.ai_limits import read_limits
+
 MAX_BODY_BYTES = 256 * 1024
 MAX_SESSIONS = 200
 KNOWN_STATES = frozenset({"working", "waiting", "idle", "paused", "unknown"})
@@ -32,6 +35,7 @@ _MOST_ANSWERS = 8
 _TOOL = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 _MAX_PROJECT = 100
 _MAX_INT = 2**63 - 1
+_MOST_DIGITS = 40  # no number we read is anywhere near this long
 
 Token = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._:-]{1,64}$")]
 
@@ -145,11 +149,29 @@ class Message(_Strict):
     full: bool
     sessions: list[Row]
     gone: list[Key] = []
+    #: Checked entry by entry: a typed list would refuse the whole message.
+    limits: Any = None
+
+    @field_validator("limits")
+    @classmethod
+    def _limits(cls, v: Any) -> list | None:
+        return read_limits(v)
+
+
+#: Stands for an integer too long to read. It is no number, so a strict field
+#: refuses it and ``limits`` leaves that one entry out.
+_TOO_LONG = object()
+
+
+def _integer(digits: str) -> Any:
+    """Python refuses to convert thousands of digits, which would otherwise
+    refuse the whole message for one bad number."""
+    return int(digits) if len(digits) <= _MOST_DIGITS else _TOO_LONG
 
 
 def parse(body: bytes) -> Message:
     try:
-        data = json.loads(body)
+        data = json.loads(body, parse_int=_integer)
     except (ValueError, RecursionError):
         raise InvalidMessage("body") from None
     if not isinstance(data, dict):

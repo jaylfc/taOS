@@ -15,20 +15,31 @@ from pydantic import BaseModel, Field, field_validator
 from pydantic.types import StrictInt
 
 from tinyagentos.auth_context import require_admin
-from tinyagentos.cluster.capabilities import hardware_to_targets
 from tinyagentos.cluster.capabilities import potential_capabilities as _potential_capabilities
+from tinyagentos.cluster import identity
 from tinyagentos.cluster.optimiser import ClusterOptimiser
+from tinyagentos.cluster.pairing_requests import (
+    PairingAnnounce,
+    PairingClaim,
+    PairingConfirm,
+    PairingIdentityProof,
+    reserved_name_reason,
+)
 from tinyagentos.cluster.worker_auth import _HMACError, require_worker_hmac
 from tinyagentos.cluster.worker_protocol import WorkerInfo
 from tinyagentos.rate_limit import MovingWindowLimiter, rate_limited_response
 from tinyagentos.routes.auth import _require_admin
 from tinyagentos.routes.cluster_body_checks import _bad_hardware, _bad_resources
+from tinyagentos.routes.cluster_identity import router as _identity_router
+from tinyagentos.routes.cluster_install_targets import router as _install_targets_router
 from tinyagentos.task_utils import _create_supervised_task
 from tinyagentos.trace_store import TraceWriteError
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+router.include_router(_install_targets_router)
+router.include_router(_identity_router)
 
 _update_jobs: dict[str, dict] = {}
 
@@ -67,31 +78,6 @@ _manual_claim_hits = _manual_claim_limiter.hits
 
 
 # ---------------------------------------------------------------------------
-# Pairing models
-# ---------------------------------------------------------------------------
-
-class PairingAnnounce(BaseModel):
-    name: str
-    url: str
-    platform: str = ""
-    code_hash: str
-
-
-class PairingConfirm(BaseModel):
-    name: str
-    code: str
-
-
-class PairingClaim(BaseModel):
-    name: str
-    code: str
-
-
-class PairingIdentityProof(BaseModel):
-    nonce: str
-
-
-# ---------------------------------------------------------------------------
 # Pairing endpoints
 # ---------------------------------------------------------------------------
 
@@ -101,6 +87,8 @@ _CODE_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 @router.post("/api/cluster/pairing/announce")
 async def pairing_announce(request: Request, body: PairingAnnounce):
     """Unauthenticated — worker announces itself with a code hash."""
+    if reason := reserved_name_reason(body.name):
+        return JSONResponse({"error": reason}, status_code=400)
     if not body.name or not body.url:
         return JSONResponse({"error": "name and url are required"}, status_code=400)
     if not _CODE_HASH_RE.match(body.code_hash):
@@ -130,6 +118,8 @@ async def pairing_confirm(request: Request, body: PairingConfirm):
     ok, err = _require_admin(request)
     if not ok:
         return err
+    if reason := reserved_name_reason(body.name):
+        return JSONResponse({"error": reason}, status_code=400)
     store = request.app.state.cluster_pairing
     state = await store.pairing_state(body.name)
     if state is None or not state["has_pending"]:
@@ -246,6 +236,8 @@ async def pairing_manual_claim(request: Request, body: ManualPairClaim):
             "too many pairing attempts; slow down and retry",
             _manual_claim_limiter.retry_after(client_ip),
         )
+    if reason := reserved_name_reason(body.name):
+        return JSONResponse({"error": reason}, status_code=400)
     store = request.app.state.cluster_pairing
     result = await store.manual_claim(body.name, body.code)
     if result is None:
@@ -457,7 +449,11 @@ async def list_workers(request: Request):
             w.tier_id = tier_id
             w.potential_capabilities = pot_caps
         result.append(d)
-    return result
+    # This GET is open to anyone: ids and the controller's name are only for
+    # a signed-in or full-view caller, never the narrow cluster_read token.
+    if (cluster_read_view and not is_admin) or not (full_view or getattr(request.state, "user_id", None)):
+        return result
+    return [{**d, **await identity.row_identity(request.app.state, w)} for w, d in zip(workers, result)]
 
 
 @router.post("/api/cluster/workers")
@@ -1007,117 +1003,6 @@ async def optimise_cluster(request: Request):
     cluster = request.app.state.cluster_manager
     optimiser = ClusterOptimiser(cluster)
     return optimiser.analyse()
-
-
-_BUILTIN_REMOTES = {"images", "ubuntu", "ubuntu-daily", "local"}
-
-
-@router.get("/api/cluster/install-targets")
-async def list_install_targets(request: Request):
-    """Return the ordered list of hosts available for LXC service installs.
-
-    Always includes the controller first ("local"), then any registered incus
-    remotes whose protocol is "incus" (filters out the read-only image servers).
-    Each entry carries a `tier_id` (hardware profile id, used by the Store
-    filter to match against catalog `hardware_tiers`) and a `friendly_name`
-    for display.
-    """
-    hp = getattr(request.app.state, "hardware_profile", None)
-    # HardwareProfile is a flat dataclass (ram_mb / cpu / gpu / npu / disk
-    # / os) — no .hardware attribute. asdict() produces the same nested
-    # shape that hardware_to_targets and the Store filter expect.
-    local_hw = asdict(hp) if hp is not None else {}
-    targets: list[dict] = [
-        {
-            "name": "local",
-            "label": "This controller",
-            "type": "local",
-            "tier_id": getattr(hp, "profile_id", "") if hp else "",
-            "targets": hardware_to_targets(local_hw),
-            "friendly_name": "Controller",
-        }
-    ]
-    # Map worker name → tier_id by reusing the existing capability resolver.
-    # Also map URL-hostname → tier_id so an incus remote whose name doesn't
-    # match the worker registration name (e.g. remote "fedora-worker" vs
-    # worker "fedora-host") still resolves the same physical hardware.
-    from urllib.parse import urlparse as _urlparse
-    cluster = getattr(request.app.state, "cluster_manager", None)
-    registry = getattr(request.app.state, "registry", None)
-    worker_tiers: dict[str, str] = {}
-    worker_tiers_by_host: dict[str, str] = {}
-    workers_by_host: dict[str, "WorkerInfo"] = {}
-    if cluster is not None and registry is not None:
-        for w in cluster.get_workers():
-            try:
-                tier_id, _caps = _potential_capabilities(w.hardware, registry)
-            except Exception:  # noqa: BLE001
-                tier_id = ""
-            worker_tiers[w.name] = tier_id
-            # Index by every plausible host signal — URL hostname AND
-            # host_lan_ip — so an incus remote at https://192.168.x.y:8443
-            # can match a worker whose `url` field points at its local
-            # Ollama (e.g. http://localhost:11434) but who registered with
-            # the LAN IP it would use to reach the controller.
-            host_keys: set[str] = set()
-            try:
-                host = _urlparse(getattr(w, "url", "") or "").hostname or ""
-            except Exception:  # noqa: BLE001
-                host = ""
-            if host and host not in ("localhost", "127.0.0.1", "::1"):
-                host_keys.add(host)
-            lan_ip = getattr(w, "host_lan_ip", None) or ""
-            if lan_ip:
-                host_keys.add(lan_ip)
-            for k in host_keys:
-                worker_tiers_by_host[k] = tier_id
-                workers_by_host[k] = w
-
-    try:
-        import tinyagentos.containers as containers
-        remotes = await containers.remote_list()
-        for r in remotes:
-            name = r.get("name", "")
-            proto = r.get("protocol", "")
-            if not name or name in _BUILTIN_REMOTES or proto != "incus":
-                continue
-            addr = r.get("addr", "")
-            if addr.startswith("unix://"):
-                # Local incus daemon — already added as the "local" controller
-                # entry above. Incus exposes this as "local (current)" when it
-                # is the active context, which isn't in _BUILTIN_REMOTES.
-                continue
-            # Look up the matching worker: by name first, then by URL host.
-            worker_hw: dict = {}
-            tier_id = ""
-            if cluster is not None:
-                worker_hw = next(
-                    (w.hardware for w in cluster.get_workers() if w.name == name),
-                    {},
-                )
-                tier_id = worker_tiers.get(name, "")
-                if not worker_hw:
-                    try:
-                        remote_host = _urlparse(addr).hostname or ""
-                    except Exception:  # noqa: BLE001
-                        remote_host = ""
-                    if remote_host and remote_host in workers_by_host:
-                        worker_hw = workers_by_host[remote_host].hardware
-                        tier_id = worker_tiers_by_host.get(remote_host, tier_id)
-            hardware_known = bool(worker_hw) or bool(tier_id)
-            targets.append({
-                "name": name,
-                "label": name,
-                "type": "remote",
-                "addr": addr,
-                "tier_id": tier_id or ("unknown" if not hardware_known else ""),
-                "targets": hardware_to_targets(worker_hw),
-                "hardware_known": hardware_known,
-                "friendly_name": name,
-            })
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("list_install_targets: remote_list failed: %s", exc)
-    return targets
 
 
 @router.post("/api/cluster/move", dependencies=_ADMIN)

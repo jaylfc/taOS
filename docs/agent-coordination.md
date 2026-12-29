@@ -54,6 +54,22 @@ git worktree add ../taos-<task> -b feat/<task> origin/dev
   starting, so two contributors do not build the same thing twice.
 - One task maps to one branch maps to one PR. If a task grows, split it rather
   than letting the PR sprawl.
+- While you hold a card, say what you are doing on it with its status line:
+  `POST /api/projects/{pid}/tasks/{id}/status-line`, body `{"note": "..."}`
+  (`taos_agent.py line <id> "..."`). Set it when you start a new step, not more
+  than about once a minute. No secrets and no paths.
+
+### Task status line
+
+`POST /api/projects/{pid}/tasks/{id}/status-line` with `{"note": "Writing the order form"}`. Every task answer carries `status_note` (`""` when there is none) and `status_note_at` (epoch seconds or `null`).
+
+- Who: the card's holder (with `project_tasks`), the project owner or an admin. Another agent, the lead included, gets `403`.
+- Only a `claimed` card takes a line; otherwise `409`.
+- One plain line: line breaks become spaces, control characters are removed, the result is trimmed. More than 120 characters is `422`. An empty note clears it.
+- One change per card in 10 seconds, then `429`. Sending the line the card already has is not a change.
+- It is cleared whenever the claim ends or changes hands: release, close, park, quarantine, reopen, a status edit, a new claim.
+- Live event: `task.updated` with `patch.status_note` and `patch.status_note_at`. `task.claimed`, `task.released`, `task.closed`, `task.parked`, `task.quarantined` and `task.unquarantined` mean the line is gone; no separate event follows them.
+- The board audit log records `task.status_note` with who set it (not the text).
 
 
 ## Never self-merge
@@ -463,6 +479,14 @@ must not hide it). The `POST /api/cluster/ble/pair/confirm` endpoint accepts a
 The `label_pin` is only sent in the confirm body when the input is non-empty. When
 `pin_required` is true from the start response, the Confirm button is disabled until
 the Label PIN has 4-12 digits.
+
+## Reserved names at pairing
+
+Reserved names are refused at pairing: `local`, `controller` and `localhost`, in
+any case and with spaces around. They already mean the controller, or the
+computer itself. `POST /api/cluster/pairing/announce`, `confirm` and
+`manual-claim` answer `400` with the reason. A worker paired earlier under such
+a name keeps its key and stays listed as a worker.
 
 ## Pairing identity proof (mDNS discovery, #119)
 
@@ -1107,7 +1131,7 @@ The registry-JWT surface, by scope:
 
 - **project_tasks** (the kanban board): `GET /api/projects/{pid}/tasks`,
   `.../tasks/ready`, `.../tasks/{id}`, `.../tasks/{id}/comments` (GET + POST),
-  `POST .../tasks/{id}/(claim|release|close|reopen)`, and
+  `POST .../tasks/{id}/(claim|release|close|reopen|status-line)`, and
   `GET /api/projects/tasks/{id}/context`. This is read + lifecycle + comments
   only. Granting project_tasks also makes the agent a project member.
   `POST .../tasks/{id}/claimable` is also reachable, but LEAD-only: the
@@ -1322,6 +1346,11 @@ different project, and 403 when the agent lacks the `canvas_read` scope or the
   token nothing is posted, and the asker polls `GET /api/decisions/{id}/agent`.
   An already delivered phone push or desktop toast cannot be withdrawn (no
   recall path exists yet).
+- **gpu_render**: render jobs on the graphics queue. `POST /api/gpu/render-jobs` (the body is
+  the `.blend` file, the settings are query parameters),
+  `GET /api/gpu-queue/jobs/{id}` and `.../artifacts/{name}`, `DELETE /api/gpu/jobs/{id}`,
+  for the agent's OWN renders only (others read as 404). No image jobs, queue list or
+  settings. See `docs/gpu-placement.md`, "Render jobs".
 - **observatory_control**: the Observatory fleet dials.
   `GET|POST /api/observatory/pause`, `GET|POST /api/observatory/throttle`,
   `GET|POST /api/observatory/approval-mode`, `GET /api/observatory/fleet`,
@@ -1478,6 +1507,42 @@ and the accounts cannot be read, the notice is kept and logged but shown to
 nobody. A machine-level row (an OS update, a whole-system status) still
 broadcasts. The install-with-no-accounts edge (a legacy single-password setup)
 gets `None`, so its notices still broadcast there.
+
+## Machine identities (`device_id`, `device_name`, `is_controller`)
+
+Every row that names a machine carries three additive fields: `device_id` (which
+machine, decides), `device_name` (what to show) and `is_controller`. `"local"`
+stays the routing key for the controller (`target_remote`, `worker`, `node`) and
+is never a name to show. Unknown is `null`, never a guess. `/api/cluster/workers`
+is open to signed-out callers, and they are sent none of the three; neither is a
+`cluster_read` token, whose view stays the allowlist.
+
+Routes: `/api/cluster/workers` (signed-in and full views), `/api/cluster/resources`,
+`/api/cluster/install-targets`, `/api/cluster/map`, `/api/activity`,
+`/api/activity/models` and its stream, `/api/models/loaded`,
+`/api/scheduler/stats` (each resource), `/api/agents` (guest agents have none),
+`/api/agent-browsers/profiles`, `/api/providers` (worker rows), and the
+lock-feed's node name.
+
+- The controller's id is its `dl-` device-link id, kept in `<data>/controller-id`
+  and included in `POST /api/backup` (the private key is not). A copy of the data
+  folder on a second machine is the same controller to every reader: delete
+  `controller-id` and `device_link_key.pem` there to make it a new one.
+- The controller's name is `server.name` in the config, else the short host name.
+- A worker's id is its node sign-in id `worker:<name>:<fingerprint>`. A computer
+  that is paired again is a new computer.
+- A placement of `""` or `"local"` is always the controller. The older words
+  `"controller"` and `"host"` mean it only while no worker is registered or
+  paired under that name.
+- In `/api/cluster/resources` an `id` may occur twice (two backends without a
+  name on one worker). Read the rows by place, not by `id`.
+
+`GET /api/cluster/this-computer` (any signed-in caller) answers which computer
+the SESSION was signed in on: `{device_id, device_name, is_controller,
+controller: {...}}`. It is read only from what was recorded when the session was
+minted (node sign-in, the controller's own screen or its desktop sign-in
+socket); a browser, a bearer token or an agent gets `null` in the first three.
+It is for display and grants nothing.
 
 ## Lock-screen feed (`/api/cluster/lock-feed`, temporary until P3 sync)
 
@@ -1750,6 +1815,13 @@ exist so enforcement can be layered on later without a migration.
 - There is deliberately NO enforcement decision function in the route module or
   the schema module, and the test suite pins that absence. Do not add one
   without a lead decision and its own tests.
+
+## AI limits (`/api/ai-limits`)
+
+`GET /api/ai-limits` and `PUT /api/ai-limits/switch` are for the person only: an agent identity gets
+`403` on the read and cannot use the switch. A script on the host reads with the local token, as on
+`/api/agents/working`. The switch needs a signed-in person. Details in
+`docs/coding-sessions-live.md`, "AI limits".
 
 ## Device bearer self-service (second, narrower passthrough)
 
@@ -3341,7 +3413,7 @@ truth.
 - `resources` -- one flat row per resource taOS runs across the whole mesh:
   - `agent`: one row per agent record in config, joined to its incus container
     (`container_name` or the `taos-agent-<name>` fallback) via
-    `list_containers(prefix="taos-agent-")`. Worker is always `"local"` (the
+    `list_containers(prefix="taos-agent-")`. `worker` is the agent's `remote`, or `"local"` (the
     agent record's `host` is a container IP, not a worker name). `project` is
     the agent record's `project` field when one exists, else null. `state` is
     mapped from the incus status (`running`/`stopped`/`frozen`, else `unknown`).
@@ -3365,7 +3437,8 @@ truth.
 Each row has exactly: `id` (`<type>:<name>` except backend ids are
 `backend:<worker>:<name>`), `type`, `name`, `worker`, `project` (string or
 null), `state`, `cpu_cores` (int or null), `memory_mb` (int or null), and
-`warnings` (list of short strings, may be empty). Rows are sorted by
+`warnings` (list of short strings, may be empty), plus `device_id`,
+`device_name` and `is_controller` (see "Machine identities"). Rows are sorted by
 `(type, worker, name)`.
 
 ## Controller generation echo (split-brain protection)
@@ -3565,6 +3638,7 @@ The allowlist is the union of:
 - A2A GPU read (`/api/a2a/gpu/check`, scope `a2a_receive`).
 - A2A GPU write (`/api/a2a/gpu/{claim,release,request,renew}`, scope `a2a_send`).
 - Observatory (`/api/observatory/*`, scope `observatory_control`).
+- Render jobs (`POST /api/gpu/render-jobs`, `GET /api/gpu-queue/jobs/{id}[/artifacts/{name}]`, `DELETE /api/gpu/jobs/{id}`, scope `gpu_render`).
 - Container requests (`/api/containers/requests`, `/api/container-requests`, `/api/containers/requests/{id}/provision`, `/api/containers/requests/{id}/destroy`, `/api/agents/containers/quota`).
 - Agent self-serve (`/api/agents/me/models` GET, `/api/agents/me/model` POST).
 - **Credential rotation** (`POST /api/agents/registry/{id}/rotate-tokens`) -- identity-only, no scope grant: the route requires the JWT's `sub` to equal the path `canonical_id`, so an agent can rotate its own token and nobody else's. Returns the replacement token and the `storage_guidance` string; the superseded token is rejected by the identity's `token_min_iat` cutoff.

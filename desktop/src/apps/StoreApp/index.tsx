@@ -1,13 +1,13 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
-  Search, Download, Trash2, Check, Package, Loader2, Server,
+  Search, Download, Trash2, Check, Package, Loader2,
   Compass, Grid2x2, Bot, Brain, Plug, Wrench, Star, Globe,
   ArrowDownToLine, RefreshCw, Cpu, Sparkles,
 } from "lucide-react";
 import { Input } from "@/components/ui";
 import { fetchLatestFrameworks, LatestVersion } from "@/lib/framework-api";
-import type { CatalogApp, InstallTarget, InstalledEntry } from "./types";
-import { DevicePillBar, UnknownHardwareBanner } from "./DevicePillBar";
+import type { CatalogApp, InstallTarget } from "./types";
+import { DevicePillBar, TargetOptions, UnknownHardwareBanner } from "./DevicePillBar";
 import { BackendPillBar } from "./BackendPillBar";
 import { IncompatibleToggle } from "./IncompatibleToggle";
 import { filterCatalog, compatFromResolver, hasUnknownHardwareDevice } from "./filter";
@@ -22,6 +22,8 @@ import { CountryPromptDialog } from "./CountryPromptDialog";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { MobileStore } from "./MobileStore";
 import { AppIcon, StoreCover } from "./AppIcon";
+import { HostBadge } from "@/components/HostBadge";
+import { fetchInstallTargets, fetchRuntimeHosts, resolveRuntimeHostName, withoutRuntimeHost } from "./runtime-host";
 import { getApp } from "@/registry/app-registry";
 import { StudiosView } from "./StudiosView";
 
@@ -293,6 +295,11 @@ export function AppCard(props: {
   recommendedFramework?: string;
 }) {
   const { app, affected, onInstall, onUninstall, installTargets, runtimeHost, defaultTargetRemote, resolveResponse, recommendedFramework } = props;
+  // #760: the card badges the machine's NAME, never its raw host. The
+  // address-to-name lookup lives in ./runtime-host (shared with the
+  // mobile store); it normalises both sides — IPv6 brackets and the
+  // expanded/compressed forms — before comparing.
+  const runtimeHostName = resolveRuntimeHostName(runtimeHost, installTargets);
   const [busy, setBusy] = useState(false);
   const [selectedTarget, setSelectedTarget] = useState<string>(defaultTargetRemote ?? "local");
   const [selectedVariant, setSelectedVariant] = useState<string>("auto");
@@ -544,7 +551,7 @@ export function AppCard(props: {
           <div className="flex items-center gap-2">
             <label htmlFor={`target-${app.id}`} className="text-[11px] text-shell-text-tertiary whitespace-nowrap">Install on</label>
             <select id={`target-${app.id}`} value={selectedTarget} onChange={(e) => setSelectedTarget(e.target.value)} className="flex-1 h-7 rounded-md border border-white/10 bg-shell-bg-deep px-2 text-[11px] text-shell-text focus-visible:outline-none" aria-label="Install target host">
-              {installTargets.map((t) => <option key={t.name} value={t.name}>{t.label}</option>)}
+              <TargetOptions targets={installTargets} />
             </select>
           </div>
         )}
@@ -557,12 +564,7 @@ export function AppCard(props: {
             </select>
           </div>
         )}
-        {app.installed && runtimeHost && (
-          <p className="text-[10px] text-shell-text-tertiary flex items-center gap-1">
-            <Server className="w-3 h-3 shrink-0" />
-            {runtimeHost === "127.0.0.1" ? "on controller" : `on ${runtimeHost}`}
-          </p>
-        )}
+        {app.installed && runtimeHostName && <div><HostBadge host={runtimeHostName} /></div>}
         {app.installed && isFramework ? (
           <div className="flex items-center gap-1.5">
             <button
@@ -904,7 +906,7 @@ export function StoreApp({ windowId: _windowId }: { windowId: string }) {
   const [loading, setLoading] = useState(true);
   const [latest, setLatest] = useState<Record<string, LatestVersion>>({});
   const [agentList, setAgentList] = useState<any[]>([]);
-  const [installTargets, setInstallTargets] = useState<InstallTarget[]>([{ name: "local", label: "This controller", type: "local" }]);
+  const [installTargets, setInstallTargets] = useState<InstallTarget[]>([{ name: "local", label: "Controller", type: "local" }]);
   const [runtimeHosts, setRuntimeHosts] = useState<Record<string, string | null>>({});
   const [selectedDevices, setSelectedDevices] = useState<string[]>([]);
   const [selectedBackends, setSelectedBackends] = useState<string[]>([]);
@@ -915,15 +917,13 @@ export function StoreApp({ windowId: _windowId }: { windowId: string }) {
   const userId = typeof window !== "undefined" ? window.localStorage.getItem("taos.user.id") || "anon" : "anon";
   const profileId = typeof window !== "undefined" ? window.localStorage.getItem("taos.profile.id") || "default" : "default";
 
-  const refreshInstalled = useCallback(() => {
-    fetch("/api/store/installed-v2", { headers: { Accept: "application/json" } })
-      .then((r) => r.ok ? r.json() : null)
-      .then((data) => {
-        const hosts: Record<string, string | null> = {};
-        for (const entry of (data?.installed ?? []) as InstalledEntry[]) hosts[entry.app_id] = entry.runtime_host ?? null;
-        setRuntimeHosts(hosts);
-      })
-      .catch(() => {});
+  // The install targets name the machines in runtime_host, so both are
+  // fetched together: a targets request that failed is made up for by the
+  // next install or uninstall.
+  const refreshInstalled = useCallback((changedId?: string) => {
+    if (changedId) setRuntimeHosts((prev) => withoutRuntimeHost(prev, changedId));
+    void fetchInstallTargets().then((data) => { if (data) setInstallTargets(data); });
+    void fetchRuntimeHosts().then((hosts) => { if (hosts) setRuntimeHosts(hosts); });
   }, []);
 
   const fetchCatalog = useCallback(async () => {
@@ -1016,7 +1016,6 @@ export function StoreApp({ windowId: _windowId }: { windowId: string }) {
   useEffect(() => {
     fetchLatestFrameworks().then(setLatest).catch(() => {});
     fetch("/api/agents").then((r) => r.ok ? r.json() : []).then((j) => setAgentList(Array.isArray(j) ? j : (j?.agents ?? []))).catch(() => {});
-    fetch("/api/cluster/install-targets", { headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).then((data) => { if (Array.isArray(data)) setInstallTargets(data); }).catch(() => {});
     fetch("/api/apps/optional/catalog", { headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).then((data) => { if (Array.isArray(data?.apps)) setOptionalCatalog(data.apps); }).catch(() => {});
     refreshInstalled();
   }, [refreshInstalled]);
@@ -1037,13 +1036,13 @@ export function StoreApp({ windowId: _windowId }: { windowId: string }) {
 
   const handleInstall = useCallback((id: string) => {
     setApps((prev) => prev.map((a) => a.id === id ? { ...a, installed: true } : a));
-    refreshInstalled();
+    refreshInstalled(id);
     emitAppEvent(APP_INSTALLED, id);
   }, [refreshInstalled]);
 
   const handleUninstall = useCallback((id: string) => {
     setApps((prev) => prev.map((a) => a.id === id ? { ...a, installed: false } : a));
-    refreshInstalled();
+    refreshInstalled(id);
   }, [refreshInstalled]);
 
   // --- Filtering for non-discover views ---
@@ -1116,7 +1115,7 @@ export function StoreApp({ windowId: _windowId }: { windowId: string }) {
 
   // Hardware profile from first install target
   const primaryTarget = installTargets[0];
-  const profileLabel = primaryTarget?.friendly_name ?? primaryTarget?.label ?? "This device";
+  const profileLabel = primaryTarget?.friendly_name ?? primaryTarget?.label ?? "Controller";
   const profileSub = primaryTarget?.tier_id ? primaryTarget.tier_id.replace(/-/g, " ") : "Connect a device";
 
   // When the user is searching, show the results grid even on the curated
@@ -1139,6 +1138,7 @@ export function StoreApp({ windowId: _windowId }: { windowId: string }) {
         selectedBackends={selectedBackends}
         compatMap={compatMap}
         onInstall={handleInstall}
+        runtimeHosts={runtimeHosts}
       />
     );
   }
