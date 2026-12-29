@@ -46,11 +46,11 @@ private slots:
         QStringList kinds;
         for (const auto &it : items) kinds << kindName(it.kind);
         QCOMPARE(kinds, (QStringList{
-            u"question"_s,
             u"code"_s,
             u"volume"_s,
-            u"timer_end"_s,
+            u"question"_s,     // the newest of the three that share a place
             u"notification"_s,
+            u"timer_end"_s,
             u"notification"_s,
             u"media"_s,
             u"privacy"_s,
@@ -58,10 +58,28 @@ private slots:
         }));
         // Action labels preserved as {key, label}.
         const QJsonArray arr = QJsonDocument::fromJson(store.toJson().toUtf8()).array();
-        const QJsonArray acts = arr[0].toObject().value(u"actions"_s).toArray();
+        const QJsonArray acts = arr[2].toObject().value(u"actions"_s).toArray();
         QCOMPARE(acts.size(), 2);
         QCOMPARE(acts[0].toObject().value(u"key"_s).toString(), u"approve"_s);
         QCOMPARE(acts[0].toObject().value(u"label"_s).toString(), u"Approve"_s);
+    }
+
+    void aWaitingQuestionHidesNothingThatComesAfterIt() {
+        PillStore store;
+        store.setLocked(false);
+        const auto top = [&store] { return store.orderedItems().constFirst(); };
+        const QStringList answers{u"approve\tApprove"_s, u"deny\tDeny"_s};
+        store.ingestNotification(1, u"Agent"_s, u"Deploy?"_s, u"Approve release?"_s, answers, true);
+        store.ingestNotification(2, u"Mail"_s, u"Hello"_s, u"Plain message"_s, {}, false);
+        QCOMPARE(kindName(top().kind), u"notification"_s);
+        store.expireNotification(2);
+        QCOMPARE(kindName(top().kind), u"question"_s);
+        store.pushTimer(u"t"_s, u"Pasta"_s, 0, true);
+        QCOMPARE(kindName(top().kind), u"timer_end"_s);
+        store.ingestNotification(3, u"Agent"_s, u"Another?"_s, u"Approve that?"_s, answers, true);
+        QCOMPARE(top().notifyId, 3u); // a new question is seen at once too
+        store.pushMedia(u"mpv"_s, u"Track"_s, u"Artist"_s, QString(), true, true);
+        QCOMPARE(top().notifyId, 3u); // music lasts: it stays behind
     }
 
     void lockedScreenShowsOnlyVolumeAndRedactedMedia() {

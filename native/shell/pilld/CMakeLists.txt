@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # taos-pilld: headless session D-Bus daemon owning the single ordered list of pill items
-# (question > code > volume/brightness > timer end > notification > music > privacy > timer).
+# (code > volume/brightness > the newest question, message or finished timer > music > privacy > timer).
 add_library(taospilld_core STATIC
     src/pillitem.h src/pillitem.cpp
     src/pillstore.h src/pillstore.cpp

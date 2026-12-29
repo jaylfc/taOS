@@ -52,6 +52,9 @@ ControllerFeed::ControllerFeed(PresenterHub *hub, const Options &o, QObject *par
     m_chatBackoff = m_o.reconnectMinMs;
     m_chatRetry.setSingleShot(true);
     connect(&m_chatRetry, &QTimer::timeout, this, &ControllerFeed::connectChat);
+    m_recheck.setSingleShot(true);
+    m_recheck.setInterval(m_o.reconnectMaxMs);
+    connect(&m_recheck, &QTimer::timeout, this, &ControllerFeed::reconcile);
 }
 
 ControllerFeed::~ControllerFeed() = default;
@@ -68,7 +71,7 @@ void ControllerFeed::start()
         const double offset = serverNow > 0 ? serverNow - nowS() : 0;
         m_newsSince = (m_lostAt > 0 ? qMax(m_lostAt, nowS() - kMaxGapS) : nowS()) + offset - kReplaySlackS;
         setStreaming(true);
-        withPerson([] {});
+        withPerson([this] { reconcile(); }); // a closing event may have been missed
     });
     connect(m_sse.get(), &SseStream::closed, this, [this] {
         if (m_streaming)
@@ -120,8 +123,13 @@ void ControllerFeed::forget(quint32 id)
 
 void ControllerFeed::onFrame(const QJsonObject &frame)
 {
-    if (sessionChanged() || frame[u"type"_s].toString() != u"notification.added"_s)
+    if (sessionChanged())
         return;
+    const QString type = frame[u"type"_s].toString();
+    if (type != u"notification.added"_s) {
+        onClosing(type, frame[u"payload"_s].toObject()); // whatever its age: closed stays closed
+        return;
+    }
     const QJsonObject row = frame[u"payload"_s].toObject();
     QString key = frame[u"id"_s].toString();
     if (key.isEmpty())
@@ -159,7 +167,7 @@ void ControllerFeed::onNotification(const QJsonObject &row)
         json[u"app"_s] = app;
         json[u"app_key"_s] = source.isEmpty() ? u"taos"_s : source.toLower();
         QVariantMap target;
-        Item item{Item::Plain, {}, {}, json, {}};
+        Item item{Item::Plain, {}, {}, json, {}, row[u"id"_s].toInteger()};
         // A row that is answered in Decisions (a pairing request, an access request) opens it there, not the list.
         if (taos::decisionsTarget(source, data, &target)) {
             item.kind = Item::OpenOnly;
@@ -175,17 +183,34 @@ void ControllerFeed::onNotification(const QJsonObject &row)
     json[u"app"_s] = u"Decisions"_s;
     json[u"app_key"_s] = u"decisions"_s;
     json[u"desktop_entry"_s] = u"my.taos.decisions"_s;
+    if (const qint64 rowId = row[u"id"_s].toInteger()) {
+        m_bellRows[decisionId].append(rowId);
+        if (m_bellRows.size() > kMaxSeen)
+            m_bellRows.erase(m_bellRows.begin());
+    }
+    if (m_closed.contains(decisionId)) {
+        markRead(decisionId); // closed before its row arrived
+        return;
+    }
     // Only a decision that is still pending, of a kind a toast may answer, gets buttons; it is read first.
     const QString message = row[u"message"_s].toString();
     m_http->get(u"/api/decisions/"_s + seg(decisionId),
                 guarded([this, json, data, decisionId, message](int status, const QByteArray &body) {
         Item item{Item::OpenOnly, decisionId, {}, json};
-        if (status == 404)
-            return; // gone, or not this person's
+        if (m_closed.contains(decisionId) || status == 404) {
+            closeDecision(decisionId); // closed while being read, gone, or not this person's
+            return;
+        }
         if (ok(status)) {
             const QJsonObject d = QJsonDocument::fromJson(body).object();
-            if (d[u"status"_s].toString() != u"pending"_s)
-                return; // answered elsewhere already
+            const QString now = d[u"status"_s].toString();
+            if (now != u"pending"_s) {
+                if (!now.isEmpty())
+                    closeDecision(decisionId); // answered elsewhere already
+                return;
+            }
+            // A newer question that replaces an older one: the controller sends no event for the older.
+            closeDecision(d[u"parent_decision_id"_s].toString());
             const QString kind = d[u"metadata"_s].toObject()[u"kind"_s].toString();
             if (d[u"type"_s].toString() == u"approve_deny"_s && !kSessionOnlyKinds.contains(kind)) {
                 QJsonArray options = d[u"options"_s].toArray();
@@ -220,135 +245,15 @@ void ControllerFeed::onNotification(const QJsonObject &row)
     }));
 }
 
-// ---- answers --------------------------------------------------------------------------------------------------
-
-void ControllerFeed::launch(const Item &item)
-{
-    switch (item.kind) {
-    case Item::Decision:
-    case Item::OpenOnly:
-        m_o.launcher(u"taos-decisions"_s,
-                     item.decisionId.isEmpty() ? item.openArgs : taos::decisionsArgs({{u"item"_s, item.decisionId}}));
-        break;
-    case Item::Dm: m_o.launcher(u"taos-messages"_s, {u"--channel"_s, item.channelId}); break;
-    case Item::Plain: m_o.launcher(u"taos-notifications"_s, {}); break;
-    }
-}
-
-void ControllerFeed::onAction(quint32 id, const QString &key)
-{
-    sessionChanged(); // an answer only goes out for the person the toast was shown to
-    const auto it = m_items.constFind(id);
-    if (it == m_items.constEnd())
-        return;
-    if (key == u"default"_s) {
-        launch(*it);
-        m_hub->closeExternal(id, 2);
-        return;
-    }
-    if (it->kind != Item::Decision)
-        return;
-    if (m_verifying) {
-        failed(id, tr("Your sign-in changed. Try again."));
-        return;
-    }
-    m_pending.insert(id);
-    m_http->postJson(u"/api/decisions/"_s + seg(it->decisionId) + u"/answer"_s, {{u"value"_s, key}},
-                     [this, id](int status, const QByteArray &body) {
-        sessionChanged(); // of another account by now: the item is gone and neither call shows anything
-        m_pending.remove(id);
-        if (ok(status))
-            done(id);
-        else
-            failed(id, tr("Could not send your answer (%1). Try again, or open Decisions.").arg(ControllerHttp::reason(status, body)));
-    });
-}
-
-void ControllerFeed::onReply(quint32 id, const QString &text)
-{
-    sessionChanged();
-    const auto it = m_items.constFind(id);
-    if (it == m_items.constEnd())
-        return;
-    if (it->kind == Item::Dm) {
-        if (m_verifying) {
-            failed(id, tr("Your sign-in changed. Try again."));
-            return;
-        }
-        const QJsonObject msg{{u"channel_id"_s, it->channelId}, {u"author_id"_s, u"user"_s}, {u"author_type"_s, u"user"_s},
-                              {u"content"_s, text}, {u"content_type"_s, u"text"_s}};
-        m_pending.insert(id);
-        m_http->postJson(u"/api/chat/messages"_s, msg, [this, id](int status, const QByteArray &body) {
-            sessionChanged();
-            m_pending.remove(id);
-            if (ok(status))
-                done(id);
-            else
-                failed(id, tr("Could not send your reply (%1). Try again, or open Messages.").arg(ControllerHttp::reason(status, body)));
-        });
-        return;
-    }
-    if (it->kind != Item::Decision)
-        return;
-    if (m_verifying) {
-        failed(id, tr("Your sign-in changed. Try again."));
-        return;
-    }
-    const QJsonObject reply = QJsonDocument::fromJson(text.toUtf8()).object();
-    const QString value = reply[u"value"_s].toString();
-    const QString note = reply[u"note"_s].toString().trimmed();
-    if (value.isEmpty())
-        return; // text alone is never taken as a yes
-    bool offered = false;
-    for (const QJsonValue &a : it->json[u"actions"_s].toArray())
-        if (a[u"key"_s].toString() == value) { offered = true; break; }
-    if (!offered)
-        return;
-    QJsonObject payload{{u"value"_s, value}};
-    if (!note.isEmpty())
-        payload[u"note"_s] = note;
-    m_pending.insert(id);
-    m_http->postJson(u"/api/decisions/"_s + seg(it->decisionId) + u"/answer"_s, payload,
-                     [this, id](int status, const QByteArray &body) {
-        sessionChanged();
-        m_pending.remove(id);
-        if (ok(status))
-            done(id);
-        else
-            failed(id, tr("Could not send your answer (%1). Try again, or open Decisions.").arg(ControllerHttp::reason(status, body)));
-    });
-}
-
-void ControllerFeed::done(quint32 id)
-{
-    if (m_hub->isLive(id))
-        m_hub->closeExternal(id, 2); // hidden() forgets it
-    else
-        forget(id);                  // dismissed while the answer was on its way
-}
-
-void ControllerFeed::failed(quint32 id, const QString &why)
-{
-    if (m_verifying) { // shown once it is known to be the same person, dropped otherwise
-        m_held.append({id, why});
-        return;
-    }
-    const auto it = m_items.constFind(id);
-    if (it == m_items.constEnd())
-        return;
-    QJsonObject json = it->json; // the toast as first shown, with the reason under it (never stacked up)
-    json[u"body"_s] = json[u"body"_s].toString() + u"\n\n"_s + why;
-    json[u"error"_s] = why;
-    m_hub->showExternal(id, json);
-}
-
 quint32 ControllerFeed::show(const Item &item, quint32 replaces)
 {
     const quint32 id = replaces && m_hub->isLive(replaces) ? replaces : m_nextId++;
     Item it = item;
     it.json[u"id"_s] = qint64(id);
     it.json[u"location"_s] = location();
-    it.json[u"expire_ms"_s] = -1;
+    const bool question = !it.decisionId.isEmpty();
+    it.json[u"expire_ms"_s] = question ? 0 : -1; // a question waits until it is closed; the rest take the normal time
+    it.json[u"question"_s] = question;
     it.json[u"awaits_answer"_s] = true; // taos-toasts keeps it quiet, its clock stopped, until it is closed or back
     m_items.insert(id, it);
     m_hub->showExternal(id, it.json);
