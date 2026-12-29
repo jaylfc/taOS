@@ -12,7 +12,8 @@ Algorithm:
   3. For each modified file, find classes whose ``class Foo(BaseStore)``
      definition line appears in the added diff lines.
   4. For each newly-added store class, check that its class name appears
-     somewhere in tinyagentos/app.py (name-level check). Checked BEFORE the
+     somewhere in tinyagentos/app.py (name-level check), or that a helper
+     app.py imports and calls assigns it to app.state. Checked BEFORE the
      exemption below, so a base that IS wired is logged as wired.
   5. Skip classes that some other class under tinyagentos/ subclasses AND
      that declare no SCHEMA of their own: such a base exists to be inherited
@@ -41,7 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _gitutil import parse_name_status as _parse_name_status, run_git  # noqa: E402
-from _store_wiring_detect import _is_wired_in_app_py  # noqa: E402
+from _store_wiring_detect import _is_wired_in_app_py, is_wired_through_helper  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TRAILER = "Store-Unwired-Intentionally:"
@@ -408,7 +409,7 @@ def check_store_wiring(
             # is reported as wired rather than as an exempt base nobody can
             # reach.  Both paths pass, so this only changes the audit trail.
             wired, how = _is_wired_in_app_py(app_py_content, class_name)
-            if wired:
+            if wired or is_wired_through_helper(app_py_content, class_name, repo_root):
                 continue
 
             if (file_path, class_name) in intermediate_bases and not class_declares_schema(
