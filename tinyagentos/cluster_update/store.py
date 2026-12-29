@@ -120,7 +120,8 @@ class ClusterUpdateStore(BaseStore):
 
         async def work():
             active = await self._rows(
-                "SELECT id, status, target, taosmd_target FROM update_plans WHERE status IN ('running', 'paused', 'waiting')")
+                "SELECT id, status, target, taosmd_target FROM update_plans"
+                " WHERE status IN ('running', 'paused', 'waiting')")
             if active:
                 old = active[0]
                 same = (old["target"], old["taosmd_target"]) == (plan["target"], plan.get("taosmd_target"))

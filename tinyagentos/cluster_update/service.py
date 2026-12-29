@@ -190,6 +190,8 @@ class ClusterUpdates:
                 if step["kind"] == "worker" and step["name"] == body.name and step["state"] in (FINISHING, UPDATING):
                     order = await worker.on_heartbeat(self, plan, step)
                     key = await self.app.state.cluster_pairing.get_signing_key(body.name) if order else None
+                    if order and not key:
+                        logger.error("cluster update: no key of %s to sign its order with", body.name)
                     return orders.sign(order, body.name, key) if key else None
         except Exception:
             logger.exception("cluster update: the heartbeat of %s could not be used", body.name)

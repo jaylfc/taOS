@@ -33,7 +33,6 @@ _ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _BRANCH = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._/-]{0,200}$")
 ACCEPTED = "accepted"
-_MAX_STARTS = 3    # how often a saved order is started again after a stop
 _REMEMBERED = 50   # ids of ended orders; older ones are refused by their time
 
 # One thread for every write here: off the event loop, and in the order asked for.
@@ -83,19 +82,16 @@ def _under_way(state_dir: Path) -> bool:
     return any((state_dir / name).exists() for name in ("update-trigger.claimed.json", "update-in-progress.json"))
 
 
-def _never_started(state_dir: Path) -> bool:
-    """The worker stopped between keeping the order and starting it."""
-    return not (state_dir / TRIGGER_FILE).exists() and not _under_way(state_dir)
-
-
 def _start(state_dir: Path, kept: dict) -> None:
-    """Keep the order, then its trigger: a stop in between is found by ``recover``."""
+    """Keep the order, then its trigger: a stop in between is found by ``recover``.
+    "started" is written last, so an order that ran is never taken for a new one."""
     atomic_write_text(state_dir / REQUEST_FILE, json.dumps(kept))
     _unsaved.pop(state_dir, None)
     # graceful false: the controller sends the order only when no work is left.
     atomic_write_text(state_dir / TRIGGER_FILE, json.dumps(
         {"target_ref": f"origin/{kept['branch']}", "commit": kept["commit"], "graceful": False,
          "requested_by": "controller"}))
+    atomic_write_text(state_dir / REQUEST_FILE, json.dumps({**kept, "started": True}))
 
 
 def _well_formed(order: dict) -> bool:
@@ -111,7 +107,8 @@ def accept(state_dir: Path, order: dict) -> bool:
     ended = kept.get("ended") or []
     if ident in ended or _under_way(state_dir):
         return False
-    if kept.get("id") == ident and not (kept.get("state") == ACCEPTED and _never_started(state_dir)):
+    if kept.get("id") == ident and (kept.get("state") != ACCEPTED or kept.get("started")
+                                    or (state_dir / TRIGGER_FILE).exists()):
         return False
     if kept.get("id") not in (None, ident):
         ended = [*ended, kept["id"]][-_REMEMBERED:]
@@ -137,24 +134,23 @@ def settled(state_dir: Path) -> bool:
     return kept is not None and kept.get("state") != ACCEPTED
 
 
-def _waiting(state_dir: Path) -> dict | None:
-    """The kept order that was never started, if there is one."""
-    kept = _read(state_dir)
-    if kept and kept.get("state") == ACCEPTED and _well_formed(kept) and _never_started(Path(state_dir)):
-        return kept
-    return None
+def _left_open(state_dir: Path) -> dict | None:
+    """The kept order that has no end, though nothing is at work on it."""
+    kept, state_dir = _read(state_dir), Path(state_dir)
+    if not kept or kept.get("state") != ACCEPTED or not _well_formed(kept):
+        return None
+    return None if (state_dir / TRIGGER_FILE).exists() or _under_way(state_dir) else kept
 
 
-def _start_saved(state_dir: Path) -> None:
-    state_dir, kept = Path(state_dir), _waiting(state_dir)   # looked at again, behind every earlier write
+def _recover(state_dir: Path) -> None:
+    state_dir, kept = Path(state_dir), _left_open(state_dir)   # looked at again, behind every earlier write
     if kept is None:
         return
-    starts = int(kept.get("starts", 0)) + 1
-    if starts > _MAX_STARTS:
-        finish(state_dir, "failed", "the worker stopped every time before the update began")
+    if kept.get("started"):   # never run it a second time on a guess
+        finish(state_dir, "failed", "how the update ended could not be kept")
         return
     logger.warning("update order %s was kept but not started; starting it now", kept["id"])
-    _start(state_dir, {**kept, "starts": starts})
+    _start(state_dir, kept)
 
 
 async def _write(what: str, work, *args) -> bool:
@@ -183,6 +179,7 @@ async def settle(state_dir: Path, state: str, reason: str = "") -> None:
 
 
 async def recover(state_dir: Path) -> None:
-    """Start an order that was kept, but whose trigger was never written."""
-    if _waiting(state_dir) is not None:   # asked every few seconds: nearly always there is none
-        await _write("the saved order", _start_saved, state_dir)
+    """Start an order that was kept, but whose trigger was never written. One that
+    ran without leaving its end is reported as failed."""
+    if _left_open(state_dir) is not None:   # asked every few seconds: nearly always there is none
+        await _write("the saved order", _recover, state_dir)

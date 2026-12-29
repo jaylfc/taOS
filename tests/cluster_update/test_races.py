@@ -84,6 +84,56 @@ async def test_a_stop_at_the_moment_a_worker_is_begun(farm_factory, repo, monkey
         assert await one.beat() is None
 
 
+async def test_a_stop_right_after_a_worker_was_begun(farm_factory, repo, monkeypatch):
+    """The row is saved, the hold is not taken yet: it must not come after the stop."""
+    async with farm_factory(current=True) as farm:
+        one = await farm.worker("one")
+        updates = farm.app.state.cluster_updates
+        real, begun, go = updates.changed, asyncio.Event(), asyncio.Event()
+
+        async def held(plan_id):
+            if not begun.is_set() and (await farm.row("one"))["state"] == "finishing its work":
+                begun.set()
+                await go.wait()
+            await real(plan_id)
+
+        monkeypatch.setattr(updates, "changed", held)
+        await farm.press()
+        await asyncio.wait_for(begun.wait(), 5)
+        await updates.stop()
+        go.set()
+        await farm.quiet()
+        await one.beat()
+        assert farm.app.state.cluster_manager.get_worker("one").status == "online", "held for good"
+        assert await farm.app.state.cluster_manager.claim_lease("one:gpu-cuda-0", "job", 60) is not None
+
+
+async def test_the_order_goes_out_while_its_waiting_time_ends(farm_factory, repo, monkeypatch):
+    """The loop decided "too long at work"; the heartbeat hands out the order first."""
+    async with farm_factory(current=True) as farm:
+        one = await farm.worker("one")
+        updates, manager = farm.app.state.cluster_updates, farm.app.state.cluster_manager
+        lease = await manager.claim_lease("one:gpu-cuda-0", "job", 3600)
+        await farm.press()
+        await farm.until("one", "finishing its work")
+        real, asked, go = updates.ask, asyncio.Event(), asyncio.Event()
+
+        async def held(*args):
+            asked.set()
+            await go.wait()
+            await real(*args)
+
+        monkeypatch.setattr(updates, "ask", held)
+        farm.clock.ahead += 31 * 60
+        await asyncio.wait_for(asked.wait(), 5)
+        await manager.release_lease(lease.lease_id)
+        assert await one.beat()
+        go.set()
+        await farm.quiet()
+        assert (await farm.row("one"))["state"] == "updating"
+        assert await manager.claim_lease("one:gpu-cuda-0", "job", 60) is None, "a job got in under the update"
+
+
 async def test_a_stop_during_the_begin_of_the_controller_installs_nothing(farm_factory, repo, monkeypatch):
     from tinyagentos.cluster_update import controller
 

@@ -74,14 +74,17 @@ async def ready(updates, plan: dict, step: dict) -> bool:
 async def begin(updates, plan: dict, step: dict) -> None:
     report, now = updates.reports[step["name"]], updates.now()
     again = step["detail"].get("again")   # then what it offered before the first try still counts
+    # No new work until the check is over. Held before the row is saved: a stop
+    # right after it frees the worker, and nothing may hold it again then.
+    await updates.hold(step["name"])
     taken = await updates.start_step(
         step, state=FINISHING, reason="", running=report.commit,
         from_commit=step["from_commit"] if again and report.commit == plan["target"] else report.commit,
         started_at=now, since=now, detail={
             **({"again": True} if again else {}), "boot": report.boot,
             "services": step["detail"]["services"] if again else sorted(report.services)})
-    if taken:
-        await updates.hold(step["name"])   # no new work until the check is over
+    if not taken:
+        await updates.free(step["name"])
 
 
 async def on_heartbeat(updates, plan: dict, step: dict) -> dict | None:
@@ -101,12 +104,11 @@ async def go_on(updates, plan: dict, step: dict) -> None:
     now, name = updates.now(), step["name"]
     if step["state"] == FINISHING:
         if now - step["since"] > WORK_LIMIT:
-            await updates.free(name)
             await updates.ask(plan, step, "It is still at work after 30 minutes. The work goes on; "
                                           "try again later or leave this worker out.")
         elif now - heard(updates, step) > GONE_AFTER:
-            await updates.free(name)
-            await updates.set_step(step, state=OFF, since=now, reason="")
+            if await updates.set_step(step, state=OFF, since=now, reason=""):
+                await updates.free(name)
         return
 
     report = updates.reports.get(name)

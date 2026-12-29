@@ -13,7 +13,7 @@ import pytest
 import tinyagentos.worker.self_update as su
 from tinyagentos.worker import update_requests
 
-from .orders_for_tests import ID, order
+from .orders_for_tests import ID, KEY, order
 
 pytestmark = pytest.mark.asyncio
 TRIGGER = "update-trigger.json"
@@ -188,14 +188,21 @@ async def test_an_order_that_was_begun_is_not_started_from_the_saved_one(agent, 
     assert not (tmp_path / TRIGGER).exists()
 
 
-async def test_a_saved_order_is_not_started_without_end(tmp_path):
-    _saved(tmp_path)
-    for _ in range(3):
+@pytest.mark.parametrize("again", ["recover", "the same order"])
+async def test_an_update_whose_end_was_lost_is_not_run_again(tmp_path, monkeypatch, again):
+    """Disk full, undone, restarted: the file still says "accepted"."""
+    assert await update_requests.take(tmp_path, order(), "one", KEY)
+    (tmp_path / TRIGGER).unlink()   # carried out
+    _full_disk(monkeypatch)
+    await update_requests.settle(tmp_path, "rollback", "x")
+    monkeypatch.undo()
+    update_requests._unsaved.clear()   # the restart
+    if again == "recover":
         await update_requests.recover(tmp_path)
-        assert (tmp_path / TRIGGER).exists()
-        (tmp_path / TRIGGER).unlink()
-    await update_requests.recover(tmp_path)
-    assert not (tmp_path / TRIGGER).exists()
+    else:
+        assert not await update_requests.take(tmp_path, order(), "one", KEY)
+        await update_requests.recover(tmp_path)
+    assert not (tmp_path / TRIGGER).exists(), "the update that was undone starts again"
     assert update_requests.report(tmp_path)["request"]["state"] == "failed"
 
 

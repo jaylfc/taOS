@@ -4,9 +4,8 @@ The real app on one data folder, real git repositories in a temporary folder,
 and workers that talk to the real routes with signed requests. Faked are only
 the controller's own update (with the process restart) and the clock. A worker
 is played by the test: nothing is ever sent to one.
-
 ``farm_factory(real=True)`` goes through the whole start-up and shutdown. That
-takes many seconds: only the tests about the restart itself use it.
+takes many seconds: only the tests about the restart use it.
 """
 from __future__ import annotations
 
@@ -21,6 +20,7 @@ from httpx import ASGITransport, AsyncClient
 from taos_test_csrf import csrf_event_hooks
 
 from tinyagentos.app import create_app
+from tinyagentos.cluster_update import orders
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -242,9 +242,8 @@ class Worker:
 
     async def _send(self, path: str, payload: dict):
         body = json.dumps(payload).encode()
-        headers = self.farm._sign(self.key, self.name, "POST", path, body)
-        return await self.farm.client.post(path, content=body,
-                                           headers={**headers, "content-type": "application/json"})
+        headers = {**self.farm._sign(self.key, self.name, "POST", path, body), "content-type": "application/json"}
+        return await self.farm.client.post(path, content=body, headers=headers)
 
     async def beat(self, status: str | None = None) -> dict | None:
         """One heartbeat. Gives back the order the answer carried, if any."""
@@ -259,11 +258,12 @@ class Worker:
             "capabilities": self.capabilities,
         })
         if got.status_code == 404:
-            got = await self._send("/api/cluster/workers", self._payload())
-            assert got.status_code == 200, got.text
+            await self.register()
             return await self.beat(status)
         assert got.status_code == 200, got.text
         order = got.json().get("update_request")
+        if order:   # signed, so the real worker takes it
+            assert not orders.check(order, self.name, self.key) and orders.check(order, "x", self.key)
         if order and order["id"] not in [o["id"] for o in self.orders]:
             self.orders.append(order)
         return order

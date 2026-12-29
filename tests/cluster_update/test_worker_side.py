@@ -80,6 +80,14 @@ async def test_exactly_the_commit_is_checked_out(repo, monkeypatch):
     assert _git(repo.checkout, "rev-parse", "--abbrev-ref", "HEAD") == "master"
 
 
+async def test_the_commit_it_already_has_is_installed_once_more(repo, monkeypatch):
+    """A retry after a failed check: the same version, started and checked again."""
+    repo.to(repo.target)
+    monkeypatch.setattr(su, "_repo_dir", lambda: repo.checkout)
+    assert (await su.pull_update("origin/master", repo.target))["ok"]
+    assert not (await su.pull_update("origin/master", repo.old))["ok"]   # control: never an older one
+
+
 async def test_a_branch_with_a_slash_in_its_name(repo, tmp_path, monkeypatch):
     """The part before the slash is not the name of a remote."""
     from tinyagentos.worker import update_requests

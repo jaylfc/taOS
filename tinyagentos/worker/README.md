@@ -335,7 +335,7 @@ the worker executes the same lifecycle:
    unsigned, meant for another worker, too old or already ended is refused. It
    is kept in `update-request.json` in the state dir and carried out once; one
    that was kept but not started before a stop is started after it. The
-   worker installs exactly that commit and refuses one that is not newer than
+   worker installs exactly that commit and refuses one that is older than
    what it has. Every heartbeat says which commit runs and how the last order
    ended, so a lost report is not lost for good.
 2. **Restart** — the worker restarts itself after install.
