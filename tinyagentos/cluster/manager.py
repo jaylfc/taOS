@@ -1180,11 +1180,11 @@ class ClusterManager:
         worker = self._workers.get(name)
         if worker is None:
             return {"worker": name, "error": "worker not found"}
-        if worker.status != "draining":
-            return {"worker": name, "error": f"worker is not draining (status={worker.status})"}
         if name in self.update_holds:   # the update frees it itself, before it calls this
             return {"worker": name, "code": "update_held",
                     "error": "This worker is being updated. It takes work again when the update has checked it."}
+        if worker.status != "draining":
+            return {"worker": name, "error": f"worker is not draining (status={worker.status})"}
         worker.status = "online"
         logger.info("Worker '%s' drain cancelled — back online", name)
 

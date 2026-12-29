@@ -34,11 +34,18 @@ def heard(updates, step: dict) -> float:
     return max(report.at if report else 0.0, step["since"], updates.started_at)
 
 
+async def _gone(updates, step: dict) -> bool:
+    """It was removed, or another computer has its name now: the row is settled."""
+    if await updates.worker_id(step["name"]) == step["device_id"]:
+        return False
+    await updates.set_step(step, state=LEFT_OUT, since=updates.now(), reason="It is no longer part of the cluster.")
+    return True
+
+
 async def ready(updates, plan: dict, step: dict) -> bool:
     """Can this one be updated now? Settles the row when that is already known."""
     name, now = step["name"], updates.now()
-    if await updates.worker_id(name) != step["device_id"]:
-        await updates.set_step(step, state=LEFT_OUT, since=now, reason="It is no longer part of the cluster.")
+    if await _gone(updates, step):
         return False
     worker = updates.cluster.get_worker(name)
     status = worker.status if worker is not None else "offline"
@@ -105,6 +112,9 @@ async def on_heartbeat(updates, plan: dict, step: dict) -> dict | None:
 
 async def go_on(updates, plan: dict, step: dict) -> None:
     now, name = updates.now(), step["name"]
+    if await _gone(updates, step):
+        await updates.free(name)   # whoever has the name now may work
+        return
     if step["state"] == FINISHING:
         if now - step["since"] > WORK_LIMIT:
             await updates.ask(plan, step, "It is still at work after 30 minutes. The work goes on; "
@@ -149,7 +159,8 @@ async def _check(updates, plan: dict, step: dict, report, said: dict) -> None:
         return
     lost = set(step["detail"].get("services", ())) - report.services
     healthy = said.get("state") == "success"
-    if healthy and not lost and updates.cluster.get_worker(step["name"]).status != "offline":
+    here = updates.cluster.get_worker(step["name"])
+    if healthy and not lost and here is not None and here.status != "offline":
         if await updates.set_step(step, state=DONE, running=report.commit, since=now, done_at=now, reason=""):
             await updates.free(step["name"])
     elif now - step["since"] > CHECK_LIMIT:

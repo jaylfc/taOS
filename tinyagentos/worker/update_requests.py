@@ -28,6 +28,9 @@ REQUEST_FILE = "update-request.json"
 TRIGGER_FILE = "update-trigger.json"
 #: The trigger while its start is not on disk yet: nothing runs it under this name.
 WAITING_FILE = "update-trigger.waiting.json"
+CLAIMED_FILE = "update-trigger.claimed.json"
+#: The claimed trigger of an order that has ended, though its end could not be written.
+ENDED_FILE = "update-trigger.ended.json"
 #: One value per start of the worker: the controller sees a restart by it.
 BOOT = uuid.uuid4().hex
 
@@ -81,7 +84,7 @@ def report(state_dir: Path) -> dict:
 
 
 def _under_way(state_dir: Path) -> bool:
-    return any((state_dir / name).exists() for name in ("update-trigger.claimed.json", "update-in-progress.json"))
+    return any((state_dir / name).exists() for name in (CLAIMED_FILE, ENDED_FILE, "update-in-progress.json"))
 
 
 def _start(state_dir: Path, kept: dict) -> None:
@@ -124,11 +127,20 @@ def accept(state_dir: Path, order: dict) -> bool:
 
 
 def finish(state_dir: Path, state: str, reason: str = "") -> None:
-    """Keep how the order ended: success, rollback or failed. The first answer stands."""
+    """Keep how the order ended: success, rollback or failed. The first answer stands.
+
+    When that cannot be written, the claimed trigger gets another name, which needs
+    no room on the disk. An update that was cut off is resumed from its claim after
+    a restart; one that has ended must not be."""
     state_dir, kept = Path(state_dir), _read(state_dir)
     if kept and kept.get("state") == ACCEPTED:
         kept = _unsaved[state_dir] = {**kept, "state": state, "reason": reason[:500]}
-        atomic_write_text(state_dir / REQUEST_FILE, json.dumps(kept))
+        try:
+            atomic_write_text(state_dir / REQUEST_FILE, json.dumps(kept))
+        except Exception:
+            if (state_dir / CLAIMED_FILE).exists():
+                durable_replace(state_dir / CLAIMED_FILE, state_dir / ENDED_FILE)
+            raise
         del _unsaved[state_dir]
 
 

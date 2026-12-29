@@ -334,7 +334,9 @@ the worker executes the same lifecycle:
    (`update_requests.py`), signed with this worker's own key. An order that is
    unsigned, meant for another worker, too old or already ended is refused. It
    is kept in `update-request.json` in the state dir and carried out once; one
-   that was kept but not started before a stop is started after it. The
+   that was kept but not started before a stop is started after it. When its
+   end cannot be written (full disk), the claimed trigger is renamed to
+   `update-trigger.ended.json`, so that a restart does not run it again. The
    worker installs exactly that commit and refuses one that is older than
    what it has. Every heartbeat says which commit runs and how the last order
    ended, so a lost report is not lost for good.

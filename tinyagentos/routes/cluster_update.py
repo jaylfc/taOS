@@ -129,17 +129,21 @@ async def update_all_workers(request: Request):
     workers = [w for w in updates.cluster.get_workers() if getattr(w, "kind", "worker") != "device"]
     targets = [w for w in workers if w.name != "local" and w.status == "online"]
     skipped = [w.name for w in workers if w.name == "local" or w.status not in ("online", "draining")]
-    if not targets:
+    going = None
+    if not targets and any(w.name in updates.cluster.update_holds for w in workers):
+        going = await updates.store.active()   # the only one there is, is being updated right now
+    if not targets and going is None:
         return JSONResponse({"updated": [], "failed": [], "skipped": skipped, "total_targets": 0,
                              "message": "No online remote workers to update"}, status_code=202)
     try:
-        plan, made = await updates.begin("workers", _who(request), detail={"skipped": skipped},
-                                         only={w.name for w in targets})
+        plan, made = (going, False) if going else await updates.begin(
+            "workers", _who(request), detail={"skipped": skipped}, only={w.name for w in targets})
     except Refused as exc:
         return _refused(exc)
     # Another update may be going already. It is this job only when it is one of the
-    # workers alone and has every one of them that was asked for.
-    if not made and (plan["scope"] != "workers"
+    # workers alone, brings them to the version that runs here now, and has every one
+    # of them that was asked for.
+    if not made and (plan["scope"] != "workers" or plan["target"] != updates.running
                      or not {w.name for w in targets} <= {s["name"] for s in plan["steps"]}):
         return JSONResponse({"error": "Another update is already going. Look at it in Settings, Software update.",
                              "code": "other_update_going"}, status_code=409)

@@ -192,11 +192,13 @@ class ClusterUpdates:
                 return None
             for step in plan["steps"]:
                 if step["kind"] == "worker" and step["name"] == body.name and step["state"] in (FINISHING, UPDATING):
+                    # The order belongs to one computer, not to a name: another one paired
+                    # under it since has another key. The loop then settles the row.
+                    key = await self.app.state.cluster_pairing.get_signing_key(body.name)
+                    if not key or identity.node_did_for(body.name, key) != step["device_id"]:
+                        return None
                     order = await worker.on_heartbeat(self, plan, step)
-                    key = await self.app.state.cluster_pairing.get_signing_key(body.name) if order else None
-                    if order and not key:
-                        logger.error("cluster update: no key of %s to sign its order with", body.name)
-                    return orders.sign(order, body.name, key) if key else None
+                    return orders.sign(order, body.name, key) if order else None
         except Exception:
             logger.exception("cluster update: the heartbeat of %s could not be used", body.name)
         return None

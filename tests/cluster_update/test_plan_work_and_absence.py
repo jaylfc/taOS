@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 
 import pytest
 
 from tinyagentos.cluster.worker_protocol import GpuLease
+from tinyagentos.cluster_update import runner
 
 pytestmark = pytest.mark.asyncio
 
@@ -229,3 +231,61 @@ async def test_draining_cannot_be_cancelled_during_the_update(farm_factory, repo
         await manager.drain_worker("one", graceful=True)
         assert (await farm.client.post(url)).status_code == 200
         assert manager.get_worker("one").status == "online"
+
+
+@pytest.mark.parametrize("taken", [False, True])
+async def test_a_new_computer_under_an_old_name_never_gets_its_order(farm_factory, repo, taken):
+    """Removed during its update, then another computer is paired with the same name."""
+    async with farm_factory(current=True) as farm:
+        updates, manager = farm.app.state.cluster_updates, farm.app.state.cluster_manager
+        old = await farm.worker("one")
+        await farm.press()
+        order = await old.order()
+        if taken:
+            await old.take(order)
+        updates.interval = 3600   # the heartbeat must hold it back by itself, before the next look
+        await asyncio.sleep(0.1)
+        assert (await farm.client.delete("/api/cluster/workers/one")).status_code == 200
+        new = await farm.worker("one")
+        assert new.key != old.key
+        assert await new.beat() is None and new.orders == []
+        await runner.tick(updates)
+        row = await farm.row("one")
+        assert row["state"] == "left out", row
+        assert "one" not in manager.update_holds
+        await new.beat()
+        assert manager.get_worker("one").status == "online", "the new computer takes work"
+
+
+async def test_a_worker_that_is_gone_during_the_check_does_not_stop_the_loop(farm_factory, repo):
+    async with farm_factory(current=True) as farm:
+        updates, manager = farm.app.state.cluster_updates, farm.app.state.cluster_manager
+        one = await farm.worker("one")
+        await farm.press()
+        await one.take(await one.order())
+        real = manager.get_worker
+        manager.get_worker = lambda name: None if name == "one" else real(name)
+        try:
+            one.commit, one.boot = repo.target, "b" * 32
+            one.request = {**one.request, "state": "success"}
+            updates.reports["one"] = replace(updates.reports["one"], commit=repo.target, boot="b" * 32,
+                                             order=one.request)
+            await farm.until("one", "checking")
+            await runner.tick(updates)   # must not raise
+            farm.clock.ahead += 6 * 60
+            await farm.until("one", "failed")
+        finally:
+            manager.get_worker = real
+
+
+async def test_a_held_worker_that_went_offline_says_it_is_being_updated(farm_factory, repo):
+    async with farm_factory(current=True) as farm:
+        one = await farm.worker("one")
+        await farm.press()
+        await one.take(await one.order())
+        manager = farm.app.state.cluster_manager
+        manager.get_worker("one").status = "offline"   # as the monitor does with an idle draining one
+        got = await farm.client.post("/api/cluster/workers/one/cancel-drain")
+        assert got.status_code == 409 and got.json()["code"] == "update_held", got.text
+        gone = await farm.client.post("/api/cluster/workers/nobody/cancel-drain")
+        assert gone.status_code == 404

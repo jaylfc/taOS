@@ -154,3 +154,38 @@ async def test_a_second_press_gives_back_the_same_job(farm_factory, repo):
         assert got.status_code == 409 and got.json()["code"] == "other_update_going"
         await one.update_well()
         await _job(farm, job_id, "completed")
+
+
+async def test_a_second_press_while_the_only_worker_is_held_gives_back_the_job(farm_factory, repo):
+    async with farm_factory(current=True) as farm:
+        one = await farm.worker("one")
+        job_id = (await farm.client.post(URL)).json()["job_id"]
+        await one.take(await one.order())
+        assert farm.app.state.cluster_manager.get_worker("one").status == "draining"
+        got = await farm.client.post(URL)
+        assert got.status_code == 202 and got.json().get("job_id") == job_id, got.text
+        await one.come_back(repo.target)
+        await _job(farm, job_id, "completed")
+
+
+async def test_a_held_worker_of_the_whole_update_is_not_nothing_to_do(farm_factory, repo):
+    async with farm_factory(current=True) as farm:
+        one = await farm.worker("one")
+        await farm.press()
+        await one.take(await one.order())
+        got = await farm.client.post(URL)
+        assert got.status_code == 409 and got.json()["code"] == "other_update_going", got.text
+
+
+@pytest.mark.parametrize("held", [False, True])
+async def test_a_job_for_an_earlier_version_is_not_given_back(farm_factory, repo, held):
+    """The controller came back on a newer version while the job was going."""
+    async with farm_factory(current=True) as farm:
+        one = await farm.worker("one")
+        job_id = (await farm.client.post(URL)).json()["job_id"]
+        if held:
+            await one.take(await one.order())
+        farm.app.state.cluster_updates.running = "f" * 40
+        got = await farm.client.post(URL)
+        assert got.status_code == 409 and got.json()["code"] == "other_update_going", got.text
+        assert (await farm.client.get(f"{URL}/{job_id}")).status_code == 200

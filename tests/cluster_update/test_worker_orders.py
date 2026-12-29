@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import tinyagentos.worker.self_update as su
+from tinyagentos.atomic_io import atomic_write_text
 from tinyagentos.worker import update_requests
 
 from .orders_for_tests import ID, KEY, order
@@ -204,6 +205,34 @@ async def test_an_update_whose_end_was_lost_is_not_run_again(tmp_path, monkeypat
         await update_requests.recover(tmp_path)
     assert not (tmp_path / TRIGGER).exists(), "the update that was undone starts again"
     assert update_requests.report(tmp_path)["request"]["state"] == "failed"
+
+
+@pytest.mark.parametrize("ended", [True, False])
+async def test_a_stop_while_it_is_undone_does_not_run_it_again(agent, monkeypatch, ended):
+    """The end could not be written and the worker stops during the way back. An
+    update that was only cut off, with no end at all, is still resumed."""
+    ran = []
+
+    async def update(**_kw):
+        ran.append(1)
+        if len(ran) == 1:
+            if ended:
+                _full_disk(monkeypatch)
+                await update_requests.settle(agent._state_dir, "failed", "deps")
+            raise asyncio.CancelledError   # the service is stopped here
+        return {"ok": True}
+
+    monkeypatch.setattr(su, "run_full_update", update)
+    assert await _hand_over(agent, order())
+    with pytest.raises(asyncio.CancelledError):
+        await agent._check_update_trigger()
+    monkeypatch.setattr(update_requests, "atomic_write_text", atomic_write_text)   # there is room again
+    update_requests._unsaved.clear()   # the restart
+    await agent._check_update_trigger()
+    assert len(ran) == (1 if ended else 2)
+    if ended:
+        assert update_requests.report(agent._state_dir)["request"]["state"] == "failed"
+        assert not list(agent._state_dir.glob("update-trigger*")), "nothing stands in the way of the next order"
 
 
 # -- writing to disk -------------------------------------------------------------
