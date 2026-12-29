@@ -1041,6 +1041,7 @@ describe("RegistryPanel project grants", () => {
     ).toBeInTheDocument();
   }, 10_000);
 
+  const confirmRevoke = () => act(async () => screen.getByRole("button", { name: "Revoke" }).click());
   it("revokes one named scope on one project and reloads the panel", async () => {
     const mockFetch = makeGrantsFetch([projectGrant]);
     vi.stubGlobal("fetch", mockFetch);
@@ -1059,9 +1060,7 @@ describe("RegistryPanel project grants", () => {
     await act(async () => {
       revokeBtn.click();
     });
-    await act(async () => {
-      screen.getByRole("button", { name: "Revoke" }).click();
-    });
+    await confirmRevoke();
 
     const revokeCalls = mockFetch.mock.calls.filter((c: unknown[]) =>
       String(c[0]).includes("/members/revoke-agent"),
@@ -1155,9 +1154,7 @@ describe("RegistryPanel project grants", () => {
     await act(async () => {
       revokeBtn.click();
     });
-    await act(async () => {
-      screen.getByRole("button", { name: "Revoke" }).click();
-    });
+    await confirmRevoke();
 
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent("forbidden");
@@ -1200,9 +1197,7 @@ describe("RegistryPanel project grants", () => {
     await act(async () => {
       btnA.click();
     });
-    await act(async () => {
-      screen.getByRole("button", { name: "Revoke" }).click();
-    });
+    await confirmRevoke();
 
     expect(btnA).toBeDisabled();
     expect(btnB).toBeEnabled();
