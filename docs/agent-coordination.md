@@ -4090,6 +4090,10 @@ address there. Add the line again afterwards.
 without a restart. `GET /api/models/downloads` names each download with
 `download_id` and, for catalog models, `app_id`.
 
+A provider that is added, changed or removed (`POST`, `PATCH`, `DELETE`) counts for the next request, without
+a restart. The answer does not wait for the provider: its models and its state appear in the backend catalog a
+moment later, after the first probe.
+
 It is deliberately NOT bare `/v1`: `/v1/models` and `/v1/chat/completions`
 are Agent-as-a-Model (consent-key auth, see `routes/agent_model_api.py`) and
 are unchanged.
