@@ -39,6 +39,47 @@ describe("PillTabs", () => {
     expect(onSelect).toHaveBeenCalledTimes(5);
   });
 
+  /** jsdom has no layout: 100 px a tab in a 150 px bar. */
+  function layoutTabs(width: (tab: HTMLElement) => number) {
+    const spies = [
+      vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) { return width(this); }),
+      vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockImplementation(function (this: HTMLElement) {
+        let left = 0;
+        for (let e = this.previousElementSibling; e; e = e.previousElementSibling) left += width(e as HTMLElement);
+        return left;
+      }),
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(150),
+    ];
+    return () => spies.forEach((s) => s.mockRestore());
+  }
+
+  it("keeps the chosen tab in view when the tabs change, and leaves the bar alone when they do not", () => {
+    const undo = layoutTabs((t) => (t.textContent?.length ?? 0) * 10);
+    const make = (first: string) => [{ id: "a", label: first }, { id: "b", label: "bbbbbbbbbb" }];
+    const bar = (first: string) => <PillTabs label="Views" tabs={make(first)} active="b" onSelect={() => {}} />;
+    const { rerender } = render(bar("aaaaa"));
+    const list = screen.getByRole("tablist");
+    expect(list.scrollLeft).toBe(0);
+    rerender(bar("a".repeat(20)));
+    expect(list.scrollLeft).toBe(150);
+    list.scrollLeft = 20; // the person scrolls by hand; a parent re-render must not pull it back
+    rerender(bar("a".repeat(20)));
+    expect(list.scrollLeft).toBe(20);
+    undo();
+  });
+
+  it("moves focus without scrolling the page, and brings the tab into view itself", () => {
+    const undo = layoutTabs(() => 100);
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    render(<PillTabs label="Views" tabs={TABS} active="a" onSelect={() => {}} />);
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Talk" }), { key: "End" });
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+    // the owner has not moved `active` yet: the focused tab is still shown
+    expect(screen.getByRole("tablist").scrollLeft).toBe(150);
+    focus.mockRestore();
+    undo();
+  });
+
   it("keeps one tab reachable when none matches, and scrolls sideways inside its pill", () => {
     const { container } = render(<PillTabs label="Views" tabs={TABS} active="zz" onSelect={() => {}} />);
     expect(screen.getAllByRole("tab").map((t) => t.tabIndex)).toEqual([0, -1, -1]);

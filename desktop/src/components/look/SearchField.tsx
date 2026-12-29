@@ -17,6 +17,7 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
 ) {
   const input = useRef<HTMLInputElement>(null);
   useImperativeHandle(ref, () => input.current!);
+  const editable = !rest.disabled && !rest.readOnly;
   return (
     <label
       className={cn(
@@ -35,8 +36,9 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
           onKeyDown?.(e);
-          if (e.key !== "Escape") return;
-          if (value !== "") {
+          // while a word is being composed, Escape belongs to the input method
+          if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
+          if (value !== "" && editable) {
             e.preventDefault();
             e.stopPropagation();
             onChange("");
@@ -45,7 +47,7 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
         }}
         className="h-full w-full min-w-0 bg-transparent pr-2 text-sm text-shell-text outline-none placeholder:text-shell-text/70 [&::-webkit-search-cancel-button]:hidden"
       />
-      {value !== "" && (
+      {value !== "" && editable && (
         <button
           type="button"
           aria-label="Clear search"

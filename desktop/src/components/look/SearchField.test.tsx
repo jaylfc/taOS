@@ -32,4 +32,21 @@ describe("SearchField", () => {
     expect(esc()).toBe(true); // nothing to empty: the key is left alone
     expect(onEscape).toHaveBeenCalledTimes(2);
   });
+
+  it("leaves Escape to the input method while a word is being composed", () => {
+    const onChange = vi.fn();
+    const onEscape = vi.fn();
+    render(<SearchField value="ni" onChange={onChange} onEscape={onEscape} />);
+    fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Escape", isComposing: true });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onEscape).not.toHaveBeenCalled();
+  });
+
+  it.each(["disabled", "readOnly"] as const)("cannot be emptied when %s", (prop) => {
+    const onChange = vi.fn();
+    render(<SearchField value="ba" onChange={onChange} {...{ [prop]: true }} />);
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+    expect(fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Escape" })).toBe(true);
+    expect(onChange).not.toHaveBeenCalled();
+  });
 });

@@ -34,7 +34,7 @@ export interface PersonRowProps extends Omit<ButtonHTMLAttributes<HTMLButtonElem
 /** One person or agent in a list. A button: Return, Space and a click choose it. */
 export function PersonRow({
   id, name, status, time, newCount = 0, dot, attention, problem, labels = [], selected, offline,
-  color, picture, icon, person, disabled, className, ...rest
+  color, picture, icon, person, disabled, className, "aria-describedby": described, ...rest
 }: PersonRowProps) {
   const descId = useId();
   const quiet = offline || disabled;
@@ -51,7 +51,7 @@ export function PersonRow({
       {...rest}
       disabled={disabled}
       aria-label={name}
-      aria-describedby={descId}
+      aria-describedby={described ? `${described} ${descId}` : descId}
       aria-current={selected ? "true" : undefined}
       className={cn(
         "flex w-full min-w-0 shrink-0 items-center gap-3 rounded-[14px] px-2.5 py-2 text-left max-md:py-2.5",

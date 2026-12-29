@@ -36,6 +36,16 @@ describe("PersonRow", () => {
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a description the caller gives, beside its own", () => {
+    render(
+      <>
+        <span id="help">Away on Fridays</span>
+        <PersonRow id="a" name="Baker" status="Writing tests" aria-describedby="help" />
+      </>,
+    );
+    expect(screen.getByRole("button")).toHaveAccessibleDescription("Away on Fridays Writing tests");
+  });
+
   it("says when it is selected, offline or disabled", () => {
     const onClick = vi.fn();
     const { rerender } = render(<PersonRow id="a" name="Baker" selected />);

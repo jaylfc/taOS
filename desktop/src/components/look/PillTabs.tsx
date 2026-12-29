@@ -29,14 +29,17 @@ export function PillTabs({ id, label, tabs, active, onSelect, className }: PillT
   const current = Math.max(0, tabs.findIndex((t) => t.id === active));
 
   // only the bar scrolls: scrollIntoView would also move the page under it
-  useEffect(() => {
-    const tab = list.current?.children[current] as HTMLElement | undefined;
+  const reveal = (index: number) => {
     const box = list.current;
+    const tab = box?.children[index] as HTMLElement | undefined;
     if (!tab || !box) return;
     const end = tab.offsetLeft + tab.offsetWidth;
     if (tab.offsetLeft < box.scrollLeft) box.scrollLeft = tab.offsetLeft;
     else if (end > box.scrollLeft + box.clientWidth) box.scrollLeft = end - box.clientWidth;
-  }, [current]);
+  };
+  // the words, not the array: a parent that rebuilds the same tabs must not move a bar scrolled by hand
+  const shape = JSON.stringify(tabs.map((t) => [t.id, t.label]));
+  useEffect(() => reveal(current), [current, shape]);
 
   const move = (e: KeyboardEvent<HTMLButtonElement>, from: number) => {
     const n = tabs.length;
@@ -47,7 +50,8 @@ export function PillTabs({ id, label, tabs, active, onSelect, className }: PillT
       : -1;
     if (to < 0) return;
     e.preventDefault();
-    (list.current?.children[to] as HTMLButtonElement | undefined)?.focus();
+    (list.current?.children[to] as HTMLButtonElement | undefined)?.focus({ preventScroll: true });
+    reveal(to);
     onSelect(tabs[to]!.id);
   };
 

@@ -49,6 +49,15 @@ describe("AskCard", () => {
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });
 
+  it("shows every line of words that may be approved, however they split", () => {
+    undo = layout(10);
+    const { container } = render(<AskCard {...base} question={"q".repeat(30)} detail={"d".repeat(10)} />);
+    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
+    const [question, detail] = container.querySelectorAll<HTMLElement>("p[style]");
+    expect(question!.style.getPropertyValue("--shown")).toBe("3");
+    expect(detail!.style.getPropertyValue("--shown")).toBe("1");
+  });
+
   it("offers no tick when the text cannot be measured", () => {
     undo = layout(40, 0);
     render(<AskCard {...base} />);

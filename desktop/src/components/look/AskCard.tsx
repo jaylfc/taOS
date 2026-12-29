@@ -31,8 +31,10 @@ export function AskCard({
 }: AskCardProps) {
   const detailId = useId();
   const { ref, fits, lines } = useFitsLines(question, detail);
-  // what a long card shows: the question up to 2 lines (4 without a detail), the detail gets the rest
-  const shownQ = Math.max(1, Math.min(lines.question || ASK_LINES, detail ? 2 : ASK_LINES));
+  // words that may be approved are all shown, however the four lines split. A long card cuts the question
+  // to 2 lines (4 without a detail) and gives the detail the rest
+  const limit = fits || !detail ? ASK_LINES : 2;
+  const shownQ = Math.max(1, Math.min(lines.question || ASK_LINES, limit));
   const shownD = ASK_LINES - shownQ;
 
   return (
