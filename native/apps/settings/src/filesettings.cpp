@@ -210,18 +210,19 @@ void DockSettings::preview(const QString &key, int value)
 }
 
 // One line to the running dock's socket; no dock running is not an error, and nothing waits for an answer.
-void DockSettings::tellDock(const QString &line)
+bool DockSettings::tellDock(const QString &line)
 {
     auto *s = new QLocalSocket(this);
     connect(s, &QLocalSocket::disconnected, s, &QObject::deleteLater);
     s->connectToServer(DockValues::socketPath());
     if (s->state() != QLocalSocket::ConnectedState) {
         s->deleteLater();
-        return;
+        return false;
     }
     s->write(line.toUtf8());
     s->flush();
     s->disconnectFromServer();
+    return true;
 }
 
 // ---- desktop modes ------------------------------------------------------------------------

@@ -29,6 +29,7 @@ struct LayoutInput {
     int roundZoneIndex = -1;                       // pills: this one-item zone is a circle as long as the strip is thick
     int pillWidthPx = 150;                         // desired outer width of the pill island in horizontal mode (>= 150)
     int pillExtraCross = 0;                        // extra height above stripCross when pill is expanded (question)
+    int minBand = 0;                               // transparent room beside the strip that is needed anyway
 };
 
 struct Layout {

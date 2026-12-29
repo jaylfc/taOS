@@ -13,10 +13,8 @@
 
 #include "dockmetrics.h"
 #include "dockstripmenu.h"
+#include "docksections.h"
 #include "pillclient.h"
-
-// The pill's width follows the dock, but only half as far below 28 px: its text stops at 10 px and needs the room.
-static double pillScale(double k) { return std::max(k, (k + 1) / 2); }
 
 void DockController::setThemeStyle(const QString &dockZones, bool cells) {
     if (dockZones == m_themeZones && cells == m_cells) return;
@@ -86,162 +84,6 @@ void DockController::attachMetrics(DockMetrics *metrics) {
     relayout();
 }
 
-namespace {
-int halvesForPx(int px, int nominalCell, bool vertical) {
-    return vertical ? 2 : std::max(2, (px * 2 + nominalCell - 1) / nominalCell);
-}
-
-int dockItemHalves(const QString &iid, int statusHalves, int agentsSquares, bool agentsCompact,
-                   int nominalCell, bool vertical) {
-    // the island widths are drawn for a 32 px cell (a 28 px icon)
-    const auto wide = [&](int px) { return halvesForPx(int(std::lround(px * nominalCell / 32.0)), nominalCell, vertical); };
-    if (iid == QLatin1String("clock")) return 3;
-    if (iid == QLatin1String("status")) return statusHalves;
-    if (iid == QLatin1String("agents")) {
-        return wide(agentsCompact ? 28 : (110 + agentsSquares * 12));
-    }
-    if (iid == QLatin1String("cpu")) return wide(122);
-    if (iid == QLatin1String("memory")) return wide(132);
-    if (iid == QLatin1String("limits")) return wide(26);
-    if (iid == QLatin1String("disk")) return wide(112);
-    return 2;
-}
-}  // namespace
-
-// Fold order of DESIGN.md section 6 when the horizontal row does not fit the output width:
-// disk, processor (cpu), memory, AI limits (limits), agents to icon-only, then the dock's own shrink rule.
-// The pill and status islands never fold.
-// Works out the fitting list from zone lengths FIRST without touching the model, then sets the model ONCE
-// (and DockModel::setVisibleMetrics is a no-op when the list did not change, so unchanged relayouts emit no modelReset).
-void DockController::syncMetricsFold() {
-    if (m_inMetricFold) return;
-    m_inMetricFold = true;
-    const QStringList hidden = m_settings.config().hiddenMetrics;
-    QStringList want;
-    if (m_metrics) {
-        for (const QString &id : {QStringLiteral("agents"), QStringLiteral("cpu"), QStringLiteral("memory"),
-                                  QStringLiteral("limits"), QStringLiteral("disk")}) {
-            if (m_metrics->isAvailable(id) && !hidden.contains(id)) want << id;
-        }
-    }
-    const bool vertical = m_settings.position() == QLatin1String("left") || m_settings.position() == QLatin1String("right");
-    bool compact = false;
-    if (vertical || want.isEmpty()) {
-        m_agentsCompact = false;
-        m_model.setVisibleMetrics(want);
-        m_inMetricFold = false;
-        return;
-    }
-
-    const int nominalIcon = m_settings.sizePx();
-    const double kn = nominalIcon / 28.0;   // fixed widths below are for a 28 px icon
-    const int nominalCell = int(std::lround(nominalIcon * 32.0 / 28.0));
-    const int nominalCross = int(std::lround(nominalIcon * 20.0 / 28.0)) * 2;
-    const int avail = m_output.width() - 16 - 40;   // screen width minus margins and side shadow room
-    const QString style = DockZones::effectiveStyle(m_settings.zoneStyle(), m_themeZones, m_cells);
-    const int statusReqPx = int(std::lround((92 + (m_statusBtOn ? 28 : 0) + (m_statusBatteryPresent ? 62 : 0)) * kn));
-    const int statusHalves = std::max(3, halvesForPx(statusReqPx, nominalCell, false));
-    const int agentsSquares = m_metrics ? std::min(int(m_metrics->agentStates().size()), DockMetrics::kMaxAgentSquares) : 0;
-
-    // Precompute non-metric zone runs from the current model once so probing never mutates m_model.
-    const auto &items = m_model.items();
-    const QVector<DockModel::ZoneRun> runs = m_model.zoneRuns();
-    QVector<QVector<int>> beforeMetrics;
-    QVector<QVector<int>> afterMetrics;
-    int pillIdxInAfter = -1;
-    bool seenPostMetrics = false;
-    for (const DockModel::ZoneRun &run : runs) {
-        if (run.zone.startsWith(QLatin1String("metric:"))) continue;
-        QVector<int> lengths;
-        for (int i = run.first; i < run.first + run.count; ++i) {
-            lengths << dockItemHalves(items[i].itemId, statusHalves, agentsSquares, false, nominalCell, false);
-        }
-        if (run.zone == QLatin1String("status") || run.zone == QLatin1String("pill") || seenPostMetrics) {
-            seenPostMetrics = true;
-            if (run.zone == QLatin1String("pill")) pillIdxInAfter = afterMetrics.size();
-            afterMetrics << lengths;
-        } else {
-            beforeMetrics << lengths;
-        }
-    }
-
-    auto fitsAtNominal = [&](const QStringList &candidate, bool isCompact) {
-        LayoutInput probe;
-        probe.position = m_settings.position();
-        probe.attached = m_settings.attached();
-        probe.autohide = effectiveAutohide();
-        probe.size = QString::number(nominalIcon);
-        probe.magnify = m_settings.magnify();
-        probe.magnifyLevel = m_settings.magnifyLevel();
-        probe.gap = DockLayout::resolveGap(m_settings.gap());
-        probe.output = m_output;
-        probe.zoneStyle = m_cells ? QStringLiteral("cells") : style;
-        probe.pillWidthPx = m_pillExpanded ? m_pillWidthPx : int(std::lround(m_pillWidthPx * pillScale(kn)));
-        probe.pillExtraCross = m_pillExpanded ? std::max(0, m_pillHeightPx - nominalCross) : 0;
-        probe.zones = beforeMetrics;
-        for (const QString &mid : candidate)
-            probe.zones << QVector<int>{dockItemHalves(mid, statusHalves, agentsSquares, isCompact, nominalCell, false)};
-        probe.roundZoneIndex = candidate.contains(QStringLiteral("limits"))
-            ? beforeMetrics.size() + candidate.indexOf(QStringLiteral("limits")) : -1;
-        probe.pillZoneIndex = (pillIdxInAfter >= 0) ? (probe.zones.size() + pillIdxInAfter) : -1;
-        for (const QVector<int> &z : afterMetrics)
-            probe.zones << z;
-        if (probe.zones.isEmpty()) probe.zones << QVector<int>{};
-        const Layout lay = DockLayout::compute(probe);
-        return lay.iconSize == nominalIcon && lay.stripMain <= avail;
-    };
-
-    if (!fitsAtNominal(want, false)) {
-        const QStringList foldOrder = {QStringLiteral("disk"), QStringLiteral("cpu"),
-                                       QStringLiteral("memory"), QStringLiteral("limits")};
-        for (const QString &drop : foldOrder) {
-            if (!want.contains(drop)) continue;
-            want.removeAll(drop);
-            if (fitsAtNominal(want, false)) break;
-        }
-        if (!fitsAtNominal(want, false) && want.contains(QStringLiteral("agents"))) {
-            compact = true;
-        }
-    }
-
-    m_agentsCompact = compact;
-    m_model.setVisibleMetrics(want);
-    m_inMetricFold = false;
-}
-
-// The rows' lengths, zone by zone, in half cells: a clock is a cell and a half wide on a horizontal strip,
-// and the status and measuring islands size in half-cells to fit their visible indicators.
-void DockController::zoneInput(LayoutInput *in) {
-    const QString style = DockZones::effectiveStyle(m_settings.zoneStyle(), m_themeZones, m_cells);
-    m_zoneStyle = style;
-    in->zoneStyle = m_cells ? QStringLiteral("cells") : style;
-    const bool vertical = m_settings.position() == QLatin1String("left") || m_settings.position() == QLatin1String("right");
-    const int nominalIcon = m_settings.sizePx();
-    const double kn = nominalIcon / 28.0;   // fixed widths below are for a 28 px icon
-    const int nominalCell = int(std::lround(nominalIcon * 32.0 / 28.0));
-    const int nominalCross = int(std::lround(nominalIcon * 20.0 / 28.0)) * 2;
-    const int statusReqPx = int(std::lround((92 + (m_statusBtOn ? 28 : 0) + (m_statusBatteryPresent ? 62 : 0)) * kn));
-    const int statusHalves = vertical ? 2 : std::max(3, halvesForPx(statusReqPx, nominalCell, vertical));
-    const int agentsSquares = m_metrics ? std::min(int(m_metrics->agentStates().size()), DockMetrics::kMaxAgentSquares) : 0;
-    const auto &items = m_model.items();
-    in->pillZoneIndex = -1;
-    in->roundZoneIndex = -1;
-    in->pillWidthPx = m_pillExpanded ? m_pillWidthPx : int(std::lround(m_pillWidthPx * pillScale(kn)));   // the open card is a panel: as drawn
-    in->pillExtraCross = (!vertical && m_pillExpanded) ? std::max(0, m_pillHeightPx - nominalCross) : 0;
-    const QVector<DockModel::ZoneRun> runs = m_model.zoneRuns();
-    for (int zi = 0; zi < runs.size(); ++zi) {
-        const DockModel::ZoneRun &run = runs[zi];
-        if (run.zone == QLatin1String("pill")) in->pillZoneIndex = zi;
-        if (run.zone == QLatin1String("metric:limits")) in->roundZoneIndex = zi;   // the AI limits ring sits in a circle
-        QVector<int> lengths;
-        for (int i = run.first; i < run.first + run.count; ++i) {
-            lengths << dockItemHalves(items[i].itemId, statusHalves, agentsSquares, m_agentsCompact, nominalCell, vertical);
-        }
-        in->zones << lengths;
-    }
-    if (in->zones.isEmpty()) in->zones << QVector<int>{};   // every zone hidden: an empty strip, still a place to right click
-}
-
 QVariantList DockController::zoneRects() const {
     QVariantList l;
     const QVector<DockModel::ZoneRun> runs = m_model.zoneRuns();
@@ -289,6 +131,7 @@ static void showOverview(const std::function<void(const QString &, const QString
 }
 
 void DockController::runSystemItem(const QString &id) {
+    if (m_editing) return;
     const QString launcher = qEnvironmentVariable("TAOS_LAUNCHER_CMD", QStringLiteral("taos-launcher"));
     if (id == QLatin1String("apps")) {
         m_spawn(launcher, {QStringLiteral("toggle")});
@@ -334,6 +177,7 @@ bool DockController::activateKey(const QString &key) {
 }
 
 void DockController::openStripMenu(qreal x, qreal y) {
+    if (m_editing) return;
     showMenu([this] { return DockStripMenu::rows(m_settings.config(), DockZones::effectiveStyle(QStringLiteral("theme"), m_themeZones, m_cells)); },
              x, y, -1);
 }

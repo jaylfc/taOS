@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "dockconfig.h"
 
+#include "dockfile.h"
+#include "docksections.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -93,6 +96,10 @@ bool read(const QString &path, DockConfig *out, QString *error) {
             if (!id.isEmpty() && !out->pinned.contains(id)) out->pinned << id;
         }
     }
+    for (const QJsonValue &v : o.value(QStringLiteral("sections")).toArray()) {
+        const QString id = v.toString();   // unknown ids are a newer version's: kept
+        if (!id.isEmpty() && !out->sections.contains(id)) out->sections << id;
+    }
     if (o.value(QStringLiteral("hiddenMetrics")).isArray()) {
         static const QStringList kValidMetrics = {
             QStringLiteral("agents"), QStringLiteral("cpu"), QStringLiteral("memory"),
@@ -125,6 +132,8 @@ bool write(const QString &path, const DockConfig &c, QString *error) {
     }
     if (c.zoneStyle != QLatin1String("theme")) o[QStringLiteral("zoneStyle")] = c.zoneStyle;
     if (!c.hiddenMetrics.isEmpty()) o[QStringLiteral("hiddenMetrics")] = QJsonArray::fromStringList(c.hiddenMetrics);
+    if (!c.sections.isEmpty()) o[QStringLiteral("sections")] = QJsonArray::fromStringList(c.sections);
+    DockFile::keepUnknown(path, &o);
     QSaveFile f(path);   // temp file next to the target, renamed over it on commit
     if (!f.open(QIODevice::WriteOnly)) { if (error) *error = f.errorString(); return false; }
     f.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
@@ -183,8 +192,10 @@ bool setKey(DockConfig *c, const QString &key, const QString &value, QString *er
         if (next.size() != DockZones::zoneIds().size())
             return fail(QStringLiteral("zones must name system, pinned, open and custom once each, in order, "
                                        "a leading - to hide one (for example \"system pinned -open custom\")"));
+        const bool moved = DockZones::summary(next).remove(QLatin1Char('-')) != DockZones::summary(c->zones).remove(QLatin1Char('-'));
         c->zones = next;
         c->zonesSet = true;
+        if (moved) DockSections::followZones(c);
     } else {
         return fail(QStringLiteral("unknown key '%1' (position, attached, autohide, size, magnify, hideInTiling, outputs, gap, zoneStyle, "
                                    "zones; use pin/unpin for the pinned list and `zone` for the zones' items)").arg(key));
@@ -269,6 +280,13 @@ bool DockSettings::preview(const QString &key, int value) {
     m_previewTimeout.start();
     emit changed();
     return true;
+}
+
+void DockSettings::previewConfig(const DockConfig &c) {
+    m_previewTimeout.start();
+    if (c == m_c) return;
+    m_c = c;
+    emit changed();
 }
 
 void DockSettings::endPreview() {

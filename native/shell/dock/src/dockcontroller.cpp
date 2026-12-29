@@ -55,7 +55,7 @@ DockController::DockController(const Options &o, QObject *parent)
     connect(&m_shrinkTimer, &QTimer::timeout, this, [this] {
         if (!m_revealed && !m_shrunk) { m_shrunk = true; emit shrunkChanged(); }
     });
-    connect(&m_settings, &DockSettings::changed, this, [this] { m_model.setZones(m_settings.config().zones); relayout(); });
+    connect(&m_settings, &DockSettings::changed, this, [this] { applyPlan(); relayout(); });
     connect(&m_modes, &DesktopModeWatcher::changed, this, &DockController::relayout);
     connect(m_engine, &WindowEngine::focusedWorkspaceChanged, this, &DockController::relayout);
     connect(&m_settings, &DockSettings::pinnedChanged, this, &DockController::refreshModel);
@@ -120,7 +120,7 @@ void DockController::start() { m_engine->start(); }
 
 void DockController::refreshModel() {
     const DockConfig &c = m_settings.config();
-    m_model.setZones(c.zones);
+    applyPlan();
     m_model.setPinned(c.pinnedSet ? c.pinned : defaultPinned(m_index));
 }
 
@@ -147,13 +147,15 @@ void DockController::relayout() {
     in.size = QString::number(m_settings.sizePx());
     in.attached = m_settings.attached();
     in.autohide = effectiveAutohide();
-    in.magnify = m_settings.magnify();
+    in.magnify = magnify();
+    in.minBand = m_editing ? kEditBand : 0;   // room above the strip for the minus badges and a lifted section
     in.magnifyLevel = m_settings.magnifyLevel();
     in.gap = DockLayout::resolveGap(m_settings.gap());
     in.output = m_output;
     zoneInput(&in);
     m_layout = DockLayout::compute(in);
     emit layoutChanged();
+    syncAvailable();
     updateReveal();
 }
 
@@ -181,6 +183,7 @@ void DockController::showTip(const QString &text, qreal x, qreal y, const QStrin
 void DockController::hideTip() { emit tipHidden(); }
 
 void DockController::grabKeyboard() {
+    if (m_editing) return;   // the Customise screen has the keyboard
     m_kbd = true;
     reveal();
     emit keyboardActiveChanged();
@@ -198,6 +201,7 @@ void DockController::handleCommand(const QString &w) {
     if (w == QLatin1String("reveal")) reveal();
     else if (w == QLatin1String("hide")) { releaseKeyboard(); hideNow(); }
     else if (w == QLatin1String("toggle")) { if (m_revealed && effectiveAutohide()) { releaseKeyboard(); hideNow(); } else reveal(); }
+    else if (w == QLatin1String("customise")) { reveal(); openSettings(); }
     else if (w == QLatin1String("focus")) { if (m_kbd) releaseKeyboard(); else grabKeyboard(); }
     else if (w == QLatin1String("menu")) { reveal(); const QRect r = m_layout.strip; openStripMenu(r.center().x(), r.center().y()); }
     else if (w.startsWith(QLatin1String("activate "))) activateKey(w.mid(9).trimmed());
@@ -246,10 +250,11 @@ void DockController::perform(const DockAction &a) {
 }
 
 void DockController::activate(int row) {
+    if (m_editing) return;
     if (row == AppsRow) { taskbarStart(); return; }   // the apps cell opens the launcher's menu
     perform(m_model.primaryAction(row));
 }
-void DockController::middleClick(int row) { perform(m_model.middleAction(row)); }
+void DockController::middleClick(int row) { if (!m_editing) perform(m_model.middleAction(row)); }
 
 // A window control row of a menu. Each one is a single engine command; the engine owns every geometry rule.
 //   window-min:<id>        Minimise, or Restore a minimised window
@@ -308,21 +313,23 @@ void DockController::showMenu(std::function<QVector<DockMenuRow>()> build, qreal
 }
 
 void DockController::openMenu(int row, qreal x, qreal y) {
+    if (m_editing) return;
     showMenu([this, row] { return m_model.menuFor(row); }, x, y, row);
 }
 
 void DockController::openWindowList(int row, qreal x, qreal y) {
+    if (m_editing) return;
     if (m_model.windowListFor(row).isEmpty()) { openMenu(row, x, y); return; }
     showMenu([this, row] { return m_model.windowListFor(row); }, x, y, row);
 }
 
 void DockController::openSettings() {
-    m_menuOpen = true;
-    updateReveal();
+    beginEdit();
     emit settingsRequested();
 }
 
 void DockController::closeMenu() {
+    if (m_editing) { endEdit(); return; }
     if (!m_menuOpen) return;
     m_menuOpen = false;
     m_hideTimer.start();

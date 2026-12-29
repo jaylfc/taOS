@@ -11,6 +11,17 @@ PageFrame {
     Note { text: page.dock.dockInstalled ? "" : qsTr("The dock is not installed on this device. Your choices are saved and apply when it is.") }
     Note { tone: "danger"; text: page.dock.errorText }
     SettingGroup {
+        heading: qsTr("Sections")
+        SettingRow {
+            id: sections
+            property bool silent: false      // the last press reached no dock
+            settingId: "dock.sections"
+            note: silent ? qsTr("The dock is not running.") : ""
+            noteTone: silent ? "danger" : "neutral"
+            PillButton { text: qsTr("Customise"); onClicked: sections.silent = !page.dock.customise() }
+        }
+    }
+    SettingGroup {
         heading: qsTr("Placement")
         SettingRow {
             settingId: "dock.position"

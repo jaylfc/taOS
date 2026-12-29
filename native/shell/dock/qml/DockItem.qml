@@ -12,6 +12,7 @@ Item {
     required property string key
     required property string zone
     required property string zoneLabel
+    required property string island
     required property string itemId
     required property int badge
     required property string name
@@ -41,7 +42,7 @@ Item {
     readonly property bool isStatus: itemId === "status"
     readonly property bool isPill: itemId === "pill"
     readonly property bool isMetric: zone === "metrics"
-    readonly property string islandKey: isMetric ? ("metric:" + itemId) : isPill ? "pill" : (zone === "apps" || zone === "pinned" || zone === "open") ? "apps" : zone
+    readonly property string islandKey: island
     readonly property bool hovered: press.containsMouse
     readonly property bool pressed: press.pressed
 
@@ -61,6 +62,9 @@ Item {
     // geometry from the controller: (offset along the strip, length); the cross size is the strip's
     // (expanded pill grows upward above the strip by Dock.pillExtraCross).
     readonly property var geom: Dock.itemSlots[index] || ({ main: 0, length: Dock.cell })
+    z: host && (host.editOffsetX(island) !== 0 || host.editOffsetY(island) !== 0) ? 5 : 0
+    Behavior on x { enabled: Dock.editing && !Theme.reduceMotion && host && host.editOffsetX(island) === 0; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+    Behavior on y { enabled: Dock.editing && !Theme.reduceMotion && host && host.editOffsetY(island) === 0; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
     x: Dock.vertical ? 0 : geom.main
     y: Dock.vertical ? geom.main : (isPill ? -Dock.pillExtraCross : 0)
     width: Dock.vertical ? flowItem.width : geom.length
@@ -141,8 +145,10 @@ Item {
         transformOrigin: Dock.position === "bottom" ? Item.Bottom : Dock.position === "left" ? Item.Left : Item.Right
         z: slot.dragging ? 100 : (appHover ? 10 : mag)
         transform: Translate {
-            x: (slot.dragging && !Dock.vertical ? slot.dragDelta : 0) + (Dock.position === "left" ? body.lift : Dock.position === "right" ? -body.lift : 0)
-            y: (slot.dragging && Dock.vertical ? slot.dragDelta : 0) + (Dock.position === "bottom" ? -body.lift : 0)
+            readonly property real editX: slot.host ? slot.host.editOffsetX(slot.island) : 0
+            readonly property real editY: slot.host ? slot.host.editOffsetY(slot.island) : 0
+            x: editX + (slot.dragging && !Dock.vertical ? slot.dragDelta : 0) + (Dock.position === "left" ? body.lift : Dock.position === "right" ? -body.lift : 0)
+            y: editY + (slot.dragging && Dock.vertical ? slot.dragDelta : 0) + (Dock.position === "bottom" ? -body.lift : 0)
         }
 
         // The icon sits centred in its 32x40 slot, with the indicator pill at bottom 2 px.

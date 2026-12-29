@@ -13,7 +13,8 @@
 //   {"position":"bottom|left|right","attached":false,"autohide":false,"size":"small|medium|large" or 20..64,
 //    "magnify":false|true or 0..100,   (dockvalues.h)
 //    "hideInTiling":true,"pinned":["my.taos.dashboard.desktop-id", ...],"outputs":"primary|all",
-//    "zones":[...],"zoneStyle":"theme|pills|dividers|gaps"}   (zones: see dockzones.h)
+//    "zones":[...],"zoneStyle":"theme|pills|dividers|gaps", (zones: see dockzones.h)
+//    "sections":[...]}   (one order over all islands: docksections.h)
 // `pinned` absent means "the defaults for this machine" (the dock computes them from the installed
 // entries); once the person pins or unpins something the list is written and wins.
 struct DockConfig {
@@ -33,11 +34,12 @@ struct DockConfig {
     bool appsFirstMigrated = false; // one-time migration: old default order (system pinned open custom) moves apps first
     bool pillMigrated = false; // one-time migration: existing system zone gets "pill" once before "status"
     QStringList hiddenMetrics;  // measuring islands switched off by the person (agents, cpu, memory, limits, disk)
+    QStringList sections;       // the person's order over all islands (docksections.h); empty: the zones' order
     QString zoneStyle = QStringLiteral("theme");      // theme | pills | dividers | gaps
     bool operator==(const DockConfig &o) const {
         return position == o.position && attached == o.attached && autohide == o.autohide && size == o.size
             && magnify == o.magnify && hideInTiling == o.hideInTiling && pinned == o.pinned && pinnedSet == o.pinnedSet && outputs == o.outputs
-            && gap == o.gap && zones == o.zones && zonesSet == o.zonesSet && hiddenMetrics == o.hiddenMetrics && zoneStyle == o.zoneStyle;
+            && gap == o.gap && zones == o.zones && zonesSet == o.zonesSet && hiddenMetrics == o.hiddenMetrics && sections == o.sections && zoneStyle == o.zoneStyle;
     }
     bool operator!=(const DockConfig &o) const { return !(*this == o); }
 };
@@ -100,6 +102,8 @@ public:
     // Writes the file first, then applies; false (and lastError) when the value is bad or the file cannot be written.
     Q_INVOKABLE bool set(const QString &key, const QString &value);
     bool setPinned(const QStringList &ids);
+    // Shows a whole config without writing it (a section being dragged); ends with endPreview() or replace().
+    void previewConfig(const DockConfig &c);
     // A whole edited config (the dock's own menus); same write-then-apply rule as set().
     bool replace(const DockConfig &c) { return commit(c); }
     Q_INVOKABLE bool setZoneShown(const QString &zone, bool show);

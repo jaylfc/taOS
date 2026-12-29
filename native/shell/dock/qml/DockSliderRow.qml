@@ -15,22 +15,31 @@ Item {
     property string lowText
     property string highText
     property string spoken
+    property int labelWidth: 0      // above 0: the label stands in a column of its own, left of the slider
     property int pending: chosen
+    readonly property int start: labelWidth > 0 ? labelWidth : 4
     width: parent ? parent.width : 0
-    height: 58
+    height: labelWidth > 0 ? 40 : 58
 
-    Text { text: row.label; color: Theme.textSecondary; font.family: Theme.fontStack; font.pixelSize: 12; x: 4 }
+    Text {
+        text: row.label
+        color: Theme.textSecondary
+        font.family: Theme.fontStack
+        font.pixelSize: row.labelWidth > 0 ? 14 : 12
+        x: row.labelWidth > 0 ? 0 : 4
+        y: row.labelWidth > 0 ? 8 : 0
+    }
     BarQml.LevelSlider {
         objectName: row.objectName + ":slider"
-        x: 4
-        y: 18
-        width: row.width - 8
+        x: row.start
+        y: row.labelWidth > 0 ? 0 : 18
+        width: row.width - row.start - 4
         label: row.label
         value: Math.round((row.chosen - row.from) * 100 / (row.to - row.from))
         Accessible.description: row.spoken
         onMoved: (v) => { row.pending = row.from + Math.round(v * (row.to - row.from) / 100); Dock.previewSetting(row.key, row.pending) }
         onReleased: Dock.commitSetting(row.key, row.pending)
     }
-    Text { x: 4; y: 38; text: row.lowText; color: Theme.textSecondary; font.family: Theme.fontStack; font.pixelSize: 11 }
-    Text { x: row.width - width - 4; y: 38; text: row.highText; color: Theme.textSecondary; font.family: Theme.fontStack; font.pixelSize: 11 }
+    Text { x: row.start; y: row.labelWidth > 0 ? 22 : 38; text: row.lowText; color: Theme.textSecondary; font.family: Theme.fontStack; font.pixelSize: 11 }
+    Text { x: row.width - width - 4; y: row.labelWidth > 0 ? 22 : 38; text: row.highText; color: Theme.textSecondary; font.family: Theme.fontStack; font.pixelSize: 11 }
 }

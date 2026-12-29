@@ -42,12 +42,13 @@ QRect DockManager::taskbarRect(const QSize &out) const {
 }
 
 void DockManager::rebuild() {
+    m_c->endEdit();   // the screen it was opened on is made again: do not leave the dock in edit mode
     closeMenu();
     hideTip();
     for (QQuickView *v : std::as_const(m_views)) {
         delete m_blurs.take(v);
         v->destroy();
-        delete v;
+        v->deleteLater();   // ending an edit leaves items to be thrown away; not from under them
     }
     m_views.clear();
     for (QScreen *s : QGuiApplication::screens()) addScreen(s);
@@ -129,7 +130,7 @@ bool DockManager::showsStatusIsland() const {
 }
 
 bool DockManager::showsPillIsland() const {
-    if (taskbar()) return false;
+    if (taskbar() || (m_c && m_c->editing())) return false;   // customising: toasts show as usual
     if (m_theme && m_theme->dockMode() == QLatin1String("cells")) return false;
     if (!m_c || m_c->vertical()) return false;
     if (m_c->autohide() && !m_c->revealed()) return false;
@@ -178,12 +179,12 @@ void DockManager::addScreen(QScreen *s) {
 }
 
 void DockManager::removeScreen(QScreen *s) {
-    if (s == m_menuScreen) closeMenu();
+    if (s == m_menuScreen) { m_c->endEdit(); closeMenu(); }
     QQuickView *v = m_views.take(s);
     if (!v) return;
     delete m_blurs.take(v);
     v->destroy();
-    delete v;
+    v->deleteLater();
     fitScreens(s);
     syncPresence();
 }
@@ -253,7 +254,8 @@ void DockManager::configure(QQuickView *v, QScreen *s) {
     v->resize(size);
     // Input mask: two separate rectangles (strip + expanded pill) so an expanded question never widens
     // the hit area above the rest of the dock row.
-    v->setMask(hidden ? QRegion(0, 0, size.width(), size.height()) : l.inputRegion());
+    // Customising, the badges above the strip take the pointer too.
+    v->setMask(hidden || m_c->editing() ? QRegion(0, 0, size.width(), size.height()) : l.inputRegion());
     updateBlur(v);
 }
 
@@ -339,7 +341,7 @@ void DockManager::openMenu(qreal x, qreal y, int) { openOverlay(QStringLiteral("
 
 void DockManager::openSettings() {
     const QRect s = taskbar() ? taskbarRect(QSize(1920, 1080)).translated(0, -taskbarRect(QSize(1920, 1080)).top()) : m_c->layout().strip;
-    openOverlay(QStringLiteral("DockSettings.qml"), QPointF(s.center()));
+    openOverlay(QStringLiteral("DockCustomise.qml"), QPointF(s.center()), QGuiApplication::primaryScreen());   // always shows the dock
 }
 
 void DockManager::openQuickSettingsPage(const QString &kind, const QString &outputName) {
@@ -371,73 +373,6 @@ void DockManager::openQuickSettingsPage(const QString &kind, const QString &outp
     QVariantMap extra;
     if (!sub.isEmpty()) extra.insert(QStringLiteral("subpage"), sub);
     openOverlay(QStringLiteral("QuickSettings.qml"), anchor, target, extra);
-}
-
-void DockManager::openOverlay(const QString &qml, const QPointF &p, QScreen *targetScreen, const QVariantMap &extraProps) {
-    closeMenu();
-    QScreen *s = targetScreen ? targetScreen : (m_views.isEmpty() ? QGuiApplication::primaryScreen() : m_views.constBegin().key());
-    if (!s) return;
-    const Layout &l = m_c->layout();
-    const QPoint origin = taskbar() ? taskbarRect(s->geometry().size()).topLeft() : l.surfacePos(s->geometry().size());
-    auto *v = new QQuickView(m_engine, nullptr);
-    v->setScreen(s);
-    v->setColor(Qt::transparent);
-    v->setFlag(Qt::FramelessWindowHint);
-    v->setResizeMode(QQuickView::SizeRootObjectToView);
-    v->setTitle(QStringLiteral("taos-dock-overlay"));
-    QVariantMap props{{QStringLiteral("anchorX"), origin.x() + p.x()}, {QStringLiteral("anchorY"), origin.y() + p.y()},
-                      {QStringLiteral("edge"), m_c->position()}};
-    if (taskbar()) {
-        props[QStringLiteral("edge")] = m_theme->dockEdge();
-        props[QStringLiteral("clearance")] = m_theme->taskbarHeight() / 2 + 6;
-    }
-    for (auto it = extraProps.cbegin(); it != extraProps.cend(); ++it) props.insert(it.key(), it.value());
-    v->setInitialProperties(props);
-    v->resize(s->geometry().size());
-    v->setSource(QUrl(QStringLiteral("qrc:/taos/dock/qml/") + qml));
-    if (v->status() != QQuickView::Ready) {
-        for (const auto &e : v->errors()) fprintf(stderr, "taos-dock: overlay qml: %s\n", qPrintable(e.toString()));
-        delete v;
-        m_c->closeMenu();
-        return;
-    }
-    v->create();
-    if (auto *w = LayerShellQt::Window::get(v)) {
-#ifdef TAOS_LSQ_NEW_WINDOW_API
-        w->setScreen(s);
-#endif
-        w->setLayer(LayerShellQt::Window::LayerOverlay);
-        w->setScope(QStringLiteral("taos-dock-menu"));
-        w->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorBottom
-                                                    | LayerShellQt::Window::AnchorLeft | LayerShellQt::Window::AnchorRight));
-        w->setExclusiveZone(-1);
-        w->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
-    }
-    v->show();
-    m_menu = v;
-    m_menuScreen = s;
-    m_menuBlur = new GlassRegion(v, this);
-    const QString surfKind = m_theme ? m_theme->dockSurface() : QStringLiteral("translucent");
-    const bool allow = GlassRegion::shouldBlur(surfKind, GlassRegion::reduceTransparency(), GlassRegion::isPhoneProfile());
-    m_menuBlur->setDark(!m_theme || m_theme->dark());
-    m_menuBlur->setEnabled(allow);
-    if (allow && v->rootObject()) {
-        new GlassPanels::Tracker(v->rootObject(), [this](const QVector<GlassRect> &rects) {
-            if (!m_menuBlur) return;
-            m_menuBlur->setEnabled(!rects.isEmpty());
-            m_menuBlur->setRects(rects);
-        }, QStringLiteral("glassPanel"), v);
-    }
-}
-
-void DockManager::closeMenu() {
-    if (!m_menu) return;
-    if (m_menuBlur) { m_menuBlur->clear(); delete m_menuBlur; m_menuBlur = nullptr; }
-    QQuickView *v = m_menu;
-    m_menu = nullptr;
-    m_menuScreen = nullptr;
-    v->hide();
-    v->deleteLater();
 }
 
 // Tooltips live in their own small surface (sized to the text, input-transparent), so they never

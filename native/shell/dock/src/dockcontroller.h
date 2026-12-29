@@ -19,6 +19,7 @@
 
 class DockMetrics;
 class PillClient;
+class QQuickItem;
 
 // The dock's brain and its QML face: owns the setting, the application index, the window engine and
 // the model, turns clicks into engine calls, and computes the layout the surface follows.
@@ -60,6 +61,14 @@ class DockController : public QObject {
     Q_PROPERTY(bool agentsCompact READ agentsCompact NOTIFY layoutChanged)
     Q_PROPERTY(QStringList visibleMetrics READ visibleMetrics NOTIFY layoutChanged)
     Q_PROPERTY(int iconRevision READ iconRevision NOTIFY iconsChanged)
+    // Customise the dock (dockcontroller_edit.cpp): the sections on screen with their places in the strip, the ones
+    // that can be added, the one the keyboard is on and the one being dragged.
+    Q_PROPERTY(bool editing READ editing NOTIFY editingChanged)
+    Q_PROPERTY(QVariantList editSections READ editSections NOTIFY layoutChanged)
+    Q_PROPERTY(QVariantList editAvailable READ editAvailable NOTIFY editAvailableChanged)
+    Q_PROPERTY(QString editFocus READ editFocus WRITE setEditFocus NOTIFY editFocusChanged)
+    Q_PROPERTY(QString editDragId READ editDragId NOTIFY editDragChanged)
+    Q_PROPERTY(bool canUndoReset READ canUndoReset NOTIFY editUndoChanged)
 public:
     struct Options {
         QString configPath;
@@ -94,7 +103,7 @@ public:
     int radius() const { return m_layout.radius; }
     QRect stripRect() const { return m_layout.strip; }
     int slideDistance() const { return m_layout.slideDistance(); }
-    bool magnify() const { return m_settings.magnify(); }
+    bool magnify() const { return !m_editing && m_settings.magnify(); }   // icons hold still while customising
     int sizePx() const { return m_settings.sizePx(); }
     int magnifyLevel() const { return m_settings.magnifyLevel(); }
     qreal unit() const { return m_cells ? 1.0 : m_layout.iconSize / 28.0; }   // cells have their own fixed size
@@ -116,6 +125,30 @@ public:
     void setThemeStyle(const QString &dockZones, bool cells);
 
     const Layout &layout() const { return m_layout; }
+    static constexpr int kEditBand = 30;
+    bool editing() const { return m_editing; }
+    QVariantList editSections() const;
+    QVariantList editAvailable() const { return m_available; }
+    Q_INVOKABLE QPointF stripOrigin(qreal outputWidth, qreal outputHeight) const {   // on a screen of that size
+        return m_layout.surfacePos(QSize(int(outputWidth), int(outputHeight))) + m_layout.strip.topLeft();
+    }
+    QString editFocus() const { return m_editFocus; }
+    void setEditFocus(const QString &id);
+    QString editDragId() const { return m_editDrag; }
+    bool canUndoReset() const { return m_undoable; }
+    // Every edit is written at once, except a drag, which only shows until editDrop.
+    Q_INVOKABLE void beginEdit();
+    Q_INVOKABLE void endEdit();
+    Q_INVOKABLE bool editAdd(const QString &id);
+    Q_INVOKABLE bool editRemove(const QString &id);
+    Q_INVOKABLE bool editStep(const QString &id, int by);      // one place along (keyboard)
+    Q_INVOKABLE bool editDrag(const QString &id, int position);   // preview; an id that is away is added there
+    Q_INVOKABLE bool editDragAt(const QString &id, qreal main);   // preview, by the dragged section's centre along the strip
+    Q_INVOKABLE bool editDrop();
+    Q_INVOKABLE void editCancel();
+    Q_INVOKABLE void editReset();
+    Q_INVOKABLE void editUndo();
+    Q_INVOKABLE void announce(QQuickItem *item, const QString &text);
     void setOutputSize(const QSize &logical);
     QSize outputSize() const { return m_output; }
     // The pinned list for a person without a saved one: only entries that exist.
@@ -145,7 +178,7 @@ public:
     // A row of a submenu: `path` is the index in the menu, then the index in its children, and so on.
     Q_INVOKABLE void invokePath(const QVariantList &path);
     Q_INVOKABLE void closeMenu();
-    Q_INVOKABLE void openSettings();        // the Dock settings popover
+    Q_INVOKABLE void openSettings();        // Customise the dock
     Q_INVOKABLE void setPointerInside(bool inside);
     QString hoveredZone() const { return m_hoveredZone; }
     Q_INVOKABLE void setHoveredZone(const QString &zone) {
@@ -187,6 +220,12 @@ public:
 
 signals:
     void iconsChanged();
+    void editingChanged();
+    void editFocusChanged();
+    void editDragChanged();
+    void editUndoChanged();
+    void editAvailableChanged();
+    void editSaid(const QString &text);   // what a screen reader is told
     void layoutChanged();
     void hoveredZoneChanged();
     void revealedChanged();
@@ -209,6 +248,14 @@ private:
     void invokeRow(const DockMenuRow &r, int menuRow);
     bool invokeZoneRow(const DockMenuRow &r, int menuRow);   // the zone and dock-option rows (dockcontroller_zones.cpp)
     void zoneInput(LayoutInput *in);
+    void fillZones(LayoutInput *in, const QVector<DockItem> &items, bool agentsCompact) const;   // dockfold.cpp
+    void applyPlan();                    // the zones and the order of sections, from the setting to the model
+    void syncAvailable();                // tells the list of sections to add only when it really changed
+    QVariantList m_available;
+    bool commitEdit(const DockConfig &c, const QString &said);
+    bool m_editing = false, m_undoable = false;
+    QString m_editFocus, m_editDrag;
+    DockConfig m_editBase;               // the setting when the drag began
     void syncMetricsFold();
     void showMenu(std::function<QVector<DockMenuRow>()> build, qreal x, qreal y, int row);
     static QVariantList toVariant(const QVector<DockMenuRow> &rows);

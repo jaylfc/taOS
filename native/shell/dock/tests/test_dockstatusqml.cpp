@@ -133,6 +133,7 @@ private slots:
         QVERIFY(themes.start());
         DockController::Options opt;
         opt.engine = QStringLiteral("fake");
+        opt.configPath = tmp.path() + QStringLiteral("/dock.json");   // never the person's own file
         DockController dock(opt);
         QStringList launched;
         dock.setLauncherForTests([&](const QString &prog, const QStringList &args) {

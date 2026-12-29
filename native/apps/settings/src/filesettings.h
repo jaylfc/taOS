@@ -66,11 +66,13 @@ public:
     Q_INVOKABLE bool set(const QString &key, const QVariant &value);
     // size or magnify while a slider moves: the running dock shows it, the file is not touched.
     Q_INVOKABLE void preview(const QString &key, int value);
+    // Opens the dock's Customise screen. False when no dock is running.
+    Q_INVOKABLE bool customise() { return tellDock(QStringLiteral("customise")); }
     JsonFile *file() { return &m_file; }
 signals:
     void changed();
 private:
-    void tellDock(const QString &line);
+    bool tellDock(const QString &line);
     JsonFile m_file;
 };
 
