@@ -58,7 +58,7 @@ def test_no_logind_is_a_refusal(tmp_path):
 
 
 def test_the_verbs_and_what_may_run_without_a_password_are_pinned():
-    assert cli.VERBS == ("status", "check", "install", "back", "recover")
+    assert cli.VERBS == ("status", "check", "install", "back", "recover", "watch")      # watch: root only, no polkit
     policy = (PKG / "polkit/org.taos.update.policy").read_text()
     assert re.findall(r'argv1">(\w+)<', policy) == ["install", "back"]
     assert re.findall(r'<action id="([^"]+)"', policy) == ["org.taos.update.install", "org.taos.update.back"]

@@ -6,7 +6,7 @@ import shutil
 import time
 from pathlib import Path
 
-from . import files, layout, repair, session, signins, status
+from . import files, layout, repair, session, signins, status, trial, undo
 from .config import Config, UpdateError
 
 
@@ -64,32 +64,37 @@ def _put(cfg: Config, rel: str, source: Path | None) -> None:
 
 
 def switch(cfg: Config, target: str, desired: dict, installed_after: dict, result: str, hooks,
-           session_step=None, undoing: str | None = None, unchecked: str | None = None) -> None:
+           session_step=None, undoing: str | None = None, unchecked=None, signed_out: bool = False) -> None:
     """Raises UpdateError after going back when the new pieces do not start. `undoing` names the change whose saved
-    session files this one puts back; `unchecked` the change a Go back with nobody signed in goes back over."""
+    session files this one puts back; `unchecked` the change a Go back with nobody signed in goes back over;
+    `signed_out` is an install nobody is signed in to try: it is always put on trial."""
     txn = f"{time.time_ns()}"
-    undo = cfg.state_dir / "undo" / txn
+    folder = cfg.state_dir / "undo" / txn
     saved = {}
     for rel in desired:
         old = cfg.root / rel
         saved[rel] = _there(old)
         if saved[rel]:
-            (undo / "files" / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(old, undo / "files" / rel, follow_symlinks=False)
+            (folder / "files" / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(old, folder / "files" / rel, follow_symlinks=False)
     if session_step:
-        session_step.save(undo)
-    files.write_json(undo / "outside.json", saved)   # what "Go back" puts back
+        session_step.save(folder)
+    files.write_json(folder / "outside.json", saved)   # what "Go back" puts back
     os.sync()
     before = status.read_installed(cfg)
     # what installed.json held BEFORE this change goes back with the pointer if the trial fails (tsk-xnavhn 15441 item 1)
-    files.write_json(undo / "installed-before.json", before)
+    files.write_json(folder / "installed-before.json", before)
     installed_after = dict(installed_after)
-    if installed_after.get("previous"):
-        installed_after["previous"] = {**installed_after["previous"], "undo": txn}
+    if previous := installed_after.get("previous"):
+        previous = {**previous, "undo": txn}
+        if "undos" in previous:      # more than one change between it and what is installed now
+            previous["undos"] = [*previous["undos"], txn]
+        installed_after["previous"] = previous
     journal = {"stage": "switching", "txn": txn, "from": layout.current_id(cfg), "to": target, "outside": saved,
                "from_version": status.short(before.get("current")), "result": result, "who": hooks.who,
                "installed": installed_after, "session": bool(session_step), "disarm": undoing,
-               "unchecked": unchecked}      # a Go back nobody is signed in to try: a cut finishes it
+               "unchecked": unchecked,      # a Go back nobody is signed in to try: a cut finishes it
+               "signed_out": signed_out}
     files.write_json(journal_path(cfg), journal)
     at("journal")
 
@@ -117,12 +122,14 @@ def _carry_out(cfg: Config, journal: dict, desired: dict, session_step, hooks, h
         at("current")
         ok, why = health(cfg)
         at("health")
-        if ok and session_step:          # an update, and a Go back just the same
-            if journal.get("unchecked"):
-                # a Go back with nobody signed in: no one is there to confirm a trial, and arming one would put the
-                # version being left back at the third start. Start no trial, and end any pending one.
-                session.drop_trial(cfg)
-            elif session.can_confirm(cfg):
+        signed_out = journal.get("signed_out")
+        if ok and journal.get("unchecked"):
+            # a Go back with nobody signed in: no one is there to confirm a trial, and arming one would put the
+            # version being left back at the third start. Start no trial, and end any pending one, also when the
+            # version being left brought no session files of its own.
+            trial.drop_trial(cfg)
+        elif ok and (session_step or signed_out):        # an update, and a Go back just the same
+            if trial.can_confirm(cfg):
                 # armed before the commit: a cut from here on either finishes with it or goes back and ends it
                 # point 3: the boot id and journal cursor at arming, so the start in which the update was
                 # installed is judged from the cursor on (the sign-in from before the update is not an attempt)
@@ -136,9 +143,12 @@ def _carry_out(cfg: Config, journal: dict, desired: dict, session_step, hooks, h
                     cursor = None
                     status.add_history(cfg, "the boot guard could not read the boot id or the journal at "
                                             "arming, so this start counts", None, None)
-                session.installed_boot_guard(cfg, txn, hooks.desktop(cfg), current_from=journal.get("from"),
-                                             boot=boot_id, after=cursor)
+                trial.installed_boot_guard(cfg, txn, None if signed_out else hooks.desktop(cfg),
+                                           current_from=journal.get("from"), boot=boot_id, after=cursor,
+                                           signed_out=bool(signed_out))
                 at("armed")
+            elif signed_out:
+                ok, why = False, "a sign-in could not be seen to work"
             else:        # said in the journal and done with the commit: a cut before that keeps any earlier trial
                 journal["no_trial"] = True
     except OSError as exc:
@@ -159,14 +169,6 @@ def _carry_out(cfg: Config, journal: dict, desired: dict, session_step, hooks, h
     finish(cfg, journal)
 
 
-def earlier(cfg: Config, txn: str) -> tuple:
-    """(files outside the version folders, session step) that put back what the change `txn` replaced."""
-    saved = cfg.state_dir / "undo" / txn
-    record = files.read_json(saved / "outside.json", {})
-    desired = {rel: (saved / "files" / rel if existed else None) for rel, existed in record.items()}
-    return desired, session.Restore(cfg, saved) if (saved / "session.json").is_file() else None
-
-
 def _record(cfg: Config, journal: dict, result: str) -> None:
     if not any(h.get("txn") == journal["txn"] for h in status.history(cfg)):
         status.add_history(cfg, result, journal["from_version"],
@@ -178,9 +180,9 @@ def finish(cfg: Config, journal: dict) -> None:
     at("installed")
     _record(cfg, journal, journal["result"])
     if journal.get("disarm"):     # part of the commit: going back over the only untried change ends its trial
-        session.disarm(cfg, journal["disarm"])
+        trial.disarm(cfg, journal["disarm"])
     if journal.get("no_trial"):
-        session.drop_trial(cfg)
+        trial.drop_trial(cfg)
         # idempotent on the txn like _record: a cut after this line and before the journal is removed re-runs
         # finish() at the next start, and the line must not be written twice (tsk-xnavhn point 4)
         if not any(h.get("txn") == journal["txn"] and "cannot report a sign-in" in h.get("result", "")
@@ -211,7 +213,7 @@ def prune_undo(cfg: Config) -> None:
     for txn in guard.get("txns") or ([guard["txn"]] if guard.get("txn") else []):
         keep.add(txn)
     if installed.get("previous") and installed["previous"].get("undo"):
-        keep.add(installed["previous"]["undo"])
+        keep.update([installed["previous"]["undo"], *installed["previous"].get("undos", [])])
     folders = sorted((p.name for p in undo.iterdir() if p.is_dir()), key=lambda t: int(t) if t.isdigit() else 0)
     for txn in folders[:-KEEP_UNDO] if len(folders) > KEEP_UNDO else []:
         if txn not in keep:
@@ -221,7 +223,7 @@ def prune_undo(cfg: Config) -> None:
 def rollback(cfg: Config, journal: dict, result: str, hooks) -> None:
     """Every step is tried, whatever the others did. The journal stays until all of them are done, so the next start
     or the next try does the rest."""
-    undo = cfg.state_dir / "undo" / journal["txn"]
+    folder = cfg.state_dir / "undo" / journal["txn"]
     failed, broken = [], []
 
     def step(what: str, action, *args) -> None:
@@ -235,13 +237,12 @@ def rollback(cfg: Config, journal: dict, result: str, hooks) -> None:
     # first what needs no room and matters most: the running version
     step("the running version", layout.point_current, cfg, journal["from"])
     for rel, existed in journal["outside"].items():
-        step(rel, _put, cfg, rel, undo / "files" / rel if existed else None)
+        step(rel, _put, cfg, rel, folder / "files" / rel if existed else None)
     if journal["session"]:
         step("the package install", hooks.repair)   # dpkg --configure -a when the package step was cut off
-        before = len(failed)
-        step("the session files", session.restore_tree, cfg, undo)
-        if len(failed) == before:
-            step("the sign-in trial", session.disarm, cfg, journal["txn"])
+        step("the session files", session.restore_tree, cfg, folder)
+    if not failed:       # also for a trial armed by an update with no session package
+        step("the sign-in trial", trial.disarm, cfg, journal["txn"])
     step("the folders", unadopt_first, cfg)
     if failed:
         raise UpdateError(f"Going back did not finish ({failed[0][:200]}). It is tried again at the next start or the "
@@ -270,7 +271,7 @@ def recover(cfg: Config, hooks) -> None:
         finish(cfg, journal)
     elif journal.get("unchecked"):
         # nobody signed in was asked for a Go back, so a cut is no reason to return to the version being left
-        desired, session_step = earlier(cfg, journal["unchecked"])
+        desired, session_step = undo.earlier(cfg, journal["unchecked"])
         _carry_out(cfg, journal, desired, session_step, hooks, lambda c: (True, ""))
     else:
         rollback(cfg, journal, "recovered after an interruption", hooks)

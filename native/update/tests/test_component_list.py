@@ -26,6 +26,7 @@ def hooks(cfg):
     """The program's own hooks; only what would touch this machine is replaced."""
     made = cli.hooks(cfg)
     made.health, made.lost = (lambda c: (True, "")), (lambda c, step: [])
+    made.out = lambda c: False          # the stand-in health is a running desktop
     return made
 
 

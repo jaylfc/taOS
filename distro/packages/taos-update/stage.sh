@@ -10,4 +10,5 @@ install -m 0644 native/update/trusted_root.json "$lib/"
 install -m 0755 native/update/bin/taos-desktop-update native/update/bin/owns-seat "$lib/"
 install -m 0644 native/update/polkit/org.taos.update.policy "$stage/usr/share/polkit-1/actions/"
 install -m 0644 native/update/polkit/49-taos-update.rules "$stage/usr/share/polkit-1/rules.d/"
-install -m 0644 native/update/systemd/taos-update-recover.service "$stage/usr/lib/systemd/system/"
+install -m 0644 native/update/systemd/taos-update-recover.service native/update/systemd/taos-update-trial.service \
+    "$stage/usr/lib/systemd/system/"

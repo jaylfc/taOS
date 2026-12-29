@@ -24,6 +24,8 @@ is never offered or installed. There is no unsigned install.
 | `restart.py`, `prove.py` | restart only the shell pieces and check them; try local pieces and the login screen first |
 | `session.py`, `repair.py`, `components.py` | the session package (dpkg's `/opt/taos/kwin`) and the component list |
 | `signins.py` | which starts count as a failed sign-in: reading greetd's own log lines and the judgement on them |
+| `trial.py`, `unattended.py` | the sign-in trial (armed at the switch, judged at boot); the watch on the first sign-in |
+| `signedout.py`, `undo.py` | an install with nobody signed in; what Go back reads out of the undo folders |
 | `caller.py`, `cli.py`, `polkit/`, `systemd/` | who may call, the verbs, the recovery unit |
 
 ## What is restarted
@@ -64,6 +66,47 @@ only pieces that are new since that list, so one they removed stays removed.
 The login screen (`/opt/taos/greeter`) is not part of a version but loads `/opt/taos/qt`. Its `--demo` is run
 offscreen against the new Qt, as `nobody` in a folder only `nobody` can write, for 5 seconds; if it ends or logs a Qt error nothing is changed.
 
+## With nobody signed in
+`install` works with only the login screen running (`sudo /usr/lib/taos/update/taos-desktop-update install <commit>`).
+Signed out means no shell piece that stays running is running for anybody (one-shot pieces do not count).
+**Refused before the download:** asked through `pkexec` (an account without root on the command line: the message says
+what to run; the polkit rule is the same as before); the first update of a computer (nothing shows what its desktop
+runs); and sign-in files that cannot report a sign-in when no new session package comes with the update.
+**Before the switch:** the login screen and every program in the new `shell/bin` and `apps/bin` are started offscreen
+as `nobody` against the new version's own Qt. **After it,** the login screen is tried again on the files in place and
+the two shell scripts of the session package are parsed; a failure goes back at once. The running login screen is left
+alone: `greeter-native` resolves `/opt/taos/qt` at every start, so the next one uses the new files, the one running has
+its libraries loaded, and `prune` keeps a version folder some process has mapped. Restarting greetd would take the
+login screen away from a person typing at it.
+**The trial.** Every signed-out install goes on trial, with or without a new session package. Nobody is named: any
+person's sign-in can confirm it. State and history say "Installed. It starts at the next sign-in.", later "It started
+at the sign-in." or "It did not start at the sign-in, so the desktop went back to what you had."
+| When | What happens |
+|---|---|
+| a person's greetd session opens and the desktop starts | the proof file: confirmed, the trial ends |
+| that session ends with no proof | `taos-update-trial.service` puts the earlier version back at once |
+| the login screen exits without a session and none opens again within a minute, or it exits three times in two minutes (not while the computer is going down) | the same |
+| the next start, after a session with no proof | the boot unit puts it back, first start |
+| the next start, the login screen up for ten minutes and nobody tried | not counted (the tenth start still ends it) |
+| any other start | counted; the third puts it back |
+| power cut before the commit | `recover` goes back; after the commit the trial simply goes on |
+
+A second update before any sign-in keeps the way back to the version somebody did sign in to, both for the trial and
+for "Go back" (`previous.undos` in `installed.json` lists the changes in between; the oldest saved copy wins). The
+watch follows greetd's lines (`journalctl -f`, from the arming on) and runs only while `unconfirmed.json` exists; it
+counts only a session it saw open. A signed-in update is not watched and keeps its three starts.
+
+**Limit: the proof is the session start, not each piece.** A new version whose top bar (or any other single piece)
+stops at once is **kept**: the sign-in is confirmed as soon as the supervisors are started. The supervisor restarts
+the piece (after 1, 2 and 5 s, then every 30 s), gives up after 10 failures in 5 minutes and tries again 5 minutes
+later. It then sends "A part of the desktop stopped" with `notify-send`, which no taOS package installs: on a computer
+set up by `distro/setup.sh` **the person sees no message**, the piece is just missing. "Go back" is the way out
+(Settings > Software update, or `sudo /usr/lib/taos/update/taos-desktop-update back`). A session program that is
+broken does go back.
+
+A login screen that dies at once can use up greetd's restarts (five in 30 s) before the way back is over. The
+watcher then clears that and starts greetd again, only if systemd had given up on it.
+
 ## Who may call
 
 `pkexec taos-desktop-update install <commit>` and `... back`: no password for a member of `sudo` whose session
@@ -97,10 +140,10 @@ or the next try, does the rest. Each finished switch keeps the last three undo f
 the folder a cut left half done still has what it needs and the rest do not pile up. "Go back" pressed again after a
 cut that already finished the go back says it is back on the earlier version, not that there is no earlier version.
 
-"Go back" goes one version. With nobody signed in (no shell piece that the earlier version has is running; one-shot
+"Go back" goes one version (after updates nobody signed in to, to the last one somebody did). With nobody signed in (no shell piece that the earlier version has is running; one-shot
 pieces do not count) there is nothing to restart or check: it switches anyway, also over ssh as root, says "Nobody was
 signed in, so it starts at the next sign-in", and a cut in the middle is finished, not undone. A signed-out Go back
-starts no trial and ends a pending one. An update still needs a running desktop.
+starts no trial and ends a pending one. An update with nobody signed in is described above.
 A running piece that the version being started has no program for is left running and not waited for, in either
 direction; it ends at sign-out. An install refuses, before the switch, when such a piece is still in the new
 component list: the update would otherwise pass with a piece the person still expects to run and cannot restart. A

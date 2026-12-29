@@ -1,0 +1,12 @@
+[Unit]
+Description=Watch the first sign-in after a taOS desktop update made with nobody signed in
+After=taos-update-recover.service
+ConditionPathExists=/var/lib/taos-update/unconfirmed.json
+
+[Service]
+ExecStart=/usr/lib/taos/update/taos-desktop-update watch
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
