@@ -14,6 +14,7 @@ export function ListRow({ list, selected, onSelect, onDelete }: {
     { label: "Delete list", action: onDelete },
   ]);
   return (
+    <>
     <li
       {...menu.bind}
       role="option"
@@ -32,7 +33,9 @@ export function ListRow({ list, selected, onSelect, onDelete }: {
       >
         ×
       </button>
-      {menu.node}
     </li>
+    {/* beside the row, not in it: a click in the menu must not choose the list */}
+    {menu.node}
+    </>
   );
 }

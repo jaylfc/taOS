@@ -1,3 +1,4 @@
+import { MoreHorizontal } from "lucide-react";
 import { useMenu } from "@/components/look";
 import type { ProjectTask } from "@/lib/projects";
 
@@ -17,6 +18,8 @@ export function TaskRow({ task: t, onClaim, canClaim, onRelease, onClose }: {
     ...(onClose ? [{ label: "Close", action: onClose }] : []),
     ...(navigator.clipboard ? [{ label: "Copy card number", action: () => void navigator.clipboard.writeText(t.id) }] : []),
   ]);
+  // with no button to focus, the keyboard cannot reach the menu: give it one
+  const bare = !(onClaim && canClaim) && !onRelease && !onClose && !!navigator.clipboard;
   return (
     <li {...menu.bind} className="flex min-h-14 flex-col gap-2 py-2.5 md:flex-row md:items-center md:justify-between md:gap-4">
       {menu.node}
@@ -35,6 +38,17 @@ export function TaskRow({ task: t, onClaim, canClaim, onRelease, onClose }: {
         {onRelease && <button type="button" onClick={onRelease} className={PILL}>Release</button>}
         {onClose && (
           <button type="button" onClick={onClose} className={`${PILL} !bg-accent text-on-accent`}>Close</button>
+        )}
+        {bare && (
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-label={`Actions for ${t.title}`}
+            onClick={menu.bind.onContextMenu}
+            className="flex size-8 items-center justify-center rounded-full bg-shell-surface-active max-md:size-11"
+          >
+            <MoreHorizontal aria-hidden="true" size={16} />
+          </button>
         )}
       </div>
     </li>

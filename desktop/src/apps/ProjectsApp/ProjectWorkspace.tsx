@@ -37,7 +37,7 @@ export function ProjectWorkspace({ project, onChanged, initialTab, filePath, dec
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const { userName, membersKnown, reloadMembers, currentUserId, authResolved, members, elements, setElements, memberLabel, memberOptions } = useWorkspaceData(
     project.id,
-    (el) => { setTab(defaultTabForType(el.type)); },
+    (el) => { setActiveElementId(el.id); setTab(defaultTabForType(el.type)); },
   );
   // The deep-linked document (from a notification target). Threaded into the
   // Files tab so a review link lands on the right document.

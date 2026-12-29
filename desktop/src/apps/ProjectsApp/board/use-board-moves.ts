@@ -42,14 +42,16 @@ export function useBoardMoves({ projectId, currentUserId, tasks, refresh, viewMo
         }
       } catch (err) {
         console.error("DnD call failed", err);
-        // part of a move may have been saved: only the server knows the true state
-        fail(`Could not move "${task.title}". The board shows what was saved.`);
+        // part of a move may have been saved: only the server knows the true state,
+        // and the reload asked for here may fail too
+        fail(`Could not move "${task.title}". Part of the move may have been saved.`);
         refresh();
         return;
       }
     }
-    const moved = tasks.find(t => t.id === taskId);
-    if (moved) announce(`Moved ${moved.title} to ${COLUMN_NAME[columnStatus]}`);
+    // the live stream may be down: do not wait for its event
+    refresh();
+    announce(`Moved ${task.title} to ${COLUMN_NAME[columnStatus]}`);
   };
 
   return dispatchDnd;

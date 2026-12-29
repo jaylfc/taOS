@@ -36,9 +36,11 @@ const BASE: Record<string, Answer> = {
   "/api/projects/bakery/tasks/t1/relationships?direction=from": { items: [] },
   "/api/projects/bakery/tasks/t1/relationships?direction=to": { items: [] },
   "/api/projects/bakery/files": [{ name: "Price list.pdf", path: "Price list.pdf", is_dir: false, size: 10, modified: 100 }],
-  "/api/decisions?status=pending": { items: [{ id: "d1", project_id: "bakery", from_agent: "baker", question: "Take orders from Monday?", status: "pending", options: [], created_at: 1 }] },
+  "/api/decisions?status=pending&limit=500": { items: [{ id: "d1", project_id: "bakery", from_agent: "baker", question: "Take orders from Monday?", status: "pending", options: [], created_at: 1 }] },
 };
 
+/** The live streams the app opened, to send it an event. */
+export const streams: { onmessage: ((e: { data: string }) => void) | null }[] = [];
 export function stub(over: Record<string, Answer> = {}) {
   const table: Record<string, Answer> = { ...BASE, ...over };
   const calls: { url: string; method: string }[] = [];
@@ -54,7 +56,12 @@ export function stub(over: Record<string, Answer> = {}) {
     return new Response(JSON.stringify(body), { status: 200 });
   });
   vi.stubGlobal("fetch", mock);
-  vi.stubGlobal("EventSource", class { close() {} });
+  streams.length = 0;
+  vi.stubGlobal("EventSource", class {
+    onmessage: ((e: { data: string }) => void) | null = null;
+    constructor() { streams.push(this); }
+    close() {}
+  });
   return { table, calls };
 }
 

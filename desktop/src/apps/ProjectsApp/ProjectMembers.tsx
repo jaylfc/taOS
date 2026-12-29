@@ -56,8 +56,13 @@ export function ProjectMembers({ project, onChanged, invite = false, onInviteSho
     return m.member_id;
   };
 
+  // after an action: a read that fails keeps the roster that was there
+  const [stale, setStale] = useState(false);
   const refresh = () => {
-    projectsApi.members.list(project.id).then(setMembers).catch(() => setMembers([]));
+    projectsApi.members
+      .list(project.id)
+      .then((rows) => { setMembers(rows); setStale(false); })
+      .catch(() => setStale(true));
     reloadExternalRegistry();
   };
 
@@ -198,6 +203,7 @@ export function ProjectMembers({ project, onChanged, invite = false, onInviteSho
         </span>
       </div>
       {failed && <p role="alert" className={`${ERROR} mb-2`}>{failed}</p>}
+      {stale && <p role="alert" className={`${ERROR} mb-2`}>Could not reload the members.</p>}
       <ul className={LIST} aria-label="Project members">
         {mainMembers.map((m) => {
           const { label, emoji, hint } = formatMemberLabel(m.member_id, byId);

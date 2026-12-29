@@ -41,7 +41,7 @@ export function CreateProjectDialog({
   const box = useRef<HTMLDivElement>(null);
   useFocusTrap(box, true);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.isComposing) onClose(); };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);

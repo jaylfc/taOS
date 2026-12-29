@@ -28,7 +28,7 @@ export function ProjectTabs({ active, onSelect, phone }: { active: Tab; onSelect
   const shown = MORE.includes(active) ? [...MAIN, active] : MAIN;
   return (
     <div className="flex min-w-0 items-center gap-2">
-      <PillTabs id="workspace" label="Project" tabs={shown.map(entry)} active={active} onSelect={select} className="min-w-0" />
+      <PillTabs id="workspace" label="Project" tabs={shown.map(entry)} active={active} onSelect={select} className="min-w-0 shrink" />
       <button
         type="button"
         aria-haspopup="menu"

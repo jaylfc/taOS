@@ -39,7 +39,7 @@ export function ProjectsApp({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [loading, setLoading] = useState(true);
   const isMobile = useIsMobile();
-  const decisions = usePendingDecisions();
+  const decisions = usePendingDecisions(loading ? null : projects.map((p) => p.id));
   const waiting: Record<string, number> = {};
   for (const d of decisions.items ?? []) if (d.project_id) waiting[d.project_id] = (waiting[d.project_id] ?? 0) + 1;
 

@@ -11,6 +11,7 @@ Object.assign(MockEventSourceCtor, { CONNECTING: 0, OPEN: 1, CLOSED: 2 });
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  localStorage.clear(); // the board remembers its view per project
   vi.spyOn(projectsApi.tasks, "list").mockResolvedValue([]);
   vi.spyOn(projectsApi.elements, "list").mockResolvedValue([]);
   const realSubscribe = projectsApi.subscribeEvents;
@@ -51,8 +52,13 @@ describe("ProjectBoard", () => {
 
   it("toggles between Lanes and Kanban modes", async () => {
     render(<ProjectBoard projectId="p1" currentUserId="u1" />);
-    fireEvent.click(await screen.findByRole("tab", { name: /Columns/ }));
+    // Columns is the first view: go to People, then back
+    fireEvent.click(await screen.findByRole("tab", { name: /People/ }));
+    expect(screen.getByRole("tab", { name: /People/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("region", { name: /Ready/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /Columns/ }));
     expect(screen.getByRole("tab", { name: /Columns/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("region", { name: /Ready/ })).toBeInTheDocument();
   });
 
   it("renders a Quarantined column with quarantined tasks in Kanban mode", async () => {

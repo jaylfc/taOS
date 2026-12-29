@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useFocusTrap } from "@/hooks/use-focus-trap";
 
 export interface TaskCreatePayload {
   title: string;
@@ -26,14 +27,24 @@ export function TaskCreateSheet({ open, onClose, onSubmit }: Props) {
     }
   }, [open]);
 
-  // Escape closes, and the focus goes back to what opened the sheet
+  // Tab stays in the sheet, and the focus goes back to what opened it
+  const form = useRef<HTMLFormElement>(null);
+  useFocusTrap(form, open);
+  // controls turned off while the card is made would leave the focus outside
+  useEffect(() => {
+    if (submitting) form.current?.focus();
+  }, [submitting]);
+
+  // Escape closes, except while the card is being made: a refusal must be seen
+  const now = useRef({ submitting, onClose });
+  now.current = { submitting, onClose };
   useEffect(() => {
     if (!open) return;
-    const from = document.activeElement as HTMLElement | null;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.isComposing && !now.current.submitting) now.current.onClose();
+    };
     document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("keydown", onKey); from?.focus(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => document.removeEventListener("keydown", onKey);
   }, [open]);
 
   if (!open) return null;
@@ -69,8 +80,10 @@ export function TaskCreateSheet({ open, onClose, onSubmit }: Props) {
         disabled={submitting}
       />
       <form
+        ref={form}
+        tabIndex={-1}
         onSubmit={submit}
-        className="relative z-10 w-full rounded-t-3xl bg-shell-bg p-5 text-shell-text shadow-2xl ring-1 ring-shell-border-strong md:max-w-md md:rounded-3xl"
+        className="relative z-10 outline-none w-full rounded-t-3xl bg-shell-bg p-5 text-shell-text shadow-2xl ring-1 ring-shell-border-strong md:max-w-md md:rounded-3xl"
         style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 1rem)" }}
       >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-shell-border-strong md:hidden" />
