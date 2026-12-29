@@ -19,7 +19,7 @@ export function PermissionsStep({ w }: { w: DeployWizardState }) {
                   type="checkbox"
                   checked={canReadUserMemory}
                   onChange={(e) => setCanReadUserMemory(e.target.checked)}
-                  className="mt-0.5 accent-accent"
+                  className="mt-0.5 size-5 shrink-0 accent-accent"
                   aria-describedby="agent-user-memory-desc"
                 />
                 <div className="flex-1">

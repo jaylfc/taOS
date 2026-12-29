@@ -1,4 +1,4 @@
-import { Button } from "@/components/ui";
+import { PillButton } from "@/components/look";
 import { ModelPickerFlow } from "@/components/ModelPickerFlow";
 import { ModelHostBadge } from "../DeployWizard.modelBadges";
 import type { DeployWizardState } from "./use-deploy-wizard";
@@ -21,12 +21,9 @@ export function ModelStep({ w }: { w: DeployWizardState }) {
                       </div>
                       <div className="text-xs text-shell-text-tertiary mt-0.5">{selectedModel}</div>
                     </div>
-                    <button
-                      onClick={() => setSelectedModel("")}
-                      className="text-xs text-shell-text-tertiary hover:text-shell-text shrink-0 mt-0.5 transition-colors"
-                    >
+                    <PillButton onClick={() => setSelectedModel("")} className="shrink-0">
                       Change
-                    </button>
+                    </PillButton>
                   </div>
                 </div>
               ) : (
@@ -40,14 +37,12 @@ export function ModelStep({ w }: { w: DeployWizardState }) {
                           You haven't added a provider yet, models appear here once a provider is configured.
                         </p>
                       </div>
-                      <Button
-                        variant="ghost"
-                        size="sm"
+                      <PillButton
                         onClick={openProvidersApp}
-                        className="shrink-0 text-xs h-auto py-0.5 px-2 text-[var(--color-shell-hue-orange)] hover:text-[var(--color-shell-hue-orange)]"
+                        className="shrink-0"
                       >
                         Add Provider
-                      </Button>
+                      </PillButton>
                     </div>
                   )}
                   <ModelPickerFlow

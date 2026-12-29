@@ -1,3 +1,4 @@
+import { FIELD } from "../look";
 import { useState, useEffect } from "react";
 import { Dialog } from "@/components/look";
 import { projectsApi } from "@/lib/projects";
@@ -173,7 +174,7 @@ export function InviteExternalAgentPicker({
               value={alias}
               onChange={(e) => setAlias(e.target.value)}
               placeholder="e.g. Scout"
-              className="w-full mt-1 px-2 py-1 bg-shell-surface-active rounded"
+              className={`${FIELD} mt-1`}
               aria-label="Agent name or alias"
             />
           </label>
@@ -185,7 +186,7 @@ export function InviteExternalAgentPicker({
               <select
                 value={selected}
                 onChange={(e) => setSelected(e.target.value)}
-                className="w-full mt-1 px-2 py-1 bg-shell-surface-active rounded"
+                className={`${FIELD} mt-1`}
                 aria-label="Project to invite into"
               >
                 <option value="">None, available in chat, assign to projects later</option>

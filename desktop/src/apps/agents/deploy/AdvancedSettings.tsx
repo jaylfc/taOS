@@ -1,5 +1,5 @@
+import { FIELD, HEADING } from "../look";
 import { ChevronRight } from "lucide-react";
-import { Label } from "@/components/ui";
 import { MEMORY_STEPS_MB } from "../constants";
 import type { DeployWizardState } from "./use-deploy-wizard";
 
@@ -21,7 +21,7 @@ export function AdvancedSettings({ w }: { w: DeployWizardState }) {
                     }
                     setShowAdvanced(v => !v);
                   }}
-                  className="flex items-center gap-1.5 text-xs text-shell-text-tertiary hover:text-shell-text transition-colors"
+                  className="flex min-h-9 items-center gap-1.5 rounded-full px-2 text-[13px] font-semibold text-shell-text/70 outline-none hover:text-shell-text focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11"
                   aria-expanded={showAdvanced}
                   aria-controls="agent-advanced-settings"
                 >
@@ -30,15 +30,15 @@ export function AdvancedSettings({ w }: { w: DeployWizardState }) {
                 </button>
                 <div
                   id="agent-advanced-settings"
-                  className={`mt-3 space-y-3 px-4 py-3 rounded-lg bg-shell-bg-deep border border-shell-border ${showAdvanced ? "" : "hidden"}`}
+                  className={`mt-3 space-y-3 rounded-[20px] bg-shell-surface px-4 py-3 ${showAdvanced ? "" : "hidden"}`}
                 >
                     <div>
-                      <Label htmlFor="agent-memory-adv" className="mb-1.5 block">Memory</Label>
+                      <label htmlFor="agent-memory-adv" className={`${HEADING} mb-1.5 block`}>Memory</label>
                       <select
                         id="agent-memory-adv"
                         value={memory}
                         onChange={e => setMemory(e.target.value)}
-                        className="flex h-9 w-full rounded-lg border border-shell-border bg-shell-bg-deep px-3 py-1 text-sm text-shell-text focus-visible:outline-none focus-visible:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent/20 transition-colors"
+                        className={FIELD}
                       >
                         <option value="">Unlimited (default)</option>
                         {MEMORY_STEPS_MB
@@ -52,12 +52,12 @@ export function AdvancedSettings({ w }: { w: DeployWizardState }) {
                       </select>
                     </div>
                     <div>
-                      <Label htmlFor="agent-cpus-adv" className="mb-1.5 block">CPU Cores</Label>
+                      <label htmlFor="agent-cpus-adv" className={`${HEADING} mb-1.5 block`}>CPU Cores</label>
                       <select
                         id="agent-cpus-adv"
                         value={cpus}
                         onChange={e => setCpus(e.target.value)}
-                        className="flex h-9 w-full rounded-lg border border-shell-border bg-shell-bg-deep px-3 py-1 text-sm text-shell-text focus-visible:outline-none focus-visible:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent/20 transition-colors"
+                        className={FIELD}
                       >
                         <option value="">Unlimited (default)</option>
                         {Array.from({ length: systemCpuCores ?? 4 }, (_, i) => i + 1).map(n => (

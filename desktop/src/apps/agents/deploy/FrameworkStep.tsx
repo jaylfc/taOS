@@ -93,7 +93,7 @@ export function FrameworkStep({ w }: { w: DeployWizardState }) {
                               target="_blank"
                               rel="noopener noreferrer"
                               onClick={(e) => e.stopPropagation()}
-                              className="inline-block mt-1 text-xs text-accent/70 hover:text-accent underline"
+                              className="inline-block mt-1 text-[13px] font-semibold text-accent-strong"
                             >
                               Tracking issue →
                             </a>
@@ -108,7 +108,7 @@ export function FrameworkStep({ w }: { w: DeployWizardState }) {
                 <div className="flex flex-col gap-2 mt-3">
                   <label
                     htmlFor="experimental-acknowledge"
-                    className="flex items-center gap-2 cursor-pointer select-none"
+                    className="flex min-h-11 cursor-pointer select-none items-center gap-2"
                   >
                     <input
                       id="experimental-acknowledge"
@@ -126,7 +126,7 @@ export function FrameworkStep({ w }: { w: DeployWizardState }) {
                             setSelectedFramework("");
                         }
                       }}
-                      className="accent-accent"
+                      className="size-5 shrink-0 accent-accent"
                     />
                     <span className="text-xs text-shell-text-secondary">
                       I understand, enable experimental frameworks
@@ -134,7 +134,7 @@ export function FrameworkStep({ w }: { w: DeployWizardState }) {
                   </label>
                   <label
                     htmlFor="dev-mode-toggle"
-                    className="flex items-center gap-2 cursor-pointer select-none"
+                    className="flex min-h-11 cursor-pointer select-none items-center gap-2"
                   >
                     <input
                       id="dev-mode-toggle"
@@ -151,7 +151,7 @@ export function FrameworkStep({ w }: { w: DeployWizardState }) {
                           /* localStorage unavailable */
                         }
                       }}
-                      className="accent-accent"
+                      className="size-5 shrink-0 accent-accent"
                     />
                     <span className="text-xs text-shell-text-tertiary">
                       Developer mode (skip experimental click-through)

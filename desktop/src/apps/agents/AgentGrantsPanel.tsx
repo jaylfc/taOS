@@ -210,10 +210,10 @@ export function AgentGrantsPanel({
                 <section
                   key={group.key}
                   aria-label={`Grants on ${group.label}`}
-                  className="rounded-md border border-shell-border p-3"
+                  className="rounded-[20px] bg-shell-surface p-3"
                 >
                   <div className="flex items-center justify-between mb-2 gap-2">
-                    <h3 className="text-xs font-medium uppercase tracking-wide text-shell-text-secondary truncate">
+                    <h3 className="truncate text-[13px] font-semibold text-shell-text/70">
                       {group.label}
                     </h3>
                     {!group.isGlobal && (

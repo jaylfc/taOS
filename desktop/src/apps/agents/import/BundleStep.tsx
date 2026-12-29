@@ -61,7 +61,7 @@ export function BundleStep({ bundle, setBundle }: { bundle: File | null; setBund
                   href={HERMES_DOCS_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs text-accent-strong hover:underline"
+                  className="inline-flex items-center gap-1 text-[13px] font-semibold text-accent-strong"
                 >
                   Learn more
                   <ExternalLink size={12} />
@@ -89,7 +89,7 @@ export function BundleStep({ bundle, setBundle }: { bundle: File | null; setBund
                   setDragging(false);
                   handleFiles(e.dataTransfer.files);
                 }}
-                className={`flex flex-col items-center justify-center gap-2 px-4 py-8 rounded-lg border border-dashed text-center cursor-pointer transition-colors ${
+                className={`flex flex-col items-center justify-center gap-2 px-4 py-8 rounded-[20px] border border-dashed text-center cursor-pointer transition-colors ${
                   dragging
                     ? "border-accent bg-accent/10"
                     : "border-shell-border-strong bg-shell-bg-deep hover:bg-shell-surface-active"

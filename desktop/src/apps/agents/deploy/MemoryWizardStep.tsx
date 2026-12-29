@@ -143,14 +143,14 @@ export function MemoryWizardStep(props: MemoryWizardStepProps) {
               <button
                 type="button"
                 onClick={() => setMemoryPickerMode("picker")}
-                className="text-xs text-accent hover:underline"
+                className="inline-flex min-h-9 items-center rounded-full px-2 text-[13px] font-semibold text-accent-strong outline-none hover:bg-shell-surface-active focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11"
               >
                 Download now
               </button>
               <button
                 type="button"
                 onClick={() => setMemoryPlugin(null)}
-                className="text-xs text-shell-text-tertiary hover:text-shell-text"
+                className="inline-flex min-h-9 items-center rounded-full px-2 text-[13px] font-semibold text-accent-strong outline-none hover:bg-shell-surface-active focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11"
               >
                 Skip memory for this agent
               </button>
@@ -173,14 +173,14 @@ export function MemoryWizardStep(props: MemoryWizardStepProps) {
             <button
               type="button"
               onClick={() => setMemoryPickerMode("picker")}
-              className="text-xs text-accent hover:underline"
+              className="inline-flex min-h-9 items-center rounded-full px-2 text-[13px] font-semibold text-accent-strong outline-none hover:bg-shell-surface-active focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11"
             >
               Change
             </button>
             <button
               type="button"
               onClick={() => setMemoryPlugin(null)}
-              className="text-xs text-shell-text-tertiary hover:text-shell-text"
+              className="inline-flex min-h-9 items-center rounded-full px-2 text-[13px] font-semibold text-accent-strong outline-none hover:bg-shell-surface-active focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11"
             >
               Skip memory for this agent
             </button>
@@ -204,7 +204,7 @@ export function MemoryWizardStep(props: MemoryWizardStepProps) {
         <button
           type="button"
           onClick={() => setMemoryPlugin("taosmd")}
-          className="text-xs text-accent hover:underline"
+          className="inline-flex min-h-9 items-center rounded-full px-2 text-[13px] font-semibold text-accent-strong outline-none hover:bg-shell-surface-active focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11"
         >
           Enable memory
         </button>

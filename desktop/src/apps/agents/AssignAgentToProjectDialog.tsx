@@ -1,3 +1,4 @@
+import { FIELD, HEADING } from "./look";
 import { useEffect, useState } from "react";
 import { Dialog } from "@/components/look";
 import { projectsApi, type Project } from "@/lib/projects";
@@ -193,7 +194,7 @@ export function AssignAgentToProjectDialog({
                 <select
                   value={selectedProjectId}
                   onChange={(e) => setSelectedProjectId(e.target.value)}
-                  className="w-full mt-1 px-2 py-1 bg-shell-surface-active rounded"
+                  className={`${FIELD} mt-1`}
                   aria-label="Target project"
                 >
                   {projects.map((p) => (
@@ -205,12 +206,13 @@ export function AssignAgentToProjectDialog({
               )}
             </label>
 
-            <fieldset className="border border-shell-border p-2 rounded">
-              <legend className="text-xs px-1">Scopes</legend>
+            <fieldset className="m-0 rounded-[20px] border-0 bg-shell-surface px-4 py-2">
+              <legend className={`${HEADING} float-left w-full py-1`}>Scopes</legend>
               {SCOPE_PRESETS.map((s) => (
-                <label key={s.value} className="flex items-center gap-2 text-sm py-0.5">
+                <label key={s.value} className="flex min-h-11 items-center gap-2 text-sm">
                   <input
                     type="checkbox"
+                    className="size-5 shrink-0 accent-accent"
                     checked={scopes[s.value]}
                     disabled={s.disabled}
                     onChange={(e) => setScopes((prev) => ({ ...prev, [s.value]: e.target.checked }))}
@@ -222,9 +224,10 @@ export function AssignAgentToProjectDialog({
                   )}
                 </label>
               ))}
-              <label className="flex items-center gap-2 text-sm py-0.5 mt-1">
+              <label className="mt-1 flex min-h-11 items-center gap-2 text-sm">
                 <input
                   type="checkbox"
+                  className="size-5 shrink-0 accent-accent"
                   checked={isLead}
                   onChange={(e) => setIsLead(e.target.checked)}
                   aria-label="Make this agent the project lead"
@@ -242,9 +245,10 @@ export function AssignAgentToProjectDialog({
                 </p>
               )}
               {heldExtras.map((s) => (
-                <label key={s} className="flex items-center gap-2 text-sm py-0.5">
+                <label key={s} className="flex min-h-11 items-center gap-2 text-sm">
                   <input
                     type="checkbox"
+                    className="size-5 shrink-0 accent-accent"
                     checked
                     readOnly
                     disabled

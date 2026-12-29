@@ -1,5 +1,6 @@
+import { PillButton } from "@/components/look";
+import { FIELD, HEADING } from "../look";
 import { Plus } from "lucide-react";
-import { Button, Label } from "@/components/ui";
 import { ModelPickerModal } from "@/components/ModelPickerModal";
 import { FallbackModelRow } from "../DeployWizard.modelBadges";
 import type { DeployWizardState } from "./use-deploy-wizard";
@@ -10,14 +11,14 @@ export function FailureStep({ w }: { w: DeployWizardState }) {
             <div className="space-y-4">
               <span className="block text-xs text-shell-text-secondary mb-2">Worker Failure Policy</span>
               <div>
-                <Label htmlFor="agent-failure-policy" className="mb-1.5 block">
+                <label htmlFor="agent-failure-policy" className={`${HEADING} mb-1.5 block`}>
                   On worker failure
-                </Label>
+                </label>
                 <select
                   id="agent-failure-policy"
                   value={onWorkerFailure}
                   onChange={(e) => setOnWorkerFailure(e.target.value as typeof onWorkerFailure)}
-                  className="flex h-9 w-full rounded-lg border border-shell-border bg-shell-bg-deep px-3 py-1 text-sm text-shell-text focus-visible:outline-none focus-visible:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent/20 transition-colors"
+                  className={FIELD}
                   aria-describedby="agent-failure-policy-desc"
                 >
                   <option value="pause">Pause (wait for human to intervene)</option>
@@ -31,24 +32,22 @@ export function FailureStep({ w }: { w: DeployWizardState }) {
                 </p>
               </div>
               <div>
-                <Label className="mb-1.5 block">
+                <label className={`${HEADING} mb-1.5 block`}>
                   Fallback models{" "}
                   <span className="font-normal text-shell-text-tertiary">(optional, in priority order)</span>
-                </Label>
+                </label>
                 <div className="space-y-1.5">
                   {fallbackModels.filter(Boolean).map((m, i) => (
                     <FallbackModelRow key={i} models={models} modelId={m} index={i} modelsComplete={modelsComplete} onRemove={() => setFallbackModels(prev => prev.filter((_, j) => j !== i))} />
                   ))}
                   {modelsLoaded && models.filter(mo => mo.id !== selectedModel && !fallbackModels.includes(mo.id)).length > 0 && (
-                    <Button
-                      variant="outline"
-                      size="sm"
+                    <PillButton
                       onClick={() => setFallbackModelOpen(true)}
                       className="w-full"
                     >
                       <Plus size={13} />
                       Add fallback model
-                    </Button>
+                    </PillButton>
                   )}
                 </div>
                 <ModelPickerModal
@@ -68,14 +67,14 @@ export function FailureStep({ w }: { w: DeployWizardState }) {
                 <div className="space-y-3">
                   {kvQuantOptions.k.length > 1 && (
                     <div>
-                      <Label htmlFor="agent-kv-quant-k" className="mb-1.5 block">
+                      <label htmlFor="agent-kv-quant-k" className={`${HEADING} mb-1.5 block`}>
                         K cache bits
-                      </Label>
+                      </label>
                       <select
                         id="agent-kv-quant-k"
                         value={kvCacheQuantK}
                         onChange={(e) => setKvCacheQuantK(e.target.value)}
-                        className="flex h-9 w-full rounded-lg border border-shell-border bg-shell-bg-deep px-3 py-1 text-sm text-shell-text focus-visible:outline-none focus-visible:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent/20 transition-colors"
+                        className={FIELD}
                         aria-describedby="agent-kv-quant-k-desc"
                       >
                         {kvQuantOptions.k.map((opt) => (
@@ -89,14 +88,14 @@ export function FailureStep({ w }: { w: DeployWizardState }) {
                   )}
                   {kvQuantOptions.v.length > 1 && (
                     <div>
-                      <Label htmlFor="agent-kv-quant-v" className="mb-1.5 block">
+                      <label htmlFor="agent-kv-quant-v" className={`${HEADING} mb-1.5 block`}>
                         V cache bits
-                      </Label>
+                      </label>
                       <select
                         id="agent-kv-quant-v"
                         value={kvCacheQuantV}
                         onChange={(e) => setKvCacheQuantV(e.target.value)}
-                        className="flex h-9 w-full rounded-lg border border-shell-border bg-shell-bg-deep px-3 py-1 text-sm text-shell-text focus-visible:outline-none focus-visible:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent/20 transition-colors"
+                        className={FIELD}
                         aria-describedby="agent-kv-quant-v-desc"
                       >
                         {kvQuantOptions.v.map((opt) => (
@@ -110,9 +109,9 @@ export function FailureStep({ w }: { w: DeployWizardState }) {
                   )}
                   {kvQuantOptions.boundary && (
                     <div>
-                      <Label htmlFor="agent-kv-boundary-layers" className="mb-1.5 block">
+                      <label htmlFor="agent-kv-boundary-layers" className={`${HEADING} mb-1.5 block`}>
                         Boundary layers
-                      </Label>
+                      </label>
                       <input
                         id="agent-kv-boundary-layers"
                         type="number"
@@ -124,7 +123,7 @@ export function FailureStep({ w }: { w: DeployWizardState }) {
                           const v = Math.max(0, Math.min(4, parseInt(e.target.value, 10) || 0));
                           setKvCacheQuantBoundaryLayers(v);
                         }}
-                        className="flex h-9 w-full rounded-lg border border-shell-border bg-shell-bg-deep px-3 py-1 text-sm text-shell-text focus-visible:outline-none focus-visible:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent/20 transition-colors"
+                        className={FIELD}
                         aria-describedby="agent-kv-boundary-layers-desc"
                       />
                       <p id="agent-kv-boundary-layers-desc" className="mt-1 text-xs text-shell-text-tertiary">

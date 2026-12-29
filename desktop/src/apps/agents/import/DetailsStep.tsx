@@ -1,5 +1,7 @@
+import { PillButton } from "@/components/look";
+import { FIELD, HEADING } from "../look";
 import { Plus, X } from "lucide-react";
-import { Button, Card, Input, Label } from "@/components/ui";
+import { Card } from "@/components/ui";
 import { slugifyClient, isValidSlug, SLUG_REGEX } from "@/lib/slug";
 import { type SecretRow } from "../importBundle";
 
@@ -24,10 +26,10 @@ export function DetailsStep({
   return (
             <Card className="p-0 border-0 bg-transparent shadow-none space-y-4">
               <div>
-                <Label htmlFor="import-agent-name" className="mb-1.5 block">
+                <label htmlFor="import-agent-name" className={`${HEADING} mb-1.5 block`}>
                   Agent Name
-                </Label>
-                <Input
+                </label>
+                <input className={FIELD}
                   id="import-agent-name"
                   type="text"
                   value={name}
@@ -56,17 +58,17 @@ export function DetailsStep({
                             setCustomSlug(customSlug ?? derivedSlug);
                             setEditingSlug(true);
                           }}
-                          className="text-accent-strong hover:underline"
+                          className="inline-flex min-h-9 items-center rounded-full px-2 text-[13px] font-semibold text-accent-strong outline-none hover:bg-shell-surface-active focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11"
                         >
                           edit
                         </button>
                       </div>
                       {editingSlug && (
-                        <Input
+                        <input
                           value={customSlug ?? derivedSlug}
                           onChange={(e) => setCustomSlug(e.target.value)}
                           onBlur={() => setEditingSlug(false)}
-                          className="mt-1 text-sm"
+                          className={`${FIELD} mt-1`}
                           aria-label="Edit slug"
                           pattern={SLUG_REGEX.source}
                         />
@@ -82,11 +84,11 @@ export function DetailsStep({
               </div>
 
               <div>
-                <Label htmlFor="import-agent-model" className="mb-1.5 block">
+                <label htmlFor="import-agent-model" className={`${HEADING} mb-1.5 block`}>
                   Model
                   <span className="ml-1.5 font-normal text-shell-text-tertiary">(optional)</span>
-                </Label>
-                <Input
+                </label>
+                <input className={FIELD}
                   id="import-agent-model"
                   type="text"
                   value={model}
@@ -100,49 +102,47 @@ export function DetailsStep({
               </div>
 
               <div>
-                <Label className="mb-1.5 block">
+                <label className={`${HEADING} mb-1.5 block`}>
                   Secrets
                   <span className="ml-1.5 font-normal text-shell-text-tertiary">
                     (env vars required by the bundle)
                   </span>
-                </Label>
+                </label>
                 <div className="space-y-1.5">
                   {secrets.map((row, i) => (
                     <div key={i} className="flex items-center gap-2">
-                      <Input
+                      <input
                         value={row.key}
                         onChange={(e) => updateSecret(i, { key: e.target.value })}
                         placeholder="ENV_VAR_NAME"
-                        className="flex-1 text-sm font-mono"
+                        className={`${FIELD} flex-1 font-mono`}
                         aria-label={`Secret name ${i + 1}`}
                       />
-                      <Input
+                      <input
                         value={row.value}
                         onChange={(e) => updateSecret(i, { value: e.target.value })}
                         placeholder="value"
                         type="password"
-                        className="flex-1 text-sm"
+                        className={`${FIELD} flex-1`}
                         aria-label={`Secret value ${i + 1}`}
                       />
                       <button
                         type="button"
                         onClick={() => setSecrets((prev) => prev.filter((_, j) => j !== i))}
-                        className="text-shell-text-tertiary hover:text-[var(--color-shell-hue-red)] transition-colors shrink-0"
+                        className="flex size-9 shrink-0 items-center justify-center rounded-full text-shell-text/70 outline-none hover:text-shell-danger focus-visible:ring-2 focus-visible:ring-accent max-md:size-11"
                         aria-label={`Remove secret ${i + 1}`}
                       >
                         <X size={14} />
                       </button>
                     </div>
                   ))}
-                  <Button
-                    variant="outline"
-                    size="sm"
+                  <PillButton
                     onClick={() => setSecrets((prev) => [...prev, { key: "", value: "" }])}
                     className="w-full"
                   >
                     <Plus size={13} />
                     Add secret
-                  </Button>
+                  </PillButton>
                 </div>
               </div>
             </Card>

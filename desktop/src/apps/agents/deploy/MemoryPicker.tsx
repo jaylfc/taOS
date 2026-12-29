@@ -1,4 +1,5 @@
-import { Button, Label } from "@/components/ui";
+import { PillButton } from "@/components/look";
+import { Label } from "@/components/ui";
 import { MachineLabel } from "@/components/MachineLabel";
 import { MEMORY_TIER_INFO, bestMemoryTierForDevice } from "./memory-tiers";
 import type { MemoryWizardStepProps } from "./MemoryWizardStep";
@@ -101,20 +102,20 @@ export function MemoryPicker({
         <div className="space-y-2">
           {!memorySetupTaskId && (
             <>
-              <Button
-                size="sm"
+              <PillButton
+                variant="primary"
                 className="w-full"
                 onClick={handleSetup}
                 disabled={isRunning}
               >
                 Set up memory layer
-              </Button>
-              <label className="flex items-center gap-2 text-xs text-shell-text-secondary cursor-pointer">
+              </PillButton>
+              <label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs text-shell-text-secondary">
                 <input
                   type="checkbox"
                   checked={memorySkipModels}
                   onChange={e => setMemorySkipModels(e.target.checked)}
-                  className="rounded border-shell-border-strong bg-shell-bg-deep"
+                  className="size-5 shrink-0 accent-accent"
                 />
                 Skip model downloads (defer to first memory use)
               </label>
@@ -139,7 +140,7 @@ export function MemoryPicker({
       <button
         type="button"
         onClick={() => setMemoryPlugin(null)}
-        className="text-xs text-shell-text-tertiary hover:text-shell-text transition-colors"
+        className="inline-flex min-h-9 items-center rounded-full px-2 text-[13px] font-semibold text-accent-strong outline-none hover:bg-shell-surface-active focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11"
       >
         Skip memory for this agent
       </button>

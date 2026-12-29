@@ -16,3 +16,4 @@
 - Choosing a persona on a phone or in a narrow window shows the list across the full width and the preview as its own step. The persona picker, the Persona tab and Swap persona have the new look.
 - Permissions, Memory, Framework, the taOS agent pages and the Prefetch on boot switch use the new look.
 - Skills, Messages, Traces and Requests use the new look.
+- The deploy, import, assign and invite forms use the shared field, button and heading styles.

@@ -1,5 +1,6 @@
+import { FIELD, HEADING } from "../look";
 import { EmojiPickerField } from "@/components/EmojiPicker";
-import { Card, Input, Label } from "@/components/ui";
+import { Card } from "@/components/ui";
 import { slugifyClient, isValidSlug, SLUG_REGEX } from "@/lib/slug";
 import { COLORS } from "../constants";
 import type { DeployWizardState } from "./use-deploy-wizard";
@@ -9,10 +10,10 @@ export function NameStep({ w }: { w: DeployWizardState }) {
   return (
             <Card className="p-0 border-0 bg-transparent shadow-none space-y-4">
               <div>
-                <Label htmlFor="agent-name" className="mb-1.5 block">
+                <label htmlFor="agent-name" className={`${HEADING} mb-1.5 block`}>
                   Agent Name
-                </Label>
-                <Input
+                </label>
+                <input className={FIELD}
                   id="agent-name"
                   type="text"
                   value={name}
@@ -41,17 +42,17 @@ export function NameStep({ w }: { w: DeployWizardState }) {
                             setCustomSlug(customSlug ?? derivedSlug);
                             setEditingSlug(true);
                           }}
-                          className="text-accent hover:underline"
+                          className="inline-flex min-h-9 items-center rounded-full px-2 text-[13px] font-semibold text-accent-strong outline-none hover:bg-shell-surface-active focus-visible:ring-2 focus-visible:ring-accent max-md:min-h-11"
                         >
                           edit
                         </button>
                       </div>
                       {editingSlug && (
-                        <Input
+                        <input
                           value={customSlug ?? derivedSlug}
                           onChange={(e) => setCustomSlug(e.target.value)}
                           onBlur={() => setEditingSlug(false)}
-                          className="mt-1 text-sm"
+                          className={`${FIELD} mt-1`}
                           aria-label="Edit slug"
                           pattern={SLUG_REGEX.source}
                         />
@@ -66,7 +67,7 @@ export function NameStep({ w }: { w: DeployWizardState }) {
                 })()}
               </div>
               <div>
-                <Label className="mb-1.5 block">Color</Label>
+                <label className={`${HEADING} mb-1.5 block`}>Color</label>
                 <div className="flex gap-2" role="radiogroup" aria-label="Agent color">
                   {COLORS.map((c) => (
                     <button
@@ -84,13 +85,13 @@ export function NameStep({ w }: { w: DeployWizardState }) {
                 </div>
               </div>
               <div>
-                <Label htmlFor="agent-emoji" className="mb-1.5 block">
+                <label htmlFor="agent-emoji" className={`${HEADING} mb-1.5 block`}>
                   Emoji
                   <span className="ml-1.5 font-normal text-shell-text-tertiary">
                     (defaults to the framework icon)
                   </span>
-                </Label>
-                <Input
+                </label>
+                <input
                   id="agent-emoji"
                   type="text"
                   value={emoji}
@@ -99,7 +100,7 @@ export function NameStep({ w }: { w: DeployWizardState }) {
                   }}
                   placeholder={"\u{1F916}"}
                   aria-describedby="agent-emoji-desc"
-                  className="max-w-[8rem] text-lg"
+                  className={`${FIELD} !w-32`}
                 />
                 <p
                   id="agent-emoji-desc"
