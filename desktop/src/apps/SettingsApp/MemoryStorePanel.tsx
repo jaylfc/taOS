@@ -54,15 +54,16 @@ export function MemoryStorePanel() {
     try {
       const res = await fetch("/api/memory-store", { credentials: "include" });
       const body = await res.json().catch(() => null);
-      if (!mounted.current || !newest()) return;
-      if (!res.ok || !body || typeof body.converting !== "boolean") {
+      const usable = res.ok && typeof body?.converting === "boolean";
+      if (!mounted.current || !newest(usable)) return;
+      if (!usable) {
         setError("Could not load the memory store status.");
         return;
       }
       setError(null);
       setData(body as MemoryStoreData);
     } catch {
-      if (mounted.current) setError("Could not reach taOS.");
+      if (mounted.current && newest(false)) setError("Could not reach taOS.");
     }
   }, [take]);
 

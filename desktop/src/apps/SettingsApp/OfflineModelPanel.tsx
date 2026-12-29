@@ -36,13 +36,9 @@ export function OfflineModelPanel() {
         credentials: "include",
       });
       const body = await res.json().catch(() => null);
-      if (!mounted.current || !newest()) return null;
-      if (
-        !res.ok ||
-        !body ||
-        typeof body.available !== "boolean" ||
-        typeof body.enabled !== "boolean"
-      ) {
+      const usable = res.ok && typeof body?.available === "boolean" && typeof body.enabled === "boolean";
+      if (!mounted.current || !newest(usable)) return null;
+      if (!usable) {
         setError({ message: "Could not load offline model status.", unread: true });
         return null;
       }
@@ -55,7 +51,7 @@ export function OfflineModelPanel() {
       }
       return body as OfflineModelData;
     } catch {
-      if (mounted.current) setError({ message: "Could not reach taOS.", unread: true });
+      if (mounted.current && newest(false)) setError({ message: "Could not reach taOS.", unread: true });
       return null;
     }
   };
