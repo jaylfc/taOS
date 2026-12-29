@@ -622,6 +622,7 @@ export function ModelsApp({
             setAddDialogKind(null);
             void fetchProviders();
           }}
+          onChanged={() => void fetchProviders()}
           onClose={() => setAddDialogKind(null)}
         />
       )}

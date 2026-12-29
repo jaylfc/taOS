@@ -4,7 +4,7 @@ import { Button, Card, CardContent, Input, Label } from "@/components/ui";
 import { DialogShell } from "./DialogShell";
 import { CLOUD_PROVIDER_META } from "@/lib/cloud-providers";
 import { useIsMobile } from "@/hooks/use-is-mobile";
-import { addProviderWithKey, testProvider } from "./providerApi";
+import { addProviderWithKey, PartialSaveError, testProvider } from "./providerApi";
 import { DEFAULT_PROVIDER_URLS, type TestResult } from "./types";
 
 export function AddProviderDialog({
@@ -12,12 +12,14 @@ export function AddProviderDialog({
   cloudTypes,
   localTypes,
   onSaved,
+  onChanged,
   onClose,
 }: {
   initialKind: "cloud" | "local";
   cloudTypes: string[];
   localTypes: string[];
   onSaved: () => void;
+  onChanged: () => void;
   onClose: () => void;
 }) {
   const isMobile = useIsMobile();
@@ -81,6 +83,7 @@ export function AddProviderDialog({
       onSaved();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not add provider.");
+      if (e instanceof PartialSaveError) onChanged();
       setSaving(false);
     }
   }

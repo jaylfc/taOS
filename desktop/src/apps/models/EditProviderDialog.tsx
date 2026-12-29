@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Button, Card, CardContent, Input, Label } from "@/components/ui";
 import { DialogShell } from "./DialogShell";
-import { patchProvider, replaceProviderKey } from "./providerApi";
+import { PartialSaveError, patchProvider, replaceProviderKey } from "./providerApi";
 import type { Provider } from "./types";
 
 export function EditProviderDialog({
@@ -10,12 +10,14 @@ export function EditProviderDialog({
   mode,
   sharedKeyWith,
   onSaved,
+  onChanged,
   onClose,
 }: {
   provider: Provider;
   mode: "address" | "key" | "priority";
   sharedKeyWith: string[];
   onSaved: () => void;
+  onChanged: () => void;
   onClose: () => void;
 }) {
   const [value, setValue] = useState(
@@ -53,6 +55,7 @@ export function EditProviderDialog({
       onSaved();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save change.");
+      if (e instanceof PartialSaveError) onChanged();
       setSaving(false);
     }
   }

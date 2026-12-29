@@ -268,6 +268,7 @@ export function ProviderDetailPanel({
             setEditMode(null);
             onRefresh();
           }}
+          onChanged={onRefresh}
           onClose={() => setEditMode(null)}
         />
       )}

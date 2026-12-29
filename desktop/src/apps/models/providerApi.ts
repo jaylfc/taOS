@@ -76,17 +76,92 @@ export async function saveNewSecret(providerName: string, key: string): Promise<
   throw new Error("Could not find a free secret name for this API key.");
 }
 
+/** Something was changed or left behind although the save did not finish: the screen needs a new read. */
+export class PartialSaveError extends Error {}
+
+/** A provider write that failed. `answered` is false when the server may still carry it out. */
+class ProviderWriteError extends Error {
+  constructor(
+    message: string,
+    readonly answered: boolean,
+  ) {
+    super(message);
+  }
+}
+
+/** A gateway or a timeout has not refused anything. */
+const NOT_AN_ANSWER = new Set([408, 502, 503, 504]);
+
+async function writeProvider(url: string, method: "POST" | "PATCH", body: unknown, fallback: string): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(
+      url,
+      withCsrf({
+        method,
+        credentials: "include",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+  } catch (e) {
+    throw new ProviderWriteError(e instanceof Error ? e.message : "No answer from the server", false);
+  }
+  if (!res.ok) {
+    throw new ProviderWriteError(await refusal(res, `${fallback} (${res.status})`), !NOT_AN_ANSWER.has(res.status));
+  }
+}
+
+/** Whether any provider points at this secret, as the server has it now. */
+async function secretUse(secretName: string): Promise<"used" | "unused" | "unknown"> {
+  try {
+    const res = await fetch("/api/providers", { credentials: "include", headers: { Accept: "application/json" } });
+    if (!res.ok) return "unknown";
+    const list = await res.json();
+    if (!Array.isArray(list)) return "unknown";
+    return (list as Provider[]).some((p) => p.api_key_secret === secretName) ? "used" : "unused";
+  } catch {
+    return "unknown";
+  }
+}
+
+/**
+ * A provider write failed after a new key was saved for it. The key is removed
+ * only when the server answered and no provider points at it; otherwise it is
+ * kept and the person is told.
+ */
+async function settleNewSecret(providerName: string, secretName: string, error: unknown): Promise<unknown> {
+  const reason = (error instanceof Error ? error.message : "The save failed").replace(/\.+$/, "");
+  const use = await secretUse(secretName);
+  if (use === "used") {
+    return new PartialSaveError(`${reason}. ${providerName} already uses the new key, so the key was kept.`);
+  }
+  if (use === "unused" && error instanceof ProviderWriteError && error.answered) {
+    try {
+      await deleteSecret(secretName);
+      return error;
+    } catch {
+      return new PartialSaveError(`${reason}. The unused key could not be removed: it is still saved as ${secretName}.`);
+    }
+  }
+  return new PartialSaveError(
+    `${reason}. It is not known whether ${providerName} uses the new key, so it was kept, saved as ${secretName}.`,
+  );
+}
+
 export async function deleteSecret(secretName: string): Promise<void> {
-  await fetch(
+  const res = await fetch(
     `/api/secrets/${encodeURIComponent(secretName)}`,
     withCsrf({ method: "DELETE", credentials: "include", headers: { Accept: "application/json" } }),
   );
+  // 404: it is gone already, which is what was asked for.
+  if (!res.ok && res.status !== 404) throw new Error(await refusal(res, `Could not delete the key (${res.status})`));
 }
 
 /**
  * Add a provider: if a key is given, save it first; if saving fails, stop before
  * calling POST /api/providers. If POST /api/providers fails after saving a new
- * key, roll back the newly created secret.
+ * key, the key is removed only if it is certainly not in use.
  */
 export async function addProviderWithKey(
   fields: { name: string; type: string; url: string; priority?: number },
@@ -107,28 +182,9 @@ export async function addProviderWithKey(
   if (createdSecret) payload.api_key_secret = createdSecret;
 
   try {
-    const res = await fetch(
-      "/api/providers",
-      withCsrf({
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(payload),
-      }),
-    );
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(
-        (err as { error?: string; detail?: string }).error ||
-          (err as { detail?: string }).detail ||
-          `Could not add provider (${res.status})`,
-      );
-    }
+    await writeProvider("/api/providers", "POST", payload, "Could not add provider");
   } catch (e) {
-    if (createdSecret) {
-      await deleteSecret(createdSecret).catch(() => {});
-    }
-    throw e;
+    throw createdSecret ? await settleNewSecret(fields.name.trim(), createdSecret, e) : e;
   }
 }
 
@@ -167,16 +223,7 @@ export async function patchProvider(
   name: string,
   patch: Record<string, unknown>,
 ): Promise<void> {
-  const res = await fetch(
-    `/api/providers/${encodeURIComponent(name)}`,
-    withCsrf({
-      method: "PATCH",
-      credentials: "include",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(patch),
-    }),
-  );
-  if (!res.ok) throw new Error(await refusal(res, `Could not update provider (${res.status})`));
+  await writeProvider(`/api/providers/${encodeURIComponent(name)}`, "PATCH", patch, "Could not update provider");
 }
 
 /**
@@ -208,8 +255,9 @@ export async function replaceProviderKey(provider: Provider, key: string, ownKey
   try {
     await patchProvider(provider.name, { api_key_secret: secretName });
   } catch (e) {
-    if (createdNew) await deleteSecret(secretName).catch(() => {});
-    throw e;
+    if (createdNew) throw await settleNewSecret(provider.name, secretName, e);
+    const reason = e instanceof Error ? e.message : "no reason given";
+    throw new PartialSaveError(`The key was replaced, but ${provider.name} could not be updated: ${reason}`);
   }
 }
 
