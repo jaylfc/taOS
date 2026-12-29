@@ -18,7 +18,8 @@ add_library(taosbar_core STATIC
     src/soundengine.cpp src/soundengine.h
     src/battery.cpp src/battery.h
     src/launcher.cpp src/launcher.h
-    src/systemmenu.cpp src/systemmenu.h src/systemdeps.cpp src/systemrecent.cpp
+    src/systemmenu.cpp src/systemmenu.h src/systemdeps.cpp src/systemdeps.h src/systemrecent.cpp
+    src/systempower.cpp src/systemupdates.cpp src/systemforcequit.cpp
     src/workspaces.cpp src/workspaces.h)
 target_include_directories(taosbar_core PUBLIC src)
 target_link_libraries(taosbar_core PUBLIC taos_common taosdisplay_core Qt6::Core Qt6::Gui Qt6::DBus Qt6::Network PkgConfig::PULSE)
@@ -38,6 +39,8 @@ qt_add_resources(taos-bar bar_resources
         qml/BarItem.qml
         qml/LauncherGlyph.qml
         qml/SystemMenu.qml
+        qml/SystemConfirmCard.qml
+        qml/SystemForceQuit.qml
         qml/NetworkIcon.qml
         qml/VolumeIcon.qml
         qml/BatteryIcon.qml
@@ -102,6 +105,8 @@ taos_bar_test(test_network)
 taos_bar_test(test_battery)
 taos_bar_test(test_systemmenu)
 target_link_libraries(test_systemmenu PRIVATE Qt6::DBus Qt6::Network)
+taos_bar_test(test_systempower)
+target_link_libraries(test_systempower PRIVATE Qt6::DBus)
 taos_bar_test(test_theme)
 taos_bar_test(test_audiostate)
 taos_bar_test(test_audio)
@@ -117,11 +122,18 @@ target_compile_definitions(test_pulsebackend PRIVATE TAOS_SOUNDS_SRC="${CMAKE_CU
 taos_bar_test(test_nmclient)
 taos_bar_test(test_bluezclient)
 find_program(TAOS_DBUS_DAEMON dbus-daemon)
-foreach(t test_nmclient test_bluezclient)
+foreach(t test_nmclient test_bluezclient test_systempower)
     target_link_libraries(${t} PRIVATE Qt6::DBus)
     target_compile_definitions(${t} PRIVATE TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}")
 endforeach()
 target_compile_definitions(test_theme PRIVATE TAOS_BAR_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" TAOS_COMMON_DIR="${TAOS_COMMON_DIR}" TAOS_DISPLAY_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/../display/tests/fixtures")
+
+# The real SystemMenu.qml over faked system calls.
+qt_add_executable(test_systemmenu_qml tests/test_systemmenu_qml.cpp tests/fakeaudio.h src/menuhost.cpp src/menuhost.h)
+target_link_libraries(test_systemmenu_qml PRIVATE taosbar_core taosplugins_core Qt6::Quick Qt6::Qml Qt6::Test Qt6::DBus)
+target_compile_definitions(test_systemmenu_qml PRIVATE TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+add_test(NAME test_systemmenu_qml COMMAND test_systemmenu_qml)
+set_tests_properties(test_systemmenu_qml PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
 
 # The network menu keeps no Wi-Fi password.
 qt_add_executable(test_netmenu tests/test_netmenu.cpp src/menuhost.cpp src/menuhost.h)
@@ -138,7 +150,7 @@ add_test(NAME test_bar_glass COMMAND test_bar_glass)
 set_tests_properties(test_bar_glass PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
 
 # Dev tool: renders the bar and its menus with fake data to a PNG (see tests/qmlshot.cpp).
-qt_add_executable(qmlshot tests/qmlshot.cpp tests/fakeaudio.h src/menuhost.cpp src/menuhost.h)
+qt_add_executable(qmlshot tests/qmlshot.cpp tests/fakeaudio.h tests/systemfake.h src/menuhost.cpp src/menuhost.h)
 target_link_libraries(qmlshot PRIVATE taosbar_core taosplugins_core Qt6::Quick Qt6::Qml Qt6::Test Qt6::DBus)
 target_include_directories(qmlshot PRIVATE tests ${CMAKE_CURRENT_SOURCE_DIR}/../display/tests)
 target_compile_definitions(qmlshot PRIVATE TAOS_DBUS_DAEMON="${TAOS_DBUS_DAEMON}" TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_COMMON_DIR="${TAOS_COMMON_DIR}" TAOS_DISPLAY_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/../display/tests/fixtures")

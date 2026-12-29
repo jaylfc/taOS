@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
 #include <QUrl>
 #include <QXmlStreamReader>
 #include <algorithm>
@@ -54,13 +55,14 @@ void SystemMenu::loadRecentItems() {
     }
 }
 
+// Other apps read this file, so it is replaced in one step and never seen half written.
 void SystemMenu::clearRecent() {
-    if (!m_deps.recentXbelPath.isEmpty()) {
-        QFile f(m_deps.recentXbelPath);
-        if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            f.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<xbel version=\"1.1\"/>\n");
-            f.close();
-        }
+    if (m_deps.recentXbelPath.isEmpty()) return;
+    QSaveFile f(m_deps.recentXbelPath);
+    const QByteArray empty("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<xbel version=\"1.1\"/>\n");
+    if (!f.open(QIODevice::WriteOnly) || f.write(empty) != empty.size() || !f.commit()) {
+        fail(tr("Could not clear the recent items."));
+        return;
     }
     m_recentItems.clear();
     emit changed();

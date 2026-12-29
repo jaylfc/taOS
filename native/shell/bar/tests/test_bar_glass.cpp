@@ -16,7 +16,7 @@
 #include "glasspanels.h"
 #include "pillservice.h"
 #include "pillstore.h"
-#include "systemmenu.h"
+#include "systemfake.h"
 #include "theme.h"
 #include "thememanager.h"
 
@@ -117,19 +117,9 @@ private slots:
     }
 
     void systemMenuOpensLeftAnchoredAndSupportsTypeToFindAndConfirm() {
-        SystemMenu::Deps d;
-        d.programExists = [](const QString &) { return true; };
-        d.launch = [](const QString &, const QStringList &) { return true; };
-        d.runCommand = [](const QString &, const QStringList &, std::function<void(int, const QByteArray &)> done) {
-            done(0, R"({"available":true,"updates_count":3})");
-        };
-        d.probeServices = [](SystemMenu::ServiceCaps *c) {
-            c->screenSaver = c->kwinShutdown = c->login1Suspend = c->login1Reboot = c->login1PowerOff = true;
-        };
-        d.powerCall = [](const QString &) { return true; };
-        d.lockCall = []() { return true; };
-        d.logoutCall = []() { return true; };
-        SystemMenu sysMenu(d);
+        FakeSystem fake;
+        fake.present = {QStringLiteral("taos-settings"), QStringLiteral("taos-store"), QStringLiteral("systemctl")};
+        SystemMenu sysMenu(fake.deps());
         sysMenu.refresh();
         qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "SystemMenu", &sysMenu);
 

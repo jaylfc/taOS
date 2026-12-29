@@ -42,7 +42,7 @@ Item {
         id: leftRow
         visible: Theme.barStyle !== "strip"
         anchors.left: parent.left
-        anchors.leftMargin: root.sidePadding
+        anchors.leftMargin: root.sidePadding - 4  // the mark sits 16 px in, as approved
         anchors.top: parent.top
         anchors.topMargin: surf.insetTop
         anchors.bottom: parent.bottom
@@ -57,26 +57,18 @@ Item {
             accessibleHint: qsTr("Opens the taOS system menu")
             onActivated: MenuHost.openSystem(root.outputName, taosButton.mapToItem(null, 0, 0).x)
             Rectangle {
-                width: 11
-                height: 11
-                radius: 5.5
+                objectName: "taosMark"
+                width: 14
+                height: 14
+                radius: Math.round(5 * Theme.radiusScale)
                 color: Theme.accent
-                anchors.verticalCenter: parent.verticalCenter
-            }
-            Text {
-                id: wordmark
-                text: "taOS"
-                color: Theme.text
-                font.family: root.fontFamily
-                font.pixelSize: Theme.fontSize
-                font.weight: Font.Bold
-                renderType: Text.NativeRendering
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
         BarItem {
             id: launcherButton
             objectName: "launcherButton"
+            visible: !root.statusInDock  // the dock has its own; this one is for a screen without a dock
             interactive: true
             accessibleName: qsTr("Apps")
             accessibleHint: qsTr("Opens the app launcher")

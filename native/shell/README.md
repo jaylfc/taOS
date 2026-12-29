@@ -1008,8 +1008,12 @@ Tests: `test_dockailimits` (fake controller on 127.0.0.1, controlled clock) and 
 
 ## Top bar system menu (`taos-bar`, tsk-lgwuhe)
 
-- Clicking the **taOS** mark at the far left opens a left-anchored glass drop-down (`SystemMenu.qml`, `SystemMenu` singleton) with About this computer, Settings, Updates (with badge from `taos-desktop-update status`), Store, Recent items (with Clear), Force quit, Sleep, Restart, Shut down, Lock screen, and Sign out. Any row whose backing binary or D-Bus service is absent is hidden. Restart, Shut down, and Sign out require an explicit confirmation step before calling the power/session service.
-- The app launcher sits one click away beside the taOS mark.
+- Clicking the **taOS mark** (a rounded square) at the far left opens a left-anchored glass drop-down (`SystemMenu.qml`, `SystemMenu` singleton) with About this computer, Settings, Updates, Store, Recent items (with Clear), Force quit, Sleep, Restart, Shut down, Lock screen, and Sign out. A row whose program or service is absent is hidden; Sleep, Restart and Shut down are also hidden when logind answers `no` or `na`. `systemctl` is used only when logind cannot be reached, never after it refused or did not answer.
+- The menu closes only when what was asked for worked. Otherwise it stays open and says what did not.
+- **Updates** shows a dot when a newer signed version is offered. The bar runs `taos-desktop-update check` (network) at most every four hours, keeps the answer in `~/.cache/taos/bar-update-check.json`, and reads the local `taos-desktop-update status` to drop the dot once that version is installed.
+- **Force quit** lists the open windows. **Quit** asks a window to close. One still open three seconds later offers **Force quit**, which sends SIGKILL to its process after checking that it is the same process (start time), this person's, and not a piece of the desktop. A click on the name does nothing. With `taos-activity` and no `taos-window`, the row opens Activity.
+- **Restart**, **Shut down** and **Sign out** ask first and wait for an answer; Escape, Cancel or closing the menu cancels. Sign out runs `taos-kwin-session logout`, and only if that fails KDE, `loginctl` or `swaymsg`.
+- The app launcher sits beside the mark only on a screen without the floating dock (the dock has its own).
 - `MenuFrame.qml` supports both left- and right-anchored menus, arrow keys, type-to-find keyboard focus, and Escape to cancel confirmation or close and return focus.
 - Clicking the date and time opens the dock's home panel (`activate system:status` on `$XDG_RUNTIME_DIR/taos-shell/dock.sock`).
 

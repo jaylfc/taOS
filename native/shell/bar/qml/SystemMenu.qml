@@ -20,6 +20,31 @@ MenuFrame {
         SystemMenu.cancelConfirm()
         SystemMenu.refresh()
     }
+    Component.onDestruction: SystemMenu.cancelConfirm()
+
+    // The menu closes only when what was asked for worked; otherwise it stays and says what did not.
+    Connections {
+        target: SystemMenu
+        function onDone() {
+            root.subview = ""
+            SystemMenu.cancelConfirm()
+            root.beginClose()
+        }
+    }
+
+    // Keyboard: the question opens on Cancel, and Cancel goes back to the row that asked.
+    readonly property string armed: SystemMenu.armedAction
+    property string lastArmed: ""
+    onArmedChanged: {
+        if (armed !== "") {
+            lastArmed = armed
+            Qt.callLater(confirmCard.focusCancel)
+        } else if (lastArmed !== "") {
+            const row = lastArmed === "restart" ? restartRow : lastArmed === "shutdown" ? shutdownRow : signoutRow
+            lastArmed = ""
+            if (!closing) row.forceActiveFocus()
+        }
+    }
 
     onDismissAttempt: {
         if (SystemMenu.armedAction !== "") {
@@ -49,43 +74,35 @@ MenuFrame {
             objectName: "sysRow_about"
             visible: SystemMenu.hasAbout
             title: qsTr("About this computer")
-            onActivated: { SystemMenu.openAbout(); root.beginClose() }
+            onActivated: SystemMenu.openAbout()
         }
         MenuRow {
             objectName: "sysRow_settings"
             visible: SystemMenu.hasSettings
             title: qsTr("Settings")
-            onActivated: { SystemMenu.openSettings(); root.beginClose() }
+            onActivated: SystemMenu.openSettings()
         }
         MenuRow {
             objectName: "sysRow_updates"
             visible: SystemMenu.hasUpdates
             title: qsTr("Updates")
-            onActivated: { SystemMenu.openUpdates(); root.beginClose() }
+            accessibleName: SystemMenu.updateAvailable ? qsTr("Updates, an update is available") : qsTr("Updates")
+            onActivated: SystemMenu.openUpdates()
             trailing: Rectangle {
                 objectName: "updatesBadge"
-                visible: SystemMenu.updateBadge !== ""
-                width: Math.max(18, badgeText.implicitWidth + 10)
-                height: 18
-                radius: 9
+                visible: SystemMenu.updateAvailable
+                anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                width: 8
+                height: 8
+                radius: 4
                 color: Theme.accent
-                Text {
-                    id: badgeText
-                    anchors.centerIn: parent
-                    text: SystemMenu.updateBadge
-                    color: Theme.ground
-                    font.family: Theme.fontStack
-                    font.pixelSize: 11
-                    font.weight: Font.Bold
-                    renderType: Text.NativeRendering
-                }
             }
         }
         MenuRow {
             objectName: "sysRow_store"
             visible: SystemMenu.hasStore
             title: qsTr("Store")
-            onActivated: { SystemMenu.openStore(); root.beginClose() }
+            onActivated: SystemMenu.openStore()
         }
 
         Divider {
@@ -111,10 +128,15 @@ MenuFrame {
             visible: SystemMenu.hasForceQuit
             title: qsTr("Force quit")
             onActivated: {
+                if (!SystemMenu.hasWindowTool) {
+                    SystemMenu.openActivity()
+                    return
+                }
                 SystemMenu.refreshWindows()
                 root.subview = "forcequit"
             }
             trailing: Text {
+                visible: SystemMenu.hasWindowTool
                 text: "›"
                 color: Theme.textSecondary
                 font.family: Theme.fontStack
@@ -132,21 +154,29 @@ MenuFrame {
             objectName: "sysRow_sleep"
             visible: SystemMenu.canSleep
             title: qsTr("Sleep")
-            onActivated: { SystemMenu.sleep(); root.beginClose() }
+            onActivated: SystemMenu.sleep()
         }
         MenuRow {
+            id: restartRow
             objectName: "sysRow_restart"
             visible: SystemMenu.canRestart
             title: qsTr("Restart")
             emphasized: SystemMenu.armedAction === "restart"
-            onActivated: SystemMenu.requestConfirm("restart")
+            onActivated: {
+                SystemMenu.requestConfirm("restart")
+                Qt.callLater(confirmCard.focusCancel)
+            }
         }
         MenuRow {
+            id: shutdownRow
             objectName: "sysRow_shutdown"
             visible: SystemMenu.canShutdown
             title: qsTr("Shut down")
             emphasized: SystemMenu.armedAction === "shutdown"
-            onActivated: SystemMenu.requestConfirm("shutdown")
+            onActivated: {
+                SystemMenu.requestConfirm("shutdown")
+                Qt.callLater(confirmCard.focusCancel)
+            }
         }
 
         Divider {
@@ -158,68 +188,23 @@ MenuFrame {
             objectName: "sysRow_lock"
             visible: SystemMenu.canLock
             title: qsTr("Lock screen")
-            onActivated: { SystemMenu.lockScreen(); root.beginClose() }
+            onActivated: SystemMenu.lockScreen()
         }
         MenuRow {
+            id: signoutRow
             objectName: "sysRow_signout"
             visible: SystemMenu.canSignOut
             title: qsTr("Sign out")
             emphasized: SystemMenu.armedAction === "signout"
-            onActivated: SystemMenu.requestConfirm("signout")
-        }
-
-        // Inline two-step confirmation for Restart / Shut down / Sign out
-        Rectangle {
-            objectName: "confirmCard"
-            visible: SystemMenu.armedAction !== ""
-            width: parent.width
-            height: confirmCol.implicitHeight + 16
-            radius: 10
-            color: Theme.hover
-            border.width: 1
-            border.color: Theme.stroke
-
-            Column {
-                id: confirmCol
-                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 10 }
-                spacing: 8
-                Text {
-                    width: parent.width
-                    wrapMode: Text.WordWrap
-                    text: SystemMenu.armedAction === "restart" ? qsTr("Restart this computer now?")
-                        : SystemMenu.armedAction === "shutdown" ? qsTr("Shut down this computer now?")
-                        : qsTr("Sign out of this session now?")
-                    color: Theme.text
-                    font.family: Theme.fontStack
-                    font.pixelSize: 12
-                    font.weight: Font.Medium
-                    renderType: Text.NativeRendering
-                }
-                Row {
-                    spacing: 8
-                    PillButton {
-                        objectName: "confirmYes"
-                        text: SystemMenu.armedAction === "restart" ? qsTr("Restart")
-                            : SystemMenu.armedAction === "shutdown" ? qsTr("Shut down")
-                            : qsTr("Sign out")
-                        onActivated: {
-                            const act = SystemMenu.armedAction
-                            SystemMenu.confirmAction(act)
-                            root.beginClose()
-                        }
-                    }
-                    PillButton {
-                        objectName: "confirmNo"
-                        text: qsTr("Cancel")
-                        onActivated: SystemMenu.cancelConfirm()
-                    }
-                }
+            onActivated: {
+                SystemMenu.requestConfirm("signout")
+                Qt.callLater(confirmCard.focusCancel)
             }
         }
 
-        ErrorNote {
-            width: parent.width
-            text: SystemMenu.errorText
+        // Inline two-step confirmation for Restart / Shut down / Sign out
+        SystemConfirmCard {
+            id: confirmCard
         }
     }
 
@@ -243,10 +228,7 @@ MenuFrame {
                 required property var modelData
                 title: modelData.title || ""
                 subtitle: modelData.subtitle || ""
-                onActivated: {
-                    SystemMenu.openRecent(modelData.target || "")
-                    root.beginClose()
-                }
+                onActivated: SystemMenu.openRecent(modelData.target || "")
             }
         }
         Divider { visible: SystemMenu.recentItems.length > 0 }
@@ -262,40 +244,17 @@ MenuFrame {
     }
 
     // Subview: Force quit running windows
-    Column {
+    SystemForceQuit {
         objectName: "forceQuitSubview"
         width: parent.width
         visible: root.subview === "forcequit"
-        spacing: 2
+        onBack: root.subview = ""
+    }
 
-        MenuRow {
-            objectName: "forceQuitBack"
-            title: qsTr("‹ Force quit")
-            emphasized: true
-            onActivated: root.subview = ""
-        }
-        Divider {}
-        Text {
-            visible: SystemMenu.runningWindows.length === 0
-            width: parent.width - 20
-            x: 10
-            text: qsTr("No open windows reported.")
-            color: Theme.textSecondary
-            font.family: Theme.fontStack
-            font.pixelSize: 12
-            renderType: Text.NativeRendering
-        }
-        Repeater {
-            model: SystemMenu.runningWindows
-            delegate: MenuRow {
-                required property var modelData
-                title: modelData.title || ""
-                subtitle: modelData.appId || ""
-                actionText: qsTr("Quit")
-                actionAlways: true
-                onActivated: SystemMenu.forceQuitWindow(modelData.id || 0, modelData.pid || 0)
-                onActionTriggered: SystemMenu.forceQuitWindow(modelData.id || 0, modelData.pid || 0)
-            }
-        }
+    ErrorNote {
+        objectName: "systemError"
+        width: parent.width
+        text: SystemMenu.errorText
+        onDismissed: SystemMenu.clearError()
     }
 }
