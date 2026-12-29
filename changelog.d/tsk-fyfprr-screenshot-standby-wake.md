@@ -1,0 +1,2 @@
+### Fixed
+- Screenshots for agents work while the monitor sleeps: sleeping monitors are woken for the picture, and afterwards only those that slept go back to sleep. With two monitors the one you are using stays on. A full-screen capture that hangs is stopped after 20 seconds; a region capture waits until you have drawn the region and leaves the monitors on. A monitor held by a remote connection is not touched. This covers sleeping monitors and the time limit, not every cause of a hanging capture.
