@@ -1,0 +1,49 @@
+/* Colours of people, agents, groups and labels for the shared look parts
+   (desktop/src/components/look). The names and values are the native ones
+   (Look.qml). `fill` is a full disc with `fill-ink` on it, the same in every
+   scheme; `hue` is for words and dots and changes with the scheme so it stays
+   readable. The fills and the dark hues are the native values; the light hues
+   are darker than the native ones (which reuse the fills, grey apart) to
+   read on a chosen row or a quiet control. `static`: the parts name these through var() at run time, so
+   Tailwind must emit every one. */
+@theme static {
+  --color-shell-fill-purple: #6d4fd6;
+  --color-shell-fill-blue: #1f6fe0;
+  --color-shell-fill-teal: #0b7d74;
+  --color-shell-fill-orange: #b4570c;
+  --color-shell-fill-pink: #b8377a;
+  --color-shell-fill-green: #2b7d3b;
+  --color-shell-fill-red: #c4362b;
+  --color-shell-fill-brown: #7a5733;
+  --color-shell-fill-grey: #5a6170;
+  --color-shell-fill-yellow: #8a6a00;
+  --color-shell-fill-ink: #ffffff;
+
+  --color-shell-hue-purple: #a88bfa;
+  --color-shell-hue-blue: #5aa2ff;
+  --color-shell-hue-teal: #45c4b8;
+  --color-shell-hue-orange: #ff9f43;
+  --color-shell-hue-pink: #f47fb8;
+  --color-shell-hue-green: #5ccb6b;
+  --color-shell-hue-red: #ff6b63;
+  --color-shell-hue-brown: #c09a74;
+  --color-shell-hue-grey: #9aa3ae;
+  --color-shell-hue-yellow: #f5ce4b;
+
+  /* Words for something that takes away or has gone wrong. */
+  --color-shell-danger: #ff8a80;
+}
+
+:root[data-scheme="light"] {
+  --color-shell-hue-purple: #6247c1;
+  --color-shell-hue-blue: #1859b8;
+  --color-shell-hue-teal: #096861;
+  --color-shell-hue-orange: #944608;
+  --color-shell-hue-pink: #a32e6a;
+  --color-shell-hue-green: #246a32;
+  --color-shell-hue-red: #b1261e;
+  --color-shell-hue-brown: #795632;
+  --color-shell-hue-grey: #50555f;
+  --color-shell-hue-yellow: #745900;
+  --color-shell-danger: #b3261e;
+}

@@ -271,6 +271,7 @@ async def test_list_tasks_returns_board():
     assert res["ok"] is True and res["count"] == 2
     assert res["tasks"][0] == {
         "task_id": "task_1", "title": "Outline", "status": "open", "status_note": "",
+        "to_check_at": None,
     }
 
 

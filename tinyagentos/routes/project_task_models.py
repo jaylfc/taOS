@@ -126,6 +126,10 @@ class StatusLineIn(_TaskRequestModelMixin, BaseModel):
     note: str
 
 
+class SendBackIn(_TaskRequestModelMixin, BaseModel):
+    comment: str = ""
+
+
 class CloseIn(_TaskRequestModelMixin, BaseModel):
     closed_by: str
     reason: str | None = None

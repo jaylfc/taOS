@@ -58,6 +58,8 @@ git worktree add ../taos-<task> -b feat/<task> origin/dev
   `POST /api/projects/{pid}/tasks/{id}/status-line`, body `{"note": "..."}`
   (`taos_agent.py line <id> "..."`). Set it when you start a new step, not more
   than about once a minute. No secrets and no paths.
+- When the work is finished and someone should look before it is closed, mark
+  the card to check (`taos_agent.py tocheck <id>`).
 
 ### Task status line
 
@@ -70,6 +72,18 @@ git worktree add ../taos-<task> -b feat/<task> origin/dev
 - It is cleared whenever the claim ends or changes hands: release, close, park, quarantine, reopen, a status edit, a new claim.
 - Live event: `task.updated` with `patch.status_note` and `patch.status_note_at`. `task.claimed`, `task.released`, `task.closed`, `task.parked`, `task.quarantined` and `task.unquarantined` mean the line is gone; no separate event follows them.
 - The board audit log records `task.status_note` with who set it (not the text).
+
+### Waiting to be checked
+
+`POST /api/projects/{pid}/tasks/{id}/to-check` (no body) and `POST .../send-back` (body optional: `{"comment": "..."}`). Every task answer carries `to_check_at` (epoch seconds, or `null` when not waiting).
+
+- Not a status. The card stays `claimed` and keeps its holder, so the ready list, the dispatcher, strikes and every reader of `status` are unchanged. Nothing takes a quiet claim away by time: the dispatcher lease only unassigns open, unclaimed cards.
+- A holder still has one active claim, so it cannot claim another card while this one waits.
+- Who, for both routes: the holder (with `project_tasks`), the project owner or an admin. Another agent, the lead included, gets `403`.
+- Only a `claimed` card can wait (`409`). Marking a waiting card again changes nothing; sending back a card that is not waiting is `409`.
+- A send-back comment is saved as a normal comment by the sender, together with the change.
+- Cleared whenever the claim ends or changes hands, like the status line.
+- Live event: `task.updated` with `patch.to_check_at`; the events that end a claim mean it is gone. Audit log: `task.to_check`, `task.sent_back`.
 
 
 ## Never self-merge
@@ -1131,7 +1145,7 @@ The registry-JWT surface, by scope:
 
 - **project_tasks** (the kanban board): `GET /api/projects/{pid}/tasks`,
   `.../tasks/ready`, `.../tasks/{id}`, `.../tasks/{id}/comments` (GET + POST),
-  `POST .../tasks/{id}/(claim|release|close|reopen|status-line)`, and
+  `POST .../tasks/{id}/(claim|release|close|reopen|status-line|to-check|send-back)`, and
   `GET /api/projects/tasks/{id}/context`. This is read + lifecycle + comments
   only. Granting project_tasks also makes the agent a project member.
   `POST .../tasks/{id}/claimable` is also reachable, but LEAD-only: the

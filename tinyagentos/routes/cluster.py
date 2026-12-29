@@ -333,6 +333,7 @@ class HeartbeatBody(BaseModel):
     # taOS #640: split-brain protection — worker echoes the controller's
     # generation. Legacy workers that don't send it get a pass.
     generation: int | None = None
+    services: object = None
 
 
 class RouteRequest(BaseModel):
@@ -719,6 +720,8 @@ async def worker_heartbeat(request: Request, body: HeartbeatBody):
         return JSONResponse({"error": "Worker not registered"}, status_code=404)
     cluster = request.app.state.cluster_manager
 
+    from tinyagentos.cluster.service_registry import handle_heartbeat_services
+    await handle_heartbeat_services(request.app, body.name, body.status, body.services)
     # Include drain status in the response so the worker's self-update
     # orchestrator can detect when in-flight leases are all released and
     # proceed with the update without waiting the full timeout (taOS #890 C3).
@@ -835,14 +838,18 @@ async def _drop_worker_link(request: Request, name: str) -> None:
         await links.drop(name)
 
 
+async def _mark_revoked_worker_offline(request: Request, name: str) -> None:
+    cluster = request.app.state.cluster_manager
+    worker = cluster.get_worker(name)
+    if worker is not None and worker.status != "offline":
+        cluster._mark_worker_offline(worker)
+    from tinyagentos.cluster.service_registry import handle_worker_offline
+    await handle_worker_offline(request.app, name)
+
+
 @router.post("/api/cluster/workers/{name}/revoke")
 async def revoke_node(request: Request, name: str):
-    """Admin -- revoke a node's signing key.
-
-    Invalidates the node's HMAC signing key so subsequent register/heartbeat
-    requests are rejected. The node can re-pair (announce/confirm/claim) to
-    obtain a fresh key; this is the node analogue of device revoke.
-    """
+    """Admin -- revoke a node's signing key so subsequent requests are rejected."""
     ok, err = _require_admin(request)
     if not ok:
         return err
@@ -856,26 +863,13 @@ async def revoke_node(request: Request, name: str):
     changed = await pairing.revoke(name)
     _revoke_node_model_keys(request, name)
     await _drop_worker_link(request, name)
-    # Flag the in-memory worker as offline so the scheduler stops routing tasks
-    # to it immediately (rather than waiting for the heartbeat timeout). The
-    # worker itself stays in the registry so it remains visible in /api/cluster
-    # /workers and can be unblocked/re-paired from the UI.
-    cluster = request.app.state.cluster_manager
-    worker = cluster.get_worker(name)
-    if worker is not None and worker.status == "online":
-        worker.status = "offline"
+    await _mark_revoked_worker_offline(request, name)
     return {"revoked": True, "changed": changed}
 
 
 @router.post("/api/cluster/workers/{name}/block")
 async def block_node(request: Request, name: str):
-    """Admin -- block a node.
-
-    Revokes the signing key (so the node can no longer authenticate) AND
-    prevents re-pairing until an admin unblocks it. The node analogue of
-    device block: a blocked node is refused at the pairing gate, not just
-    at the auth gate.
-    """
+    """Admin -- revoke a node's signing key and block re-pairing until unblocked."""
     ok, err = _require_admin(request)
     if not ok:
         return err
@@ -888,12 +882,7 @@ async def block_node(request: Request, name: str):
     changed = await pairing.block(name)
     _revoke_node_model_keys(request, name)
     await _drop_worker_link(request, name)
-    # Same as revoke: mark in-memory worker offline so no new tasks are routed,
-    # but keep it registered so it shows in the UI and can be unblocked.
-    cluster = request.app.state.cluster_manager
-    worker = cluster.get_worker(name)
-    if worker is not None and worker.status == "online":
-        worker.status = "offline"
+    await _mark_revoked_worker_offline(request, name)
     return {"blocked": True, "changed": changed}
 
 

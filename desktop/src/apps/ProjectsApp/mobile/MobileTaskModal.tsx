@@ -21,6 +21,8 @@ interface Props {
   onChangeStatus: (next: string) => void;
   hasPrev: boolean;
   hasNext: boolean;
+  /** Mark to check / send back, for a claimed card. */
+  checkSlot?: ReactNode;
   heroSlot?: ReactNode;
   metadataSlot?: ReactNode;
   subtasksSlot?: ReactNode;
@@ -59,6 +61,7 @@ export function MobileTaskModal({
   onPrev,
   onNext,
   onChangeStatus,
+  checkSlot,
   hasPrev,
   hasNext,
   heroSlot,
@@ -150,6 +153,8 @@ export function MobileTaskModal({
           {task.status_note}
         </div>
       )}
+
+      {checkSlot && <div className="px-4">{checkSlot}</div>}
 
       {/* Scrollable body */}
       <div className="flex-1 overflow-y-auto">

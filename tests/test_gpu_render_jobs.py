@@ -47,6 +47,22 @@ async def test_unload_room_free_render_stop_reload_ready(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_render_holds_its_engine_while_it_runs_and_lets_go_after(tmp_path, monkeypatch):
+    """An engine in use is not taken away when the services of a worker change (engine_use)."""
+    broker, _ = await _make(tmp_path, monkeypatch, RenderWorld())
+    job_id, seen, start = await _submit(broker), [], render.run
+
+    async def watched(b, jid):
+        seen.append(dict(b.engine_use))
+        await start(b, jid)
+
+    monkeypatch.setattr(render, "run", watched)
+    await broker.run_job(job_id)
+    assert seen == [{job_id: "blender"}]
+    assert broker.engine_use == {}
+
+
+@pytest.mark.asyncio
 async def test_an_image_job_never_goes_to_blender_and_leaves_it_alone(tmp_path, monkeypatch):
     w = RenderWorld()
     broker, qs = await _make(tmp_path, monkeypatch, w)
