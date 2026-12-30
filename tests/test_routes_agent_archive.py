@@ -1,5 +1,6 @@
-import pytest
+from unittest.mock import AsyncMock
 
+import pytest
 from fakes.remove_agent import every_agent_has_a_container
 
 
@@ -642,7 +643,7 @@ class TestRestoreRollbackOnSaveFailure:
         monkeypatch.setattr("tinyagentos.containers.rename_container", ok)
         monkeypatch.setattr("tinyagentos.containers.start_container", ok)
         monkeypatch.setattr("tinyagentos.containers.set_env", ok)
-        monkeypatch.setattr("tinyagentos.containers.exec_in_container", ok)
+        monkeypatch.setattr("tinyagentos.containers.exec_in_container", AsyncMock(return_value=(0, "")))
 
         # First restore fails on save
         async def failing_save(*args, **kwargs):
@@ -669,11 +670,10 @@ class TestRestoreRollbackOnSaveFailure:
         assert resp2.json()["status"] == "restored"
         assert resp2.json()["name"] == "ghost"
 
-        # Agent is now live, archive entry is gone
         assert any(a["name"] == "ghost" for a in config.agents)
         assert not any(e["id"] == "ghost-1" for e in config.archived_agents)
 
         # No half-restored record: the restored agent has the correct canonical_id
         restored_agent = next(a for a in config.agents if a["name"] == "ghost")
         assert restored_agent.get("registry_canonical_id") == "cid-ghost"
-        assert restored_agent.get("status") == "stopped"
+        assert restored_agent.get("status") == "running"

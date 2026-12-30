@@ -22,6 +22,7 @@ def install_fake(monkeypatch, snapshots_allowed: bool) -> FakeIncus:
     lock = asyncio.Lock()
     for module in ("agent_archive", "agent_remove"):
         monkeypatch.setattr(f"tinyagentos.routes.{module}.lifecycle_lock", lock)
+    monkeypatch.setattr("tinyagentos.agent_restore_kept.lifecycle_lock", lock)
     fake = FakeIncus(snapshots_allowed=snapshots_allowed)
     monkeypatch.setattr("tinyagentos.containers._run", fake.run)
     return fake

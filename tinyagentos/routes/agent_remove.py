@@ -13,8 +13,8 @@ from pathlib import Path
 from fastapi import Request
 
 from tinyagentos.agent_db import find_agent
-from tinyagentos.agent_names import RESTORE_UNFINISHED, containers_of_others
-from tinyagentos.agent_restore_kept import lifecycle_lock
+from tinyagentos.agent_names import containers_of_others
+from tinyagentos.agent_restore_kept import cut_off_kept, lifecycle_lock
 from tinyagentos.config import save_config_locked
 from tinyagentos.containers import SNAPSHOT_TIMEOUT_S, kept
 from tinyagentos.routes.agent_remove_undo import (
@@ -259,7 +259,7 @@ async def _archive_agent(request: Request, name: str) -> dict:
     # What to go back to. A repeated Remove uses what the first one saved.
     # So does one after a restore that was cut off: autostart is still off then.
     pending = agent.get(PENDING)
-    known = pending or agent.get(RESTORE_UNFINISHED)
+    known = pending or cut_off_kept(agent)
     autostart_before = (
         known.get("autostart_before") if known else kept.autostart_before(found)
     )
@@ -297,7 +297,7 @@ async def _archive_agent(request: Request, name: str) -> dict:
         try:
             if (
                 (pending and pending.get("kept_container"))
-                or agent.get(RESTORE_UNFINISHED)
+                or cut_off_kept(agent)
                 or kept.ARCHIVE_ID in found.config
             ):
                 snap = kept.FORBIDDEN

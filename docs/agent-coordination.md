@@ -279,7 +279,10 @@ archives the container, by snapshot or, where the install refuses snapshots, by
 keeping the stopped container. `503` means incus did not answer and nothing
 changed. An agent left as `failed` with "Removing did not finish" is removed by
 calling the same route again. The internal name of a removed agent stays taken
-until it is purged. Details: `docs/runbooks/agent-archive-restore.md`.
+until it is purged. A restored agent is `running` once its container started
+and its services have their new credentials; until then it is `stopped`, and
+Start tries again. A restore that was cut off is finished by the next start of taOS. Details:
+`docs/runbooks/agent-archive-restore.md`.
 
 **Agent reads are owner-only and never carry `llm_key`.** `GET /api/agents/{name}`,
 `/export`, `/logs`, `/budget` and `/deploy-status` (`tinyagentos/routes/agents.py`)
