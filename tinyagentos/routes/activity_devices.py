@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import asdict, is_dataclass
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
+
+from tinyagentos import device_stats
+from tinyagentos.cluster import identity
 
 router = APIRouter()
 
@@ -44,6 +48,8 @@ async def activity_devices(request: Request):
     controller_hardware = _to_dict(getattr(request.app.state, "hardware_profile", None))
 
     local = cluster.get_worker("local") if cluster is not None else None
+    if local is not None and not (await identity.row_identity(request.app.state, local))["is_controller"]:
+        local = None   # a paired computer of that name: one of the workers
     if local is not None:
         controller_online = getattr(local, "status", "online") == "online"
         controller_updated_at = getattr(local, "last_heartbeat", None) or now
@@ -54,13 +60,8 @@ async def activity_devices(request: Request):
 
     if controller_stats is None:
         try:
-            from tinyagentos.device_stats import device_stats
-            import asyncio
-
-            cached = await asyncio.to_thread(device_stats, controller_hardware)
-            if isinstance(cached, dict):
-                controller_stats = cached
-                controller_sampled_at = time.monotonic()
+            controller_stats, controller_sampled_at = await asyncio.to_thread(
+                device_stats.device_sample, controller_hardware)
         except Exception:
             controller_stats = None
 
@@ -69,9 +70,7 @@ async def activity_devices(request: Request):
         controller_age = max(0.0, time.monotonic() - controller_sampled_at)
 
     try:
-        from tinyagentos.cluster.identity import controller_name as _controller_name
-
-        controller_name = _controller_name(getattr(request.app.state, "config", None))
+        controller_name = identity.controller_name(getattr(request.app.state, "config", None))
     except Exception:
         controller_name = "controller"
 
@@ -90,7 +89,7 @@ async def activity_devices(request: Request):
     workers = []
     if cluster is not None:
         for w in cluster.get_workers():
-            if getattr(w, "name", None) == "local":
+            if w is local:
                 continue
             workers.append(w)
     workers.sort(key=lambda w: str(getattr(w, "name", "")))
@@ -105,7 +104,7 @@ async def activity_devices(request: Request):
             age = max(0.0, now - updated_at)
         hardware = getattr(w, "hardware", None)
         hardware = _to_dict(hardware) if hardware is not None else {}
-        online = getattr(w, "status", "offline") == "online"
+        online = getattr(w, "status", "offline") not in ("offline", "stale")   # one with an update waiting still works
         name = getattr(w, "name", "")
         devices.append({
             "id": name,

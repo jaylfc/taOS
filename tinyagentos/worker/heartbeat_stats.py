@@ -22,17 +22,16 @@ class HeartbeatStatsSampler:
             can_start = due and not inflight_alive and (now - self._last_attempt) >= 5.0
             if can_start:
                 self._last_attempt = now
-                sampled_at = now
 
                 def _run() -> None:
                     try:
-                        value = _device_stats.device_stats(hardware)
+                        value, measured_at = _device_stats.device_sample(hardware)
                     except Exception:  # noqa: BLE001
-                        value = None
+                        value = measured_at = None
                     with self._lock:
-                        if isinstance(value, dict):
+                        if isinstance(value, dict) and measured_at is not None:
                             self._cache = value
-                            self._sampled_at = sampled_at
+                            self._sampled_at = measured_at
                         self._inflight = None
 
                 thread = threading.Thread(target=_run, daemon=True)

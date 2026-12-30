@@ -29,11 +29,12 @@ _CACHE: dict[str, object] = {
     "value": None,
     "expires": 0.0,
     "inflight": None,
-    "inflight_key": None,
     "sampled_at": None,
 }
 _CACHE_TTL = 2.0
-_MEASURE_TIMEOUT = 2.0
+_MEASURE_TIMEOUT = 4.0   # longer than one GPU tool may take (system_stats.GPU_TOOL_TIMEOUT)
+_BLOCKS = ("cpu", "memory", "npu", "gpus", "thermal", "disk", "network")
+_is_absolute = os.path.isabs
 
 
 def _to_dict(hardware: object) -> dict:
@@ -93,7 +94,7 @@ def _real_drive(partition) -> bool:
     if fstype in pseudo:
         return False
     mount = getattr(partition, "mountpoint", "") or ""
-    if not mount.startswith("/") or os.path.isfile(mount):   # a container gets single files as mounts
+    if not _is_absolute(mount) or os.path.isfile(mount):   # a container gets single files as mounts
         return False
     bad_prefixes = ("/dev", "/proc", "/sys", "/run", "/snap", "/boot/efi")
     for prefix in bad_prefixes:
@@ -102,7 +103,8 @@ def _real_drive(partition) -> bool:
     return True
 
 
-def _measure(hardware: dict) -> dict:
+def _measure(hardware: dict, done: dict) -> dict:
+    """Reads one block after the other into *done*."""
     hw = hardware if isinstance(hardware, dict) else {}
     hw_data = hw
 
@@ -131,6 +133,8 @@ def _measure(hardware: dict) -> dict:
         "overall_percent": overall,
     }
 
+    done["cpu"] = cpu
+
     # Memory
     try:
         mem = psutil.virtual_memory()
@@ -155,6 +159,8 @@ def _measure(hardware: dict) -> dict:
             "swap_percent": None,
         }
 
+    done["memory"] = memory
+
     # NPU
     npu_type = npu_block.get("type") if isinstance(npu_block, dict) else None
     npu_tops = npu_block.get("tops") if isinstance(npu_block, dict) else None
@@ -173,79 +179,7 @@ def _measure(hardware: dict) -> dict:
         "tops": npu_tops,
     }
 
-    # GPUs
-    gpus_for_stats = []
-    if isinstance(gpus_block, list):
-        for g in gpus_block:
-            if isinstance(g, dict):
-                gpus_for_stats.append({
-                    "type": g.get("type"),
-                    "model": g.get("model"),
-                    "vram_mb": g.get("vram_mb"),
-                    "pci_address": g.get("pci_address"),
-                })
-    if not gpus_for_stats and isinstance(gpu_block, dict):
-        gt = gpu_block.get("type")
-        if gt:
-            gpus_for_stats = [{"type": gt}]
-
-    try:
-        from tinyagentos.system_stats import get_all_gpu_loads
-
-        gpu_loads = _safe(get_all_gpu_loads, gpus_for_stats) or []
-    except Exception:
-        gpu_loads = []
-
-    gpus = []
-    if isinstance(gpus_block, list):
-        for i, g in enumerate(gpus_block):
-            if not isinstance(g, dict):
-                continue
-            load_info = gpu_loads[i] if i < len(gpu_loads) and isinstance(gpu_loads[i], dict) else {}
-            load_percent = load_info.get("load_percent")
-            vram_percent = load_info.get("vram_percent")
-            vram_used_mb = load_info.get("vram_used_mb")
-            vram_total_mb = load_info.get("vram_total_mb")
-            temperature = load_info.get("temperature")
-            if temperature is None:
-                temperature = load_info.get("temp_c")
-            if temperature is None:
-                temperature = load_info.get("temperature_c")
-            watts = load_info.get("watts")
-            if watts is None:
-                watts = load_info.get("power_w")
-            if watts is None:
-                watts = load_info.get("power_draw_w")
-            entry = {
-                "index": i,
-                "model": g.get("model"),
-                "type": g.get("type"),
-                "load": load_percent,
-                "vram": {
-                    "percent": vram_percent,
-                    "used_mb": vram_used_mb,
-                    "total_mb": vram_total_mb,
-                },
-                "temperature": temperature,
-                "watts": watts,
-            }
-            if load_info.get("freq_hz") is not None:
-                entry["freq_hz"] = load_info.get("freq_hz")
-            if load_info.get("freq_max_hz") is not None:
-                entry["freq_max_hz"] = load_info.get("freq_max_hz")
-            if load_info.get("shared_memory") is not None:
-                entry["shared_memory"] = load_info.get("shared_memory")
-            gpus.append(entry)
-    elif isinstance(gpu_block, dict) and gpu_block.get("type"):
-        gpus.append({
-            "index": 0,
-            "model": gpu_block.get("model"),
-            "type": gpu_block.get("type"),
-            "load": None,
-            "vram": {"percent": None, "used_mb": None, "total_mb": None},
-            "temperature": None,
-            "watts": None,
-        })
+    done["npu"] = npu
 
     # Thermal
     try:
@@ -254,6 +188,8 @@ def _measure(hardware: dict) -> dict:
         thermal = _safe(get_thermal_zones)
     except Exception:
         thermal = None
+
+    done["thermal"] = thermal
 
     # Disk: all mounted real drives, no paths under a home folder
     disk = None
@@ -289,6 +225,8 @@ def _measure(hardware: dict) -> dict:
     except Exception:
         disk = None
 
+    done["disk"] = disk
+
     # Network
     try:
         from tinyagentos.system_stats import get_network_rates
@@ -297,65 +235,97 @@ def _measure(hardware: dict) -> dict:
     except Exception:
         network = None
 
-    return {
-        "cpu": cpu,
-        "memory": memory,
-        "npu": npu,
-        "gpus": gpus,
-        "thermal": thermal,
-        "disk": disk,
-        "network": network,
+    done["network"] = network
+
+    # GPUs last: their tools are the slow ones, and what was read before them is kept when they take too long
+    cards = [g for g in gpus_block if isinstance(g, dict)] if isinstance(gpus_block, list) else []
+    if not cards and isinstance(gpu_block, dict) and gpu_block.get("type"):
+        cards = [gpu_block]   # a profile from before several cards were known
+    done["gpus"] = [_gpu_entry(i, g, {}) for i, g in enumerate(cards)]
+    try:
+        from tinyagentos.system_stats import get_all_gpu_loads
+
+        loads = _safe(get_all_gpu_loads, [
+            {k: g.get(k) for k in ("type", "model", "vram_mb", "pci_address")} for g in cards]) or []
+    except Exception:
+        loads = []
+    loads = [found if isinstance(found, dict) else {} for found in loads] + [{}] * len(cards)
+    done["gpus"] = [_gpu_entry(i, g, loads[i]) for i, g in enumerate(cards)]
+    return done
+
+
+def _gpu_entry(index: int, card: dict, found: dict) -> dict:
+    def first(*names):
+        return next((found[n] for n in names if found.get(n) is not None), None)
+
+    entry = {
+        "index": index,
+        "model": card.get("model"),
+        "type": card.get("type"),
+        "load": found.get("load_percent"),
+        "vram": {"percent": found.get("vram_percent"), "used_mb": found.get("vram_used_mb"),
+                 "total_mb": found.get("vram_total_mb")},
+        "temperature": first("temperature", "temp_c", "temperature_c"),
+        "watts": first("watts", "power_w", "power_draw_w"),
     }
+    entry.update({k: found[k] for k in ("freq_hz", "freq_max_hz", "shared_memory") if found.get(k) is not None})
+    return entry
 
 
-def device_stats(hardware: object = None) -> dict | None:
-    """Return live measurements for *hardware* (a dict or dataclass).
+class _Attempt:
+    """One measurement. What it has read so far is in ``done``."""
 
-    Cached for ``_CACHE_TTL`` seconds per distinct hardware input; concurrent
-    callers share one measurement. A measurement that takes longer than
-    ``_MEASURE_TIMEOUT`` seconds is treated as failed and ``None`` is returned
-    so callers keep the last good sample instead of showing fake fresh numbers.
+    def __init__(self, hardware: dict, key: str) -> None:
+        self.key = key
+        self.done: dict = {}
+        self.value: dict | None = None
+        self.sampled_at: float | None = None
+        self.started = time.monotonic()
+        self.thread = threading.Thread(target=self._run, args=(hardware,), daemon=True)
+
+    def _run(self, hardware: dict) -> None:
+        try:
+            value = _measure(hardware, self.done)
+        except Exception:  # noqa: BLE001
+            logger.exception("device_stats measurement failed")
+            value = None
+        with _CACHE_LOCK:
+            if _CACHE["inflight"] is self:
+                _CACHE["inflight"] = None
+            if isinstance(value, dict) and time.monotonic() - self.started <= _MEASURE_TIMEOUT:   # late = old
+                self.keep(value)
+
+    def keep(self, value: dict) -> None:
+        """Under the lock: these are the figures of this attempt."""
+        self.value, self.sampled_at = value, time.monotonic()
+        _CACHE.update(key=self.key, value=value, sampled_at=self.sampled_at, expires=self.sampled_at + _CACHE_TTL)
+
+
+def device_sample(hardware: object = None) -> tuple[dict | None, float | None]:
+    """Live measurements for *hardware* (a dict or dataclass) and when they were taken (``time.monotonic``).
+
+    Kept for ``_CACHE_TTL`` seconds per distinct hardware input; callers at the same moment share one
+    measurement. After ``_MEASURE_TIMEOUT`` seconds the blocks read so far are the answer, the others are
+    ``None``. ``(None, None)`` when nothing could be read: never the figures of an earlier look.
     """
     hw = _to_dict(hardware)
     key = _cache_key(hw)
-
     with _CACHE_LOCK:
-        now = time.monotonic()
-        if (_CACHE["key"] == key and _CACHE["value"] is not None
-                and now < _CACHE["expires"]):
-            return _CACHE["value"]
-        inflight = _CACHE["inflight"]
-        shared = isinstance(inflight, threading.Thread) and inflight.is_alive() and _CACHE["inflight_key"] == key
-
-        def _runner() -> None:
-            try:
-                value = _measure(hw)
-            except Exception:  # noqa: BLE001
-                logger.exception("device_stats measurement failed")
-                value = None
-            with _CACHE_LOCK:
-                if _CACHE["inflight"] is thread:
-                    _CACHE["inflight"] = None
-                    _CACHE["inflight_key"] = None
-                if isinstance(value, dict) and time.monotonic() - now <= _MEASURE_TIMEOUT:   # late = old, not kept
-                    _CACHE["key"] = key
-                    _CACHE["value"] = value
-                    _CACHE["expires"] = time.monotonic() + _CACHE_TTL
-                    _CACHE["sampled_at"] = time.monotonic()
-
-        if shared:
-            thread = inflight
-        else:
-            thread = threading.Thread(target=_runner, daemon=True)
-            _CACHE["inflight"] = thread
-            _CACHE["inflight_key"] = key
-            thread.start()
-
-    thread.join(timeout=_MEASURE_TIMEOUT)
-    if thread.is_alive():
-        return None
+        if _CACHE["key"] == key and _CACHE["value"] is not None and time.monotonic() < _CACHE["expires"]:
+            return _CACHE["value"], _CACHE["sampled_at"]
+        attempt = _CACHE["inflight"]
+        if not isinstance(attempt, _Attempt) or attempt.key != key or not attempt.thread.is_alive():
+            attempt = _CACHE["inflight"] = _Attempt(hw, key)
+            attempt.thread.start()
+        elif attempt.value is not None:   # a reader still hangs: its answer was given, with its real age
+            return attempt.value, attempt.sampled_at
+    attempt.thread.join(timeout=max(0.0, attempt.started + _MEASURE_TIMEOUT - time.monotonic()))
     with _CACHE_LOCK:
-        value = _CACHE["value"] if _CACHE["key"] == key else None
-    if not isinstance(value, dict):
-        return None
-    return value
+        if attempt.value is None and attempt.done:
+            attempt.keep(dict.fromkeys(_BLOCKS) | attempt.done)
+        return attempt.value, attempt.sampled_at
+
+
+def device_stats(hardware: object = None) -> dict | None:
+    """The figures of ``device_sample`` without their time."""
+    return device_sample(hardware)[0]

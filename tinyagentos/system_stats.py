@@ -20,6 +20,8 @@ import psutil
 
 from tinyagentos.cpu_loads import cpu_loads
 
+GPU_TOOL_TIMEOUT = 3.0   # seconds for nvidia-smi or rocm-smi; device_stats waits longer than one of them
+
 _RKNPU_LOAD_PATHS = (
     "/sys/kernel/debug/rknpu/load",
     "/sys/class/devfreq/fdab0000.npu/load",
@@ -75,7 +77,7 @@ def read_rocm_vram() -> tuple[int, int] | None:
             ["rocm-smi", "--showmeminfo", "vram", "--json"],
             capture_output=True,
             text=True,
-            timeout=3,
+            timeout=GPU_TOOL_TIMEOUT,
         )
     except (subprocess.SubprocessError, FileNotFoundError):
         return None
@@ -114,7 +116,7 @@ def read_nvidia_gpu_load() -> float | None:
             ],
             capture_output=True,
             text=True,
-            timeout=3,
+            timeout=GPU_TOOL_TIMEOUT,
         )
     except (subprocess.SubprocessError, FileNotFoundError):
         return None
@@ -170,7 +172,7 @@ def read_all_nvidia_gpus() -> list[dict] | None:
             ],
             capture_output=True,
             text=True,
-            timeout=3,
+            timeout=GPU_TOOL_TIMEOUT,
         )
     except (subprocess.SubprocessError, FileNotFoundError):
         return None
@@ -231,7 +233,7 @@ def read_all_amd_gpus() -> list[dict] | None:
             ["rocm-smi", "--showmeminfo", "vram", "--showuse", "--json"],
             capture_output=True,
             text=True,
-            timeout=3,
+            timeout=GPU_TOOL_TIMEOUT,
         )
     except (subprocess.SubprocessError, FileNotFoundError):
         return None

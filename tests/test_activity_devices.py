@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import time
+
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -7,6 +10,14 @@ from tinyagentos.cluster.manager import ClusterManager
 from tinyagentos.cluster.worker_protocol import WorkerInfo
 from tinyagentos.routes.activity import router as activity_router
 from tinyagentos.routes.activity_devices import router as devices_router
+
+
+@pytest.fixture(autouse=True)
+def _data_dir(tmp_path, monkeypatch):
+    monkeypatch.setitem(globals(), "_DATA_DIR", tmp_path)
+
+
+_DATA_DIR = None
 
 
 def _make_app(is_admin: bool = True) -> FastAPI:
@@ -19,6 +30,7 @@ def _make_app(is_admin: bool = True) -> FastAPI:
 
     app.include_router(devices_router)
     app.include_router(activity_router)
+    app.state.data_dir = _DATA_DIR
     app.state.cluster_manager = ClusterManager()
     app.state.hardware_profile = {"cpu": {}, "gpus": []}
     app.state.config = type("Cfg", (), {"server": {"name": "controller-box"}})()
@@ -61,13 +73,15 @@ def test_other_people_see_the_machines_but_not_their_insides():
 
 def test_activity_devices_includes_controller_without_local_worker(monkeypatch):
     app = _make_app()
-    monkeypatch.setattr("tinyagentos.device_stats.device_stats", lambda hw: {"cpu": {"overall_percent": 9.0}, "memory": None, "npu": None, "gpus": [], "thermal": None, "disk": None, "network": None})
+    figures = {"cpu": {"overall_percent": 9.0}, "memory": None, "npu": None, "gpus": [], "thermal": None, "disk": None, "network": None}
+    monkeypatch.setattr("tinyagentos.device_stats.device_sample", lambda hw: (figures, time.monotonic() - 1.25))
     client = TestClient(app)
     r = client.get("/api/activity/devices")
     assert r.status_code == 200
     devices = r.json()["devices"]
     assert devices[0]["role"] == "controller"
     assert devices[0]["stats"]["cpu"]["overall_percent"] == 9.0
+    assert 1.25 <= devices[0]["age_seconds"] < 5   # the age of the figures, not of the question
 
 
 def test_activity_devices_two_workers_offline_and_missing_stats():
@@ -307,3 +321,43 @@ def test_activity_same_keys_and_types_as_old(monkeypatch):
         assert type(old[k]) == type(new[k])
     for k in ("cpu","memory","npu","gpu","disk"):
         assert old[k].keys() == new[k].keys()
+
+
+def test_a_paired_computer_called_local_is_a_worker_not_the_controller():
+    class Pairings:
+        _db = object()
+
+        async def get_signing_key(self, name):
+            return b"paired" if name == "local" else None
+
+    for is_admin in (True, False):
+        app = _make_app(is_admin=is_admin)
+        app.state.cluster_pairing = Pairings()
+        w = WorkerInfo(name="local", url="http://w1:1", status="online", signing_key=b"paired", hardware={"mark": "worker"})
+        w.stats = {"cpu": {"overall_percent": 77.0}}
+        w.stats_sampled_at = 0.0
+        app.state.cluster_manager._workers["local"] = w
+        controller, *others = TestClient(app).get("/api/activity/devices").json()["devices"]
+        assert controller["role"] == "controller" and "mark" not in controller["hardware"]
+        assert controller["stats"] is None or controller["stats"]["cpu"]["overall_percent"] != 77.0
+        assert [(d["role"], d["name"]) for d in others] == [("worker", "local")]
+        assert (others[0]["stats"] is not None) is is_admin
+
+
+def test_a_worker_with_an_update_waiting_is_online():
+    app = _make_app()
+    for state in ("online", "update-available", "draining", "updating", "offline", "stale"):
+        app.state.cluster_manager._workers[state] = WorkerInfo(name=state, url="http://w:1", status=state)
+    devices = TestClient(app).get("/api/activity/devices").json()["devices"][1:]
+    assert {d["name"]: d["online"] for d in devices} == {
+        "online": True, "update-available": True, "draining": True, "updating": True, "offline": False, "stale": False}
+
+
+def test_activity_answers_when_only_some_blocks_could_be_read(monkeypatch):
+    app = _make_app()
+    some = dict.fromkeys(("cpu", "memory", "npu", "gpus", "thermal", "disk", "network")) | {"cpu": {"cores": [], "load_avg": None, "overall_percent": 4.0}}
+    monkeypatch.setattr("tinyagentos.device_stats.device_stats", lambda hw: some)
+    client = TestClient(app)
+    got = client.get("/api/activity")
+    assert got.status_code == 200
+    assert got.json()["gpus"] == [] and got.json()["memory"]["total_mb"]
