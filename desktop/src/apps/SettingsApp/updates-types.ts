@@ -1,9 +1,17 @@
+export interface BuildInfo {
+  commit: string;
+  date: string | null;
+  changes: number | null;
+}
+
 export interface UpdateInfo {
   has_updates: boolean;
   current_version: string;
   new_version?: string | null;
   current_commit: string;
   new_commit?: string | null;
+  current_build?: BuildInfo | null;
+  new_build?: BuildInfo | null;
   fetch_error?: string | null;
 }
 

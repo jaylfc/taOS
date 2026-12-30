@@ -14,6 +14,7 @@ import yaml
 from tinyagentos.containers.gpu_request import compose_gpu_reservation, resolve_gpu_device
 from tinyagentos.installers.base import AppInstaller, run_cmd
 from tinyagentos.installers.port_allocator import allocate_host_port
+from tinyagentos.installers.port_exposure import bind_address, publish_entry, refuse_reserved_file
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +133,7 @@ class DockerInstaller(AppInstaller):
                 raise ValueError(
                     f"config_files[{i}].path resolves outside app_dir: {path!r}"
                 )
+            refuse_reserved_file(resolved.relative_to(resolved_app_dir), f"config_files[{i}].path")
 
         # Persist secret_key per app so re-installs don't rotate it. It signs
         # sessions, so keep it owner-only and regenerate if a prior write left
@@ -228,7 +230,7 @@ class DockerInstaller(AppInstaller):
         managed high pool (30000-40000) via ``allocate_host_port``.  Apps must
         not bind core/well-known ports on the host regardless of what the
         manifest declares.  The container-side port is preserved as-is so the
-        app's internal wiring is unaffected.
+        app's internal wiring is unaffected.  Host address: see port_exposure.
 
         Returns a ``(compose_dict, host_port)`` tuple.  ``host_port`` is
         ``None`` when the manifest declares no ports.
@@ -401,8 +403,11 @@ class DockerInstaller(AppInstaller):
                 taken.add(hp)
                 host_ports.append(hp)
             allocated_host_port = host_ports[0]
+            # Loopback unless the owner opened this app to the network: the
+            # signed-in /apps/{id}/ proxy reaches it on 127.0.0.1.
+            bind = bind_address(self.apps_dir / app_id)
             service["ports"] = [
-                f"{hp}:{cport}"
+                publish_entry(hp, cport, bind)
                 for hp, cport in zip(host_ports, container_ports)
             ]
         # Build the services dict: app service first, then companions
@@ -462,34 +467,34 @@ class DockerInstaller(AppInstaller):
             result["host_port"] = host_port
         return result
 
+    async def _compose(self, app_id: str, *args: str) -> tuple[int, str]:
+        path = self._compose_path(app_id)
+        try:
+            return await run_cmd(["docker", "compose", "-f", str(path), *args], cwd=str(path.parent))
+        except OSError as exc:  # no docker on this machine
+            return -1, str(exc)
+
     async def uninstall(self, app_id: str) -> dict:
-        compose_path = self._compose_path(app_id)
-        if compose_path.exists():
-            await run_cmd(
-                ["docker", "compose", "-f", str(compose_path), "down", "-v"],
-                cwd=str(compose_path.parent),
-            )
+        if self._compose_path(app_id).exists():
+            code, output = await self._compose(app_id, "down", "-v")
+            if code != 0:
+                # The compose file is what stops it, so the folder stays.
+                logger.warning("could not stop %s: %s", app_id, output)
+                error = f"{app_id} could not be stopped, so it was not removed. Try again."
+                return {"success": False, "still_running": True, "error": error}
         app_dir = self.apps_dir / app_id
         if app_dir.exists():
             shutil.rmtree(app_dir)
         return {"success": True}
 
     async def start(self, app_id: str) -> dict:
-        compose_path = self._compose_path(app_id)
-        if not compose_path.exists():
-            return {"success": False, "error": "docker-compose.yaml not found"}
-        code, output = await run_cmd(
-            ["docker", "compose", "-f", str(compose_path), "up", "-d"],
-            cwd=str(compose_path.parent),
-        )
-        return {"success": code == 0, "output": output}
+        return await self._switch(app_id, "up", "-d")
 
     async def stop(self, app_id: str) -> dict:
-        compose_path = self._compose_path(app_id)
-        if not compose_path.exists():
+        return await self._switch(app_id, "down")
+
+    async def _switch(self, app_id: str, *args: str) -> dict:
+        if not self._compose_path(app_id).exists():
             return {"success": False, "error": "docker-compose.yaml not found"}
-        code, output = await run_cmd(
-            ["docker", "compose", "-f", str(compose_path), "down"],
-            cwd=str(compose_path.parent),
-        )
+        code, output = await self._compose(app_id, *args)
         return {"success": code == 0, "output": output}

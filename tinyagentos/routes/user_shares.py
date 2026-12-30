@@ -19,7 +19,13 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from tinyagentos.auth_context import CurrentUser, current_user, require_owner_or_admin
+from tinyagentos.auth_context import (
+    CurrentUser,
+    current_user,
+    is_agent_token,
+    require_owner_or_admin,
+)
+from tinyagentos.share_ownership import SHAREABLE_KINDS, may_share
 
 logger = logging.getLogger(__name__)
 
@@ -53,8 +59,9 @@ async def user_can_access(
 ) -> bool:
     """Module-level helper so route consumers can check share access.
 
-    Returns True if *user_id* has at least one active, non-expired share
-    for (*resource_type*, *resource_id*).  Importable from
+    Returns True if *user_id* has at least one accepted, non-expired share
+    for (*resource_type*, *resource_id*) from its owner or an administrator.
+    Importable from
     ``tinyagentos.routes.user_shares``.
     """
     store = _get_user_shares_store(request)
@@ -79,6 +86,10 @@ async def create_share(
 ):
     """Share a resource with another user by username.
 
+    Only the resource's owner or an administrator may share it, and only in
+    person: an agent token is refused. A kind of resource without a known owner
+    cannot be shared (400).
+
     Resolves *to_username* via the AuthManager → 404 if not found.
     Duplicate share (same owner + resource + target + permission) is
     idempotent — the store replaces the existing row.
@@ -87,6 +98,15 @@ async def create_share(
     user so the desktop consent actions can approve / deny.
     """
     store = _get_user_shares_store(request)
+
+    # Checked before anything else, so a refusal says nothing about the
+    # resource or about who has an account here.
+    if is_agent_token(request):
+        raise HTTPException(status_code=403, detail="forbidden")
+    if body.resource_type not in SHAREABLE_KINDS:
+        raise HTTPException(status_code=400, detail="this kind of resource cannot be shared")
+    if not await may_share(request.app, body.resource_type, body.resource_id, user.user_id):
+        raise HTTPException(status_code=403, detail="only the owner may share this resource")
 
     # Resolve target user by username.
     auth = getattr(request.app.state, "auth", None)
@@ -244,6 +264,11 @@ async def accept_share(
 
     if target.get("status") != "pending":
         raise HTTPException(status_code=409, detail=f"share is already {target.get('status', 'terminal')}")
+
+    if not await may_share(
+        request.app, target["resource_type"], target["resource_id"], target["owner_user_id"],
+    ):
+        raise HTTPException(status_code=403, detail="the sender may not share this resource")
 
     updated = await store.accept_share(share_id)
     if updated is None:

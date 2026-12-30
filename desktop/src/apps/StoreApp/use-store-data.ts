@@ -71,6 +71,7 @@ export function useStoreData() {
             version: String(a.version ?? ""),
             description: String(a.description ?? ""),
             installed: Boolean(a.installed),
+            retired: a.retired === true || undefined,
             compat: (a.compat as CatalogApp["compat"]) ?? "green",
             install_method: a.install_method ? String(a.install_method) : undefined,
             hardware_tiers: (a.hardware_tiers as Record<string, unknown>) ?? undefined,

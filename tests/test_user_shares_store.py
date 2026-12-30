@@ -14,7 +14,10 @@ def _require_method(obj, name: str, pr: str) -> None:
 class TestUserSharesStore:
     # ── helpers ──────────────────────────────────────────────────────
     async def _store(self, tmp_path):
-        s = UserSharesStore(tmp_path / "shares.db")
+        async def anyone_may_share(kind, resource_id, sharer_id):
+            return True
+
+        s = UserSharesStore(tmp_path / "shares.db", anyone_may_share)
         await s.init()
         return s
 

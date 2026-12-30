@@ -5,7 +5,8 @@ single-message fetch, and SMTP send. Account passwords go through the
 SecretsStore (this layer never persists plaintext credentials).
 
 Per-user scoping: every account row is keyed by the authenticated user_id and
-every handler refuses accounts that belong to a different user.
+every handler refuses accounts that belong to a different user. Agent tokens are
+refused on every route until a mail grant exists.
 
 Deferred to Phase 2 (see TODOs): the agent-account send-as profile switcher,
 OAuth (Gmail/Outlook), the full Share sheet (task #69), and push/IDLE new-mail.
@@ -20,9 +21,10 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from tinyagentos import mail_client
-from tinyagentos.auth_context import CurrentUser, current_user
+from tinyagentos.auth_context import CurrentUser
 from tinyagentos.mail_client import MailAccountConfig
 from tinyagentos.mail_store import MailAccountStore
+from tinyagentos.person_guards import person_user
 
 router = APIRouter()
 
@@ -75,7 +77,7 @@ async def _resolve_config(
 
 
 @router.get("/api/mail/accounts")
-async def list_accounts(request: Request, user: CurrentUser = Depends(current_user)):
+async def list_accounts(request: Request, user: CurrentUser = Depends(person_user)):
     store: MailAccountStore = request.app.state.mail_store
     accounts = await store.list_for_user(user.user_id)
     return [_public_account(a) for a in accounts]
@@ -85,7 +87,7 @@ async def list_accounts(request: Request, user: CurrentUser = Depends(current_us
 async def add_account(
     request: Request,
     body: AccountCreate,
-    user: CurrentUser = Depends(current_user),
+    user: CurrentUser = Depends(person_user),
 ):
     store: MailAccountStore = request.app.state.mail_store
     secrets = request.app.state.secrets
@@ -138,7 +140,7 @@ async def add_account(
 async def delete_account(
     request: Request,
     account_id: str,
-    user: CurrentUser = Depends(current_user),
+    user: CurrentUser = Depends(person_user),
 ):
     store: MailAccountStore = request.app.state.mail_store
     secrets = request.app.state.secrets
@@ -154,7 +156,7 @@ async def delete_account(
 async def list_folders(
     request: Request,
     account_id: str,
-    user: CurrentUser = Depends(current_user),
+    user: CurrentUser = Depends(person_user),
 ):
     store: MailAccountStore = request.app.state.mail_store
     account = await store.get(account_id, user.user_id)
@@ -176,7 +178,7 @@ async def list_messages(
     account_id: str,
     folder: str = "INBOX",
     limit: int = 50,
-    user: CurrentUser = Depends(current_user),
+    user: CurrentUser = Depends(person_user),
 ):
     store: MailAccountStore = request.app.state.mail_store
     account = await store.get(account_id, user.user_id)
@@ -200,7 +202,7 @@ async def get_message(
     account_id: str,
     uid: str,
     folder: str = "INBOX",
-    user: CurrentUser = Depends(current_user),
+    user: CurrentUser = Depends(person_user),
 ):
     store: MailAccountStore = request.app.state.mail_store
     account = await store.get(account_id, user.user_id)
@@ -225,7 +227,7 @@ async def send(
     request: Request,
     account_id: str,
     body: SendBody,
-    user: CurrentUser = Depends(current_user),
+    user: CurrentUser = Depends(person_user),
 ):
     # TODO(phase-2): agent send-as -- allow an agent account to send on behalf
     # of the user once the consent/relationship layer lands.

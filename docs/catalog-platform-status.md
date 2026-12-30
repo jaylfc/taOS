@@ -249,7 +249,6 @@ served (Install failed with `docker pull failed`). All are resolved:
 | whisper | 20241115 | v1.9.1 | image and `start_cmd` |
 | piper-tts | 1.7.0 | 2.5.7 | |
 | stable-diffusion-webui | 1.10.0 | v2-cuda-12.1.1-base-22.04-v1.10.1 | ai-dock tag scheme |
-| farfalle | 1.0.0 | main | only tag published |
 | perplexica | 1.9.0 | itzcrazykns1337/perplexica:v1.11.2 | image moved repos |
 | jan | 0.5.14 | removed | upstream dropped Docker (janhq/jan#3778); image gone; existing installs unaffected |
 
@@ -265,7 +264,6 @@ the port class without a container:
 |---|---|---|---|
 | filebrowser | 8080 | 80 | image `EXPOSE 80`; `health_check` follows; also mounts `database:/database` |
 | excalidraw | 3000 | 80 | image `EXPOSE 80`; `health_check` follows |
-| farfalle | 3002 | 3000 | browser reaches the Next.js page (3000); backend 8000, searxng 8080 |
 | perplexica | 3001 | 3000 | image listens on 3000 |
 | open-webui | 3000 | 8080 | found by the port check, not a manual start |
 | whisper | 9000, 9001 | 9000 | 9001 not exposed by the image |

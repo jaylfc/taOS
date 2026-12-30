@@ -44,6 +44,75 @@ describe("UpdatesPanel -- version display", () => {
     await waitFor(() => expect(screen.getByText("1.0.0-beta.2")).toBeInTheDocument());
     await waitFor(() => expect(screen.getByText("1.0.0-beta.3")).toBeInTheDocument());
   });
+
+  it("shows build dates when version numbers are the same", async () => {
+    (global.fetch as any) = vi.fn(async (url: string) => {
+      if (url === "/api/preferences/auto-update") return jResp({ check_enabled: true });
+      if (url === "/api/settings/update-check")
+        return jResp({
+          has_updates: true,
+          current_version: "1.0.0-beta.59",
+          new_version: "1.0.0-beta.59",
+          current_commit: "abc111111 first",
+          new_commit: "def222222 second",
+          current_build: { commit: "abc111111", date: "2026-12-29T23:50:00Z", changes: null },
+          new_build: { commit: "def222222", date: "2026-12-30T11:32:00Z", changes: 1 },
+        });
+      if (url === "/api/settings/update-status") return jResp({ current_sha: "abc111111", pending_restart_sha: null });
+      if (url === "/api/settings/branches") return jResp({ branches: ["master", "dev"], current: "dev" });
+      if (url === "/api/apps/optional/catalog") return jResp({ apps: [] });
+      return jResp({});
+    });
+    render(<UpdatesPanel />);
+    await waitFor(() => expect(screen.getByText(/Installed: build of/)).toBeInTheDocument());
+    expect(screen.getByText(/New: build of/)).toBeInTheDocument();
+    expect(screen.getByText(/, 1 change$/)).toBeInTheDocument();
+    expect(screen.getAllByText(/1\.0\.0-beta\.59/).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("shows only version numbers when versions differ even with build info", async () => {
+    (global.fetch as any) = vi.fn(async (url: string) => {
+      if (url === "/api/preferences/auto-update") return jResp({ check_enabled: true });
+      if (url === "/api/settings/update-check")
+        return jResp({
+          has_updates: true,
+          current_version: "1.0.0-beta.2",
+          new_version: "1.0.0-beta.3",
+          current_commit: "abc111111 first",
+          new_commit: "def222222 second",
+          current_build: { commit: "abc111111", date: "2026-12-29T23:50:00Z", changes: null },
+          new_build: { commit: "def222222", date: "2026-12-30T11:32:00Z", changes: 2 },
+        });
+      if (url === "/api/settings/update-status") return jResp({ current_sha: "abc111111", pending_restart_sha: null });
+      if (url === "/api/settings/branches") return jResp({ branches: ["master", "dev"], current: "dev" });
+      if (url === "/api/apps/optional/catalog") return jResp({ apps: [] });
+      return jResp({});
+    });
+    render(<UpdatesPanel />);
+    await waitFor(() => expect(screen.getByText("1.0.0-beta.3")).toBeInTheDocument());
+    expect(screen.queryByText(/build of/)).toBeNull();
+  });
+
+  it("does not break when build info is missing", async () => {
+    (global.fetch as any) = vi.fn(async (url: string) => {
+      if (url === "/api/preferences/auto-update") return jResp({ check_enabled: true });
+      if (url === "/api/settings/update-check")
+        return jResp({
+          has_updates: true,
+          current_version: "1.0.0-beta.59",
+          new_version: "1.0.0-beta.59",
+          current_commit: "abc111111 first",
+          new_commit: "def222222 second",
+        });
+      if (url === "/api/settings/update-status") return jResp({ current_sha: "abc111111", pending_restart_sha: null });
+      if (url === "/api/settings/branches") return jResp({ branches: ["master", "dev"], current: "dev" });
+      if (url === "/api/apps/optional/catalog") return jResp({ apps: [] });
+      return jResp({});
+    });
+    render(<UpdatesPanel />);
+    await waitFor(() => expect(screen.getAllByText(/1\.0\.0-beta\.59/).length).toBeGreaterThanOrEqual(1));
+    expect(screen.queryByText(/build of/)).toBeNull();
+  });
 });
 
 describe("UpdatesPanel -- release channel selector", () => {

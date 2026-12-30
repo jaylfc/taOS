@@ -22,7 +22,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
+from tinyagentos import backup_redaction, backup_restore
 from tinyagentos.auto_update import PREF_NAMESPACE, is_valid_branch_name, resolve_tracked_branch
+from tinyagentos.build_info import build_info
 from tinyagentos.cluster_update.git import end, fetch_branch, turn
 from tinyagentos.config import save_config_locked, validate_config
 from tinyagentos.config_from_mapping import app_config_from_mapping
@@ -334,18 +336,8 @@ async def test_backend_connection(request: Request):
 
 @router.post("/api/backup")
 async def create_backup(request: Request):
-    """Create a downloadable backup of configuration and app data."""
-    data_dir = request.app.state.config_path.parent
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for name in ["config.yaml", "installed.json", "hardware.json", "controller-id"]:
-            path = data_dir / name
-            if path.exists():
-                tar.add(str(path), arcname=f"backup/{name}")
-        catalog_dir = data_dir.parent / "app-catalog"
-        if catalog_dir.exists():
-            tar.add(str(catalog_dir), arcname="backup/app-catalog")
-    buf.seek(0)
+    """Create a downloadable backup of configuration and app data (secrets redacted)."""
+    buf = backup_redaction.build_backup_archive(request.app.state.config_path.parent)
     return StreamingResponse(
         buf,
         media_type="application/gzip",
@@ -372,6 +364,7 @@ async def restore_backup(request: Request, file: UploadFile):
     if len(content) > _MAX_BACKUP_BYTES:
         return JSONResponse({"error": "backup file too large (64 MB max)"}, status_code=413)
     buf = io.BytesIO(content)
+    report = backup_restore.RestoreReport()
     try:
         with open_tar_gz(buf, kind="backup") as tar:
             # Stage inside data_dir (same filesystem, so the moves are renames).
@@ -383,6 +376,11 @@ async def restore_backup(request: Request, file: UploadFile):
             try:
                 extract_tar_safely(tar, staging, kind="backup")
                 root = staging / "backup"
+                staged_config = root / "config.yaml"
+                if staged_config.is_file() and not staged_config.is_symlink():
+                    report = backup_restore.merge_restored_config(
+                        staged_config, request.app.state.config_path,
+                    )
                 if root.is_dir():
                     for src in sorted(root.rglob("*")):
                         if src.is_symlink() or not src.is_file():
@@ -394,7 +392,7 @@ async def restore_backup(request: Request, file: UploadFile):
                 shutil.rmtree(staging, ignore_errors=True)
     except ArchiveError as e:
         return JSONResponse({"error": f"Invalid backup file: {e}"}, status_code=400)
-    except tarfile.TarError as e:
+    except (tarfile.TarError, yaml.YAMLError) as e:
         return JSONResponse({"error": f"Invalid backup file: {e}"}, status_code=400)
     # Reload config if config.yaml was restored
     config_path = request.app.state.config_path
@@ -413,16 +411,19 @@ async def restore_backup(request: Request, file: UploadFile):
                 del request.app.state.taosmd_url
         except Exception:
             pass
-    return {"status": "restored", "message": "Backup restored successfully"}
+    # Entries that came back without their secret: by path, and by name.
+    return {"status": "restored", "message": report.message(),
+            "secrets_to_reenter": report.paths, "entries_to_check": report.entries}
 
 
 @router.get("/api/settings/export")
 async def export_settings_bundle(request: Request):
     """Download the structured backup/export bundle (#620, slice 1).
 
-    Unlike ``POST /api/backup`` -- a raw tarball of data-dir files,
-    config.yaml included verbatim -- this bundle is built to be kept and
-    shared: secret values never appear in it. Secret-bearing fields carry
+    Unlike ``POST /api/backup`` -- a raw tarball of data-dir files, with
+    the secret values in its config.yaml copy redacted -- this bundle is a
+    structured export built to be kept and shared: secret values never
+    appear in it. Secret-bearing fields carry
     the redaction marker instead, the secrets store contributes only
     name/category references, and the bundle's manifest lists every
     redaction and omission. Admin-gated by this router's dependency, like
@@ -681,20 +682,17 @@ async def check_for_updates(request: Request):
     # dev box is told a stale master commit is "available" and Install fails.
     branch = await resolve_tracked_branch(request.app.state.desktop_settings, Path(project_dir))
 
+    nothing_new = {
+        "has_updates": False, "diverged": False, "diverged_message": None,
+        "current_version": __version__, "new_version": None,
+        "current_commit": None, "new_commit": None,
+        "current_build": None, "new_build": None,
+    }
+
     # Pre-flight validation to prevent confusing errors or partial updates
     preflight_issues = await asyncio.to_thread(check_preflight, project_dir, branch)
     if preflight_issues:
-        return {
-            "has_updates": False,
-            "diverged": False,
-            "diverged_message": None,
-            "current_version": __version__,
-            "new_version": None,
-            "current_commit": None,
-            "new_commit": None,
-            "preflight_errors": preflight_issues,
-            "fetch_error": None,
-        }
+        return {**nothing_new, "preflight_errors": preflight_issues, "fetch_error": None}
 
     # Fetch remote refs so origin/<branch> is current, then compare SHAs.
     # Parsing dry-run output is unreliable on shallow clones / no tracking branch.
@@ -704,13 +702,8 @@ async def check_for_updates(request: Request):
     if fetch_rc != 0:
         # Surface fetch failure as an error field, never as 'unknown'
         return {
-            "has_updates": False,
-            "diverged": False,
-            "diverged_message": None,
-            "current_version": __version__,
-            "new_version": None,
-            "current_commit": None,
-            "new_commit": None,
+            **nothing_new,
+            "current_build": await build_info(project_dir, "HEAD"),
             "preflight_errors": [],
             "fetch_error": (fetch_out or "unknown error")[:300],
         }
@@ -728,6 +721,8 @@ async def check_for_updates(request: Request):
         _rev_parse("HEAD"),
         _rev_parse(f"origin/{branch}"),
     )
+    current_build = await build_info(project_dir, local_sha or "HEAD")  # the commit read above: HEAD may move meanwhile
+    new_build = await build_info(project_dir, remote_sha, since=local_sha) if remote_sha else None
     # Only a real update when the remote is strictly ahead of us — never offer
     # an older or divergent commit.
     has_updates = await remote_is_strictly_ahead(project_dir, local_sha, remote_sha)
@@ -785,6 +780,8 @@ async def check_for_updates(request: Request):
         "new_version": new_version,
         "current_commit": current,
         "new_commit": new_commit,
+        "current_build": current_build,
+        "new_build": new_build,
     }
 
 
