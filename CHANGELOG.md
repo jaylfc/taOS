@@ -67,6 +67,9 @@ Security release cut from beta.64.
 - Household members are not yet fully separated from each other. Do not treat a member account as isolated.
 - On a fresh Linux install, creating an agent can still fail with "Proxy devices are forbidden", and removing one with "Project doesn't allow for snapshot creation". The notes of beta.64 announced the repair for this version; we have put the security repairs first, and it follows in the next release. Agents you already have keep working.
 - After an update an agent can still be shown as "Paused" in the Agents app although it runs and answers. Press Resume to clear it.
+- Bringing back an archived agent with Restore returns it to the list, but it does not answer. This has been so in every version up to now. Keep the archived agent; the repair is written and follows in the next release.
+- If the machine crashes or loses power in the very moment a single app is updated from a package, the files saved inside that app can be lost. Updating taOS itself does not do this. The repair announced in beta.64 follows in the next release too.
+- On a fresh install the taOS Agent needs `opencode` on the machine before it can answer.
 
 ## [1.0.0-beta.64] - 2026-12-29
 
