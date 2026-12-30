@@ -808,9 +808,11 @@ as free.
 A worker that misses one heartbeat window is marked offline, but its leases are
 kept until their own `expires_at` (the monitor sweep lapses them if the worker
 never returns) instead of being dropped at once, so a long job's reservation
-survives a brief blip and its next renewal succeeds. The renew response carries
-`worker_offline: true` while the holder is not heartbeating. A fenced controller
-and a hard drain still release their leases at once.
+survives a brief blip and its next renewal succeeds. A fenced controller and a
+hard drain still release their leases at once. The cluster lease renew
+(`POST /api/cluster/leases/renew`, not the bus-side `/api/a2a/gpu/renew`) reports
+`worker_offline: true` in its response while the holder is not heartbeating, so
+the caller can tell its lease is kept but its worker is not answering.
 
 Rules that matter when you use it:
 

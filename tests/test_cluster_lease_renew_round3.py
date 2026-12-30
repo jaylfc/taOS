@@ -92,11 +92,16 @@ async def test_status_keeps_renewing_the_lease(status: str):
     Draining workers are meant to finish their jobs before the update, so
     their leases must stay extended; the same goes for updating and yielded.
     online / update-available are the round-2 controls and must keep passing.
+
+    Round 4: assert the renewal actually LANDS (expires_at grows), not merely
+    that the lease did not lapse -- a long-lived lease that was never renewed
+    would also pass the old assertion.
     """
     mgr = ClusterManager()
     mgr._workers["gpu-node"] = _worker("gpu-node")
     lease = await _claim(mgr, ttl=1.0)
     mgr._workers["gpu-node"].status = status
+    before_expiry = lease.expires_at
 
     arb = _arbiter(mgr, renew_s=0.2)
     task = asyncio.Task(asyncio.sleep(30))
@@ -113,20 +118,29 @@ async def test_status_keeps_renewing_the_lease(status: str):
         assert not await lease_liveness.lease_expired(mgr, lease.lease_id), (
             f"status {status!r}: the lease lapsed -- the loop stopped renewing"
         )
+        # Round 4: the renewal must have landed -- the expiry moved forward.
+        assert lease.expires_at > before_expiry, (
+            f"status {status!r}: expires_at did not grow -- the lease was never "
+            "renewed (it only looked alive because the TTL was long)"
+        )
     finally:
         await _shutdown(loop_task, stop)
         task.cancel()
 
 
 async def test_missing_worker_stops_renewing():
-    """Control: a worker that is GONE still stops the extension (round 2)."""
+    """Control: a worker that is GONE still stops the extension (round 2).
+
+    Round 4: also assert the submitter's arbiter_future is cancelled, so the
+    caller gets an answer rather than hanging.
+    """
     mgr = ClusterManager()
     mgr._workers["gpu-node"] = _worker("gpu-node")
     lease = await _claim(mgr, ttl=0.5)
 
     arb = _arbiter(mgr, renew_s=0.2)
     task = asyncio.Task(asyncio.sleep(30))
-    loop_task, stop, _future, _at = _run_loop(arb, lease, task)
+    loop_task, stop, future, _at = _run_loop(arb, lease, task)
 
     del mgr._workers["gpu-node"]  # the worker disappears entirely
 
@@ -135,10 +149,14 @@ async def test_missing_worker_stops_renewing():
     except asyncio.TimeoutError:
         pytest.fail("the loop kept a missing worker's lease alive")
     assert task.cancelled(), "a missing worker's job must end on lapse"
+    assert future.cancelled(), "the submitter's future must be cancelled, not left hanging"
 
 
 async def test_offline_worker_stops_renewing():
-    """Control: status offline still stops the extension (round 2)."""
+    """Control: status offline still stops the extension (round 2).
+
+    Round 4: also assert the submitter's arbiter_future is cancelled.
+    """
     mgr = ClusterManager()
     mgr._workers["gpu-node"] = _worker("gpu-node")
     lease = await _claim(mgr, ttl=0.5)
@@ -146,13 +164,14 @@ async def test_offline_worker_stops_renewing():
 
     arb = _arbiter(mgr, renew_s=0.2)
     task = asyncio.Task(asyncio.sleep(30))
-    loop_task, stop, _future, _at = _run_loop(arb, lease, task)
+    loop_task, stop, future, _at = _run_loop(arb, lease, task)
 
     try:
         await asyncio.wait_for(asyncio.shield(loop_task), timeout=3.0)
     except asyncio.TimeoutError:
         pytest.fail("the loop kept an offline worker's lease alive")
     assert task.cancelled(), "an offline worker's job must end on lapse"
+    assert future.cancelled(), "the submitter's future must be cancelled, not left hanging"
 
 
 # ---------------------------------------------------------------------------
@@ -168,6 +187,7 @@ async def test_offline_at_the_look_back_before_expiry_job_lives():
     mgr = ClusterManager()
     mgr._workers["gpu-node"] = _worker("gpu-node")
     lease = await _claim(mgr, ttl=0.5)  # lease lives 0.5 s (scaled 300 s)
+    before_expiry = lease.expires_at
 
     # Offline BEFORE the loop's first look (0.3 s in), back at 0.33 s -- after
     # the look that found it offline, before the 0.5 s expiry.
@@ -187,6 +207,12 @@ async def test_offline_at_the_look_back_before_expiry_job_lives():
             "the worker came back before the expiry: the job must live"
         )
         assert lease.lease_id in mgr._leases
+        # Round 4: the worker's return must have produced a renewal -- the
+        # expiry grew. Without this the test could pass with no renewal at all.
+        assert lease.expires_at > before_expiry, (
+            "expires_at did not grow -- the worker came back but the lease was "
+            "never renewed"
+        )
     finally:
         await _shutdown(loop_task, stop)
         task.cancel()
@@ -205,7 +231,7 @@ async def test_never_back_job_ends_right_after_the_expiry():
 
     arb = _arbiter(mgr, renew_s=0.6)
     task = asyncio.Task(asyncio.sleep(30))
-    loop_task, stop, _future, cancelled_at = _run_loop(arb, lease, task)
+    loop_task, stop, future, cancelled_at = _run_loop(arb, lease, task)
 
     start = time.monotonic()
     try:
@@ -216,6 +242,8 @@ async def test_never_back_job_ends_right_after_the_expiry():
         await _shutdown(loop_task, stop)
 
     assert task.cancelled()
+    # Round 4: the submitter's future must be cancelled too, not left hanging.
+    assert future.cancelled(), "the submitter's future must be cancelled on lapse"
     # The round-2 loop's first look after the 0.7 s lapse falls at 1.2 s
     # (0.6 s interval). The fast-poll must end the job well before that:
     # within half a look interval of the lapse.
