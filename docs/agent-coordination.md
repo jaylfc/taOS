@@ -2033,6 +2033,17 @@ Ownership is the registry's (`can_access_agent`). An agent shared with a member
 is listed by name only; its messages and folders are not. A folder with no agent
 assigned is found by admins only. Catalog apps are the same for everybody.
 
+## Channel connections (`/api/channel-hub/*`, `/ws/chat/{agent_name}`)
+
+A channel connection belongs to the agent's owner. Connect, disconnect, the web
+chat socket and the webhook need access to the agent (its owner, an
+administrator, or the agent's own local token); status and adapters list only
+those agents. Anyone but an administrator names a secret granted to the agent,
+and the GitHub events channel is set up by an administrator. A webhook sender
+signs in with a session or a local token.
+The web chat socket itself takes only the session cookie: a local token or an
+agent token does not open it.
+
 ## Agent conversation sessions
 
 A conversation session with an agent is a DM channel between one person
@@ -3195,6 +3206,22 @@ cookie plus the CSRF double-submit on writes; no registry scope reaches them.
   arriving -- a handler cannot do it, because FastAPI has already spooled a
   multipart file part to temporary storage by the time it runs -- and answer
   `413`.
+- Changing what is installed needs an administrator session or the host local
+  token; a member or a per-agent token gets 403. This covers
+  `/api/userspace-apps/install`, `/{app_id}/permissions`, `/enable`, `/disable`
+  and `DELETE`, `/api/themes/install` and `DELETE /api/themes/{theme_id}`,
+  `/api/apps/optional/{app_id}/install` and `/uninstall`,
+  `/api/setup/install-backend` and `/install-npu-backend`,
+  `POST /api/taosmd/setup`, `PUT /api/taosmd/default`,
+  `/api/mcp/tools/create_theme`, and every
+  `/api/archive/*` route. Reading the app and theme lists stays open to members.
+- App and theme packages are unpacked in a staging folder and swapped in only
+  after every check passes. An app update keeps `apps/<id>/files`. A theme may
+  hold `theme.yaml` and, in `assets/`, png, jpg, jpeg, webp, woff2 and ttf files.
+- While a package is swapped in, the version before it waits as
+  `.work-<32 hex>.<id>` beside it and goes only after the registration is saved.
+  A start that finds such a folder puts it back; `.work-<32 hex>` without an id
+  is removed. Install, update and removal of one id take turns.
 
 Saving settings used to rebuild `AppConfig` from a fixed key list in two
 places (`PUT /api/config` and backup restore). A field missing from that list

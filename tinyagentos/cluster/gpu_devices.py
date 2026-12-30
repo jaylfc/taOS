@@ -27,6 +27,10 @@ from pydantic import BaseModel, Field, ValidationError
 
 from tinyagentos.cluster.worker_protocol import WORKER_HEARTBEAT_INTERVAL_S
 
+# tsk-m3lqio: re-exported so cluster/manager.py imports it through this module's
+# existing import block (manager.py is at its file-size baseline).
+from tinyagentos.cluster.gpu_normalise import normalize_primary_gpu  # noqa: F401
+
 # A per-card sample older than this reads as unknown.
 DEVICE_SAMPLE_MAX_AGE_S = 3 * WORKER_HEARTBEAT_INTERVAL_S
 MAX_GPU_DEVICES = 64

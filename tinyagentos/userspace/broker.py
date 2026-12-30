@@ -8,6 +8,7 @@ import httpx
 # validates against the exact same set the broker enforces. Re-exported here so
 # existing `from tinyagentos.userspace.broker import GATED_CAPS` callers keep working.
 from tinyagentos.userspace.capabilities import FREE_CAPS, GATED_CAPS
+from tinyagentos.userspace.install import app_lock
 
 # Headers an app may NOT set on a backend-proxy call -- these would let it
 # spoof identity/routing or exfiltrate the session.
@@ -65,20 +66,25 @@ async def handle_capability(app_id, capability, args, *, granted, data_store, ap
         return {"result": True}
 
     if capability in ("app.files.read", "app.files.write"):
-        files_root = (Path(app_dir) / "files").resolve()
-        target = (files_root / args.get("path", "")).resolve()
-        if target != files_root and not target.is_relative_to(files_root):
-            return {"error": "invalid_path"}
-        if capability == "app.files.read":
-            if not target.is_file():
+        # An update moves the app's folder away for a moment and copies the saved
+        # files: wait for it, and look at the paths only after that.
+        async with app_lock(app_id.casefold()):
+            files_root = (Path(app_dir) / "files").resolve()
+            target = (files_root / args.get("path", "")).resolve()
+            if target != files_root and not target.is_relative_to(files_root):
+                return {"error": "invalid_path"}
+            if capability == "app.files.read":
+                if not target.is_file():
+                    return {"error": "not_found"}
+                return {"result": target.read_text()}
+            # write: reject the jail root itself or any existing directory, which
+            # would otherwise raise an uncaught IsADirectoryError (a 500).
+            if target == files_root or target.is_dir():
+                return {"error": "invalid_path"}
+            if not Path(app_dir).is_dir():  # removed while this waited
                 return {"error": "not_found"}
-            return {"result": target.read_text()}
-        # write: reject the jail root itself or any existing directory, which
-        # would otherwise raise an uncaught IsADirectoryError (a 500).
-        if target == files_root or target.is_dir():
-            return {"error": "invalid_path"}
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(args.get("content", ""))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(args.get("content", ""))
         return {"result": True}
 
     if capability == "app.notify":

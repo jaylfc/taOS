@@ -18,16 +18,22 @@ class ThemeStore(BaseStore):
     );
     """
 
+    async def _write(self, sql: str, args: tuple) -> int:
+        """One statement, saved or taken back: a row that could not be saved
+        must not be shown, nor go to the disk with the next write."""
+        async def work():
+            return (await self._db.execute(sql, args)).rowcount
+
+        return await self._immediate_write(work, what="themes")
+
     async def install(self, theme_id, name, version, config):
-        assert self._db is not None
-        await self._db.execute(
+        await self._write(
             """INSERT INTO themes (theme_id, name, version, config, installed_at)
                VALUES (?,?,?,?,?)
                ON CONFLICT(theme_id) DO UPDATE SET
                  name=excluded.name, version=excluded.version, config=excluded.config""",
             (theme_id, name, version, json.dumps(config), int(time.time())),
         )
-        await self._db.commit()
 
     def _row(self, r):
         return {"theme_id": r[0], "name": r[1], "version": r[2],
@@ -45,7 +51,4 @@ class ThemeStore(BaseStore):
         return [self._row(r) for r in await cur.fetchall()]
 
     async def remove(self, theme_id) -> bool:
-        assert self._db is not None
-        cur = await self._db.execute("DELETE FROM themes WHERE theme_id=?", (theme_id,))
-        await self._db.commit()
-        return cur.rowcount > 0
+        return await self._write("DELETE FROM themes WHERE theme_id=?", (theme_id,)) > 0

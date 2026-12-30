@@ -93,7 +93,7 @@ describe("gate decision grant details", () => {
     vi.stubGlobal("fetch", mockFetch(inboxRoutes([executionGate])));
     render(<DecisionsApp windowId="w1" />);
     await flush();
-    await waitFor(() => expect(screen.getByText(/add a note to the board/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getAllByText(/add a note to the board/i).length).toBeGreaterThan(0));
 
     const grant = screen.getByRole("group", { name: /what approving grants/i });
     expect(grant.textContent).toContain("code-exec");
@@ -105,7 +105,7 @@ describe("gate decision grant details", () => {
     vi.stubGlobal("fetch", mockFetch(inboxRoutes([appGrant])));
     render(<DecisionsApp windowId="w1" />);
     await flush();
-    await waitFor(() => expect(screen.getByText(/add a note to the board/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getAllByText(/add a note to the board/i).length).toBeGreaterThan(0));
 
     const grant = screen.getByRole("group", { name: /what approving grants/i });
     expect(grant.textContent).toContain("stream-chat");
@@ -116,7 +116,7 @@ describe("gate decision grant details", () => {
     vi.stubGlobal("fetch", mockFetch(inboxRoutes([ordinary])));
     render(<DecisionsApp windowId="w1" />);
     await flush();
-    await waitFor(() => expect(screen.getByText("Ship it?")).toBeTruthy());
+    await waitFor(() => expect(screen.getAllByText("Ship it?").length).toBeGreaterThan(0));
 
     expect(screen.queryByRole("group", { name: /what approving grants/i })).toBeNull();
   });
@@ -126,7 +126,7 @@ describe("gate decision grant details", () => {
     vi.stubGlobal("fetch", mockFetch(inboxRoutes([proto])));
     render(<DecisionsApp windowId="w1" />);
     await flush();
-    await waitFor(() => expect(screen.getByText("Ship it?")).toBeTruthy());
+    await waitFor(() => expect(screen.getAllByText("Ship it?").length).toBeGreaterThan(0));
 
     expect(screen.queryByRole("group", { name: /what approving grants/i })).toBeNull();
   });

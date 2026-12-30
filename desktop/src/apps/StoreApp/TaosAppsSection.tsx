@@ -4,6 +4,7 @@ import { PillButton, avatarColor } from "@/components/look";
 import { OPTIONAL_APPS, type OptionalAppMeta } from "@/registry/optional-apps";
 import { useInstalledOptionalApps } from "@/hooks/use-installed-optional-apps";
 import { emitAppEvent, APP_OPTIONAL_CHANGED } from "@/lib/app-event-bus";
+import { installRefusal } from "@/lib/userspace-apps";
 
 /**
  * "taOS Apps" — the optional, frontend-only apps (Reddit / YouTube / GitHub /
@@ -49,7 +50,7 @@ function OptionalAppRow({ meta, installed }: { meta: OptionalAppMeta; installed:
         method: "POST",
         headers: { Accept: "application/json" },
       });
-      if (!res.ok) throw new Error(`${verb} failed (${res.status})`);
+      if (!res.ok) throw new Error(await installRefusal(res, verb));
       emitAppEvent(APP_OPTIONAL_CHANGED, meta.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong");

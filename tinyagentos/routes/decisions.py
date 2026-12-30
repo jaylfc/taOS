@@ -1269,7 +1269,8 @@ async def withdraw_decision(
     await _publish_withdraw_event(request, updated)
     await _close_decision_notification(request, updated)
     await _fanout_decision_state(request, updated, "dismissed")
-    return updated
+    # tsk-viqom5: name the asker and the withdrawer beside their ids.
+    return (await with_asker_names(request.app.state, [updated]))[0]
 
 
 async def _apply_execution_grant(request: Request, decision: dict, value) -> bool:
