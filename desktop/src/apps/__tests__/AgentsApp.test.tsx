@@ -78,7 +78,7 @@ const MOCK_AGENTS = [
 describe("AgentsApp — framework label", () => {
   beforeEach(() => {
     vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => {
-      if (url === "/api/agents") {
+      if (url === "/api/agents?include_guests=1") {
         return Promise.resolve({
           ok: true, headers: { get: () => "application/json" },
           json: () => Promise.resolve(MOCK_AGENTS),
