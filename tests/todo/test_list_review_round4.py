@@ -47,6 +47,25 @@ async def test_asking_on_an_answered_question_comes_back_open(env):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("asker, state", [("agent-a", "open"), ("agent-b", "asks")])
+async def test_the_route_does_the_same_for_the_agents_own_question_only(env, asker, state):
+    """``taosctl lists change`` uses the route. Somebody else's question must
+    not show there whether it still waits."""
+    item = await _add(env, "t")
+    dstore = env["app"].state.decision_store
+    question = (await dstore.create(
+        from_agent=asker, question="q", type="approve_deny",
+        user_id=env["owner_user"]["id"]))["id"]
+    await _answer(env, question)
+    resp = await env["a"].patch(
+        f"/api/agents/{env['cid_a']}/list/items/{item['id']}",
+        json={"base_version": item["version"], "state": "asks", "question_id": question})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["state"] == state
+    assert (await env["store"].get_item(item["id"]))["state"] == state
+
+
+@pytest.mark.asyncio
 async def test_an_earlier_link_counts_too(env):
     question = await _ask(env)
     item = await _add(env, "t", question_id=question)

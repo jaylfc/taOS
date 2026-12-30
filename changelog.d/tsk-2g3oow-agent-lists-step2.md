@@ -9,7 +9,7 @@
 - `taosctl lists order` sends the version each move is based on.
 
 - Questions an agent asks are recorded under its registry id, and every place that shows them (Decisions, the project page, the bell, the lock screen) shows its name. `GET /api/decisions`, one decision and its history carry `from_name` beside `from_agent`.
-- `list_change` on an item in `asks` whose question no longer waits (answered, withdrawn or replaced) returns it as `open`.
+- Moving an item to `asks` on a question of the agent's own that no longer waits (answered, withdrawn or replaced) returns it as `open`, with `list_change`, with `taosctl lists change` and through the route.
 - `list_order` takes all or only some of the ids: those given go on top, the others follow in their present order, and an id given twice is refused.
 - The answer to a question is addressed to an active agent with no handle by its registry id on the bus.
 - The list rule is appended after whatever an existing `AGENTS.md` holds, without trimming it.

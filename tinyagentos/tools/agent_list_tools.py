@@ -25,8 +25,8 @@ import logging
 
 from fastapi import Request
 
-from tinyagentos.decision_events import reopen_asked_list_items
 from tinyagentos.routes.agent_list_support import announce_agent_changes
+from tinyagentos.todo.agent_list_questions import question_owned_by_agent, reopen_if_not_waiting
 from tinyagentos.todo.agent_list_store import ConflictError
 from tinyagentos.tools.agent_identity import signed_in_agent
 
@@ -71,48 +71,6 @@ def _store(request: Request):
     if store is None:
         raise RuntimeError("agent_list_store not available")
     return store
-
-
-async def _question_owned_by_agent(request: Request, question_id: str, canonical: str) -> bool:
-    """True when *question_id* is a decision THIS agent asked.
-
-    The decision store records the asker in ``from_agent``: the canonical id
-    (what an agent's own questions carry), or the configured name on older rows.
-    Only those two count. A display name is not unique and a handle can move to
-    another agent, so neither proves who asked. A value that IS a registry id
-    names that agent only, also when another agent's configured name is spelled
-    the same.
-    """
-    dstore = getattr(request.app.state, "decision_store", None)
-    decision = await dstore.get(question_id) if dstore is not None else None
-    asker = (decision or {}).get("from_agent") or ""
-    if not asker:
-        return False
-    if asker == canonical:
-        return True
-    registry = getattr(request.app.state, "agent_registry", None)
-    if registry is not None and await registry.get(asker) is not None:
-        return False
-    config = getattr(request.app.state, "config", None)
-    return asker in {agent.get("name") for agent in getattr(config, "agents", None) or []
-                     if agent.get("registry_canonical_id") == canonical}
-
-
-async def _reopen_if_not_waiting(request: Request, item: dict) -> dict:
-    """*item* as it stands, set back to ``open`` if it asks a question that no
-    longer waits: nothing would ever reopen it.
-
-    Call this AFTER the write. An answer is recorded before its own reopen runs,
-    so one that lands meanwhile is seen here or finds the written item there.
-    """
-    if item["state"] != "asks" or not item.get("question_id"):
-        return item
-    dstore = getattr(request.app.state, "decision_store", None)
-    decision = await dstore.get(item["question_id"]) if dstore is not None else None
-    if decision is None or decision.get("status") == "pending":
-        return item
-    await reopen_asked_list_items(request, decision)
-    return await _store(request).get_item(item["id"])
 
 
 def _slim(item: dict) -> dict:
@@ -185,7 +143,7 @@ async def execute_list_add(args: dict, request: Request) -> dict:
         # A question this agent did not ask is refused with the same answer as
         # one that does not exist (no existence oracle).
         if question_id is not None:
-            owned = await _question_owned_by_agent(request, question_id, canonical)
+            owned = await question_owned_by_agent(request, question_id, canonical)
             if not owned:
                 return {"error": "not found"}
         item = await _store(request).add_item(
@@ -235,7 +193,7 @@ async def execute_list_change(args: dict, request: Request) -> dict:
         # A question this agent did not ask is refused with the same answer as
         # one that does not exist (no existence oracle).
         if question_id is not None:
-            owned = await _question_owned_by_agent(request, question_id, canonical)
+            owned = await question_owned_by_agent(request, question_id, canonical)
             if not owned:
                 return {"error": "not found"}
         updated = await store.change_item(
@@ -251,7 +209,7 @@ async def execute_list_change(args: dict, request: Request) -> dict:
         # A call that changes nothing keeps the version and tells nobody.
         if updated["version"] != existing["version"]:
             await announce_agent_changes(request, canonical, [updated], "changed")
-        updated = await _reopen_if_not_waiting(request, updated)
+        updated = await reopen_if_not_waiting(request, updated)
         return {"ok": True, "item": _slim(updated)}
     except ConflictError as exc:
         return {"error": "version conflict", "item": _slim(exc.item)}
