@@ -34,16 +34,16 @@ describe("CalculatorApp", () => {
   it("performs addition and shows result", () => {
     render(<CalculatorApp windowId="win-1" />);
     fireEvent.click(screen.getByRole("button", { name: "2" }));
-    fireEvent.click(screen.getByRole("button", { name: "+" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
     fireEvent.click(screen.getByRole("button", { name: "3" }));
-    fireEvent.click(screen.getByRole("button", { name: "=" }));
+    fireEvent.click(screen.getByRole("button", { name: "Equals" }));
     expect(screen.getByLabelText("Result").textContent).toBe("5");
   });
 
   it("clears display with C", () => {
     render(<CalculatorApp windowId="win-1" />);
     fireEvent.click(screen.getByRole("button", { name: "9" }));
-    fireEvent.click(screen.getByRole("button", { name: "C" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(screen.getByLabelText("Expression").textContent).toBe("0");
     expect(screen.getByLabelText("Result").textContent).toBe("");
   });
@@ -51,15 +51,15 @@ describe("CalculatorApp", () => {
   it("evaluates multiplication correctly", () => {
     render(<CalculatorApp windowId="win-1" />);
     fireEvent.click(screen.getByRole("button", { name: "6" }));
-    fireEvent.click(screen.getByRole("button", { name: "\u00d7" }));
+    fireEvent.click(screen.getByRole("button", { name: "Multiply" }));
     fireEvent.click(screen.getByRole("button", { name: "7" }));
-    fireEvent.click(screen.getByRole("button", { name: "=" }));
+    fireEvent.click(screen.getByRole("button", { name: "Equals" }));
     expect(screen.getByLabelText("Result").textContent).toBe("42");
   });
 
   it("handles decimal input", () => {
     render(<CalculatorApp windowId="win-1" />);
-    fireEvent.click(screen.getByRole("button", { name: "." }));
+    fireEvent.click(screen.getByRole("button", { name: "Decimal point" }));
     fireEvent.click(screen.getByRole("button", { name: "5" }));
     expect(screen.getByLabelText("Expression").textContent).toBe("0.5");
   });
@@ -68,7 +68,7 @@ describe("CalculatorApp", () => {
     render(<CalculatorApp windowId="win-1" />);
     fireEvent.click(screen.getByRole("button", { name: "5" }));
     fireEvent.click(screen.getByRole("button", { name: "0" }));
-    fireEvent.click(screen.getByRole("button", { name: "%" }));
+    fireEvent.click(screen.getByRole("button", { name: "Percent" }));
     expect(screen.getByLabelText("Expression").textContent).toBe("0.5");
   });
 
@@ -76,7 +76,7 @@ describe("CalculatorApp", () => {
     render(<CalculatorApp windowId="win-1" />);
     fireEvent.click(screen.getByRole("button", { name: "1" }));
     fireEvent.click(screen.getByRole("button", { name: "2" }));
-    fireEvent.click(screen.getByRole("button", { name: "\u232b" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete last" }));
     expect(screen.getByLabelText("Expression").textContent).toBe("1");
   });
 });
