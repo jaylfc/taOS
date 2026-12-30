@@ -23,7 +23,7 @@ install:
     DATABASE_URL: postgresql://linkwarden:{secret_key}@postgres:5432/linkwarden
     NEXTAUTH_SECRET: '{secret_key}'
     NEXTAUTH_URL: http://localhost:3000
-  image: ghcr.io/linkwarden/linkwarden:2.13.0
+  image: ghcr.io/linkwarden/linkwarden:v2.13.0
   method: docker
   ports:
   - 3000

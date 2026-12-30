@@ -732,7 +732,7 @@ class TestCatalogManifestAudit:
                     continue
                 if val == "changeme":
                     failures.append(f"{rel}: {prefix}{key} == 'changeme'")
-                if key.endswith(secret_suffixes) and "{secret_key}" not in val:
+                if key.endswith(secret_suffixes) and not DockerInstaller._wants_secret_key(val):
                     failures.append(
                         f"{rel}: {prefix}{key} is a literal secret (no {{secret_key}} placeholder)"
                     )
