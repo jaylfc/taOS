@@ -144,7 +144,7 @@ describe("NotificationHistoryApp", () => {
     render(<NotificationHistoryApp windowId="w1" />);
     await settle();
 
-    fireEvent.click(screen.getByRole("radio", { name: "Archived" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archived" }));
     await settle();
 
     expect(historyCalls().at(-1)!.get("state")).toBe("archived");
