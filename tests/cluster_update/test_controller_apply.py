@@ -104,3 +104,21 @@ async def test_taosmd_gets_its_exact_commit_too(repo_at, tmp_path, monkeypatch):
     assert "error" not in report, report
     assert memory.head() == wanted
     assert not await apply.memory_is_behind(app.state.config, wanted)
+
+
+@pytest.mark.parametrize("wrong", [True, False])
+async def test_a_current_controller_says_that_the_memory_service_is_left_out(farm_factory, tmp_path, wrong):
+    """Folder set, restart command forgotten: the plan goes on, and the owner is told why taOSmd stays behind."""
+    (tmp_path / "memory" / ".git").mkdir(parents=True)
+    async with farm_factory(current=True) as farm:
+        config = farm.app.state.config
+        config.memory_url = "http://127.0.0.1:30999" if wrong else "http://192.0.2.1:7900"
+        config.taosmd_dir, config.taosmd_restart_cmd = str(tmp_path / "memory"), ""
+        await farm.worker("one", commit=None)
+        assert (await farm.press()).status_code in (200, 202)
+        await farm.until("controller", "done")
+        rows = (await farm.client.get("/api/notifications")).json()
+        rows = rows if isinstance(rows, list) else rows.get("notifications", rows.get("items", []))
+        told = [r["message"] for r in rows if r["source"] == "system.memory-update"]
+        assert len(told) == wrong, told
+        assert not wrong or "taosmd_restart_cmd" in told[0]

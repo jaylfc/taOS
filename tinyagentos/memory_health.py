@@ -203,7 +203,7 @@ async def _go_back(request, folder, old: str, *, restart_argv, python=None, pack
         ok, running, _ = await _health_commit(client, request.app.state.config.memory_url) if client else (False, None, None)
         must_restart = not (ok and _commits_equal(running, old))
     if must_restart:
-        rc, out = await _run_capture(list(restart_argv), cwd=str(folder), timeout=120.0)
+        rc, out = await _run_capture(list(restart_argv), cwd=str(folder), helpers_too=True, timeout=120.0)
         reason = (f"the restart failed (rc {rc}): {out.strip()[-300:]}" if rc != 0
                   else await _verify_running(request, old, reads))
         if reason is not None:

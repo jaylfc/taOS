@@ -8,6 +8,7 @@ import re
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlparse
 import ipaddress
 
@@ -96,13 +97,18 @@ def _systemctl(user: bool) -> list[str]:
     return ["env", f"XDG_RUNTIME_DIR=/run/user/{os.getuid()}", "systemctl", "--user"] if user else ["systemctl"]
 
 async def _service() -> tuple[bool, str] | None:
-    """(is it a service of this account, what systemd says about it); None when there is none."""
+    """(is it a service of this account, what systemd says about it); None when there is none.
+
+    With one of each kind the running one is meant: it is the one that answers at memory_url.
+    """
+    loaded = []
     for user in (False, True):
         rc, out = await _run_capture(
-            [*_systemctl(user), "show", "taosmd", "-p", "LoadState", "-p", "ExecStart", "-p", "WorkingDirectory"], timeout=10.0)
+            [*_systemctl(user), "show", "taosmd", "-p", "LoadState", "-p", "ActiveState", "-p", "ExecStart", "-p", "WorkingDirectory"], timeout=10.0)
         if rc == 0 and "LoadState=loaded" in out:
-            return user, out
-    return None
+            loaded.append((user, out))
+    running = [(user, out) for user, out in loaded if re.search(r"^ActiveState=(active|reloading)$", out, re.M)]
+    return next(iter(running + loaded), None)
 
 async def _sudo_restart_allowed() -> bool:
     rc, _ = await _run_capture(["sudo", "-n", "-l", "systemctl", "restart", "taosmd"], timeout=10.0)
@@ -196,7 +202,14 @@ async def _dirty_worktree(folder: Path) -> str | None:
     return None
 
 async def _restart(argv: list[str], cwd: Path) -> tuple[int, str]:
-    return await _run_capture(argv, cwd=str(cwd), timeout=120.0)
+    # With all it started: a wrapper that lives on after a cancelled update would act after the way back.
+    return await _run_capture(argv, cwd=str(cwd), helpers_too=True, timeout=120.0)
+
+async def tell_when_left_out(app) -> None:
+    """The owner is told when the memory service stays behind for a reason they can change."""
+    found = await find_local(app.state.config)
+    if isinstance(found, Skip) and found.notify:
+        await _notify(SimpleNamespace(app=app), found.reason)
 
 async def _notify(request, message: str) -> None:
     notif = getattr(request.app.state, "notifications", None)

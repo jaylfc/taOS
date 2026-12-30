@@ -39,6 +39,8 @@ async def begin(updates, plan: dict, step: dict) -> None:
         await updates.ask(plan, step, f"The memory service cannot be checked, so it was not updated. {exc}")
         return
     if how in (git.SAME, git.NEWER) and not behind:
+        if plan["taosmd_target"] is None:   # nothing runs that would say it
+            await updates.memory_left_out()
         if step["detail"].get("again"):   # the check failed before: the version alone proves nothing
             await updates.start_step(step, state=CHECKING, running=running, since=now)
         else:

@@ -228,3 +228,16 @@ def test_only_pythons_own_flags_count(tmp_path, argv, uses_folder):
     (tmp_path / "taosmd" / "__init__.py").write_text("")
     folder = memory_update._module_folder(argv, f"WorkingDirectory={tmp_path}\n")
     assert folder == (tmp_path if uses_folder else None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("system,own,expected", [
+    ("inactive", "active", True), ("active", "active", False), ("active", "inactive", False),
+    ("inactive", "reloading", True), ("inactive", "failed", False)])
+async def test_of_two_memory_services_the_running_one_is_meant(monkeypatch, system, own, expected):
+    async def systemd(argv, **_kw):
+        return 0, f"LoadState=loaded\nActiveState={own if '--user' in argv else system}\nExecStart=\n"
+
+    monkeypatch.setattr(memory_update, "_run_capture", systemd)
+    user, _out = await memory_update._service()
+    assert user is expected
