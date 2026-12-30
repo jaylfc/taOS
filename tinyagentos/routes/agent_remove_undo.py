@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 
-from tinyagentos.agent_names import RESTORE_UNFINISHED
+from tinyagentos.agent_names import REMOVE_PENDING, RESTORE_UNFINISHED
 from tinyagentos.config import save_config_locked
 from tinyagentos.containers import kept
 
@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 UNFINISHED_REASON = "Removing did not finish. Try Remove again."
 # Kept on the failed record so a repeated Remove archives the agent as it was
 # before the first attempt.
-PENDING = "remove_pending"
+PENDING = REMOVE_PENDING
 
 
 def as_before_remove(agent: dict) -> dict:

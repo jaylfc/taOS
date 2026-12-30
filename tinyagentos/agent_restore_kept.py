@@ -3,12 +3,14 @@ that failed and one that was cut off."""
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from pathlib import Path
 
 from fastapi.responses import JSONResponse
 
-from tinyagentos.agent_names import RESTORE_NAME, RESTORE_UNFINISHED
+from tinyagentos.agent_credentials import bring_up
+from tinyagentos.agent_names import REMOVE_PENDING, RESTORE_NAME, RESTORE_UNFINISHED
 from tinyagentos.config import save_config_locked
 from tinyagentos.containers import kept
 
@@ -97,50 +99,131 @@ async def current_container(entry: dict, recorded: str) -> str:
     return recorded
 
 
-async def finish_kept(config, agent: dict, container: str) -> str | None:
-    """Take the marks off the container of the live *agent* and put its
-    autostart back, as its ``restore_unfinished`` record says. The record goes
-    only when that is done. Returns what could not be done, for the answer."""
-    try:
-        await kept.unmark_kept(
-            container, autostart_before=agent[RESTORE_UNFINISHED].get("autostart_before"),
-        )
-    except Exception as exc:  # noqa: BLE001 - reported to the caller
-        logger.error("restore: could not remove the archive marks of %s: %s", container, exc)
-        return (
-            "The agent is restored, but its container could not be fully reset "
-            "and may stay off after a restart of the machine. taOS tries again "
-            f"at its next start: {exc}"
-        )
-    del agent[RESTORE_UNFINISHED]
+def cut_off_kept(agent: dict) -> dict | None:
+    """The record of an unfinished restore whose container WAS the archive: it
+    may still carry the archive marks and have its autostart off. Records from
+    before snapshots had one too do not name their kind; those were all kept."""
+    record = agent.get(RESTORE_UNFINISHED)
+    return record if record and record.get("kept_container", True) else None
+
+
+async def finish_restore(state, config, agent: dict, container: str) -> str | None:
+    """All that is left once the live *agent* is saved: take the marks off its
+    container, put its autostart back, start it, bring its chat back.
+
+    The ``restore_unfinished`` record goes last, so a taOS that is stopped
+    anywhere in here does it again at its next start; every step may be
+    repeated. Returns what could not be done, for the answer.
+    """
+    record = agent[RESTORE_UNFINISHED]
+    marks_left = no_credentials = None
+    if cut_off_kept(agent):
+        try:
+            await kept.unmark_kept(container, autostart_before=record.get("autostart_before"))
+        except Exception as exc:  # noqa: BLE001 - reported to the caller
+            logger.error("restore: could not remove the archive marks of %s: %s", container, exc)
+            marks_left = (
+                "The agent is restored, but its container could not be fully reset "
+                "and may stay off after a restart of the machine. taOS tries again "
+                f"at its next start: {exc}"
+            )
+    # Half made agents come back as they were. "started" is only there when the
+    # marks stayed on: by the next start the owner may have switched it off.
+    if agent.get("status") != "failed" and not record.get("started") and await _start(container):
+        no_credentials = await bring_up(agent, container)
+    await _bring_chat_back(state, agent, record)
+    if marks_left is None:
+        del agent[RESTORE_UNFINISHED]
+    else:
+        record["started"] = True
     try:
         await save_config_locked(config, config.config_path)
     except Exception as exc:  # noqa: BLE001 - done again at the next start, without harm
         logger.warning("restore: could not save that %s is finished: %s", container, exc)
-    return None
+    return " ".join(filter(None, (marks_left, no_credentials))) or None
 
 
-async def finish_interrupted_restores(config) -> list[str]:
+async def _start(container: str) -> bool:
+    from tinyagentos.containers import start_container
+
+    try:
+        result = await start_container(container)
+        if result.get("success"):
+            return True
+        logger.warning("restore: start_container failed for %s: %s", container, result.get("output", ""))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("restore: start_container failed for %s: %s", container, exc)
+    return False
+
+
+async def _bring_chat_back(state, agent: dict, record: dict) -> None:
+    """Import the messages the archive holds and take its channels out of it."""
+    try:
+        base = _safe_archive_base(
+            state.data_dir, {"id": record.get("archive_id"), "archive_dir": record.get("archive_dir")},
+        ) if record.get("archive_dir") else None
+        export = base / "chat" / "chat-export.jsonl" if base is not None else None
+        if export is not None and export.exists():
+            imported = 0
+            with export.open("r", encoding="utf-8") as fh:
+                for line in filter(None, map(str.strip, fh)):
+                    try:
+                        await state.chat_messages.ensure_message(json.loads(line))
+                        imported += 1
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("restore: bad export line, skipping: %s", exc)
+            logger.info("restore: re-imported %d messages from chat-export", imported)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("restore: chat-export read failed for %s: %s", agent.get("name"), exc)
+    try:
+        channels = state.chat_channels
+        if agent.get("chat_channel_id"):
+            await channels.set_settings(agent["chat_channel_id"], {"archived": False})
+        for channel in await channels.list_channels(archived=True):
+            if (channel.get("settings") or {}).get("archived_agent_id") == record.get("archive_id"):
+                await channels.set_settings(channel["id"], {"archived": False})
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("restore: channel unflag failed: %s", exc)
+
+
+async def finish_interrupted_restores(state, config) -> list[str]:
     """At start: finish restores that ended after the agent was saved as live.
 
     Returns the names of the agents that are finished now. A container that
-    another archive has marked since is left alone.
+    another archive has marked since is left alone, and so is an agent whose
+    Remove has begun.
     """
     done = []
-    for agent in [a for a in config.agents if a.get(RESTORE_UNFINISHED)]:
-        # The recorded name first: it can come from the agent's display name.
-        recorded = agent[RESTORE_UNFINISHED].get("container_name")
-        found = await kept.lookup(
-            [recorded] if recorded else [f"taos-agent-{agent['name']}", f"taos-{agent['name']}"]
-        )
-        if not isinstance(found, kept.Found):
-            continue
-        mark = found.config.get(kept.ARCHIVE_ID)
-        if mark and mark != agent[RESTORE_UNFINISHED].get("archive_id"):
-            continue
-        if await finish_kept(config, agent, found.name) is None:
-            done.append(agent["name"])
+    async with lifecycle_lock:
+        for agent in [a for a in config.agents if a.get(RESTORE_UNFINISHED) and not a.get(REMOVE_PENDING)]:
+            # The recorded name first: it can come from the agent's display name.
+            recorded = agent[RESTORE_UNFINISHED].get("container_name")
+            found = await kept.lookup(
+                [recorded] if recorded else [f"taos-agent-{agent['name']}", f"taos-{agent['name']}"]
+            )
+            if not isinstance(found, kept.Found):
+                continue
+            mark = found.config.get(kept.ARCHIVE_ID)
+            if mark and mark != agent[RESTORE_UNFINISHED].get("archive_id"):
+                continue
+            await finish_restore(state, config, agent, found.name)
+            if RESTORE_UNFINISHED not in agent:
+                done.append(agent["name"])
+        await _heal_stopped(config)
+    if done:
+        logger.info("restore: finished at startup for %s", ", ".join(done))
     return done
+
+
+async def _heal_stopped(config) -> None:
+    """Until 1.0.0-beta.64 a restored agent stayed ``stopped`` for good."""
+    healed = False
+    for agent in [a for a in config.agents if a.get("status") == "stopped"]:
+        found = await kept.lookup([f"taos-agent-{agent['name']}"])
+        if isinstance(found, kept.Found) and found.status == "Running":
+            healed = await bring_up(agent, found.name) is None or healed
+    if healed:
+        await save_config_locked(config, config.config_path)
 
 
 class RestoreUndo:

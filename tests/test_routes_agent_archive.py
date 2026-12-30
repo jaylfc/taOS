@@ -642,7 +642,10 @@ class TestRestoreRollbackOnSaveFailure:
         monkeypatch.setattr("tinyagentos.containers.rename_container", ok)
         monkeypatch.setattr("tinyagentos.containers.start_container", ok)
         monkeypatch.setattr("tinyagentos.containers.set_env", ok)
-        monkeypatch.setattr("tinyagentos.containers.exec_in_container", ok)
+        async def exec_ok(*args, **kwargs):
+            return 0, ""
+
+        monkeypatch.setattr("tinyagentos.containers.exec_in_container", exec_ok)
 
         # First restore fails on save
         async def failing_save(*args, **kwargs):
@@ -676,4 +679,4 @@ class TestRestoreRollbackOnSaveFailure:
         # No half-restored record: the restored agent has the correct canonical_id
         restored_agent = next(a for a in config.agents if a["name"] == "ghost")
         assert restored_agent.get("registry_canonical_id") == "cid-ghost"
-        assert restored_agent.get("status") == "stopped"
+        assert restored_agent.get("status") == "running"

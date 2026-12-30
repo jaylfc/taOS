@@ -1059,13 +1059,11 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             logger.exception("orphan DM channel reconcile failed")
 
         # Finish restores that were cut off after the agent was saved as live.
-        try:
-            from tinyagentos.agent_restore_kept import finish_interrupted_restores
-            _finished = await finish_interrupted_restores(config)
-            if _finished:
-                logger.info("restore: finished at startup for %s", ", ".join(_finished))
-        except Exception:
-            logger.exception("finishing interrupted restores failed")
+        # Beside the start: it starts containers, and nothing waits for them.
+        from tinyagentos.agent_restore_kept import finish_interrupted_restores
+        _create_supervised_task(
+            finish_interrupted_restores(app.state, config), app.state._background_tasks
+        )
 
         # Report (do NOT auto-clean) taOS containers with no backing agent
         # record.  Cleaning destroys a live container, so startup only surfaces

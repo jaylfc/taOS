@@ -191,18 +191,19 @@ Expected response on success:
    (`503` if incus does not answer) and the entry stays.
 3. Writes a new local token and a new gateway key for the agent (the old ones
    were revoked).
-4. Moves the entry back to `config.agents` and saves the settings. The agent of
-   a kept container carries `restore_unfinished` (archive id, autostart setting)
-   until step 5 is done.
+4. Moves the entry back to `config.agents` and saves the settings. The agent
+   carries `restore_unfinished` until everything below is done; when the service stops
+   before that, its next start does steps 5 to 7.
 5. Kept container: removes the three `user.taos.*` marks and puts
    `boot.autostart` back. If that fails, the agent is restored all the same and
    the answer has a `warning`: it may stay off after a restart of the machine.
-   taOS does this step again at its next start, also when the service stopped
-   between step 4 and step 5.
-6. Starts the container. An agent that was `failed` when it was removed comes
-   back as `failed` and is not started.
-7. Sets the new key in the container and restarts `openclaw.service` if present.
-8. Re-imports the chat export if there is one, and unflags the DM channel.
+   taOS does this step again at its next start.
+6. Starts the container, puts the new token and model key into the systemd
+   units in `/etc/systemd/system`, the environment files they name and the
+   settings of Hermes and Nanobot, restarts those services and lists the agent
+   as `running`. An agent that was `failed` when it was removed comes back as
+   `failed` and is not started.
+7. Re-imports the chat export if there is one, and unflags the DM channel.
 
 Any failure before the entry has left the archive keeps the entry, puts the
 container name back and revokes the new credentials, so Restore can be run
@@ -341,8 +342,10 @@ a manually-created container. Identify and remove the conflicting container
 with `incus list`, then retry.
 
 **Restored agent is listed as `stopped` or `failed`.**
-`stopped` is the recorded status until the agent reports in; the container has
-been started. `failed` means it was already `failed` when removed; it is not
+`stopped` means its container did not start, or did not get its new
+credentials: press Start. Until 1.0.0-beta.64 a
+restored agent stayed `stopped` although it ran; the next start of taOS corrects
+that. `failed` means it was already `failed` when removed; it is not
 started.
 
 **Env rewrite failed (set_env returns error).**
