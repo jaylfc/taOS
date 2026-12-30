@@ -18,6 +18,7 @@ export interface GitHubRepo {
 }
 
 export interface GitHubComment {
+  id?: number | string;
   author: string;
   body: string;
   created_at: string;
@@ -35,6 +36,9 @@ export interface GitHubIssue {
   created_at: string;
   repo: string;
   is_pull_request: boolean;
+  /** Only on a notification: its own id, and the page to open on GitHub. */
+  id?: string;
+  url?: string;
 }
 
 export interface GitHubRelease {
@@ -73,6 +77,46 @@ export type DevicePoll =
   | { status: "connected"; identity: GitHubIdentity }
   | { status: "error"; error: string };
 
+function asRecord(v: unknown): Record<string, unknown> {
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+function asText(v: unknown): string { return typeof v === "string" ? v : ""; }
+function asNumber(v: unknown): number { return typeof v === "number" && Number.isFinite(v) ? v : 0; }
+function asBool(v: unknown): boolean { return v === true; }
+function asTextList(v: unknown): string[] { return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []; }
+
+function normalizeComment(raw: unknown): GitHubComment {
+  const r = asRecord(raw);
+  const reactionsRaw = asRecord(r.reactions);
+  const reactions: Record<string, number> = {};
+  for (const [k, val] of Object.entries(reactionsRaw)) {
+    if (typeof val === "number" && Number.isFinite(val)) reactions[k] = val;
+  }
+  const id = r.id;
+  return { ...(typeof id === "number" || typeof id === "string" ? { id } : {}), author: asText(r.author), body: asText(r.body), created_at: asText(r.created_at), reactions };
+}
+
+export function normalizeRepo(raw: unknown): GitHubRepo {
+  const r = asRecord(raw);
+  const repo: GitHubRepo = { owner: asText(r.owner), name: asText(r.name), description: asText(r.description), stars: asNumber(r.stars), forks: asNumber(r.forks), language: asText(r.language), license: asText(r.license), updated_at: asText(r.updated_at), topics: asTextList(r.topics) };
+  if (typeof r.readme_content === "string") repo.readme_content = r.readme_content;
+  return repo;
+}
+
+export function normalizeIssue(raw: unknown, fallbackRepo = ""): GitHubIssue {
+  const r = asRecord(raw);
+  const commentsRaw = Array.isArray(r.comments) ? r.comments : [];
+  const url = asText(r.url);
+  const own = { ...(asText(r.id) ? { id: asText(r.id) } : {}), ...(url.startsWith("https://") ? { url } : {}) };
+  return { ...own, number: asNumber(r.number), title: asText(r.title), state: asText(r.state), author: asText(r.author), body: asText(r.body), labels: asTextList(r.labels), comments: commentsRaw.map(normalizeComment), created_at: asText(r.created_at), repo: asText(r.repo) || fallbackRepo, is_pull_request: asBool(r.is_pull_request) };
+}
+
+export function normalizeRelease(raw: unknown): GitHubRelease {
+  const r = asRecord(raw);
+  const assetsRaw = Array.isArray(r.assets) ? r.assets : [];
+  return { tag: asText(r.tag), name: asText(r.name), body: asText(r.body), author: asText(r.author), published_at: asText(r.published_at), assets: assetsRaw.map((a) => { const ar = asRecord(a); return { name: asText(ar.name), size: asNumber(ar.size), download_count: asNumber(ar.download_count) }; }), prerelease: asBool(r.prerelease) };
+}
+
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                            */
 /* ------------------------------------------------------------------ */
@@ -91,6 +135,21 @@ async function fetchJson<T>(url: string, fallback: T, init?: RequestInit): Promi
   }
 }
 
+/** The server refused or failed; `status` tells a refusal (403) from a fault. */
+export class RequestError extends Error {
+  constructor(readonly status: number) { super(`Request failed (${status})`); }
+}
+
+async function fetchJsonOrThrow<T>(url: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  headers.set("Accept", "application/json");
+  const res = await fetch(url, { ...init, headers });
+  if (!res.ok) throw new RequestError(res.status);
+  const ct = res.headers.get("content-type") ?? "";
+  if (!ct.includes("application/json")) throw new Error("Unexpected response from server");
+  return await res.json();
+}
+
 async function postJson<T>(url: string, body: unknown, fallback: T): Promise<T> {
   return fetchJson(url, fallback, {
     method: "POST",
@@ -105,13 +164,14 @@ async function postJson<T>(url: string, body: unknown, fallback: T): Promise<T> 
 
 export async function fetchStarred(
   page?: number,
-): Promise<{ repos: GitHubRepo[]; total: number }> {
+): Promise<{ repos: GitHubRepo[]; has_more: boolean; page: number; total: number }> {
   const qs = new URLSearchParams();
   if (page != null) qs.set("page", String(page));
   const query = qs.toString();
   const url = `/api/github/starred${query ? `?${query}` : ""}`;
-  const data = await fetchJson<{ repos: GitHubRepo[]; total: number }>(url, { repos: [], total: 0 });
-  return { repos: Array.isArray(data.repos) ? data.repos : [], total: data.total ?? 0 };
+  const data = await fetchJsonOrThrow<{ repos?: unknown[]; has_more?: unknown; page?: unknown; total?: unknown }>(url);
+  const repos = Array.isArray(data.repos) ? data.repos.map(normalizeRepo) : [];
+  return { repos, has_more: data.has_more === true, page: typeof data.page === "number" ? data.page : (page ?? 1), total: asNumber(data.total) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -122,13 +182,10 @@ export async function fetchNotifications(): Promise<{
   notifications: GitHubIssue[];
   unread_count: number;
 }> {
-  const data = await fetchJson<{ notifications: GitHubIssue[]; unread_count: number }>(
-    "/api/github/notifications",
-    { notifications: [], unread_count: 0 },
-  );
+  const data = await fetchJsonOrThrow<{ notifications?: unknown[]; unread_count?: unknown }>("/api/github/notifications");
   return {
-    notifications: Array.isArray(data.notifications) ? data.notifications : [],
-    unread_count: data.unread_count ?? 0,
+    notifications: Array.isArray(data.notifications) ? data.notifications.map((n) => normalizeIssue(n)) : [],
+    unread_count: asNumber(data.unread_count),
   };
 }
 
@@ -144,7 +201,7 @@ export async function fetchRepo(owner: string, repo: string): Promise<GitHubRepo
     if (!res.ok) return null;
     const ct = res.headers.get("content-type") ?? "";
     if (!ct.includes("application/json")) return null;
-    return await res.json();
+    return normalizeRepo(await res.json());
   } catch {
     return null;
   }
@@ -165,8 +222,9 @@ export async function fetchIssues(
   if (page != null) qs.set("page", String(page));
   const query = qs.toString();
   const url = `/api/github/repo/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues${query ? `?${query}` : ""}`;
-  const data = await fetchJson<{ issues: GitHubIssue[]; total: number }>(url, { issues: [], total: 0 });
-  return { issues: Array.isArray(data.issues) ? data.issues : [], total: data.total ?? 0 };
+  const data = await fetchJson<{ issues?: unknown[]; total?: unknown }>(url, { issues: [], total: 0 });
+  const fallback = `${owner}/${repo}`;
+  return { issues: Array.isArray(data.issues) ? data.issues.map((i) => normalizeIssue(i, fallback)) : [], total: asNumber(data.total) };
 }
 
 export async function fetchIssue(
@@ -174,18 +232,10 @@ export async function fetchIssue(
   repo: string,
   number: number,
 ): Promise<GitHubIssue | null> {
-  try {
-    const res = await fetch(
-      `/api/github/repo/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${number}`,
-      { headers: { Accept: "application/json" } },
-    );
-    if (!res.ok) return null;
-    const ct = res.headers.get("content-type") ?? "";
-    if (!ct.includes("application/json")) return null;
-    return await res.json();
-  } catch {
-    return null;
-  }
+  const data = await fetchJsonOrThrow<unknown>(
+    `/api/github/repo/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${number}`,
+  );
+  return normalizeIssue(data, `${owner}/${repo}`);
 }
 
 /* ------------------------------------------------------------------ */
@@ -193,19 +243,19 @@ export async function fetchIssue(
 /* ------------------------------------------------------------------ */
 
 export async function fetchReleases(owner: string, repo: string): Promise<GitHubRelease[]> {
-  const data = await fetchJson<{ releases: GitHubRelease[] }>(
+  const data = await fetchJsonOrThrow<{ releases?: unknown[] }>(
     `/api/github/repo/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases`,
-    { releases: [] },
   );
-  return Array.isArray(data.releases) ? data.releases : [];
+  return Array.isArray(data.releases) ? data.releases.map(normalizeRelease) : [];
 }
 
 /* ------------------------------------------------------------------ */
 /*  Auth                                                               */
 /* ------------------------------------------------------------------ */
 
-export async function getAuthStatus(): Promise<GitHubAuthStatus> {
-  return fetchJson<GitHubAuthStatus>("/api/github/auth/status", { authenticated: false });
+export async function readAuthStatus(): Promise<GitHubAuthStatus> {
+  const data = await fetchJsonOrThrow<GitHubAuthStatus>("/api/github/auth/status");
+  return { authenticated: data.authenticated === true, username: asText(data.username) || undefined, method: asText(data.method) || undefined };
 }
 
 /* ------------------------------------------------------------------ */

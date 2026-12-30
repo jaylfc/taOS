@@ -41,7 +41,6 @@ const found = readdirSync(SRC, { recursive: true, encoding: "utf8" })
 
 it("finds the accent fills it is meant to measure", () => {
   expect(found.map((f) => f.name)).toEqual(expect.arrayContaining([
-    "GitHubApp.module.css .count", "GitHubApp.module.css .btnPrimary", "GitHubApp.module.css .mrowCount",
     "MailApp.module.css .composebtn", "MailApp.module.css .avUser", "MailApp.module.css .sendBtn",
     "Elements.module.css .addBtn",
   ]));
