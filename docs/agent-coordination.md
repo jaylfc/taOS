@@ -274,6 +274,13 @@ to keep it read-only: listing, download and `GET /api/photos/trash` work, while
 `DELETE /api/photos/files/{path}` and `POST /api/photos/trash/{id}/restore`
 answer `403`.
 
+**Removing an agent can be restored.** `DELETE /api/agents/{name}` stops and
+archives the container, by snapshot or, where the install refuses snapshots, by
+keeping the stopped container. `503` means incus did not answer and nothing
+changed. An agent left as `failed` with "Removing did not finish" is removed by
+calling the same route again. The internal name of a removed agent stays taken
+until it is purged. Details: `docs/runbooks/agent-archive-restore.md`.
+
 **Agent reads are owner-only and never carry `llm_key`.** `GET /api/agents/{name}`,
 `/export`, `/logs`, `/budget` and `/deploy-status` (`tinyagentos/routes/agents.py`)
 require the agent's owner or an admin, with a per-agent local token fenced to its
@@ -4629,6 +4636,9 @@ is answering. Details and the per-framework table: `docs/agents/taos-skills-mcp.
 The rows, words, choices and defaults come from `shared/scene/settings.json`. Only rows kept for the person (`kept` P, kind choice, percent or object) are written, by `tinyagentos/screensaver_store.py`, to `data_dir/screensaver/<user id>.json`. Device rows and power rows are listed and are not written here. `agents_shown` is the existing `activity_shown` mark on `tinyagentos/routes/activity_agents.py`. A corrupt person file is HTTP 500, not the defaults. A save writes no activity event. Preview and Back to defaults are list rows, not start, stop or clear endpoints. Guide: `docs/screensaver-settings.md`. Agent note: `docs/agent-manual/repo/26-screensaver-settings.md`.
 
 ## Calendar (`/api/calendar/*`)
+The web Calendar app (`desktop/src/apps/calendar/`) and the native one use these routes.
+The web app sends its own `ical_uid` with a new event, so a repeat after a lost answer finds the
+first one (409) instead of making a second.
 
 Calendars and events of the signed-in person, stored in `data/calendar.db`. Every route works only on the caller's own data; anyone else's calendar or event answers 404, and no route takes an account id. Agents have no calendar permission yet: a local agent token gets 403, a registry JWT 401, and neither is sent calendar frames on `/api/events/stream` or `/api/os/events`.
 

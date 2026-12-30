@@ -15,6 +15,7 @@ import { ImportWizard } from "./agents/ImportWizard";
 import { agentMenu, type AgentActions } from "./agents/agent-menu";
 import { useAgentsData } from "./agents/use-agents-data";
 import { useAgentActions } from "./agents/use-agent-actions";
+import { messageGuest } from "./agents/message-guest";
 import { QUIET_TEXT } from "./agents/look";
 
 type View =
@@ -60,7 +61,7 @@ export function AgentsApp({ windowId: _windowId }: { windowId: string }) {
     }
   };
 
-  const none = !loading && !failed && agents.length === 0;
+  const none = !loading && !failed && agents.length === 0 && data.guests.length === 0;
   const paneOpen = Boolean(selected) || view.kind === "taos" || section !== null;
 
   const side = (
@@ -90,6 +91,7 @@ export function AgentsApp({ windowId: _windowId }: { windowId: string }) {
         onTaos={() => setView({ kind: "taos" })}
         actions={actions}
         busy={act.busyAgents}
+        onMessageGuest={isAdmin ? (name) => void messageGuest(name) : undefined}
       />
       {compact && none && <NoAgents onDeploy={() => setWizardOpen(true)} />}
     </AgentSide>
