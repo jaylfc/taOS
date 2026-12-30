@@ -9,7 +9,7 @@ from pathlib import Path
 
 from fastapi.responses import JSONResponse
 
-from tinyagentos.agent_credentials import bring_up
+from tinyagentos.agent_credentials import bring_up, restore_start
 from tinyagentos.agent_names import REMOVE_PENDING, RESTORE_NAME, RESTORE_UNFINISHED
 from tinyagentos.config import save_config_locked
 from tinyagentos.containers import kept
@@ -130,11 +130,14 @@ async def finish_restore(state, config, agent: dict, container: str) -> str | No
             )
     # Half made agents come back as they were. "started" is only there when
     # another step is left: by the next start the owner may have switched it off.
-    if agent.get("status") != "failed" and not record.get("started"):
-        if await _start(container):
-            record["started"] = True
+    if agent.get("status") != "failed":
+        async with restore_start(record):
+            started_now = not record.get("started") and await _start(container)
+            if started_now:
+                record["started"] = True
+        if started_now:
             no_credentials = await bring_up(agent, container)
-        else:
+        elif not record.get("started"):
             not_started = (
                 "The agent is restored, but could not be started. Start it, or "
                 "taOS tries again at its next start."

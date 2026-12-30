@@ -183,8 +183,14 @@ async def _restore_archived(request: Request, archive_id: str):
             ]
             try:
                 new_key = await llm_proxy.create_agent_key(final_slug, models=restore_models or None)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - answered below
+                logger.warning("restore: no new model key for %s: %s", final_slug, exc)
+            if new_key is None:
+                # Its old key is revoked: without a new one it could never answer.
+                return await undo.fail(
+                    "restore failed: no new model key could be made. The agent is "
+                    "still among the removed ones; try again."
+                )
 
         # 5) Give the stopped container the new key. Before the save: from then
         #    on nobody repeats this restore, and a container that still had the
@@ -198,10 +204,8 @@ async def _restore_archived(request: Request, archive_id: str):
                     if not env_result.get("success"):
                         raise RuntimeError(env_result.get("output") or env_result.get("note") or "unknown error")
             except Exception as exc:  # noqa: BLE001
-                logger.warning("restore: env key update failed for %s: %s", target_container, exc)
-                warnings.append(
-                    "The agent could not be given its new model key and may not "
-                    f"answer. Remove and restore it again: {exc}"
+                return await undo.fail(
+                    f"restore failed: the container did not take its new model key: {exc}"
                 )
 
         # 8) Move config entry from archived_agents back to agents BEFORE

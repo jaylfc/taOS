@@ -183,12 +183,65 @@ async def test_the_container_has_the_key_of_the_record_when_it_is_cut_off(client
 
 
 @pytest.mark.asyncio
-async def test_a_key_that_does_not_reach_the_container_is_reported(client, app, monkeypatch):
-    fake, _, archive_id = await _removed(client, app, monkeypatch)
-    monkeypatch.setattr(app.state, "llm_proxy", _Keys(), raising=False)
-    fake.fail("config set", contains="LITELLM_API_KEY")
+@pytest.mark.parametrize("fault", ["store", "first", "second"])
+async def test_without_its_new_model_key_nothing_is_restored(client, app, monkeypatch, fault):
+    """The old key is revoked: the agent would be listed and never answer."""
+    fake, box, archive_id = await _removed(client, app, monkeypatch)
+    keys, revoked = _Keys(), []
+    make = keys.create_agent_key
+
+    async def no_key(slug, models=None):
+        return None
+
+    async def delete(key):
+        revoked.append(key)
+        return True
+
+    keys.delete_agent_key = delete
+    monkeypatch.setattr(app.state, "llm_proxy", keys, raising=False)
+    if fault == "store":
+        keys.create_agent_key = no_key
+    else:
+        fake.fail("config set", contains="LITELLM_API_KEY" if fault == "first" else "OPENAI_API_KEY")
     resp = await restore(client, archive_id)
-    assert resp.status_code == 200 and "key" in resp.json()["warning"]
+    assert resp.status_code == 500 and "model key" in resp.json()["error"]
+    assert live(app) is None and entry_for(app) is not None and box["status"] == "Stopped"
+    assert revoked == ([] if fault == "store" else ["key-1"])
+    # The same archive again, once the fault is gone.
+    fake.heal()
+    keys.create_agent_key = make
+    assert (await restore(client, archive_id)).status_code == 200
+    assert live(app)["status"] == "running"
+    assert box["config"]["environment.OPENAI_API_KEY"] == live(app)["llm_key"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/api/agents/gardener/stop", "/api/agents/bulk/stop"])
+@pytest.mark.parametrize("when", ["during", "before"])
+async def test_a_stop_by_the_owner_wins_over_the_rest_of_a_restore(client, app, monkeypatch, path, when):
+    from tinyagentos.agent_restore_kept import finish_interrupted_restores
+
+    fake, box, archive_id = await _removed(client, app, monkeypatch)
+    await _cut_off(client, app, monkeypatch, fake, archive_id, at="unset", after=False)
+    waiting, go_on = asyncio.Event(), asyncio.Event()
+    held = "start" if when == "during" else "unset"
+
+    async def run(cmd, timeout=120):
+        if held in cmd and not waiting.is_set():
+            waiting.set()
+            await go_on.wait()
+        return await fake.run(cmd, timeout)
+
+    monkeypatch.setattr("tinyagentos.containers._run", run)
+    finishing = asyncio.create_task(finish_interrupted_restores(app.state, app.state.config))
+    await asyncio.wait_for(waiting.wait(), 10)
+    stopping = asyncio.create_task(client.post(path))
+    await asyncio.wait({stopping}, timeout=3)  # longer than the two seconds of grace
+    go_on.set()
+    assert (await stopping).status_code == 200
+    assert await finishing == ["gardener"]
+    assert box["status"] == "Stopped"
+    assert "restore_unfinished" not in saved(app).agents[-1]
 
 
 @pytest.mark.asyncio

@@ -126,6 +126,35 @@ async def bring_up(agent: dict | None, container: str) -> str | None:
         return problem
 
 
+_starting: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+
+def restore_start(record: dict) -> asyncio.Lock:
+    """Held while Restore looks whether it may start the container of *record*
+    and starts it."""
+    return _starting.setdefault(str(record.get("archive_id")), asyncio.Lock())
+
+
+async def owner_stops(config, names: list[str]) -> None:
+    """Call before the owner's Stop of the agents *names*. What is left of a
+    Restore does not start them any more; a start that is under way is waited
+    for, so that the Stop comes after it."""
+    from tinyagentos.agent_names import RESTORE_UNFINISHED
+    from tinyagentos.config import save_config_locked
+
+    records = [a.get(RESTORE_UNFINISHED) for a in config.agents if a["name"] in names]
+    waiting = [r for r in records if r and not r.get("started")]
+    if not waiting:
+        return
+    for record in waiting:
+        async with restore_start(record):
+            record["started"] = True
+    try:
+        await save_config_locked(config, config.config_path)
+    except Exception as exc:  # noqa: BLE001 - the Stop itself must go on
+        logger.warning("restore: could not save that the owner stopped %s: %s", ", ".join(names), exc)
+
+
 async def runs_unfinished(config, name: str) -> bool:
     """Does the container of *name* run already, listed as ``stopped``? Then
     Start has to finish the Restore; incus only says "already running"."""

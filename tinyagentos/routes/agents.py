@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from tinyagentos.agent_controller_listener import agent_controller_live_port
-from tinyagentos.agent_credentials import after_bulk_start, after_start, runs_unfinished
+from tinyagentos.agent_credentials import after_bulk_start, after_start, owner_stops, runs_unfinished
 from tinyagentos.agent_db import find_agent
 from tinyagentos.agent_registry_store import mint_registry_token
 from tinyagentos.agent_token_auth import _get_grants_store, _get_keypair
@@ -1326,8 +1326,8 @@ async def bulk_stop_agents(request: Request):
     if orchestrator is not None:
         report = await orchestrator.prepare("all", "stop")
 
-    # Phase 1: Grace window + force-kill (started first to overlap with graceful stop)
-    # (shielded from cancellation; no route-level timeout applies)
+    await owner_stops(config, [a["name"] for a in config.agents])
+    # Phase 1: grace window + force-kill, first to overlap with the stop; shielded, no route timeout
     async def _grace_kill():
         await asyncio.sleep(2)
         try:
@@ -1514,8 +1514,8 @@ async def stop_agent(request: Request, name: str, user: CurrentUser = Depends(cu
 
     container_name = f"taos-agent-{name}"
 
-    # Grace window + force-kill (started first to overlap with graceful stop)
-    # (shielded from cancellation; no route-level timeout applies)
+    await owner_stops(config, [name])
+    # Grace window + force-kill, first to overlap with the stop; shielded, no route timeout
     async def _grace_kill():
         await asyncio.sleep(2)
         try:
