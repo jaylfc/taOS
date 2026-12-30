@@ -85,5 +85,7 @@ TaosWindow {
         id: switcher
         engine: chat
         onChosen: (id) => { chat.openChannel(id); win.showList = false; conv.composer.focusOnOpen() }
+        // the list stays until the new conversation is there (onSelectedChanged)
+        onAgentChosen: (agent) => { chat.startDm(agent); conv.composer.focusOnOpen() }
     }
 }

@@ -173,9 +173,15 @@ void ChatEngine::fetchUnread()
 
 void ChatEngine::fetchAgents()
 {
+    m_agentsFailed = false;
     client()->call(u"chat.agents"_s, {{u"include_guests"_s, true}})->then(this, [this](const Taos::Result &r) {
-        if (!r.ok())
+        if (!r.ok()) {
+            m_agentsFailed = true;
+            // an agent someone asked to write to is looked up in this list
+            if (!m_agentsLoaded && !m_pendingAgent.isEmpty() && m_channelsLoaded)
+                openFailed(tr("The agents could not be read. %1").arg(r.error.userMessage()));
             return;
+        }
         m_agents.clear();
         for (const QJsonValue &v : r.value.toArray()) {
             const QJsonObject o = v.toObject();
@@ -188,6 +194,8 @@ void ChatEngine::fetchAgents()
             names.insert(a.name, a.displayName.isEmpty() ? a.name : a.displayName);
         m_messageModel.setDisplayNames(names);
         rebuildChannels();
+        if (m_channelsLoaded)
+            applyPendingOpen();
     });
     client()->call(u"chat.archived_agents"_s)->then(this, [this](const Taos::Result &r) {
         if (!r.ok())
@@ -420,8 +428,10 @@ void ChatEngine::applyPendingOpen()
     }
 }
 
+// The agent's conversation; a first one is started when there is none yet.
 void ChatEngine::openAgent(const QString &name)
 {
+    m_pendingAgent.clear(); // the newest wish counts
     if (!m_channelsLoaded) {
         m_pendingAgent = name;
         return;
@@ -430,7 +440,27 @@ void ChatEngine::openAgent(const QString &name)
         openChannel(id);
         return;
     }
-    m_messagesError = u"No conversation with %1 yet."_s.arg(name);
+    const auto known = [this, &name] {
+        return std::any_of(m_agents.cbegin(), m_agents.cend(), [&](const AgentInfo &a) { return a.name == name; });
+    };
+    if (known()) {
+        startDm(name);
+        return;
+    }
+    if (!m_agentsLoaded) {
+        m_pendingAgent = name; // fetchAgents() goes on with it
+        if (m_agentsFailed)
+            fetchAgents();
+        return;
+    }
+    openFailed(tr("%1 cannot chat in taOS yet.").arg(name));
+}
+
+// Said in the list when no conversation is open, in the conversation otherwise.
+void ChatEngine::openFailed(const QString &why)
+{
+    m_pendingAgent.clear();
+    m_messagesError = why;
     Q_EMIT messagesStateChanged();
 }
 

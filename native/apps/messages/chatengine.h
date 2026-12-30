@@ -167,6 +167,8 @@ private:
     void keepNewer(QList<Msg> &page) const; // text a stored page does not hold yet
     QString agentDisplayName(const QString &slug) const;
     void applyPendingOpen();
+    void openFailed(const QString &why);
+    void startFailed(const QString &why);
     QString agentDm(const QString &agent) const; // the id of the conversation with this agent, or empty
     void tickTimers();
 
@@ -182,6 +184,7 @@ private:
     QList<AgentInfo> m_agents;
     QSet<QString> m_archivedKeys;
     bool m_agentsLoaded = false;
+    bool m_agentsFailed = false;
     bool m_archivedLoaded = false;
     QSet<QString> m_collapsed;
     QSet<QString> m_working;

@@ -9,7 +9,7 @@ Control: POST /__fake/chat {"seed": true} | {"frame": {...}, "channel_id": "x"} 
          | {"levels": {channel_id: "all" | "mentions" | "muted"}}
          | {"missed": n, "channel_id": "x"} | {"delete": id, "channel_id": "x"}
          | {"tie": n, "channel_id": "x"} (the row before the newest n gets the time of the oldest of them)
-         | {"lonely_agent": "x"} (an agent with no conversation, for people search)
+         | {"lonely_agent": "x"} (an agent with no conversation, for people search) | {"archive_channel": id}
          | {"ws_down": bool} (refuse new sockets) | {"wipe": "x"} (empty a conversation)
          | {"arrive": id, "channel_id": "x", "text": t, "state": s} (stored, then told to joined sockets)
          | {"hold_pages": bool} / {"hold_sends": bool} / {"hold_lists": bool} (the answer is read, then kept back until released)
@@ -260,6 +260,7 @@ class H(fc.H):
                           topic=body.get("topic", ""), created_at=time.time(), last_message_at=time.time(),
                           last_preview="", last_preview_author="", settings={})
                 chat["channels"].append(ch)
+                chat["messages"].setdefault(ch["id"], [])  # a new conversation is empty, not unknown
                 chat["posts"].append(dict(body, path="/api/chat/channels"))
             return self.send_json(ch)
         return fc.H.r_POST(self, path, q)
@@ -354,6 +355,11 @@ class H(fc.H):
                 with lk:
                     chat["agents"].append(dict(name=b["lonely_agent"], display_name=b["lonely_agent"].capitalize(),
                                                status="running"))
+            if "archive_channel" in b:
+                with lk:
+                    for c in chat["channels"]:
+                        if c["id"] == b["archive_channel"]:
+                            c["settings"] = dict(c.get("settings") or {}, archived=True)
             if "missed" in b:  # messages that arrive while the client is not told
                 with lk:
                     rows = chat["messages"][b["channel_id"]]

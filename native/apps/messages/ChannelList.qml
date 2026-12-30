@@ -21,6 +21,17 @@ SideList {
     onAction: root.switcherRequested()
     onQueryChanged: root.engine.filter = root.query
 
+    // why the agent or conversation asked for did not open, when there is none on screen to say it in
+    TaosText {
+        Layout.fillWidth: true
+        Layout.leftMargin: 14; Layout.rightMargin: 14; Layout.topMargin: 6; Layout.bottomMargin: 6
+        visible: root.engine.selectedId === "" && root.engine.messagesError !== ""
+        text: root.engine.messagesError
+        color: Look.danger; font.pixelSize: Look.small; wrapMode: Text.Wrap
+        objectName: "openError"
+        Accessible.ignored: false; Accessible.role: Accessible.AlertMessage; Accessible.name: text
+    }
+
     // loading skeleton
     Column {
         Layout.fillWidth: true
