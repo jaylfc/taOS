@@ -476,6 +476,12 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     task_router = TaskRouter(cluster_manager, http_client)
     cap_checker = CapabilityChecker(hardware_profile, cluster_manager)
     cluster_manager._capabilities = cap_checker  # wire after creation (circular dep)
+    # tsk-nu7htk r5: the claim makes room on the controller's own card. It needs
+    # the broker (adapters + the live card probe); built on first use, as the
+    # queue routes do. `app` is assigned later in this scope; the closure reads
+    # it at call time.
+    from tinyagentos.gpu_broker.service import get_broker as _get_broker
+    cluster_manager._broker_provider = lambda: _get_broker(app)
     # taOSusb Bluetooth pairing (S1) -- the controller side of
     # docs/taosusb-pairing-plan.md. bleak is an optional dependency (see
     # pyproject.toml's `ble` extra): BlePairingManager only imports it lazily
@@ -2283,12 +2289,6 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.store_signing_pubkey = None  # set by lifespan
     app.state.hardware_profile = hardware_profile
     app.state.cluster_manager = cluster_manager
-    # tsk-nu7htk: admission swaps on the engine adapters the broker holds. ONE
-    # source for every claim (the queue's own included): read the present
-    # adapters at claim time, so a broker built later is picked up. The route
-    # sets nothing (round 3).
-    cluster_manager._engine_provider = lambda: list(
-        (getattr(getattr(app.state, "gpu_broker", None), "adapters", None) or {}).values())
     app.state.task_router = task_router
     app.state.capabilities = cap_checker
     app.state.training = training_manager

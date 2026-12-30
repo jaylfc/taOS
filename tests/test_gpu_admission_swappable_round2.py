@@ -76,7 +76,6 @@ def _mgr(worker: WorkerInfo, engine_specs) -> ClusterManager:
     from tinyagentos.cluster.gpu_devices import apply_device_report
     apply_device_report(worker, CARD_ROWS, age_ms=0)
     mgr._workers[worker.name] = worker
-    mgr._engine_provider = lambda: [_ResidentAdapter(s) for s in engine_specs]
     return mgr
 
 
@@ -99,9 +98,11 @@ async def test_controller_engine_is_not_swappable_on_a_remote_worker():
     )
 
 
-async def test_controller_engine_is_swappable_on_the_controller_card():
-    """The same engine IS swappable on the controller's own card (worker
-    "local"): the claim is admitted with swap.
+async def test_controller_engine_held_by_a_job_is_not_unloaded_on_the_controller_card():
+    """The same engine on the controller's own card (worker "local") is held by
+    a job (the fixture's status reports held=True, holder="job"), so round 5
+    (limit 1) NEVER touches it: the claim is refused. The real unload of an
+    IDLE engine is covered in test_gpu_claim_swap_round5.py.
     """
     local = _local_worker()
     mgr = _mgr(local, [_engine(worker=None, memory_mib=24000)])
@@ -109,21 +110,19 @@ async def test_controller_engine_is_swappable_on_the_controller_card():
         "local:gpu-cuda-0", caller="bench", ttl_seconds=1800,
         required_vram_mb=6000,
     )
-    assert lease is not None, "a controller engine must free the controller's own card"
-    assert getattr(lease, "swap_engine", None) == "strata-default"
+    assert lease is None, "an engine held by a job is never unloaded for a lease"
 
 
-async def test_named_engine_is_swappable_only_on_its_worker():
-    """An engine explicitly hosted by "gpu-node" is swappable on gpu-node and
-    not on another remote worker.
+async def test_named_engine_on_another_worker_card_is_refused():
+    """An engine explicitly hosted by "gpu-node" cannot free a card of another
+    machine: round 5 (limit 5) refuses a too-full worker card outright.
     """
     mgr = _mgr(_worker("gpu-node"), [_engine(worker="gpu-node", memory_mib=24000)])
     lease = await mgr.claim_lease(
         "gpu-node:gpu-cuda-0", caller="bench", ttl_seconds=1800,
         required_vram_mb=6000,
     )
-    assert lease is not None
-    assert getattr(lease, "swap_engine", None) == "strata-default"
+    assert lease is None, "a card of another machine is never swapped"
 
     other = _worker("gpu-node-2")
     mgr2 = _mgr(other, [_engine(worker="gpu-node", memory_mib=24000)])
@@ -135,7 +134,10 @@ async def test_named_engine_is_swappable_only_on_its_worker():
 
 
 # ---------------------------------------------------------------------------
-# Point 2: count only what the engine really holds; unknown = refuse.
+# Round 5: the resident engine in these fixtures is held by a job (its status
+# reports held=True, holder="job"), so the claim is refused: the controller
+# never unloads an engine somebody else is using (limit 1). The real unload of
+# an IDLE engine is covered in test_gpu_claim_swap_round5.py.
 # ---------------------------------------------------------------------------
 async def test_only_the_engine_held_memory_is_reclaimable():
     """The card reads full, but only 5000 MiB of it is the swappable engine's
@@ -154,9 +156,10 @@ async def test_only_the_engine_held_memory_is_reclaimable():
     )
 
 
-async def test_engine_held_memory_covers_the_claim():
-    """The swappable engine really holds 24000 MiB (stated), so a 6000 MiB
-    claim is admitted with swap.
+async def test_job_held_engine_memory_does_not_cover_the_claim():
+    """The engine really holds 24000 MiB, but it is held by a job (the fixture
+    reports held=True, holder="job"): round 5 (limit 1) never unloads it, so a
+    6000 MiB claim is refused rather than stealing the engine's card.
     """
     local = _local_worker()
     mgr = _mgr(local, [_engine(worker=None, memory_mib=24000)])
@@ -164,8 +167,7 @@ async def test_engine_held_memory_covers_the_claim():
         "local:gpu-cuda-0", caller="bench", ttl_seconds=1800,
         required_vram_mb=6000,
     )
-    assert lease is not None
-    assert getattr(lease, "swap_engine", None) == "strata-default"
+    assert lease is None, "a job-held engine is never unloaded to fit a claim"
 
 
 async def test_unknown_engine_memory_is_refused():

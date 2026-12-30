@@ -10,13 +10,14 @@ from typing import TYPE_CHECKING, Callable, Coroutine
 from tinyagentos.cluster.monitor_error import RepeatedErrorLog
 from tinyagentos.cluster.offline_alert import offline_alert_text, offline_duration_prefix
 from tinyagentos.cluster.gpu_devices import (
-    admit_claim,
     apply_device_report,
     apply_vram_report,
     device_views,
     find_device,
     resolve_resource,
+    vram_refusal,
 )
+from tinyagentos.cluster.lease_swap import make_room_for_lease
 from tinyagentos.cluster.worker_protocol import (
     RESOURCE_CLASS_RE,
     GpuLease,
@@ -104,7 +105,6 @@ class ClusterManager:
         # Maximum number of leases a single worker can hold (prevents DoS)
         self._max_leases_per_worker = max_leases_per_worker
         self._lease_seq = 0
-        self._engine_provider: "Callable[[], list] | None" = None  # one start-up source of the live engine adapters (tsk-nu7htk)
 
     def _spawn_background_task(self, coro: Coroutine) -> asyncio.Task:
         """Create a fire-and-forget task that survives garbage collection.
@@ -922,10 +922,12 @@ class ClusterManager:
 
         The find-existing / check-VRAM / store sequence runs under
         ``_lease_lock`` so two concurrent claims for the same resource
-        cannot both succeed.
+        cannot both succeed. A too-full card on the controller's own machine
+        makes room by unloading an idle engine (``cluster/lease_swap.py``).
         """
+        resource_id = self.resolve_resource_id(resource_id, required_vram_mb)
+        swap_engine, need_swap = None, False
         async with self._lease_lock:
-            resource_id = self.resolve_resource_id(resource_id, required_vram_mb)
             # Resolve the worker and re-check its status inside the lock: the
             # monitor loop marks workers offline and sweeps their leases under
             # this same lock, so a lookup before the lock could admit a lease
@@ -934,7 +936,6 @@ class ClusterManager:
             if worker is None:
                 logger.debug("claim_lease: worker not found or offline for %s", resource_id)
                 return None
-
             existing = self.find_existing_lease(resource_id)
             if existing is not None:
                 logger.debug(
@@ -942,49 +943,48 @@ class ClusterManager:
                     resource_id, existing.caller, existing.expires_at - time.time(),
                 )
                 return None
-
-            refusal, device, swap_engine = await admit_claim(
-                worker, resource_id.partition(":")[2], required_vram_mb,
-                self._active_worker_leases(worker.name), self._engine_provider)
+            refusal, device = vram_refusal(worker, resource_id.partition(":")[2],
+                                           required_vram_mb, self._active_worker_leases(worker.name))
             if refusal is not None:
+                # Only the controller's own card can have room made (limit 5).
+                if worker.name != "local":
+                    logger.debug("claim_lease: %s refused: %s (a remote card is never swapped)",
+                                 caller, refusal)
+                    return None
+                need_swap = True
+
+        if need_swap:  # make room on the controller's own card (cluster/lease_swap.py)
+            swap_engine = await make_room_for_lease(self, worker, resource_id,
+                                                     required_vram_mb, self._active_worker_leases(worker.name))
+            if swap_engine is None:
                 logger.debug("claim_lease: %s refused: %s", caller, refusal)
                 return None
+            device = self.gpu_device(resource_id)
 
-            # Enforce lease cap per worker to prevent DoS (S2-24)
-            # Count only active (non-expired) leases for this worker
-            now = time.time()
-            worker_lease_count = 0
-            for lid, lease in self._leases.items():
-                if (parsed := self._parse_resource_id(lease.resource_id)) and parsed[0] == worker.name:
-                    if lease.expires_at > now:
-                        worker_lease_count += 1
-            
-            if worker_lease_count >= self._max_leases_per_worker:
-                logger.debug(
-                    "claim_lease: worker %s has reached max leases (%d), rejecting new claim",
-                    worker.name, self._max_leases_per_worker,
-                )
+        async with self._lease_lock:
+            if self.find_existing_lease(resource_id) is not None:  # re-check after the swap (limit 2)
                 return None
-
+            now = time.time()
+            worker_lease_count = sum(
+                1 for lid, lease in self._leases.items()
+                if (parsed := self._parse_resource_id(lease.resource_id))
+                and parsed[0] == worker.name and lease.expires_at > now)
+            if worker_lease_count >= self._max_leases_per_worker:
+                logger.debug("claim_lease: worker %s has reached max leases (%d), rejecting new claim",
+                             worker.name, self._max_leases_per_worker)
+                return None
             lease_id = f"l_{secrets.token_hex(16)}"
             self._lease_seq += 1
             epoch = f"{self._generation}.{self._lease_seq}"
             lease = GpuLease(
-                lease_id=lease_id,
-                resource_id=resource_id,
-                caller=caller,
-                expires_at=time.time() + ttl_seconds,
-                required_vram_mb=required_vram_mb,
-                granted_at=time.time(),
-                claim_channel=claim_channel,
-                epoch=epoch,
+                lease_id=lease_id, resource_id=resource_id, caller=caller,
+                expires_at=time.time() + ttl_seconds, required_vram_mb=required_vram_mb,
+                granted_at=time.time(), claim_channel=claim_channel, epoch=epoch,
                 device=device, swap_engine=swap_engine,
             )
             self._leases[lease_id] = lease
-            logger.info(
-                "Lease claimed: %s on %s by %r (ttl=%.0fs, vram=%d MiB)",
-                lease_id, resource_id, caller, ttl_seconds, required_vram_mb,
-            )
+            logger.info("Lease claimed: %s on %s by %r (ttl=%.0fs, vram=%d MiB)",
+                        lease_id, resource_id, caller, ttl_seconds, required_vram_mb)
             return lease
 
     async def release_lease_result(self, lease_id: str, epoch: str | None = None) -> tuple[bool, str]:

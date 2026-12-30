@@ -1,17 +1,14 @@
-"""tsk-nu7htk: GPU lease admission must not count a swappable resident engine
-as used memory.
+"""tsk-nu7htk round 5: a claim on a card of ANOTHER machine is refused.
 
-A card whose memory is held by a resident engine that the queue would swap out
-(an exclusive or default gpu_engines entry with an engine-ctl that can unload
-it) reads as almost full, so an honest VRAM claim gets 409 and holders work
-around it with vram_mb: 1. Admission must distinguish memory held by a
-swappable resident engine from memory held by another lease holder: a claim may
-be admitted "with swap" and the response names the engine that would be
-unloaded. The claim itself unloads nothing (the queue does that).
+Round 5 (lead ruling 17680, limit 5) retired the advisory "with swap" admission:
+the claim can only make room on the CONTROLLER'S OWN card (it cannot unload a
+remote engine or measure a remote card between heartbeats). A too-full card on
+another machine keeps the plain VRAM refusal.
 
-These tests drive the real ClusterManager.claim_lease and the renew/claim
-routes. They pass engine specs the way the route will once it wires them from
-app.state.gpu_broker.
+The real unload (idle engine unloaded, card re-measured, grant only on measured
+free memory) is covered on the controller's own card in
+``test_gpu_claim_swap_round5.py``. These tests pin the worker-card refusal and
+the plain-grant path through the real ClusterManager.claim_lease and route.
 """
 
 from __future__ import annotations
@@ -91,34 +88,36 @@ def _mgr_with_card(engine_specs) -> ClusterManager:
     from tinyagentos.cluster.gpu_devices import apply_device_report
     apply_device_report(w, CARD_ROWS, age_ms=0)
     mgr._workers["gpu-node"] = w
-    mgr._engine_provider = lambda: [_LoadedAdapter(s, 24092) for s in engine_specs]
     return mgr
 
 
-async def test_claim_admitted_with_swap_when_swappable_engine_holds_card():
-    """(a) a 6000 MiB claim on a card filled by a swappable default engine is
-    admitted, and the lease records which engine would be unloaded."""
+async def test_claim_on_a_worker_card_is_refused_even_with_a_swappable_engine():
+    """(a) a 6000 MiB claim on a too-full card of ANOTHER machine is refused.
+
+    Round 5 (limit 5): the claim can only make room on the controller's own
+    card; a remote card keeps the plain VRAM refusal even when a swappable
+    resident engine is configured (the controller cannot unload it).
+    """
     mgr = _mgr_with_card([_swappable_engine()])
     lease = await mgr.claim_lease(
         "gpu-node:gpu-cuda-0", caller="bench", ttl_seconds=1800,
         required_vram_mb=6000,
     )
-    assert lease is not None, "a swappable resident engine must not block an honest claim"
-    assert getattr(lease, "swap_engine", None) == "strata-default"
+    assert lease is None, "a card of another machine is never swapped; it refuses"
 
 
 async def test_claim_refused_when_another_lease_holds_card():
-    """(b) the same claim on a card filled by another lease holder is refused,
-    even with a swappable engine configured (the holder is not swappable)."""
+    """(b) a second claim on a card another lease already holds is refused.
+
+    On a worker card the first claim is itself refused (the card reads too
+    full and it is not the controller's own), so the second is refused too.
+    """
     mgr = _mgr_with_card([_swappable_engine()])
-    # Another lease already holds the card's memory.
     first = await mgr.claim_lease(
         "gpu-node:gpu-cuda-0", caller="holder", ttl_seconds=1800,
         required_vram_mb=24000,
     )
-    assert first is not None
-    # A second honest claim is refused: the card is held by a lease, not a
-    # swappable engine.
+    assert first is None, "a too-full worker card refuses even a large claim"
     second = await mgr.claim_lease(
         "gpu-node:gpu-cuda-0", caller="bench", ttl_seconds=1800,
         required_vram_mb=6000,
@@ -127,8 +126,10 @@ async def test_claim_refused_when_another_lease_holds_card():
 
 
 async def test_claim_not_admitted_when_engine_cannot_be_unloaded():
-    """(c) a card filled by an engine with no engine-ctl is NOT admitted with
-    swap: nothing can unload it, so the memory really is used."""
+    """(c) a card of another machine filled by an engine taOS cannot unload is
+    refused. The right-reason unloadability refusal (restart_support, not the
+    worker filter) is exercised on the controller's own card in round 5.
+    """
     mgr = _mgr_with_card([_non_swappable_engine()])
     lease = await mgr.claim_lease(
         "gpu-node:gpu-cuda-0", caller="bench", ttl_seconds=1800,
@@ -138,8 +139,9 @@ async def test_claim_not_admitted_when_engine_cannot_be_unloaded():
 
 
 async def test_claim_response_device_is_set():
-    """(d) the claim response names the device it resolved to (never null when
-    the worker reports cards)."""
+    """(d) a claim that FITS the card's free memory is granted and names the
+    device it resolved to (never null when the worker reports cards).
+    """
     mgr = _mgr_with_card([_swappable_engine()])
     lease = await mgr.claim_lease(
         "gpu-node:gpu-cuda-0", caller="bench", ttl_seconds=1800,
@@ -149,9 +151,11 @@ async def test_claim_response_device_is_set():
     # The lease carries the resolved per-card device, not None.
     assert getattr(lease, "device", None) is not None
 
-async def test_claim_route_reports_swap_engine_and_device(client, app):
-    """(route) a claim on a card held by a swappable engine returns 200 with
-    swap_engine named and device set, end to end through the real route."""
+async def test_claim_route_refuses_a_too_full_worker_card(client, app):
+    """(route) a 6000 MiB claim on a too-full card of another machine returns
+    409 end to end through the real route (round 5: a remote card is never
+    swapped, even with a swappable engine configured).
+    """
     from test_leases import _heartbeat, _register_worker
     from types import SimpleNamespace
 
@@ -173,8 +177,6 @@ async def test_claim_route_reports_swap_engine_and_device(client, app):
         gpu_devices_age_ms=0,
     )
     # A swappable exclusive default engine on that card, with an engine-ctl.
-    # tsk-nu7htk round 3: the provider reads the broker's adapters at claim time,
-    # so the adapter reports its own loaded status (resident size from status().card).
     async def _loaded_status():
         return {"state": "ready", "held": True, "holder": "job",
                 "card": {"used_mib": 24092, "total_mib": 24576}}
@@ -188,9 +190,8 @@ async def test_claim_route_reports_swap_engine_and_device(client, app):
         "resource_id": "gpu-node:gpu-cuda-0",
         "caller": "bench", "ttl_seconds": 1800, "required_vram_mb": 6000,
     })
-    assert resp.status_code == 200, resp.text
+    assert resp.status_code == 409, resp.text
     body = resp.json()
-    assert body["swap_engine"] == "strata-default"
-    assert body["device"] is not None
+    assert body.get("swap_engine") is None
     await app.state.cluster_pairing.close()
 

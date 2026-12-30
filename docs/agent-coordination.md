@@ -805,14 +805,20 @@ expire, so the bus-side `[GPU RELEASE]` is the only thing that frees it. The
 endpoint reports a node it cannot measure as `vram_verified: false` rather than
 as free.
 
-Admission does not count a swappable resident engine's memory as used. A card
-whose memory is held by a resident engine taOS could unload (an `exclusive` or
-`default` `gpu_engines` entry with an engine-ctl) admits an honest VRAM claim
-"with swap" instead of refusing, so a holder never has to under-report VRAM to
-get a lease. The claim names the engine the queue would unload in `swap_engine`
-and the card it resolved to in `device`; the claim itself unloads nothing (the
-queue unloads on dispatch). A card held by another lease, or by an engine taOS
-cannot unload, is still refused.
+Admission makes room itself on the controller's own card. A claim on a card whose
+memory is held by an IDLE resident engine taOS can unload (an `exclusive` or
+`default` `gpu_engines` entry with an engine-ctl) unloads that engine through the
+adapter's own unload under a claim-scoped holder, measures the card's free memory
+again, and only then grants the lease - so a holder never has to under-report VRAM
+to get one. The lease names the engine it unloaded in `swap_engine` and the card it
+resolved to in `device`. The claim never reloads the engine; its next user asks for
+it. An engine held by a job or anybody else is never touched (the claim is refused
+with the reason); a card held by another lease is refused; an unload that runs out
+of time refuses and leaves no lease behind. Only the controller's own card can have
+room made: a card on another machine keeps the plain VRAM refusal, because the
+controller cannot unload a remote engine or measure a remote card between
+heartbeats. The cluster lease this uses is `/api/cluster/leases/claim` (the
+`/api/a2a/gpu/claim` endpoint above takes the same path for a bus claim).
 
 Rules that matter when you use it:
 
