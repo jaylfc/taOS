@@ -13,12 +13,13 @@ interface Props {
   events: CalEvent[];
   calendars: Calendar[];
   actions: Actions;
+  canCreate?: boolean;
   onSelect: (day: string) => void;
   onOpenDay: (day: string) => void;
 }
 
 function Cell({ day, room, ...p }: Props & { day: string; room: number }) {
-  const menu = useDayMenu(day, p.actions, p.onOpenDay);
+  const menu = useDayMenu(day, p.actions, p.onOpenDay, p.canCreate !== false);
   const inMonth = day.slice(0, 7) === p.anchor.slice(0, 7);
   // all-day first, then by time
   const items = p.events
@@ -34,7 +35,7 @@ function Cell({ day, room, ...p }: Props & { day: string; room: number }) {
       aria-selected={day === p.selected}
       data-testid={`cal-month-${day}`}
       onClick={() => p.onSelect(day)}
-      onDoubleClick={() => p.actions.create(day)}
+      onDoubleClick={() => { if (p.canCreate !== false) p.actions.create(day); }}
       className={cn(
         "flex min-h-0 min-w-0 flex-col gap-px overflow-hidden border-l border-t border-shell-border p-0.5",
         !inMonth && "bg-shell-surface", day === p.selected && day !== p.today && "bg-shell-surface-active/50",
@@ -60,6 +61,7 @@ function Cell({ day, room, ...p }: Props & { day: string; room: number }) {
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); p.onOpenDay(day); }}
+          onDoubleClick={(e) => e.stopPropagation()}
           aria-label={`${items.length - shown} more, ${dayName(day)}`}
           className={cn("h-[22px] shrink-0 rounded-md px-1.5 text-left text-[12px] font-bold text-shell-text-secondary", FOCUS_INSET)}
         >

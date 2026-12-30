@@ -388,3 +388,18 @@ describe("phone", () => {
     expect(screen.getByRole("switch", { name: "Show Work" })).toBeInTheDocument();
   });
 });
+
+describe("review fixes", () => {
+  it("double-clicking N more opens the day without New Event", async () => {
+    const many = Array.from({ length: 3 }, (_, i) =>
+      timed(`evt-${i}`, `E${i}`, "2026-12-29", "10:00", "11:00"));
+    seeded(many);
+    const { unmount } = app();
+    const region = screen.getByRole("region", { name: "Calendar" });
+    fireEvent.keyDown(region, { key: "3" });
+    const more = await screen.findByRole("button", { name: /more,/ });
+    fireEvent.doubleClick(more);
+    expect(screen.queryByRole("dialog", { name: "New Event" })).toBeNull();
+    unmount();
+  });
+});

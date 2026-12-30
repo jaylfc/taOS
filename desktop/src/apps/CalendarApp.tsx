@@ -143,7 +143,7 @@ export function CalendarApp({ windowId: _windowId }: { windowId: string }) {
               {stuck ?? (!data.loaded ? <Skeleton /> : grid ? (
                 <TimeGrid
                   grid={grid} today={data.today} selected={data.selected} marked={data.agenda} now={data.now}
-                  openKey={open?.key ?? ""} ready={data.loaded} actions={actions}
+                  openKey={open?.key ?? ""} ready={data.loaded} actions={actions} canCreate={data.status !== "refused"}
                   onSelect={data.select} onOpenDay={data.openDay} onDismiss={() => setOpen(null)}
                   onMove={(key, days, rows) => writes.moveBy(key, days, rows, grid.columns)}
                   onResize={writes.resizeBy}
@@ -151,7 +151,7 @@ export function CalendarApp({ windowId: _windowId }: { windowId: string }) {
               ) : (
                 <MonthView
                   anchor={data.anchor} selected={data.selected} today={data.today} events={data.events}
-                  calendars={data.calendars} actions={actions} onSelect={data.select} onOpenDay={data.openDay}
+                  calendars={data.calendars} actions={actions} canCreate={data.status !== "refused"} onSelect={data.select} onOpenDay={data.openDay}
                 />
               ))}
               {nothing && grid && <Empty />}

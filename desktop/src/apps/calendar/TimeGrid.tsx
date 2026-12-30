@@ -18,6 +18,7 @@ interface Props {
   openKey: string;
   ready: boolean;
   actions: Actions;
+  canCreate?: boolean;
   onSelect: (day: string) => void;
   onOpenDay: (day: string) => void;
   onDismiss: () => void;
@@ -27,8 +28,8 @@ interface Props {
 
 const GUTTER = "w-16 shrink-0";
 
-function Head({ day, today, selected, actions, onSelect, onOpenDay }: Pick<Props, "today" | "selected" | "actions" | "onSelect" | "onOpenDay"> & { day: string }) {
-  const menu = useDayMenu(day, actions, onOpenDay);
+function Head({ day, today, selected, actions, canCreate, onSelect, onOpenDay }: Pick<Props, "today" | "selected" | "actions" | "canCreate" | "onSelect" | "onOpenDay"> & { day: string }) {
+  const menu = useDayMenu(day, actions, onOpenDay, canCreate !== false);
   const d = dateOf(day);
   return (
     <div {...menu.bind} role="columnheader" aria-label={dayName(day)} className="min-w-0 flex-1">
@@ -129,10 +130,11 @@ export function TimeGrid(props: Props) {
               key={day}
               data-testid={`cal-column-${day}`}
               onClick={(e) => { if (e.target === e.currentTarget) onDismiss(); }}
-              onDoubleClick={(e) => {
-                if (e.target !== e.currentTarget) return;
-                actions.create(day, at(day, e.clientY - e.currentTarget.getBoundingClientRect().top));
-              }}
+                onDoubleClick={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (props.canCreate === false) return;
+                  actions.create(day, at(day, e.clientY - e.currentTarget.getBoundingClientRect().top));
+                }}
               className={cn(
                 "relative min-w-0 flex-1 border-l border-shell-border",
                 count > 1 && (day === marked || (day === selected && day !== today)) && "bg-shell-text/[0.025]",

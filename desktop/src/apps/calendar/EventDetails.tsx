@@ -159,7 +159,7 @@ export function EventDetails(p: Props) {
       <form noValidate className="flex shrink-0 flex-col gap-2 border-t border-shell-border pt-3" onSubmit={(ev) => { ev.preventDefault(); save(); }}>
         <Input label="Event date" type="date" value={typed.date} onChange={(ev) => set("date")(ev.target.value)} />
         {!e.all_day && (
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 max-md:flex-col">
             <Input label="Start time" type="time" value={typed.start} onChange={(ev) => set("start")(ev.target.value)} />
             <span className="text-[13px] text-shell-text-secondary">to</span>
             <Input label="End time" type="time" value={typed.end} onChange={(ev) => set("end")(ev.target.value)} />
