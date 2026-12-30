@@ -6,6 +6,8 @@ export interface CatalogApp {
   version: string;
   description: string;
   installed: boolean;
+  /** Left the catalogue while installed: shown under Installed until it is removed. */
+  retired?: boolean;
   compat: "green" | "yellow" | "unsupported";
   install_method?: string;
   hardware_tiers?: Record<string, unknown>;
