@@ -61,6 +61,11 @@ def _write_exe(path: Path, content: str) -> Path:
     return path
 
 
+@pytest.fixture(autouse=True)
+def _no_real_bus(monkeypatch):
+    monkeypatch.setattr(memory_update, "_announce_restart", AsyncMock(return_value=True))
+
+
 def _make_request(*, memory_url, taosmd_dir="", taosmd_restart_cmd="", handler=None, notifications=None):
     config = SimpleNamespace(memory_url=memory_url, taosmd_dir=taosmd_dir, taosmd_restart_cmd=taosmd_restart_cmd)
     http_client = _client(handler) if handler else None
@@ -237,7 +242,8 @@ async def test_update_installs_restarts_and_verifies(tmp_path, monkeypatch):
     assert pip_lines[0].startswith(f"PY={py};")
     assert check_lines[0].startswith(f"PY={py};")
     pip_idx = next(i for i, c in enumerate(calls) if " pip install " in f" {c} ")
-    check_idx = next(i for i, c in enumerate(calls) if " pip check" in f" {c} ")
+    # one check before the install (to compare with), one after it
+    check_idx = max(i for i, c in enumerate(calls) if " pip check" in f" {c} ")
     restart_idx = next(i for i, c in enumerate(calls) if c.strip() == "restart")
     assert pip_idx < check_idx < restart_idx
 

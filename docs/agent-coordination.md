@@ -919,17 +919,23 @@ silently extended. `release` also accepts an optional `epoch` field.
 ## Bus restarts during a controller update
 
 `POST /api/settings/update` on a host that also runs taOSmd locally brings
-taOSmd to latest in the same action. taOS can use configured `taosmd_dir` and
-`taosmd_restart_cmd`, or discover a local `taosmd` systemd service (its
-checkout and Python from the service, restart via `sudo -n systemctl restart taosmd`).
+taOSmd to latest in the same action. taOS uses `taosmd_dir` and
+`taosmd_restart_cmd` when they are set, or finds the `taosmd` systemd service by
+itself: a service of the system (restart via `sudo -n systemctl restart taosmd`)
+or of the account taOS runs as (`systemctl --user`). A service started with
+`-m taosmd` runs the program in its working folder, so that folder is taken
+first; otherwise the service's Python is asked where taosmd is installed.
 
 The update pulls the checkout (ff-only), installs packages with the service's
-own Python when known, announces on the bus, restarts, then verifies the
-**running** server: `/health` must return JSON with the core capabilities and
-the new commit (or the capability check when `/health` has no `commit` field),
-and `/a2a/messages?limit=1` must answer `200`. If the new server does not come
-back, taOS rolls the checkout back to the old commit, restarts again, and
-reports the failure.
+own Python (not when `taosmd_dir` is set by hand; the answer says so in `note`),
+announces on the bus, restarts, then verifies the **running** server: `/health`
+must return JSON with the core capabilities and the new commit (or only the
+capabilities when it has no `commit` field) within 60 seconds. Then
+`/a2a/messages?limit=1` must answer as before the update: `200`, or the same
+`401`/`403` on a server that asks for a token. The first read may take up to
+5 minutes while `/health` keeps answering. If that fails, taOS puts the old
+commit and its packages back, restarts again and reports the failure. Data the
+new version has saved or converted is not changed back.
 
 Two consequences for agents:
 

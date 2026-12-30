@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +17,7 @@ from tinyagentos.memory_health import (
     _health_commit,
     _verify_running,
     _commits_equal,
+    reads_expected,
     _go_back,
 )
 from tinyagentos.run_command import run_capture as _run_capture
@@ -35,6 +37,7 @@ class Skip:
     reason: str
     notify: bool = False
     error: bool = False
+    none_found: bool = False
 
 def _is_local_url(url: str) -> bool:
     parsed = urlparse(url)
@@ -56,25 +59,40 @@ def _pyproject_name(folder: Path) -> str | None:
     except Exception:
         return None
 
-def _parse_execstart(text: str) -> str | None:
+def _parse_execstart(text: str) -> list[str]:
+    """The command of the service, from what `systemctl show` says about ExecStart."""
     for line in text.splitlines():
-        if not line.startswith("ExecStart="):
+        if not line.startswith("ExecStart=") or "argv[]=" not in line:
             continue
-        val = line[len("ExecStart="):]
-        marker = "argv[]="
-        pos = val.find(marker)
-        if pos < 0:
-            continue
-        rest = val[pos + len(marker):]
-        end = rest.find(" ;")
-        argv_str = (rest if end < 0 else rest[:end]).strip()
-        if not argv_str:
-            continue
+        said = line.split("argv[]=", 1)[1].split(" ;", 1)[0].strip()
         try:
-            parts = shlex.split(argv_str)
+            return shlex.split(said)
         except ValueError:
-            parts = argv_str.split()
-        return parts[0] if parts else None
+            return said.split()
+    return []
+
+def _module_folder(argv: list[str], text: str) -> Path | None:
+    """The working folder of a service started with `python -m taosmd`, when the program is in it.
+
+    `-m` puts the working folder in front of installed packages, so this one runs, installed or not.
+    """
+    if "taosmd" not in [then for flag, then in zip(argv, argv[1:]) if flag == "-m"]:
+        return None
+    said = [line.split("=", 1)[1].lstrip("!-") for line in text.splitlines() if line.startswith("WorkingDirectory=")]
+    folder = Path(said[0]) if said and said[0].startswith("/") else None
+    return folder if folder and _valid_source_dir(folder) and (folder / "taosmd" / "__init__.py").is_file() else None
+
+def _systemctl(user: bool) -> list[str]:
+    # The controller may run without a login session, so the way to the person's own services is named.
+    return ["env", f"XDG_RUNTIME_DIR=/run/user/{os.getuid()}", "systemctl", "--user"] if user else ["systemctl"]
+
+async def _service() -> tuple[bool, str] | None:
+    """(is it a service of this account, what systemd says about it); None when there is none."""
+    for user in (False, True):
+        rc, out = await _run_capture(
+            [*_systemctl(user), "show", "taosmd", "-p", "LoadState", "-p", "ExecStart", "-p", "WorkingDirectory"], timeout=10.0)
+        if rc == 0 and "LoadState=loaded" in out:
+            return user, out
     return None
 
 async def _sudo_restart_allowed() -> bool:
@@ -112,18 +130,20 @@ async def find_local(config) -> Found | Skip:
         if not restart_argv:
             return Skip("taosmd_dir is set but taosmd_restart_cmd is not; refusing a pull the running service would never load", notify=False, error=True)
         return Found(folder=folder, python=None, restart_argv=restart_argv)
-    rc, out = await _run_capture(["systemctl", "show", "taosmd", "-p", "LoadState", "-p", "ExecStart"], timeout=10.0)
-    if rc != 0 or "LoadState=loaded" not in out:
-        return Skip("There is no memory service on this machine. (taosmd_dir not configured)", notify=False)
-    exe = _parse_execstart(out)
-    if not exe or not Path(exe).is_absolute() or not Path(exe).exists():
+    service = await _service()
+    if service is None:
+        return Skip("There is no memory service on this machine. (taosmd_dir not configured)", none_found=True)
+    user, out = service
+    argv = _parse_execstart(out)
+    if not argv or not Path(argv[0]).is_absolute() or not Path(argv[0]).exists():
         return Skip("The memory service folder could not be found.", notify=True)
-    folder = await _service_python_dir(exe)
+    folder = _module_folder(argv, out) or await _service_python_dir(argv[0])
     if folder is None or not _valid_source_dir(folder):
         return Skip("The memory service was not installed from its source folder.", notify=True)
-    if not await _sudo_restart_allowed():
+    if not user and not await _sudo_restart_allowed():
         return Skip("The memory service could not be restarted by taOS.", notify=True)
-    return Found(folder=folder, python=exe, restart_argv=["sudo", "-n", "systemctl", "restart", "taosmd"])
+    restart = _systemctl(user) if user else ["sudo", "-n", "systemctl"]
+    return Found(folder=folder, python=argv[0], restart_argv=[*restart, "restart", "taosmd"])
 
 async def announce_taosmd_restart(text: str) -> bool:
     from tinyagentos.routes.a2a_bus import _bus_url
@@ -175,7 +195,11 @@ async def _clear_notice(request) -> None:
 
 async def update_local_taosmd(request, commit: str | None = None) -> dict:
     found = await find_local(request.app.state.config)
+    client, memory_url = getattr(request.app.state, "http_client", None), request.app.state.config.memory_url
     if isinstance(found, Skip):
+        if found.none_found and client is not None and (await _health_commit(client, memory_url))[0]:
+            found = Skip("A memory service answers on this machine, but taOS does not know how it was started. "
+                         "Update it by hand.", notify=True)
         if found.notify:
             await _notify(request, found.reason)
         if found.error:
@@ -193,12 +217,13 @@ async def update_local_taosmd(request, commit: str | None = None) -> dict:
             msg = "The current commit of the memory service could not be determined, so there is no way back; refusing to update."
             await _notify(request, msg)
             return {"error": msg}
+        reads = await reads_expected(client, memory_url)
         restarted = False
         packages_started = False
 
         async def back() -> tuple[bool, str]:
             return await _go_back(request, folder, old, restart_argv=found.restart_argv, python=found.python,
-                                  packages_started=packages_started, restarted=restarted)
+                                  packages_started=packages_started, restarted=restarted, reads=reads)
 
         async def give_up(msg: str) -> dict:
             try:
@@ -206,6 +231,8 @@ async def update_local_taosmd(request, commit: str | None = None) -> dict:
             except Exception:  # noqa: BLE001
                 logger.exception("the way back of the memory update failed")
                 restored, words = False, "The old version could not be put back."
+            if restarted:
+                words += " Its saved data was not changed back."
             await _notify(request, f"{msg} {words}")
             return {"error": f"{msg} {words}", "restored": restored, "commit": old}
 
@@ -224,34 +251,36 @@ async def update_local_taosmd(request, commit: str | None = None) -> dict:
             if new_rc != 0 or not git.COMMIT.match(new):
                 raise RuntimeError("the new version cannot be read")
             if new == old:
-                client = getattr(request.app.state, "http_client", None)
                 if client is None:
                     msg = "the memory service could not be asked"
                     await _notify(request, msg)
                     return {"error": msg}
-                ok, running, _ = await _health_commit(client, request.app.state.config.memory_url)
+                ok, running, _ = await _health_commit(client, memory_url)
                 # A healthy service that does not say its version is left alone, or every press would restart it.
                 if ok and (running is None or _commits_equal(running, new)):
                     await _clear_notice(request)
                     return {"updated": False, "current": True, "commit": new, "restarted": False}
             if found.python:
+                _, before = await _run_capture([found.python, "-m", "pip", "check"], cwd=str(folder), timeout=120.0)
                 packages_started = True   # from here on a failure may leave a mix of old and new packages
                 rc, out = await _run_capture([found.python, "-m", "pip", "install", "-q", "--no-cache-dir", "-e", f"{folder}[onnx,registry]"], cwd=str(folder), timeout=_PIP_TIMEOUT)
                 if rc != 0:
                     return await give_up(f"The memory service packages could not be installed: {out.strip()[-800:]}")
                 rc, out = await _run_capture([found.python, "-m", "pip", "check"], cwd=str(folder), timeout=120.0)
-                if rc != 0:
-                    return await give_up(f"The memory service packages do not match: {out.strip()[-800:]}")
+                wrong = [line for line in out.splitlines() if line.strip() and line not in before.splitlines()]
+                if rc != 0 and (wrong or not out.strip()):   # what did not match before the update is not its fault
+                    return await give_up(f"The memory service packages do not match: {chr(10).join(wrong)[-800:]}")
             await _announce_restart()
             restarted = True   # before the command: cut off in the middle, the service may be down or new
             rc, out = await _restart(found.restart_argv, folder)
             if rc != 0:
                 return await give_up(f"taOSmd restart command failed (rc {rc}): {out.strip()[-1500:]}")
-            reason = await _verify_running(request, new)
+            reason = await _verify_running(request, new, reads)
             if reason is not None:
                 return await give_up(f"taOSmd update verification FAILED: {reason}")
             await _clear_notice(request)
-            return {"updated": True, "commit": new, "restarted": True, "announced": True, "output": pulled}
+            return {"updated": True, "commit": new, "restarted": True, "announced": True, "output": pulled,
+                    **({} if found.python else {"note": "Its packages were not updated, because taosmd_dir is set by hand."})}
         except asyncio.CancelledError:
             with contextlib.suppress(Exception):
                 await back()

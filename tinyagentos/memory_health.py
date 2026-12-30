@@ -12,6 +12,7 @@ REQUIRED_TAOSMD_CAPABILITIES = frozenset({"a2a.v1", "collections.v1", "search.v1
 _VERIFY_RETRIES = 30
 _VERIFY_DELAY = 2.0
 _VERIFY_TIMEOUT = 60.0
+_READ_TIMEOUT = 300.0
 _PIP_TIMEOUT = 900.0
 
 
@@ -61,35 +62,54 @@ async def _health_commit(client, memory_url: str) -> tuple[bool, str | None, str
     return True, commit if isinstance(commit, str) else None, None
 
 
-async def _a2a_ok(client, memory_url: str) -> bool:
+async def _read_status(client, memory_url: str) -> int | None:
+    """The status of one message read; None when nothing answers. This read opens the data, /health does not."""
     try:
         resp = await client.get(f"{memory_url}/a2a/messages?limit=1", timeout=httpx.Timeout(5.0, connect=3.0))
-        return resp.status_code == 200
-    except Exception:
-        return False
+        return resp.status_code
+    except Exception:  # noqa: BLE001
+        return None
 
 
-async def _verify_running(request, expected_commit: str) -> str | None:
+async def reads_expected(client, memory_url: str) -> tuple[int, ...]:
+    """What a message read may answer after an update, asked before it.
+
+    taOS holds no token for the memory service. One that asks for a token says 401 or 403 before and
+    after; one that was open must be open again. Nothing to compare with: each of them is an answer.
+    """
+    before = await _read_status(client, memory_url) if client is not None else None
+    if before is None:
+        return (200, 401, 403)
+    return (200, before) if before in (401, 403) else (200,)
+
+
+async def _verify_running(request, expected_commit: str, reads: tuple[int, ...] = (200,)) -> str | None:
+    """None when *expected_commit* runs and reads its data, else what is wrong.
+
+    The right version must report within _VERIFY_TIMEOUT. The first read may take longer (the word index
+    is built again, that grows with the messages): up to _READ_TIMEOUT while the service keeps reporting.
+    """
     memory_url = request.app.state.config.memory_url
     client = getattr(request.app.state, "http_client", None)
     if client is None:
         return "the memory service could not be asked"
     delay, timeout = _verify_timing()
-    deadline = time.monotonic() + timeout
-    last_reason = "not ready"
+    up_by = time.monotonic() + timeout
+    read_by = None
     while True:
         ok, commit, reason = await _health_commit(client, memory_url)
+        if ok and commit is not None and not _commits_equal(commit, expected_commit):
+            ok, reason = False, f"health reported a different commit ({commit[:12]})"
+        limit = up_by
         if ok:
-            if commit is None or _commits_equal(commit, expected_commit):
-                if await _a2a_ok(client, memory_url):
-                    return None
-                last_reason = "a2a messages endpoint did not answer"
-            else:
-                last_reason = f"health reported a different commit ({commit[:12]})"
-        else:
-            last_reason = reason or "health check failed"
-        if time.monotonic() >= deadline:
-            return last_reason
+            status = await _read_status(client, memory_url)
+            if status in reads:
+                return None
+            reason = f"reading messages did not work ({'no answer' if status is None else f'HTTP {status}'})"
+            if status is None or status >= 500:
+                read_by = limit = read_by or time.monotonic() + _READ_TIMEOUT
+        if time.monotonic() >= limit:
+            return reason or "health check failed"
         await asyncio.sleep(delay)
 
 
@@ -123,7 +143,7 @@ async def verify_taosmd_running(request) -> str | None:
 
 
 async def _go_back(request, folder, old: str, *, restart_argv, python=None, packages_started=False,
-                   restarted=False) -> tuple[bool, str]:
+                   restarted=False, reads=(200,)) -> tuple[bool, str]:
     """Put *old* back: folder, packages, service. True only when all that was touched is really back."""
     rc, _ = await git.run(folder, "reset", "--keep", old)
     put_back = rc == 0
@@ -137,7 +157,7 @@ async def _go_back(request, folder, old: str, *, restart_argv, python=None, pack
         return put_back, ("The old version still runs." if put_back else
                           "The old version still runs, but its files or packages could not be put back.")
     await _run_capture(list(restart_argv), cwd=str(folder), timeout=120.0)
-    reason = await _verify_running(request, old)
+    reason = await _verify_running(request, old, reads)
     if reason is not None:
         return False, f"The old version does not run again: {reason}"
     return put_back, ("The old version runs again." if put_back else
