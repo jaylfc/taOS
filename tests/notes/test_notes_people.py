@@ -53,3 +53,30 @@ async def test_a_note_and_its_history_carry_names(two_user_clients):  # noqa: F8
     assert {m["member_id"]: m["name"] for m in doc["members"]}["atlas"] == "atlas"
     versions = (await bob.get(f"/api/notes/{doc_id}/entries/{entry['id']}/history")).json()
     assert [v["editor_name"] for v in versions] == [name]
+
+
+@pytest.mark.asyncio
+async def test_an_email_of_two_people_is_refused(two_user_clients, monkeypatch):  # noqa: F811
+    alice, _bob, app = two_user_clients
+    auth = app.state.auth
+    people = [{**u, "email": "same@example.com"} for u in auth.list_users()]
+    monkeypatch.setattr(auth, "list_users", lambda: people)
+    doc_id = (await alice.post("/api/notes", json={"title": "Shared"})).json()["id"]
+    resp = await alice.post(f"/api/notes/{doc_id}/members", json={"member_type": "user", "member_id": "Same@example.com"})
+    assert resp.status_code == 409
+    assert "more than one person" in resp.json()["error"]
+    assert len((await alice.get(f"/api/notes/{doc_id}/members")).json()) == 1  # only the owner
+
+
+@pytest.mark.asyncio
+async def test_sharing_again_does_not_change_the_rights(two_user_clients):  # noqa: F811
+    alice, _bob, app = two_user_clients
+    bob = app.state.auth.find_user("bob")
+    doc_id = (await alice.post("/api/notes", json={"title": "Shared"})).json()["id"]
+    url = f"/api/notes/{doc_id}/members"
+    first = await alice.post(url, json={"member_type": "user", "member_id": bob["id"], "permission": "editor"})
+    assert first.status_code == 200
+    again = await alice.post(url, json={"member_type": "user", "member_id": "bob", "permission": "viewer"})
+    assert again.status_code == 409
+    assert again.json() == {"error": "this person has access already"}
+    assert [m["permission"] for m in (await alice.get(url)).json() if m["member_id"] == bob["id"]] == ["editor"]

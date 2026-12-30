@@ -22,6 +22,7 @@ export function NotesApp({ windowId: _windowId }: { windowId: string }) {
   const drafts = useMemo<Drafts>(() => ({
     get: (key) => texts[key],
     set: (key, text) => setTexts((all) => ({ ...all, [key]: text })),
+    clearIf: (key, expected) => setTexts((all) => (all[key] === expected ? { ...all, [key]: undefined } : all)),
   }), [texts]);
 
   const newest = useRef(0);

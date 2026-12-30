@@ -165,6 +165,51 @@ describe("Notes: entries", () => {
     expect(field("Entry text").value).toBe("Buy oat");
   });
 
+  it("keeps a newer new-entry draft when an earlier add finishes late", async () => {
+    let resolveAdd!: (v: unknown) => void;
+    const add = new Promise((r) => { resolveAdd = r; });
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((url: string, init?: RequestInit) => {
+      if (url === "/api/notes/d1/entries" && init?.method === "POST") return add as Promise<Response>;
+      return real(url, init);
+    });
+    await open();
+    await screen.findByText("Buy milk");
+    fireEvent.change(field("New entry"), { target: { value: "first" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add entry" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Holiday/ }));
+    await screen.findByText("Nothing is written here yet.");
+    fireEvent.click(screen.getByRole("button", { name: /^Kitchen/ }));
+    await screen.findByText("Buy milk");
+    fireEvent.change(field("New entry"), { target: { value: "second" } });
+    await act(async () => { resolveAdd({ ok: true, status: 200, json: () => Promise.resolve(entry("e9", "first")) }); });
+    await act(async () => {});
+    expect(field("New entry").value).toBe("second");
+  });
+
+  it("keeps a newer edit draft when an earlier save finishes late", async () => {
+    let resolveSave!: (v: unknown) => void;
+    const save = new Promise((r) => { resolveSave = r; });
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((url: string, init?: RequestInit) => {
+      if (url === "/api/notes/d1/entries/e1/text" && init?.method === "PATCH") return save as Promise<Response>;
+      return real(url, init);
+    });
+    await open();
+    await screen.findByText("Buy milk");
+    fireEvent.click(screen.getAllByRole("button", { name: "Edit entry" })[0]!);
+    fireEvent.change(field("Entry text"), { target: { value: "first" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save edit" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Holiday/ }));
+    await screen.findByText("Nothing is written here yet.");
+    fireEvent.click(screen.getByRole("button", { name: /^Kitchen/ }));
+    await screen.findByLabelText("Entry text");
+    fireEvent.change(field("Entry text"), { target: { value: "second" } });
+    await act(async () => { resolveSave({ ok: true, status: 200, json: () => Promise.resolve(entry("e1", "first")) }); });
+    await act(async () => {});
+    expect(field("Entry text").value).toBe("second");
+  });
+
   it("changes an entry, and leaves it open when that failed", async () => {
     world.fail["PATCH /api/notes/d1/entries/e1/text"] = 500;
     await open();
@@ -250,6 +295,27 @@ describe("Notes: sharing", () => {
     expect(await screen.findByText("Bob")).toBeTruthy();
     expect(sent).toEqual([{ method: "POST", url: "/api/notes/d1/members",
       body: { member_type: "user", member_id: "bob@example.com", permission: "editor", action: null, standing_instruction: "" } }]);
+  });
+
+  it("sends only one share while the first save is still pending", async () => {
+    let resolveShare!: (v: unknown) => void;
+    const shareReq = new Promise((r) => { resolveShare = r; });
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((url: string, init?: RequestInit) => {
+      if (url === "/api/notes/d1/members" && init?.method === "POST") return shareReq as Promise<Response>;
+      return real(url, init);
+    });
+    await share();
+    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    const d = within(screen.getByRole("dialog", { name: "Share note" }));
+    const input = d.getByLabelText("Username or email");
+    fireEvent.change(input, { target: { value: "bob@example.com" } });
+    fireEvent.click(d.getByRole("button", { name: "Share" }));
+    const posts = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => url === "/api/notes/d1/members" && (init as RequestInit | undefined)?.method === "POST");
+    expect(posts()).toHaveLength(1);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(posts()).toHaveLength(1);
+    await act(async () => { resolveShare({ ok: true, status: 200, json: () => Promise.resolve(world.members) }); });
   });
 
   it("says when nobody has this name", async () => {

@@ -33,7 +33,7 @@ export function ShareDialog({ docId, members, onSaved, onClose }: {
   const id = type === "agent" ? agent : person.trim();
 
   async function save() {
-    if (!id) return;
+    if (saving || !id) return;
     setSaving(true);
     setError(null);
     try {
@@ -53,11 +53,12 @@ export function ShareDialog({ docId, members, onSaved, onClose }: {
       </>
     }>
       <Segmented label="Share with" value={type} options={[{ id: "user", label: "A person" }, { id: "agent", label: "An agent" }]}
-        onPick={(t) => { setType(t); setError(null); }} />
+        onPick={(t) => { setType(t); setError(null); }} disabled={saving} />
       {type === "user" ? (
         <label className="flex flex-col gap-1.5">
           <span className={LEGEND}>Username or email</span>
           <input value={person} onChange={(e) => { setPerson(e.target.value); setError(null); }} autoCapitalize="none" spellCheck={false} autoComplete="off"
+            disabled={saving}
             onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void save(); } }} className={cn(FIELD, "h-9 max-md:h-11")} />
         </label>
       ) : (
@@ -65,7 +66,7 @@ export function ShareDialog({ docId, members, onSaved, onClose }: {
           {!free ? <p className="m-0 p-2 text-[13px] text-shell-text/70">{error ? "The agents could not be loaded." : "Loading..."}</p>
             : free.length === 0 ? <p className="m-0 p-2 text-[13px] text-shell-text/70">{agents?.length ? "Every agent has access already." : "There is no agent yet."}</p>
             : free.map((a) => (
-              <button key={a.id} type="button" aria-pressed={agent === a.id} onClick={() => { setAgent(a.id); setError(null); }}
+              <button key={a.id} type="button" aria-pressed={agent === a.id} disabled={saving} onClick={() => { setAgent(a.id); setError(null); }}
                 className={cn("flex min-h-9 w-full items-center rounded-lg px-2.5 text-left text-sm text-shell-text outline-none [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent max-md:min-h-11",
                   agent === a.id ? "bg-accent-soft font-semibold" : "hover:bg-shell-surface-hover")}>
                 {a.label}
@@ -75,7 +76,7 @@ export function ShareDialog({ docId, members, onSaved, onClose }: {
       )}
       <div className="flex flex-col gap-1.5">
         <span className={LEGEND}>Rights</span>
-        <Segmented label="Rights" options={PERMISSIONS} value={permission} onPick={setPermission} />
+        <Segmented label="Rights" options={PERMISSIONS} value={permission} onPick={setPermission} disabled={saving} />
         <p className="m-0 text-[13px] text-shell-text/70">A {permission} {PERMISSIONS.find((p) => p.id === permission)!.hint}.</p>
       </div>
       {type === "agent" && (
@@ -84,7 +85,7 @@ export function ShareDialog({ docId, members, onSaved, onClose }: {
             <span className={LEGEND}>When an entry is added (optional)</span>
             <div role="group" aria-label="When an entry is added" className="flex flex-wrap gap-1.5">
               {ACTIONS.map((a) => (
-                <button key={a.id} type="button" aria-pressed={action === a.id} onClick={() => setAction(action === a.id ? null : a.id)}
+                <button key={a.id} type="button" aria-pressed={action === a.id} disabled={saving} onClick={() => setAction(action === a.id ? null : a.id)}
                   className={cn("h-9 rounded-full px-3.5 text-[13px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-accent max-md:h-11",
                     action === a.id ? "bg-accent-soft text-shell-text ring-1 ring-accent" : "bg-shell-surface-active text-shell-text/80 hover:text-shell-text")}>
                   {a.label}
@@ -94,7 +95,7 @@ export function ShareDialog({ docId, members, onSaved, onClose }: {
           </div>
           <label className="flex flex-col gap-1.5">
             <span className={LEGEND}>What the agent should do (optional)</span>
-            <textarea value={instruction} onChange={(e) => setInstruction(e.target.value)} rows={2} maxLength={4000} className={cn(FIELD, "resize-y py-2")} />
+            <textarea value={instruction} onChange={(e) => setInstruction(e.target.value)} rows={2} maxLength={4000} disabled={saving} className={cn(FIELD, "resize-y py-2")} />
           </label>
         </>
       )}

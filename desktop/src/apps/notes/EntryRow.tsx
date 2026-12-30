@@ -8,13 +8,14 @@ import { EntryHistory } from "./EntryHistory";
 import { FIELD } from "./styles";
 import { when, type NoteEntry } from "./types";
 
-export function EntryRow({ entry, docId, canEdit, draft, onDraft, onSave, onDelete }: {
+export function EntryRow({ entry, docId, canEdit, draft, onDraft, onClearDraftIf, onSave, onDelete }: {
   entry: NoteEntry;
   docId: string;
   canEdit: boolean;
   /** The text being changed; kept by the app, so that leaving the note does not lose it. */
   draft: string | undefined;
   onDraft: (text: string | undefined) => void;
+  onClearDraftIf: (expected: string) => void;
   onSave: (text: string) => Promise<void>;
   onDelete: () => void;
 }) {
@@ -31,14 +32,15 @@ export function EntryRow({ entry, docId, canEdit, draft, onDraft, onSave, onDele
   const menu = useMenu(() => items);
 
   async function save() {
-    const text = draft?.trim();
-    if (!text) return;
+    const raw = draft;
+    const text = raw?.trim();
+    if (!raw || !text) return;
     if (text === entry.text) return onDraft(undefined);
     setSaving(true);
     setError(null);
     try {
       await onSave(text);
-      onDraft(undefined);
+      onClearDraftIf(raw);
     } catch (e) {
       setError(words(e));
     }

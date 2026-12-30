@@ -6,7 +6,8 @@
 
 ### Fixed
 
-- **Sharing a note works.** Sharing with a person was always refused, and so was sharing with an agent without an instruction. You now name a person by username or email and choose an agent from a list; a name that nobody here has is refused instead of saved.
+- **Sharing a note works.** Sharing with a person was always refused, and so was sharing with an agent without an instruction. You now name a person by username or email and choose an agent from a list; a name that nobody here has is refused instead of saved. Somebody who has access already keeps their rights and you are told so; an email that belongs to more than one account is refused.
+- A save that finishes late no longer removes newer unsaved text you wrote while waiting.
 - Notes show when they were changed instead of "NaNd ago", and the name of the person who wrote an entry instead of an internal number.
 - The history of an entry shows who changed it and when, and opens the text of each version.
 - A list or a note that cannot be loaded says so and offers to try again.

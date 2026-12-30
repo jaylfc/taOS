@@ -13,6 +13,7 @@ import { noteTitle, when, type NoteDetail, type NoteEntry } from "./types";
 export interface Drafts {
   get: (key: string) => string | undefined;
   set: (key: string, text: string | undefined) => void;
+  clearIf: (key: string, expected: string) => void;
 }
 
 export function NotePage({ docId, drafts, onBack, onChanged }: {
@@ -54,12 +55,14 @@ export function NotePage({ docId, drafts, onBack, onChanged }: {
   const key = `new:${docId}`;
   const draft = drafts.get(key) ?? "";
   async function add() {
-    if (!draft.trim() || adding) return;
+    const raw = draft;
+    const text = raw.trim();
+    if (!text || adding) return;
     setAdding(true);
     setError(null);
     try {
-      await addEntry(docId, draft.trim());
-      drafts.set(key, undefined);
+      await addEntry(docId, text);
+      drafts.clearIf(key, raw);
       await changed();
     } catch (e) {
       setError(words(e));
@@ -143,6 +146,7 @@ export function NotePage({ docId, drafts, onBack, onChanged }: {
                     {doc.entries.map((e) => (
                       <EntryRow key={e.id} entry={e} docId={doc.id} canEdit={canEdit}
                         draft={canEdit ? drafts.get(`edit:${e.id}`) : undefined} onDraft={(t) => drafts.set(`edit:${e.id}`, t)}
+                        onClearDraftIf={(raw) => drafts.clearIf(`edit:${e.id}`, raw)}
                         onSave={async (t) => { await editEntry(doc.id, e.id, t); await load(); }}
                         onDelete={() => { setDeleteError(null); setLeaving(e); }} />
                     ))}
@@ -164,7 +168,7 @@ export function NotePage({ docId, drafts, onBack, onChanged }: {
           </>
         }>
           <p className="m-0 line-clamp-4 whitespace-pre-wrap rounded-xl bg-shell-surface px-3 py-2.5 text-sm text-shell-text [overflow-wrap:anywhere]">{leaving.text}</p>
-          <p className="m-0 text-sm text-shell-text/80">The entry goes, with its earlier versions. This cannot be undone.</p>
+          <p className="m-0 text-sm text-shell-text/80">The entry goes from the note and cannot be brought back. Its earlier versions stay stored.</p>
           {deleteError && <p role="alert" className="m-0 text-sm text-shell-danger">{deleteError}</p>}
         </Dialog>
       )}
