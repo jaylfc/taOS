@@ -10,8 +10,8 @@ export const COLORS = [
 ];
 
 export const STATUS_STYLES: Record<string, string> = {
-  running: "bg-emerald-500/20 text-emerald-400",
-  stopped: "bg-zinc-500/20 text-zinc-400",
-  error: "bg-red-500/20 text-red-400",
-  deploying: "bg-amber-500/20 text-amber-400",
+  running: "bg-[var(--color-shell-hue-green)]/20 text-[var(--color-shell-hue-green)]",
+  stopped: "bg-shell-surface-active text-shell-text/70",
+  error: "bg-shell-danger/20 text-[var(--color-shell-hue-red)]",
+  deploying: "bg-[var(--color-shell-hue-orange)]/20 text-[var(--color-shell-hue-orange)]",
 };

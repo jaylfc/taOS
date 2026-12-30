@@ -170,22 +170,22 @@ describe("DeployWizard — review fallbacks keep their own badge (#760)", () => 
     fireEvent.click(screen.getByRole("button", { name: /next/i }));
 
     // Step 3: mocked picker auto-selects worker-model → summary card.
-    await waitFor(() => screen.getByText("Selected Model"));
+    await waitFor(() => screen.getByRole("group", { name: "Selected Model" }));
     fireEvent.click(screen.getByRole("button", { name: /next/i })); // → Memory
-    await waitFor(() => screen.getByText("Memory Mode"));
+    await waitFor(() => screen.getByRole("group", { name: "Memory mode" }));
     fireEvent.click(screen.getByRole("button", { name: /next/i })); // → Permissions
     await waitFor(() => screen.getByRole("button", { name: /next/i }));
     fireEvent.click(screen.getByRole("button", { name: /next/i })); // → Failure Policy
 
     // Step 6: add both fallbacks through the picker.
-    await waitFor(() => screen.getByText("Worker Failure Policy"));
+    await waitFor(() => screen.getByRole("group", { name: "Worker Failure Policy" }));
     fireEvent.click(screen.getByRole("button", { name: /add fallback model/i }));
     fireEvent.click(await screen.findByRole("button", { name: "Fb One" }));
     fireEvent.click(screen.getByRole("button", { name: /add fallback model/i }));
     fireEvent.click(await screen.findByRole("button", { name: "Fb Two" }));
 
     fireEvent.click(screen.getByRole("button", { name: /next/i })); // → Review
-    await waitFor(() => screen.getByText("Review Configuration"));
+    await waitFor(() => screen.getByRole("group", { name: "Review Configuration" }));
 
     // The fallbacks are not one joined string with badges trailing after:
     expect(screen.queryByText("fb-one, fb-two")).toBeNull();

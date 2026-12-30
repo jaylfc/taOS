@@ -260,11 +260,6 @@ export default defineConfig({
       // are order-dependent. They are excluded so the CI vitest gate stays
       // green over the ~1,900 healthy tests. Un-exclude each as its owning work
       // lands. Do NOT add new entries here without a tracking note.
-      //   AgentsApp redesign (#59):
-      "src/apps/__tests__/AgentsApp.test.tsx",
-      "src/apps/__tests__/AgentsApp.mobile.test.tsx",
-      "src/apps/__tests__/AgentsApp.shortcut-click.test.tsx",
-      "src/apps/__tests__/AgentsApp.taos-agent.test.tsx",
       //   Browser/AddressBar redesign (#66):
       "src/apps/BrowserApp/AddressBar.test.tsx",
       "src/apps/BrowserApp/keyboard.test.ts",

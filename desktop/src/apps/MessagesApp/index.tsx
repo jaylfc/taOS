@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useId } from "react";
+import { restoreArchivedChannel } from "./restore-archived-channel";
 import { answerProvenance } from "@/lib/decision-answer-provenance";
 import {
   MessageCircle,
@@ -2398,31 +2399,11 @@ export function MessagesApp({
 
   /* ---- archived channel actions ---- */
   const handleRestoreArchivedChannel = useCallback(async (channelId: string, channelName: string) => {
-    const archivedAgent = archivedChannels.find((c) => c.id === channelId)?.settings?.archived_agent_id;
-    if (archivedAgent) {
-      // find the archived agent entry
-      const agentEntry = archivedAgents.find((a) => a.id === archivedAgent);
-      if (agentEntry) {
-        if (!window.confirm(`Restore agent "${agentEntry.original?.display_name || agentEntry.original?.name || agentEntry.archived_slug}"?`)) return;
-        try {
-          const res = await fetch(`/api/agents/archived/${archivedAgent}/restore`, { method: "POST" });
-          if (!res.ok) {
-            const err = await res.json().catch(() => ({}));
-            window.alert(`Restore failed: ${(err as { error?: string }).error ?? res.status}`);
-            return;
-          }
-          await fetchChannels();
-          await fetchArchivedChannels();
-          await fetchAgentLists();
-        } catch (e) {
-          window.alert(`Network error: ${String(e)}`);
-        }
-      } else {
-        window.alert("Agent entry missing — delete only.");
-      }
-    } else {
-      window.alert(`Cannot restore channel "${channelName}": no associated agent found.`);
-    }
+    await restoreArchivedChannel(channelName, {
+      agentId: archivedChannels.find((c) => c.id === channelId)?.settings?.archived_agent_id,
+      agents: archivedAgents,
+      reload: [fetchChannels, fetchArchivedChannels, fetchAgentLists],
+    });
   }, [archivedChannels, archivedAgents, fetchChannels, fetchArchivedChannels, fetchAgentLists]);
 
   const handleDeleteArchivedChannel = useCallback(async (channelId: string) => {

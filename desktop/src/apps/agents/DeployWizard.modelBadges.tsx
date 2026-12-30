@@ -24,14 +24,14 @@ export function FallbackModelRow({ models, modelId, index, onRemove, modelsCompl
   onRemove: () => void;
 }) {
   return (
-    <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-white/10 bg-shell-bg-deep">
+    <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-shell-border bg-shell-bg-deep">
       <span className="flex-1 text-sm truncate">
         {models.find((mo) => mo.id === modelId)?.name ?? modelId}
       </span>
       <ModelHostBadge models={models} modelId={modelId} modelsComplete={modelsComplete} />
       <button
         onClick={onRemove}
-        className="text-shell-text-tertiary hover:text-red-400 transition-colors"
+        className="text-shell-text-tertiary hover:text-[var(--color-shell-hue-red)] transition-colors"
         aria-label={`Remove fallback model ${index + 1}`}
       >
         <X size={14} />
