@@ -157,6 +157,41 @@ async def _run(args: list[str], cwd: Path, timeout: float = 30) -> tuple[int, st
     return proc.returncode, (stdout.decode() if stdout else "")
 
 
+UNREACHABLE = "Could not reach the update server. No changes were made."
+
+# What git says when this machine, not the update server, is the problem.
+_LOCAL_FETCH_FAILURES = (
+    "cannot lock ref", "unable to create '", "unable to write", "insufficient permission",
+    "no space left on device", "read-only file system", "not a git repository",
+)
+
+
+def not_offered(branch: str) -> str:
+    return f"The version '{branch}' is no longer offered. Pick another one."
+
+
+async def _undo_failed_pop(project_dir: Path) -> bool:
+    """Clean tree of the new version after ``git stash pop`` met a conflict.
+
+    The stash entry is kept, so nothing is lost; without this the app would be
+    rebuilt from files with conflict markers. The untracked files the pop had
+    already put back are taken out again, or a later pop would refuse.
+    """
+    try:
+        await _run(["git", "reset", "--hard", "HEAD"], project_dir)
+        _, tracked = await _run(["git", "ls-files", "-z"], project_dir)
+        try:
+            _, stashed = await _run(["git", "ls-tree", "-r", "-z", "--name-only", "stash@{0}^3"], project_dir)
+        except RuntimeError:
+            stashed = ""  # no untracked files were saved
+        for name in set(stashed.split("\0")) - set(tracked.split("\0")) - {""}:
+            (project_dir / name).unlink(missing_ok=True)
+    except (RuntimeError, OSError) as exc:
+        logger.warning("update_runner: could not clean up after the stash pop: %s", exc)
+        return False
+    return True
+
+
 async def switch_to_branch(
     branch: str,
     project_dir: Path,
@@ -201,14 +236,13 @@ async def switch_to_branch(
         # missing branch) must NOT match here, so the match is this one phrase.
         if "couldn't find remote ref" in low:
             kind = "not_found"
-            message = (
-                f"The version '{branch}' is no longer offered. Pick another one."
-            )
+            message = not_offered(branch)
+        elif any(said in low for said in _LOCAL_FETCH_FAILURES):
+            kind = "local"
+            message = "This computer could not store the update. No changes were made."
         else:
             kind = "network"
-            message = (
-                "Could not reach the update server. No changes were made."
-            )
+            message = UNREACHABLE
         return UpdateResult(previous_sha="", new_sha="", ok=False,
                             failure_kind=kind, message=message)
 
@@ -391,14 +425,22 @@ async def switch_to_branch(
     if result.stash_ref:
         try:
             rc_pop, pop_out = await _run(["git", "stash", "pop"], project_dir)
-        except RuntimeError:
-            rc_pop = 1
+        except RuntimeError as exc:
+            rc_pop, pop_out = 1, str(exc)
         if rc_pop == 0:
             result.stash_restored = True
         else:
             logger.warning(
                 "update_runner: stash pop conflicts — left in place. %s", pop_out[:300],
             )
+            if not await _undo_failed_pop(project_dir):
+                result.ok = False
+                result.failure_kind = "local"
+                result.message = (
+                    "Your local changes do not fit the new version and could not be set aside. "
+                    f"They are kept in the stash ('{stash_msg}'). The app was not rebuilt."
+                )
+                return result
 
     _, new_sha_out = await _run(["git", "rev-parse", "HEAD"], project_dir)
     result.new_sha = new_sha_out.strip()

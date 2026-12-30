@@ -34,7 +34,8 @@ Format per entry: date, change (PR), affected installs, symptom, check, fix.
   +refs/heads/<branch>:refs/remotes/origin/<branch>`), which works on every
   clone shape. A branch missing from the remote returns 404 with a plain
   reason, a network failure returns 502, and local-change blocks return 400,
-  never an opaque 500. No user action needed once on a build with this fix; an
+  never an opaque 500. The update check no longer refuses such a clone
+  (`narrow_fetch_refspec` is gone). No user action needed once on a build with this fix; an
   install stuck before it can widen the refspec
   (`git -C /opt/tinyagentos config --add remote.origin.fetch
   '+refs/heads/*:refs/remotes/origin/*'`) as a workaround.

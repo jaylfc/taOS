@@ -26,3 +26,12 @@
 - A switch refused because local changes could not be saved now reports the
   documented `local` failure kind (a plain 400), matching its documentation.
   (tsk-oqv3ue)
+- The update check no longer refuses a clone of a single branch
+  ("narrow refspec configuration"): every fetch names its branch itself, so
+  such an install updates like any other.
+- Local changes that do not fit the new version stay in the stash and the new
+  version is built from clean files. Before, the switch could end in an error
+  or rebuild from files with conflict markers.
+- A fetch that fails on this computer (a leftover lock, no space, missing
+  rights) is no longer reported as an unreachable update server. An
+  unreachable server is no longer reported as an unknown branch.

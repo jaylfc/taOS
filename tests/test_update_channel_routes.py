@@ -48,9 +48,22 @@ class TestUpdateChannelRoute:
         monkeypatch.setattr(s, "_remote_branches", fake_lsremote, raising=False)
 
         r = await client.post("/api/settings/update-channel", json={"branch": "nonexistent"})
-        assert r.status_code == 400
-        body = r.json()
-        assert "unknown" in body["error"]
+        assert r.status_code == 404
+        assert "no longer offered" in r.json()["error"]
+
+    @pytest.mark.asyncio
+    async def test_an_unreachable_origin_is_not_an_unknown_branch(self, client, monkeypatch):
+        import tinyagentos.routes.settings as s
+
+        async def refused(cmd, cwd=None, timeout=None):
+            return 128, "fatal: unable to access"
+
+        monkeypatch.setattr(s, "_run_capture", refused)
+        r = await client.post("/api/settings/update-channel", json={"branch": "dev"})
+        assert r.status_code == 502
+        assert "Could not reach the update server" in r.json()["error"]
+        listed = await client.get("/api/settings/branches")
+        assert (listed.status_code, listed.json()["branches"]) == (200, [])
 
     @pytest.mark.asyncio
     async def test_rejects_flag_injection_branch(self, client, monkeypatch):

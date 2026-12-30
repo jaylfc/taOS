@@ -77,8 +77,7 @@ def test_update_check_and_probe_see_new_commits_after_switch(tmp_path, monkeypat
         return "dev"
 
     monkeypatch.setattr(s, "resolve_tracked_branch", fake_resolve)
-    monkeypatch.setattr("tinyagentos.update_preflight.check_preflight",
-                        lambda *a, **k: [])
+    monkeypatch.setattr("tinyagentos.update_preflight.get_project_dir", lambda: clone)
 
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
         desktop_settings=SimpleNamespace())))
@@ -187,3 +186,53 @@ def test_what_a_failed_command_said_is_in_the_log(tmp_path, caplog):
         asyncio.run(ur._run(["git", "rev-parse", "--verify", "no-such-thing"], tmp_path))
     assert "exit code" in str(err.value)
     assert "git rev-parse failed: fatal" in caplog.text
+
+
+def test_a_local_edit_that_does_not_fit_leaves_a_clean_tree(tmp_path):
+    seed, origin, clone = _single_branch_clone(tmp_path)
+    _g(seed, "checkout", "-q", "dev"); (seed / "f").write_text("dev says"); _g(seed, "commit", "-qam", "d2")
+    _g(seed, "push", "-q", str(origin), "dev:dev")
+    (clone / "f").write_text("my own edit")
+    (clone / "new file").write_text("mine too")
+
+    res = asyncio.run(switch_to_branch("dev", clone))
+
+    assert res.ok is True and res.stash_restored is False
+    assert "stash" in res.message
+    assert (clone / "f").read_text() == "dev says"
+    status = subprocess.run(["git", "status", "--porcelain", "-u"], cwd=clone, capture_output=True, text=True)
+    assert status.stdout == "", "nothing half restored is left for the rebuild"
+
+    def saved(rev):
+        return subprocess.run(["git", "show", rev], cwd=clone, capture_output=True, text=True).stdout
+
+    assert saved("stash@{0}:f") == "my own edit"
+    assert saved("stash@{0}^3:new file") == "mine too"
+
+
+def test_a_tree_that_cannot_be_cleaned_is_not_a_success(tmp_path, monkeypatch):
+    import tinyagentos.update_runner as ur
+
+    seed, origin, clone = _single_branch_clone(tmp_path)
+    _g(seed, "checkout", "-q", "dev"); (seed / "f").write_text("dev says"); _g(seed, "commit", "-qam", "d2")
+    _g(seed, "push", "-q", str(origin), "dev:dev")
+    (clone / "f").write_text("my own edit")
+    real_run = ur._run
+
+    async def no_reset(args, cwd, timeout=30):
+        if list(args)[:3] == ["git", "reset", "--hard"]:
+            raise RuntimeError("Command 'git' exited with non-zero exit code 1")
+        return await real_run(args, cwd, timeout=timeout)
+
+    monkeypatch.setattr(ur, "_run", no_reset)
+    res = asyncio.run(ur.switch_to_branch("dev", clone))
+    assert (res.ok, res.failure_kind) == (False, "local")
+
+
+def test_a_leftover_lock_is_a_local_failure(tmp_path):
+    seed, origin, clone = _single_branch_clone(tmp_path)
+    lock = clone / ".git/refs/remotes/origin/dev.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True); lock.touch()
+    res = asyncio.run(switch_to_branch("dev", clone))
+    assert (res.ok, res.failure_kind) == (False, "local")
+    assert "git" not in res.message and "server" not in res.message

@@ -22,11 +22,7 @@ class TestUpdatePreflight:
         # Mock the necessary git commands
         with patch("tinyagentos.update_preflight._ls_remote_heads") as mock_ls_remote:
             mock_ls_remote.return_value = (True, True)  # Remote reachable, branch exists
-            with patch("tinyagentos.update_preflight._get_fetch_refspecs") as mock_get_specs:
-                mock_get_specs.return_value = ["+refs/heads/*:refs/remotes/origin/*"]  # Default glob
-                issues = check_preflight(tmp_path)
-
-                assert issues == []
+            assert check_preflight(tmp_path) == []
 
     def test_check_preflight_branch_not_on_origin(self, tmp_path):
         """Branch missing on origin should be detected."""
@@ -42,23 +38,17 @@ class TestUpdatePreflight:
             assert len(branch_issues) == 1
             assert "branch" in branch_issues[0].message.lower()
 
-    def test_check_preflight_narrow_fetch_refspec(self, tmp_path):
-        """Narrow remote.origin.fetch should be detected."""
+    def test_a_clone_of_one_other_branch_is_no_problem(self, tmp_path):
+        """Fetches name their refspec, so the configured one does not matter."""
+        import subprocess
+
         from tinyagentos.update_preflight import check_preflight
 
-        with patch("tinyagentos.update_preflight._ls_remote_heads") as mock_ls_remote:
-            mock_ls_remote.return_value = (True, True)  # Remote reachable, branch exists
-
-            with patch("tinyagentos.update_preflight._get_fetch_refspecs") as mock_get_specs:
-                # Mock narrow refspec that doesn't cover our branch
-                mock_get_specs.return_value = ["+refs/heads/feat/x:refs/remotes/origin/feat/x"]
-
-                issues = check_preflight(tmp_path)
-
-                # Should have narrow_fetch_refspec error
-                narrow_issues = [i for i in issues if i.code == "narrow_fetch_refspec"]
-                assert len(narrow_issues) == 1
-                assert "fetch" in narrow_issues[0].message.lower()
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+        subprocess.run(["git", "config", "remote.origin.fetch", "+refs/heads/feat/x:refs/remotes/origin/feat/x"],
+                       cwd=tmp_path, check=True)
+        with patch("tinyagentos.update_preflight._ls_remote_heads", return_value=(True, True)):
+            assert check_preflight(tmp_path) == []
 
     def test_check_preflight_foreign_owned_files(self, tmp_path):
         """A file that is not writable by the current user is flagged."""

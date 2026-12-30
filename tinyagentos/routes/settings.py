@@ -33,7 +33,7 @@ from tinyagentos.middleware.upload_body_limit import register_upload_cap
 from tinyagentos.providers.priority import adopt_backends
 from tinyagentos.restart_orchestrator import write_pending_restart
 from tinyagentos.safe_archive import ArchiveError, extract_tar_safely, open_tar_gz
-from tinyagentos.update_runner import switch_to_branch
+from tinyagentos.update_runner import UNREACHABLE, not_offered, switch_to_branch
 
 logger = logging.getLogger(__name__)
 
@@ -1725,11 +1725,11 @@ async def rebuild_frontend(request: Request):
     }
 
 
-async def _remote_branches(project_dir: str) -> list[str]:
-    """Branch names available on origin, via git ls-remote --heads."""
+async def _remote_branches(project_dir: str) -> list[str] | None:
+    """Branch names available on origin, or None when origin cannot be asked."""
     rc, out = await _run_capture(["git", "ls-remote", "--heads", "origin"], cwd=project_dir, timeout=30.0)
     if rc != 0:
-        return []
+        return None
     names = []
     for line in out.splitlines():
         if "refs/heads/" in line:
@@ -1741,7 +1741,7 @@ async def _remote_branches(project_dir: str) -> list[str]:
 async def list_branches(request: Request):
     """List branches available on origin + the one this install tracks."""
     project_dir = str(Path(__file__).parent.parent.parent)
-    branches = await _remote_branches(project_dir)
+    branches = await _remote_branches(project_dir) or []
     current = await resolve_tracked_branch(request.app.state.desktop_settings, Path(project_dir))
     return {"branches": branches, "current": current}
 
@@ -1770,8 +1770,10 @@ async def set_update_channel(request: Request, body: UpdateChannel):
         return JSONResponse({"error": f"invalid branch name '{branch}'"}, status_code=400)
 
     available = await _remote_branches(str(project_dir))
+    if available is None:
+        return JSONResponse({"error": UNREACHABLE}, status_code=_SWITCH_FAILURE_STATUS["network"])
     if branch not in available:
-        return JSONResponse({"error": f"unknown branch '{branch}'"}, status_code=400)
+        return JSONResponse({"error": not_offered(branch)}, status_code=_SWITCH_FAILURE_STATUS["not_found"])
 
     store = request.app.state.desktop_settings
     current = await resolve_tracked_branch(store, project_dir)
