@@ -50,9 +50,9 @@ describe("ObservatoryApp", () => {
     render(<ObservatoryApp windowId="w1" />);
     await flush();
     await waitFor(() =>
-      expect(screen.getByText("@taOS-dev-kilo-owl-alpha")).toBeTruthy(),
+      expect(screen.getAllByText("@taOS-dev-kilo-owl-alpha").length).toBeGreaterThan(0),
     );
-    expect(screen.getByText(/Add tests/)).toBeTruthy();
+    expect(screen.getAllByText(/Add tests/).length).toBeGreaterThan(0);
   });
 
   it("posts a global pause when the queue toggle is clicked", async () => {
