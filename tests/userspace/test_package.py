@@ -167,3 +167,22 @@ def test_web_manifest_still_parses():
     assert m["id"] == "todo"
     assert m["app_type"] == "web"
     assert m["permissions"] == ["app.net"]
+
+
+_BASE = "id: a\nname: A\nversion: 1\napp_type: web\n"
+
+
+@pytest.mark.parametrize("lines, entry, icon", [
+    ("", "index.html", ""),
+    ("entry:\nicon:\n", "index.html", ""),
+    ("entry: 1\nicon: yes\n", "1", "True"),
+])
+def test_entry_and_icon_are_text(lines, entry, icon):
+    manifest = parse_manifest(_BASE + lines)
+    assert (manifest["entry"], manifest["icon"]) == (entry, icon)
+
+
+@pytest.mark.parametrize("line", ["entry: [a]", "icon: {a: b}"])
+def test_entry_and_icon_cannot_be_a_list_or_a_map(line):
+    with pytest.raises(PackageError, match="must be text"):
+        parse_manifest(_BASE + line)

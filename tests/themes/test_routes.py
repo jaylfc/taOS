@@ -38,17 +38,17 @@ def _zip_with_asset(m, asset_path, asset_bytes):
 async def test_theme_asset_served_but_traversal_blocked(client):
     """Assets are served, but neither a non-slug theme_id nor a ../ in the
     asset path can escape the theme's assets dir (path-traversal guard)."""
-    pkg = _zip_with_asset(M, "assets/logo.txt", b"PIXELS")
+    pkg = _zip_with_asset(M, "assets/logo.png", b"PIXELS")
     r = await client.post("/api/themes/install",
                           files={"package": ("matrix.taostheme", pkg, "application/zip")})
     assert r.status_code == 200
 
     # Positive: a legitimate asset is served.
-    ok = await client.get("/api/themes/matrix/assets/logo.txt")
+    ok = await client.get("/api/themes/matrix/assets/logo.png")
     assert ok.status_code == 200 and ok.content == b"PIXELS"
 
     # A non-slug theme_id (would relocate the assets root) is rejected.
-    bad_id = await client.get("/api/themes/matrix.evil/assets/logo.txt")
+    bad_id = await client.get("/api/themes/matrix.evil/assets/logo.png")
     assert bad_id.status_code == 404
 
     # A ../ in the asset path (percent-encoded so the client doesn't

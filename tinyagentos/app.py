@@ -928,7 +928,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         app.state.coding_launcher = coding_launcher
         projects_root.mkdir(parents=True, exist_ok=True)
         from tinyagentos.userspace.seed import seed_at_boot
-        await seed_at_boot(userspace_apps, data_dir / "apps")
+        await seed_at_boot(userspace_apps, data_dir / "apps", themes)
         mcp_supervisor = MCPSupervisor(mcp_store, catalog=registry, notif_store=notif_store, secrets_store=secrets_store)
         app.state.mcp_supervisor = mcp_supervisor
         # The marketplace uninstall path delegates to the supervisor (it drops

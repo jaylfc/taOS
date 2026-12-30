@@ -204,11 +204,11 @@ describe("TodoApp", () => {
     });
   });
 
-  it("shows the Todo header and new-list button", async () => {
+  it("shows the To do header and new-list button", async () => {
     global.fetch = makeFetch() as typeof fetch;
     render(<TodoApp windowId="w1" />);
 
-    await waitFor(() => expect(screen.getByText("Todo")).toBeDefined());
+    await waitFor(() => expect(screen.getByText("To do")).toBeDefined());
     expect(screen.getByLabelText("New list")).toBeDefined();
   });
 
@@ -219,7 +219,9 @@ describe("TodoApp", () => {
     await waitFor(() =>
       expect(screen.getByText(/no lists yet/i)).toBeDefined(),
     );
-    expect(screen.getByText(/create one/i)).toBeDefined();
+    const createOne = screen.getByText(/create one/i).closest("button");
+    expect(createOne).not.toBeNull();
+    expect(createOne!.className).toContain("max-md:min-h-11");
   });
 
   // ---- Create list ----
@@ -342,9 +344,11 @@ describe("TodoApp", () => {
 
     await waitFor(() => expect(screen.getByText("Buy milk")).toBeDefined());
 
-    // Find delete button (hover-revealed, but still in DOM)
+    // Find delete button (hover-revealed, but still in DOM); confirms via dialog
     const deleteButtons = screen.getAllByLabelText("Delete task");
     fireEvent.click(deleteButtons[0]!);
+    const confirm = await screen.findByRole("button", { name: "Delete" });
+    fireEvent.click(confirm);
 
     await waitFor(() => {
       const delCalls = (
