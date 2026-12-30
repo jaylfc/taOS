@@ -845,6 +845,19 @@ room: it compares the claim with the node's free memory first and refuses it. Wh
 an engine is on its way back to a card, a new claim on that card waits for it and
 is then refused, even when the last report still shows the memory as free.
 
+A VRAM lease also reserves the card against the GPU queue, not only against other
+claims. The queue's admission asks the cluster manager about a card's lease before
+it starts a job, so a job never runs out of memory beside a lease: a leased card
+reads as busy and the job waits `blocked`, its event naming the lease
+(`card X is reserved for a VRAM claim until <time>`, never a caller name). A release,
+an expiry or a forced release wakes the waiting jobs at once instead of at the next
+poll. The check and the card's lock are taken with no await between, and a claim
+stores its lease under that same lock, so a lease that lands while a job waits for
+the lock is seen and the job waits rather than starting on a leased card. A job
+already running on the card is never stopped: a claim that finds the card busy
+refuses instead. The lease holder and adapter name stay internal; the job only sees
+the wait and the reason.
+
 Rules that matter when you use it:
 
 - **CHECK before load, always.** It folds the channel's `[GPU CLAIM]`/`[GPU

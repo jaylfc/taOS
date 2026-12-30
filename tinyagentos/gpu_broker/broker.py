@@ -73,6 +73,7 @@ class GpuBroker:
         self._deferred_reconcile: bool = False
         self._on_engine_idle = None
         self.qcfg = None  # QueueConfig, loaded from the store on first use (queue_config.load)
+        self.card_lease = None  # uuid -> active lease, wired to the cluster manager (tsk-4orsmy)
 
     def label_for(self, engine: str | None) -> str:
         """The engine's display name from the registry (falls back to its name)."""

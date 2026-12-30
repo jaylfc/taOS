@@ -11,6 +11,7 @@ from tinyagentos.cluster.offline_alert import offline_alert_text, offline_durati
 from tinyagentos.cluster.gpu_devices import (
     apply_device_report,
     apply_vram_report,
+    card_resource_for_uuid,
     device_views,
     find_device,
     resolve_resource,
@@ -100,6 +101,7 @@ class ClusterManager:
         self._notifications = notifications  # NotificationStore, optional
         self._capabilities = capabilities    # CapabilityChecker, optional
         self._gpu_arbiter: GpuArbiter | None = None       # GpuArbiter, wired in app.py
+        self._gpu_notify = None  # broker.notify_placement_changed, wired when the broker is built
         # Track worker names seen at least once so we only fire worker.join
         # on the very first appearance within this process lifetime.
         self._ever_seen: set[str] = set()
@@ -898,6 +900,19 @@ class ClusterManager:
             if lease.resource_id == resource_id and lease.expires_at > now:
                 return lease
         return None
+
+    def lease_for_card_uuid(self, uuid: str):
+        """The lease whose card has this uuid, or None (the queue's card_lease callable)."""
+        for worker in self.get_workers():
+            if resource := card_resource_for_uuid(worker, uuid):
+                if lease := self.find_existing_lease(f"{worker.name}:{resource}"):
+                    return lease
+        return None
+
+    def notify_queue_freed(self) -> None:
+        """Wake the queue's waiting jobs: a lease just left a card (tsk-4orsmy)."""
+        if self._gpu_notify is not None:
+            self._gpu_notify()
 
     async def claim_lease(
         self,

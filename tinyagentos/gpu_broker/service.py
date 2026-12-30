@@ -178,6 +178,23 @@ def _bind_idle_reconcile(app_arg, broker) -> None:
     broker._on_engine_idle = _reconcile_when_idle
 
 
+def _bind_lease_awareness(app_arg, broker) -> None:
+    """Let admission see the cluster manager's leases and wake it when one leaves.
+
+    tsk-4orsmy: ``broker.card_lease`` answers "is this card reserved?" and the
+    manager's ``_gpu_notify`` wakes waiting jobs the moment a lease is released,
+    expires or is forced off. ``cm._gpu_broker`` lets a claim see an ALREADY-BUILT
+    queue's card lock (a claim never builds the queue itself). All optional: a
+    controller with no cluster manager keeps the old behaviour.
+    """
+    cm = getattr(getattr(app_arg, "state", None), "cluster_manager", None)
+    if cm is None:
+        return
+    broker.card_lease = cm.lease_for_card_uuid
+    cm._gpu_notify = broker.notify_placement_changed
+    cm._gpu_broker = broker
+
+
 async def reconcile_worker_service_adapters(target, records: list[dict], token_lookup=None) -> dict:
     """Add, update or drop worker-service adapters to match cluster service records.
 
@@ -402,6 +419,7 @@ async def _build_broker(app):
                        image_engine=image_engine, default_engine=default, poster=poster, timings=timings)
     broker.service_adapters = set(service_adapter_names)
     _bind_idle_reconcile(app, broker)
+    _bind_lease_awareness(app, broker)
     await load_queue_config(broker)
     broker.start()
     app.state.gpu_broker = broker

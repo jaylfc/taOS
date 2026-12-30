@@ -43,6 +43,7 @@ from typing import Any
 
 from tinyagentos.cluster.worker_protocol import GpuLease
 from tinyagentos.gpu_broker.card_source import read_card
+from tinyagentos.cluster.claim_card import claim_take_card
 
 logger = logging.getLogger(__name__)
 
@@ -261,8 +262,17 @@ async def grant_lease(manager, resource: str, record: ClaimLease | None, card_lo
     """Store the lease; whatever happens, free the card's lock and, without a lease, give back.
 
     A request that is cancelled while it waits for the lease lock ends here too.
+    On the plain path (no swap) the card's per-card lock is taken here, across the
+    store, so a queue job cannot be admitted onto the card while the lease is stored
+    and a claim cannot be run over by a job that starts on the same card (tsk-4orsmy
+    BUILD 4). A swap grant already holds the card lock from ``make_room_for_lease``.
     """
     lease = None
+    if record is None and card_lock is None:  # plain path: take the card's lock (tsk-4orsmy)
+        card_lock, refused = await claim_take_card(manager, resource, need_swap=False)
+        if refused:
+            logger.debug("claim_lease: %s refused, a queue job holds the card", resource)
+            return None
     try:
         async with manager._lease_lock:
             if record is not None:
@@ -326,11 +336,16 @@ def take_and_give_back(manager, lid: str) -> ClaimLease | None:
 
     The lease-table pops run under ``_lease_lock`` (the caller holds it); the
     give-back is a bounded background task that runs outside the lock (review
-    point 2). Returns the popped record so the caller can log it.
+    point 2). Returns the popped record so the caller can log it. The queue's
+    waiting jobs are woken here too (tsk-4orsmy): this is the single point
+    every lease removal (release, expiry, forced release) goes through.
     """
     manager._leases.pop(lid, None)
     record = manager._claim_leases.pop(lid, None)
     give_back_claim(manager, record)
+    notify = getattr(manager, "notify_queue_freed", None)  # wake the queue's waiting jobs (tsk-4orsmy)
+    if notify is not None:
+        notify()
     return record
 
 
