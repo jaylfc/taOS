@@ -78,6 +78,7 @@ class ClaimLease:
     holder: str = ""         # the claim-scoped holder name
     engine: str = ""         # the adapter's display label (== GpuLease.swap_engine)
     hold_s: int = 0          # the max_hold_s the unload used
+    hold_until: float = 0.0  # when the engine hold it took expires (tsk-nu7htk r7 pt 7)
 
 
 def claim_holder() -> str:
@@ -167,94 +168,25 @@ async def _resolve_broker(broker_or_provider: Any) -> Any:
     return broker_or_provider
 
 
-async def give_back_engine(broker_or_provider, record: ClaimLease) -> None:
-    """Load the engine back for the claim that unloaded it (review point 2).
-
-    ``adapter.load(holder=<the claim's holder>)`` - strata-ctl refuses a load by
-    any holder but the one it holds for. Run OUTSIDE the lease lock; a failure is
-    logged and the engine's own end of hold (``max_hold_s``) is the fallback.
-    Never raises.
-    """
-    try:
-        broker = await _resolve_broker(broker_or_provider)
-        if broker is None:
-            logger.debug("claim give-back: no broker for %s; its hold ends on its own", record.engine)
-            return
-        adapter = _adapter_for(broker, record.adapter_name)
-        if adapter is None:
-            logger.debug("claim give-back: %s is gone; its hold ends on its own", record.engine)
-            return
-        await asyncio.wait_for(adapter.load(holder=record.holder), _unload_timeout(broker))
-        logger.info("claim give-back: %s loaded again for holder %s", record.engine, record.holder)
-    except Exception:  # noqa: BLE001 - the engine's own end of hold is the fallback
-        logger.exception("claim give-back: %s could not be loaded again; its hold ends on its own",
-                         record.engine)
-
-
-async def renew_hold(broker_or_provider, record: ClaimLease, ttl_seconds: float) -> None:
-    """Renew the engine hold with the SAME holder (review point 1).
-
-    Run OUTSIDE the lease lock and bounded; a failure is logged and the hold's
-    end of time is the fallback. Never raises.
-    """
-    try:
-        broker = await _resolve_broker(broker_or_provider)
-        if broker is None:
-            return
-        adapter = _adapter_for(broker, record.adapter_name)
-        if adapter is None:
-            return
-        await asyncio.wait_for(
-            adapter.renew(holder=record.holder, max_hold_s=hold_seconds(ttl_seconds, broker)),
-            _unload_timeout(broker),
-        )
-    except Exception:  # noqa: BLE001 - the hold's end of time is the fallback
-        logger.exception("claim hold renew failed for %s; its hold ends on its own", record.engine)
-
-
 def give_back_claim(manager, record: ClaimLease | None) -> None:
     """Spawn a give-back for *record* (review point 2). Fire-and-forget; never raises.
 
-    From this moment until the engine was asked to load, the card counts as busy
-    (``engine_returning``): its reported memory still looks free.
+    From this moment until the engine is genuinely back (loaded AND ready AND a
+    device report newer than that moment has arrived - r7 point 2), the card
+    counts as busy (``engine_returning``): its reported memory still looks free.
+    The settle lifecycle lives in ``cluster/gpu_hold.py`` (function-local import:
+    gpu_hold imports this module, so a top-level import here would cycle).
     """
     if record is None:
         return
     manager._returning_engines[record.holder] = record.resource_id
-    manager._spawn_background_task(_give_back_under_card_lock(manager, record))
+    from tinyagentos.cluster.gpu_hold import settle_give_back
+    manager._spawn_background_task(settle_give_back(manager, record))
 
 
 def engine_returning(manager, resource: str) -> bool:
     """An engine is on its way back to this card; a claim must wait its turn."""
     return resource in manager._returning_engines.values()
-
-
-async def _give_back_under_card_lock(manager, record: ClaimLease) -> None:
-    # Under the card's lock, so the engine never loads into the card while
-    # another claim or a queue job is using or measuring it.
-    try:
-        broker = await _resolve_broker(manager._broker_provider)
-        if broker is None:
-            return
-        async with broker.lock_for(record.card_uuid):
-            await give_back_engine(broker, record)
-    except Exception:  # noqa: BLE001 - the engine's own end of hold is the fallback
-        logger.exception("claim give-back: %s was not given back; its hold ends on its own", record.engine)
-    finally:
-        manager._returning_engines.pop(record.holder, None)
-
-
-def renew_claim_hold(manager, record: ClaimLease | None, ttl_seconds: float) -> None:
-    """Spawn a hold renewal for *record* (review point 1). Fire-and-forget; never raises."""
-    if record is None:
-        return
-
-    async def renew() -> None:
-        # released in the meantime: a late renewal must not hold the engine again
-        if manager._claim_leases.get(record.lease_id) is record:
-            await renew_hold(manager._broker_provider, record, ttl_seconds)
-
-    manager._spawn_background_task(renew())
 
 
 async def grant_lease(manager, resource: str, record: ClaimLease | None, card_lock: asyncio.Lock | None,
@@ -313,6 +245,11 @@ def store_granted_lease(manager, resource: str, record: ClaimLease | None, ttl_s
         logger.debug("claim_lease: worker %s has reached max leases (%d), rejecting new claim",
                      worker.name, manager._max_leases_per_worker)
         return None, None
+    if record is None:  # plain path: the aggregate check repeats where the lease is stored (r7 pt 6)
+        from tinyagentos.cluster.gpu_hold import aggregate_refusal
+        if (refusal := aggregate_refusal(manager, resource, required_mb)) is not None:
+            logger.debug("claim_lease: %s refused at the store: %s", resource, refusal)
+            return None, None
     lease_id = f"l_{secrets.token_hex(16)}"
     manager._lease_seq += 1
     epoch = f"{manager._generation}.{manager._lease_seq}"
@@ -429,15 +366,16 @@ async def _make_room_under_lock(manager, broker, worker, resource: str, required
             logger.debug("claim swap: %s was leased during the status read", resource)
             return None
 
+        unload_started = time.time()
         record = ClaimLease(resource_id=resource, card_uuid=card_uuid, adapter_name=adapter.name,
                             holder=holder, engine=label, hold_s=hold_s)
-        unload_started = time.time()
+        record.hold_until = unload_started + hold_s
         try:
-            # The client's bound is the timeout PLUS the grace, longer than the
-            # wait_s sent to strata-ctl (review point 6).
+            # The bound is timeout PLUS grace, longer than the wait_s (review pt 6);
+            # r7 pt 3 passes the same down as this request's own read limit.
             await asyncio.wait_for(
                 adapter.unload(holder=holder, reason="gpu lease claim", max_hold_s=hold_s,
-                               wait_s=int(timeout_s)),
+                               wait_s=int(timeout_s), read_timeout_s=timeout_s + UNLOAD_GRACE_S),
                 timeout_s + UNLOAD_GRACE_S,
             )
         except asyncio.TimeoutError:

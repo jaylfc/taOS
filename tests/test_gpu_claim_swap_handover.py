@@ -39,21 +39,28 @@ async def test_cancelled_while_waiting_for_the_lease_lock_frees_card_and_engine(
     await asyncio.sleep(0.3)
     assert not b.lock_for(GPU_UUID).locked(), "the card stays locked for ever"
     assert e.load_calls, "the engine was not given back"
+    await _drain(m)  # the give-back's settle wait ends inside the bound
+    assert not m._returning_engines, "the marker ends: the engine never reported ready in time"
 
 
 async def test_a_claim_right_after_a_release_is_not_run_over_by_the_give_back(monkeypatch):
+    # Decision 1 (lead 17730): the test accepts ONE outcome - demand n is None
+    # AND the give-back happened (the engine was loaded back under the claim's
+    # holder). The old shape accepted either branch, which let a stale-memory
+    # grant through.
     e = FakeEngine()
     m = _mgr(e, monkeypatch)
     a = await m.claim_lease(R, caller="a", ttl_seconds=60, required_vram_mb=6000)
     assert a
+    holder = e.unload_calls[0].get("holder", "")
     apply_device_report(m._workers["local"], [{**CARD_ROWS[0], "used_mb": 431, "free_mb": 24145}], age_ms=0)
     await m.release_lease(a.lease_id, a.epoch)
     n = await m.claim_lease(R, caller="n", ttl_seconds=60, required_vram_mb=6000)
     await asyncio.sleep(0.4)
-    if n is not None:
-        assert e.state == "unloaded", "a lease is live and the engine was loaded into its card"
-    else:
-        assert e.load_calls
+    await _drain(m)
+    assert n is None, "the give-back is still loading the engine: the card is not free yet"
+    assert e.load_calls, "the engine was given back"
+    assert e.load_calls[0].get("holder") == holder
 
 
 async def test_a_renewal_that_comes_late_does_not_hold_the_engine_again(monkeypatch):

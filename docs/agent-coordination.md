@@ -830,10 +830,21 @@ to get one. The lease names the engine it unloaded in `swap_engine` and the card
 resolved to in `device`. The hold the unload takes is sized to the lease (ttl plus
 a margin) and every renewal renews it under the same holder, so the engine cannot
 reload into a card a lease still holds; the holder and the adapter name are kept
-on the lease internally, never in a response. The claim that took the engine gives
+on the lease internally, never in a response. A renewal of a lease WITH an engine
+hold confirms the engine's renewal (same holder, bounded) BEFORE the new expiry is
+visible, outside the lease lock, and looks again that the lease, its epoch and the
+record are still the same; a failed confirmation refuses the renewal and leaves the
+expiry as it was (a refusal, not "expired"). A new expiry that lies inside the hold
+already granted needs no engine call. Leases without a hold renew unchanged. The
+claim that took the engine gives
 it back - after a release, an expiry or a forced release, and on any refusal that
-comes after the unload was sent - by loading it again under its own holder, and a
-give-back that fails falls back to the engine's own end of hold. An engine held by
+comes after the unload was sent - by loading it again under its own holder. The
+card stays blocked until the engine reports READY (a bounded poll) AND a device
+report newer than that moment has arrived, so a claim right after the release is
+not granted onto a card whose memory figures are still from before the unload; a
+load that keeps failing keeps the card blocked until the engine's own end of hold
+plus one newer report, and the block always ends when the worker or adapter is
+gone. An engine held by
 a job, or reported held with no holder name, is never touched (the claim is
 refused with the reason); a card held by another lease is refused; an unload that
 runs out of time refuses, leaves no lease behind and gives the engine back. Only
@@ -857,6 +868,17 @@ the lock is seen and the job waits rather than starting on a leased card. A job
 already running on the card is never stopped: a claim that finds the card busy
 refuses instead. The lease holder and adapter name stay internal; the job only sees
 the wait and the reason.
+
+Two more edges a plain claim must not slip through. A worker that reports one free
+figure for the whole node (no per-card rows) cannot have two plain claims on two
+different cards both pass the memory check: the check ran in the first lock section
+while the lease was stored in a second one, so the aggregate against the stored
+leases is repeated in the same locked section that stores the lease, and the
+overlapping claim is refused at the store. And a claim on a card whose lease has
+expired but whose sweep has not run yet does not silently overwrite the stale
+record: the expired lease is first retired through the same give-back (under the
+lease lock), so its engine is given back and the returning rule decides, never
+skipping the give-back.
 
 Rules that matter when you use it:
 

@@ -326,7 +326,7 @@
   "tinyagentos/claude_code_guard.py": 657,
   "tinyagentos/cluster/ble/pairing.py": 573,
   "tinyagentos/cluster/ble/proto.py": 672,
-  "tinyagentos/cluster/manager.py": 1440,
+  "tinyagentos/cluster/manager.py": 1439,
   "tinyagentos/cluster/pairing_store.py": 564,
   "tinyagentos/code_analyzer.py": 783,
   "tinyagentos/config.py": 690,

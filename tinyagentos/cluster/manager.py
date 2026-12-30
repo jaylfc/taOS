@@ -22,9 +22,9 @@ from tinyagentos.cluster.lease_swap import (
     engine_returning,
     grant_lease,
     make_room_for_lease,
-    renew_claim_hold,
     take_and_give_back,
 )
+from tinyagentos.cluster.gpu_hold import renew_with_hold, retire_expired_for_claim, stale_figure_refusal
 from tinyagentos.cluster.worker_protocol import (
     RESOURCE_CLASS_RE,
     GpuLease,
@@ -92,6 +92,11 @@ class ClusterManager:
         self._leases: dict[str, GpuLease] = {}
         self._returning_engines: dict[str, str] = {}  # holder -> card, until it loads (tsk-nu7htk)
         self._claim_leases: dict[str, ClaimLease] = {}  # engine holds, internal only (tsk-nu7htk)
+        # Cards whose memory figure predates a give-back that ended without a report
+        # newer than READY: the figure must not be used as free until one arrives
+        # (tsk-nu7htk r7, lead msg 17745). resource id -> when it was marked stale.
+        self._stale_figure_cards: set[str] = set()
+        self._stale_figure_cards_at: dict[str, float] = {}
         self.update_holds: set[str] = set()   # no new work, whatever they report (cluster_update)
         # Serializes all lease-table mutations (claim/release/renew/expiry
         # sweep) so a claim's find-existing -> check-VRAM -> store sequence
@@ -953,6 +958,10 @@ class ClusterManager:
             if worker is None:
                 logger.debug("claim_lease: worker not found or offline for %s", resource_id)
                 return None
+            # Point 8: an expired lease the sweep has not taken yet is retired
+            # through take_and_give_back under _lease_lock (this section) before
+            # the claim proceeds; then the returning rule decides. Never skipped.
+            retire_expired_for_claim(self, resource_id)
             existing = self.find_existing_lease(resource_id)
             if existing is not None:
                 logger.debug(
@@ -962,6 +971,11 @@ class ClusterManager:
                 return None
             refusal, device = vram_refusal(worker, resource_id.partition(":")[2],
                                            required_vram_mb, self._active_worker_leases(worker.name))
+            stale = stale_figure_refusal(self, resource_id, required_vram_mb)
+            if stale is not None:
+                # figure predates a give-back with no newer report: refuse (msg 17745)
+                logger.debug("claim_lease: %s refused: %s", caller, stale)
+                return None
             if refusal is not None:
                 # Only the controller's own card can have room made (limit 5).
                 if worker.name != "local":
@@ -1030,25 +1044,10 @@ class ClusterManager:
         lease (CR on #2988). ``None`` for both when the lease is unknown or
         already expired, matching :meth:`renew_lease`'s contract.
         """
-        async with self._lease_lock:
-            lease = self._leases.get(lease_id)
-            if lease is None:
-                return None, None
-            if epoch is not None and epoch != lease.epoch:
-                logger.warning("lease %s epoch mismatch", lease_id)
-                return None, None
-            if epoch is None:
-                logger.debug("lease %s: unfenced renew accepted (epoch=None)", lease_id)
-            now = time.time()
-            if lease.expires_at <= now:
-                take_and_give_back(self, lease_id)  # an expiry gives the engine back (review point 2)
-                return None, None
-            previous_expiry = lease.expires_at
-            lease.expires_at = now + ttl_seconds
-            # Review point 1: the hold is renewed with the same holder, outside
-            # the lock (a bounded background task; its end of hold is the fallback).
-            renew_claim_hold(self, self._claim_leases.get(lease_id), ttl_seconds)
-            return lease, previous_expiry
+        # Round 7 point 7: a lease WITH an engine hold confirms the engine's
+        # renewal BEFORE the new expiry is visible (cluster/gpu_hold.py); a lease
+        # without one takes the unchanged path. previous_expiry keeps its contract.
+        return await renew_with_hold(self, lease_id, ttl_seconds, epoch)
 
     async def restore_lease_expiry(
         self, lease_id: str, expires_at: float, *, attempted_expiry: float

@@ -52,6 +52,10 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.timeout(25)]
 # holder, so the engine cannot reload into the leased card. The holder and the
 # adapter name stay internal - never in a response.
 # --------------------------------------------------------------------------
+# Point 7 (r7, lead 17742): a renewal with an engine hold. Two cases: a new
+# expiry INSIDE the hold already granted needs no engine call; a new expiry
+# BEYOND it renews the hold with the SAME holder exactly once, and the new
+# expiry becomes visible only after the engine said yes.
 async def test_hold_is_sized_to_the_lease_and_renewed_with_the_same_holder(monkeypatch):
     engine = FakeEngine(loaded=True, holder=None)
     mgr = _mgr(engine, monkeypatch)
@@ -71,15 +75,43 @@ async def test_hold_is_sized_to_the_lease_and_renewed_with_the_same_holder(monke
     assert record.adapter_name == "strata-default", "the internal record keeps the adapter name"
     for value in (lease.lease_id, lease.resource_id, lease.device, lease.swap_engine):
         assert holder not in str(value), "the holder must not appear in any response field"
-    # a renewal renews the hold with the SAME holder
-    renewed = await mgr.renew_lease(lease.lease_id, ttl_seconds=1800, epoch=lease.epoch)
+    # CASE 1 (r7 point 7): a new expiry INSIDE the hold already granted (hold =
+    # 1800 + 300) needs no engine call.
+    calls_before = len(engine.renew_calls)
+    inside = await mgr.renew_lease(lease.lease_id, ttl_seconds=30, epoch=lease.epoch)
+    assert inside is not None
+    await _drain(mgr)
+    assert len(engine.renew_calls) == calls_before, (
+        "a new expiry inside the hold already granted needs no engine renewal call")
+    # CASE 2 (r7 point 7): a new expiry BEYOND the hold (ttl 2200 > the 1800+300
+    # hold) renews it with the SAME holder, exactly once, and the new expiry
+    # becomes visible only AFTER the engine said yes: during the engine call the
+    # old expiry is still what a reader sees. (A failed confirm refuses and keeps
+    # the old expiry - pinned in round 7.)
+    calls_before = len(engine.renew_calls)
+    old_expiry = lease.expires_at
+    during: dict = {}
+    real_handler = engine.handler
+
+    async def _probe_handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/engine/renew" and "expires_at" not in during:
+            during["expires_at"] = mgr._leases[lease.lease_id].expires_at
+        return await real_handler(req)
+
+    engine.handler = _probe_handler
+    renewed = await mgr.renew_lease(lease.lease_id, ttl_seconds=2200, epoch=lease.epoch)
+    engine.handler = real_handler
     assert renewed is not None
     await _drain(mgr)
-    assert len(engine.renew_calls) == 1, "renewing the lease renews the engine hold"
-    assert engine.renew_calls[0].get("holder") == holder, (
+    assert len(engine.renew_calls) == calls_before + 1, (
+        "renewing beyond the hold renews the engine hold exactly once")
+    assert engine.renew_calls[-1].get("holder") == holder, (
         "the hold is renewed with the SAME holder")
-    assert engine.renew_calls[0].get("max_hold_s") == 1800 + 300, (
+    assert engine.renew_calls[-1].get("max_hold_s") == 2200 + 300, (
         "the renewed hold is sized to the new lease ttl + margin")
+    assert during.get("expires_at") == old_expiry, (
+        "the new expiry is not visible while the engine is still being asked")
+    assert renewed.expires_at > old_expiry, "after the engine said yes the new expiry is visible"
 
 
 async def test_unrenewed_hold_reloads_the_engine_into_the_leased_card_is_prevented(
@@ -101,8 +133,10 @@ async def test_unrenewed_hold_reloads_the_engine_into_the_leased_card_is_prevent
     # the hold was armed at the lease-sized length, not the round-5 fixed 300
     assert engine._hold_deadline is not None, "the fake armed the hold-end reload timer"
     assert engine.unload_calls[0].get("max_hold_s") == 1800 + 300
-    # a renewal re-arms the hold: the engine does not reload under a live lease
-    renewed = await mgr.renew_lease(lease.lease_id, ttl_seconds=1800, epoch=lease.epoch)
+    # a renewal BEYOND the hold re-arms it (point 7: a renewal inside the hold
+    # already granted needs no engine call, so this one goes past it): the engine
+    # does not reload under a live lease.
+    renewed = await mgr.renew_lease(lease.lease_id, ttl_seconds=2200, epoch=lease.epoch)
     assert renewed is not None
     await _drain(mgr)
     assert engine.renew_calls, "the renewal reached the hold"

@@ -181,20 +181,26 @@ class FakeEngine:
 class FakeBroker:
     """The broker-like object a claim swaps through: adapters, per-card locks, probe."""
 
-    def __init__(self, engine, *, adapters=None, unload_timeout_s=2.0, hold_margin_s=300.0):
+    def __init__(self, engine, *, adapters=None, unload_timeout_s=2.0, hold_margin_s=300.0,
+                 ready_timeout_s=1.0):
         self._probe = engine.probe
         self.adapters = adapters if adapters is not None else {}
         self._locks: dict[str, asyncio.Lock] = {}
-        self.t = _Timings(unload_timeout_s=unload_timeout_s, hold_margin_s=hold_margin_s)
+        self.t = _Timings(unload_timeout_s=unload_timeout_s, hold_margin_s=hold_margin_s,
+                          ready_timeout_s=ready_timeout_s)
 
     def lock_for(self, dev_uuid):
         return self._locks.setdefault(dev_uuid, asyncio.Lock())
 
 
 class _Timings:
-    def __init__(self, unload_timeout_s, hold_margin_s):
+    def __init__(self, unload_timeout_s, hold_margin_s, ready_timeout_s=None):
         self.unload_timeout_s = unload_timeout_s
         self.hold_margin_s = hold_margin_s
+        # The give-back's bounded wait for the engine to report ready (r7 pt 2).
+        # Production falls back to 30 s; the harness keeps it short so a
+        # give-back whose engine never turns ready still ends inside _drain.
+        self.ready_timeout_s = ready_timeout_s
 
 
 def _local_worker() -> WorkerInfo:
