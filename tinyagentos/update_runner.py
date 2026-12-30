@@ -148,6 +148,9 @@ async def _run(args: list[str], cwd: Path, timeout: float = 30) -> tuple[int, st
         if proc.returncode is None:
             proc.kill()
             await proc.wait()
+        # The exception stays short; what the command said is for the log.
+        logger.info("update_runner: %s failed: %s", " ".join(args[:2]),
+                    (stdout or b"").decode(errors="replace").strip()[-500:])
         raise RuntimeError(
             f"Command {args[0]!r} exited with non-zero exit code {proc.returncode}"
         )
@@ -310,9 +313,7 @@ async def switch_to_branch(
             logger.warning("update_runner: stash failed: %s", exc)
             result.ok = False
             result.failure_kind = "local"
-            result.message = (
-                f"Could not save your local changes, so nothing was switched. ({exc})"
-            )
+            result.message = "Could not save your local changes, so nothing was switched."
             return result
         result.stash_ref = "stash@{0}"
 

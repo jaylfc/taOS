@@ -13,6 +13,7 @@ import asyncio
 import subprocess
 from types import SimpleNamespace
 
+import pytest
 
 from tinyagentos.update_runner import switch_to_branch
 
@@ -165,7 +166,8 @@ def test_stash_refusal_is_reported_as_a_local_failure(tmp_path, monkeypatch):
 
     async def fake_run(args, cwd, timeout=30):
         if list(args)[:2] == ["git", "stash"]:
-            raise RuntimeError("Cannot save the current working tree state")
+            # What the real _run says when a command fails.
+            raise RuntimeError("Command 'git' exited with non-zero exit code 1")
         return await real_run(args, cwd, timeout=timeout)
 
     monkeypatch.setattr(ur, "_run", fake_run)
@@ -174,4 +176,14 @@ def test_stash_refusal_is_reported_as_a_local_failure(tmp_path, monkeypatch):
     assert res.failure_kind == "local", (
         f"the documented 'local' kind must be set on a stash refusal: "
         f"{res.failure_kind!r}")
-    assert "git " not in res.message
+    assert "git" not in res.message and "Command" not in res.message
+    assert "local changes" in res.message
+
+
+def test_what_a_failed_command_said_is_in_the_log(tmp_path, caplog):
+    import tinyagentos.update_runner as ur
+
+    with caplog.at_level("INFO", logger=ur.logger.name), pytest.raises(RuntimeError) as err:
+        asyncio.run(ur._run(["git", "rev-parse", "--verify", "no-such-thing"], tmp_path))
+    assert "exit code" in str(err.value)
+    assert "git rev-parse failed: fatal" in caplog.text
