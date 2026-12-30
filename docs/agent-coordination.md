@@ -3999,6 +3999,63 @@ IDs strip to the same slug cannot share a session: only the first-registered
 agent may use it; subsequent agents receive 403 `handle collides with another
 registry agent`.
 
+## Agent link (agents reach the controller over the Incus bridge)
+
+`tinyagentos/agent_link/`. A fresh Debian 13 or Fedora install gives the
+`taos` user a restricted Incus project that forbids proxy devices, so new
+agents use the machine's own bridge. Nothing on the path of creating an agent
+runs `incus project set`.
+
+- **Which bridge.** The `network` (or `parent`) of the `eth0` nic in the
+  `default` profile of the project taOS deploys into. Never guessed from a
+  name. `python -m tinyagentos.agent_link.bridge` prints `card llm_port
+  controller_port`.
+- **Listening.** One extra socket per inner port (`server.llm_gateway_port`
+  7838, `server.agent_controller_port` 6972; 0 turns it off), tied to the card
+  with `SO_BINDTODEVICE` and bound to the card's IPv4 address. If it cannot be
+  tied there is no socket; it is never bound anywhere wider. The two loopback
+  listeners are unchanged. A watcher checks the card's address and interface
+  number every 5 s.
+- **Who is answered.** The peer address must be the `eth0` address of a
+  running local agent (or of the container being deployed). Everything else,
+  Store apps included, gets 403 before a body is read; websockets are closed.
+  On 7838 a presented key must be that agent's own (the machine's local token
+  is refused). On 6972 a per-agent token or agent key of another agent is
+  refused. The app behind still sees client `192.0.2.1`.
+- **Inside the agent.** `taos-link-llm` and `taos-link-ctl` socket and service
+  units (`systemd-socket-proxyd`) listen on `127.0.0.1:4000` and
+  `127.0.0.1:6969`. The only place that names the controller is
+  `/etc/taos/link.env`.
+- **Creating an agent.** After the network is up the deployer writes the
+  forwarders and lets the container fetch `/api/health` through both. If that
+  fails and the project already allows proxy devices (read only), the two
+  proxy devices are used as before; otherwise the deploy fails with the reason
+  and the container is removed. New agents also get
+  `security.mac_filtering` and `security.ipv4_filtering` where Incus takes it.
+- **Restart and new address.** At controller start, on a new bridge address
+  and when a linked container is started through taOS, `link.env` is
+  rewritten if it differs, `security.ipv4_filtering` is set again (Incus pins
+  the old address on a running nic and would drop the new lease),
+  `networkctl reconfigure eth0` runs and the container checks from inside. A
+  container started outside taOS after an address change gets the new target
+  at the next controller start.
+- **Firewall.** The installer allows the two ports on the bridge when ufw or
+  firewalld is already active. With firewalld it is a rich rule on the bridge's
+  address. After that address changes, or after enabling a firewall or updating
+  from inside the app, run the installer again (the command in the README).
+- **Not covered.** Remote agents, Docker, native and Apple back ends, and
+  `taos worker convert-to-lxc` (a separate process, so proxy devices only).
+  The command stops before it deletes anything when the Incus project forbids
+  proxy devices or cannot be read.
+  Going back to beta.64 or older: a `link: network` agent has no route there.
+  Stay on this release to keep using it. Only where the Incus project already
+  allows proxy devices can the agent be created again on the older release.
+
+Debugging from an agent: `cat /etc/taos/link.env`,
+`systemctl status taos-link-llm.socket taos-link-ctl.socket`, and on the host
+`ss -ltn` (the tied sockets show as `address%card:port`). A 403 names its
+reason in the body and in the controller log (`agent link: refused`).
+
 ## In-process LLM gateway (`/api/llm/v1`, scoped gateway keys, session or host local token)
 
 `tinyagentos/llm_gateway/` is the in-controller replacement for the LiteLLM
@@ -4008,7 +4065,9 @@ ignored (logged once at startup); `/api/llm/v1/*` is always mounted.
 
 How agents reach it. An agent's base URL does not change: it is still
 `http://127.0.0.1:4000/v1` inside its container (openclaw:
-`http://127.0.0.1:4000`). That address is the incus proxy device
+`http://127.0.0.1:4000`). For an agent created since the agent link (record
+field `link: network`) that address is a forwarder to the bridge, see "Agent
+link" below. For an older agent it is the incus proxy device
 `taos-proxy-litellm`; its host side (`connect`) used to be LiteLLM's host port
 (`server.litellm_port`, 7834) and is now the gateway's AGENT LISTENER,
 `127.0.0.1:7838` on the host (`server.llm_gateway_port` or
@@ -4040,7 +4099,8 @@ capped at 32 MiB (413). Every response carries `x-taos-llm-listener: <nonce>`,
 a value minted fresh at each controller start.
 
 At every controller start `llm_gateway/cutover.py` reconciles each local
-agent's device, resolving the container's incus project (agent containers
+agent's device (an agent with `link: network` has none and is reported
+unchanged), resolving the container's incus project (agent containers
 live in e.g. `user-999`) and passing `--project`:
 
 - The listener must be VERIFIED first: `GET /v1/models` with no key has to

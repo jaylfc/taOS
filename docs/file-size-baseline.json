@@ -331,7 +331,7 @@
   "tinyagentos/code_analyzer.py": 783,
   "tinyagentos/config.py": 690,
   "tinyagentos/contacts_store.py": 619,
-  "tinyagentos/containers/__init__.py": 1043,
+  "tinyagentos/containers/__init__.py": 1004,
   "tinyagentos/containers/native.py": 671,
   "tinyagentos/controller_service_identity.py": 510,
   "tinyagentos/delegation_handler.py": 624,

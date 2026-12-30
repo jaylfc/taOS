@@ -56,6 +56,26 @@ async def _run_async(cmd: list[str]) -> subprocess.CompletedProcess:
     )
 
 
+async def why_agents_cannot_return(agents: list[dict[str, str]]) -> str | None:
+    """Ask BEFORE anything is deleted. This command runs outside taOS, so a
+    redeployed agent gets proxy devices; what is in a deleted container is gone.
+    Never changes the project's settings."""
+    from tinyagentos import containers
+    from tinyagentos.agent_link.connect import proxy_devices_problem
+
+    projects = set()
+    for agent in agents:
+        try:
+            projects.add(await containers._resolve_container_project(agent["name"], timeout=30))
+        except (OSError, asyncio.TimeoutError):
+            projects.add(None)
+    for project in projects:
+        problem = await proxy_devices_problem(project)
+        if problem:
+            return problem
+    return None
+
+
 async def drain_and_delete_agents(agents: list[dict[str, str]]) -> None:
     """Stop running agents, then delete all of them. Memory dirs untouched.
 
