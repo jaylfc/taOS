@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
 #include <QHash>
+#include <QMargins>
 #include <QObject>
 #include <QQmlEngine>
 #include <QSet>
@@ -19,9 +20,13 @@ class BarManager : public QObject {
     Q_OBJECT
 public:
     QQmlEngine *engine() { return &m_engine; }  // for other windows of this process (singletons belong to one engine)
+    // "left,top,right", each a whole number from 0 to 400. Anything else: false, *area stays as it was.
+    static bool parseSafeArea(const QString &text, QMargins *area);
+
     struct Options {
         int height = 40;          // used when heightPinned (--height), else the theme's layout.barHeight
         bool heightPinned = false;
+        QMargins safeArea;        // room for a camera hole and round corners; bottom unused
         Theme *theme = nullptr;   // layout and skin: which surfaces exist, where, how tall
         QString trayUrl;
         QString onlyOutput;  // empty: every output

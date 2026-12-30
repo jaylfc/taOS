@@ -16,7 +16,7 @@ Item {
     signal activated()
 
     implicitHeight: parent ? parent.height : 28
-    implicitWidth: row.implicitWidth + 2 * hPad
+    implicitWidth: Math.max(row.implicitWidth + 2 * hPad, interactive && height >= 48 ? 48 : 0)
     width: implicitWidth
     height: implicitHeight
 
