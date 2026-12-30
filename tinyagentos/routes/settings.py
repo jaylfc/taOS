@@ -23,7 +23,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from tinyagentos.auto_update import PREF_NAMESPACE, is_valid_branch_name, resolve_tracked_branch
-from tinyagentos.cluster_update.git import end, fetch as git_fetch, turn
+from tinyagentos.cluster_update.git import end, fetch_branch, turn
 from tinyagentos.config import save_config_locked, validate_config
 from tinyagentos.config_from_mapping import app_config_from_mapping
 from tinyagentos.data_snapshot import snapshot_data_dir
@@ -698,9 +698,9 @@ async def check_for_updates(request: Request):
 
     # Fetch remote refs so origin/<branch> is current, then compare SHAs.
     # Parsing dry-run output is unreliable on shallow clones / no tracking branch.
-    # `--` forces `branch` to be read as a refspec, never an option, even
-    # though resolve_tracked_branch already validates it (defence in depth).
-    fetch_rc, fetch_out = await git_fetch(project_dir, "origin", "--", branch)
+    # fetch_branch uses an explicit refspec, so origin/<branch> moves on every
+    # clone shape (a bare fetch leaves it stale on a single-branch clone).
+    fetch_rc, fetch_out = await fetch_branch(project_dir, branch)
     if fetch_rc != 0:
         # Surface fetch failure as an error field, never as 'unknown'
         return {
@@ -1504,8 +1504,9 @@ async def run_update(request, *, commit: str | None = None, taosmd_commit: str |
     # the update applies; the change is recoverable via `git stash pop`.
     stashed_local = await _stash_local_source_changes(project_dir)
 
-    # Fetch first so we can verify GPG signature before merging.
-    fetch_rc, fetch_out = await git_fetch(project_dir, "origin", "--", branch)
+    # Fetch first so we can verify GPG signature before merging. fetch_branch
+    # uses an explicit refspec, so origin/<branch> moves on every clone shape.
+    fetch_rc, fetch_out = await fetch_branch(project_dir, branch)
     if fetch_rc != 0:
         return JSONResponse(
             {"error": f"Fetch failed: {(fetch_out or 'unknown error')[:300]}"},
@@ -1792,7 +1793,7 @@ async def set_update_channel(request: Request, body: UpdateChannel):
     # failed step — fetch, stash, checkout. Surface it rather than proceeding to
     # rebuild/restart on a branch that never actually switched. A git failure
     # here is the user's branch/repo state, not a server fault, so it answers
-    # with a plain-English 4xx (tsk-oqv3ue), never an opaque 500.
+    # with a plain-English status (404 / 502 / 400), never an opaque 500.
     if not result.ok:
         status = _SWITCH_FAILURE_STATUS.get(result.failure_kind, 400)
         return JSONResponse({"error": result.message}, status_code=status)

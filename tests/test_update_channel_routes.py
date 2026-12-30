@@ -255,4 +255,7 @@ class TestUpdateCheckFollowsTrackedBranch:
         assert captured_proc.returncode == 0
         # The resolved branch must reach the git ref comparison.
         assert "origin/my-feature" in refs_seen
-        assert "my-feature" in refs_seen  # git fetch origin <branch>
+        # The fetch goes through fetch_branch, an explicit refspec that moves
+        # refs/remotes/origin/<branch> on every clone shape, so the bare branch
+        # name appears inside the refspec, not as a bare argument.
+        assert "+refs/heads/my-feature:refs/remotes/origin/my-feature" in refs_seen

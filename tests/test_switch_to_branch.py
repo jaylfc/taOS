@@ -112,7 +112,11 @@ def test_single_branch_clone_switches_to_other_branch(tmp_path):
 
 def test_missing_branch_gives_plain_reason_not_bare_128(tmp_path):
     """tsk-oqv3ue: a branch that does not exist on the remote gets a clear
-    reason, not the opaque ``Command 'git' exited with non-zero exit code 128``."""
+    reason, not the opaque ``Command 'git' exited with non-zero exit code 128``.
+
+    The reason names the version the way a person reads it (the branch is no
+    longer offered) and carries no git command; the technical text goes to the
+    log."""
     clone = _single_branch_clone(tmp_path)
     res = asyncio.run(switch_to_branch("no-such-branch", clone))
     assert res.ok is False
@@ -120,6 +124,8 @@ def test_missing_branch_gives_plain_reason_not_bare_128(tmp_path):
     # A bare git exit code is not a plain-English reason.
     assert "128" not in res.message
     assert "exited with non-zero" not in res.message
-    # The reason names the problem: the branch is not on the remote.
+    # No git command in what the person sees.
+    assert "git " not in res.message
+    # The reason names the version and what to do instead.
     assert "no-such-branch" in res.message
-    assert "not" in msg and ("remote" in msg or "origin" in msg or "found" in msg)
+    assert "no longer offered" in msg and "pick another" in msg
