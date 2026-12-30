@@ -67,6 +67,7 @@ _MANIFEST_ACCEPT = ", ".join(
 OK = "ok"
 MISSING = "missing"
 NOT_CHECKED = "not_checked"
+PORT_MISMATCH = "port_mismatch"
 
 
 @dataclass(frozen=True)
@@ -293,12 +294,259 @@ def classify_reference(
     return NOT_CHECKED
 
 
+# --- port vs ExposedPorts (tsk-r4jd2u round 2) ------------------------------
+
+
+def _container_side(port) -> int | None:
+    """The container-side port number of one ``install.ports`` entry.
+
+    ``install.ports`` is either a bare container port (``8080``) or a
+    ``"host:container"`` string (``"30000:80"``). The image must expose the
+    CONTAINER side, so that is what we compare; ``None`` when the entry carries
+    no usable number.
+    """
+    text = str(port).strip()
+    if ":" in text:
+        text = text.rsplit(":", 1)[1]
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
+def compare_ports(*, declared, exposed) -> str:
+    """Decide ok / port_mismatch / not_checked for one app's ports.
+
+    ``declared`` is the manifest's ``install.ports`` (bare ports or
+    ``"host:container"`` strings); ``exposed`` is the numeric set of ports the
+    image config EXPOSEs, or ``None``/empty when the image exposes nothing or
+    the config could not be read.
+
+    A declared port the image does not EXPOSE is ``port_mismatch`` (the
+    published port forwards to nothing: "a download that works is not an app
+    that opens"). An image that exposes nothing, or a manifest that declares no
+    port, gives no signal: ``not_checked``, never a mismatch.
+    """
+    declared_ports = {p for p in (_container_side(x) for x in (declared or [])) if p is not None}
+    if not declared_ports:
+        return NOT_CHECKED
+    exposed_set = {int(p) for p in (exposed or [])}
+    if not exposed_set:
+        return NOT_CHECKED
+    if declared_ports <= exposed_set:
+        return OK
+    return PORT_MISMATCH
+
+
+def exposed_ports_from_config(config: dict) -> list[int]:
+    """Numeric ports from a docker image config blob's ExposedPorts.
+
+    ``config.container_config.ExposedPorts`` maps ``"80/tcp"`` -> ``None`` (or
+    an empty dict); a malformed entry (no leading number) is skipped, not fatal.
+    """
+    raw = {}
+    if isinstance(config, dict):
+        container_config = config.get("config") or config.get("container_config") or {}
+        if isinstance(container_config, dict):
+            raw = container_config.get("ExposedPorts") or {}
+    ports = []
+    for key in raw:
+        num = str(key).split("/", 1)[0]
+        try:
+            ports.append(int(num))
+        except ValueError:
+            continue
+    return ports
+
+
+def _http_get(url: str, headers: dict, timeout: float = 15):
+    """GET *url*; returns (status, response_headers, body_bytes).
+
+    ``(-1, {}, b"")`` for a network error. Used for the manifest and config
+    blob fetches, which need the body (a HEAD cannot carry it).
+    """
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, dict(resp.headers), resp.read()
+    except urllib.error.HTTPError as exc:
+        try:
+            body = exc.read()
+        except Exception:
+            body = b""
+        return exc.code, dict(exc.headers or {}), body
+    except Exception:
+        return -1, {}, b""
+
+
+def real_manifest_fn(registry: str, repo: str, reference: str, token_fn=_fetch_token):
+    """Fetch the image manifest; returns (status, headers, body_bytes).
+
+    Retries once on 401 with a fresh token (the anonymous token may have
+    expired), mirroring ``real_status_fn``.
+    """
+    token = token_fn(registry, repo)
+    url = f"{_api_base(registry)}/{repo}/manifests/{reference}"
+    headers = {"Accept": _MANIFEST_ACCEPT}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    status, resp_headers, body = _http_get(url, headers)
+    if status == 401:
+        token = token_fn(registry, repo)
+        headers = {"Accept": _MANIFEST_ACCEPT}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        status, resp_headers, body = _http_get(url, headers)
+    return status, resp_headers, body
+
+
+def real_config_fn(registry: str, repo: str, digest: str, token_fn=_fetch_token):
+    """Fetch the image config blob by digest; returns (status, body_bytes).
+
+    The config is not content-negotiated the way the manifest is, but sending
+    the OCI/docker config media types keeps strict registries happy.
+    """
+    token = token_fn(registry, repo)
+    url = f"{_api_base(registry)}/{repo}/blobs/{digest}"
+    headers = {
+        "Accept": ", ".join(
+            [
+                "application/vnd.docker.container.image.v1+json",
+                "application/vnd.oci.image.config.v1+json",
+                "*/*",
+            ]
+        )
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    status, _resp_headers, body = _http_get(url, headers)
+    return status, body
+
+
+def _child_manifest_digest(manifest_json) -> str:
+    """The child digest of a multi-architecture manifest LIST, or "".
+
+    Official docker.io images (and most ghcr.io ones) are published as a
+    manifest list: the top level has no ``config`` key, only ``manifests``.
+    The config blob lives behind ONE child image manifest, so a port check has
+    to resolve a child first. Prefer ``linux/amd64`` (the reference platform);
+    fall back to the first child; "" when the document is not a list or has no
+    usable child.
+    """
+    if not isinstance(manifest_json, dict):
+        return ""
+    children = manifest_json.get("manifests")
+    if not isinstance(children, list) or not children:
+        return ""
+    for child in children:
+        if not isinstance(child, dict):
+            continue
+        platform = child.get("platform") or {}
+        if platform.get("os") == "linux" and platform.get("architecture") == "amd64":
+            digest = child.get("digest", "")
+            if digest:
+                return digest
+    for child in children:
+        if isinstance(child, dict) and child.get("digest"):
+            return child["digest"]
+    return ""
+
+
+def check_ports(
+    *,
+    declared_by_app: dict,
+    image_by_app: dict,
+    manifest_fn,
+    config_fn,
+    token_fn,
+) -> dict:
+    """Per-app port verdict: manifest ``install.ports`` vs image ExposedPorts.
+
+    ``declared_by_app`` maps app_id -> ``install.ports``; ``image_by_app`` maps
+    app_id -> the primary docker image reference. For each app the manifest is
+    fetched (to learn the config digest), then the config blob (to learn the
+    exposed ports), then ``compare_ports`` decides. Any fetch failure is
+    ``not_checked`` (conservative: a flaky registry must not invent a finding).
+    """
+    out: dict = {}
+    for app_id in sorted(declared_by_app):
+        declared = declared_by_app[app_id]
+        image = image_by_app.get(app_id)
+        if not image or not _is_docker_image(image):
+            out[app_id] = {"status": NOT_CHECKED, "exposed": [], "detail": "not a docker image"}
+            continue
+        parsed = parse_reference(image)
+        status, _headers, body = manifest_fn(parsed.registry, parsed.repo, parsed.reference)
+        if status != 200:
+            out[app_id] = {"status": NOT_CHECKED, "exposed": [], "detail": f"manifest {status}"}
+            continue
+        try:
+            manifest_json = json.loads(body)
+        except ValueError:
+            out[app_id] = {"status": NOT_CHECKED, "exposed": [], "detail": "manifest not JSON"}
+            continue
+        # A single image manifest carries ``config``; a multi-arch manifest list
+        # does not, so resolve a child (linux/amd64 preferred) and fetch its
+        # manifest to learn the config digest.
+        digest = manifest_json.get("config", {}).get("digest", "") if isinstance(manifest_json, dict) else ""
+        if not digest:
+            child = _child_manifest_digest(manifest_json)
+            if not child:
+                out[app_id] = {"status": NOT_CHECKED, "exposed": [], "detail": "no config digest"}
+                continue
+            status, _headers, body = manifest_fn(parsed.registry, parsed.repo, child)
+            if status != 200:
+                out[app_id] = {"status": NOT_CHECKED, "exposed": [], "detail": f"child manifest {status}"}
+                continue
+            try:
+                digest = json.loads(body).get("config", {}).get("digest", "")
+            except (ValueError, AttributeError):
+                digest = ""
+        if not digest:
+            out[app_id] = {"status": NOT_CHECKED, "exposed": [], "detail": "no config digest"}
+            continue
+        cstatus, cbody = config_fn(parsed.registry, parsed.repo, digest)
+        if cstatus != 200:
+            out[app_id] = {"status": NOT_CHECKED, "exposed": [], "detail": f"config {cstatus}"}
+            continue
+        try:
+            config = json.loads(cbody)
+        except ValueError:
+            out[app_id] = {"status": NOT_CHECKED, "exposed": [], "detail": "config not JSON"}
+            continue
+        exposed = exposed_ports_from_config(config)
+        verdict = compare_ports(declared=declared, exposed=exposed)
+        out[app_id] = {"status": verdict, "exposed": exposed, "declared": declared}
+    return out
+
+
+def collect_declared_ports(services_root: Path) -> tuple[dict, dict]:
+    """app_id -> install.ports, and app_id -> primary docker image, for the
+    port check. Services without a docker image or without declared ports are
+    omitted (the check has nothing to say about them)."""
+    declared_by_app: dict = {}
+    image_by_app: dict = {}
+    for app_id, data in _iter_service_manifests(services_root):
+        install = data.get("install") or {}
+        image = install.get("image")
+        if not isinstance(image, str) or not _is_docker_image(image):
+            continue
+        image_by_app[app_id] = image
+        ports = install.get("ports")
+        if ports:
+            declared_by_app[app_id] = ports
+    return declared_by_app, image_by_app
+
+
 # --- summary / exit code ----------------------------------------------------
 
 
 def exit_code_for(results: list[dict]) -> int:
-    """1 only when at least one image is really missing; else 0."""
-    return 1 if any(r.get("status") == MISSING for r in results) else 0
+    """1 only when at least one image is really missing OR has a port the
+    image does not expose; else 0. A not_checked (no signal) never fails."""
+    return 1 if any(
+        r.get("status") in (MISSING, PORT_MISMATCH) for r in results
+    ) else 0
 
 
 def check(root: Path, *, status_fn=real_status_fn, token_fn=_fetch_token) -> list[Result]:
@@ -316,20 +564,58 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "check catalog images").splitlines()[0])
     parser.add_argument("--root", default=".", help="repo root (contains app-catalog/)")
     parser.add_argument("--json", action="store_true", help="emit JSON results")
+    parser.add_argument(
+        "--ports",
+        action="store_true",
+        help="also compare each manifest port with the image ExposedPorts "
+        "(a declared port the image does not expose is a finding)",
+    )
     args = parser.parse_args(argv)
 
     root = Path(args.root)
     results = check(root)
     as_dicts = [{"app_id": r.app_id, "image": r.image, "status": r.status} for r in results]
 
+    port_findings: dict = {}
+    if args.ports:
+        services_root = root / "app-catalog" / "services"
+        declared_by_app, image_by_app = collect_declared_ports(services_root)
+        port_findings = check_ports(
+            declared_by_app=declared_by_app,
+            image_by_app=image_by_app,
+            manifest_fn=real_manifest_fn,
+            config_fn=real_config_fn,
+            token_fn=_fetch_token,
+        )
+        for app_id, info in port_findings.items():
+            as_dicts.append({
+                "app_id": app_id,
+                "image": image_by_app.get(app_id, ""),
+                "status": info["status"],
+                "exposed": info.get("exposed", []),
+                "declared": info.get("declared"),
+            })
+
     if args.json:
         print(json.dumps(as_dicts, indent=1))
     else:
         for r in results:
             print(f"{r.status:12} {r.app_id:28} {r.image}")
+        if args.ports:
+            print("\nport vs ExposedPorts:", file=sys.stderr)
+            for app_id, info in sorted(port_findings.items()):
+                if info["status"] != OK:
+                    print(
+                        f"  {info['status']:12} {app_id:28} "
+                        f"declared={info.get('declared')} exposed={info.get('exposed')}",
+                        file=sys.stderr,
+                    )
         counts: dict[str, int] = {}
         for r in results:
             counts[r.status] = counts.get(r.status, 0) + 1
+        if args.ports:
+            for info in port_findings.values():
+                counts[info["status"]] = counts.get(info["status"], 0) + 1
         print("\nsummary:", counts, file=sys.stderr)
 
     return exit_code_for(as_dicts)

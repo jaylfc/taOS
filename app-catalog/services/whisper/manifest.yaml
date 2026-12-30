@@ -17,7 +17,6 @@ install:
   method: docker
   ports:
   - 9000
-  - 9001
   volumes:
   - cache:/root/.cache/whisper
 license: MIT

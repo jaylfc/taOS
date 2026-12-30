@@ -15,7 +15,7 @@ install:
   image: itzcrazykns1337/perplexica:v1.11.2
   method: docker
   ports:
-  - 3001
+  - 3000
   volumes:
   - data:/home/perplexica/data
 license: MIT

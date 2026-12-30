@@ -9,6 +9,8 @@ hardware_tiers:
 homepage: https://github.com/LibreTranslate/LibreTranslate
 id: libretranslate
 install:
+  env:
+    LT_LOAD_ONLY: en,es,fr,de
   image: libretranslate/libretranslate:v1.6.0
   method: docker
   ports:

@@ -13,13 +13,14 @@ install:
   image: filebrowser/filebrowser:v2.63.23
   method: docker
   ports:
-  - 8080
+  - 80
   volumes:
   - data:/srv
   - config:/config
+  - database:/database
 license: Apache-2.0
 lifecycle:
-  health_check: curl -sf http://localhost:8080
+  health_check: curl -sf http://localhost:80
 name: File Browser
 requires:
   disk_mb: 100

@@ -11,7 +11,7 @@ homepage: https://github.com/rhasspy/piper
 id: piper-tts
 install:
   env:
-    PIPER_VOICE: en_US-lessac-medium
+    WYOMING_PIPER_ARGS: "--voice en_US-lessac-medium"
   image: rhasspy/wyoming-piper:2.5.7
   method: docker
   ports:

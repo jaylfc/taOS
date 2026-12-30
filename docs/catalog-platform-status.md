@@ -253,6 +253,26 @@ served (Install failed with `docker pull failed`). All are resolved:
 | perplexica | 1.9.0 | itzcrazykns1337/perplexica:v1.11.2 | image moved repos |
 | jan | 0.5.14 | removed | upstream dropped Docker (janhq/jan#3778); image gone; existing installs unaffected |
 
+On 30 Dec 2026 (round 2), the images above were started for real. Six declared
+a container port the image does not listen on, so the Store published the wrong
+port and the app never answered; three more started but failed to serve. The
+new `--ports` mode of `check_catalog_images.py` compares each manifest port
+with the image config `ExposedPorts` (a declared port the image does not expose
+is a finding; an image that exposes nothing is "not checked"), which catches
+the port class without a container:
+
+| App | Old port | New port | Note |
+|---|---|---|---|
+| filebrowser | 8080 | 80 | image `EXPOSE 80`; `health_check` follows; also mounts `database:/database` |
+| excalidraw | 3000 | 80 | image `EXPOSE 80`; `health_check` follows |
+| farfalle | 3002 | 3000 | browser reaches the Next.js page (3000); backend 8000, searxng 8080 |
+| perplexica | 3001 | 3000 | image listens on 3000 |
+| open-webui | 3000 | 8080 | found by the port check, not a manual start |
+| whisper | 9000, 9001 | 9000 | 9001 not exposed by the image |
+| piper-tts | (env) | `WYOMING_PIPER_ARGS` | image requires `--voice`; `PIPER_VOICE` was never read |
+| librechat | (no db) | + MongoDB component | own volume + `mongosh` healthcheck; `MONGO_URI` |
+| libretranslate | (all langs) | `LT_LOAD_ONLY` | default loads every language; now four |
+
 ## Updating this doc
 
 - Adding a row: include in the same PR that lands the manifest / installer.

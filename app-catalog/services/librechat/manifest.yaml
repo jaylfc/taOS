@@ -11,8 +11,21 @@ hardware_tiers:
 homepage: https://github.com/danny-avila/LibreChat
 id: librechat
 install:
+  companions:
+  - env: {}
+    healthcheck:
+      interval: 5s
+      retries: 5
+      start_period: 10s
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      timeout: 5s
+    image: mongo:8.0.20
+    name: mongodb
+    volumes:
+    - mongodata:/data/db
   env:
     HOST: 0.0.0.0
+    MONGO_URI: mongodb://mongodb:27017/LibreChat
   image: ghcr.io/danny-avila/librechat:v0.7.6
   method: docker
   ports:
