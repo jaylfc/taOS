@@ -270,17 +270,16 @@ async def test_refused_key_stops_hub_calls_until_key_changes(tmp_path, code):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("code", ["worker_not_paired", "bad_signature"])
-async def test_refused_key_marker_works_when_state_dir_not_writable(tmp_path, code):
+async def test_refused_key_needs_no_writable_state_dir(tmp_path, code):
     state = tmp_path / "state"
     state.mkdir()
     key = b"\x33" * 32
-    # make state dir read-only after writing key; marker persistence must fail silently
+    # as in the unit: the service may read the state folder, never write it
     responses = [(401, {"error": "refused by the hub", "code": code})]
     transport = _CountingTransport(responses)
     client = httpx.AsyncClient(transport=transport, base_url=HUB)
     save_signing_key(state, key)
     d = _sock_dir()
-    # make dir read-only so marker can't be written
     state.chmod(0o555)
     svc = _svc_cls()(
         HUB, "taosdesktop", state, d / "desktop-sso.sock",
@@ -365,23 +364,24 @@ async def test_a_key_the_hub_accepts_after_all_works_again_at_once(pi, tmp_path)
     """Real hub: the mark of a refusal goes when ``--pair-only`` finds the key
     accepted, and the running service asks the hub again."""
     from tinyagentos.worker.join_in_place import pair_join_controller
-    from tinyagentos.worker.node_signin import REFUSED_MARKER
     from tinyagentos.worker.pairing import load_signing_key
 
     svc, client = await _service(pi, tmp_path)
     try:
         key = load_signing_key(svc.state_dir)
-        svc._remember_refused_key(key)
+        svc._refused = svc._key_mark(key)
+        svc.state_dir.chmod(0o555)  # the unit may not write here
         assert await _ask(svc.socket_path, {"op": "session"}) == {"error": "unpaired"}
 
         out = await pair_join_controller(client, HUB, "taosdesktop", "http://10.0.0.5", svc.state_dir,
                                          probe_existing=True)
         assert out == {"status": "paired", "signing_key": key}
-        assert not (svc.state_dir / REFUSED_MARKER).exists()
         assert await _ask(svc.socket_path, {"op": "session"}) == {"error": "pending_approval"}
 
         await pi.app.state.cluster_pairing.revoke("taosdesktop")
         assert await _ask(svc.socket_path, {"op": "session"}) == {"error": "unpaired"}
-        assert (svc.state_dir / REFUSED_MARKER).exists()
+        assert await _ask(svc.socket_path, {"op": "session"}) == {"error": "unpaired"}
+        assert [p.name for p in svc.state_dir.iterdir()] == ["signing_key"]
     finally:
+        svc.state_dir.chmod(0o755)
         await _stop(svc, client)

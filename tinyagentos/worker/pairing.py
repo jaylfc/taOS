@@ -282,7 +282,6 @@ async def run_manual_pairing(
     timeout: float = 600.0,
     print_fn=print,
     force_new: bool = False,
-    existing_key: bytes | None = None,
 ) -> bytes:
     """Drive the free-tier manual pairing flow and return the signing key.
 
@@ -296,7 +295,7 @@ async def run_manual_pairing(
     When *force_new* is true, keep the existing key on disk until a new one is
     claimed successfully (used for refused-key re-pairing).
     """
-    existing = existing_key or load_signing_key(state_dir)
+    existing = load_signing_key(state_dir)
     if existing is not None and not force_new:
         return existing
 
@@ -307,11 +306,12 @@ async def run_manual_pairing(
     deadline = time.monotonic() + timeout
     while True:
         if time.monotonic() >= deadline:
-            raise TimeoutError(
-                f"manual pairing timed out after {timeout}s; "
-                f"re-run `python -m tinyagentos.worker.pair {controller_url} "
-                f"--name {name} --manual` to resume"
-            )
+            # The refused key is still there, so the plain pairing program would
+            # call this machine paired: only --pair-only asks the hub first.
+            again = (f"python -m tinyagentos.worker {controller_url} --name {name} --pair-only"
+                     if force_new else
+                     f"python -m tinyagentos.worker.pair {controller_url} --name {name} --manual")
+            raise TimeoutError(f"manual pairing timed out after {timeout}s; re-run `{again}` to resume")
         await asyncio.sleep(poll_interval)
 
         resp = await client.post(

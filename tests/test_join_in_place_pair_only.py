@@ -310,7 +310,6 @@ async def test_pair_only_refused_key_starts_new_pairing_and_replaces_key(tmp_pat
 
     async def fake_pair(client, controller_url, name, url, state_dir, **kw):
         assert kw.get("force_new") is True
-        assert kw.get("existing_key") == old_key
         # old key must still be on disk until success
         assert state_dir.joinpath("signing_key").read_bytes() == old_key
         save_signing_key(state_dir, new_key)
@@ -381,3 +380,23 @@ async def test_pair_only_clock_error_exits_with_reason_no_pairing(tmp_path, monk
                     await jip.run_pair_only("http://pi:6969", "box", tmp_path, probe_existing=True)
     assert "stale_timestamp" in str(e.value).lower() or "remote_unavailable" in str(e.value).lower()
     assert (tmp_path / "signing_key").read_bytes() == old_key
+
+
+@pytest.mark.asyncio
+async def test_a_forced_pairing_that_runs_out_of_time_names_a_command_that_works(tmp_path):
+    """``pair --manual`` would find the refused key and say "paired"."""
+    from tinyagentos.worker.pairing import run_manual_pairing
+
+    save_signing_key(tmp_path, b"\x04" * 32)
+
+    async def text(**kw):
+        with pytest.raises(TimeoutError) as err:
+            await run_manual_pairing(None, "http://pi:6969/", "box", "http://10.0.0.5", tmp_path,
+                                     timeout=0, print_fn=lambda *a, **k: None, **kw)
+        return str(err.value)
+
+    forced = await text(force_new=True)
+    assert "tinyagentos.worker http://pi:6969 --name box --pair-only" in forced
+    assert "--manual" not in forced
+    (tmp_path / "signing_key").unlink()
+    assert "tinyagentos.worker.pair http://pi:6969 --name box --manual" in await text()

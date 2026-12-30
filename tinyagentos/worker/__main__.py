@@ -123,7 +123,7 @@ def main():
         "--pair-only",
         action="store_true",
         help="Pair with the controller in the foreground (prints the PIN), "
-        "then exit 0 without registering; exits at once when already paired",
+        "then exit 0 without registering; exits at once when the controller still accepts this machine's key",
     )
     args = parser.parse_args()
 
