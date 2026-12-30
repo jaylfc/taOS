@@ -418,7 +418,16 @@ async def test_16_draining_refuses_new_submit_and_recovers_if_worker_returns_onl
         worker_obj = SimpleNamespace(status="online")
         app.state.cluster_manager = SimpleNamespace(get_worker=lambda name: worker_obj)
 
+        # the first job stays running until the end of the test (stop() cancels it)
+        started = asyncio.Event()
+
+        async def still_running(_job_id):
+            started.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(b, "run_job", still_running)
         jid1 = await b.submit(prompt="first", size="1x1", chat_ref=None)
+        await asyncio.wait_for(started.wait(), 5)
         assert jid1 in b.engine_use
 
         worker_obj.status = "draining"
