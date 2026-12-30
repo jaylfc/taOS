@@ -61,21 +61,15 @@ export function NotificationsApp({ windowId: _windowId }: { windowId: string }) 
     void markAllServerRead();
   };
 
-  // The store puts requests that wait for an answer first, whatever their day.
+  // Requests that wait for an answer stand first, also when something newer
+  // came in since the store last sorted.
   const groups = useMemo(() => {
-    const out: { label: string; items: Notification[] }[] = [];
-    const byLabel = new Map<string, { label: string; items: Notification[] }>();
+    const byLabel = new Map<string, Notification[]>([["Needs your answer", []]]);
     for (const n of active) {
       const label = isPinned(n) ? "Needs your answer" : dayLabel(n.timestamp);
-      const existing = byLabel.get(label);
-      if (existing) existing.items.push(n);
-      else {
-        const g = { label, items: [n] };
-        byLabel.set(label, g);
-        out.push(g);
-      }
+      byLabel.set(label, [...(byLabel.get(label) ?? []), n]);
     }
-    return out;
+    return [...byLabel].map(([label, items]) => ({ label, items })).filter((g) => g.items.length > 0);
   }, [active]);
 
   const hasUnread = active.some((n) => !n.read);

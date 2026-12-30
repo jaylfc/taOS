@@ -215,6 +215,18 @@ describe("NotificationsApp", () => {
     expect(within(screen.getByRole("list", { name: "Needs your answer" })).getByText("Asks for access")).toBeInTheDocument();
   });
 
+  it("keeps a waiting request on top when something newer comes in, and any source name is shown", () => {
+    useNotificationStore.setState({
+      notifications: [
+        notif({ id: "new", title: "Just in", source: "__proto__" }),
+        notif({ id: "ask", title: "Asks for access", source: "agent_scope_requests", meta: { request_id: "r1" } }),
+      ],
+    } as never);
+    render(<NotificationsApp windowId="w1" />);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Needs your answer", "Today"]);
+    expect(screen.getByText("Just in")).toBeInTheDocument();
+  });
+
   it("offers Clear all only when there is something it can clear", () => {
     useNotificationStore.setState({ notifications: [notif({ id: "srv-a", title: "Asks", source: "auth_requests" })] });
     render(<NotificationsApp windowId="w1" />);

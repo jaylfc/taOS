@@ -37,15 +37,16 @@ export function formatTime(ts: number): string {
   return `${Math.floor(delta / 86400_000)}d ago`;
 }
 
-const SOURCE_NAMES: Record<string, string> = {
-  auth_requests: "Access request",
-  agent_scope_requests: "Access request",
-  auth_broker: "Sign-in",
-};
+const SOURCE_NAMES = new Map([
+  ["auth_requests", "Access request"],
+  ["agent_scope_requests", "Access request"],
+  ["auth_broker", "Sign-in"],
+]);
 
 /** The source in words: "disk_quota" is "Disk quota". */
 export function sourceName(source: string): string {
-  if (SOURCE_NAMES[source]) return SOURCE_NAMES[source];
+  const known = SOURCE_NAMES.get(source);
+  if (known) return known;
   if (source.startsWith("mirror:")) return "Another controller";
   const words = source.replace(/[._]+/g, " ").trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
