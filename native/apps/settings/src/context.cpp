@@ -9,6 +9,7 @@
 #include <QUrl>
 
 #include "inputdevices.h"
+#include "kscreenrunner.h"
 #include "shortcuts.h"
 
 using namespace Qt::StringLiterals;
@@ -49,7 +50,7 @@ SettingsContext::SettingsContext(const Options &o, QObject *parent)
 
     SwayRunner *sway = o.sway;
     if (!sway) {
-        m_ownSway = std::make_unique<SwayMsg>();
+        m_ownSway = makeOutputsRunner();
         sway = m_ownSway.get();
     }
     DisplayConfigFile cfg = o.displayConf.isEmpty() ? DisplayConfigFile() : DisplayConfigFile(o.displayConf);

@@ -6,6 +6,7 @@ add_library(taosdisplay_core STATIC
     src/displaymodel.cpp src/displaymodel.h
     src/displayconfig.cpp src/displayconfig.h
     src/swayrunner.cpp src/swayrunner.h
+    src/kscreenrunner.cpp src/kscreenrunner.h
     src/displaycontroller.cpp src/displaycontroller.h
     src/outputwatcher.cpp src/outputwatcher.h
     src/brightness.cpp src/brightness.h)
@@ -27,3 +28,4 @@ taos_display_test(test_displaymodel)
 taos_display_test(test_displayconfig)
 taos_display_test(test_displaycontroller)
 taos_display_test(test_brightness)
+taos_display_test(test_kscreenrunner)
