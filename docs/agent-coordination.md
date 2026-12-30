@@ -836,6 +836,8 @@ visible, outside the lease lock, and looks again that the lease, its epoch and t
 record are still the same; a failed confirmation refuses the renewal and leaves the
 expiry as it was (a refusal, not "expired"). A new expiry that lies inside the hold
 already granted needs no engine call. Leases without a hold renew unchanged. The
+renew routes answer such a refusal with 503 and the `expires_at` that still counts:
+try again before it; 409 means the lease is gone. The
 claim that took the engine gives
 it back - after a release, an expiry or a forced release, and on any refusal that
 comes after the unload was sent - by loading it again under its own holder. The

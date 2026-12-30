@@ -20,7 +20,10 @@ when the lease is lost:
   at the next full-interval look (round 3: a short outage must not kill a job
   that would otherwise have recovered);
 - on a renewal failure it retries once before declaring the lease lost, so a
-  single transient network blip does not kill a healthy running task.
+  single transient network blip does not kill a healthy running task;
+- a renewal that is refused while the lease lives on (the engine that made room
+  did not confirm it) does not end the job either: it is tried again, closer and
+  closer together, until the old expiry is reached.
 
 ``task_to_cancel`` and ``arbiter_future`` are cancelled together on lease loss
 so the running GPU work stops and the submitter's future resolves rather than
@@ -33,6 +36,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from tinyagentos.cluster import lease_liveness
+from tinyagentos.cluster.gpu_hold import seconds_left
 
 if TYPE_CHECKING:
     from tinyagentos.cluster.manager import ClusterManager
@@ -59,12 +63,13 @@ async def renew_lease_loop(
     submitter does not hang forever (``_propagate`` skips already-cancelled
     futures, so the lease-loss path must resolve the future directly).
     """
+    wait_s = renew_interval_s
     while not stop_event.is_set():
         try:
-            await asyncio.wait_for(stop_event.wait(), timeout=renew_interval_s)
+            await asyncio.wait_for(stop_event.wait(), timeout=wait_s)
             return  # stop_event set -- exit cleanly
         except asyncio.TimeoutError:
-            pass  # it's time to renew
+            wait_s = renew_interval_s  # it's time to renew
         # Do NOT extend a lease whose worker is offline. While offline,
         # lease_outage_wait re-checks every offline_poll_s (up to the expiry),
         # so a worker back in time is renewed at once and a lapsed lease ends
@@ -106,6 +111,15 @@ async def renew_lease_loop(
                 renewed = await cluster_manager.renew_lease(
                     lease_id, ttl_seconds=300, epoch=epoch,
                 )
+                if renewed is None and (left := seconds_left(cluster_manager, lease_id, epoch)) > 0:
+                    # Refused, not lost: the task runs on under the old expiry, and
+                    # the tries come closer together until that is reached.
+                    wait_s = min(renew_interval_s, max(1.0, left / 2))
+                    logger.warning(
+                        "gpu-arbiter: renewal of lease %s was refused; it runs for "
+                        "another %.0fs, next try in %.0fs", lease_id, left, wait_s,
+                    )
+                    continue
                 if renewed is None:
                     logger.warning(
                         "gpu-arbiter: lease %s expired mid-renewal -- "

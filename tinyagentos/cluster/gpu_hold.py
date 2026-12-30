@@ -168,6 +168,9 @@ async def renew_with_hold(manager, lease_id: str, ttl_seconds: float, epoch):
     # Outside the lock: confirm the engine's renewal with the SAME holder (pt 7).
     broker = await _resolve_broker(manager._broker_provider)
     new_hold_s = hold_seconds(ttl_seconds, broker)
+    # Taken BEFORE the call: the engine counts from when it heard us, so a later
+    # moment would promise a hold that ends sooner than written down here.
+    asked_at = time.time()
     confirmed = await _confirm_engine_renewal(broker, record, new_hold_s)
 
     async with manager._lease_lock:
@@ -177,15 +180,45 @@ async def renew_with_hold(manager, lease_id: str, ttl_seconds: float, epoch):
             return None, None        # gone or replaced underneath us (the CR #2988 contract)
         if epoch is not None and epoch != lease.epoch:
             return None, None
+        if lease.expires_at <= time.time():
+            # It ran out while the engine was asked. From that moment the queue may
+            # have started a job on the card, so it is not brought back to life.
+            take_and_give_back(manager, lease_id)
+            return None, None
         if not confirmed:
             # Engine renewal failed: the expiry stays as it was, a clear refusal
             # (not "expired"). previous_expiry tells the caller nothing was replaced.
             logger.info("lease %s: engine hold renewal failed; renewal refused, expiry kept",
                         lease_id)
             return None, previous_expiry
-        record.hold_until = time.time() + new_hold_s
+        record.hold_until = asked_at + new_hold_s
         lease.expires_at = time.time() + ttl_seconds
         return lease, previous_expiry
+
+
+def seconds_left(manager, lease_id: str, epoch: str | None = None) -> float:
+    """How long the lease still runs; 0 when it is gone, expired or replaced.
+
+    A refused renewal and a lost lease both answer None. This tells them apart:
+    after a refusal the lease lives on until its old expiry.
+    """
+    lease = (getattr(manager, "_leases", None) or {}).get(lease_id)
+    if lease is None or (epoch is not None and epoch != getattr(lease, "epoch", epoch)):
+        return 0.0
+    return max(0.0, getattr(lease, "expires_at", 0.0) - time.time())
+
+
+def renewal_refusal(manager, lease_id: str, epoch: str | None = None) -> dict | None:
+    """What to tell a caller whose renewal was refused while the lease lives on, else None."""
+    left = seconds_left(manager, lease_id, epoch)
+    if left <= 0:
+        return None
+    return {
+        "error": "the engine that made room for this lease did not confirm the renewal; "
+                 "the lease keeps its old expiry, try again before it ends",
+        "lease_id": lease_id,
+        "expires_at": manager._leases[lease_id].expires_at,
+    }
 
 
 async def _confirm_engine_renewal(broker, record: ClaimLease, new_hold_s: int) -> bool:
