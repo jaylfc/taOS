@@ -50,7 +50,7 @@ def test_walk_finds_docker_images(tmp_path):
     (svc / "gamma").mkdir(parents=True)
     (svc / "gamma" / "manifest.yaml").write_text(
         "id: gamma\ninstall:\n  image: nginx:latest\n  method: docker\n"
-        "  components:\n    - name: db\n      image: postgres:16-alpine\n"
+        "  companions:\n    - name: db\n      image: postgres:16-alpine\n"
     )
     found = mod.collect_images(svc)
     refs = sorted(r.image for r in found)

@@ -32,7 +32,8 @@ jobs:
         run: uv sync --frozen
 
       - name: Check catalog images resolve
-        # Exit 1 only for images a registry really reports missing (404).
+        # Exit 1 only for images a registry really reports missing (404)
+        # and for a manifest port the image does not expose.
         # 429 / 5xx / network errors are "not checked" and do not fail the
         # build, so a flaky registry or a rate limit never goes red.
-        run: uv run scripts/check_catalog_images.py --root .
+        run: uv run scripts/check_catalog_images.py --root . --ports

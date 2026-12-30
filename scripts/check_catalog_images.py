@@ -112,7 +112,7 @@ def collect_images(services_root: Path) -> list[ImageRef]:
     """Every docker image reference in the catalog, one ImageRef per image.
 
     Reads each service manifest's ``install.image`` and any
-    ``install.components[].image`` (a service that ships sidecar containers).
+    ``install.companions[].image`` (the database next to an app).
     """
     refs: list[ImageRef] = []
     for app_id, data in _iter_service_manifests(services_root):
@@ -120,7 +120,7 @@ def collect_images(services_root: Path) -> list[ImageRef]:
         candidates = []
         if isinstance(install.get("image"), str):
             candidates.append(install["image"])
-        for comp in install.get("components") or []:
+        for comp in install.get("companions") or []:
             if isinstance(comp, dict) and isinstance(comp.get("image"), str):
                 candidates.append(comp["image"])
         for image in candidates:

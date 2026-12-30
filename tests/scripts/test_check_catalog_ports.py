@@ -218,3 +218,9 @@ def test_check_reports_not_checked_when_config_unreachable():
         token_fn=lambda r, rp: "tok",
     )
     assert results["uptime-kuma"]["status"] == "not_checked"
+
+def test_the_image_of_a_companion_is_checked_too():
+    """The real catalog: the databases next to linkwarden and librechat."""
+    root = Path(__file__).resolve().parents[2] / "app-catalog" / "services"
+    images = {(r.app_id, r.repo) for r in .collect_images(root)}
+    assert {("linkwarden", "library/postgres"), ("librechat", "library/mongo")} <= images
