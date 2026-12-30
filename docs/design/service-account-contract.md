@@ -32,6 +32,19 @@ to `/opt/taos`; that move is NOT done by this card (doc + template only), and th
 contract below is written so the paths survive the move (they are all expressed
 relative to `$INSTALL_DIR` or substituted at install time).
 
+## Rights on the data directory
+
+`tinyagentos/data_permissions.py` closes the data directory to every other
+account at each start and logs what it changed: files in it are 0600, folders and
+the directory itself 0700. It repeats this every five minutes for entries made
+later. New databases and `config.yaml` are created 0600.
+Rights are only ever taken away. Kept for other services: `models/` and
+`llama-cpp/` (a model server may run as the installing user; the directory then
+stays passable, 0711, but not listable), folders with the setgid bit,
+`collections/` and files of another group (qmd indexes, the console secret), and anything
+another account owns. A new service that must read something under the data
+directory as another account belongs in that list, with a test.
+
 ## Account per unit
 
 | Unit | Account | How it is set | Notes |

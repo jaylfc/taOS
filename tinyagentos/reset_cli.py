@@ -111,7 +111,7 @@ def reset_cli(argv) -> int:
         backup_dir = base
         for n in range(1, 1000):
             try:
-                backup_dir.mkdir(parents=True, exist_ok=False)
+                backup_dir.mkdir(mode=0o700, parents=True, exist_ok=False)
                 break
             except FileExistsError:
                 backup_dir = base.with_name(f"{base.name}-{n}")

@@ -99,6 +99,14 @@ async def _devices(app):
     return await app.state.device_store.list_for_user(_owner(app))
 
 
+async def _refused_token(app, response, card):
+    """A token or a device never answers a pairing card, scanned or not."""
+    assert response.status_code == 403, response.text
+    assert "signed-in" in response.json()["error"]
+    assert (await app.state.decision_store.get(card["id"]))["status"] == "pending"
+    assert [d["platform"] for d in await _devices(app)] in ([], ["ios"])  # only the asking phone
+
+
 async def _still_locked(app, response, card):
     assert response.status_code == 409, response.text
     assert "QR code" in response.json()["error"]

@@ -87,7 +87,7 @@ async def test_create_canvas_stores_values(client):
     assert stored["content"] == "hello"
     assert stored["style"] == "dark"
     assert stored["format"] == "html"
-    assert stored["edit_token"] == edit_token
+    assert "edit_token" not in stored and edit_token not in fetched.text
 
 
 # ---------------------------------------------------------------------------
@@ -109,7 +109,7 @@ async def test_get_canvas_data_returns_fields(client):
     resp = await client.get(f"/api/canvas/{canvas_id}/data")
     assert resp.status_code == 200
     data = resp.json()
-    for key in ("id", "title", "content", "style", "format", "created_by", "edit_token"):
+    for key in ("id", "title", "content", "style", "format", "created_by"):
         assert key in data, f"missing key: {key}"
 
 

@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
+from tinyagentos import backup_redaction, backup_restore
 from tinyagentos.auto_update import PREF_NAMESPACE, is_valid_branch_name, resolve_tracked_branch
 from tinyagentos.build_info import build_info
 from tinyagentos.cluster_update.git import end, fetch_branch, turn
@@ -335,18 +336,8 @@ async def test_backend_connection(request: Request):
 
 @router.post("/api/backup")
 async def create_backup(request: Request):
-    """Create a downloadable backup of configuration and app data."""
-    data_dir = request.app.state.config_path.parent
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for name in ["config.yaml", "installed.json", "hardware.json", "controller-id"]:
-            path = data_dir / name
-            if path.exists():
-                tar.add(str(path), arcname=f"backup/{name}")
-        catalog_dir = data_dir.parent / "app-catalog"
-        if catalog_dir.exists():
-            tar.add(str(catalog_dir), arcname="backup/app-catalog")
-    buf.seek(0)
+    """Create a downloadable backup of configuration and app data (secrets redacted)."""
+    buf = backup_redaction.build_backup_archive(request.app.state.config_path.parent)
     return StreamingResponse(
         buf,
         media_type="application/gzip",
@@ -373,6 +364,7 @@ async def restore_backup(request: Request, file: UploadFile):
     if len(content) > _MAX_BACKUP_BYTES:
         return JSONResponse({"error": "backup file too large (64 MB max)"}, status_code=413)
     buf = io.BytesIO(content)
+    report = backup_restore.RestoreReport()
     try:
         with open_tar_gz(buf, kind="backup") as tar:
             # Stage inside data_dir (same filesystem, so the moves are renames).
@@ -384,6 +376,11 @@ async def restore_backup(request: Request, file: UploadFile):
             try:
                 extract_tar_safely(tar, staging, kind="backup")
                 root = staging / "backup"
+                staged_config = root / "config.yaml"
+                if staged_config.is_file() and not staged_config.is_symlink():
+                    report = backup_restore.merge_restored_config(
+                        staged_config, request.app.state.config_path,
+                    )
                 if root.is_dir():
                     for src in sorted(root.rglob("*")):
                         if src.is_symlink() or not src.is_file():
@@ -395,7 +392,7 @@ async def restore_backup(request: Request, file: UploadFile):
                 shutil.rmtree(staging, ignore_errors=True)
     except ArchiveError as e:
         return JSONResponse({"error": f"Invalid backup file: {e}"}, status_code=400)
-    except tarfile.TarError as e:
+    except (tarfile.TarError, yaml.YAMLError) as e:
         return JSONResponse({"error": f"Invalid backup file: {e}"}, status_code=400)
     # Reload config if config.yaml was restored
     config_path = request.app.state.config_path
@@ -414,16 +411,19 @@ async def restore_backup(request: Request, file: UploadFile):
                 del request.app.state.taosmd_url
         except Exception:
             pass
-    return {"status": "restored", "message": "Backup restored successfully"}
+    # Entries that came back without their secret: by path, and by name.
+    return {"status": "restored", "message": report.message(),
+            "secrets_to_reenter": report.paths, "entries_to_check": report.entries}
 
 
 @router.get("/api/settings/export")
 async def export_settings_bundle(request: Request):
     """Download the structured backup/export bundle (#620, slice 1).
 
-    Unlike ``POST /api/backup`` -- a raw tarball of data-dir files,
-    config.yaml included verbatim -- this bundle is built to be kept and
-    shared: secret values never appear in it. Secret-bearing fields carry
+    Unlike ``POST /api/backup`` -- a raw tarball of data-dir files, with
+    the secret values in its config.yaml copy redacted -- this bundle is a
+    structured export built to be kept and shared: secret values never
+    appear in it. Secret-bearing fields carry
     the redaction marker instead, the secrets store contributes only
     name/category references, and the bundle's manifest lists every
     redaction and omission. Admin-gated by this router's dependency, like

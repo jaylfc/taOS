@@ -41,6 +41,7 @@ from tinyagentos.auth import (
     validate_pin,
 )
 from tinyagentos.demo_mode import demo_env
+from tinyagentos.device_visibility import device_may_see_agent
 from tinyagentos.middleware.csrf import session_csrf_ok, verify_csrf
 from tinyagentos.routes.onscreen_keyboard import OSK_SCRIPT, osk_assets
 from tinyagentos.taos_agent_runtime import system_agent_framework
@@ -9574,8 +9575,8 @@ async def assemble_lock_agents(
     decisions and the demo decision attached). The caller is responsible for
     adding the system agent, tasks, and wrapping in the final payload.
 
-    Configured agents are filtered by *owner_id* when supplied (include an
-    entry only when ``user_id`` is missing or equals *owner_id*). Demo agents
+    Configured agents are filtered by *owner_id* when supplied: only those
+    ``device_may_see_agent`` gives to that person's device. Demo agents
     are global content. Device-live agents are only included when *owner_id*
     is ``None`` (they carry no owner field and must not leak across owners).
     """
@@ -9595,10 +9596,9 @@ async def assemble_lock_agents(
         status_by_name = {}
 
     for entry in configured:
+        if owner_id is not None and not await device_may_see_agent(request, entry, owner_id):
+            continue
         if isinstance(entry, dict):
-            entry_uid = entry.get("user_id")
-            if owner_id is not None and entry_uid and entry_uid != owner_id:
-                continue
             name = entry.get("name")
             framework = str(entry.get("framework") or entry.get("harness") or "")
         else:

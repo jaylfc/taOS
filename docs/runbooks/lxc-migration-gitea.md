@@ -210,8 +210,9 @@ the service. The runtime location is stored in `InstalledAppsStore`
 
 - **Install**: after the LXC installer returns `host_port`, the install route
   calls `installed_apps.update_runtime_location(app_id, host, port)`.
-  - Local install → host is `127.0.0.1` (the proxy device listens on 0.0.0.0
-    locally, so 127.0.0.1 always reaches it from the controller).
+  - Local install → host is `127.0.0.1` (the proxy device listens on
+    `tcp:127.0.0.1:<port>`, so only the controller's signed-in proxy reaches
+    it; an owner can open it with `PUT /api/apps/<id>/network`).
   - Remote install → host is parsed from the registered incus remote URL
     (`https://<host>:8443`).
 - **Migration**: the migrate-service route calls `update_runtime_location`
