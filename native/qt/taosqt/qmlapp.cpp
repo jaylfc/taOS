@@ -28,6 +28,18 @@ bool phoneChrome()
     return qgetenv("TAOS_PHONE_CHROME") == QByteArrayLiteral("1");
 }
 
+bool desktopDrawsFrame()
+{
+    if (phoneChrome())
+        return false;
+    const QByteArray forced = qgetenv("TAOS_WINDOW_FRAME");
+    if (forced == QByteArrayLiteral("app") || forced == QByteArrayLiteral("desktop"))
+        return forced == QByteArrayLiteral("desktop");
+    // XDG_CURRENT_DESKTOP is no proof: it says taOS under the fallback session too, where nothing draws a frame.
+    return qgetenv("XDG_SESSION_DESKTOP") == QByteArrayLiteral("taos-kwin")
+        && QGuiApplication::platformName().startsWith("wayland"_L1);
+}
+
 bool applyPhoneChrome(QObject *root)
 {
     if (!root || !phoneChrome())

@@ -28,4 +28,11 @@ TAOSQT_EXPORT bool applyPhoneChrome(QObject *root);
 /// Whether apps run as on the phone: TAOS_PHONE_CHROME is exactly "1" (unset or anything else is not a phone).
 /// The one place that reads it; QML has it as `TaosStyle.phoneRoom(width)` through the `PhoneChrome` singleton.
 TAOSQT_EXPORT bool phoneChrome();
+
+/// Whether the desktop draws the frame of an app window: a Wayland window in the taOS KWin session. Everywhere else
+/// (the phone, another session, no compositor) the app draws its own title bar, so no window is ever without buttons.
+/// QML has it as the `WindowFrame` singleton: TaosWindow must know it BEFORE its window is made, because Qt asks the
+/// compositor for a frame only then (later it draws a plain one of its own). TAOS_WINDOW_FRAME=desktop|app decides
+/// by hand, for tests.
+TAOSQT_EXPORT bool desktopDrawsFrame();
 } // namespace Taos

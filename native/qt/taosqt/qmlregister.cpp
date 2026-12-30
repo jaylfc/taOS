@@ -45,6 +45,12 @@ void registerQmlTypes()
         o.setProperty(QStringLiteral("on"), phoneChrome());
         return o;
     });
+    // for TaosWindow: who draws the window frame
+    qmlRegisterSingletonType(uri, 1, 0, "WindowFrame", [](QQmlEngine *, QJSEngine *js) {
+        QJSValue o = js->newObject();
+        o.setProperty(QStringLiteral("byDesktop"), desktopDrawsFrame());
+        return o;
+    });
 #ifdef TAOSQT_WITH_MENU
     qmlRegisterType<SessionMenuExport>(uri, 1, 0, "MenuExport"); // TaosAppMenu.qml
 #endif
