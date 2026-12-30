@@ -514,7 +514,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await device_link_store.enqueue_state_sync(
             origin_did=origin_did,
             origin_id=origin_id,
-            state=state,
+            state=state, rev=(row.get("data") or {}).get("rev"),
             user_id=row.get("user_id"),
         )
 
@@ -565,6 +565,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         audit=board_audit_store,
         project_store=project_store,
         strikes=strike_store,
+        notifications=notif_store,  # tsk-76z7rt: notify the owner on task lifecycle
+        agent_registry=agent_registry_store,  # tsk-76z7rt: agent-vs-hand + actor name
+        auth=auth_manager,  # tsk-76z7rt: project audience (owner + admins)
+        get_config=lambda: app.state.config,  # tsk-76z7rt: agent names; Settings replaces it
     )
     project_element_store = ProjectElementStore(data_dir / "projects.db")
     from tinyagentos.projects.routines_store import RoutineStore
@@ -1059,13 +1063,11 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             logger.exception("orphan DM channel reconcile failed")
 
         # Finish restores that were cut off after the agent was saved as live.
-        try:
-            from tinyagentos.agent_restore_kept import finish_interrupted_restores
-            _finished = await finish_interrupted_restores(config)
-            if _finished:
-                logger.info("restore: finished at startup for %s", ", ".join(_finished))
-        except Exception:
-            logger.exception("finishing interrupted restores failed")
+        # Beside the start: it starts containers, and nothing waits for them.
+        from tinyagentos.agent_restore_kept import finish_interrupted_restores
+        _create_supervised_task(
+            finish_interrupted_restores(app.state, config), app.state._background_tasks
+        )
 
         # Report (do NOT auto-clean) taOS containers with no backing agent
         # record.  Cleaning destroys a live container, so startup only surfaces

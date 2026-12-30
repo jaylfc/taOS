@@ -16,10 +16,33 @@ from tinyagentos.projects.tx import ProjectsDBStore
 if TYPE_CHECKING:
     from tinyagentos.board_audit import BoardAuditLog
     from tinyagentos.events.bus import EventBus
+    from tinyagentos.notifications import NotificationStore
     from tinyagentos.projects.events import ProjectEventBroker
     from tinyagentos.projects.project_store import ProjectStore
 
 logger = logging.getLogger(__name__)
+
+
+class _LabelState:
+    """Minimal app-state holder so task_notify's label helpers resolve.
+
+    ``notification_labels.project_audience/actor_label/project_label`` read
+    ``project_store``/``agent_registry``/``auth`` off an app-state object via
+    getattr. The task store is not the app state, so it passes this holder
+    instead (tsk-76z7rt). Any attribute may be None; the helpers already treat
+    a missing store as "unresolvable" and fall back to the id.
+    """
+
+    def __init__(self, project_store, agent_registry, auth, get_config=None) -> None:
+        self.project_store = project_store
+        self.agent_registry = agent_registry
+        self.auth = auth
+        self._get_config = get_config
+
+    @property
+    def config(self):
+        """The configuration of this moment: Settings replaces the whole object."""
+        return self._get_config() if self._get_config else None
 
 # Ancestor-walk depth cap for get_task_context — mirrors the cycle guard in
 # routes/projects.py's parent-chain check.
@@ -148,6 +171,10 @@ class ProjectTaskStore(TaskStatusLineMixin, TaskToCheckMixin, TaskChecklistMixin
         project_store: "ProjectStore | None" = None,
         strikes: "StrikeStore | None" = None,
         event_bus: "EventBus | None" = None,
+        notifications: "NotificationStore | None" = None,
+        agent_registry=None,
+        auth=None,
+        get_config=None,
     ) -> None:
         super().__init__(db_path)
         self._broker = broker
@@ -159,6 +186,23 @@ class ProjectTaskStore(TaskStatusLineMixin, TaskToCheckMixin, TaskChecklistMixin
         # project_id, never the payload), scoped to the project owner's channel
         # so /api/os/events delivers task changes per project.
         self._event_bus = event_bus
+        # tsk-76z7rt: optional NotificationStore. When present, a task
+        # lifecycle event (created/claimed/closed/updated/...) also fires a
+        # user notification scoped to the project owner. Best-effort.
+        self._notifications = notifications
+        # tsk-76z7rt: the registry + auth let the store layer tell an agent
+        # actor from a hand actor and resolve the project's audience + the
+        # actor's name (lead ruling 17641/17646). Both may be None.
+        self._agent_registry = agent_registry
+        self._auth = auth
+        # tsk-76z7rt: a lightweight holder so task_notify's label helpers
+        # (notification_labels.project_audience/actor_label/project_label) can
+        # resolve through getattr, exactly as they do for other callers.
+        self._label_state = _LabelState(self._project_store, agent_registry, auth, get_config)
+        # tsk-76z7rt: in-memory open-group map for the several-within-a-minute
+        # bell-row collapse. Lives and dies with this store: a restart simply
+        # starts fresh (named in task_notify, per ruling 17641 item 4).
+        self._task_notify_groups: dict = {}
 
     def set_event_bus(self, event_bus: "EventBus") -> None:
         """Late-bind the OS-level event bus (tsk-yh36f7).
@@ -190,7 +234,7 @@ class ProjectTaskStore(TaskStatusLineMixin, TaskToCheckMixin, TaskChecklistMixin
         the people entitled to see the project.  Both waits ride the SAME
         ``_after_commit`` so neither can announce a transition that rolled back.
         """
-        if self._broker is None and self._event_bus is None:
+        if self._broker is None and self._event_bus is None and self._notifications is None:
             return
 
         async def _emit() -> None:
@@ -201,8 +245,38 @@ class ProjectTaskStore(TaskStatusLineMixin, TaskToCheckMixin, TaskChecklistMixin
                 )
             if self._event_bus is not None:
                 await self._publish_os_event(project_id, kind, payload)
+            if self._notifications is not None:
+                await self._notify_task_event(project_id, kind, payload)
 
         await self._after_commit(_emit)
+
+    async def _notify_task_event(
+        self, project_id: str, kind: str, payload: dict
+    ) -> None:
+        """Fire the audience-scoped task notification (tsk-76z7rt), best-effort.
+
+        Resolves the task title from the row the mutation already committed,
+        then delegates to ``task_notify.notify_task_event``, which posts the
+        event's webhook once and writes one bell row per audience member (owner
+        + admins) only when an agent did it. The OS frame carries no title (S2),
+        so the title is read here rather than from the event.
+        """
+        from tinyagentos.projects.task_notify import notify_task_event
+
+        try:
+            task_id = payload.get("id") or payload.get("task_id") or ""
+            title = ""
+            if task_id:
+                task = await self.get_task(task_id)
+                if task is not None:
+                    title = task.get("title") or ""
+            await notify_task_event(
+                self._notifications, kind=kind, payload=payload,
+                project_id=project_id, title=title,
+                label_state=self._label_state, groups=self._task_notify_groups,
+            )
+        except Exception:
+            logger.warning("task notification preparation failed for %s", kind, exc_info=True)
 
     async def _publish_os_event(
         self, project_id: str, kind: str, payload: dict

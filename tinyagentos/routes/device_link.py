@@ -100,6 +100,8 @@ async def receive_notification_state(request: Request):
     origin_did = str(payload.get("origin_did") or "")
     origin_id = str(payload.get("origin_id") or "")
     state = str(payload.get("state") or "")
+    rev = payload.get("rev")  # which version of a counted-up entry was read
+    rev = rev if isinstance(rev, int) else None
     if not origin_did or not origin_id or state not in ("read", "dismissed", "answered"):
         return JSONResponse({"error": "invalid_state_payload"}, status_code=400)
     # The peer may report state back for an item originated by THIS controller,
@@ -115,6 +117,7 @@ async def receive_notification_state(request: Request):
         origin_did=origin_did,
         origin_id=origin_id,
         state=state,
+        rev=rev,
         user_id=peer["local_user_id"],
         local_did=store.device_id,
         auth_requests=getattr(request.app.state, "auth_requests", None),
@@ -128,6 +131,7 @@ async def receive_notification_state(request: Request):
             origin_did=origin_did,
             origin_id=origin_id,
             state=applied_state,
+            rev=rev,
             user_id=peer["local_user_id"],
             exclude_peer_did=peer["peer_did"],
         )

@@ -51,6 +51,7 @@ export function MobileSplitView({
   const [isMobile, setIsMobile] = useState(
     () => typeof window !== "undefined" && window.innerWidth < breakpoint,
   );
+  const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -60,6 +61,29 @@ export function MobileSplitView({
     mql.addEventListener("change", update);
     return () => mql.removeEventListener("change", update);
   }, [breakpoint]);
+
+  const showingDetail = selectedId !== null;
+
+  // Before the desktop return below: the number of hooks must not change when
+  // the window crosses the breakpoint.
+  // The slider track is twice the viewport width with overflow:hidden on the
+  // outer container. When focus moves into a pane that's currently translated
+  // off-screen (e.g. an auto-selected detail view that mounts before the
+  // transform settles), the browser scrolls the outer container to bring the
+  // focused element into view — even with overflow:hidden, scrollLeft can be
+  // moved programmatically. That layers on top of the translateX, doubling
+  // the offset and pushing the active pane off-screen entirely. Reset
+  // scrollLeft to 0 whenever it drifts.
+  useEffect(() => {
+    const node = containerRef.current;
+    if (!node) return;
+    const reset = () => {
+      if (node.scrollLeft !== 0) node.scrollLeft = 0;
+    };
+    reset();
+    node.addEventListener("scroll", reset, { passive: true });
+    return () => node.removeEventListener("scroll", reset);
+  }, [showingDetail, isMobile]);
 
   // Desktop: traditional side-by-side layout.
   // flex-1 + min-w-0 so the split view fills its flex-container parent —
@@ -94,28 +118,6 @@ export function MobileSplitView({
   }
 
   // Mobile: single-pane with slide transition
-  const showingDetail = selectedId !== null;
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  // The slider track is twice the viewport width with overflow:hidden on the
-  // outer container. When focus moves into a pane that's currently translated
-  // off-screen (e.g. an auto-selected detail view that mounts before the
-  // transform settles), the browser scrolls the outer container to bring the
-  // focused element into view — even with overflow:hidden, scrollLeft can be
-  // moved programmatically. That layers on top of the translateX, doubling
-  // the offset and pushing the active pane off-screen entirely. Reset
-  // scrollLeft to 0 whenever it drifts.
-  useEffect(() => {
-    const node = containerRef.current;
-    if (!node) return;
-    const reset = () => {
-      if (node.scrollLeft !== 0) node.scrollLeft = 0;
-    };
-    reset();
-    node.addEventListener("scroll", reset, { passive: true });
-    return () => node.removeEventListener("scroll", reset);
-  }, [showingDetail]);
-
   return (
     <div ref={containerRef} data-testid="mobile-split-view" style={{ position: "relative", height: "100%", width: "100%", overflow: "hidden" }}>
       {/* Slider track — two panes each 100%, translated by view state */}

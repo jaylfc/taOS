@@ -24,7 +24,7 @@ from tinyagentos.agent_restore_kept import (
     _safe_archive_base,
     check_kept_container,
     current_container,
-    finish_kept,
+    finish_restore,
     lifecycle_lock,
 )
 from tinyagentos.config import release_agent_slug, reserve_agent_slug, save_config_locked
@@ -42,13 +42,10 @@ async def restore_archived(request: Request, archive_id: str):
 
 
 async def _restore_archived(request: Request, archive_id: str):
-    import json as _json
-
     from tinyagentos.containers import (
         rename_container,
         set_env,
         snapshot_restore,
-        start_container,
     )
 
     config = request.app.state.config
@@ -92,9 +89,6 @@ async def _restore_archived(request: Request, archive_id: str):
         return JSONResponse({"error": "Could not resolve restore slug"}, status_code=500)
 
     try:
-        data_dir = request.app.state.data_dir
-        archive_base = _safe_archive_base(data_dir, entry)
-
         # 1) Restore snapshot. Container must be stopped (archive left it
         #    stopped). A kept container is only checked: it IS the archive.
         if kept_container:
@@ -189,8 +183,14 @@ async def _restore_archived(request: Request, archive_id: str):
             ]
             try:
                 new_key = await llm_proxy.create_agent_key(final_slug, models=restore_models or None)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - answered below
+                logger.warning("restore: no new model key for %s: %s", final_slug, exc)
+            if new_key is None:
+                # Its old key is revoked: without a new one it could never answer.
+                return await undo.fail(
+                    "restore failed: no new model key could be made. The agent is "
+                    "still among the removed ones; try again."
+                )
 
         # 5) Give the stopped container the new key. Before the save: from then
         #    on nobody repeats this restore, and a container that still had the
@@ -204,10 +204,8 @@ async def _restore_archived(request: Request, archive_id: str):
                     if not env_result.get("success"):
                         raise RuntimeError(env_result.get("output") or env_result.get("note") or "unknown error")
             except Exception as exc:  # noqa: BLE001
-                logger.warning("restore: env key update failed for %s: %s", target_container, exc)
-                warnings.append(
-                    "The agent could not be given its new model key and may not "
-                    f"answer. Remove and restore it again: {exc}"
+                return await undo.fail(
+                    f"restore failed: the container did not take its new model key: {exc}"
                 )
 
         # 8) Move config entry from archived_agents back to agents BEFORE
@@ -222,12 +220,13 @@ async def _restore_archived(request: Request, archive_id: str):
         restored["status"] = "failed" if was_failed else "stopped"
         restored["host"] = ""
         restored.pop(RESTORE_UNFINISHED, None)
-        if kept_container:
-            restored[RESTORE_UNFINISHED] = {
-                "archive_id": archive_id,
-                "container_name": target_container,
-                "autostart_before": entry.get("autostart_before"),
-            }
+        restored[RESTORE_UNFINISHED] = {
+            "archive_id": archive_id,
+            "container_name": target_container,
+            "archive_dir": entry.get("archive_dir"),
+            "kept_container": kept_container,
+            "autostart_before": entry.get("autostart_before"),
+        }
         if new_key is not None:
             restored["llm_key"] = new_key
 
@@ -242,64 +241,12 @@ async def _restore_archived(request: Request, archive_id: str):
                 config.archived_agents.append(entry)
             return await undo.fail(f"restore failed: config save failed: {exc}")
 
-        # 8b) Only now does a kept container give up its marks and get its
-        #     autostart back. Interrupted before the save, it is still a
-        #     complete archive and Restore can be run again; interrupted after
-        #     it, the record on the agent is finished at the next start.
-        if kept_container and (left := await finish_kept(config, restored, target_container)):
+        # 8b) The rest belongs to a live agent: the marks come off, the container
+        #     starts, the chat comes back. Interrupted before the save, the
+        #     entry is still a complete archive and Restore can be run again;
+        #     interrupted after it, the next start of taOS does the rest.
+        if left := await finish_restore(request.app.state, config, restored, target_container):
             warnings.append(left)
-
-        # 3) Start container.
-        if not was_failed:
-            try:
-                start_result = await start_container(target_container)
-                if not start_result.get("success"):
-                    logger.warning(
-                        "restore: start_container failed for %s: %s",
-                        target_container, start_result.get("output", ""),
-                    )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("restore: start_container failed for %s: %s", target_container, exc)
-
-        # 6) Re-import chat-export.jsonl from the archive path if present.
-        try:
-            if archive_base is not None:
-                chat_export_file = archive_base / "chat" / "chat-export.jsonl"
-                if chat_export_file.exists():
-                    msg_store = request.app.state.chat_messages
-                    imported = 0
-                    try:
-                        with chat_export_file.open("r", encoding="utf-8") as fh:
-                            for raw_line in fh:
-                                raw_line = raw_line.strip()
-                                if not raw_line:
-                                    continue
-                                try:
-                                    msg = _json.loads(raw_line)
-                                    await msg_store.ensure_message(msg)
-                                    imported += 1
-                                except Exception as line_exc:  # noqa: BLE001
-                                    logger.warning("restore: bad export line, skipping: %s", line_exc)
-                        logger.info("restore: re-imported %d messages from chat-export", imported)
-                    except Exception as exc:  # noqa: BLE001
-                        logger.warning("restore: chat-export read failed for %s: %s", final_slug, exc)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("restore: chat re-import outer failed: %s", exc)
-
-        # 7) Unflag all channels where archived_agent_id matches this archive entry.
-        agent_id_to_unflag = entry.get("id")
-        try:
-            ch_store = request.app.state.chat_channels
-            channel_id = original.get("chat_channel_id")
-            if channel_id:
-                await ch_store.set_settings(channel_id, {"archived": False})
-            all_channels = await ch_store.list_channels(archived=True)
-            for ch in all_channels:
-                ch_settings = ch.get("settings") or {}
-                if ch_settings.get("archived_agent_id") == agent_id_to_unflag:
-                    await ch_store.set_settings(ch["id"], {"archived": False})
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("restore: channel unflag failed: %s", exc)
 
         _deploy_tasks = getattr(request.app.state, "deploy_tasks", None)
         if _deploy_tasks is not None:

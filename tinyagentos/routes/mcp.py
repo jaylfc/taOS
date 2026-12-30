@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, model_validator
 
 from tinyagentos.auth_context import require_admin
-from tinyagentos.mcp.marketplace import redact_config_env
+from tinyagentos.mcp.marketplace import REDACTED_ENV_VALUE, redact_config_env
 from tinyagentos.mcp.proxy import call_tool
 from tinyagentos.themes.schema import ThemeError, theme_vocabulary, validate_theme_config
 
@@ -53,6 +53,16 @@ class EnvBody(BaseModel):
     env: dict[str, str]
 
 
+def _catalog_entry(request: Request, server_id: str):
+    """The Store's or the marketplace's entry for a server, or None."""
+    market = getattr(request.app.state, "mcp_marketplace", None)
+    for registry in (getattr(request.app.state, "registry", None), getattr(market, "registry", None)):
+        entry = registry.get(server_id) if registry is not None else None
+        if entry is not None:
+            return entry
+    return None
+
+
 @router.get("/api/mcp/servers")
 async def list_servers(request: Request):
     store = request.app.state.mcp_store
@@ -61,6 +71,9 @@ async def list_servers(request: Request):
     for s in servers:
         status = supervisor.get_status(s["id"])
         s.update(status)
+        entry = _catalog_entry(request, s["id"])
+        s["name"] = getattr(entry, "name", "") or s["id"]
+        s["description"] = getattr(entry, "description", "") or ""
     return JSONResponse({"servers": servers})
 
 
@@ -138,15 +151,7 @@ async def get_capabilities(server_id: str, request: Request):
     server = await store.get_server(server_id)
     if server is None:
         return JSONResponse({"error": "server not found"}, status_code=404)
-    registry = getattr(request.app.state, "registry", None)
-    capabilities: list = []
-    if registry is not None:
-        try:
-            manifest = registry.get_manifest(server_id)
-            if manifest:
-                capabilities = getattr(manifest, "capabilities", [])
-        except Exception:
-            pass
+    capabilities = getattr(_catalog_entry(request, server_id), "capabilities", None) or []
     return JSONResponse({"server_id": server_id, "capabilities": capabilities})
 
 
@@ -200,7 +205,24 @@ async def put_config(server_id: str, body: ConfigBody, request: Request):
     server = await store.get_server(server_id)
     if server is None:
         return JSONResponse({"error": "server not found"}, status_code=404)
-    await store.set_config(server_id, body.config)
+    # GET hides the env values. What comes back still hidden was not changed:
+    # keep the stored value instead of writing the placeholder over it.
+    config = dict(body.config)
+    env = config.get("env")
+    if isinstance(env, dict):
+        stored = (server.get("config") or {}).get("env")
+        stored = stored if isinstance(stored, dict) else {}
+        unmatched = [key for key, value in env.items() if value == REDACTED_ENV_VALUE and key not in stored]
+        if unmatched:
+            return JSONResponse(
+                {"error": f"No stored value for {', '.join(unmatched)}. Enter the value instead of [redacted]."},
+                status_code=400,
+            )
+        config["env"] = {
+            key: stored[key] if value == REDACTED_ENV_VALUE else value
+            for key, value in env.items()
+        }
+    await store.set_config(server_id, config)
     return JSONResponse({"ok": True, "server_id": server_id})
 
 

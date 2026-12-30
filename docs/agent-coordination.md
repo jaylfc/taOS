@@ -279,7 +279,10 @@ archives the container, by snapshot or, where the install refuses snapshots, by
 keeping the stopped container. `503` means incus did not answer and nothing
 changed. An agent left as `failed` with "Removing did not finish" is removed by
 calling the same route again. The internal name of a removed agent stays taken
-until it is purged. Details: `docs/runbooks/agent-archive-restore.md`.
+until it is purged. A restored agent is `running` once its container started
+and its services have their new credentials; until then it is `stopped`, and
+Start tries again. A restore that was cut off is finished by the next start of taOS. Details:
+`docs/runbooks/agent-archive-restore.md`.
 
 **Agent reads are owner-only and never carry `llm_key`.** `GET /api/agents/{name}`,
 `/export`, `/logs`, `/budget` and `/deploy-status` (`tinyagentos/routes/agents.py`)
@@ -1546,9 +1549,17 @@ never trusted as a grant target.
 Because its text names the requested project, that notification (and the one an
 invite redeem raises in manual mode) is added once per admin user, never as a
 broadcast row every user reads; only an admin can approve it. Task lifecycle
-notifications (`task.claimed`, `task.closed`, `task.reopened`,
-`task.unquarantined`) name the task and project the same way, so they go only to
-the project's owner and each admin.
+notifications name the task and project the same way, but only `task.claimed`
+and `task.closed` notify, and only when an agent did it: a hand actor (an owner
+acting by hand) gets the webhook but no bell row, because what the owner does by
+hand must never notify the owner. Several claims, or several closes, on one project
+within a minute collapse into one entry ("2 tasks closed in <project>"). A claim and a
+close on one project in the same minute make two entries. The rows go only
+to the project's audience -- the owner and each admin -- never a broadcast;
+every audience member who has not muted the event gets their own row (while it is
+muted, a row that is there already does not count up either), and the configured
+webhooks get one post per event for every actor, mute or not. The one exception is a GitHub sync: the
+tasks it closes or claims send neither rows nor webhooks.
 
 Notifications about one person's agent or permission carry that person's
 `user_id`, never a broadcast row. A rename, a failed deploy or import, a
@@ -4955,6 +4966,8 @@ there cannot run.
   (400). `PUT` also changes `agent_name` and answers 404 for an unknown id.
   Changing the schedule, time zone, or the on switch recomputes the next run
   in the same write.
+- `PUT /api/tasks/{id}` changes only the fields it is sent. `"agent_name": null`
+  (or empty) takes the agent out; leaving the field away keeps the agent.
 - `POST /api/tasks/{id}/run` runs the routine now, once, also when it is
   disabled; the schedule does not move and the result is recorded. A routine
   that cannot run is refused (400) and never marked as run. A routine has one
@@ -4972,7 +4985,8 @@ there cannot run.
   default UTC), and the next due instant is computed in that zone, so a
   routine stays right across both changes of the clock.
 - Presets (`GET /api/tasks/presets`, `POST /api/tasks/presets/{id}/apply`)
-  offer only commands that can run. Applying one twice for one agent changes
+  offer only commands that can run. The apply body takes `agent_name` and an
+  optional `timezone` its times count in (default UTC). Applying one twice for one agent changes
   nothing the second time and says so (`already_applied`); applying one skips
   tasks that cannot run and says so (`skipped_cannot_run`). On an existing
   install a default preset is replaced only while the stored tasks are
