@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { DecisionsApp } from "./DecisionsApp";
+import { openScopeRequest } from "./decisions/openScopeRequest.test-helper";
 import { useDecisionEventsStore } from "@/stores/decision-events-store";
 import { useOsEvents, resetOsEventsState } from "@/hooks/use-os-events";
 import type { MessageEvent } from "@testing-library/react";
@@ -332,8 +333,7 @@ describe("DecisionsApp", () => {
     render(<DecisionsApp windowId="w1" />);
     await flush();
 
-    const row = await waitFor(() => screen.getByRole("button", { name: /owl@lab/i }));
-    fireEvent.click(row);
+    fireEvent.click(await screen.findByRole("button", { name: /owl@lab/i }));
     await waitFor(() => expect(screen.getAllByText(/access request/i).length).toBeGreaterThan(0));
 
     // Allow stays disabled until the scope vocabulary is in hand.
@@ -386,8 +386,7 @@ describe("DecisionsApp", () => {
       render(<DecisionsApp windowId="w1" />);
       await flush();
 
-      fireEvent.click(await screen.findByRole("button", { name: /taos-dev/i }));
-      const region = await screen.findByRole("region", { name: /scope request/i });
+      const region = await openScopeRequest();
       expect(within(region).getByText(LIVE_CID)).toBeTruthy();
       expect(within(region).getByText(/raise decisions for Jay/)).toBeTruthy();
       expect(within(region).getByText("2h ago")).toBeTruthy();
@@ -417,8 +416,7 @@ describe("DecisionsApp", () => {
       render(<DecisionsApp windowId="w1" />);
       await flush();
 
-      fireEvent.click(await screen.findByRole("button", { name: /taos-dev/i }));
-      const region = await screen.findByRole("region", { name: /scope request/i });
+      const region = await openScopeRequest();
       expect(within(region).getByText(/requested project/i)).toBeTruthy();
       expect(await within(region).findByText(/grants OS-wide \(all projects\)/i)).toBeTruthy();
 
@@ -446,8 +444,7 @@ describe("DecisionsApp", () => {
       render(<DecisionsApp windowId="w1" />);
       await flush();
 
-      fireEvent.click(await screen.findByRole("button", { name: /taos-dev/i }));
-      const region = await screen.findByRole("region", { name: /scope request/i });
+      const region = await openScopeRequest();
       expect(within(region).getByText(LIVE_CID)).toBeTruthy();
     });
 
@@ -457,8 +454,7 @@ describe("DecisionsApp", () => {
       render(<DecisionsApp windowId="w1" />);
       await flush();
 
-      fireEvent.click(await screen.findByRole("button", { name: /taos-dev/i }));
-      const region = await screen.findByRole("region", { name: /scope request/i });
+      const region = await openScopeRequest();
       fireEvent.click(within(region).getByRole("button", { name: /^deny/i }));
       expect(
         within(region).getByLabelText(/reason for denying/i).getAttribute("maxlength"),
@@ -478,8 +474,7 @@ describe("DecisionsApp", () => {
       render(<DecisionsApp windowId="w1" />);
       await flush();
 
-      fireEvent.click(await screen.findByRole("button", { name: /taos-dev/i }));
-      const region = await screen.findByRole("region", { name: /scope request/i });
+      const region = await openScopeRequest();
       fireEvent.click(within(region).getByRole("checkbox", { name: /grant decisions_write/i }));
       const allow = within(region).getByRole("button", { name: /allow/i });
       await waitFor(() => expect(allow).not.toBeDisabled());
@@ -510,8 +505,7 @@ describe("DecisionsApp", () => {
       render(<DecisionsApp windowId="w1" />);
       await flush();
 
-      fireEvent.click(await screen.findByRole("button", { name: /taos-dev/i }));
-      const region = await screen.findByRole("region", { name: /scope request/i });
+      const region = await openScopeRequest();
       fireEvent.click(within(region).getByRole("checkbox", { name: /grant decisions_read/i }));
       fireEvent.click(within(region).getByRole("checkbox", { name: /grant decisions_write/i }));
       await flush();
@@ -531,8 +525,7 @@ describe("DecisionsApp", () => {
       render(<DecisionsApp windowId="w1" />);
       await flush();
 
-      fireEvent.click(await screen.findByRole("button", { name: /taos-dev/i }));
-      const region = await screen.findByRole("region", { name: /scope request/i });
+      const region = await openScopeRequest();
       fireEvent.click(within(region).getByRole("button", { name: /^deny/i }));
       // Deny is a two-step action here: nothing is posted until a reason is given.
       expect(
