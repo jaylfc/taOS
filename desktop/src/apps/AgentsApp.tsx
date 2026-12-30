@@ -15,7 +15,7 @@ import { ImportWizard } from "./agents/ImportWizard";
 import { agentMenu, type AgentActions } from "./agents/agent-menu";
 import { useAgentsData } from "./agents/use-agents-data";
 import { useAgentActions } from "./agents/use-agent-actions";
-import { openFirstChat } from "@/components/onboarding/first-chat";
+import { messageGuest } from "./agents/message-guest";
 import { QUIET_TEXT } from "./agents/look";
 
 type View =
@@ -91,7 +91,7 @@ export function AgentsApp({ windowId: _windowId }: { windowId: string }) {
         onTaos={() => setView({ kind: "taos" })}
         actions={actions}
         busy={act.busyAgents}
-        onMessageGuest={(name) => openFirstChat(name, [])}
+        onMessageGuest={(name) => void messageGuest(name)}
       />
       {compact && none && <NoAgents onDeploy={() => setWizardOpen(true)} />}
     </AgentSide>

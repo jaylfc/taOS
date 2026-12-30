@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 vi.mock("@/hooks/use-is-mobile", () => ({ useIsMobile: vi.fn(() => false) }));
 vi.mock("@/lib/framework-api", () => ({ fetchLatestFrameworks: async () => ({}) }));
@@ -8,6 +8,7 @@ vi.mock("@/components/onboarding/first-chat", () => ({ openFirstChat: vi.fn() })
 
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { openFirstChat } from "@/components/onboarding/first-chat";
+import { useNotificationStore } from "@/stores/notification-store";
 import { AgentsApp } from "../AgentsApp";
 
 const json = (body: unknown, ok = true, status = 200) =>
@@ -37,8 +38,13 @@ const guest = {
   guest: true,
 };
 
-function serve(agents: unknown[]) {
-  const mock = vi.fn().mockImplementation((url: string) => {
+const dm = { id: "c1", type: "dm", members: ["user", "guest-ada"] };
+
+function serve(agents: unknown[], { channels = [dm] as unknown[], createOk = true } = {}) {
+  const mock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+    if (url === "/api/chat/channels") {
+      return init?.method === "POST" ? json({ id: "c2" }, createOk, createOk ? 200 : 500) : json({ channels });
+    }
     if (url === "/api/agents?include_guests=1") return json(agents);
     if (url === "/api/agents/archived") return json([]);
     if (url === "/auth/status") return json({ user: { id: "u1" } });
@@ -49,8 +55,12 @@ function serve(agents: unknown[]) {
   return mock;
 }
 
+const created = (mock: ReturnType<typeof serve>) =>
+  mock.mock.calls.filter(([, init]) => init?.method === "POST").map(([, init]) => JSON.parse(String(init.body)));
+
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
   vi.mocked(useIsMobile).mockReturnValue(false);
 });
@@ -66,14 +76,34 @@ describe("Agents app — outside agents", () => {
   });
 
   it("offers only Message for a guest and opens its chat", async () => {
-    serve([normal, guest]);
+    const asked = serve([normal, guest]);
     render(<AgentsApp windowId="t" />);
     const button = await screen.findByRole("button", { name: "Message guest-ada" });
     for (const action of ["Start", "Stop", "Restart", "Pause", "Remove", "Logs", "Settings"]) {
       expect(screen.queryByRole("button", { name: new RegExp(`${action}.*guest-ada|guest-ada.*${action}`) })).toBeNull();
     }
     fireEvent.click(button);
-    expect(openFirstChat).toHaveBeenCalledWith("guest-ada", []);
+    await waitFor(() => expect(openFirstChat).toHaveBeenCalledWith("guest-ada", []));
+    expect(created(asked)).toEqual([]);
+  });
+
+  it("makes the first chat with a guest once, also on a double press", async () => {
+    const asked = serve([normal, guest], { channels: [] });
+    render(<AgentsApp windowId="t" />);
+    const button = await screen.findByRole("button", { name: "Message guest-ada" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(openFirstChat).toHaveBeenCalledTimes(1));
+    expect(created(asked)).toEqual([expect.objectContaining({ type: "dm", members: ["user", "guest-ada"] })]);
+  });
+
+  it("says so when the chat cannot be made, and opens nothing", async () => {
+    serve([normal, guest], { channels: [], createOk: false });
+    const add = vi.spyOn(useNotificationStore.getState(), "addNotification");
+    render(<AgentsApp windowId="t" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Message guest-ada" }));
+    await waitFor(() => expect(add).toHaveBeenCalledWith(expect.objectContaining({ title: "Chat not opened", level: "error" })));
+    expect(openFirstChat).not.toHaveBeenCalled();
   });
 
   it("shows no Outside agents heading when there are no guests", async () => {
