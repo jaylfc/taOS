@@ -302,6 +302,33 @@ async def test_a_request_without_a_body_is_sent_without_one(proxied):
     assert resp.json()["body"] == "q=1"
 
 
+# --- an app that is still starting -------------------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reset", [False, True])
+@pytest.mark.parametrize("method", ["GET", "POST"])
+async def test_an_app_that_takes_the_connection_and_hangs_up_is_reported(proxied, reset, method):
+    client, _, _ = proxied
+
+    async def hang_up(reader, writer):
+        await reader.read(10)
+        if reset:
+            writer.transport.abort()
+        else:
+            writer.close()
+
+    server = await asyncio.start_server(hang_up, "127.0.0.1", 0)
+    store = client._transport.app.state.installed_apps
+    await store.update_runtime_location("svc", host="127.0.0.1", port=server.sockets[0].getsockname()[1])
+    try:
+        headers = {"Origin": "http://test"} if method == "POST" else {}
+        resp = await client.request(method, "/apps/svc/", headers=headers)
+    finally:
+        server.close()
+    assert resp.status_code == 502
+    assert "still starting" in resp.text
+
+
 # --- an app that stalls or breaks off after its headers ----------------------
 
 @pytest.mark.asyncio

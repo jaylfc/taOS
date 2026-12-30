@@ -280,7 +280,8 @@ async def service_proxy(app_id: str, path: str, request: Request):
             content=_stream_body() if has_body else None,
         )
         upstream_resp = await _http_client.send(req, stream=True, follow_redirects=False)
-    except httpx.ConnectError:
+    except (httpx.ConnectError, httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError):
+        # A container that is still starting takes the connection and hangs up.
         return _json_error(
             f"Cannot reach {app_id} at {loc['runtime_host']}:{loc['runtime_port']}. "
             "The service may be stopped or still starting.",
