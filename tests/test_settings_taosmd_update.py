@@ -13,13 +13,14 @@ The contract under test:
 """
 
 import contextlib
+import subprocess
 import types
 
 import httpx
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from tinyagentos.routes import settings as settings_mod
+from tinyagentos import memory_update as memory_update_mod
 from tinyagentos.routes.settings import (
     REQUIRED_TAOSMD_CAPABILITIES,
     _update_local_taosmd,
@@ -31,6 +32,17 @@ REAL_HEALTH_BODY = {
     "version": "0.4.0",
     "capabilities": sorted(REQUIRED_TAOSMD_CAPABILITIES | {"graph.v1", "tasks.v1"}),
 }
+
+
+def _commit(folder):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                    "commit", "--allow-empty", "-q", "-m", "a version"], cwd=folder, check=True)
+
+
+def _checkout(folder):
+    """A real checkout with one commit."""
+    subprocess.run(["git", "init", "-q", "-b", "master", str(folder)], check=True)
+    _commit(folder)
 
 
 class _FakeResp:
@@ -127,7 +139,7 @@ class TestUpdateLocalTaosmd:
     async def test_skips_when_dir_not_configured(self):
         req = _fake_request()
         report = await _update_local_taosmd(req)
-        assert report["skipped"] == "taosmd_dir not configured"
+        assert report["skipped"] == "There is no memory service on this machine. (taosmd_dir not configured)"
 
     @pytest.mark.asyncio
     async def test_errors_when_dir_is_not_a_git_checkout(self, tmp_path):
@@ -138,7 +150,7 @@ class TestUpdateLocalTaosmd:
     @pytest.mark.asyncio
     async def test_errors_when_restart_cmd_unset(self, tmp_path):
         """A pull the running service never loads is a silent half-update."""
-        (tmp_path / ".git").mkdir()
+        _checkout(tmp_path)
         req = _fake_request(taosmd_dir=str(tmp_path))
         report = await _update_local_taosmd(req)
         assert "taosmd_restart_cmd" in report["error"]
@@ -146,7 +158,7 @@ class TestUpdateLocalTaosmd:
     @pytest.mark.asyncio
     async def test_errors_named_on_unparseable_restart_cmd(self, tmp_path):
         """An unmatched quote must be a NAMED error before anything runs."""
-        (tmp_path / ".git").mkdir()
+        _checkout(tmp_path)
         req = _fake_request(taosmd_dir=str(tmp_path),
                             taosmd_restart_cmd="systemctl restart 'taosmd")
         report = await _update_local_taosmd(req)
@@ -154,7 +166,7 @@ class TestUpdateLocalTaosmd:
 
     @pytest.mark.asyncio
     async def test_errors_named_on_whitespace_restart_cmd(self, tmp_path):
-        (tmp_path / ".git").mkdir()
+        _checkout(tmp_path)
         req = _fake_request(taosmd_dir=str(tmp_path), taosmd_restart_cmd="  ")
         report = await _update_local_taosmd(req)
         # Whitespace-only strips to empty -> caught by the unset check.
@@ -162,31 +174,34 @@ class TestUpdateLocalTaosmd:
 
     @pytest.mark.asyncio
     async def test_errors_loudly_when_pull_fails(self, tmp_path):
-        (tmp_path / ".git").mkdir()
+        _checkout(tmp_path)
         req = _fake_request(taosmd_dir=str(tmp_path), taosmd_restart_cmd="true")
-        with patch.object(settings_mod, "_run_capture",
+        with patch.object(memory_update_mod, "_run_capture",
                           new=AsyncMock(return_value=(1, "fatal: not fast-forward"))):
             report = await _update_local_taosmd(req)
         assert "git pull failed" in report["error"]
 
     @pytest.mark.asyncio
     async def test_announces_before_restart_and_reports(self, tmp_path):
-        (tmp_path / ".git").mkdir()
+        _checkout(tmp_path)
         req = _fake_request(taosmd_dir=str(tmp_path),
-                            taosmd_restart_cmd="systemctl restart taosmd")
+                            taosmd_restart_cmd="systemctl restart taosmd",
+                            resp=_FakeResp(200, "application/json", REAL_HEALTH_BODY))
         calls = []
 
         async def _fake_run(cmd, cwd=None, timeout=None, env=None, helpers_too=False):
             calls.append(list(cmd))
+            if cmd[:2] == ["git", "pull"]:
+                _commit(tmp_path)   # the pull brings a new version
             return 0, "ok"
 
-        async def _fake_announce(text):
+        async def _fake_announce():
             calls.append(["ANNOUNCE"])
             return True
 
         with (
-            patch.object(settings_mod, "_run_capture", new=_fake_run),
-            patch.object(settings_mod, "_announce_taosmd_restart", new=_fake_announce),
+            patch.object(memory_update_mod, "_run_capture", new=_fake_run),
+            patch.object(memory_update_mod, "_announce_restart", new=_fake_announce),
         ):
             report = await _update_local_taosmd(req)
 
@@ -208,13 +223,26 @@ def _update_route_patches():
     async def _fake_restart(_app_state):
         return None
 
+    seen = set()
+
+    async def _fake_git_run(cwd, *args, **kwargs):
+        if args and args[0] == "rev-parse":
+            digit = "1" if str(cwd) in seen else "0"   # another version after the pull
+            seen.add(str(cwd))
+            return 0, digit * 40
+        return 0, ""
+
     return (
         patch(
             "tinyagentos.routes.settings.asyncio.create_subprocess_exec",
             return_value=fake_proc,
         ),
         patch(
-            "tinyagentos.routes.settings._run_capture",
+            "tinyagentos.cluster_update.git.run",
+            new=_fake_git_run,
+        ),
+        patch(
+            "tinyagentos.memory_update._run_capture",
             new=AsyncMock(return_value=(0, "ok")),
         ),
         patch(
@@ -226,11 +254,11 @@ def _update_route_patches():
         patch("tinyagentos.routes.system._do_restart", new=_fake_restart),
         patch("tinyagentos.routes.settings.write_pending_restart"),
         patch(
-            "tinyagentos.routes.settings._announce_taosmd_restart",
+            "tinyagentos.memory_update._announce_restart",
             new=AsyncMock(return_value=True),
         ),
-        patch.object(settings_mod, "_TAOSMD_VERIFY_RETRIES", 1),
-        patch.object(settings_mod, "_TAOSMD_VERIFY_DELAY", 0),
+        patch("tinyagentos.memory_health._VERIFY_RETRIES", 1),
+        patch("tinyagentos.memory_health._VERIFY_DELAY", 0),
         # Mock preflight check to pass for taOSmd contract tests
         patch(
             "tinyagentos.update_preflight.check_preflight",
@@ -246,7 +274,7 @@ class TestApplyUpdateTaosmdContract:
     ):
         """The update must FAIL (500, named reason) when the restarted taOSmd
         answers with the SPA catch-all shape instead of real health JSON."""
-        (tmp_path / ".git").mkdir()
+        _checkout(tmp_path)
         app.state.config.taosmd_dir = str(tmp_path)
         app.state.config.taosmd_restart_cmd = "systemctl restart taosmd"
         real_http_client = app.state.http_client
@@ -271,7 +299,7 @@ class TestApplyUpdateTaosmdContract:
     async def test_update_succeeds_and_reports_taosmd_updated(
         self, client, app, tmp_path
     ):
-        (tmp_path / ".git").mkdir()
+        _checkout(tmp_path)
         app.state.config.taosmd_dir = str(tmp_path)
         app.state.config.taosmd_restart_cmd = "systemctl restart taosmd"
         real_http_client = app.state.http_client
@@ -331,4 +359,4 @@ class TestApplyUpdateTaosmdContract:
         assert resp.status_code == 200
         data = resp.json()
         assert data["status"] == "restarting"
-        assert data["taosmd"] == {"skipped": "taosmd_dir not configured"}
+        assert data["taosmd"] == {"skipped": "There is no memory service on this machine. (taosmd_dir not configured)"}

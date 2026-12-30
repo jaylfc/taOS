@@ -40,6 +40,17 @@ def _app(**config):
     app.state.config.taosmd_dir = config.get("taosmd_dir", "")
     app.state.config.taosmd_restart_cmd = config.get("taosmd_restart_cmd", "")
     app.state.config.memory_url = "http://127.0.0.1:30999"
+    class _FakeResp:
+        status_code = 200
+        headers = {"content-type": "application/json"}
+        def json(self):
+            return {"status": "ok", "capabilities": sorted(__import__("tinyagentos.routes.settings", fromlist=["REQUIRED_TAOSMD_CAPABILITIES"]).REQUIRED_TAOSMD_CAPABILITIES), "commit": None}
+
+    class _FakeClient:
+        async def get(self, url, **kw):
+            return _FakeResp()
+
+    app.state.http_client = _FakeClient()
     return app
 
 
@@ -82,13 +93,13 @@ async def test_taosmd_gets_its_exact_commit_too(repo_at, tmp_path, monkeypatch):
     wanted = await apply.memory_target(app.state.config)
     assert wanted == memory.target
     memory.commit("newer taOSmd")
-    monkeypatch.setattr(settings, "_announce_taosmd_restart", AsyncMock(return_value=True))
+    monkeypatch.setattr("tinyagentos.memory_update._announce_restart", AsyncMock(return_value=True))
     real = settings._run_capture
 
     async def only_git(argv, **kw):
         return await real(argv, **kw) if argv[0] == "git" else (0, "")
 
-    monkeypatch.setattr(settings, "_run_capture", only_git)
+    monkeypatch.setattr("tinyagentos.memory_update._run_capture", only_git)
     report = await settings._update_local_taosmd(SimpleNamespace(app=app), wanted)
     assert "error" not in report, report
     assert memory.head() == wanted

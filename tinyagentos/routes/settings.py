@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import io
 import ipaddress
 import logging
@@ -23,7 +22,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from tinyagentos.auto_update import PREF_NAMESPACE, is_valid_branch_name, resolve_tracked_branch
-from tinyagentos.cluster_update.git import end, fetch_branch, turn
+from tinyagentos.cluster_update.git import fetch_branch
 from tinyagentos.config import save_config_locked, validate_config
 from tinyagentos.config_from_mapping import app_config_from_mapping
 from tinyagentos.data_snapshot import snapshot_data_dir
@@ -32,6 +31,7 @@ from tinyagentos.launchd_migration import apply_launchd_migration
 from tinyagentos.middleware.upload_body_limit import register_upload_cap
 from tinyagentos.providers.priority import adopt_backends
 from tinyagentos.restart_orchestrator import write_pending_restart
+from tinyagentos.run_command import run_capture as _run_capture
 from tinyagentos.safe_archive import ArchiveError, extract_tar_safely, open_tar_gz
 from tinyagentos.update_runner import UNREACHABLE, not_offered, switch_to_branch
 
@@ -59,72 +59,6 @@ async def _require_admin_or_local_token(request: Request) -> None:
 
 
 router = APIRouter(dependencies=[Depends(_require_admin_or_local_token)])
-
-
-async def _run_capture(
-    cmd: list[str],
-    cwd: str | None = None,
-    timeout: float | None = 600.0,
-    env: dict[str, str] | None = None,
-    helpers_too: bool = False,
-) -> tuple[int, str]:
-    """Run a subprocess capturing combined stdout+stderr, with timeout.
-
-    Wraps ``asyncio.create_subprocess_exec`` so callers don't have to plumb
-    the PIPE/communicate dance themselves.
-
-    Parameters
-    ----------
-    cmd:
-        Command list (no shell — argv-style).
-    cwd:
-        Working directory.
-    timeout:
-        Wall-clock seconds. Default 10 minutes — long enough for pip
-        wheels on a Pi but short enough to fail loud rather than hang
-        the user's session indefinitely (issue #327).  Pass ``None`` to
-        disable the timeout (rare; only for trusted long-running calls).
-
-    Returns
-    -------
-    tuple[int, str]
-        ``(returncode, combined_output)``.  On timeout, returncode is
-        ``-1`` and the output ends with a clear ``[TIMEOUT after Ns]``
-        marker so callers can include it in the error surface.
-    env:
-        Optional environment mapping for the child process. ``None`` (the
-        default) inherits the parent environment unchanged; callers that
-        need an override (e.g. uv's ``HOME``) pass a full env dict.
-    helpers_too:
-        Also end what the command started, on a timeout and when the caller is
-        cancelled. For a command that holds a checkout's turn.
-    """
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-        cwd=cwd,
-        env=env,
-        start_new_session=helpers_too,
-    )
-    try:
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-        return proc.returncode or 0, out.decode() if out else ""
-    except asyncio.TimeoutError:
-        if helpers_too:
-            await end(proc)
-        else:
-            # Bounded: on some kernels the transport holds a pipe open after
-            # SIGKILL and wait() stays pending (#323/#327).
-            with contextlib.suppress(Exception):
-                proc.kill()
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(proc.wait(), timeout=2.0)
-        return -1, f"[TIMEOUT after {timeout}s] cmd: {' '.join(cmd[:3])}..."
-    except asyncio.CancelledError:
-        if helpers_too:
-            await end(proc)
-        raise
 
 
 class ConfigUpdate(BaseModel):
@@ -1084,131 +1018,24 @@ async def _stash_local_source_changes(project_dir) -> bool:
     return True
 
 
-# Core capability identifiers every healthy taOSmd /health has served since the
-# capabilities field existed. Deliberately a SUBSET: newer servers add
-# capabilities, and the check must not fail on additions.
-REQUIRED_TAOSMD_CAPABILITIES = frozenset({"a2a.v1", "collections.v1", "search.v1"})
+from tinyagentos import memory_health, memory_update
 
-# Post-restart verification pacing. Module constants so tests can collapse the
-# wait instead of patching sleep.
-_TAOSMD_VERIFY_RETRIES = 10
-_TAOSMD_VERIFY_DELAY = 2.0
+REQUIRED_TAOSMD_CAPABILITIES = memory_health.REQUIRED_TAOSMD_CAPABILITIES
 
 
 async def _verify_taosmd_running(request: Request) -> str | None:
-    """Verify the RUNNING taOSmd answers a real /health, or say why not.
-
-    Returns None on success, else a human-readable failure reason. Asserts in
-    order: (a) HTTP 200 whose Content-Type is application/json — a text/html
-    200 is the SPA catch-all answering the wrong port and MUST fail; (b) the
-    core capability identifiers are present in the body. Never status alone.
-    """
-    url = request.app.state.config.memory_url
-    try:
-        client = request.app.state.http_client
-        resp = await client.get(
-            f"{url}/health", timeout=httpx.Timeout(5.0, connect=3.0)
-        )
-    except (httpx.RequestError, httpx.InvalidURL) as exc:
-        return f"taOSmd /health unreachable at {url}: {exc}"
-    if resp.status_code != 200:
-        return f"taOSmd /health returned HTTP {resp.status_code} (expected 200)"
-    content_type = resp.headers.get("content-type", "")
-    if not content_type.startswith("application/json"):
-        return (
-            f"taOSmd /health Content-Type is {content_type or 'missing'!r}, not "
-            "application/json — a text/html 200 means the SPA catch-all "
-            "answered, not the memory service"
-        )
-    try:
-        body = resp.json()
-    except ValueError:
-        return "taOSmd /health claimed application/json but the body does not parse"
-    caps = body.get("capabilities") if isinstance(body, dict) else None
-    if not isinstance(caps, list):
-        return "taOSmd /health body has no capabilities list"
-    if not all(isinstance(c, str) for c in caps):
-        return "taOSmd /health capabilities list contains non-string entries"
-    missing = REQUIRED_TAOSMD_CAPABILITIES - set(caps)
-    if missing:
-        return f"taOSmd /health is missing capability identifiers: {sorted(missing)}"
-    return None
+    """Verify the RUNNING taOSmd answers a real /health, or say why not."""
+    return await memory_health.verify_taosmd_running(request)
 
 
 async def _announce_taosmd_restart(text: str) -> bool:
-    """Post a system notice to the A2A bus BEFORE its process restarts.
-
-    A bus restart drops every SSE subscriber; without this notice the agent
-    leads diagnose a phantom outage. Best-effort: an already-down bus must not
-    block the update — there is nobody connected left to warn.
-    """
-    from tinyagentos.routes.a2a_bus import _bus_url
-
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.post(
-                f"{_bus_url()}/a2a/send",
-                json={"from": "system", "thread": "build", "body": text},
-            )
-            resp.raise_for_status()
-        return True
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("taOSmd restart announcement failed: %s", exc)
-        return False
+    """Post a system notice to the A2A bus BEFORE its process restarts."""
+    return await memory_update.announce_taosmd_restart(text)
 
 
 async def _update_local_taosmd(request: Request, commit: str | None = None) -> dict:
-    """Bring a locally-hosted taOSmd checkout to latest and restart its service.
-
-    Returns a report dict the update response carries verbatim:
-      {"skipped": <why>}    — legal no-op (remote taOSmd, or hooks unset)
-      {"updated": True, "output": ..., "announced": bool, "restarted": True}
-      {"error": <why>}      — hard failure; the caller must fail the update
-    """
-    import shlex
-
-    config = request.app.state.config
-    if not _is_local_url(config.memory_url):
-        return {"skipped": "memory_url is not local; update taOSmd on its own host"}
-    taosmd_dir = (config.taosmd_dir or "").strip()
-    if not taosmd_dir:
-        return {"skipped": "taosmd_dir not configured"}
-    if not (Path(taosmd_dir) / ".git").exists():
-        return {"error": f"taosmd_dir {taosmd_dir!r} is not a git checkout"}
-    restart_cmd = (config.taosmd_restart_cmd or "").strip()
-    if not restart_cmd:
-        # A configured checkout without a restart command would pull code the
-        # running service never loads — a silent half-update, worse than none.
-        return {
-            "error": "taosmd_dir is set but taosmd_restart_cmd is not; refusing "
-            "a pull the running service would never load"
-        }
-    try:
-        restart_argv = shlex.split(restart_cmd)
-    except ValueError as exc:
-        return {"error": f"taosmd_restart_cmd is not parseable shell syntax: {exc}"}
-    if not restart_argv:
-        return {"error": "taosmd_restart_cmd parses to an empty command"}
-    pull = ["git", "pull", "--ff-only"]
-    if commit:   # the caller fetched it already, when it fixed the version
-        pull = ["git", "merge", "--ff-only", commit]
-    async with turn(taosmd_dir):  # a pull fetches too
-        rc, out = await _run_capture(pull, cwd=taosmd_dir, helpers_too=True)
-    if rc != 0:
-        return {"error": f"taOSmd git pull failed: {out.strip()[-1500:]}"}
-    announced = await _announce_taosmd_restart(
-        "SYSTEM: taOSmd updating to latest via Settings-update; the A2A bus "
-        "restarts momentarily and SSE subscribers must reconnect."
-    )
-    rc, restart_out = await _run_capture(restart_argv, cwd=taosmd_dir, timeout=120.0)
-    if rc != 0:
-        return {"error": f"taOSmd restart command failed (rc {rc}): {restart_out.strip()[-1500:]}"}
-    return {
-        "updated": True,
-        "output": out.strip()[-1500:],
-        "announced": announced,
-        "restarted": True,
-    }
+    """Bring a locally-hosted taOSmd checkout to latest and restart its service."""
+    return await memory_update.update_local_taosmd(request, commit)
 
 
 async def _run_maintenance_after_update(request: Request) -> dict:
@@ -1616,38 +1443,19 @@ async def run_update(request, *, commit: str | None = None, taosmd_commit: str |
             status_code=500,
         )
 
-    # Bring a locally-hosted taOSmd to latest in the SAME action (tsk-jjkukj):
-    # two components, one deploy route, one place to look when it fails. A
-    # skip (remote taOSmd, hooks unset) is reported, never silent; a failure
-    # fails the update loudly — a silent half-update is worse than no update.
+    # Bring a locally-hosted taOSmd to latest in the SAME action.
+    # A skip is reported; a failure fails the update loudly. The update module
+    # handles restart/verification/rollback and notifications itself.
     taosmd_report = await _update_local_taosmd(request, taosmd_commit)
     if "error" in taosmd_report:
         return JSONResponse(
             {
                 "error": f"taOSmd update FAILED — update aborted: {taosmd_report['error']}",
                 "git_output": output.strip(),
+                "taosmd": taosmd_report,
             },
             status_code=500,
         )
-    if taosmd_report.get("updated"):
-        # Verify the RUNNING server came back serving real JSON with the core
-        # capability identifiers — never trust the restart exit status alone.
-        verify_reason = None
-        for attempt in range(_TAOSMD_VERIFY_RETRIES):
-            verify_reason = await _verify_taosmd_running(request)
-            if verify_reason is None:
-                break
-            if attempt < _TAOSMD_VERIFY_RETRIES - 1:
-                await asyncio.sleep(_TAOSMD_VERIFY_DELAY)
-        if verify_reason is not None:
-            return JSONResponse(
-                {
-                    "error": f"taOSmd update verification FAILED: {verify_reason}",
-                    "git_output": output.strip(),
-                    "taosmd": taosmd_report,
-                },
-                status_code=500,
-            )
 
     # Apply any signed maintenance steps this update ships (qmd upgrade, ...) through
     # the root runner. A failure never fails the update: it is reported and

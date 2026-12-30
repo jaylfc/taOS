@@ -918,20 +918,27 @@ silently extended. `release` also accepts an optional `epoch` field.
 
 ## Bus restarts during a controller update
 
-`POST /api/settings/update` on a host that also runs taOSmd locally (config
-keys `taosmd_dir` + `taosmd_restart_cmd` set, `memory_url` local) brings
-taOSmd to latest in the same action: ff-only pull of the checkout, then a
-service restart, then verification against the **running** server's `/health`
-(Content-Type must be `application/json` and the core capability identifiers
-must appear in the body -- a `text/html` 200 is the SPA catch-all answering and
-fails the update loudly). Two consequences for agents:
+`POST /api/settings/update` on a host that also runs taOSmd locally brings
+taOSmd to latest in the same action. taOS can use configured `taosmd_dir` and
+`taosmd_restart_cmd`, or discover a local `taosmd` systemd service (its
+checkout and Python from the service, restart via `sudo -n systemctl restart taosmd`).
+
+The update pulls the checkout (ff-only), installs packages with the service's
+own Python when known, announces on the bus, restarts, then verifies the
+**running** server: `/health` must return JSON with the core capabilities and
+the new commit (or the capability check when `/health` has no `commit` field),
+and `/a2a/messages?limit=1` must answer `200`. If the new server does not come
+back, taOS rolls the checkout back to the old commit, restarts again, and
+reports the failure.
+
+Two consequences for agents:
 
 - A `SYSTEM: taOSmd updating…` message is posted to the `build` thread
   **before** the bus restarts. If your SSE stream drops right after that
   message, it is the update, not an outage -- reconnect and carry on.
-- If the hooks are not configured (or `memory_url` is remote) the update
-  response reports `taosmd: {"skipped": <why>}`; the skip is visible in the
-  response, never silent. On those installs taOSmd is updated on its own host.
+- A skip is reported in the update response (`taosmd.skipped`). A remote or
+  undiscovered memory service is a normal skip (no notification). A local
+  problem that needs attention is shown as a notification for the owner.
 
 An admin session may also call it and set an explicit `from`. On a bus failure
 the proxy returns 502 (the read proxies degrade to an empty 200 instead).
