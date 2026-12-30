@@ -159,3 +159,13 @@ async def after_start(config, names: list[str], *, unpause: bool = False) -> dic
     if changed:
         await save_config_locked(config, config.config_path)
     return warnings
+
+
+async def after_bulk_start(config, results: dict[str, dict]) -> None:
+    """:func:`after_start` for "Start all", noted in its *results* by name."""
+    for name, result in results.items():
+        if not result["success"] and await runs_unfinished(config, name):
+            results[name] = {"success": True}
+    started = [name for name, result in results.items() if result["success"]]
+    for name, warning in (await after_start(config, started)).items():
+        results[name]["warning"] = warning

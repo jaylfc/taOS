@@ -366,7 +366,7 @@
   "tinyagentos/routes/agent_auth_requests.py": 3098,
   "tinyagentos/routes/agent_import.py": 1061,
   "tinyagentos/routes/agent_registry.py": 1372,
-  "tinyagentos/routes/agents.py": 2235,
+  "tinyagentos/routes/agents.py": 2234,
   "tinyagentos/routes/auth.py": 13984,
   "tinyagentos/routes/chat.py": 1646,
   "tinyagentos/routes/cluster.py": 2254,

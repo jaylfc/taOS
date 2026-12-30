@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from tinyagentos.agent_controller_listener import agent_controller_live_port
-from tinyagentos.agent_credentials import after_start, runs_unfinished
+from tinyagentos.agent_credentials import after_bulk_start, after_start, runs_unfinished
 from tinyagentos.agent_db import find_agent
 from tinyagentos.agent_registry_store import mint_registry_token
 from tinyagentos.agent_token_auth import _get_grants_store, _get_keypair
@@ -1305,11 +1305,7 @@ async def bulk_start_agents(request: Request):
     from tinyagentos.containers import start_container
     config = request.app.state.config
     results = await _bulk_container_op(config, start_container)
-    for name, result in results.items():
-        if not result["success"] and await runs_unfinished(config, name):
-            results[name] = {"success": True}
-    for name, warning in (await after_start(config, [n for n, r in results.items() if r["success"]])).items():
-        results[name]["warning"] = warning
+    await after_bulk_start(config, results)
     return {"action": "start", "results": results}
 
 
