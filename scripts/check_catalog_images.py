@@ -25,7 +25,7 @@ Exit code 1 only when at least one image is really ``missing``; an all-ok or
 all-not-checked run exits 0 (a flaky registry must not fail the build).
 
 Usage:
-    python scripts/check_catalog_images.py [--root app-catalog] [--concurrency N]
+    python scripts/check_catalog_images.py [--root .] [--json]
 """
 from __future__ import annotations
 

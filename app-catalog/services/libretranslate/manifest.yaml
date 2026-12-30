@@ -1,6 +1,6 @@
 category: productivity
-description: "Self-hosted translation API \u2014 30+ languages, no cloud, agents can\
-  \ translate content"
+description: "Self-hosted translation API \u2014 English, Spanish, French and German,\
+  \ no cloud, agents can translate content"
 hardware_tiers:
   arm-cpu-8gb: degraded
   arm-npu-16gb: full

@@ -7,3 +7,8 @@
 ### Removed
 
 - **Store: Jan**: removed from the catalog (`app-catalog/services/jan/`). Jan is a desktop application; upstream removed Docker support (janhq/jan#3778) and the `ghcr.io/janhq/jan-server` image is gone, so the manifest could only ever fail to install. Existing Jan installs are tracked in the local install database and are unaffected.
+- Stable Diffusion Web UI asks for the NVIDIA card, as ComfyUI does; before, it
+  got none. It is no longer offered for AMD cards: its image is CUDA only.
+- LibreTranslate's Store text names the four languages it loads.
+- Farfalle's Store text says that its searches do not work yet: the maker's
+  image looks for its server on the computer the browser runs on.

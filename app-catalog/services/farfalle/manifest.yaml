@@ -1,7 +1,7 @@
 category: ai-app
-description: "Self-hosted Perplexity clone \u2014 answers questions with web-search\
-  \ + citations. Plays well with local models via Ollama or any OpenAI-compatible\
-  \ API."
+description: "Answers questions with web search and citations. Limited for now: the\
+  \ page opens, but its searches fail, because the published image sends them to port\
+  \ 8000 of the computer your browser runs on. Perplexica does the same job and works."
 hardware_tiers:
   apple-silicon: full
   arm-npu-16gb: full
