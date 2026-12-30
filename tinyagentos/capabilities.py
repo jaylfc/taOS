@@ -66,7 +66,7 @@ class CapabilityChecker:
                     resources["ram_mb"] = max(resources["ram_mb"], worker_ram)
                     gpu = hw.get("gpu", {})
                     if gpu.get("cuda") or gpu.get("rocm") or gpu.get("type") == "apple":
-                        resources["vram_mb"] = max(resources["vram_mb"], gpu.get("vram_mb", 0))
+                        resources["vram_mb"] = max(resources["vram_mb"], (gpu.get("vram_mb") or 0))
                     npu = hw.get("npu", {})
                     if npu.get("type", "none") != "none":
                         resources["npu_types"].append(npu["type"])

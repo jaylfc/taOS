@@ -8,6 +8,8 @@ first enumerates the whole archive has already spent the CPU it was meant to
 deny.
 """
 
+import zipfile
+import warnings
 import io
 import tarfile
 import zlib
@@ -435,3 +437,18 @@ def test_open_tar_gz_translates_zlib_error_on_open(monkeypatch):
                 pass
     finally:
         monkeypatch.undo()
+
+
+@pytest.mark.parametrize("second", ["manifest.yaml", "./manifest.yaml", "sub/../manifest.yaml"])
+def test_two_members_for_one_file_are_refused(tmp_path, second):
+    """What was checked is what must be installed, not a later member over it."""
+    from tinyagentos.safe_archive import ArchiveError, unpack_members
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("manifest.yaml", "version: 2")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            zf.writestr(second, "version: 9")
+    with pytest.raises(ArchiveError, match="one name"):
+        unpack_members(zipfile.ZipFile(buf), tmp_path)

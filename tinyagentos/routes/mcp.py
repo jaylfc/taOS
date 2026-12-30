@@ -279,7 +279,7 @@ async def get_theme_schema(request: Request):
     return JSONResponse(theme_vocabulary())
 
 
-@router.post("/api/mcp/tools/create_theme")
+@router.post("/api/mcp/tools/create_theme", dependencies=_ADMIN)
 async def create_theme(body: CreateThemeBody, request: Request):
     """Validate a generated theme config and install it.
 

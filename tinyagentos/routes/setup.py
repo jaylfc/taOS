@@ -11,8 +11,10 @@ import logging
 import time
 from pathlib import Path
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
+
+from tinyagentos.auth_context import require_admin
 
 router = APIRouter()
 
@@ -281,7 +283,7 @@ async def setup_dismiss(request: Request):
     return JSONResponse({"ok": True, "dismissed": True})
 
 
-@router.post("/api/setup/install-npu-backend")
+@router.post("/api/setup/install-npu-backend", dependencies=[Depends(require_admin)])
 async def install_npu_backend(request: Request):
     """One-tap install of the default NPU LLM backend SERVER (rk-llama.cpp).
 
@@ -369,7 +371,7 @@ async def install_npu_backend(request: Request):
     return JSONResponse({"ok": True, "npu_present": True, "backends": backends})
 
 
-@router.post("/api/setup/install-backend")
+@router.post("/api/setup/install-backend", dependencies=[Depends(require_admin)])
 async def install_backend(request: Request):
     """One-tap install of this device's default local LLM backend.
 

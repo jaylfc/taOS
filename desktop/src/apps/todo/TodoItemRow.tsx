@@ -6,12 +6,13 @@ import {
   CheckSquare,
   Pencil,
   Trash2,
-  Check,
-  X,
   ChevronUp,
   ChevronDown,
+  MoreHorizontal,
 } from "lucide-react";
-import { Button } from "@/components/ui";
+import { useIsMobile } from "@/hooks/use-is-mobile";
+import { RoundButton, useMenu } from "@/components/look";
+import { TodoItemEditor } from "./TodoItemEditor";
 import {
   formatDueDate,
   isOverdue,
@@ -54,6 +55,7 @@ export function TodoItemRow({
   onDelete: (id: string) => void;
   onMove: (id: string, direction: -1 | 1) => void;
 }) {
+  const isMobile = useIsMobile();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(item.text);
   const [baseDue, setBaseDue] = useState(() => timestampToLocalInput(item.due_at));
@@ -133,187 +135,187 @@ export function TodoItemRow({
   const overdue = item.due_at && isOverdue(item.due_at) && !item.done;
   const sectionIdx = sectionItems.findIndex((i) => i.id === item.id);
 
+  const menu = useMenu(() => [
+    {
+      label: item.done ? "Mark task not done" : "Mark task done",
+      action: () => onToggleDone(item.id, !item.done),
+    },
+    { label: "Edit task", action: openEdit },
+    { label: "Move task up", action: () => onMove(item.id, -1), disabled: sectionIdx <= 0 },
+    {
+      label: "Move task down",
+      action: () => onMove(item.id, 1),
+      disabled: sectionIdx < 0 || sectionIdx >= sectionItems.length - 1,
+    },
+    { label: "Delete task", action: () => onDelete(item.id) },
+  ]);
+
+  function onRowKeyDown(e: React.KeyboardEvent<HTMLElement>) {
+    if (editing) return;
+    const target = e.target as HTMLElement | null;
+    const inField =
+      !!target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable);
+    if (inField) return;
+    const fromGripOrMenu = !!target?.closest("[data-task-move='true']");
+    if (!fromGripOrMenu) return;
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      onMove(item.id, -1);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      onMove(item.id, 1);
+    }
+  }
+
   return (
-    <li className="group flex flex-col gap-1">
-      <div
-        className={[
-          "flex items-start gap-2 rounded-lg border px-3 py-2.5",
-          overdue
-            ? "border-red-500/30 bg-red-500/5"
-            : "border-shell-border bg-shell-surface",
-        ].join(" ")}
-      >
-        {editing ? (
-          <div className="flex flex-1 flex-col gap-2">
-            <textarea
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              rows={2}
-              maxLength={20000}
-              aria-label="Edit task text"
-              autoFocus
-              disabled={saving}
-              className="resize-none rounded-lg border border-shell-border bg-shell-bg-deep px-3 py-2 text-sm text-shell-text placeholder:text-shell-text-tertiary focus:outline-none focus:ring-2 focus:ring-accent/40"
-            />
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <label className="flex flex-col gap-1 text-xs text-shell-text-secondary">
-                <span>Due</span>
-                <input
-                  type="datetime-local"
-                  value={dueDraft}
-                  onChange={(e) => setDueDraft(e.target.value)}
-                  aria-label="Edit task due date"
-                  disabled={saving}
-                  className="w-full rounded-lg border border-shell-border bg-shell-bg-deep px-2.5 py-1.5 text-xs text-shell-text focus:outline-none focus:ring-2 focus:ring-accent/40"
-                />
-              </label>
-              <label className="flex flex-col gap-1 text-xs text-shell-text-secondary">
-                <span>Remind</span>
-                <input
-                  type="datetime-local"
-                  value={remindDraft}
-                  onChange={(e) => setRemindDraft(e.target.value)}
-                  aria-label="Edit task reminder"
-                  disabled={saving}
-                  className="w-full rounded-lg border border-shell-border bg-shell-bg-deep px-2.5 py-1.5 text-xs text-shell-text focus:outline-none focus:ring-2 focus:ring-accent/40"
-                />
-              </label>
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setDraft(item.text);
-                  setDueDraft(baseDue);
-                  setRemindDraft(baseRemind);
-                  setSaveError(null);
-                  setEditing(false);
-                }}
-                disabled={saving}
-                aria-label="Cancel edit"
-              >
-                <X size={13} />
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={save}
-                disabled={saving || !draft.trim()}
-                aria-label="Save edit"
-              >
-                <Check size={13} />
-                {saving ? "Saving..." : "Save"}
-              </Button>
-            </div>
-            {saveError && (
-              <p className="text-xs text-red-400" role="alert">
-                {saveError}
+    <div
+      className="group flex w-full min-w-0 items-start gap-1 sm:gap-2"
+      {...(editing ? {} : menu.bind)}
+      onKeyDown={onRowKeyDown}
+    >
+      {editing ? (
+        <TodoItemEditor
+          draft={draft}
+          setDraft={setDraft}
+          dueDraft={dueDraft}
+          setDueDraft={setDueDraft}
+          remindDraft={remindDraft}
+          setRemindDraft={setRemindDraft}
+          saving={saving}
+          saveError={saveError}
+          onSave={save}
+          onCancel={() => {
+            setDraft(item.text);
+            setDueDraft(baseDue);
+            setRemindDraft(baseRemind);
+            setSaveError(null);
+            setEditing(false);
+          }}
+        />
+      ) : (
+        <>
+          <button
+            type="button"
+            onClick={() => onToggleDone(item.id, !item.done)}
+            aria-label={item.done ? "Mark task not done" : "Mark task done"}
+            aria-pressed={item.done}
+            className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-shell-text/70 transition-colors hover:text-accent"
+          >
+            {item.done ? (
+              <CheckSquare size={18} className="text-accent" />
+            ) : (
+              <Square size={18} />
+            )}
+          </button>
+
+          <div className="flex min-h-12 min-w-0 flex-1 flex-col justify-center py-1">
+            <p
+              className={[
+                "whitespace-pre-wrap break-words text-sm",
+                item.done
+                  ? "text-shell-text/70 line-through"
+                  : "text-shell-text",
+              ].join(" ")}
+            >
+              {item.text}
+            </p>
+            {(item.due_at || item.remind_at) && (
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                {item.due_at && (
+                  <span
+                    className={[
+                      "inline-flex items-center gap-1 text-xs",
+                      overdue
+                        ? "font-medium text-shell-danger"
+                        : "text-shell-text/70",
+                    ].join(" ")}
+                  >
+                    <Clock size={10} className="shrink-0" />
+                    {formatDueDate(item.due_at)}
+                    {overdue && " · Overdue"}
+                  </span>
+                )}
+                {item.remind_at && (
+                  <span
+                    aria-label="Reminder time"
+                    className="inline-flex items-center gap-1 text-xs text-accent"
+                  >
+                    <Bell size={10} className="shrink-0" />
+                    {formatDueDate(item.remind_at)}
+                  </span>
+                )}
+              </div>
+            )}
+            {item.author && (
+              <p className="mt-0.5 text-[11px] text-shell-text/70">
+                {item.author} · {relativeTime(item.created_at)}
               </p>
             )}
           </div>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={() => onToggleDone(item.id, !item.done)}
-              aria-label={item.done ? "Mark task not done" : "Mark task done"}
-              aria-pressed={item.done}
-              className="mt-0.5 shrink-0 text-shell-text-tertiary transition-colors hover:text-accent"
-            >
-              {item.done ? (
-                <CheckSquare size={16} className="text-accent" />
-              ) : (
-                <Square size={16} />
-              )}
-            </button>
 
-            <div className="min-w-0 flex-1">
-              <p
-                className={[
-                  "whitespace-pre-wrap text-sm",
-                  item.done
-                    ? "text-shell-text-tertiary line-through"
-                    : "text-shell-text",
-                ].join(" ")}
-              >
-                {item.text}
-              </p>
-              {(item.due_at || item.remind_at) && (
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                  {item.due_at && (
-                    <span
-                      className={[
-                        "inline-flex items-center gap-1 text-xs",
-                        overdue
-                          ? "font-medium text-red-400"
-                          : "text-shell-text-tertiary",
-                      ].join(" ")}
-                    >
-                      <Clock size={10} className="shrink-0" />
-                      {formatDueDate(item.due_at)}
-                      {overdue && " · Overdue"}
-                    </span>
-                  )}
-                  {item.remind_at && (
-                    <span
-                      aria-label="Reminder time"
-                      className="inline-flex items-center gap-1 text-xs text-accent"
-                    >
-                      <Bell size={10} className="shrink-0" />
-                      {formatDueDate(item.remind_at)}
-                    </span>
-                  )}
-                </div>
-              )}
+          {isMobile ? (
+            <div className="shrink-0" data-task-move="true">
+              <RoundButton
+                icon={MoreHorizontal}
+                label="More actions"
+                aria-haspopup="menu"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  e.currentTarget.dispatchEvent(
+                    new MouseEvent("contextmenu", {
+                      bubbles: true,
+                      clientX: r.left + r.width / 2,
+                      clientY: r.bottom,
+                    }),
+                  );
+                }}
+              />
             </div>
-
-            <div className="flex shrink-0 items-center gap-0.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
+          ) : (
+            <div className="flex shrink-0 items-center gap-0.5" data-task-move="true">
               <button
                 type="button"
                 onClick={() => onMove(item.id, -1)}
                 disabled={sectionIdx <= 0}
                 aria-label="Move task up"
-                className="rounded p-1 text-shell-text-tertiary transition-colors hover:text-shell-text disabled:opacity-30"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-md text-shell-text/70 transition-colors hover:text-shell-text disabled:opacity-30"
               >
-                <ChevronUp size={14} />
+                <ChevronUp size={16} />
               </button>
               <button
                 type="button"
                 onClick={() => onMove(item.id, 1)}
                 disabled={sectionIdx < 0 || sectionIdx >= sectionItems.length - 1}
                 aria-label="Move task down"
-                className="rounded p-1 text-shell-text-tertiary transition-colors hover:text-shell-text disabled:opacity-30"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-md text-shell-text/70 transition-colors hover:text-shell-text disabled:opacity-30"
               >
-                <ChevronDown size={14} />
+                <ChevronDown size={16} />
               </button>
               <button
                 type="button"
                 onClick={openEdit}
                 aria-label="Edit task"
-                className="rounded-md p-1 text-shell-text-tertiary transition-colors hover:text-shell-text"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-md text-shell-text/70 transition-colors hover:text-shell-text"
               >
-                <Pencil size={14} />
+                <Pencil size={16} />
               </button>
               <button
                 type="button"
                 onClick={() => onDelete(item.id)}
                 aria-label="Delete task"
-                className="rounded-md p-1 text-shell-text-tertiary transition-colors hover:text-red-400"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-md text-shell-text/70 transition-colors hover:text-shell-danger"
               >
-                <Trash2 size={14} />
+                <Trash2 size={16} />
               </button>
             </div>
-          </>
-        )}
-      </div>
-      {item.author && (
-        <span className="pl-1 text-[11px] text-shell-text-tertiary">
-          {item.author} · {relativeTime(item.created_at)}
-        </span>
+          )}
+        </>
       )}
-    </li>
+      {menu.node}
+    </div>
   );
 }

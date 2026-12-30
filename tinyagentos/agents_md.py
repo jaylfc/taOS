@@ -28,10 +28,13 @@ def _splice_taosmd_block(existing: str, new_rules: str) -> str:
     pre-commit, direnv and nvm that manage a section inside user-editable
     files without silently blowing away the rest.
 
-    Three cases:
+    Four cases:
       1. Sentinels present  → replace only the content between them.
       2. File empty/absent  → return only the sentinel-wrapped block.
-      3. File exists, no sentinels → append block with a blank separator.
+      3. Exactly one sentinel  → cut short by hand or by a write that stopped:
+         the file stays as it is. A second block would double the half one and
+         could swallow the person's own text at the next deploy.
+      4. File exists, no sentinels → append block with a blank separator.
     """
     block = f"{_TAOSMD_BEGIN}\n{new_rules.rstrip()}\n{_TAOSMD_END}"
     if _TAOSMD_BEGIN in existing and _TAOSMD_END in existing:
@@ -40,6 +43,12 @@ def _splice_taosmd_block(existing: str, new_rules: str) -> str:
         return f"{before}{block}{after}"
     if not existing.strip():
         return block + "\n"
+    if _TAOSMD_BEGIN in existing or _TAOSMD_END in existing:
+        logger.warning(
+            "AGENTS.md has only one of the two taosmd markers; the file stays as "
+            "it is. Remove the marker by hand and deploy again."
+        )
+        return existing
     return existing.rstrip() + "\n\n" + block + "\n"
 
 
