@@ -101,13 +101,28 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
     set((s) => {
       // Read state already applied locally for a server item must survive a
       // poll, so the fresh row is OR-ed with the prior local read flag.
+      // Exception: a grouped row that gained a new revision on the server
+      // (new content) must become unread again even if this client had read
+      // the previous revision.
       const priorRead = new Map<string, boolean>();
+      const priorRev = new Map<string, unknown>();
       for (const n of s.notifications) {
-        if (n.id.startsWith("srv-") && n.read) priorRead.set(n.id, true);
+        if (n.id.startsWith("srv-")) {
+          if (n.read) priorRead.set(n.id, true);
+          const rev = (n.data as { rev?: unknown } | undefined)?.rev;
+          if (rev !== undefined) priorRev.set(n.id, rev);
+        }
       }
       const merged = items
         .filter((n) => !dismissedServerIds.has(n.id) && !finishedPairRefs.has(n.data?.pair_ref))
-        .map((n) => (priorRead.get(n.id) ? { ...n, read: true } : n));
+        .map((n) => {
+          if (!priorRead.get(n.id)) return n;
+          const prev = priorRev.get(n.id);
+          const next = (n.data as { rev?: unknown } | undefined)?.rev;
+          if (prev !== undefined && next !== undefined && prev !== next) return n;
+          // Same/unknown revision: preserve optimistic local read across stale polls.
+          return { ...n, read: true };
+        });
       // Keep every client-origin item ("notif-N") untouched, plus any archived
       // server items (they must survive polls). Drop the old unarchived server
       // items (replaced by the fresh list), de-dupe, sort newest-first.

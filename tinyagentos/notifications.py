@@ -13,6 +13,7 @@ from tinyagentos.notification_delivery import (
     initial_delivery_decision,
     refresh_delivery_decision,
 )
+from tinyagentos.notification_updates import take_newer_copy
 from tinyagentos.webhook_notifier import post_webhook_once
 
 # Canonical notification level vocabulary — single source of truth.
@@ -852,20 +853,13 @@ class NotificationStore(BaseStore):
     ) -> int | None:
         """Store a notification mirrored from another controller of the same owner.
 
-        Deduped atomically by (origin_did, origin_id, user_id). Stored under
-        ``mirror:<origin_did>`` with webhooks disabled and never re-mirrored.
+        Deduped atomically by (origin_did, origin_id, user_id); only a newer version
+        changes the copy (notification_updates). Stored under ``mirror:<origin_did>``
+        with webhooks disabled and never re-mirrored.
         """
         uid = user_id or ""
         oid = str(origin_id)
         async with self._mirror_lock:
-            async with self._db.execute(
-                "SELECT local_id FROM notification_mirrors WHERE origin_did = ? AND origin_id = ? AND user_id = ?",
-                (origin_did, oid, uid),
-            ) as cur:
-                existing = await cur.fetchone()
-            if existing is not None:
-                return int(existing[0])
-
             ts = int(time.time()) if timestamp is None else int(timestamp)
             merged_data = dict(data) if isinstance(data, dict) else {}
             merged_data["mirror"] = {
@@ -874,6 +868,14 @@ class NotificationStore(BaseStore):
                 "original_source": source,
             }
             mirror_source = f"mirror:{origin_did}"
+            async with self._db.execute(
+                "SELECT local_id FROM notification_mirrors WHERE origin_did = ? AND origin_id = ? AND user_id = ?",
+                (origin_did, oid, uid),
+            ) as cur:
+                existing = await cur.fetchone()
+            if existing is not None:
+                await take_newer_copy(self, int(existing[0]), message, merged_data, ts)
+                return int(existing[0])
             cursor = await self._db.execute(
                 "INSERT INTO notifications (timestamp, level, title, message, source, data, user_id, show_centre) VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
                 (ts, level, title, message, mirror_source, json.dumps(merged_data), user_id),

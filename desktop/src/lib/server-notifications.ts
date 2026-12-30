@@ -72,6 +72,14 @@ const TARGET_ROUTES: Record<
       filePath: String(t.path ?? ""),
     },
   }),
+  project_task: (t) => ({
+    action: "projects",
+    meta: {
+      projectId: String(t.project_id ?? ""),
+      tab: "board",
+      ...(t.task_id ? { taskId: String(t.task_id) } : {}),
+    },
+  }),
 };
 
 /**

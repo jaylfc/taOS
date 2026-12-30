@@ -30,12 +30,14 @@ failure must never turn a successful mutation into an error.
 
 from __future__ import annotations
 
-import json
+import asyncio
 import logging
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Iterator
+
+from tinyagentos.notification_updates import update_in_place
 
 if TYPE_CHECKING:
     from tinyagentos.notifications import NotificationStore
@@ -78,13 +80,13 @@ async def notify_task_event(
 ) -> None:
     """Notify the project's audience about a claimed/closed task. Best-effort.
 
-    ``label_state`` carries ``project_store``/``agent_registry``/``auth`` so the
-    audience and the actor's name resolve the way every other named
-    notification resolves them (``notification_labels``). ``groups`` is the
-    caller's in-memory open-group map, keyed ``(project_id, source)``; it lives
-    and dies with the caller, so a restart simply starts fresh. ``title`` is the
-    task's title from the row the caller already loaded; the event frame carries
-    no body (S2 privacy spec).
+    ``label_state`` carries ``project_store``/``agent_registry``/``auth`` and
+    optionally ``config`` so the audience and the actor's name resolve the way
+    every other named notification resolves them (``notification_labels``).
+    ``groups`` is the caller's in-memory open-group map, keyed
+    ``(project_id, source)``; it lives and dies with the caller, so a restart
+    simply starts fresh. ``title`` is the task's title from the row the caller
+    already loaded; the event frame carries no body (S2 privacy spec).
     """
     if notif is None or _quiet.get():
         return
@@ -101,8 +103,11 @@ async def notify_task_event(
         # before any row so a muted first recipient cannot swallow it (17646).
         await notif.post_webhook(f"Task {verb}", message, "info")
 
-        # A bell row only when an agent did it (17629 item 1).
-        if not actor_id or not await _is_agent(label_state, actor_id):
+        # A bell row only when an agent did it (17629 item 1). A configured
+        # agent name is resolved to its canonical registry id through trusted
+        # config only (never by handle or by user name).
+        is_agent, canonical_actor = await _resolve_agent_actor(label_state, actor_id)
+        if not is_agent:
             return
         audience = await _audience(label_state, project_id)
         if not audience:
@@ -176,15 +181,73 @@ async def _audience(label_state: Any, project_id: str) -> list[str]:
         return []
 
 
-async def _is_agent(label_state: Any, actor_id: str) -> bool:
-    """An actor is an agent iff the registry holds it (17629 item 1)."""
-    registry = getattr(label_state, "agent_registry", None)
-    if registry is None or not actor_id:
-        return False
+def _resolve_agent_canonical_id(label_state: Any, actor_id: str) -> str | None:
+    """Resolve a configured agent name to its canonical registry id.
+
+    Only the trusted agent configuration is consulted (configured ``name`` to
+    ``registry_canonical_id``). Handles and user names are never matched.
+    """
+    config = getattr(label_state, "config", None)
+    if config is None or not actor_id:
+        return None
     try:
-        return (await registry.get(actor_id)) is not None
+        agents = getattr(config, "agents", None) or []
     except Exception:
-        return False
+        return None
+    for agent in agents:
+        try:
+            if agent.get("name") == actor_id:
+                cid = agent.get("registry_canonical_id")
+                if cid:
+                    return str(cid)
+        except Exception:
+            continue
+    return None
+
+
+async def _resolve_agent_actor(label_state: Any, actor_id: str) -> tuple[bool, str]:
+    """Return (is_agent, canonical_or_original_id).
+
+    Accepts a canonical registry id (HTTP path) or a configured agent name that
+    maps to a canonical id through trusted config (chat-command path).
+    """
+    if not actor_id:
+        return False, actor_id
+    registry = getattr(label_state, "agent_registry", None)
+    if registry is None:
+        return False, actor_id
+    try:
+        if (await registry.get(actor_id)) is not None:
+            return True, actor_id
+    except Exception:
+        pass
+    canonical = _resolve_agent_canonical_id(label_state, actor_id)
+    if canonical:
+        try:
+            if (await registry.get(canonical)) is not None:
+                return True, canonical
+        except Exception:
+            return False, actor_id
+    return False, actor_id
+
+
+async def _write_row(notif: "NotificationStore", rows: dict, user_id: str, verb: str, source: str, message: str, data: dict) -> None:
+    """One new row for one person. A failure here must not skip the others."""
+    try:
+        row_id = await notif.add(
+            title=f"Task {verb}",
+            message=message,
+            level="info",
+            source=source,
+            data=data,
+            user_id=user_id,
+            webhook=False,  # the webhook already posted once (17646)
+        )
+    except Exception:
+        logger.warning("task notification to %s failed", user_id, exc_info=True)
+        return
+    if row_id is not None:
+        rows[user_id] = row_id
 
 
 async def _open_or_group(
@@ -204,56 +267,32 @@ async def _open_or_group(
     A group opened less than :data:`GROUP_WINDOW` seconds ago is updated in
     place (one row per person, message becomes "N tasks <verb> in <project>");
     otherwise a fresh group opens. One failed recipient neither fails the change
-    nor skips the others (17641 item 2).
+    nor skips the others (17641 item 2). Events of one group wait for each other,
+    and who gets the entry, and who has muted it, is asked for every event.
     """
-    now = time.time()
-    group = groups.get(key)
-    if group is not None and now - group["started"] < GROUP_WINDOW:
+    async with groups.setdefault((*key, "lock"), asyncio.Lock()):
+        now = time.time()
+        group = groups.get(key)
+        if group is None or now - group["started"] >= GROUP_WINDOW:
+            group = groups[key] = {"started": now, "task_ids": set(), "rows": {}, "rev": 0}
         group["task_ids"].add(data.get("task_id"))
+        group["rev"] += 1  # tells the desktop and linked controllers: new again
         count = len(group["task_ids"])  # the same task twice is still one task
         text = message if count == 1 else _group_message(count, verb, project_name)
-        for row_id in list(group["rows"].values()):
-            await _update_row(notif, row_id, text, data)
-        return
-
-    rows: dict[str, int] = {}
-    for user_id in audience:
-        try:
-            row_id = await notif.add(
-                title=f"Task {verb}",
-                message=message,
-                level="info",
-                source=source,
-                data=data,
-                user_id=user_id,
-                webhook=False,  # the webhook already posted once above (17646).
-            )
-        except Exception:
-            # One failed write must not skip the remaining recipients.
-            logger.warning("task notification to %s failed", user_id, exc_info=True)
-            continue
-        if row_id is not None:
-            rows[user_id] = row_id
-    groups[key] = {
-        "started": now,
-        "task_ids": {data.get("task_id")},
-        "rows": rows,
-    }
+        row_data = {**data, "rev": group["rev"]}
+        for user_id in audience:
+            row_id = group["rows"].get(user_id)
+            if row_id is not None and await _update_row(notif, row_id, user_id, source, text, row_data):
+                continue
+            await _write_row(notif, group["rows"], user_id, verb, source, text, row_data)
 
 
-async def _update_row(notif: "NotificationStore | None", row_id: int, message: str, data: dict) -> None:
-    """Update one grouped row in place and make it unread again: it tells of
-    something the person has not seen yet. No new row, no webhook (the event's
-    webhook already posted once). Reaches the store's own connection the way the
-    repo's cross-module readers do (memory_index, chat/fork); best-effort."""
-    db = getattr(notif, "_db", None)
-    if db is None:
-        return
+async def _update_row(notif: "NotificationStore", row_id: int, user_id: str, source: str, message: str, data: dict) -> bool:
+    """Count up the open entry of one person. False: it is gone, write a new one."""
     try:
-        await db.execute(
-            "UPDATE notifications SET message = ?, data = ?, timestamp = ?, read = 0 WHERE id = ?",
-            (message, json.dumps(data), int(time.time()), row_id),
-        )
-        await db.commit()
+        if (await notif._get_event_pref(user_id, source)).get("muted"):
+            return True  # muted since: the entry stays as it is
+        return await update_in_place(notif, row_id, message, data)
     except Exception:
         logger.warning("grouped task row update failed for %s", row_id, exc_info=True)
+        return True

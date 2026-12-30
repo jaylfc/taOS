@@ -33,10 +33,11 @@ class _LabelState:
     a missing store as "unresolvable" and fall back to the id.
     """
 
-    def __init__(self, project_store, agent_registry, auth) -> None:
+    def __init__(self, project_store, agent_registry, auth, config=None) -> None:
         self.project_store = project_store
         self.agent_registry = agent_registry
         self.auth = auth
+        self.config = config
 
 # Ancestor-walk depth cap for get_task_context — mirrors the cycle guard in
 # routes/projects.py's parent-chain check.
@@ -168,6 +169,7 @@ class ProjectTaskStore(TaskStatusLineMixin, TaskToCheckMixin, TaskChecklistMixin
         notifications: "NotificationStore | None" = None,
         agent_registry=None,
         auth=None,
+        config=None,
     ) -> None:
         super().__init__(db_path)
         self._broker = broker
@@ -191,7 +193,7 @@ class ProjectTaskStore(TaskStatusLineMixin, TaskToCheckMixin, TaskChecklistMixin
         # tsk-76z7rt: a lightweight holder so task_notify's label helpers
         # (notification_labels.project_audience/actor_label/project_label) can
         # resolve through getattr, exactly as they do for other callers.
-        self._label_state = _LabelState(self._project_store, agent_registry, auth)
+        self._label_state = _LabelState(self._project_store, agent_registry, auth, config)
         # tsk-76z7rt: in-memory open-group map for the several-within-a-minute
         # bell-row collapse. Lives and dies with this store: a restart simply
         # starts fresh (named in task_notify, per ruling 17641 item 4).
@@ -256,17 +258,20 @@ class ProjectTaskStore(TaskStatusLineMixin, TaskToCheckMixin, TaskChecklistMixin
         """
         from tinyagentos.projects.task_notify import notify_task_event
 
-        task_id = payload.get("id") or payload.get("task_id") or ""
-        title = ""
-        if task_id:
-            task = await self.get_task(task_id)
-            if task is not None:
-                title = task.get("title") or ""
-        await notify_task_event(
-            self._notifications, kind=kind, payload=payload,
-            project_id=project_id, title=title,
-            label_state=self._label_state, groups=self._task_notify_groups,
-        )
+        try:
+            task_id = payload.get("id") or payload.get("task_id") or ""
+            title = ""
+            if task_id:
+                task = await self.get_task(task_id)
+                if task is not None:
+                    title = task.get("title") or ""
+            await notify_task_event(
+                self._notifications, kind=kind, payload=payload,
+                project_id=project_id, title=title,
+                label_state=self._label_state, groups=self._task_notify_groups,
+            )
+        except Exception:
+            logger.warning("task notification preparation failed for %s", kind, exc_info=True)
 
     async def _publish_os_event(
         self, project_id: str, kind: str, payload: dict

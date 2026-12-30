@@ -1538,8 +1538,9 @@ broadcast row every user reads; only an admin can approve it. Task lifecycle
 notifications name the task and project the same way, but only `task.claimed`
 and `task.closed` notify, and only when an agent did it: a hand actor (an owner
 acting by hand) gets the webhook but no bell row, because what the owner does by
-hand must never notify the owner. Several agent events on one project within a
-minute collapse into one entry ("2 tasks closed in <project>"). The rows go only
+hand must never notify the owner. Several claims, or several closes, on one project
+within a minute collapse into one entry ("2 tasks closed in <project>"). A claim and a
+close on one project in the same minute make two entries. The rows go only
 to the project's audience -- the owner and each admin -- never a broadcast;
 every audience member gets their own row, and the configured webhooks get one
 post per event for every actor, mute or not.

@@ -54,6 +54,23 @@ describe("mergeServerNotifications", () => {
     store.mergeServerNotifications([srv(1, 100, false)]);
     expect(useNotificationStore.getState().notifications[0].read).toBe(true);
   });
+  it("marks a read grouped server item unread again when revision changes", () => {
+    const store = useNotificationStore.getState();
+    store.mergeServerNotifications([{ ...srv(1, 100, false), data: { rev: 1 } }]);
+    store.markRead("srv-1");
+    expect(useNotificationStore.getState().notifications[0].read).toBe(true);
+
+    store.mergeServerNotifications([{ ...srv(1, 100, false), data: { rev: 2 } }]);
+    expect(useNotificationStore.getState().notifications[0].read).toBe(false);
+  });
+
+  it("keeps local read when revision is unchanged", () => {
+    const store = useNotificationStore.getState();
+    store.mergeServerNotifications([{ ...srv(1, 100, false), data: { rev: 2 } }]);
+    store.markRead("srv-1");
+    store.mergeServerNotifications([{ ...srv(1, 100, false), data: { rev: 2 }, message: "same" } as any]);
+    expect(useNotificationStore.getState().notifications[0].read).toBe(true);
+  });
 
   it("keeps client-origin (notif-) items untouched", () => {
     const store = useNotificationStore.getState();

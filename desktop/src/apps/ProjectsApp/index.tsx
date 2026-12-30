@@ -21,11 +21,13 @@ export function ProjectsApp({
   projectId,
   tab,
   filePath,
+  taskId,
 }: {
   windowId: string;
   projectId?: string;
   tab?: string;
   filePath?: string;
+  taskId?: string;
 }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(projectId ?? null);
@@ -118,6 +120,7 @@ export function ProjectsApp({
           onChanged={refresh}
           initialTab={tab}
           filePath={filePath}
+          taskId={taskId}
           decisions={decisions.items?.filter((d) => d.project_id === selected.id) ?? null}
         />
       ) : (
