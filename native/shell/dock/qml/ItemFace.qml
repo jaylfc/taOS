@@ -126,6 +126,16 @@ Item {
         border.color: Theme.hairline
         Rectangle { anchors.centerIn: parent; width: face.mark / 2; height: 2; radius: 1; color: Theme.text }
     }
+    Rectangle {   // minimised mark: a small badge with a bar, when the app has a minimised window
+        visible: slot.kind === "app" && slot.minimisedCount > 0 && DockSettings.minimiseIntoIcon
+        width: face.mark; height: face.mark; radius: face.mark / 2
+        x: -face.mark * 0.25
+        y: -face.mark * 0.25
+        color: Theme.raised
+        border.width: 1
+        border.color: Theme.hairline
+        Rectangle { anchors.centerIn: parent; width: face.mark / 2; height: 2; radius: 1; color: Theme.text }
+    }
     Rectangle {   // location corner mark: a small letter badge, bottom corner, when the app runs somewhere
         visible: slot.showLocation
         width: face.mark; height: face.mark; radius: face.mark / 2

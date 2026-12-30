@@ -36,7 +36,7 @@ int run(const QStringList &a, const QString &configPath, QString *out, QString *
             *out += v + QLatin1Char('\n');
             return 0;
         }
-        for (const char *k : {"position", "attached", "autohide", "size", "magnify", "hideInTiling", "previews", "previewPictures", "previewDelay", "outputs", "gap", "zoneStyle", "limitsStyle", "zones"})
+        for (const char *k : {"position", "attached", "autohide", "minimiseIntoIcon", "size", "magnify", "hideInTiling", "previews", "previewPictures", "previewDelay", "outputs", "gap", "zoneStyle", "limitsStyle", "zones"})
             *out += QStringLiteral("%1 %2\n").arg(QLatin1String(k), DockConfigFile::getKey(c, QLatin1String(k)));
         return 0;
     }

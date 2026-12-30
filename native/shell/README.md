@@ -958,7 +958,7 @@ runs it at start (`taos-kwin-session`), so a reboot heals the groups without a p
 
 The application dock: a layer-shell strip with pinned apps, running apps and minimised windows. Settings
 live in `~/.config/taos/dock.json` (`position` bottom|left|right, `attached`, `autohide`, `size`
-small|medium|large or 20 to 64, `magnify` true|false or 0 to 100, `hideInTiling` (default true), `previews` (default true), `previewPictures` (default true), `previewDelay`
+small|medium|large or 20 to 64, `magnify` true|false or 0 to 100, `hideInTiling` (default true), `minimiseIntoIcon` (default false), `previews` (default true), `previewPictures` (default true), `previewDelay`
 (0 to 2000 ms, default 450), `pinned`, `outputs` primary|all, `gap`, `zones`,
 `zoneStyle`) and a running dock follows the file live.
 `taos-dock get|set <key> <value>|pin <id>|unpin <id>|list` edits it. Apps come from `.desktop` files; a window

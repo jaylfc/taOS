@@ -112,11 +112,46 @@ void DockModel::apply(const QVector<DockItem> &out) {
     QStringList a = was, b = now;
     std::sort(a.begin(), a.end());
     std::sort(b.begin(), b.end());
-    if (a != b) {
+    // A live switch of "Minimise windows into app icon" only adds or removes the minimised windows' own rows
+    // (win:<id>); the app rows stay. Move those rows in and out instead of resetting the whole model,
+    // so the other icons keep their place and animate.
+    QSet<QString> wasSet(was.begin(), was.end()), nowSet(now.begin(), now.end());
+    QStringList removedKeys, addedKeys;
+    for (const QString &k : was) if (!nowSet.contains(k)) removedKeys << k;
+    for (const QString &k : now) if (!wasSet.contains(k)) addedKeys << k;
+    bool winOnly = !removedKeys.isEmpty() || !addedKeys.isEmpty();
+    for (const QString &k : removedKeys) if (!k.startsWith(QLatin1String("win:"))) winOnly = false;
+    for (const QString &k : addedKeys) if (!k.startsWith(QLatin1String("win:"))) winOnly = false;
+    if (a != b && !winOnly) {
         beginResetModel();
         m_items = out;
         endResetModel();
         return;
+    }
+    if (a != b) {
+        // Remove the rows that disappeared, bottom to top so the indices stay valid.
+        for (int i = m_items.size() - 1; i >= 0; --i) {
+            if (!removedKeys.contains(m_items[i].key)) continue;
+            beginRemoveRows({}, i, i);
+            m_items.remove(i);
+            endRemoveRows();
+        }
+        // Insert the new rows, bottom to top so earlier indices are untouched.
+        struct Ins { int finalIdx; QString key; };
+        QVector<Ins> inserts;
+        for (int i = 0; i < out.size(); ++i)
+            if (addedKeys.contains(out[i].key)) inserts << Ins{i, out[i].key};
+        std::sort(inserts.begin(), inserts.end(), [](const Ins &x, const Ins &y) { return x.finalIdx > y.finalIdx; });
+        for (const Ins &in : inserts) {
+            int before = 0;
+            for (const Ins &o : inserts) if (o.finalIdx < in.finalIdx) ++before;
+            int pos = in.finalIdx - before;
+            if (pos < 0) pos = 0;
+            if (pos > m_items.size()) pos = m_items.size();
+            beginInsertRows({}, pos, pos);
+            m_items.insert(pos, out[in.finalIdx]);
+            endInsertRows();
+        }
     }
     for (int i = 0; i < out.size(); ++i) {
         int from = i;
