@@ -105,12 +105,12 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
       // (new content) must become unread again even if this client had read
       // the previous revision.
       const priorRead = new Map<string, boolean>();
-      const priorRev = new Map<string, unknown>();
+      const priorRev = new Map<string, number>();
       for (const n of s.notifications) {
         if (n.id.startsWith("srv-")) {
           if (n.read) priorRead.set(n.id, true);
           const rev = (n.data as { rev?: unknown } | undefined)?.rev;
-          if (rev !== undefined) priorRev.set(n.id, rev);
+          if (typeof rev === "number") priorRev.set(n.id, rev);
         }
       }
       const merged = items
@@ -119,8 +119,8 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
           if (!priorRead.get(n.id)) return n;
           const prev = priorRev.get(n.id);
           const next = (n.data as { rev?: unknown } | undefined)?.rev;
-          if (prev !== undefined && next !== undefined && prev !== next) return n;
-          // Same/unknown revision: preserve optimistic local read across stale polls.
+          if (prev !== undefined && typeof next === "number" && next > prev) return n;
+          // Same, older or unknown revision: preserve optimistic local read across stale polls.
           return { ...n, read: true };
         });
       // Keep every client-origin item ("notif-N") untouched, plus any archived

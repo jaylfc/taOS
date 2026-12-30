@@ -1554,7 +1554,8 @@ within a minute collapse into one entry ("2 tasks closed in <project>"). A claim
 close on one project in the same minute make two entries. The rows go only
 to the project's audience -- the owner and each admin -- never a broadcast;
 every audience member gets their own row, and the configured webhooks get one
-post per event for every actor, mute or not.
+post per event for every actor, mute or not. The one exception is a GitHub sync: the
+tasks it closes or claims send neither rows nor webhooks.
 
 Notifications about one person's agent or permission carry that person's
 `user_id`, never a broadcast row. A rename, a failed deploy or import, a

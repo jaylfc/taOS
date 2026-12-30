@@ -64,6 +64,14 @@ describe("mergeServerNotifications", () => {
     expect(useNotificationStore.getState().notifications[0].read).toBe(false);
   });
 
+  it("keeps a read item read when an older revision arrives late", () => {
+    const store = useNotificationStore.getState();
+    store.mergeServerNotifications([{ ...srv(1, 100, false), data: { rev: 2 } }]);
+    store.markRead("srv-1");
+    store.mergeServerNotifications([{ ...srv(1, 100, false), data: { rev: 1 } }]);
+    expect(useNotificationStore.getState().notifications[0].read).toBe(true);
+  });
+
   it("keeps local read when revision is unchanged", () => {
     const store = useNotificationStore.getState();
     store.mergeServerNotifications([{ ...srv(1, 100, false), data: { rev: 2 } }]);

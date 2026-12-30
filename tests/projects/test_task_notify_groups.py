@@ -76,8 +76,9 @@ async def wired(tmp_path):
         notifications=notif,
         agent_registry=registry,
         auth=auth,
-        config=config,
+        get_config=lambda: s.current_config,
     )
+    s.current_config = config
     await s.init()
     yield s, notif
     await s.close()
@@ -96,6 +97,16 @@ async def test_configured_agent_name_actor_writes_bell_row(wired):
     rows = await _claimed(notif)
     assert len(rows) == 1
     assert "@grok-name" in rows[0]["message"] or "grok-name" in rows[0]["message"]
+
+
+@pytest.mark.asyncio
+async def test_an_agent_added_after_the_start_counts_as_an_agent(wired):
+    store, notif = wired
+    # Settings puts a new object in place of the old one
+    store.current_config = _Config([{"name": "new-one", "registry_canonical_id": "agent-canonical"}])
+    task = await store.create_task(project_id="prj-owner", title="T1", created_by="agent-canonical")
+    assert await store.claim_task(task["id"], "new-one") is True
+    assert len(await _claimed(notif)) == 1
 
 
 @pytest.mark.asyncio
@@ -280,3 +291,20 @@ async def test_only_a_newer_version_changes_a_mirrored_copy(wired):
     assert (await notif.get(copy))["read"] is False
     await receive("claimed 'A'", 1)  # late
     assert (await notif.get(copy))["message"] == "2 tasks claimed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["read", "dismissed"])
+async def test_what_was_read_elsewhere_counts_only_for_that_version(wired, state):
+    _store, notif = wired
+    row_id = await notif.add(title="Task claimed", message="2 tasks", source="task.claimed", data={"rev": 2}, user_id="user-owner")
+
+    async def report(rev):
+        _state, changed = await notif.apply_mirrored_state(
+            origin_did="me", origin_id=str(row_id), state=state, rev=rev, user_id="user-owner", local_did="me",
+        )
+        return changed
+
+    assert await report(1) == 0
+    assert (await notif.get(row_id))["read"] is False
+    assert await report(2) == 1

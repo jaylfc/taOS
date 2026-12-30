@@ -33,11 +33,16 @@ class _LabelState:
     a missing store as "unresolvable" and fall back to the id.
     """
 
-    def __init__(self, project_store, agent_registry, auth, config=None) -> None:
+    def __init__(self, project_store, agent_registry, auth, get_config=None) -> None:
         self.project_store = project_store
         self.agent_registry = agent_registry
         self.auth = auth
-        self.config = config
+        self._get_config = get_config
+
+    @property
+    def config(self):
+        """The configuration of this moment: Settings replaces the whole object."""
+        return self._get_config() if self._get_config else None
 
 # Ancestor-walk depth cap for get_task_context — mirrors the cycle guard in
 # routes/projects.py's parent-chain check.
@@ -169,7 +174,7 @@ class ProjectTaskStore(TaskStatusLineMixin, TaskToCheckMixin, TaskChecklistMixin
         notifications: "NotificationStore | None" = None,
         agent_registry=None,
         auth=None,
-        config=None,
+        get_config=None,
     ) -> None:
         super().__init__(db_path)
         self._broker = broker
@@ -193,7 +198,7 @@ class ProjectTaskStore(TaskStatusLineMixin, TaskToCheckMixin, TaskChecklistMixin
         # tsk-76z7rt: a lightweight holder so task_notify's label helpers
         # (notification_labels.project_audience/actor_label/project_label) can
         # resolve through getattr, exactly as they do for other callers.
-        self._label_state = _LabelState(self._project_store, agent_registry, auth, config)
+        self._label_state = _LabelState(self._project_store, agent_registry, auth, get_config)
         # tsk-76z7rt: in-memory open-group map for the several-within-a-minute
         # bell-row collapse. Lives and dies with this store: a restart simply
         # starts fresh (named in task_notify, per ruling 17641 item 4).

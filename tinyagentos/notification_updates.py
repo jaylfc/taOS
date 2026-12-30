@@ -54,3 +54,13 @@ async def take_newer_copy(store: NotificationStore, local_id: int, message: str,
         (message, json.dumps(data), ts, local_id),
     )
     await store._db.commit()
+
+
+async def is_newer_here(store: NotificationStore, row_id: int, rev: int | None) -> bool:
+    """Read or dismissed on another controller, but in an older version than ours.
+
+    What the person has not seen must not disappear. ``None`` comes from a
+    controller that does not send versions yet: its word counts as before.
+    """
+    row = await store.get(row_id) if rev is not None else None
+    return row is not None and _rev(row.get("data")) > rev
