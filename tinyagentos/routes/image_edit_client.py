@@ -106,11 +106,11 @@ class ImageEditClient:
     """Thin async client for the taOS image-edit service (#4491 part 2).
 
     Endpoints (services/image-edit):
-      POST /v1/inpaint — JSON {image, mask} base64 in, PNG bytes out.
+      POST /v1/inpaint   — JSON {image, mask} base64 in, PNG bytes out.
+      POST /v1/remove-bg — JSON {image} base64 in, PNG bytes out (part 3).
     The mirror of :class:`IOPaintClient.inpaint` so ``edit_image`` can call
-    either with identical arguments. Erase only: the service has no
-    outpaint (it cannot grow the canvas), and remove-bg / upscale arrive
-    with its endpoints in part 3.
+    either with identical arguments. The service has no outpaint (it
+    cannot grow the canvas); upscale arrives later in part 3.
     """
 
     def __init__(self, base_url: str, *, timeout: float = 300.0):
@@ -136,6 +136,17 @@ class ImageEditClient:
             resp.raise_for_status()
             return _require_image(resp)
 
+    async def remove_background(self, image_b64: str) -> bytes:
+        # A turned phone photo goes through the same EXIF step as
+        # erase (in the service the result is the picture as viewed,
+        # so it must be uprighted before it is sent, not after).
+        # Uprighting decodes and re-encodes; keep it off the event loop.
+        payload = {"image": await asyncio.to_thread(_upright_for_edit, image_b64)}
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            resp = await client.post(f"{self.base}/v1/remove-bg", json=payload)
+            resp.raise_for_status()
+            return _require_image(resp)
+
 
 # The no-backend answers the edit routes return, per operation. Kept here
 # so images_edit.py stays within its size baseline; the route module
@@ -144,8 +155,8 @@ _NO_BACKEND = {
     "error": "No image-editing backend installed. Install Image Edit from the Store."
 }
 
-# remove_background and upscale are served by IOPaint only (the image-edit
-# service grows those endpoints in part 3 of #4491), so their advice names it.
+# upscale is served by IOPaint only (the image-edit service grows that
+# endpoint later in part 3 of #4491), so its advice names it.
 _NO_BACKEND_IOPAINT = {
     "error": "No image-editing backend installed. Install IOPaint from the Store."
 }

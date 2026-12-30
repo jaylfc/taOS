@@ -21,7 +21,6 @@
   "desktop/src/apps/MessagesApp/index.tsx": 3640,
   "desktop/src/apps/ModelsApp.tsx": 972,
   "desktop/src/apps/NotesApp.tsx": 1081,
-  "desktop/src/apps/NotificationHistoryApp.tsx": 522,
   "desktop/src/apps/ProjectsApp/ProjectMembers.test.tsx": 764,
   "desktop/src/apps/ProjectsApp/ProjectMembers.tsx": 648,
   "desktop/src/apps/ProjectsApp/__tests__/ExcalidrawBoard.test.tsx": 576,
