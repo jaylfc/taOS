@@ -48,9 +48,22 @@ class TestUpdateChannelRoute:
         monkeypatch.setattr(s, "_remote_branches", fake_lsremote, raising=False)
 
         r = await client.post("/api/settings/update-channel", json={"branch": "nonexistent"})
-        assert r.status_code == 400
-        body = r.json()
-        assert "unknown" in body["error"]
+        assert r.status_code == 404
+        assert "no longer offered" in r.json()["error"]
+
+    @pytest.mark.asyncio
+    async def test_an_unreachable_origin_is_not_an_unknown_branch(self, client, monkeypatch):
+        import tinyagentos.routes.settings as s
+
+        async def refused(cmd, cwd=None, timeout=None):
+            return 128, "fatal: unable to access"
+
+        monkeypatch.setattr(s, "_run_capture", refused)
+        r = await client.post("/api/settings/update-channel", json={"branch": "dev"})
+        assert r.status_code == 502
+        assert "Could not reach the update server" in r.json()["error"]
+        listed = await client.get("/api/settings/branches")
+        assert (listed.status_code, listed.json()["branches"]) == (200, [])
 
     @pytest.mark.asyncio
     async def test_rejects_flag_injection_branch(self, client, monkeypatch):
@@ -98,6 +111,54 @@ class TestUpdateChannelRoute:
         body = r.json()
         assert body["status"] == "unchanged"
         assert len(switch_called) == 0
+
+    @pytest.mark.asyncio
+    async def test_switch_failure_returns_4xx_not_500(self, client, app, monkeypatch, tmp_path):
+        """tsk-oqv3ue: a git failure during switch must surface a plain-English
+        4xx reason, never an opaque 500. Here the remote branch does not exist,
+        which switch_to_branch reports as a not-found failure."""
+        import tinyagentos.routes.settings as s
+
+        ds = app.state.desktop_settings
+        if ds._db is None:
+            await ds.init()
+
+        async def fake_lsremote(project_dir):
+            return ["master", "dev"]
+
+        async def fake_resolve(store, project_dir):
+            return "master"
+
+        def fake_snapshot(data_dir):
+            p = tmp_path / "snap"; p.mkdir(); return p
+
+        async def fake_switch(branch, project_dir, gpg_fingerprint=None, gpg_required=False):
+            # The real switch_to_branch returns ok=False with a plain reason and
+            # failure_kind="not_found" when the branch is not on the remote.
+            return UpdateResult(
+                previous_sha="aaa", new_sha="aaa", ok=False,
+                failure_kind="not_found",
+                message="Branch 'dev' was not found on the remote 'origin'.",
+            )
+
+        async def fake_pip_rebuild_restart(project_dir, target_sha):
+            return 0, "", None
+
+        monkeypatch.setattr(s, "_remote_branches", fake_lsremote, raising=False)
+        monkeypatch.setattr(s, "resolve_tracked_branch", fake_resolve, raising=False)
+        monkeypatch.setattr(s, "snapshot_data_dir", fake_snapshot, raising=False)
+        monkeypatch.setattr(s, "switch_to_branch", fake_switch, raising=False)
+        monkeypatch.setattr(s, "_pip_rebuild_restart", fake_pip_rebuild_restart, raising=False)
+
+        r = await client.post("/api/settings/update-channel", json={"branch": "dev"})
+        # A git failure is the user's branch/repo state, not a server fault:
+        # 4xx with a readable reason, never 500.
+        assert r.status_code == 404, f"expected 4xx for a failed switch, got {r.status_code}"
+        body = r.json()
+        assert "dev" in body["error"]
+        assert "500" not in str(r.status_code)
+
+        await ds.close()
 
     @pytest.mark.asyncio
     async def test_switches_and_saves_pref(self, client, app, monkeypatch, tmp_path):
@@ -207,4 +268,7 @@ class TestUpdateCheckFollowsTrackedBranch:
         assert captured_proc.returncode == 0
         # The resolved branch must reach the git ref comparison.
         assert "origin/my-feature" in refs_seen
-        assert "my-feature" in refs_seen  # git fetch origin <branch>
+        # The fetch goes through fetch_branch, an explicit refspec that moves
+        # refs/remotes/origin/<branch> on every clone shape, so the bare branch
+        # name appears inside the refspec, not as a bare argument.
+        assert "+refs/heads/my-feature:refs/remotes/origin/my-feature" in refs_seen

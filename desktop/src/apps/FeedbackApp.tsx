@@ -1,162 +1,23 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { Flag, ImagePlus, X, CheckCircle2, AlertCircle, Clock } from "lucide-react";
-import { Button, Input, Label, Textarea } from "@/components/ui";
+import { ChevronLeft } from "lucide-react";
+import { Plus } from "lucide-react";
+import { AlertCircle, CheckCircle2, RefreshCw } from "lucide-react";
+import { PillButton, SideList, GroupCard, useCompact, RoundButton } from "@/components/look";
+import { Input, Label, Textarea } from "@/components/ui";
+import {
+  TypeToggle,
+  ScreenshotPicker,
+  SubmissionRow,
+  TypeBadge,
+  type FeedbackType,
+  type FeedbackItem,
+} from "./feedback/parts";
 
-type FeedbackType = "bug" | "feature";
-
-interface FeedbackItem {
-  id: string;
-  type: FeedbackType;
-  title: string;
-  body: string;
-  app: string;
-  created_at: string;
-  has_screenshot: boolean;
+function isNetworkError(e: unknown) {
+  return e instanceof TypeError;
 }
 
-function relativeTime(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
-  const mins = Math.floor(diff / 60_000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.floor(hrs / 24);
-  return `${days}d ago`;
-}
-
-function TypeToggle({
-  value,
-  onChange,
-}: {
-  value: FeedbackType;
-  onChange: (v: FeedbackType) => void;
-}) {
-  return (
-    <div
-      className="inline-flex rounded-lg border border-shell-border bg-shell-bg-deep p-0.5"
-      role="group"
-      aria-label="Feedback type"
-    >
-      {(["bug", "feature"] as const).map((t) => (
-        <button
-          key={t}
-          type="button"
-          onClick={() => onChange(t)}
-          className={[
-            "rounded-md px-4 py-1.5 text-sm font-medium transition-colors",
-            value === t
-              ? "bg-shell-surface text-shell-text shadow-sm"
-              : "text-shell-text-secondary hover:text-shell-text",
-          ].join(" ")}
-          aria-pressed={value === t}
-        >
-          {t === "bug" ? "Bug Report" : "Feature Request"}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function ScreenshotPicker({
-  value,
-  onChange,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-}) {
-  const fileRef = useRef<HTMLInputElement>(null);
-
-  function readFile(file: File) {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const result = e.target?.result;
-      if (typeof result === "string") onChange(result);
-    };
-    reader.readAsDataURL(file);
-  }
-
-  function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (file) readFile(file);
-    e.target.value = "";
-  }
-
-  function handlePaste(e: React.ClipboardEvent<HTMLDivElement>) {
-    for (const item of Array.from(e.clipboardData.items)) {
-      if (item.type.startsWith("image/")) {
-        const file = item.getAsFile();
-        if (file) {
-          readFile(file);
-          e.preventDefault();
-          return;
-        }
-      }
-    }
-  }
-
-  if (value) {
-    return (
-      <div className="relative inline-block" onPaste={handlePaste}>
-        <img
-          src={value}
-          alt="Screenshot preview"
-          className="max-h-40 rounded-lg border border-shell-border object-contain"
-        />
-        <button
-          type="button"
-          onClick={() => onChange("")}
-          className="absolute -right-2 -top-2 rounded-full bg-shell-bg-deep p-0.5 text-shell-text-secondary ring-1 ring-shell-border hover:text-shell-text"
-          aria-label="Remove screenshot"
-        >
-          <X size={14} />
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <div
-      className="flex items-center gap-2"
-      onPaste={handlePaste}
-      tabIndex={0}
-      aria-label="Screenshot paste target"
-    >
-      <input
-        ref={fileRef}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        onChange={handleFile}
-        aria-label="Choose screenshot file"
-      />
-      <button
-        type="button"
-        onClick={() => fileRef.current?.click()}
-        className="flex items-center gap-1.5 rounded-lg border border-dashed border-shell-border px-3 py-2 text-sm text-shell-text-secondary hover:border-shell-border-strong hover:text-shell-text transition-colors"
-      >
-        <ImagePlus size={14} />
-        Add screenshot
-      </button>
-      <span className="text-xs text-shell-text-tertiary">or paste from clipboard</span>
-    </div>
-  );
-}
-
-function TypeBadge({ type }: { type: FeedbackType }) {
-  return (
-    <span
-      className={[
-        "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
-        type === "bug"
-          ? "bg-red-500/10 text-red-400"
-          : "bg-blue-500/10 text-blue-400",
-      ].join(" ")}
-    >
-      {type === "bug" ? "Bug" : "Feature"}
-    </span>
-  );
-}
+const OFFLINE_MSG = "You appear to be offline. Check your connection and try again.";
 
 export function FeedbackApp({ windowId: _windowId }: { windowId: string }) {
   const [fbType, setFbType] = useState<FeedbackType>("bug");
@@ -169,22 +30,32 @@ export function FeedbackApp({ windowId: _windowId }: { windowId: string }) {
 
   const [history, setHistory] = useState<FeedbackItem[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(true);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+
+  const [showDetail, setShowDetail] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const compact = useCompact(root);
 
   const loadHistory = useCallback(async () => {
+    setHistoryError(null);
     try {
       const res = await fetch("/api/feedback");
       if (res.ok) {
         setHistory(await res.json());
+      } else {
+        setHistoryError("Could not load your submissions.");
       }
-    } catch {
-      // History is non-critical; silently skip on network error.
+    } catch (e) {
+      setHistoryError(isNetworkError(e) ? OFFLINE_MSG : "Could not load your submissions.");
     } finally {
       setLoadingHistory(false);
     }
   }, []);
 
   useEffect(() => {
-    loadHistory();
+    void loadHistory();
   }, [loadHistory]);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -229,145 +100,208 @@ export function FeedbackApp({ windowId: _windowId }: { windowId: string }) {
       setBody("");
       setScreenshot("");
       await loadHistory();
-    } catch {
-      setError("Could not reach the server.");
+    } catch (e) {
+      setError(isNetworkError(e) ? OFFLINE_MSG : "Could not reach the server.");
     } finally {
       setSubmitting(false);
     }
   }
 
-  return (
-    <div className="flex h-full flex-col overflow-hidden bg-shell-bg">
-      {/* Header */}
-      <div className="flex items-center gap-2 border-b border-shell-border px-5 py-4">
-        <Flag size={18} className="text-accent" />
-        <h1 className="text-base font-semibold text-shell-text">Feedback</h1>
-      </div>
+  const q = query.trim().toLowerCase();
+  const shownHistory = q
+    ? history.filter((h) => `${h.title} ${h.type}`.toLowerCase().includes(q))
+    : history;
 
-      <div className="flex flex-1 flex-col gap-0 overflow-y-auto">
-        {/* Form section */}
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4 px-5 py-5">
-          {/* Type toggle */}
-          <div className="flex flex-col gap-1.5">
-            <Label className="text-xs font-medium text-shell-text-secondary">Type</Label>
-            <TypeToggle value={fbType} onChange={setFbType} />
-          </div>
-
-          {/* Title */}
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="fb-title" className="text-xs font-medium text-shell-text-secondary">
-              Title <span className="text-red-400">*</span>
-            </Label>
-            <Input
-              id="fb-title"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder={
-                fbType === "bug"
-                  ? "Short description of the issue"
-                  : "What feature would you like?"
-              }
-              maxLength={300}
-              className="bg-shell-surface border-shell-border text-shell-text placeholder:text-shell-text-tertiary"
-              aria-required="true"
-            />
-          </div>
-
-          {/* Description */}
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="fb-body" className="text-xs font-medium text-shell-text-secondary">
-              Description
-            </Label>
-            <Textarea
-              id="fb-body"
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              placeholder={
-                fbType === "bug"
-                  ? "Steps to reproduce, what you expected, what actually happened..."
-                  : "Describe the feature and why it would be useful..."
-              }
-              rows={4}
-              maxLength={20000}
-              className="resize-none bg-shell-surface border-shell-border text-shell-text placeholder:text-shell-text-tertiary"
-            />
-          </div>
-
-          {/* Screenshot */}
-          <div className="flex flex-col gap-1.5">
-            <Label className="text-xs font-medium text-shell-text-secondary">
-              Screenshot (optional)
-            </Label>
-            <ScreenshotPicker value={screenshot} onChange={setScreenshot} />
-          </div>
-
-          {/* Feedback messages */}
-          {success && (
-            <div
-              className="flex items-center gap-2 rounded-lg border border-green-500/20 bg-green-500/10 px-4 py-3 text-sm text-green-400"
-              role="status"
-            >
-              <CheckCircle2 size={16} className="shrink-0" />
-              Thanks for the feedback!
-            </div>
-          )}
-          {error && (
-            <div
-              className="flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400"
-              role="alert"
-            >
-              <AlertCircle size={16} className="shrink-0" />
-              {error}
-            </div>
-          )}
-
-          <div className="flex justify-end">
-            <Button type="submit" disabled={submitting} className="min-w-[100px]">
-              {submitting ? "Sending..." : "Submit"}
-            </Button>
-          </div>
-        </form>
-
-        {/* Past submissions */}
-        <div className="border-t border-shell-border px-5 py-4">
-          <h2 className="mb-3 text-xs font-medium uppercase tracking-wide text-shell-text-tertiary">
-            Your submissions
-          </h2>
-
-          {loadingHistory ? (
-            <p className="text-sm text-shell-text-tertiary">Loading...</p>
-          ) : history.length === 0 ? (
-            <p className="text-sm text-shell-text-tertiary">No submissions yet.</p>
-          ) : (
-            <ul className="flex flex-col gap-2">
-              {history.map((item) => (
-                <li
-                  key={item.id}
-                  className="flex items-start gap-3 rounded-lg border border-shell-border bg-shell-surface px-4 py-3"
-                >
-                  <div className="flex flex-1 flex-col gap-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <TypeBadge type={item.type} />
-                      <span className="truncate text-sm font-medium text-shell-text">
-                        {item.title}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2 text-xs text-shell-text-tertiary">
-                      <Clock size={11} className="shrink-0" />
-                      {relativeTime(item.created_at)}
-                      {item.has_screenshot && (
-                        <span className="text-shell-text-secondary">
-                          &middot; has screenshot
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
+  const side = (
+    <SideList
+      title="Feedback"
+      actionIcon={Plus}
+      actionLabel="New feedback"
+      onAction={() => {
+        setSelectedId(null);
+        if (compact) setShowDetail(true);
+      }}
+      filterIcon={RefreshCw}
+      filterLabel="Refresh submissions"
+      onFilter={() => void loadHistory()}
+      query={query}
+      onQueryChange={setQuery}
+      searchLabel="Search feedback"
+      searchPlaceholder="Search"
+    >
+      {loadingHistory ? (
+        <p className="m-0 px-2.5 py-3 text-sm text-shell-text/70">Loading...</p>
+      ) : historyError ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3 px-2.5 py-3 text-sm text-shell-danger">
+          {historyError}
+          <PillButton onClick={() => void loadHistory()}>Try again</PillButton>
         </div>
+      ) : shownHistory.length === 0 ? (
+        <p className="m-0 px-2.5 py-3 text-sm text-shell-text/70">
+          {q ? "No feedback matches." : "No submissions yet."}
+        </p>
+      ) : (
+        shownHistory.map((item) => (
+          <button
+            type="button"
+            key={item.id}
+            onClick={() => {
+              setSelectedId(item.id);
+              if (compact) setShowDetail(true);
+            }}
+            aria-current={item.id === selectedId ? "true" : undefined}
+            className={`w-full rounded-xl px-2.5 py-2 text-left hover:bg-shell-surface-hover ${item.id === selectedId ? "bg-shell-surface-active" : ""}`}
+          >
+            <SubmissionRow item={item} />
+          </button>
+        ))
+      )}
+    </SideList>
+  );
+
+  const selectedItem = selectedId ? history.find((h) => h.id === selectedId) ?? null : null;
+
+  const main = (
+    <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <div className="mx-auto flex max-w-[900px] flex-col gap-4 px-5 py-5">
+        {selectedItem ? (
+          <GroupCard label="Submission">
+            <div className="flex flex-col gap-1.5 flex-1 min-w-0">
+              <Label className="text-xs font-medium text-shell-text-secondary">Type</Label>
+              <TypeBadge type={selectedItem.type} />
+            </div>
+            <div className="flex flex-col gap-1.5 flex-1 min-w-0">
+              <Label className="text-xs font-medium text-shell-text-secondary">Title</Label>
+              <p className="m-0 text-sm text-shell-text">{selectedItem.title}</p>
+            </div>
+            <div className="flex flex-col gap-1.5 flex-1 min-w-0">
+              <Label className="text-xs font-medium text-shell-text-secondary">Description</Label>
+              <p className="m-0 whitespace-pre-wrap text-sm text-shell-text">
+                {selectedItem.body || "—"}
+              </p>
+            </div>
+            <div className="flex flex-col gap-1.5 flex-1 min-w-0">
+              <Label className="text-xs font-medium text-shell-text-secondary">App</Label>
+              <p className="m-0 text-sm text-shell-text">{selectedItem.app || "—"}</p>
+            </div>
+            <div className="flex flex-col gap-1.5 flex-1 min-w-0">
+              <Label className="text-xs font-medium text-shell-text-secondary">Date</Label>
+              <p className="m-0 text-sm text-shell-text">
+                {new Date(selectedItem.created_at).toLocaleString()}
+              </p>
+            </div>
+            <div className="flex flex-col gap-1.5 flex-1 min-w-0">
+              <Label className="text-xs font-medium text-shell-text-secondary">Screenshot</Label>
+              <p className="m-0 text-sm text-shell-text">
+                {selectedItem.has_screenshot ? "Has screenshot" : "No screenshot"}
+              </p>
+            </div>
+          </GroupCard>
+        ) : (
+          <>
+            {/* Form section */}
+            <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+              <GroupCard label="New feedback">
+                <div className="flex flex-col gap-1.5 flex-1 min-w-0">
+                  <Label className="text-xs font-medium text-shell-text-secondary">Type</Label>
+                  <TypeToggle value={fbType} onChange={setFbType} />
+                </div>
+
+                <div className="flex flex-col gap-1.5 flex-1 min-w-0">
+                  <Label htmlFor="fb-title" className="text-xs font-medium text-shell-text-secondary">
+                    Title <span className="text-shell-danger">*</span>
+                  </Label>
+                  <Input
+                    id="fb-title"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder={
+                      fbType === "bug"
+                        ? "Short description of the issue"
+                        : "What feature would you like?"
+                    }
+                    maxLength={300}
+                    className="bg-shell-surface border-shell-border text-shell-text placeholder:text-shell-text-tertiary"
+                    aria-required="true"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1.5 flex-1 min-w-0">
+                  <Label htmlFor="fb-body" className="text-xs font-medium text-shell-text-secondary">
+                    Description
+                  </Label>
+                  <Textarea
+                    id="fb-body"
+                    value={body}
+                    onChange={(e) => setBody(e.target.value)}
+                    placeholder={
+                      fbType === "bug"
+                        ? "Steps to reproduce, what you expected, what actually happened..."
+                        : "Describe the feature and why it would be useful..."
+                    }
+                    rows={6}
+                    maxLength={20000}
+                    className="resize-none bg-shell-surface border-shell-border text-shell-text placeholder:text-shell-text-tertiary"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1.5 flex-1 min-w-0">
+                  <Label className="text-xs font-medium text-shell-text-secondary">
+                    Screenshot (optional)
+                  </Label>
+                  <ScreenshotPicker value={screenshot} onChange={setScreenshot} />
+                </div>
+              </GroupCard>
+
+              {/* Feedback messages */}
+              {success && (
+                <div
+                  className="flex items-center gap-2 rounded-[20px] bg-shell-surface px-4 py-3 text-sm text-shell-ok"
+                  role="status"
+                >
+                  <CheckCircle2 size={16} className="shrink-0" />
+                  Thanks for the feedback!
+                </div>
+              )}
+              {error && (
+                <div
+                  className="flex items-center gap-2 rounded-[20px] bg-shell-surface px-4 py-3 text-sm text-shell-danger"
+                  role="alert"
+                >
+                  <AlertCircle size={16} className="shrink-0" />
+                  {error}
+                </div>
+              )}
+
+              <div className="flex justify-end">
+                <PillButton type="submit" variant="primary" disabled={submitting} className="min-w-[100px]">
+                  {submitting ? "Sending..." : "Send"}
+                </PillButton>
+              </div>
+            </form>
+          </>
+        )}
       </div>
+    </main>
+  );
+
+  const paneOpen = compact && showDetail;
+
+  return (
+    <div ref={root} className="flex h-full min-h-0 overflow-hidden bg-shell-bg text-shell-text max-md:[&_button:not([role=switch])]:min-h-11 max-md:[&_select]:min-h-11">
+      {(!compact || !paneOpen) && side}
+      {compact ? (
+        paneOpen && (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="flex shrink-0 items-center px-3 pt-3">
+              <RoundButton icon={ChevronLeft} label="Back to feedback" onClick={() => setShowDetail(false)} />
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col">{main}</div>
+          </div>
+        )
+      ) : (
+        main
+      )}
     </div>
   );
 }

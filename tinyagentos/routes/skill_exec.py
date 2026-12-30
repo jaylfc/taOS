@@ -497,6 +497,30 @@ async def _skill_todo_set_done(args: dict, request: Request) -> dict:
     return await execute_todo_set_done(args, request)
 
 
+async def _skill_list_show(args: dict, request: Request) -> dict:
+    from tinyagentos.tools.agent_list_tools import execute_list_show
+
+    return await execute_list_show(args, request)
+
+
+async def _skill_list_add(args: dict, request: Request) -> dict:
+    from tinyagentos.tools.agent_list_tools import execute_list_add
+
+    return await execute_list_add(args, request)
+
+
+async def _skill_list_change(args: dict, request: Request) -> dict:
+    from tinyagentos.tools.agent_list_tools import execute_list_change
+
+    return await execute_list_change(args, request)
+
+
+async def _skill_list_order(args: dict, request: Request) -> dict:
+    from tinyagentos.tools.agent_list_tools import execute_list_order
+
+    return await execute_list_order(args, request)
+
+
 SKILL_IMPLEMENTATIONS = {
     "memory_search": _skill_memory_search,
     "file_read": _skill_file_read,
@@ -527,6 +551,10 @@ SKILL_IMPLEMENTATIONS = {
     "todo_list_lists": _skill_todo_list_lists,
     "todo_add_item": _skill_todo_add_item,
     "todo_set_done": _skill_todo_set_done,
+    "list_show": _skill_list_show,
+    "list_add": _skill_list_add,
+    "list_change": _skill_list_change,
+    "list_order": _skill_list_order,
 }
 
 

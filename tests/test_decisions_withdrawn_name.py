@@ -71,7 +71,7 @@ async def test_a_long_list_looks_every_name_up_once(monkeypatch):
         return actor_id.upper()
 
     monkeypatch.setattr(labels, "actor_label", label)
-    named = await labels.with_asker_names_all(
-        [{"from_agent": "a", "withdrawn_by": "b"}, {"from_agent": "a", "withdrawn_by": None}] * 50, None)
+    named = await labels.with_asker_names(
+        None, [{"from_agent": "a", "withdrawn_by": "b"}, {"from_agent": "a", "withdrawn_by": None}] * 50)
     assert asked == ["a", "b"]
-    assert named[0]["withdrawn_by_name"] == "B" and "withdrawn_by_name" not in named[1]
+    assert named[0]["from_name"] == "A" and named[0]["withdrawn_by_name"] == "B" and "withdrawn_by_name" not in named[1]

@@ -68,37 +68,26 @@ async def actor_label(app_state: Any, actor_id: Optional[str]) -> str:
     return actor_id
 
 
-async def with_asker_names(decision: Optional[dict], app_state: Any) -> Optional[dict]:
-    """Return *decision* with a human-readable name beside every actor id.
+async def with_asker_names(app_state: Any, decisions: list[dict]) -> list[dict]:
+    """Decisions as a person reads them: ``from_name`` beside ``from_agent`` and,
+    once withdrawn, ``withdrawn_by_name`` beside ``withdrawn_by``.
 
-    A decision names its asker (``from_agent``) and, once withdrawn, its
-    withdrawer (``withdrawn_by``); both are stored as ids (an agent canonical id
-    or a user id). A reader knows people and agents by name, not by id, so each
-    id gets a ``<field>_name`` beside it, resolved like ``from_name``: the
-    agent's registered handle first, then the user's display name, falling back
-    to the id itself when no name exists (so rendering can never fail on a
-    lookup). A field that is empty gets no ``_name`` (an absent withdrawer is
-    not named). Returns the decision unchanged when *decision* is None.
+    The ids stay: they prove who asked and who withdrew; the names are only
+    shown. Every id is looked up once.
     """
-    if not decision:
-        return decision
-    return (await with_asker_names_all([decision], app_state))[0]
-
-
-async def with_asker_names_all(decisions: list[dict], app_state: Any) -> list[dict]:
-    """``with_asker_names`` for a whole list; every id is looked up once."""
     names: dict[str, str] = {}
-    return [await _named(d, app_state, names) for d in decisions]
 
+    async def name_of(actor_id: str) -> str:
+        if actor_id not in names:
+            names[actor_id] = await actor_label(app_state, actor_id)
+        return names[actor_id]
 
-async def _named(decision: dict, app_state: Any, names: dict[str, str]) -> dict:
-    out = dict(decision)
-    for field in ("from_agent", "withdrawn_by"):
-        actor_id = (out.get(field) or "").strip()
-        if actor_id:
-            if actor_id not in names:
-                names[actor_id] = await actor_label(app_state, actor_id)
-            out[f"{field}_name"] = names[actor_id]
+    out = []
+    for decision in decisions:
+        shown = {**decision, "from_name": await name_of(decision.get("from_agent") or "")}
+        if withdrawer := decision.get("withdrawn_by"):
+            shown["withdrawn_by_name"] = await name_of(withdrawer)
+        out.append(shown)
     return out
 
 

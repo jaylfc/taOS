@@ -41,10 +41,11 @@ async def end(proc: asyncio.subprocess.Process) -> None:
         await asyncio.wait_for(proc.wait(), 5)
 
 
-async def run(cwd: Path | str, *args: str, timeout: float = 120) -> tuple[int, str]:
+async def run(cwd: Path | str, *args: str, timeout: float = 120, env: dict | None = None) -> tuple[int, str]:
     proc = await asyncio.create_subprocess_exec(
         "git", *args, cwd=str(cwd), start_new_session=True,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        env=env)
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), timeout)
     except asyncio.TimeoutError:
@@ -65,6 +66,24 @@ def turn(cwd: Path | str) -> asyncio.Lock:
 async def fetch(cwd: Path | str, *args: str, timeout: float = 120) -> tuple[int, str]:
     async with turn(cwd):
         return await run(cwd, "fetch", "--quiet", *args, timeout=timeout)
+
+
+async def fetch_branch(cwd: Path | str, branch: str, timeout: float = 120) -> tuple[int, str]:
+    """Fetch *branch* into its remote-tracking ref, whatever the clone's refspec.
+
+    A bare ``git fetch origin <branch>`` only writes ``refs/remotes/origin/
+    <branch>`` when ``remote.origin.fetch`` covers it; on a single-branch
+    clone it does not, so ``origin/<branch>`` goes stale and every reader of
+    that ref (the update check, the update probe, the branch switch) keeps
+    seeing the old tip. An explicit refspec works on every clone shape.
+    ``LC_ALL=C`` pins the error text so a translated git still reports a
+    missing branch as ``couldn't find remote ref`` (tsk-oqv3ue).
+    """
+    env = {**os.environ, "LC_ALL": "C"}
+    refspec = f"+refs/heads/{branch}:refs/remotes/origin/{branch}"
+    async with turn(cwd):
+        return await run(cwd, "fetch", "--quiet", "origin", refspec,
+                         timeout=timeout, env=env)
 
 
 async def head(cwd: Path) -> str | None:

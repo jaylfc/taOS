@@ -63,6 +63,8 @@ interface DecisionNote {
 interface Decision {
   id: string;
   from_agent: string;
+  /** The asker's name; absent from an older controller. */
+  from_name?: string;
   project_id: string | null;
   question: string;
   type: DecisionType;
@@ -82,9 +84,6 @@ interface Decision {
   withdraw_reason?: string | null;
   withdrawn_at?: number | null;
   withdrawn_by?: string | null;
-  // tsk-viqom5: a name beside the withdrawer id (the server resolves it from
-  // the registry / user store), so "Withdrawn by" reads as a person, not an id.
-  withdrawn_by_name?: string | null;
   // Grant-bearing metadata for a server-raised gate decision (tsk-mul5pa).
   metadata?: Record<string, unknown> | null;
 }
@@ -103,6 +102,12 @@ function AgentBadge({ agent }: { agent: string }) {
       {handle}
     </span>
   );
+}
+
+/** The asker withdrawing its own question is named, not shown as an id. */
+function withdrawer(d: Decision): string {
+  const by = d.withdrawn_by || d.from_agent;
+  return by === d.from_agent ? d.from_name || by : by;
 }
 
 function PriorityBadge({ priority }: { priority: Decision["priority"] }) {
@@ -239,7 +244,7 @@ function DecisionCard({
   return (
     <li className="flex flex-col gap-3 rounded-xl border border-shell-border bg-shell-bg-deep p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <AgentBadge agent={decision.from_agent} />
+        <AgentBadge agent={decision.from_name || decision.from_agent} />
         <PriorityBadge priority={decision.priority} />
         {decision.project_id && (
           <span className="truncate rounded-full bg-shell-surface px-2 py-0.5 text-xs text-shell-text-secondary">
@@ -588,7 +593,7 @@ function AnsweredCard({ decision }: { decision: Decision }) {
   return (
     <li className="flex flex-col gap-2 rounded-xl border border-shell-border bg-shell-surface p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <AgentBadge agent={decision.from_agent} />
+        <AgentBadge agent={decision.from_name || decision.from_agent} />
         {decision.project_id && (
           <span className="truncate rounded-full bg-shell-bg-deep px-2 py-0.5 text-xs text-shell-text-secondary">
             {decision.project_id}
@@ -607,7 +612,7 @@ function AnsweredCard({ decision }: { decision: Decision }) {
         <div className="flex items-start gap-2 text-sm">
           <X size={15} className="mt-0.5 shrink-0 text-shell-text-tertiary" aria-hidden="true" />
           <span className="text-shell-text-secondary">
-            Withdrawn by {decision.withdrawn_by_name || decision.withdrawn_by || decision.from_agent}
+            Withdrawn by {withdrawer(decision)}
             {decision.withdraw_reason ? `: ${decision.withdraw_reason}` : ""}
           </span>
         </div>

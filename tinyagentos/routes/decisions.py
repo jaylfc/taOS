@@ -33,7 +33,7 @@ from tinyagentos.device_auth import current_user_or_device
 from tinyagentos.device_pairing_qr import pairing_approval_refusal, publish as publish_pairing
 from tinyagentos.device_decisions import REFUSAL as EMBEDDED_REFUSAL, embedded_may_answer, PairIdForSignedInOnly
 from tinyagentos.events.bus import SystemEvent
-from tinyagentos.notification_labels import actor_label, with_asker_names, with_asker_names_all
+from tinyagentos.notification_labels import actor_label, with_asker_names
 from tinyagentos.device_scopes import default_scopes
 from tinyagentos.routes.device_rights import pairing_extras
 from tinyagentos.routes.coding_collector_requests import apply_collector_answer
@@ -112,8 +112,9 @@ def _answer_text(decision: dict, value) -> str:
 
 async def _asker_handle(request: Request, decision: dict) -> str:
     """The asking agent's bus handle: looked up from the registry by its
-    identity (a registry asker is ``slug-date-time``, not an ``@handle``); a
-    legacy ``@handle`` asker is used as is. Empty when it cannot be resolved."""
+    identity (a registry asker is ``slug-date-time``, not an ``@handle``); an
+    active agent with no handle goes by ``@<that id>``, which the bus reads as
+    its own; a legacy ``@handle`` asker is used as is. Else empty."""
     agent = (decision.get("from_agent") or "").strip()
     if agent.startswith("@"):
         return agent
@@ -124,7 +125,10 @@ async def _asker_handle(request: Request, decision: dict) -> str:
         record = await registry.get(agent)
     except Exception:
         return ""
-    return ((record or {}).get("handle") or "").strip()
+    handle = ((record or {}).get("handle") or "").strip()
+    if handle or (record or {}).get("status") != "active":
+        return handle
+    return f"@{agent}"
 
 
 def _controller_bus_credential(request: Request) -> tuple[str, str] | None:
@@ -586,9 +590,7 @@ async def list_decisions(
     kwargs: dict[str, object] = {"status": status, "user_id": uid, "limit": limit}
     if project_id is not None:
         kwargs["project_id"] = project_id
-    items = await store.list(**kwargs)
-    # tsk-viqom5: name the asker and the withdrawer beside their ids.
-    return {"items": await with_asker_names_all(items, request.app.state)}
+    return {"items": await with_asker_names(request.app.state, await store.list(**kwargs))}
 
 
 # Agent-decisions list (filtered by the asking agent). Must be registered
@@ -669,8 +671,7 @@ async def get_decision(decision_id: str, request: Request, user: CurrentUser = D
     d = await store.get(decision_id)
     if d is None or (not user.is_admin and d["user_id"] != user.user_id):
         return JSONResponse({"error": "not found"}, status_code=404)
-    # tsk-viqom5: name the asker and the withdrawer beside their ids.
-    return await with_asker_names(d, request.app.state)
+    return (await with_asker_names(request.app.state, [d]))[0]
 
 
 @router.get("/api/decisions/{decision_id}/agent")
@@ -731,8 +732,7 @@ async def decision_history(decision_id: str, request: Request, user: CurrentUser
     if not chain:
         return JSONResponse({"error": "not found"}, status_code=404)
     chain.reverse()
-    # tsk-viqom5: name the asker and the withdrawer beside their ids.
-    return {"items": await with_asker_names_all(chain, request.app.state)}
+    return {"items": await with_asker_names(request.app.state, chain)}
 
 
 def _validate_and_normalize_answer(
@@ -848,6 +848,8 @@ async def _finalize_answered_decision(
     routed_shell = await _apply_shell_command_grant(request, updated, stored_value)
     routed_memory_store = await _apply_memory_store_convert_grant(request, updated, stored_value)
     routed_collector = await apply_collector_answer(request, updated, stored_value)
+    # tsk-2g3oow care item 3: an answered question reopens its asked item.
+    await _decision_events.reopen_asked_list_items(request, updated)
     if answering_did:
         meta = updated.get("metadata") or {}
         kind = meta.get("kind") if isinstance(meta, dict) else None
@@ -1268,7 +1270,7 @@ async def withdraw_decision(
     await _close_decision_notification(request, updated)
     await _fanout_decision_state(request, updated, "dismissed")
     # tsk-viqom5: name the asker and the withdrawer beside their ids.
-    return await with_asker_names(updated, request.app.state)
+    return (await with_asker_names(request.app.state, [updated]))[0]
 
 
 async def _apply_execution_grant(request: Request, decision: dict, value) -> bool:
@@ -1701,6 +1703,7 @@ async def answer_decision_as_agent(
 
     async def _already_answered(current: dict):
         if (current.get("answer") or {}).get("value") == stored_value:
+            await _decision_events.reopen_asked_list_items(request, current)
             return current  # same answer repeated: the stored record, no error
         kept = await _keep_later_answer_as_note(
             request, decision_id, stored_value, source, canonical_id,
@@ -1727,6 +1730,7 @@ async def answer_decision_as_agent(
     # Broadcast live so open surfaces (chat + Decisions app) resolve in place.
     await _publish_answer_event(request, updated)
     await _close_decision_notification(request, updated)
+    await _decision_events.reopen_asked_list_items(request, updated)
 
     # Route the answer to the A2A bus so the asking agent can pick it up.
     # Consent side effects (app/execution/delegation grants) are intentionally
