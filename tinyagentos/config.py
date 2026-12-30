@@ -11,6 +11,7 @@ from pathlib import Path
 import yaml
 from slugify import slugify
 
+from tinyagentos.agent_names import names_held_by_archive
 from tinyagentos.atomic_io import atomic_write_text
 from tinyagentos.providers import ALL_TYPES as VALID_BACKEND_TYPES
 
@@ -55,19 +56,19 @@ _reserved_agent_slugs: set[str] = set()
 _reserved_slugs_lock = asyncio.Lock()
 
 
-async def reserve_agent_slug(config: "AppConfig", display_name: str) -> str:
+async def reserve_agent_slug(config: "AppConfig", display_name: str, own_entry_id: str | None = None) -> str:
     """Reserve a unique agent slug for an in-flight create path.
 
-    Computes a unique slug via ``unique_agent_slug`` while also treating
-    currently-reserved names as taken. The reserved slug is added to the
-    module-level set so concurrent callers see it as occupied.
+    Live agents, currently-reserved names and removed agents that still have a
+    container are taken (restore passes its ``own_entry_id``). The reserved
+    slug is added to the module-level set so concurrent callers see it.
 
     Callers must call ``release_agent_slug`` in a ``finally`` block once the
     agent entry is appended to ``config.agents`` or the create path fails.
     """
     async with _reserved_slugs_lock:
         base = slugify_agent_name(display_name)
-        live = {a.get("name") for a in config.agents}
+        live = {a.get("name") for a in config.agents} | names_held_by_archive(config, own_entry_id)
         unique_slug = base
         suffix = 2
         # A suffixed candidate can collide with a live agent or an in-flight
