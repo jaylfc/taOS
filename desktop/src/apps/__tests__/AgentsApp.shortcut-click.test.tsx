@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, act } from "@testing-library/react";
+import { render, screen, fireEvent, act } from "@testing-library/react";
 import React from "react";
 
 // Stub heavy deps first
@@ -48,20 +48,31 @@ vi.mock("@/components/ui", () => ({
 
 const mockOpenWindow = vi.fn();
 vi.mock("@/stores/process-store", () => ({
-  useProcessStore: (sel: (s: { openWindow: ReturnType<typeof vi.fn> }) => unknown) =>
-    sel({ openWindow: mockOpenWindow }),
+  useProcessStore: Object.assign(
+    (sel: (s: { openWindow: ReturnType<typeof vi.fn> }) => unknown) => sel({ openWindow: mockOpenWindow }),
+    { getState: () => ({ openWindow: mockOpenWindow }) },
+  ),
 }));
 
-// Mock AgentShortcutRow to expose an onLaunch capture mechanism
-type LaunchCaptor = { onLaunch?: (agentId: string, shortcut: unknown) => void };
-const captors: Record<string, LaunchCaptor> = {};
-
-vi.mock("@/components/AgentShortcutRow", () => ({
-  AgentShortcutRow: ({ agentId, onLaunch }: { agentId: string; onLaunch: (agentId: string, shortcut: unknown) => void }) => {
-    captors[agentId] = { onLaunch };
-    return <div data-testid={`shortcut-row-${agentId}`} />;
-  },
+// The shortcuts of the agent, as the Shortcuts tab reads them.
+const SHORTCUTS = [
+  { idx: 0, label: "Dashboard", icon: "dashboard", kind: "dashboard", requires_capability: "agent.dashboard" },
+  { idx: 1, label: "TUI", icon: "tui", kind: "tui", requires_capability: "agent.terminal" },
+  { idx: 2, label: "Shell", icon: "terminal", kind: "container-terminal", requires_capability: "agent.terminal" },
+];
+vi.mock("@/hooks/use-agent-shortcuts", () => ({
+  useAgentShortcuts: () => ({ shortcuts: SHORTCUTS, loading: false, error: null, refetch: vi.fn() }),
 }));
+
+/** Choose the agent, open its Shortcuts tab and press one. */
+async function launch(label: string) {
+  fireEvent.click(await screen.findByRole("button", { name: "Test Agent" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Shortcuts" }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    await new Promise((r) => setTimeout(r, 0));
+  });
+}
 
 import { AgentsApp } from "../AgentsApp";
 import { useNotificationStore } from "@/stores/notification-store";
@@ -111,7 +122,6 @@ function setupFetch(launchResponse: { redirect_url: string; expires_in: number }
 describe("AgentsApp — handleShortcutLaunch routing (Task 28)", () => {
   beforeEach(() => {
     mockOpenWindow.mockClear();
-    Object.keys(captors).forEach((k) => delete captors[k]);
   });
 
   afterEach(() => {
@@ -123,12 +133,7 @@ describe("AgentsApp — handleShortcutLaunch routing (Task 28)", () => {
     setupFetch({ redirect_url: redirectUrl, expires_in: 30 });
 
     render(<AgentsApp windowId="test" />);
-    await screen.findByTestId("shortcut-row-test-agent");
-
-    const { onLaunch } = captors["test-agent"]!;
-    await act(async () => {
-      await onLaunch!("test-agent", { idx: 0, label: "Dashboard", icon: "dashboard", kind: "dashboard", requires_capability: "agent.dashboard" });
-    });
+    await launch("Dashboard");
 
     expect(mockOpenWindow).toHaveBeenCalledWith(
       "browser",
@@ -142,12 +147,7 @@ describe("AgentsApp — handleShortcutLaunch routing (Task 28)", () => {
     setupFetch({ redirect_url: redirectUrl, expires_in: 30 });
 
     render(<AgentsApp windowId="test" />);
-    await screen.findByTestId("shortcut-row-test-agent");
-
-    const { onLaunch } = captors["test-agent"]!;
-    await act(async () => {
-      await onLaunch!("test-agent", { idx: 1, label: "TUI", icon: "tui", kind: "tui", requires_capability: "agent.terminal" });
-    });
+    await launch("TUI");
 
     // The cookie-establishing GET /redeem must happen before the socket opens.
     expect(fetch).toHaveBeenCalledWith(
@@ -171,12 +171,7 @@ describe("AgentsApp — handleShortcutLaunch routing (Task 28)", () => {
     setupFetch({ redirect_url: redirectUrl, expires_in: 30 });
 
     render(<AgentsApp windowId="test" />);
-    await screen.findByTestId("shortcut-row-test-agent");
-
-    const { onLaunch } = captors["test-agent"]!;
-    await act(async () => {
-      await onLaunch!("test-agent", { idx: 1, label: "TUI", icon: "tui", kind: "tui", requires_capability: "agent.terminal" });
-    });
+    await launch("TUI");
 
     expect(mockOpenWindow).toHaveBeenCalledWith(
       "terminal",
@@ -195,12 +190,7 @@ describe("AgentsApp — handleShortcutLaunch routing (Task 28)", () => {
     setupFetch({ redirect_url: redirectUrl, expires_in: 30 });
 
     render(<AgentsApp windowId="test" />);
-    await screen.findByTestId("shortcut-row-test-agent");
-
-    const { onLaunch } = captors["test-agent"]!;
-    await act(async () => {
-      await onLaunch!("test-agent", { idx: 2, label: "Shell", icon: "terminal", kind: "container-terminal", requires_capability: "agent.shell" });
-    });
+    await launch("Shell");
 
     expect(mockOpenWindow).toHaveBeenCalledWith(
       "terminal",
@@ -230,12 +220,7 @@ describe("AgentsApp — handleShortcutLaunch routing (Task 28)", () => {
 
     const before = useNotificationStore.getState().notifications.length;
     render(<AgentsApp windowId="test" />);
-    await screen.findByTestId("shortcut-row-test-agent");
-
-    const { onLaunch } = captors["test-agent"]!;
-    await act(async () => {
-      await onLaunch!("test-agent", { idx: 2, label: "Shell", icon: "terminal", kind: "container-terminal", requires_capability: "agent.shell" });
-    });
+    await launch("Shell");
 
     expect(mockOpenWindow).not.toHaveBeenCalled();
     const notifs = useNotificationStore.getState().notifications;

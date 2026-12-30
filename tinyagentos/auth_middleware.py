@@ -16,6 +16,7 @@ from starlette.responses import HTMLResponse, RedirectResponse
 from tinyagentos import console_secret
 from tinyagentos.agent_db import find_agent
 from tinyagentos.agent_list_allowlist import is_agent_list_path
+from tinyagentos.agent_messages_allowlist import is_agent_messages_read_path
 from tinyagentos.agent_token_auth import (
     _enforce_rotation_cutoff,
     _get_grants_store,
@@ -1481,7 +1482,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         or _is_agent_scope_request_path(request.method, path)
                         or _is_agent_rotate_path(request.method, path)
                         or _is_agent_bio_path(request.method, path)
-                        or is_agent_list_path(request.method, path)
+                        or is_agent_list_path(request.method, path) or is_agent_messages_read_path(request.method, path)
                         or _is_agent_secrets_self_path(request.method, path)
                         or _is_agent_auth_broker_path(request.method, path)
                         or (request.method, path) == ("POST", "/api/activity/reviews")  # verifies the agent itself

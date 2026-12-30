@@ -1282,6 +1282,29 @@ rules keep it trustworthy:
 Reading the directory needs a human session or any active agent's registry
 JWT (identity only). There is no anonymous read.
 
+### Handle change notifies the agent (`PATCH /api/agents/registry/{id}`, tsk-mqkv4c)
+
+When a registry entry's `handle` (its readable alias, e.g. `@taOS-dev`) changes
+through `PATCH /api/agents/registry/{canonical_id}`, the controller emits one
+`agent.alias.changed` event on the EventBus. `EventBus.emit` routes it into the
+agent's `agent_messages` inbox and to the owner's stream channel
+(`user:<owner_id>`); it never reaches the broadcast channel, and a record with no
+owner still writes only the agent inbox row (the event is private). The read path
+is `GET /api/agents/{id}/messages`, which an agent may call with its own
+credential: a bound local agent token, or a registry JWT whose `sub` equals the
+path id (the row must be active and pass the rotation cutoff). With a registry
+JWT an agent names its canonical id there, never a name or handle. A bound local
+token may also use the configured name it is bound to, under which messages
+between local agents are kept; it is refused while the agent is suspended or
+revoked. Any other id gets
+the same answer an unknown id does, so one agent cannot read another's mail. The
+agent therefore adopts its new alias by reading its own inbox; the payload
+carries `canonical_id`, `old_handle` and `new_handle`. A display-name change
+still raises the human "Agent renamed" notification instead. Both are
+best-effort: the patch has already persisted, so a notification or event failure
+is logged and never turns a successful update into a 500, and a no-op patch
+(same handle) emits nothing.
+
 ### Recovering a user's drawing
 
 When a user accidentally deletes a canvas element, the row is soft-deleted
@@ -1559,6 +1582,15 @@ lock-feed's node name.
   paired under that name.
 - In `/api/cluster/resources` an `id` may occur twice (two backends without a
   name on one worker). Read the rows by place, not by `id`.
+- A Store install names its target with `target_remote`. The docker and pip
+  backends can only install on the controller today, so a non-local
+  `target_remote` for them is refused with `409` (`reason: target_not_supported`,
+  `error: "<app> can only be installed on this controller for now"`); nothing is
+  installed and the progress entry ends failed with the same message. LXC on a
+  registered incus remote and rkllama installs still place remotely. A
+  manifest's own default target applies only when the request leaves
+  `target_remote` out; an empty string or `null` means this controller. The
+  progress entry follows the answer, also for an app with no manifest.
 
 `GET /api/cluster/this-computer` (any signed-in caller) answers which computer
 the SESSION was signed in on: `{device_id, device_name, is_controller,
@@ -1716,6 +1748,15 @@ Scripts are served as files, not inlined: taOS sends `script-src 'self'`, so an
 inline `<script>` on an auth page is silently refused by the browser and the
 page renders perfectly while doing nothing. `test_script_is_never_inlined`
 guards this. Never "fix" a broken auth-page script by adding `unsafe-inline`.
+
+### The lock screen's picture
+
+The console lock page shows the desktop's wallpaper, or an own one, from the
+desktop settings: `PUT /api/desktop/settings` (administrator session, not part of
+the scoped registry JWT surface) takes `wallpaper`, `wallpaperScheme`, `lockOwn`
+and `lockWallpaper`. Only built-in pictures are drawn, by a name checked against
+the files on disk, and only on the console: no other caller is told which picture
+is set. Ids and behaviour: `docs/agent-manual/repo/20-wallpapers-themes.md`.
 
 ### CSRF and the sign-in routes
 
@@ -2171,8 +2212,8 @@ therefore indistinguishable from a successful one, and a retry meant minting a
 duplicate request that pushed the agent closer to locking itself out. Agents
 should poll the list route rather than re-requesting a scope they cannot see.
 The desktop Agents app renders each active agent's pending requests inline
-(`PendingScopeRequests` in `desktop/src/apps/agents/RegistryPanel.tsx`, reusing
-the same `ConsentActions` Allow/Deny control the notification renders), so
+(Registry page, `PendingScopeRequests` in
+`desktop/src/apps/agents/registry/PendingScopeRequests.tsx`, reusing the same `ConsentActions` Allow/Deny control the notification renders), so
 approval no longer depends on an ephemeral toast. The Decisions app lists every
 pending scope request the caller may decide (`GET /api/agents/scope-requests?status=pending`)
 in a "Scope requests" section beside access requests (tsk-6ghcrv): each row
@@ -2595,7 +2636,7 @@ and notification of any request (collector or device pairing) that ran out.
 
 Route module `tinyagentos/routes/hardware_wifi.py`:
 
-- `GET /api/hardware/wifi` reads Wi-Fi state and access points via NetworkManager D-Bus.
+- `GET /api/hardware/wifi` reads Wi-Fi state and access points via NetworkManager D-Bus. Each access point carries `ssid`, `strength`, `frequency`, `secured`, `key_mgmt` (one of `open`, `psk`, `sae`, `enterprise`, derived from the NetworkManager WpaFlags/RsnFlags bits), `active`, and `iface`. The Settings Wi-Fi panel uses `key_mgmt` to withhold the password Join on `enterprise` networks, which cannot join with a WPA pre-shared key.
 - `POST /api/hardware/wifi/enabled` enables or disables the Wi-Fi radio.
 - `POST /api/hardware/wifi/disconnect` disconnects a Wi-Fi interface.
 - `POST /api/hardware/wifi/connect` connects to a Wi-Fi network; the PSK travels to NetworkManager over dbus-fast in-process and never on a busctl argv.
@@ -4099,6 +4140,11 @@ address there. Add the line again afterwards.
 without a restart. `GET /api/models/downloads` names each download with
 `download_id` and, for catalog models, `app_id`.
 
+A provider that is added, changed or removed (`POST`, `PATCH`, `DELETE`) counts for the next request, without
+a restart. The answer does not wait for the catalog probe: models and state appear in the backend catalog a
+moment later. A cloud provider's own model list is still read before the answer (`POST` without models, every
+`PATCH`). A change also ends the 30 second pause after a failure.
+
 It is deliberately NOT bare `/v1`: `/v1/models` and `/v1/chat/completions`
 are Agent-as-a-Model (consent-key auth, see `routes/agent_model_api.py`) and
 are unchanged.
@@ -4575,6 +4621,12 @@ Bearer. The key's agent decides the tool list; calls run the same code as
 is answering. Details and the per-framework table: `docs/agents/taos-skills-mcp.md`.
 
 - **Coding sessions collectors on paired workers** (`routes/coding_collector_workers.py`): `POST /api/cluster/coding-collector/containers|credential` (worker-signed) and, for a signed-in admin, `GET|POST /api/cluster/workers/{name}/containers`, `DELETE .../{id}`, `POST .../{id}/resume`. Agent tokens reach none of them. See `docs/coding-sessions-live.md`.
+
+## Screensaver settings (per person on the controller)
+
+`GET /api/desktop/screensaver` and `PUT /api/desktop/screensaver` live in `tinyagentos/routes/screensaver.py` and are mounted from `tinyagentos/routes/lock_settings.py`. A member's signed-in session can read and write their own rows. The desktop router's writes stay admin-only, so this route is not on that router. The body is `{"key": "speed", "value": 60}` with no account id. The host local token and an agent token are refused. `PUT` uses the session CSRF check.
+
+The rows, words, choices and defaults come from `shared/scene/settings.json`. Only rows kept for the person (`kept` P, kind choice, percent or object) are written, by `tinyagentos/screensaver_store.py`, to `data_dir/screensaver/<user id>.json`. Device rows and power rows are listed and are not written here. `agents_shown` is the existing `activity_shown` mark on `tinyagentos/routes/activity_agents.py`. A corrupt person file is HTTP 500, not the defaults. A save writes no activity event. Preview and Back to defaults are list rows, not start, stop or clear endpoints. Guide: `docs/screensaver-settings.md`. Agent note: `docs/agent-manual/repo/26-screensaver-settings.md`.
 
 ## Calendar (`/api/calendar/*`)
 

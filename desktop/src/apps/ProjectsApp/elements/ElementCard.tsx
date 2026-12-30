@@ -1,6 +1,7 @@
 import type { ProjectElement } from "../../../lib/projects";
 import { elementType } from "./types";
 import styles from "./Elements.module.css";
+import { useMenu } from "@/components/look";
 
 function timeAgo(ts: number): string {
   if (!ts) return "recently";
@@ -19,11 +20,14 @@ export interface ElementCardProps {
 
 export function ElementCard({ element, assigneeName, onOpen }: ElementCardProps) {
   const def = elementType(element.type);
+  const menu = useMenu(() => [{ label: "Open", action: () => onOpen(element.id) }]);
   return (
+    <>
     <button
+      {...menu.bind}
       type="button"
       className={styles.card}
-      onClick={() => onOpen(element.id)}
+      onClick={(e) => { menu.bind.onClickCapture(e); if (!e.defaultPrevented) onOpen(element.id); }}
       aria-label={`Open element ${element.name}`}
     >
       <span className={styles.cardIcon} aria-hidden>{def.icon}</span>
@@ -39,5 +43,7 @@ export function ElementCard({ element, assigneeName, onOpen }: ElementCardProps)
         <span className={styles.cardActivity}>Updated {timeAgo(element.updated_at)}</span>
       </span>
     </button>
+    {menu.node}
+    </>
   );
 }

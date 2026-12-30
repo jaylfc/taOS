@@ -17,6 +17,10 @@ Qt loads `core/scene.mjs` as a module, as it is. A picture with 20 agents takes 
 
 Pass `shaderTime(time)` as `u_time`. The dust picture repeats every 3600 seconds. Glow has no clock: the light comes from the piece.
 
+## Settings
+
+`settings.json` is the one list of screensaver rows (words, choices, default, and where each row is kept). The controller API reads it. The guide is `docs/screensaver-settings.md`.
+
 ## Tests
 
 From `desktop/`: `npx vitest run ../shared/scene`

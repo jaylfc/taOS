@@ -2,20 +2,11 @@ import { useEffect, useState } from "react";
 import { projectsApi, type CommunitySnapshot, type CommunityTask, type ContributorStat, type ActivityFeedItem, type CommunityStats } from "@/lib/projects";
 import styles from "./ProjectsApp.module.css";
 
+const STATUS_TONE: Record<string, string> = { open: "blue", claimed: "orange", "in-progress": "orange", closed: "green", cancelled: "red" };
+
 function StatusBadge({ status }: { status: string }) {
-  const colorMap: Record<string, string> = {
-    open: "var(--board-status-ready, #64d2ff)",
-    claimed: "var(--board-status-claimed, #ffb340)",
-    "in-progress": "var(--board-status-claimed, #ffb340)",
-    closed: "var(--board-status-closed, #30d158)",
-    cancelled: "var(--color-traffic-close, #ff5f57)",
-  };
-  const color = colorMap[status] ?? "var(--color-shell-text-secondary, #6b7280)";
   return (
-    <span
-      className={styles.statusBadge}
-      style={{ backgroundColor: color, color: "#fff" }}
-    >
+    <span className={styles.statusBadge} style={{ color: `var(--color-shell-hue-${STATUS_TONE[status] ?? "grey"})` }}>
       {status}
     </span>
   );
@@ -176,7 +167,7 @@ export function CommunityView({ projectId }: { projectId: string }) {
     return <div className="text-sm text-shell-text-secondary p-4">Loading community view…</div>;
   }
   if (error) {
-    return <div className="text-sm text-red-500 p-4">Failed to load community view: {error}</div>;
+    return <div className="text-sm text-shell-danger p-4">Failed to load community view: {error}</div>;
   }
   if (!data) {
     return <div className="text-sm text-shell-text-secondary p-4">No community data available.</div>;

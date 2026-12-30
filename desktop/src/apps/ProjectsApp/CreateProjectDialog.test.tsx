@@ -1,5 +1,6 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
+import { projectsApi } from "@/lib/projects";
 import { CreateProjectDialog } from "./CreateProjectDialog";
 
 vi.mock("@/lib/projects", () => ({
@@ -58,5 +59,25 @@ describe("CreateProjectDialog stacking (#1605)", () => {
     render(<CreateProjectDialog onClose={vi.fn()} onCreated={vi.fn()} />);
     const dialog = screen.getByRole("dialog", { name: /create project/i });
     expect(dialog).toHaveClass("z-[10001]");
+  });
+});
+
+describe("CreateProjectDialog while the project is being made", () => {
+  it("stays open until the answer is there, and shows a refusal", async () => {
+    let refuse: (e: Error) => void = () => {};
+    vi.mocked(projectsApi.create).mockReturnValueOnce(new Promise((_, no) => { refuse = no; }));
+    const onClose = vi.fn();
+    render(<CreateProjectDialog onClose={onClose} onCreated={vi.fn()} />);
+    fireEvent.change(screen.getByRole("textbox", { name: /name/i }), { target: { value: "Garden" } });
+    fireEvent.click(screen.getByRole("button", { name: /^create/i }));
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(onClose).not.toHaveBeenCalled();
+
+    refuse(new Error("slug taken"));
+    expect(await screen.findByText(/slug taken/)).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
