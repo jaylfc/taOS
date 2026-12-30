@@ -1,6 +1,5 @@
 import asyncio
 import subprocess
-from pathlib import Path
 import pytest
 from tinyagentos.update_runner import switch_to_branch
 

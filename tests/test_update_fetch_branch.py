@@ -11,10 +11,8 @@ switch is refused because of local changes.
 """
 import asyncio
 import subprocess
-from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 
 from tinyagentos.update_runner import switch_to_branch
 
