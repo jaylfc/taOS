@@ -1730,11 +1730,8 @@ async def _remote_branches(project_dir: str) -> list[str] | None:
     rc, out = await _run_capture(["git", "ls-remote", "--heads", "origin"], cwd=project_dir, timeout=30.0)
     if rc != 0:
         return None
-    names = []
-    for line in out.splitlines():
-        if "refs/heads/" in line:
-            names.append(line.split("refs/heads/", 1)[1].strip())
-    return sorted(set(n for n in names if n))
+    names = {line.split("refs/heads/", 1)[1].strip() for line in out.splitlines() if "refs/heads/" in line}
+    return sorted(names - {""})
 
 
 @router.get("/api/settings/branches")
@@ -1771,9 +1768,9 @@ async def set_update_channel(request: Request, body: UpdateChannel):
 
     available = await _remote_branches(str(project_dir))
     if available is None:
-        return JSONResponse({"error": UNREACHABLE}, status_code=_SWITCH_FAILURE_STATUS["network"])
+        return JSONResponse({"error": UNREACHABLE}, status_code=502)
     if branch not in available:
-        return JSONResponse({"error": not_offered(branch)}, status_code=_SWITCH_FAILURE_STATUS["not_found"])
+        return JSONResponse({"error": not_offered(branch)}, status_code=404)
 
     store = request.app.state.desktop_settings
     current = await resolve_tracked_branch(store, project_dir)
