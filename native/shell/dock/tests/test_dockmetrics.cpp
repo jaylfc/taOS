@@ -17,6 +17,46 @@ using namespace Qt::StringLiterals;
 class DockMetricsTest : public QObject {
     Q_OBJECT
 private slots:
+    // The disk opens the file manager, not Activity; so does Downloads, and a text editor that claims folders never does.
+    void diskAndDownloadsOpenTheFileManager() {
+        QTemporaryDir tmp;
+        const QString apps = tmp.path() + u"/data/applications"_s;
+        QVERIFY(QDir().mkpath(apps));
+        auto put = [](const QString &p, const QByteArray &b) { QFile f(p); QVERIFY(f.open(QIODevice::WriteOnly)); f.write(b); };
+        put(apps + u"/kate.desktop"_s, "[Desktop Entry]\nType=Application\nName=Kate\nExec=kate %U\nCategories=Utility;TextEditor;\n");
+        put(apps + u"/thunar.desktop"_s, "[Desktop Entry]\nType=Application\nName=Thunar\nExec=thunar %U\nCategories=System;FileManager;\n");
+        put(apps + u"/mimeinfo.cache"_s, "[MIME Cache]\ninode/directory=kate.desktop;thunar.desktop;\n");
+        const QByteArray data = qgetenv("XDG_DATA_DIRS"), home = qgetenv("XDG_DATA_HOME"), conf = qgetenv("XDG_CONFIG_HOME");
+        qputenv("XDG_DATA_DIRS", QFile::encodeName(tmp.path() + u"/data"_s));
+        qputenv("XDG_DATA_HOME", QFile::encodeName(tmp.path() + u"/home"_s));
+        qputenv("XDG_CONFIG_HOME", QFile::encodeName(tmp.path() + u"/config"_s));
+        auto back = qScopeGuard([&] {
+            auto set = [](const char *k, const QByteArray &v) { if (v.isNull()) qunsetenv(k); else qputenv(k, v); };
+            set("XDG_DATA_DIRS", data); set("XDG_DATA_HOME", home); set("XDG_CONFIG_HOME", conf);
+        });
+        DockController::Options o;
+        o.configPath = tmp.path() + u"/dock.json"_s;
+        o.modePath = tmp.path() + u"/desktop.json"_s;
+        o.appDirs = {apps};
+        o.watch = false;
+        o.engine = u"sway"_s;
+        o.swaySocket = tmp.path() + u"/none"_s;
+        QStringList ran;
+        auto record = [&ran](const QString &p, const QStringList &a) { ran << (QStringList{p} + a).join(u' '); };
+        {
+            DockController dock(o);
+            dock.setLauncherForTests(record);
+            dock.runSystemItem(u"disk"_s);
+            QCOMPARE(ran, QStringList{u"thunar"_s});
+            dock.runSystemItem(u"downloads"_s);
+            QCOMPARE(ran.last(), u"thunar "_s + QStandardPaths::writableLocation(QStandardPaths::DownloadLocation));
+        }
+        put(apps + u"/my.taos.files.desktop"_s, "[Desktop Entry]\nType=Application\nName=Files\nExec=taos-files\n");
+        DockController dock(o);
+        dock.setLauncherForTests(record);
+        dock.runSystemItem(u"disk"_s);
+        QCOMPARE(ran.last(), u"taos-files"_s);   // ours first
+    }
     void missingSourceHidesIsland() {
         QTemporaryDir tmp;
         QVERIFY(tmp.isValid());

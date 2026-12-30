@@ -11,6 +11,7 @@
 #include "decisioncount.h"
 #include "desktopentry.h"
 #include "dockmodel.h"
+#include "livesources.h"
 
 // Answers the three lists, and keeps the event stream open so that the test can push on it.
 class Controller : public QObject {
@@ -19,6 +20,7 @@ public:
     QTcpServer server;
     int decisions = 0, access = 0, scope = 0;
     bool fail = false;
+    int countAsked = 0;
 
     Controller() {
         server.listen(QHostAddress::LocalHost);
@@ -35,6 +37,12 @@ public:
     }
     void answer(QTcpSocket *s, const QByteArray &req) {
         const QByteArray path = req.split(' ').value(1);
+        // Like the real one: no session, no answer; and every answer sets a cookie of its own.
+        if (!req.contains("taos_session=s\r\n")) {
+            s->write("HTTP/1.1 401 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            s->disconnectFromHost();
+            return;
+        }
         if (path == "/api/events/stream") {
             s->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n");
             streams << s;
@@ -44,8 +52,9 @@ public:
         if (path.startsWith("/api/decisions?status=pending")) body = list("items", decisions);
         else if (path.startsWith("/api/agents/auth-requests?status=pending")) body = list("requests", access);
         else if (path.startsWith("/api/agents/scope-requests?status=pending")) body = list("requests", scope);
+        else if (path == "/api/notifications/count") { ++countAsked; body = "<span data-count='4'>4</span>"; }
         const int status = fail ? 503 : body.isEmpty() ? 404 : 200;
-        s->write("HTTP/1.1 " + QByteArray::number(status) + " X\r\nContent-Length: " + QByteArray::number(body.size())
+        s->write("HTTP/1.1 " + QByteArray::number(status) + " X\r\nSet-Cookie: csrf_token=abc; Path=/; SameSite=strict\r\nContent-Length: " + QByteArray::number(body.size())
                  + "\r\nConnection: close\r\n\r\n" + body);
         s->disconnectFromHost();
     }
@@ -56,11 +65,7 @@ public:
 
 class DecisionCountTest : public QObject {
     Q_OBJECT
-private slots:
-    void theDecisionsIconCarriesWhatWaitsAndLosesItWhenAnswered() {
-        Controller c;
-        c.decisions = 1;   // the pairing request
-        QTemporaryDir rt;
+    static void signIn(QTemporaryDir &rt, const Controller &c) {
         QDir(rt.path()).mkpath(QStringLiteral("taos"));
         QFile f(rt.filePath(QStringLiteral("taos/session")));
         QVERIFY(f.open(QIODevice::WriteOnly));
@@ -70,6 +75,29 @@ private slots:
                                           {QStringLiteral("session"), QStringLiteral("s")}}).toJson());
         f.close();
         qputenv("XDG_RUNTIME_DIR", QFile::encodeName(rt.path()));
+    }
+private slots:
+    // A second question must still carry the session, although the first answer set a cookie.
+    void theNotificationCountStaysKnownAfterTheFirstAnswer() {
+        Controller c;
+        QTemporaryDir rt;
+        signIn(rt, c);
+        NotifyCountSource n;
+        QList<int> said;
+        connect(&n, &NotifyCountSource::changed, this, [&said](int v) { said << v; });
+        n.refresh();
+        QTRY_COMPARE(said, QList<int>{4});
+        n.refresh();
+        QTRY_VERIFY(c.countAsked == 2 || said.size() > 1);
+        QTest::qWait(50);
+        QCOMPARE(said, QList<int>{4});
+        QCOMPARE(c.countAsked, 2);
+    }
+    void theDecisionsIconCarriesWhatWaitsAndLosesItWhenAnswered() {
+        Controller c;
+        c.decisions = 1;   // the pairing request
+        QTemporaryDir rt;
+        signIn(rt, c);
 
         DesktopIndex idx;
         DesktopEntry e;

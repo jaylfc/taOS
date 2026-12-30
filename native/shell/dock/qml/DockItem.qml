@@ -87,7 +87,7 @@ Item {
         if (itemId === "memory") return qsTr("Memory, %1, %2 percent, open Activity").arg(Metrics.memoryUsedText).arg(Metrics.memoryPercent)
         if (itemId === "limits") return Metrics.limitsText === "" ? qsTr("AI limits, %1 percent remaining, open details").arg(Metrics.limitsPrimaryPercent)
                                                                    : qsTr("AI limits, %1, open details").arg(Metrics.limitsText.split("\n").join(". "))
-        if (itemId === "disk") return qsTr("Disk, %1 free, open Activity").arg(Metrics.diskFreeText)
+        if (itemId === "disk") return qsTr("Disk, %1 free, open Files").arg(Metrics.diskFreeText)
         return accessibleText
     }
     readonly property bool kbd: Dock.keyboardActive && host && host.focusIndex === index

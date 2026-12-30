@@ -95,7 +95,7 @@ private slots:
     void says_what_waits_data() {
         QTest::addColumn<int>("count");
         QTest::addColumn<QString>("words");
-        QTest::newRow("unknown") << -1 << u"Not connected"_s;
+        QTest::newRow("unknown") << -1 << u"Decisions unavailable"_s;
         QTest::newRow("none") << 0 << u"Nothing needs you"_s;
         QTest::newRow("one") << 1 << u"1 decision waiting"_s;
         QTest::newRow("three") << 3 << u"3 decisions waiting"_s;
@@ -109,9 +109,9 @@ private slots:
     }
     void not_told_yet_is_not_nothing() {
         PillClient fresh(m_bus.connect(u"fresh"_s));
-        QCOMPARE(fresh.property("restText").toString(), u"Not connected"_s);
+        QCOMPARE(fresh.property("restText").toString(), u"Decisions unavailable"_s);
         fresh.setProperty("waiting", 3);  // nor is a count shown before the lock state is known
-        QCOMPARE(fresh.property("restText").toString(), u"Not connected"_s);
+        QCOMPARE(fresh.property("restText").toString(), u"Decisions unavailable"_s);
     }
     void the_count_of_the_decisions_icon_reaches_the_pill() {
         DecisionCountSource source;  // not started: only its signal is used

@@ -14,6 +14,7 @@
 #include "dockmetrics.h"
 #include "dockstripmenu.h"
 #include "docksections.h"
+#include "mimeapps.h"
 #include "pillclient.h"
 
 void DockController::setThemeStyle(const QString &dockZones, bool cells) {
@@ -145,7 +146,7 @@ void DockController::runSystemItem(const QString &id) {
         if (r >= 0) perform(m_model.primaryAction(r));
         else launch(QLatin1String(kNotificationsApp), false);
     } else if (id == QLatin1String("downloads")) {
-        m_spawn(QStringLiteral("xdg-open"), {QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)});
+        openFiles(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation));
     } else if (id == QLatin1String("status") || id == QLatin1String("agents")) {
         const QPointF anchor = anchorOf(id == QLatin1String("agents") ? QStringLiteral("metrics:agents") : QStringLiteral("system:status"));
         if (id == QLatin1String("agents")) openAgents(anchor.x(), anchor.y());
@@ -153,8 +154,10 @@ void DockController::runSystemItem(const QString &id) {
     } else if (id == QLatin1String("limits")) {
         const QPointF anchor = anchorOf(QStringLiteral("metrics:limits"));
         openLimits(anchor.x(), anchor.y());
-    } else if (id == QLatin1String("cpu") || id == QLatin1String("memory") || id == QLatin1String("disk")) {
+    } else if (id == QLatin1String("cpu") || id == QLatin1String("memory")) {
         openActivityApp();
+    } else if (id == QLatin1String("disk")) {
+        openFiles();
     }
 }
 
@@ -171,6 +174,32 @@ void DockController::openActivityApp() {
     const int r = m_model.rowForKey(QStringLiteral("my.taos.dashboard"));
     if (r >= 0) perform(m_model.primaryAction(r));
     else launch(QStringLiteral("my.taos.dashboard"), false);
+}
+
+// taOS Files when it is there, else the person's file manager; never whatever else claims folders (a text editor).
+void DockController::openFiles(const QString &folder) {
+    QString id = QStringLiteral("my.taos.files");
+    if (!m_index.byId(id)) {
+        id = MimeApps::fileManager();
+        if (id.endsWith(QLatin1String(".desktop"))) id.chop(8);
+    }
+    const DesktopEntry *e = id.isEmpty() ? nullptr : m_index.byId(id);
+    QString prog;
+    QStringList args;
+    if (!e || !Desktop::commandLine(e->exec, &prog, &args)) {
+        QDBusMessage m = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("/org/freedesktop/Notifications"),
+                                                        QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("Notify"));
+        m.setArguments({tr("Dock"), quint32(0), QString(), tr("No file manager is installed"), tr("Get one from the Store."), QStringList(), QVariantMap(), -1});
+        QDBusConnection::sessionBus().asyncCall(m);
+        return;
+    }
+    if (!folder.isEmpty()) {
+        m_spawn(prog, args << folder);
+        return;
+    }
+    const int r = m_model.rowForKey(id);
+    if (r >= 0) perform(m_model.primaryAction(r));
+    else launch(id, false);
 }
 
 void DockController::openDecisionsApp() {

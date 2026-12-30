@@ -1041,6 +1041,10 @@ has no such interface.
 | `open` | running apps that are not pinned, then minimised windows | the window list |
 | `custom` | widgets | `downloads` (opens the Downloads folder; the tooltip shows the count and the newest file, no badge: a count of every file would sit there for good), `clock` |
 
+`metrics:disk` and `downloads` open the file manager: the Files app of taOS when it is installed, else the one set for
+folders (editors that also claim folders are skipped). Without any, a notification says so. `metrics:cpu` and
+`metrics:memory` open Activity.
+
 `dock.json` keeps them as `"zones": [{"id": "system", "show": true, "items": [...]}, ...]`. With no `zones` key the
 dock shows the four defaults (System with the live activity and Quick settings, Custom empty) and writes nothing; the first zone edit
 writes the key. A hidden zone is not drawn, and an empty zone (Custom with no items, Open with nothing running) is not

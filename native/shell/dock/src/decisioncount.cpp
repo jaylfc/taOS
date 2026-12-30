@@ -7,6 +7,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 
+#include "controllerrequest.h"
 #include "dockmodel.h"
 
 using Taos::Shell::Credentials;
@@ -21,10 +22,8 @@ constexpr List kLists[] = {{"/api/decisions?status=pending", "items", false},
 constexpr int kPollMs = 30000, kStreamMs = 35000 /* the controller sends a keepalive every 10 s */, kMaxBackoffMs = 30000;
 
 QNetworkRequest request(const Credentials &c, const char *path, int timeoutMs) {
-    QNetworkRequest req{QUrl(c.baseUrl + QLatin1String(path))};
-    req.setHeader(QNetworkRequest::UserAgentHeader, c.userAgent);
-    req.setRawHeader("Cookie", "taos_session=" + c.session.toUtf8());
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    QNetworkRequest req = controllerRequest(c.baseUrl, QLatin1String(path), c.session, c.userAgent);
+    req.setRawHeader("Accept", "*/*");   // lists and the event stream
     req.setTransferTimeout(timeoutMs);
     return req;
 }
