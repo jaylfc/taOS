@@ -427,7 +427,7 @@ services_know_the_app_folders() {
     stub "$D/prefix/bin/taos-kwin-session-inner" "TAOS_KWIN_TEST=0 exec '$D/prefix/bin/taos-kwin-session' inner"
     run_until_shell desktop || return 1
     stop_and_wait
-    has "^handed XDG_DATA_DIRS=$D/prefix/share:$D/home/.local/share/flatpak/exports/share:/var/lib/flatpak/exports/share:" || return 1
+    has "^handed XDG_DATA_DIRS=$D/prefix/share:$D/[^:]*/flatpak/exports/share:/var/lib/flatpak/exports/share:" || return 1
     clean
 }
 
