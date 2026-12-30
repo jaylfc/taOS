@@ -5,8 +5,10 @@ partial updates, confusing error messages, or permission issues.
 
 Checks for:
 1. Tracked branch missing on remote origin
-2. Narrow remote.origin.fetch refspec that excludes the tracked branch
-3. Files not writable by the service user that would block git operations
+2. Files not writable by the service user that would block git operations
+
+``remote.origin.fetch`` is not checked: every fetch names the branch and its
+remote-tracking ref itself, so a clone of a single branch updates like any other.
 """
 from __future__ import annotations
 
@@ -55,41 +57,6 @@ def _ls_remote_heads(remote: str, branch: str, project_dir: Path) -> tuple[bool,
         # Git ls-remote failed - assume remote is unreachable, not that branch is missing
         return False, False
     return True, branch in out
-
-
-def _get_fetch_refspecs(project_dir: Path) -> List[str]:
-    """Get all remote.origin.fetch refspecs."""
-    rc, out = _run_cmd(["git", "config", "--get-all", "remote.origin.fetch"], project_dir)
-    if rc != 0:
-        return []
-    return [line.strip() for line in out.splitlines() if line.strip()]
-
-
-def _covers_ref(ref: str, refspecs: List[str]) -> bool:
-    """Check if any refspec covers the given ref.
-
-    A refspec covers a ref if:
-    1. It's an exact match (refs/heads/branch)
-    2. It's a glob like refs/heads/*
-    """
-    for refspec in refspecs:
-        # Handle patterns like +refs/heads/branch:refs/remotes/origin/branch
-        # or +refs/heads/*:refs/remotes/origin/*
-        if refspec.startswith("+"):
-            refspec = refspec[1:]
-        if ":" in refspec:
-            src = refspec.split(":", 1)[0]
-        else:
-            src = refspec
-
-        # Check if it's a glob covering refs/heads/<branch>
-        if src == ref:
-            return True
-        if src == "refs/heads/*":
-            # Check if ref is refs/heads/<branch>
-            if ref.startswith("refs/heads/") and len(ref) > len("refs/heads/"):
-                return True
-    return False
 
 
 def _find_foreign_owned_files(project_dir: Path) -> tuple[int, List[str]]:
@@ -194,35 +161,7 @@ def check_preflight(project_dir: str | os.PathLike, branch: str | None = None) -
             )
         )
 
-    # 2. Check if remote.origin.fetch covers refs/heads/<branch>
-    refspecs = _get_fetch_refspecs(project_dir)
-    expected_ref = f"refs/heads/{branch}"
-
-    # Default git config is '+refs/heads/*:refs/remotes/origin/*'
-    default_refspec = "+refs/heads/*:refs/remotes/origin/*"
-    is_default_config = refspecs == [default_refspec] or refspecs == ["refs/heads/*:refs/remotes/origin/*"]
-
-    if not refspecs:
-        issues.append(
-            PreflightIssue(
-                code="narrow_fetch_refspec",
-                message="Remote origin has no configured fetch refspecs (git config remote.origin.fetch).",
-                repair="Re-initialize the clone: git init && git remote add origin <remote-url>",
-            )
-        )
-    elif is_default_config:
-        # Default glob covers all branches, including our tracked branch
-        pass
-    elif not _covers_ref(expected_ref, refspecs):
-        issues.append(
-            PreflightIssue(
-                code="narrow_fetch_refspec",
-                message=f"Remote.origin.fetch does not cover refs/heads/{branch} (narrow refspec configuration).",
-                repair=f"Run: git config --add remote.origin.fetch '+refs/heads/{branch}:refs/remotes/origin/{branch}'",
-            )
-        )
-
-    # 3. Check for files not writable by the service user
+    # 2. Check for files not writable by the service user
     count, paths = _find_foreign_owned_files(project_dir)
     if count > 0:
         paths_str = "\n  ".join(paths[:5])

@@ -8,7 +8,7 @@
 
 > **Beta (2026-06-02).** This is beta software meant for testers running it on their own hardware, so expect rough edges. The install script, backend, API, memory system (taOSmd), and multi-framework group chat all work; the desktop GUI is wired up for everyday use but a few flows (some agent management, worker connections, model routing) are still being smoothed out. Star or watch the repo to follow progress and catch the next release.
 >
-> **A heads-up on the catalogs:** with 130+ catalog apps, 20 agent frameworks, and a large model catalog, plenty of install manifests have not been exercised on real hardware yet, so some apps, frameworks, and models will fail to install. [Catalog Platform Status](docs/catalog-platform-status.md) lists what has been tested on which hardware. If an install fails, [open an issue](https://github.com/jaylfc/taOS/issues) with the name and the error you saw and I will fix the manifest as soon as I can. These reports are genuinely useful, most manifest fixes ship same-day.
+> **A heads-up on the catalogs:** with 130+ catalog apps, 20 agent frameworks, and a large model catalog, plenty of install manifests have not been exercised on real hardware yet, so some apps, frameworks, and models will fail to install. [Catalog Platform Status](docs/catalog-platform-status.md) lists what has been tested on which hardware. If an install fails, [open an issue](https://github.com/jaylfc/taOS/issues) with the name and the error you saw and I will fix the manifest as soon as I can. These reports are genuinely useful, most manifest fixes ship same-day. Every container image in the Store catalog is checked daily against its registry (`scripts/check_catalog_images.py`, run by the Catalog Image Check workflow), so a tag that stops resolving is caught before it reaches Install.
 
 > **Coming next: a native taOS desktop.** We are building taOS into a full native desktop operating system (Debian 13 based, Qt apps, with phone support to follow), so it will no longer need a browser for the desktop. It is not ready to install yet. **You can keep using taOS today exactly as described below:** the current release runs on your own Linux machine or single-board computer and you use it through the browser, and it keeps getting security fixes. The engine underneath (agents, memory, files, chats, accounts) is the same one the native desktop runs on, and we are building an upgrade path for existing installs; it will be confirmed in the release notes before the native desktop ships. Follow progress in the [native desktop roadmap issue](https://github.com/jaylfc/taOS/issues/4610).
 
@@ -115,6 +115,12 @@ Node 22 is installed by the script itself (NodeSource); it is not in these lists
 
 Run without `sudo` to install as a user-mode systemd unit instead. The script is idempotent, safe to re-run on an existing install. Supports env-var overrides for install path, branch, and port. It also runs without a terminal, for example from a setup script. On systems that do not start Incus after installing it or that give root no ID range (Fedora does neither), the script does both; an Incus you set up yourself is left as it is.
 
+Agents reach the controller over the machine's own Incus bridge, so the
+installer asks for no extra Incus permission for the `taos` user. If ufw or
+firewalld is already active it allows the two agent ports (7838 and 6972) on
+that bridge only; it never turns a firewall on. If you enable a firewall
+later, run the installer again; it does this step by itself.
+
 ### Verified installs
 
 Platforms where a clean controller install has been verified end to end. Ran it somewhere else? Open an issue with your install log (the installer prints an environment banner for exactly this) and it gets added here.
@@ -163,7 +169,7 @@ taOS ships with a full browser-based desktop environment. Open it at `http://you
 
 **Optional taOS apps (4):** Reddit (subreddit browser with saved threads and memory ingest), YouTube (video library with transcript extraction), GitHub (repository browser with code search), and X (feed monitor with bookmarks and memory capture) ship in the build but are not installed by default; install or remove them from the Store's "taOS Apps" section.
 
-**OS apps (9):** Weather, Calculator (math.js), Calendar (day, week and month), Contacts (CRUD), Browser (URL-rewriting proxy, agent-ready), Media Player (Plyr), Text Editor (CodeMirror 6 with Obsidian-style theme), Image Viewer (zoom/rotate), Terminal (real PTY + SSH client).
+**OS apps (9):** Weather, Calculator (with history), Calendar (day, week and month), Contacts (CRUD), Browser (URL-rewriting proxy, agent-ready), Media Player (Plyr), Text Editor (CodeMirror 6 with Obsidian-style theme), Image Viewer (zoom/rotate), Terminal (real PTY + SSH client).
 
 **Games & studios (5):** LoRA Studio (archive Civitai LoRAs by URL -- safetensors, previews, trigger words, and tags stored on your own cluster), Game Studio (AI-assisted game maker -- describe an idea or start from a real three.js/canvas template, edit the generated files with a live preview and an AI chat sidebar, then install locally or export a .taosapp package), Chess (plays against real agents via LLM), Wordle, Crosswords.
 

@@ -1533,11 +1533,22 @@ async def renew_lease(request: Request, body: LeaseRenewRequest):
             "error": "lease not found or expired",
             "lease_id": body.lease_id,
         }, status_code=409)
+    # tsk-qokywl: a lease whose worker is offline but whose lease has not
+    # expired is kept and renews fine; say so the caller can tell. Look the
+    # worker up by name (not _worker_for_resource, which excludes offline
+    # workers) so an offline holder is reported as such.
+    worker_offline = False
+    parsed = cluster._parse_resource_id(lease.resource_id)
+    if parsed is not None:
+        w = cluster._workers.get(parsed[0])
+        if w is not None and getattr(w, "status", None) == "offline":
+            worker_offline = True
     return {
         "status": "renewed",
         "lease_id": lease.lease_id,
         "epoch": lease.epoch,
         "expires_at": lease.expires_at,
+        "worker_offline": worker_offline,
     }
 
 

@@ -13,11 +13,10 @@ install:
   env:
     ASR_ENGINE: openai_whisper
     ASR_MODEL: base
-  image: onerahmet/openai-whisper-asr-webservice:20241115
+  image: onerahmet/openai-whisper-asr-webservice:v1.9.1
   method: docker
   ports:
   - 9000
-  - 9001
   volumes:
   - cache:/root/.cache/whisper
 license: MIT
@@ -30,10 +29,10 @@ lifecycle:
   lazy:
     backend_url: http://127.0.0.1:9001
     health_url: http://127.0.0.1:9001/docs
-    start_cmd: "docker run --rm -p 127.0.0.1:9001:9000 -e ASR_MODEL=base -e ASR_ENGINE=openai_whisper onerahmet/openai-whisper-asr-webservice:20241115"
+    start_cmd: "docker run --rm -p 127.0.0.1:9001:9000 -e ASR_MODEL=base -e ASR_ENGINE=openai_whisper onerahmet/openai-whisper-asr-webservice:v1.9.1"
 name: Whisper ASR
 requires:
   disk_mb: 5000
   ram_mb: 2048
 type: service
-version: 2024.11.15
+version: 1.9.1

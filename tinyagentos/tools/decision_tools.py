@@ -13,7 +13,10 @@ from __future__ import annotations
 
 from fastapi import Request
 
+from tinyagentos.auth_context import agent_bound_name, is_agent_caller
 from tinyagentos.decisions.decision_store import DECISION_TYPES, PRIORITIES
+from tinyagentos.notification_labels import actor_label
+from tinyagentos.tools.agent_identity import signed_in_agent
 
 REQUEST_DECISION_TOOL = {
     "name": "request_decision",
@@ -45,7 +48,7 @@ REQUEST_DECISION_TOOL = {
                 "enum": list(PRIORITIES),
                 "description": "'normal' (default) or 'blocking' (you cannot proceed without it).",
             },
-            "from_agent": {"type": "string", "description": "Your agent name, shown as the asker."},
+            "from_agent": {"type": "string", "description": "Your name, shown as the asker. Ignored for a signed-in agent: its sign-in says who asks."},
         },
         "required": ["question", "type"],
     },
@@ -54,6 +57,23 @@ REQUEST_DECISION_TOOL = {
 
 def _user_id(request: Request) -> str | None:
     return getattr(request.state, "user_id", None) or None
+
+
+async def _asker(args: dict, request: Request) -> str:
+    """Who is asking. For an agent the credential says, never the argument."""
+    if not is_agent_caller(request):
+        given = args.get("from_agent")
+        return given if isinstance(given, str) and given.strip() else "@agent"
+    canonical = await signed_in_agent(request)
+    if canonical:
+        return canonical
+    # An agent without an active registry identity goes by its bound name,
+    # unless that name is another agent's registry id.
+    bound = agent_bound_name(request)
+    registry = getattr(request.app.state, "agent_registry", None)
+    if bound and (registry is None or await registry.get(bound) is None):
+        return bound
+    return "@agent"
 
 
 def _normalize_options(raw) -> list[dict]:
@@ -98,9 +118,7 @@ async def execute_request_decision(args: dict, request: Request) -> dict:
     if not user_id:
         return {"error": "no authenticated user to ask"}
 
-    from_agent = args.get("from_agent")
-    if not isinstance(from_agent, str) or not from_agent.strip():
-        from_agent = "@agent"
+    from_agent = await _asker(args, request)
 
     store = request.app.state.decision_store
     decision = await store.create(
@@ -124,7 +142,7 @@ async def execute_request_decision(args: dict, request: Request) -> dict:
             ]
             await notifs.add(
                 title="Decision needed",
-                message=f"{from_agent} needs a decision: {question[:120]}",
+                message=f"{await actor_label(request.app.state, from_agent)} needs a decision: {question[:120]}",
                 level="warning" if priority == "blocking" else "info",
                 source="decisions",
                 data={

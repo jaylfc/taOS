@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Optional
 
 import tinyagentos
 import tinyagentos.github_releases as github_releases
-from tinyagentos.cluster_update.git import fetch as git_fetch
+from tinyagentos.cluster_update.git import fetch_branch
 
 if TYPE_CHECKING:
     from tinyagentos.gpg_verify import GpgPrefs, GpgVerificationResult
@@ -482,9 +482,10 @@ class AutoUpdateService:
         """Return the tip of the tracked remote branch (the branch this install
         is on), or None on failure."""
         branch = await resolve_tracked_branch(self._settings, self._project_dir)
-        # `--` keeps `branch` in refspec position; resolve_tracked_branch also
-        # validates it (flag-injection defence in depth).
-        rc, _ = await git_fetch(self._project_dir, "origin", "--", branch)
+        # fetch_branch uses an explicit refspec, so origin/<branch> moves on
+        # every clone shape (a bare fetch leaves it stale on a single-branch
+        # clone); resolve_tracked_branch also validates the branch name.
+        rc, _ = await fetch_branch(self._project_dir, branch)
         if rc != 0:
             return None
         rc2, out = await _run(

@@ -56,7 +56,7 @@ sudo systemctl start tinyagentos
 | Component | What it is | Restart |
 |---|---|---|
 | Controller | `tinyagentos.service`, the main app on :6969 (+ browser proxy on :6970) | `sudo systemctl restart tinyagentos` |
-| LLM gateway | in the controller: `/api/llm/v1`, plus the agent listener on `127.0.0.1:7838` that each agent's `127.0.0.1:4000` proxy device forwards to. Always on (the only LLM path since LiteLLM was removed; `TAOS_LLM_GATEWAY=0` is ignored). Each start moves any agent device still on an old LiteLLM port (4000 / 7834) to it | restart the controller |
+| LLM gateway | in the controller: `/api/llm/v1`, plus the agent listener on `127.0.0.1:7838` that each agent's `127.0.0.1:4000` proxy device forwards to. Always on (the only LLM path since LiteLLM was removed; `TAOS_LLM_GATEWAY=0` is ignored). Each start moves any agent device still on an old LiteLLM port (4000 / 7834) to it. Agents with `link: network` reach it over the Incus bridge instead (see "Agent link" in `../agent-coordination.md`) | restart the controller |
 | qmd | shared embed/rerank provider, `qmd.service` on :7832 | `sudo systemctl restart qmd` |
 | Agent containers | one LXC per agent, named `taos-agent-<name>` | `incus restart taos-agent-<name>` (or start/stop) |
 | Store apps (Docker) | one container per installed app | `docker restart <name>` (`docker ps` to list) |

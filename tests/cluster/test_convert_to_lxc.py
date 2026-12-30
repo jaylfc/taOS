@@ -129,7 +129,6 @@ async def test_redeploy_agents_handles_extra_config_in_row_without_typeerror(mon
     the merged extra_config. On BASE this FAILS with TypeError because
     DeployRequest(**cfg, extra_config=extra_config) sees extra_config twice.
     """
-    from tinyagentos.deployer import DeployRequest, deploy_agent
 
     captured_req = {}
 
@@ -161,7 +160,6 @@ async def test_convert_to_lxc_queries_controller_for_gateway_port_and_redeploys(
     local controller and pass it to redeploy_agents so each agent deploys with
     a minted key.
     """
-    import urllib.request
 
     from tinyagentos.cli.worker import _convert_to_lxc
 
@@ -403,7 +401,6 @@ async def test_convert_to_lxc_uses_local_controller_and_bearer_token(monkeypatch
     On BASE this FAILS because httpx.AsyncClient is called with the remote
     controller_url and no auth header.
     """
-    import urllib.request
 
     from tinyagentos.cli.worker import _convert_to_lxc
 
