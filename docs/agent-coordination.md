@@ -1631,6 +1631,8 @@ one device at a time (`tinyagentos/cluster_update/`, state in
 - `GET /api/updates/plan`: `{plan, active, preview}`. `plan` is the one that is
   going or ended last, `preview` what a new one would do. Every signed-in caller
   and every agent may read it, a registry JWT included (no scope needed).
+  `target.date` and each device's `running_date` are the commit time (ISO UTC)
+  or `null` when not known.
 - `POST /api/updates/plan` (starts one, or gives back the one that is going:
   `created` says which), `/retry` `{device?}`, `/leave-out` `{device}`, `/stop`:
   admin session or the host's local token. **An agent gets 403 on all four: ask

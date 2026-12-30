@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from tinyagentos.agent_token_auth import check_agent_identity
 from tinyagentos.auth_context import is_agent_caller, require_admin
+from tinyagentos.build_info import build_date
 from tinyagentos.cluster_update import legacy, planner
 from tinyagentos.cluster_update.service import Refused
 from tinyagentos.cluster_update.store import ACTIVE
@@ -60,19 +61,29 @@ async def read_plan(request: Request):
     updates = request.app.state.cluster_updates
     plan = await updates.store.latest()
     going = plan is not None and plan["status"] in ACTIVE
-    return {"plan": shown(plan), "active": going, "preview": None if going else await _preview(updates)}
+    return {"plan": await _shown(updates, plan), "active": going, "preview": None if going else await _preview(updates)}
 
 
 async def _preview(updates) -> dict:
-    """Asks the remote at most once a minute, whoever looks."""
+    """Asks the remote at most once a minute, whoever looks. A look that failed is not kept."""
     kept = getattr(updates, "kept_preview", None)
     if kept is None or time.monotonic() - kept[0] > _LOOK_AGAIN_AFTER:
         try:
             found = await planner.preview(updates)
         except Refused as exc:
-            found = {"error": str(exc), "code": exc.code}
+            return {"error": str(exc), "code": exc.code}
         kept = updates.kept_preview = (time.monotonic(), found)
     return kept[1]
+
+
+async def _shown(updates, plan: dict | None) -> dict | None:
+    body = shown(plan)
+    if body is None:
+        return None
+    body["target"]["date"] = await build_date(updates.project_dir, body["target"]["commit"])
+    for device in body["devices"]:
+        device["running_date"] = await build_date(updates.project_dir, device.get("running"))
+    return body
 
 
 @router.post("/api/updates/plan", dependencies=[Depends(_decides)])
@@ -83,13 +94,13 @@ async def start_plan(request: Request, body: StartBody | None = None):
             "cluster", _who(request), accept_old_workers=accept)
     except Refused as exc:
         return _refused(exc)
-    return JSONResponse({"plan": shown(plan), "created": made}, status_code=202)
+    return JSONResponse({"plan": await _shown(request.app.state.cluster_updates, plan), "created": made}, status_code=202)
 
 
 @router.post("/api/updates/plan/retry", dependencies=[Depends(_decides)])
 async def retry(request: Request, body: DeviceBody | None = None):
     try:
-        return {"plan": shown(await request.app.state.cluster_updates.retry(body.device if body else None))}
+        return {"plan": await _shown(request.app.state.cluster_updates, await request.app.state.cluster_updates.retry(body.device if body else None))}
     except Refused as exc:
         return _refused(exc)
 
@@ -99,7 +110,7 @@ async def leave_out(request: Request, body: DeviceBody):
     if not body.device:
         return JSONResponse({"error": "Say which device to leave out.", "code": "device_missing"}, status_code=422)
     try:
-        return {"plan": shown(await request.app.state.cluster_updates.leave_out(body.device))}
+        return {"plan": await _shown(request.app.state.cluster_updates, await request.app.state.cluster_updates.leave_out(body.device))}
     except Refused as exc:
         return _refused(exc)
 
@@ -107,7 +118,7 @@ async def leave_out(request: Request, body: DeviceBody):
 @router.post("/api/updates/plan/stop", dependencies=[Depends(_decides)])
 async def stop(request: Request):
     try:
-        return {"plan": shown(await request.app.state.cluster_updates.stop())}
+        return {"plan": await _shown(request.app.state.cluster_updates, await request.app.state.cluster_updates.stop())}
     except Refused as exc:
         return _refused(exc)
 

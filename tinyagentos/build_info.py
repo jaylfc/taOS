@@ -30,3 +30,22 @@ async def build_info(folder, ref: str, since: str | None = None) -> dict | None:
         count = await _git(folder, "rev-list", "--count", f"{since}..{commit}", "--")
         changes = int(count[0]) if count else None
     return {"commit": commit[:9], "date": date, "changes": changes}
+
+
+_dates: dict[tuple[str, str], str] = {}
+
+
+async def build_date(folder, commit: str | None) -> str | None:
+    """When *commit* was made (UTC), or None while this checkout does not know it.
+
+    Only a found date is remembered: a commit that is unknown now may be fetched later.
+    """
+    if not commit:
+        return None
+    key = (str(folder), commit)
+    if key not in _dates:
+        found = await build_info(folder, commit)
+        if found is None:
+            return None
+        _dates[key] = found["date"]
+    return _dates[key]
