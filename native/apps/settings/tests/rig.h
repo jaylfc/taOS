@@ -59,6 +59,7 @@ struct Rig {
         o.dockPath = path("config/taos/dock.json");
         o.notificationsPath = path("config/taos/notifications.json");
         o.desktopPath = path("config/taos/desktop.json");
+        o.framePath = path("config/auroraerc");
         o.powerPath = path("config/taos/power.json");
         o.barPath = path("config/taos/bar.json");
         o.supplyRoot = path("power_supply");     // a laptop: the Sleep group shows battery and adapter rows

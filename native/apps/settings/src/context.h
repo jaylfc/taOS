@@ -11,6 +11,7 @@
 #include "catalog.h"
 #include "displaypage.h"
 #include "filesettings.h"
+#include "framesettings.h"
 #include "glass.h"
 #include "gpupage.h"
 #include "navigator.h"
@@ -32,7 +33,7 @@ namespace TaosSettings {
 // compositor's swaymsg, the sound server and the system bus).
 struct Options {
     ThemeManager::Options theme;
-    QString dockPath, desktopPath, powerPath;
+    QString dockPath, desktopPath, framePath, powerPath;
     QString barPath;                       // empty: ~/.config/taos/bar.json (the top bar's menus and status icons)
     QString notificationsPath;             // empty: ToastSettings::defaultPath() (taos-toasts' notifications.json)
     QString supplyRoot = QStringLiteral("/sys/class/power_supply");   // where a battery shows (Lock and screen)
@@ -65,6 +66,7 @@ class SettingsContext : public QObject {
     Q_PROPERTY(QObject *notifications READ notificationsObject CONSTANT)
     Q_PROPERTY(bool toastsInstalled READ toastsInstalled CONSTANT)
     Q_PROPERTY(QObject *desktop READ desktopObject CONSTANT)
+    Q_PROPERTY(QObject *frame READ frameObject CONSTANT)
     Q_PROPERTY(QObject *bar READ barObject CONSTANT)
     Q_PROPERTY(QObject *power READ powerObject CONSTANT)
     Q_PROPERTY(QObject *saver READ saverObject CONSTANT)
@@ -89,6 +91,7 @@ public:
     ToastSettings *notifications() { return &m_notifications; }
     bool toastsInstalled() const;
     DesktopSettings *desktop() { return &m_desktop; }
+    FrameSettings *frame() { return &m_frame; }
     PowerSettings *power() { return &m_power; }
     SaverSettings *saver() { return &m_saver; }
     DisplayPage *display() { return m_display.get(); }
@@ -109,6 +112,7 @@ public:
     QObject *dockObject() { return &m_dock; }
     QObject *notificationsObject() { return &m_notifications; }
     QObject *desktopObject() { return &m_desktop; }
+    QObject *frameObject() { return &m_frame; }
     QObject *barObject() { return &m_bar; }
     QObject *powerObject() { return &m_power; }
     QObject *saverObject() { return &m_saver; }
@@ -142,6 +146,7 @@ private:
     DockSettings m_dock;
     ToastSettings m_notifications;
     DesktopSettings m_desktop;
+    FrameSettings m_frame;
     BarPrefs m_bar;
     PowerSettings m_power;
     SaverSettings m_saver;   // Lock and screen > Screensaver (its client is the app's default one)

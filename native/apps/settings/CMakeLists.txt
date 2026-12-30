@@ -58,7 +58,7 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../store/core store-core)
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../shell/appgroups/ownerdir.cmake)
 
 add_library(settings_core STATIC
-  src/catalog.cpp src/navigator.cpp src/instance.cpp src/filesettings.cpp src/powersettings.cpp src/displaypage.cpp
+  src/catalog.cpp src/navigator.cpp src/instance.cpp src/filesettings.cpp src/framesettings.cpp src/powersettings.cpp src/displaypage.cpp
   src/aboutinfo.cpp src/shortcuts.cpp src/context.cpp src/gpuplacement.cpp src/gpugroupapp.cpp src/gpupage.cpp src/gpupagegroups.cpp src/updatepage.cpp
   src/saversettings.cpp)
 target_sources(settings_core PRIVATE src/inputdevices.cpp)   # is a keyboard one can type on attached?
