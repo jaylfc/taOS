@@ -13,7 +13,9 @@ from tinyagentos.account_cleanup import alert_stored
 from tinyagentos.auth_context import is_legacy_owner
 from tinyagentos.agent_token_auth import check_agent_scope_for_project, registry_agent_caller
 from tinyagentos.auth import get_current_user
-from tinyagentos.notifications import DELIVERY_STYLES, VALID_LEVELS, OsIdConflict
+from tinyagentos.notifications import DELIVERY_STYLES, VALID_LEVELS
+from tinyagentos.notifications_os import OsIdConflict
+from tinyagentos.os_notification_origin import QUIET_AFTER_SECS, os_notification_origin
 from tinyagentos.rate_limit import MovingWindowLimiter
 from tinyagentos.routes.auth import _require_admin
 
@@ -203,8 +205,9 @@ async def create_notification(request: Request, body: CreateNotificationRequest)
 # OS (freedesktop) notifications: POST /api/notifications/os
 #
 # The per-person desktop session's notification daemon (taos-notifyd) posts
-# every Notify call it accepted here. Loopback only, as the signed-in person
-# (session cookie, or the local token which maps to the primary person); the
+# every Notify call it accepted here, as the signed-in person: from this machine
+# (session cookie, or the local token which maps to the primary person) or from a
+# paired computer with the session it was given (os_notification_origin.py); the
 # recipient is ALWAYS the caller, never a body field.
 # ---------------------------------------------------------------------------
 
@@ -249,15 +252,8 @@ async def post_os_notification(request: Request):
     user_id = getattr(request.state, "user_id", None)
     if not user_id or getattr(request.state, "agent_name", None):
         raise HTTPException(status_code=401, detail="Authentication required")
-    client = request.client
-    peer_ok = False
-    if client is not None:
-        try:
-            import ipaddress
-            peer_ok = ipaddress.ip_address(client.host).is_loopback
-        except ValueError:
-            peer_ok = False
-    if not peer_ok or "x-forwarded-for" in request.headers or "forwarded" in request.headers:
+    allowed, computer = await os_notification_origin(request, str(user_id))
+    if not allowed:
         return JSONResponse({"error": "loopback_only"}, status_code=403)
 
     raw = b""
@@ -303,6 +299,8 @@ async def post_os_notification(request: Request):
         "actions": [a.model_dump() for a in req.actions],
         "expire_timeout_ms": req.expire_timeout_ms,
     }}
+    if computer:
+        data["os"]["computer"] = computer
     store = request.app.state.notifications
     # The fields that matter for a replay; posted_at and the id itself are not part of it.
     import hashlib
@@ -321,6 +319,7 @@ async def post_os_notification(request: Request):
             timestamp=posted,
             replaces=req.replaces,
             digest=digest,
+            quiet=now - posted > QUIET_AFTER_SECS,
         )
     except OsIdConflict:
         return JSONResponse({"error": "id_reused_with_different_content"}, status_code=409)
