@@ -1,3 +1,4 @@
+
 import pytest
 import pytest_asyncio
 import yaml
@@ -444,5 +445,3 @@ class TestDockerInstallRecordsRuntimeLocation:
 
         loc = await app.state.installed_apps.get_runtime_location("searxng")
         assert loc is None
-
-

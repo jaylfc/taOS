@@ -72,6 +72,18 @@ def resolve_uninstall_apps_dir(request, app_id: str) -> Path | None:
     return None
 
 
+def uninstall_method(request, app_id: str) -> str:
+    """How to remove an app the catalogue no longer has.
+
+    Its folder still tells: with a compose file it is a Docker app, and
+    anything else would leave its container running.
+    """
+    apps_dir = resolve_uninstall_apps_dir(request, app_id)
+    if apps_dir is not None and (apps_dir / app_id / "docker-compose.yaml").is_file():
+        return "docker"
+    return "pip"
+
+
 def installer_kwargs_for_uninstall(request, method: str, app_id: str) -> dict:
     """``installer_kwargs`` for uninstall, preferring the folder that holds the app.
 
@@ -99,7 +111,9 @@ async def register_store_plugin_with_rollback(request, manifest, result, install
     if not reg_err:
         return None
     try:
-        await installer.uninstall(manifest.id)
+        undone = await installer.uninstall(manifest.id)
+        if isinstance(undone, dict) and undone.get("success") is False:
+            logger.warning("rollback failed for %s: %s", manifest.id, undone.get("error"))
     except Exception:  # noqa: BLE001
         logger.warning("rollback failed for %s", manifest.id, exc_info=True)
     return JSONResponse({"error": reg_err}, status_code=500)

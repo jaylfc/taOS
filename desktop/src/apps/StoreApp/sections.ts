@@ -35,6 +35,7 @@ export function sectionOf(app: CatalogApp): SectionId {
 }
 
 export function inSection(app: CatalogApp, section: SectionId): boolean {
+  if (app.retired) return section === "installed" && app.installed;
   if (section === "discover") return true;
   if (section === "installed") return app.installed;
   if (section === "updates") return app.installed && app.update_available === true;
