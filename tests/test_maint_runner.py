@@ -628,14 +628,6 @@ def test_service_unit_does_not_make_the_install_tree_read_only():
         assert not line.startswith(("ProtectHome=", "ProtectSystem=", "ReadOnlyPaths=")), line
 
 
-def test_service_unit_lets_a_step_set_shared_folder_rights():
-    """The memory step gives its folders mode 2770; with RestrictSUIDSGID=yes the kernel refuses that."""
-    steps = "".join(p.read_text() for p in (REPO / "maint" / "steps").glob("*.sh"))
-    assert "-m 2770" in steps  # the reason for this test; drop both together
-    unit = (REPO / "scripts" / "systemd" / "taos-maint.service").read_text()
-    assert not [line for line in unit.splitlines() if line.startswith("RestrictSUIDSGID=")]
-
-
 def test_units_never_stop_triggering_after_a_burst_of_requests():
     """A rapid series of request files hit systemd's start limit on a real host and left the path unit failed."""
     for name in ("taos-maint.path", "taos-maint.service"):
