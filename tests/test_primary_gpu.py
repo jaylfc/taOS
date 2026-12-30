@@ -202,3 +202,15 @@ def test_a_worker_with_odd_card_entries_can_still_register_and_beat(gpus):
 def test_a_card_list_without_any_card_leaves_the_reported_gpu(gpus):
     from tinyagentos.cluster.gpu_normalise import normalize_primary_gpu
     assert normalize_primary_gpu({"gpu": {"type": "intel"}, "gpus": gpus})["gpu"] == {"type": "intel"}
+
+
+@pytest.mark.parametrize("gpus", [[{}], [{"model": "RTX 3090"}], [{"type": "nvidia", "vram_mb": None}]])
+def test_a_half_filled_list_keeps_the_card_the_worker_named(gpus):
+    from tinyagentos.cluster.capabilities import worker_tier_id
+    from tinyagentos.cluster.gpu_normalise import normalize_primary_gpu
+
+    card = {"type": "nvidia", "cuda": True, "vram_mb": 24576, "model": "RTX 3090"}
+    hw = {"cpu": {"arch": "x86_64"}, "ram_mb": 65536, "gpu": dict(card), "gpus": gpus}
+    tier = worker_tier_id({**hw, "gpus": []})
+    assert normalize_primary_gpu(hw)["gpu"] == card
+    assert worker_tier_id(hw) == tier

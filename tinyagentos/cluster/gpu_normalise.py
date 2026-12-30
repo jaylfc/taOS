@@ -34,13 +34,14 @@ def primary_gpu(gpus: list[dict]) -> dict:
     if not gpus:
         return {}
 
-    def _rank(pair):
-        i, g = pair
-        compute = bool(g.get("cuda") or g.get("rocm") or g.get("type") == "apple")
-        vram = g.get("vram_mb")
-        return (compute, vram if isinstance(vram, (int, float)) else 0, -i)
+    return max(enumerate(gpus), key=lambda pair: (*_strength(pair[1]), -pair[0]))[1]
 
-    return max(enumerate(gpus), key=_rank)[1]
+
+def _strength(card: dict) -> tuple[bool, float]:
+    """(can run compute, memory): what makes one card the better one."""
+    compute = bool(card.get("cuda") or card.get("rocm") or card.get("type") == "apple")
+    vram = card.get("vram_mb")
+    return (compute, vram if isinstance(vram, (int, float)) else 0)
 
 
 def primary_gpu_info(gpus):
@@ -62,7 +63,9 @@ def normalize_primary_gpu(hardware):
     """Set ``hardware["gpu"]`` to the primary COMPUTE card, in place.
 
     No-op when *hardware* is not a dict, has no ``gpus`` list, or the list is
-    empty (a worker that sends only ``hardware.gpu`` is left untouched).
+    empty (a worker that sends only ``hardware.gpu`` is left untouched), and
+    when no card of the list is as good as the ``gpu`` that came with it (a
+    list of half-filled entries).
     Returns *hardware* so callers can write ``worker.hardware =
     normalize_primary_gpu(hardware)``.
     """
@@ -71,5 +74,8 @@ def normalize_primary_gpu(hardware):
         # A worker sent this: skip what is not a card instead of failing its heartbeat.
         cards = [g for g in gpus if isinstance(g, dict)] if isinstance(gpus, list) else []
         if cards:
-            hardware["gpu"] = primary_gpu(cards)
+            best, sent = primary_gpu(cards), hardware.get("gpu")
+            # A half-filled list must not take away what the worker said about its card.
+            if not (isinstance(sent, dict) and _strength(sent) > _strength(best)):
+                hardware["gpu"] = best
     return hardware
