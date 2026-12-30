@@ -13,11 +13,11 @@ Security release cut from beta.64.
 
 ### Security
 
-- Connecting or disconnecting a chat bot needs the owner of that agent or an administrator. Household members and agent tokens can no longer install or change apps, or use the taOS Agent chat and its shell rules; these are administrator actions. On a single-password install the signed-in owner keeps them, and can read notifications and dashboard activity again.
+- The taOS Agent chat, which can act on the whole system, and its file uploads are administrator only. Household members and agent tokens could use them.
+- On a single-password install the signed-in owner can again install and change apps, read notifications and see the dashboard activity.
 - An agent token can no longer approve or deny a request for more access, or answer a card in Decisions. A grant on a project is approved only by the project's owner or an administrator. Pairing a new taOSc device is approved from a signed-in screen.
 - The live chat connection now follows the same membership rule as the rest of chat. Only the author or an administrator can delete a message there.
 - Agent tokens can no longer use Mail, including `taosctl mail` run with an agent's token. A grant for agents will come separately.
-- The archive (everyone's messages and agent transcripts) and its tracking switch are administrator only.
 - A signed-in person can no longer post into a channel they cannot read.
 - The dashboard activity list shows your own notifications only.
 - The taOS Agent's model key, chat canvas edit tokens and MCP environment values are no longer returned when read.
@@ -58,7 +58,7 @@ Security release cut from beta.64.
 ### Upgrade
 
 - No configuration change is needed. The controller restart done by the update is enough; Store apps move to their new address at that start.
-- Members who installed apps, or used the taOS Agent or the AI helpers in the studio apps, now need the administrator.
+- Members who used the taOS Agent or the AI helpers in the studio apps now need the administrator.
 - Consider replacing the taOS Agent's model key and any provider keys, especially on installs with more than one person.
 - The maintenance step that lets the memory service open its files no longer fails with "Operation not permitted" when that service runs under the installing person's account. It failed on fresh installs, was rolled back safely, and was tried again every time taOS asked for maintenance. Run the installer once more to get the repaired service file; a failed step is then repeated by itself.
 
