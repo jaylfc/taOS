@@ -115,5 +115,5 @@ def test_rejects_a_member_that_resolves_to_the_theme_directory(tmp_path):
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("theme.yaml", yaml.safe_dump(MANIFEST))
         z.writestr(".", "x")
-    with pytest.raises(ThemePackageError, match="unsafe path in package"):
+    with pytest.raises(ThemePackageError, match="is not allowed"):
         extract_theme_package(buf.getvalue(), themes_root=tmp_path)

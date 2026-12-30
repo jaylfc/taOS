@@ -1,83 +1,40 @@
 from __future__ import annotations
 
-import asyncio
-import logging
-from contextlib import asynccontextmanager
-
 from fastapi import APIRouter, Request, WebSocket
 from fastapi.responses import JSONResponse
 
-logger = logging.getLogger(__name__)
+from tinyagentos.auth_context import can_access_agent, is_human_admin, require_agent_access
+from tinyagentos.channel_hub.connect_lock import connect_lock, stop_prior_connector
 
 router = APIRouter(tags=["channel-hub"])
 
-# One lock per connector key, held across stop-old + start-new + map-assign
-# (and around disconnects). Two concurrent connects for the same key would
-# otherwise both pop (second gets None), both start, and the loser's
-# connector stays alive but unreachable via the map, so it could never be
-# stopped. Refcounted so an entry is evicted once no task holds or awaits it
-# (the map must not grow forever); the bookkeeping has no awaits, so it is
-# atomic under asyncio's single-threaded scheduling.
-_connect_locks: dict[str, asyncio.Lock] = {}
-_connect_lock_refs: dict[str, int] = {}
-
-
-@asynccontextmanager
-async def _connect_lock(connector_key: str):
-    _connect_lock_refs[connector_key] = _connect_lock_refs.get(connector_key, 0) + 1
-    lock = _connect_locks.setdefault(connector_key, asyncio.Lock())
-    try:
-        async with lock:
-            yield
-    finally:
-        remaining = _connect_lock_refs[connector_key] - 1
-        if remaining:
-            _connect_lock_refs[connector_key] = remaining
-        else:
-            del _connect_lock_refs[connector_key]
-            _connect_locks.pop(connector_key, None)
-
-
-async def _stop_prior_connector(connectors: dict, connector_key: str) -> None:
-    """Stop and drop any prior connector under this key. Reconnecting (e.g.
-    after a token rotation) must not silently orphan the previous connector's
-    background task/client.
-
-    The pop happens before the await on purpose: callers hold the per-key
-    connect lock, so nothing can observe the gap, and the caller is about to
-    overwrite the slot with a fresh connector either way. If stop() raises,
-    the old connector's task may live until process restart; that is logged
-    loudly rather than blocking the reconnect, because keeping a broken
-    connector registered would be strictly worse."""
-    old = connectors.pop(connector_key, None)
-    if old is not None and hasattr(old, "stop"):
-        try:
-            await old.stop()
-        except Exception:
-            logger.error(
-                "channel-hub: failed to stop prior %s connector on reconnect; "
-                "its background task may persist until restart",
-                connector_key,
-                exc_info=True,
-            )
+async def _visible_agents(request: Request, names) -> set[str]:
+    """The agents among *names* the caller may see: their own, all for an admin."""
+    return {name for name in set(names) if await can_access_agent(request, name)}
 
 
 @router.get("/api/channel-hub/status")
 async def channel_hub_status(request: Request):
     """Show active connectors, adapters, and message counts."""
     router_obj = request.app.state.channel_hub_router
-    connectors = getattr(request.app.state, "channel_hub_connectors", {})
+    connectors = dict(getattr(request.app.state, "channel_hub_connectors", {}))
+    ports = dict(router_obj._agent_ports)
+    assignments = dict(router_obj._channel_assignments)
+    visible = await _visible_agents(
+        request,
+        [c.agent_name for c in connectors.values()] + list(ports) + list(assignments.values()),
+    )
 
     return {
         "connectors": {
             name: {"platform": c.__class__.__name__.replace("Connector", "").lower(), "agent": c.agent_name}
-            for name, c in connectors.items()
+            for name, c in connectors.items() if c.agent_name in visible
         },
         "adapters": {
             name: {"port": port}
-            for name, port in router_obj._agent_ports.items()
+            for name, port in ports.items() if name in visible
         },
-        "channel_assignments": dict(router_obj._channel_assignments),
+        "channel_assignments": {k: a for k, a in assignments.items() if a in visible},
     }
 
 
@@ -87,6 +44,14 @@ async def connect_bot(request: Request):
     body = await request.json()
     platform = body.get("platform", "")
     agent_name = body.get("agent_name", "")
+    if not isinstance(agent_name, str):
+        agent_name = ""
+    # An empty name falls through to the "required" answers below.
+    if agent_name:
+        await require_agent_access(request, agent_name)
+        # The GitHub event log belongs to the whole installation.
+        if platform == "github" and not is_human_admin(request):
+            return JSONResponse({"error": "forbidden"}, status_code=403)
 
     # WebChat does not need a bot token secret
     if platform == "webchat":
@@ -97,8 +62,8 @@ async def connect_bot(request: Request):
         connector_key = f"webchat:{agent_name}"
 
         from tinyagentos.channel_hub.webchat_connector import WebChatConnector
-        async with _connect_lock(connector_key):
-            await _stop_prior_connector(connectors, connector_key)
+        async with connect_lock(connector_key):
+            await stop_prior_connector(connectors, connector_key)
             connector = WebChatConnector(agent_name=agent_name, router=router_obj)
             connectors[connector_key] = connector
             request.app.state.channel_hub_connectors = connectors
@@ -114,8 +79,8 @@ async def connect_bot(request: Request):
         connector_key = f"meshtastic:{agent_name}"
 
         from tinyagentos.channel_hub.meshtastic_connector import MeshtasticConnector
-        async with _connect_lock(connector_key):
-            await _stop_prior_connector(connectors, connector_key)
+        async with connect_lock(connector_key):
+            await stop_prior_connector(connectors, connector_key)
             connector = MeshtasticConnector(
                 agent_name=agent_name, router=router_obj
             )
@@ -131,7 +96,11 @@ async def connect_bot(request: Request):
     # Resolve the bot token from secrets store
     secrets_store = request.app.state.secrets
     secret_record = await secrets_store.get(bot_token_secret, source="channel-hub")
-    if not secret_record:
+    # Anyone but an administrator may only name a secret granted to this agent;
+    # a secret that is not granted answers like one that does not exist.
+    if not secret_record or not (
+        is_human_admin(request) or agent_name in secret_record.get("agents", [])
+    ):
         return JSONResponse({"error": f"Secret '{bot_token_secret}' not found"}, status_code=404)
     bot_token = secret_record.get("value", "")
 
@@ -147,17 +116,13 @@ async def connect_bot(request: Request):
     if platform == "matrix" and not homeserver:
         return JSONResponse({"error": "homeserver is required for matrix"}, status_code=400)
 
-    async with _connect_lock(connector_key):
-        await _stop_prior_connector(connectors, connector_key)
+    async with connect_lock(connector_key):
+        await stop_prior_connector(connectors, connector_key)
 
+        bot_id = bot_token_secret
         if platform == "telegram":
             from tinyagentos.channel_hub.telegram_connector import TelegramConnector
             connector = TelegramConnector(bot_token=bot_token, agent_name=agent_name, router=router_obj)
-            router_obj.assign_channel(platform, bot_token_secret, agent_name)
-            await connector.start()
-            connectors[connector_key] = connector
-            request.app.state.channel_hub_connectors = connectors
-            return {"status": "connected", "platform": platform, "agent_name": agent_name}
         elif platform == "discord":
             channel_ids = body.get("channel_ids", [])
             from tinyagentos.channel_hub.discord_connector import DiscordConnector
@@ -165,11 +130,6 @@ async def connect_bot(request: Request):
                 bot_token=bot_token, agent_name=agent_name,
                 router=router_obj, channel_ids=channel_ids,
             )
-            router_obj.assign_channel(platform, bot_token_secret, agent_name)
-            await connector.start()
-            connectors[connector_key] = connector
-            request.app.state.channel_hub_connectors = connectors
-            return {"status": "connected", "platform": platform, "agent_name": agent_name}
         elif platform == "slack":
             channel_ids = body.get("channel_ids", [])
             from tinyagentos.channel_hub.slack_connector import SlackConnector
@@ -177,11 +137,6 @@ async def connect_bot(request: Request):
                 bot_token=bot_token, agent_name=agent_name,
                 router=router_obj, channel_ids=channel_ids,
             )
-            router_obj.assign_channel(platform, bot_token_secret, agent_name)
-            await connector.start()
-            connectors[connector_key] = connector
-            request.app.state.channel_hub_connectors = connectors
-            return {"status": "connected", "platform": platform, "agent_name": agent_name}
         elif platform == "email":
             imap_host = body.get("imap_host", "")
             imap_port = body.get("imap_port", 993)
@@ -198,14 +153,7 @@ async def connect_bot(request: Request):
                 smtp_host=smtp_host, smtp_port=smtp_port,
                 username=email_user, password=email_pass,
             )
-            router_obj.assign_channel(platform, bot_token_secret, agent_name)
-            await connector.start()
-            connectors[connector_key] = connector
-            request.app.state.channel_hub_connectors = connectors
-            return {"status": "connected", "platform": platform, "agent_name": agent_name}
         elif platform == "github":
-            if not agent_name:
-                return JSONResponse({"error": "agent_name is required"}, status_code=400)
             repo = body.get("repo")
             event_kinds = body.get("event_kinds", [])
             pr_number = body.get("pr_number")
@@ -214,11 +162,7 @@ async def connect_bot(request: Request):
                 agent_name=agent_name, router=router_obj,
                 repo=repo, event_kinds=event_kinds, pr_number=pr_number,
             )
-            router_obj.assign_channel(platform, agent_name, agent_name)
-            await connector.start()
-            connectors[connector_key] = connector
-            request.app.state.channel_hub_connectors = connectors
-            return {"status": "connected", "platform": platform, "agent_name": agent_name}
+            bot_id = agent_name
         elif platform == "matrix":
             # homeserver validated above, before the destructive stop.
             from tinyagentos.channel_hub.matrix_connector import MatrixConnector
@@ -228,13 +172,14 @@ async def connect_bot(request: Request):
                 agent_name=agent_name,
                 router=router_obj,
             )
-            router_obj.assign_channel(platform, bot_token_secret, agent_name)
-            await connector.start()
-            connectors[connector_key] = connector
-            request.app.state.channel_hub_connectors = connectors
-            return {"status": "connected", "platform": platform, "agent_name": agent_name}
         else:
             return JSONResponse({"error": f"Platform '{platform}' not yet supported"}, status_code=400)
+
+        router_obj.assign_channel(platform, bot_id, agent_name)
+        await connector.start()
+        connectors[connector_key] = connector
+        request.app.state.channel_hub_connectors = connectors
+        return {"status": "connected", "platform": platform, "agent_name": agent_name}
 
 
 @router.post("/api/channel-hub/disconnect")
@@ -243,13 +188,14 @@ async def disconnect_bot(request: Request):
     body = await request.json()
     platform = body.get("platform", "")
     agent_name = body.get("agent_name", "")
+    await require_agent_access(request, agent_name if isinstance(agent_name, str) else "")
 
     connectors = getattr(request.app.state, "channel_hub_connectors", {})
     connector_key = f"{platform}:{agent_name}"
 
     # Same per-key lock as connect_bot: a disconnect racing a reconnect must
     # not pop the old connector mid-swap (404ing while the new one lands).
-    async with _connect_lock(connector_key):
+    async with connect_lock(connector_key):
         connector = connectors.pop(connector_key, None)
         if connector:
             if hasattr(connector, "stop"):
@@ -266,8 +212,12 @@ async def list_adapters(request: Request):
     router_obj = request.app.state.channel_hub_router
     adapter_mgr = request.app.state.adapter_manager
 
+    ports = dict(router_obj._agent_ports)
+    visible = await _visible_agents(request, ports)
     adapters = []
-    for name, port in router_obj._agent_ports.items():
+    for name, port in ports.items():
+        if name not in visible:
+            continue
         running = name in adapter_mgr._processes and adapter_mgr._processes[name].poll() is None
         adapters.append({
             "agent_name": name,
@@ -294,6 +244,16 @@ async def webchat_ws(websocket: WebSocket, agent_name: str):
         await websocket.close(code=1008)
         return
 
+    # The auth middleware does not run for sockets: record the session's person
+    # here so the same agent check as the HTTP routes applies.
+    user = auth_mgr.get_user_by_id(user_id) or {}
+    websocket.state.user_id = user_id
+    websocket.state.is_admin = bool(user.get("is_admin"))
+    websocket.state.via = "session"
+    if not await can_access_agent(websocket, agent_name):
+        await websocket.close(code=1008)
+        return
+
     connectors = getattr(websocket.app.state, "channel_hub_connectors", {})
     connector_key = f"webchat:{agent_name}"
 
@@ -311,7 +271,12 @@ async def webchat_ws(websocket: WebSocket, agent_name: str):
 
 @router.post("/api/channel-hub/webhook/{agent_name}")
 async def webhook_incoming(request: Request, agent_name: str):
-    """Accept an incoming webhook and return the agent's response."""
+    """Accept an incoming webhook and return the agent's response.
+
+    The sender signs in like any other caller (session or local token) and must
+    have access to the agent.
+    """
+    await require_agent_access(request, agent_name)
     connectors = getattr(request.app.state, "channel_hub_connectors", {})
     connector_key = f"webhook:{agent_name}"
 
