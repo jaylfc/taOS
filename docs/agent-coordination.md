@@ -824,8 +824,10 @@ runs out of time refuses, leaves no lease behind and gives the engine back. Only
 the controller's own card can have room made: a card on another machine keeps the
 plain VRAM refusal, because the controller cannot unload a remote engine or measure
 a remote card between heartbeats. The cluster lease this uses is
-`/api/cluster/leases/claim` (the `/api/a2a/gpu/claim` endpoint above takes the
-same path for a bus claim).
+`/api/cluster/leases/claim`. The `/api/a2a/gpu/claim` endpoint above does not make
+room: it compares the claim with the node's free memory first and refuses it. While
+an engine is on its way back to a card, a new claim on that card waits for it and
+is then refused, even when the last report still shows the memory as free.
 
 Rules that matter when you use it:
 

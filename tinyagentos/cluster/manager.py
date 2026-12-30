@@ -19,10 +19,10 @@ from tinyagentos.cluster.gpu_devices import (
 )
 from tinyagentos.cluster.lease_swap import (
     ClaimLease,
-    give_back_claim,
+    engine_returning,
+    grant_lease,
     make_room_for_lease,
     renew_claim_hold,
-    store_granted_lease,
     take_and_give_back,
 )
 from tinyagentos.cluster.worker_protocol import (
@@ -90,6 +90,7 @@ class ClusterManager:
     ):
         self._workers: dict[str, WorkerInfo] = {}
         self._leases: dict[str, GpuLease] = {}
+        self._returning_engines: dict[str, str] = {}  # holder -> card, until it loads (tsk-nu7htk)
         self._claim_leases: dict[str, ClaimLease] = {}  # engine holds, internal only (tsk-nu7htk)
         self.update_holds: set[str] = set()   # no new work, whatever they report (cluster_update)
         # Serializes all lease-table mutations (claim/release/renew/expiry
@@ -960,6 +961,8 @@ class ClusterManager:
                                  caller, refusal)
                     return None
                 need_swap = True
+            elif engine_returning(self, resource_id):  # looks free, the engine is about to load
+                refusal, need_swap = "an engine is loading on this card again", True
 
         if need_swap:  # make room on the controller's own card (cluster/lease_swap.py)
             record, card_lock = await make_room_for_lease(self, worker, resource_id,
@@ -967,21 +970,10 @@ class ClusterManager:
             if record is None:
                 logger.debug("claim_lease: %s refused: %s", caller, refusal)
                 return None
-            device = self.gpu_device(resource_id)
 
-        async with self._lease_lock:
-            # The final section (review point 4) repeats _worker_for_resource for
-            # BOTH paths; the swap grant is stored while the card lock is held
-            # (review point 3) and released after the store.
-            lease, _ = store_granted_lease(self, resource_id, record, ttl_seconds,
-                                           required_vram_mb, caller, claim_channel, device)
-            if card_lock is not None:
-                card_lock.release()
-            if lease is None:
-                if record is not None:  # refused after the unload was sent: give it back
-                    give_back_claim(self, record)
-                return None
-            return lease
+        # Both paths look at the lease table and the worker again (cluster/lease_swap.py).
+        return await grant_lease(self, resource_id, record, card_lock, ttl_seconds,
+                                 required_vram_mb, caller, claim_channel, device)
 
     async def release_lease_result(self, lease_id: str, epoch: str | None = None) -> tuple[bool, str]:
         """Release a lease by id, returning ``(ok, lease_epoch)`` atomically.

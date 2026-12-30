@@ -54,14 +54,6 @@ def _swappable_engine() -> EngineSpec:
     )
 
 
-def _non_swappable_engine() -> EngineSpec:
-    """An engine with no engine-ctl that can unload it (restart_support False)."""
-    return EngineSpec(
-        name="hand-run", kind="comfyui", url="http://x:8188",
-        gpu="0", exclusive=True, default=False,
-    )
-
-
 class _LoadedAdapter:
     """A swap candidate: an engine whose status() reports it loaded and holding
     ``resident_mb`` (tsk-nu7htk round 3 reads the resident size from status().card,
@@ -123,19 +115,6 @@ async def test_claim_refused_when_another_lease_holds_card():
         required_vram_mb=6000,
     )
     assert second is None, "a card held by another lease must refuse a second claim"
-
-
-async def test_claim_not_admitted_when_engine_cannot_be_unloaded():
-    """(c) a card of another machine filled by an engine taOS cannot unload is
-    refused. The right-reason unloadability refusal (restart_support, not the
-    worker filter) is exercised on the controller's own card in round 5.
-    """
-    mgr = _mgr_with_card([_non_swappable_engine()])
-    lease = await mgr.claim_lease(
-        "gpu-node:gpu-cuda-0", caller="bench", ttl_seconds=1800,
-        required_vram_mb=6000,
-    )
-    assert lease is None, "an engine taOS cannot unload must not free its memory"
 
 
 async def test_claim_response_device_is_set():

@@ -212,17 +212,69 @@ async def renew_hold(broker_or_provider, record: ClaimLease, ttl_seconds: float)
 
 
 def give_back_claim(manager, record: ClaimLease | None) -> None:
-    """Spawn a give-back for *record* (review point 2). Fire-and-forget; never raises."""
+    """Spawn a give-back for *record* (review point 2). Fire-and-forget; never raises.
+
+    From this moment until the engine was asked to load, the card counts as busy
+    (``engine_returning``): its reported memory still looks free.
+    """
     if record is None:
         return
-    manager._spawn_background_task(give_back_engine(manager._broker_provider, record))
+    manager._returning_engines[record.holder] = record.resource_id
+    manager._spawn_background_task(_give_back_under_card_lock(manager, record))
+
+
+def engine_returning(manager, resource: str) -> bool:
+    """An engine is on its way back to this card; a claim must wait its turn."""
+    return resource in manager._returning_engines.values()
+
+
+async def _give_back_under_card_lock(manager, record: ClaimLease) -> None:
+    # Under the card's lock, so the engine never loads into the card while
+    # another claim or a queue job is using or measuring it.
+    try:
+        broker = await _resolve_broker(manager._broker_provider)
+        if broker is None:
+            return
+        async with broker.lock_for(record.card_uuid):
+            await give_back_engine(broker, record)
+    except Exception:  # noqa: BLE001 - the engine's own end of hold is the fallback
+        logger.exception("claim give-back: %s was not given back; its hold ends on its own", record.engine)
+    finally:
+        manager._returning_engines.pop(record.holder, None)
 
 
 def renew_claim_hold(manager, record: ClaimLease | None, ttl_seconds: float) -> None:
     """Spawn a hold renewal for *record* (review point 1). Fire-and-forget; never raises."""
     if record is None:
         return
-    manager._spawn_background_task(renew_hold(manager._broker_provider, record, ttl_seconds))
+
+    async def renew() -> None:
+        # released in the meantime: a late renewal must not hold the engine again
+        if manager._claim_leases.get(record.lease_id) is record:
+            await renew_hold(manager._broker_provider, record, ttl_seconds)
+
+    manager._spawn_background_task(renew())
+
+
+async def grant_lease(manager, resource: str, record: ClaimLease | None, card_lock: asyncio.Lock | None,
+                      ttl_seconds: float, required_mb: int, caller: str, claim_channel: str, device):
+    """Store the lease; whatever happens, free the card's lock and, without a lease, give back.
+
+    A request that is cancelled while it waits for the lease lock ends here too.
+    """
+    lease = None
+    try:
+        async with manager._lease_lock:
+            if record is not None:
+                device = manager.gpu_device(resource)
+            lease, _ = store_granted_lease(manager, resource, record, ttl_seconds, required_mb,
+                                           caller, claim_channel, device)
+            return lease
+    finally:
+        if card_lock is not None:
+            card_lock.release()
+        if lease is None:
+            give_back_claim(manager, record)
 
 
 def store_granted_lease(manager, resource: str, record: ClaimLease | None, ttl_seconds: float,
