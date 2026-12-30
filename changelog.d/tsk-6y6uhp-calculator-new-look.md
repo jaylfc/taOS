@@ -16,5 +16,4 @@
 - Keyboard: digits, `+ - * / x % . ,`, Enter or `=`, Backspace, Escape or Delete, F9, Ctrl+C and Ctrl+V. Paste
   takes a number or a calculation and says "Cannot paste that" for anything else.
 - Every key has a spoken name ("Clear", "Multiply", "Delete last") and a result is read once by a screen reader.
-
-Not there yet: scientific mode, unit conversion, saved history.
+- Not there yet: scientific mode, unit conversion, saved history.
