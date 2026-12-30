@@ -102,6 +102,19 @@ describe("GitHubApp repairs", () => {
     expect(await screen.findByText("second-repo")).toBeInTheDocument();
   });
 
+  it("does not load the next page while the list is asked again", async () => {
+    let answer!: (v: unknown) => void;
+    gh.fetchStarred.mockResolvedValueOnce({ repos: [REPO], has_more: true, page: 1 }).mockReturnValueOnce(new Promise((r) => { answer = r; }));
+    render(<GitHubApp windowId="w1" />);
+    const more = await screen.findByRole("button", { name: "Load more" });
+    fireEvent.click(screen.getByRole("button", { name: /^Starred/ }));
+    await waitFor(() => expect(more).toBeDisabled());
+    fireEvent.click(more);
+    expect(gh.fetchStarred.mock.calls.map((c) => c[0])).toEqual([1, 1]);
+    answer({ repos: [REPO], has_more: true, page: 1 });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Load more" })).toBeEnabled());
+  });
+
   it("says search only covers loaded repos when there are more", async () => {
     gh.fetchStarred.mockResolvedValueOnce({ repos: [REPO], has_more: true, page: 1 });
     render(<GitHubApp windowId="w1" />);
@@ -176,6 +189,19 @@ describe("GitHubApp repairs", () => {
     expect(await screen.findByRole("heading", { name: "v1.2.3" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
     expect(await screen.findByRole("heading", { name: /hello-world/ })).toBeInTheDocument();
+  });
+
+  it("asks again for what the repo lacked when a release was opened", async () => {
+    gh.fetchRepo.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+    render(<GitHubApp windowId="w1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open octocat/hello-world" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Could not load repository details/i);
+    fireEvent.click(await screen.findByRole("button", { name: /Open release v1\.2\.3/i }));
+    expect(await screen.findByRole("heading", { name: "v1.2.3" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Could not load repository details/i);
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(gh.fetchRepo).toHaveBeenCalledTimes(2);
   });
 
   it("Escape goes back to the repo from a release opened inside it", async () => {

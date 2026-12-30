@@ -76,7 +76,8 @@ export function GitHubApp({ windowId: _windowId }: { windowId: string }) {
   }, []);
 
   const loadMoreStarred = useCallback(async () => {
-    if (loadingMore || !starredHasMore) return;
+    // While page 1 is asked again the list is about to change: the next page would no longer fit.
+    if (loadingMore || loadingStarred || !starredHasMore) return;
     const req = starredReq.current;
     const nextPage = starredPage + 1;
     setLoadingMore(true);
@@ -93,7 +94,7 @@ export function GitHubApp({ windowId: _windowId }: { windowId: string }) {
     } finally {
       setLoadingMore(false);
     }
-  }, [loadingMore, starredHasMore, starredPage]);
+  }, [loadingMore, loadingStarred, starredHasMore, starredPage]);
 
   const loadNotifications = useCallback(async () => {
     const req = ++notifReq.current;
@@ -128,17 +129,6 @@ export function GitHubApp({ windowId: _windowId }: { windowId: string }) {
     if (authStatus?.authenticated !== true) return;
     void (section === "notifications" ? loadNotifications() : loadStarred());
   }, [authStatus?.authenticated, loadNotifications, loadStarred]);
-
-  const goBack = useCallback(() => {
-    detailReq.current += 1;
-    setDetail((current) => {
-      if (current?.type === "release" && current.repo) return { type: "repo", repo: current.repo };
-      return null;
-    });
-    setDetailError(null);
-    setDetailLoading(false);
-  }, []);
-  useEscapeBack(detail !== null, goBack, root);
 
   const openRepoDetail = useCallback(async (repo: GitHubRepo) => {
     const req = ++detailReq.current;
@@ -178,9 +168,27 @@ export function GitHubApp({ windowId: _windowId }: { windowId: string }) {
 
   const openReleaseDetail = useCallback((release: GitHubRelease, repo: GitHubRepo) => {
     detailReq.current += 1;
-    setDetail({ type: "release", release: { ...release, repo: `${repo.owner}/${repo.name}` }, repo });
+    setDetail({
+      type: "release", release: { ...release, repo: `${repo.owner}/${repo.name}` }, repo,
+      repoIncomplete: detailLoading || detailError !== null,
+    });
     setDetailError(null);
-  }, []);
+  }, [detailError, detailLoading]);
+
+  const goBack = useCallback(() => {
+    if (detail?.type === "release" && detail.repo) {
+      // What the repository still lacked when the release was opened is asked for again.
+      if (detail.repoIncomplete) { void openRepoDetail(detail.repo); return; }
+      detailReq.current += 1;
+      setDetail({ type: "repo", repo: detail.repo });
+    } else {
+      detailReq.current += 1;
+      setDetail(null);
+    }
+    setDetailError(null);
+    setDetailLoading(false);
+  }, [detail, openRepoDetail]);
+  useEscapeBack(detail !== null, goBack, root);
 
   const handleSaveToLibrary = useCallback(async (url: string, id: string, name: string) => {
     const req = ++saveReq.current;
@@ -228,7 +236,7 @@ export function GitHubApp({ windowId: _windowId }: { windowId: string }) {
 
   const listBody = (
     <ItemsList connected={authStatus?.authenticated === true} loading={authKnown ? (notConnected ? false : loading) : true} error={notConnected ? null : loadError} onRetry={() => void retry()} search={search} section={activeSection} items={activeItems as unknown[]} selectedId={selectedId}
-      hasMore={activeSection === "starred" && starredHasMore && search.trim() === ""} loadingMore={loadingMore} loadMoreError={loadMoreError} onLoadMore={() => void loadMoreStarred()}
+      hasMore={activeSection === "starred" && starredHasMore && search.trim() === ""} loadingMore={loadingMore || (loadingStarred && starredRepos.length > 0)} loadMoreError={loadMoreError} onLoadMore={() => void loadMoreStarred()}
       saveState={detailSave ? null : saveState /* the open page says it itself */} onOpenRepo={(r) => void openRepoDetail(r)} onOpenIssue={(i) => void openIssueDetail(i)}
       onOpenGitHub={(url) => window.open(url, "_blank", "noopener,noreferrer")} onSave={(url, id, name) => void handleSaveToLibrary(url, id, name)} />
   );

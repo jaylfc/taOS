@@ -7,6 +7,8 @@ export interface DetailTarget {
   repo?: GitHubRepo;
   issue?: GitHubIssue;
   release?: GitHubRelease & { repo?: string };
+  /** The release was opened while its repository still lacked something. */
+  repoIncomplete?: boolean;
 }
 
 export const formatDate = (iso: string): string => {
