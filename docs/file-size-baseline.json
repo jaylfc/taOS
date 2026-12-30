@@ -65,7 +65,6 @@
   "desktop/src/apps/officestudio/WriteView.tsx": 660,
   "desktop/src/apps/secrets/GitHubConnect.tsx": 508,
   "desktop/src/components/ConsentActions.test.tsx": 1000,
-  "desktop/src/components/ConsentActions.tsx": 764,
   "desktop/src/components/ModelBrowser.tsx": 661,
   "desktop/src/components/OnboardingScreen.test.tsx": 1200,
   "desktop/src/components/SetupChecklist.test.tsx": 567,

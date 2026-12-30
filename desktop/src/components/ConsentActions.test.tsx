@@ -545,7 +545,7 @@ describe("ConsentActions", () => {
     );
   });
 
-  it("renders Granted scopes highlighted yellow when a scope is added beyond the request", () => {
+  it("highlights a granted scope that is added beyond the request", () => {
     render(
       <ConsentActions
         requestId="req-widen"
@@ -556,7 +556,7 @@ describe("ConsentActions", () => {
 
     expect(screen.getByText("Granted")).toBeInTheDocument();
     const addedBadge = screen.getByText("files_read");
-    expect(addedBadge).toHaveClass("text-shell-text");
+    expect(addedBadge).toHaveClass("text-shell-text", "bg-accent/10", "border-accent/30");
     expect(addedBadge).toHaveAttribute(
       "aria-label",
       "files_read (granted beyond request)",
