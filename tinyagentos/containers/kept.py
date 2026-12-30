@@ -122,24 +122,31 @@ async def mark_kept(found: Found, *, archive_id: str, archived_by: str) -> str |
 async def unmark_kept(name: str, *, autostart_before: str | None) -> None:
     """Remove the marks and put ``boot.autostart`` back (unset when ``None``).
 
+    ``AUTOSTART_BEFORE`` goes last and only once ``boot.autostart`` is back: until
+    then it is the only place that still knows the owner's setting.
     Raises :class:`KeptError` naming what could not be done.
     """
     found = await lookup([name])
     if not isinstance(found, Found):
         raise KeptError(f"could not read the state of {name}")
     failed: list[str] = []
-    unset = [key for key in MARKS if key in found.config]
-    if autostart_before is None and AUTOSTART in found.config:
-        unset.append(AUTOSTART)
-    for key in unset:
+
+    async def attempt(verb: str, arg: str) -> bool:
         try:
-            await _config("unset", name, found.project, key)
+            await _config(verb, name, found.project, arg)
         except KeptError as exc:
             failed.append(str(exc))
+            return False
+        return True
+
+    for key in MARKS:
+        if key in found.config and key != AUTOSTART_BEFORE:
+            await attempt("unset", key)
     if autostart_before is not None:
-        try:
-            await _config("set", name, found.project, f"{AUTOSTART}={autostart_before}")
-        except KeptError as exc:
-            failed.append(str(exc))
+        restored = await attempt("set", f"{AUTOSTART}={autostart_before}")
+    else:
+        restored = AUTOSTART not in found.config or await attempt("unset", AUTOSTART)
+    if restored and AUTOSTART_BEFORE in found.config:
+        await attempt("unset", AUTOSTART_BEFORE)
     if failed:
         raise KeptError("; ".join(failed))

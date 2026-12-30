@@ -222,3 +222,24 @@ async def test_purge_is_fine_when_the_container_is_already_gone(client, app, mon
     fake.containers.clear()
     assert (await client.delete(f"/api/agents/archived/{entry_for(app)['id']}")).status_code == 200
     assert entry_for(app) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before,broken", [("true", "config set"), (None, "config unset")])
+async def test_taking_back_the_marks_keeps_the_old_autostart_until_it_is_back(monkeypatch, before, broken):
+    """A failed or cut off undo must leave the owner's setting readable for the next Remove."""
+    from tinyagentos.containers import kept
+
+    fake = install_fake(monkeypatch, snapshots_allowed=False)
+    box = fake.add("taos-agent-gardener", status="Stopped", autostart=before)
+    await kept.mark_kept(await kept.lookup(["taos-agent-gardener"]), archive_id="a1", archived_by="u1")
+
+    fake.fail(broken, contains="boot.autostart", times=1)
+    with pytest.raises(kept.KeptError, match="boot.autostart"):
+        await kept.unmark_kept("taos-agent-gardener", autostart_before=before)
+    found = await kept.lookup(["taos-agent-gardener"])
+    assert kept.autostart_before(found) == before
+    assert kept.ARCHIVE_ID not in box["config"]  # not taken for an archive any more
+
+    await kept.unmark_kept("taos-agent-gardener", autostart_before=before)
+    assert box["config"] == ({} if before is None else {"boot.autostart": before})
