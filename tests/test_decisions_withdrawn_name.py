@@ -67,3 +67,19 @@ async def test_withdrawn_decision_carries_a_withdrawer_name(client, app):
     assert name in (admin.get("full_name") or admin.get("username") or ""), (
         f"expected the admin's name, got {name!r}"
     )
+
+@pytest.mark.asyncio
+async def test_a_long_list_looks_every_name_up_once(monkeypatch):
+    from tinyagentos import notification_labels as labels
+
+    asked = []
+
+    async def label(_state, actor_id):
+        asked.append(actor_id)
+        return actor_id.upper()
+
+    monkeypatch.setattr(labels, "actor_label", label)
+    named = await labels.with_asker_names_all(
+        [{"from_agent": "a", "withdrawn_by": "b"}, {"from_agent": "a", "withdrawn_by": None}] * 50, None)
+    assert asked == ["a", "b"]
+    assert named[0]["withdrawn_by_name"] == "B" and "withdrawn_by_name" not in named[1]

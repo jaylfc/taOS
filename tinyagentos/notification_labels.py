@@ -80,11 +80,23 @@ async def with_asker_names(decision: Optional[dict], app_state: Any) -> Optional
     """
     if not decision:
         return decision
+    return (await with_asker_names_all([decision], app_state))[0]
+
+
+async def with_asker_names_all(decisions: list[dict], app_state: Any) -> list[dict]:
+    """``with_asker_names`` for a whole list; every id is looked up once."""
+    names: dict[str, str] = {}
+    return [await _named(d, app_state, names) for d in decisions]
+
+
+async def _named(decision: dict, app_state: Any, names: dict[str, str]) -> dict:
     out = dict(decision)
     for field in ("from_agent", "withdrawn_by"):
         actor_id = (out.get(field) or "").strip()
         if actor_id:
-            out[f"{field}_name"] = await actor_label(app_state, actor_id)
+            if actor_id not in names:
+                names[actor_id] = await actor_label(app_state, actor_id)
+            out[f"{field}_name"] = names[actor_id]
     return out
 
 
