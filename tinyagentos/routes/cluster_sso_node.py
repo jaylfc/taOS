@@ -193,6 +193,13 @@ async def node_issue(request: Request):
     token = auth.create_session(user_id=user_id, long_lived=False, user_agent=NODE_USER_AGENT)
     await sso.record_issue(token=token, node_did=node_did, user_id=user_id,
                            username=user["username"], kind=kind)
+    # A removal that landed while we were issuing must end this session too:
+    # approval and link are gone, so node-issue refuses.
+    if not await sso.is_device_approved(user_id=user_id, node_did=node_did):
+        auth.revoke_session(token)
+        await sso.mark_revoked([token])
+        await _audit(sso, node_did, "refused", user_id=user_id, code="removed")
+        return _err("removed", 403, "this device was removed")
     await _audit(sso, node_did, "issued", user_id=user_id)
     return {
         "session": token,

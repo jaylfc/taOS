@@ -289,3 +289,7 @@ approvals_router.include_router(_node_settings_router)
 from tinyagentos.routes.saver_settings import router as _saver_settings_router  # noqa: E402
 
 approvals_router.include_router(_saver_settings_router)
+
+from tinyagentos.routes.signed_in_devices import router as _signed_in_devices_router  # noqa: E402
+
+approvals_router.include_router(_signed_in_devices_router)

@@ -96,6 +96,53 @@ class NodeSsoMixin:
         )).fetchone()
         return row is not None
 
+    async def list_node_links_for_user(self, *, user_id: str) -> list[dict]:
+        """Every node link belonging to *user_id*."""
+        assert self._db is not None, "store not initialised"
+        rows = await (await self._db.execute(
+            "SELECT node_did, local_uid, user_id, linked_ts "
+            "FROM sso_node_links WHERE user_id = ?",
+            (str(user_id)[:128],),
+        )).fetchall()
+        return [dict(r) for r in rows]
+
+    async def remove_node_links_for_user(self, *, node_did: str, user_id: str) -> None:
+        """Drop *user_id*'s links (and pending requests) on *node_did*."""
+        assert self._db is not None, "store not initialised"
+        await self._db.execute(
+            "DELETE FROM sso_node_links WHERE node_did = ? AND user_id = ?",
+            (str(node_did)[:128], str(user_id)[:128]),
+        )
+        await self._db.execute(
+            "DELETE FROM sso_node_link_requests WHERE node_did = ? AND user_id = ?",
+            (str(node_did)[:128], str(user_id)[:128]),
+        )
+        await self._db.commit()
+
+    async def others_use_node(self, *, node_did: str, user_id: str) -> bool:
+        """True when someone other than *user_id* is linked to or has approved *node_did*."""
+        assert self._db is not None, "store not initialised"
+        row = await (await self._db.execute(
+            "SELECT 1 FROM sso_node_links WHERE node_did = ? AND user_id != ? LIMIT 1",
+            (str(node_did)[:128], str(user_id)[:128]),
+        )).fetchone()
+        if row is not None:
+            return True
+        row = await (await self._db.execute(
+            "SELECT 1 FROM sso_device_approvals WHERE node_did = ? AND user_id != ? LIMIT 1",
+            (str(node_did)[:128], str(user_id)[:128]),
+        )).fetchone()
+        return row is not None
+
+    async def latest_issue_ts(self, *, node_did: str, user_id: str) -> float | None:
+        """Newest issued session timestamp through *node_did* for *user_id*."""
+        assert self._db is not None, "store not initialised"
+        row = await (await self._db.execute(
+            "SELECT MAX(issued_ts) FROM sso_sessions WHERE node_did = ? AND user_id = ?",
+            (str(node_did)[:128], str(user_id)[:128]),
+        )).fetchone()
+        return row[0] if row is not None and row[0] is not None else None
+
     async def node_for_session(self, *, token: str) -> str | None:
         """The node a live session was issued through, or None."""
         assert self._db is not None, "store not initialised"

@@ -29,8 +29,8 @@ describe("AccountSection", () => {
     expect(
       await screen.findByText(/account service is not reachable/i),
     ).toBeInTheDocument();
-    // one for who is signed in here, one for the account service
-    expect(screen.getAllByText("Try again")).toHaveLength(2);
+    // one for who is signed in here, one for the signed-in devices, one for the account service
+    expect(screen.getAllByText("Try again")).toHaveLength(3);
   });
 
   it("shows the signed-in account with name, username, email and Disconnect, and no form", async () => {
@@ -87,6 +87,7 @@ describe("AccountSection", () => {
       if (String(input).includes("/auth/status")) {
         return Promise.resolve(new Response(null, { status: 401 }));
       }
+      if (!String(input).includes("/api/account")) return Promise.resolve(new Response(null, { status: 404 }));
       accountCalls += 1;
       if (accountCalls === 1) return Promise.resolve(new Response(null, { status: 401 }));
       return Promise.resolve(

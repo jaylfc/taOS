@@ -109,6 +109,7 @@ export const SETTINGS: SettingEntry[] = [
   { id: "account.pin", page: "account", title: "PIN sign-in", words: "code digits touchscreen login" },
   { id: "account.country", page: "account", title: "Country", words: "region location licences licenses" },
   { id: "account.taos", page: "account", title: "taOS account", words: "cloud taosgo username sign in register subscription connect" },
+  { id: "account.devices", page: "account", title: "Signed-in devices", words: "phone sign out remove paired sessions" },
   { id: "users.profile", page: "users", title: "Your name and email", words: "profile full name username" },
   { id: "users.password", page: "users", title: "Change password", words: "security login" },
   { id: "users.stay", page: "users", title: "Stay signed in", words: "auto login remember me automatic" },
