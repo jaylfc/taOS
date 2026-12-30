@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from dataclasses import asdict
 
 from tinyagentos.cluster.manager import ClusterManager
 from tinyagentos.cluster.worker_protocol import WorkerInfo
@@ -105,3 +106,33 @@ async def enroll_local_worker(
         backends=list(backends or []),
     )
     await manager.register_worker(worker)
+
+
+async def start_local_worker(
+    manager: ClusterManager, config, hardware_profile, backend_catalog, bind_port: int,
+) -> asyncio.Task:
+    """Enroll the controller as the 'local' worker and start its own heartbeat.
+
+    Route-layer code (get_local_worker) then finds the in-memory signing key, and
+    the Cluster view shows the host's real CPU, RAM, NPU and loaded backends.
+    Returns the heartbeat task; the caller cancels it on shutdown.
+    """
+    from tinyagentos.cluster.worker_registry import set_active_manager
+
+    await enroll_local_worker(
+        manager,
+        bind_port=bind_port,
+        hardware=asdict(hardware_profile) if hardware_profile is not None else {},
+        backends=list(config.backends or []),
+    )
+    set_active_manager(manager)
+    # Backends come from the LIVE catalog, which probes for loaded models, and not
+    # from config.backends (static, no model data). The lambda is evaluated each
+    # tick, so it heals once the catalog has completed its first probe.
+    return asyncio.create_task(
+        local_heartbeat_loop(
+            manager, config,
+            backends_provider=lambda: [e.to_dict() for e in backend_catalog.backends()],
+        ),
+        name="local-heartbeat",
+    )
