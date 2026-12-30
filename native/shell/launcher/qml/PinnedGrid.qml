@@ -49,7 +49,7 @@ Item {
         width: parent.width - Style.space(24)
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WordWrap
-        text: qsTr("Nothing is pinned yet. Right click an app and choose Pin to menu.")
+        text: Launcher.menu.touch ? qsTr("Press and hold an app to add it to the home screen") : qsTr("Nothing is pinned yet. Right click an app and choose Pin to menu.")
         color: Style.textSecondary
         font.family: Style.fontStack
         font.pixelSize: Style.fontSize

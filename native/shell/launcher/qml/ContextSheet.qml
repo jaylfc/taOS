@@ -48,9 +48,9 @@ Item {
                     border.width: asking ? Math.max(1, Style.borderWidth) : 0
                     border.color: Style.danger
                     Accessible.role: Accessible.MenuItem
-                    Accessible.name: asking ? qsTr("%1, press Enter again to confirm").arg(modelData) : modelData
+                    Accessible.name: asking ? (Launcher.menu.touch ? qsTr("%1, tap again to confirm").arg(modelData) : qsTr("%1, press Enter again to confirm").arg(modelData)) : modelData
                     Text { anchors.left: parent.left; anchors.leftMargin: Style.space(12); anchors.verticalCenter: parent.verticalCenter
-                           text: parent.asking ? qsTr("%1: press Enter again").arg(parent.modelData) : parent.modelData
+                           text: parent.asking ? (Launcher.menu.touch ? qsTr("%1: tap again to confirm").arg(parent.modelData) : qsTr("%1: press Enter again").arg(parent.modelData)) : parent.modelData
                            color: parent.danger ? Style.danger : Style.text; font.family: Style.fontStack; font.pixelSize: Style.fontSize + 1; Accessible.ignored: true }
                     HoverArea { anchors.fill: parent; onPointAt: Launcher.menu.setContextIndex(index); onClicked: Launcher.menu.runContext(index); Accessible.ignored: true }
                 }
@@ -83,7 +83,7 @@ Item {
                     Text { width: infoCol.width - Style.space(84); text: parent.modelData[1] || ""; color: Style.text; elide: Text.ElideMiddle; font.family: Style.fontDataStack; font.pixelSize: Style.fontSize - 1 }
                 }
             }
-            Text { text: qsTr("Press Escape to close"); color: Style.textTertiary; font.family: Style.fontStack; font.pixelSize: Style.fontSize - 2 }
+            Text { visible: !Launcher.menu.touch; text: qsTr("Press Escape to close"); color: Style.textTertiary; font.family: Style.fontStack; font.pixelSize: Style.fontSize - 2 }
         }
     }
 }
