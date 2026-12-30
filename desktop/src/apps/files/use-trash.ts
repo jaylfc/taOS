@@ -30,6 +30,8 @@ const folderBin = (s: TrashSource) => s.kind === "agent"
   ? `/api/agents/${encodeURIComponent(s.key)}/workspace/trash`
   : `/api/projects/${encodeURIComponent(s.key)}/trash`;
 
+const sameFolder = (a: TrashSource | null, b: TrashSource | null) => a?.kind === b?.kind && a?.key === b?.key;
+
 const NOTHING: Record<Section, Row[]> = { mine: [], folder: [], photos: [], agents: [] };
 
 /** All bins of the Files app. Each is read on its own: one that fails says so
@@ -40,6 +42,7 @@ export function useTrash(agentName: (name: string) => string) {
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [source, setSource] = useState<TrashSource | null>(null);
+  const shownSource = useRef<TrashSource | null>(null);
   const asked = useRef<Record<Section, number>>({ mine: 0, folder: 0, photos: 0, agents: 0 });
 
   const read = useCallback(async (section: Section, from: TrashSource | null) => {
@@ -72,19 +75,23 @@ export function useTrash(agentName: (name: string) => string) {
 
   /** Opens the bins; `from` is the folder the person came from. */
   const open = useCallback((from: TrashSource | null) => {
+    shownSource.current = from;
     setSource(from);
     setRows((r) => ({ ...r, folder: [] }));
     void readAll(from);
   }, [readAll]);
   const refresh = useCallback(() => readAll(source), [readAll, source]);
 
-  const change = useCallback(async (section: Section, mark: string, url: string, opts: RequestInit, what: string) => {
+  /** null when it worked, else the reason. */
+  const change = useCallback(async (section: Section, mark: string, url: string, opts: RequestInit, what: string): Promise<string | null> => {
     setBusy((b) => new Set(b).add(mark));
     try {
       await apiFetch(url, opts);
-      await read(section, source);
+      // another folder's bin may be open by now: its rows stay its own
+      if (section !== "folder" || sameFolder(shownSource.current, source)) await read(section, source);
+      return null;
     } catch (e: unknown) {
-      setErrors((all) => ({ ...all, [section]: `${what} ${said(e, "The controller did not answer.")}` }));
+      return `${what} ${said(e, "The controller did not answer.")}`;
     } finally {
       setBusy((b) => { const n = new Set(b); n.delete(mark); return n; });
     }
@@ -96,7 +103,13 @@ export function useTrash(agentName: (name: string) => string) {
   const section = (g: TrashGroup): Section => (g.kind === "agent" ? "agents" : g.kind);
   const agentBin = (g: TrashGroup) => `/api/agents/${encodeURIComponent(g.key.slice("agent:".length))}/recycle`;
 
-  const restore = (g: TrashGroup, item: TrashItem) => change(
+  // Restore has no question before it, so the page itself says what went wrong.
+  const restore = async (g: TrashGroup, item: TrashItem) => {
+    const reason = await sendRestore(g, item);
+    if (reason === null || (section(g) === "folder" && !sameFolder(shownSource.current, source))) return;
+    setErrors((all) => ({ ...all, [section(g)]: reason }));
+  };
+  const sendRestore = (g: TrashGroup, item: TrashItem) => change(
     section(g), `${g.key}/${item.id}`,
     g.kind === "agent" ? `${agentBin(g)}/restore` : `${base(g)}/${encodeURIComponent(item.id)}/restore`,
     g.kind === "agent"

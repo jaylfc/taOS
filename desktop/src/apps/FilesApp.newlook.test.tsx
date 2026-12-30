@@ -243,6 +243,7 @@ describe("FilesApp new look", () => {
         setConfirmAction: () => {},
         setNotice: () => {},
         fetchFiles: async () => {},
+        isShown: () => true,
       }), { initialProps: { n: 0 } });
 
     const enter = { preventDefault() {} } as any;

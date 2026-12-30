@@ -126,8 +126,8 @@ export function FilesApp({
     <RecycleBinView
       trash={trash}
       isMobile={isMobile}
-      onAskPurge={(group, item) => setConfirmAction({ kind: "purge", path: item.path, run: () => void trash.purge(group, item) })}
-      onAskEmpty={(count) => setConfirmAction({ kind: "empty", count, run: () => void trash.emptyMine() })}
+      onAskPurge={(group, item) => setConfirmAction({ kind: "purge", path: item.path, run: () => trash.purge(group, item) })}
+      onAskEmpty={(count) => setConfirmAction({ kind: "empty", count, run: () => trash.emptyMine() })}
     />
   );
 
@@ -176,11 +176,13 @@ export function FilesApp({
 
   const dialogs = (
     <>
-      <ConfirmActionDialog
-        action={confirmAction}
-        onClose={() => setConfirmAction(null)}
-        onDeleteFile={(file) => { void handleDelete(file.path); }}
-      />
+      {confirmAction && (
+        <ConfirmActionDialog
+          action={confirmAction}
+          onClose={() => setConfirmAction(null)}
+          onDeleteFile={(file) => handleDelete(file.path)}
+        />
+      )}
       {nameAsk && (
         <NameDialog
           title={nameAsk.file ? "Rename" : "New folder"}

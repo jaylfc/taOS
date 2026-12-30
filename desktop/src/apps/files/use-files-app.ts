@@ -142,11 +142,12 @@ export function useFilesApp({
   const shown = useRef(here);
   shown.current = here;
   const turn = useRef(0);
-  const fetchFiles = useCallback(async (path = "") => {
-    if (shown.current !== `${location}\n${path}`) return;
+  const isShown = useCallback((loc: string, path: string) => shown.current === `${loc}\n${path}`, []);
+  const fetchFiles = useCallback(async (path = "", keepError = false) => {
+    if (!isShown(location, path)) return;
     const mine = ++turn.current;
     setLoading(true);
-    setError(null);
+    if (!keepError) setError(null);
     try {
       const data = await apiFetch<FileEntry[]>(workspaceListUrl(location, path));
       if (mine !== turn.current) return;
@@ -157,7 +158,7 @@ export function useFilesApp({
     } finally {
       if (mine === turn.current) setLoading(false);
     }
-  }, [location]);
+  }, [isShown, location]);
 
   const navigateTo = useCallback((path: string) => {
     setCurrentPath(path);
@@ -260,7 +261,7 @@ export function useFilesApp({
 
   /* ---- Actions ---- */
   const { createFolder, handleUpload, handleDelete, askDelete, renameFile, handlePaste, onDragEnter, onDragLeave, onDragOver, onDrop } = useFileActions({
-    location, currentPath, files, clipboard, setClipboard, setError, setUploading, setDragging, setConfirmAction, setNotice, fetchFiles,
+    location, currentPath, files, clipboard, setClipboard, setError, setUploading, setDragging, setConfirmAction, setNotice, fetchFiles, isShown,
   });
 
   /* ---- Breadcrumbs ---- */

@@ -146,7 +146,7 @@ export function MobileSplitView({
             leftAction={
               <button
                 onClick={onBack}
-                className="flex min-h-11 items-center gap-0.5 -ml-1 text-accent-strong py-1 pr-2 pl-1 rounded-full active:opacity-60 transition-opacity"
+                className="flex min-h-[44px] items-center gap-0.5 -ml-1 text-accent-strong py-1 pr-2 pl-1 rounded-full active:opacity-60 transition-opacity"
                 aria-label={`Back to ${listTitle || "list"}`}
               >
                 <ChevronLeft size={20} strokeWidth={2.5} />

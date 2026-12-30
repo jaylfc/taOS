@@ -15,9 +15,11 @@ export function useFileActions(opts: {
   setConfirmAction: (v: ConfirmAction | null) => void;
   /** Something that went well and is worth saying. */
   setNotice: (v: string | null) => void;
-  fetchFiles: (path?: string) => Promise<void>;
+  fetchFiles: (path?: string, keepError?: boolean) => Promise<void>;
+  /** Is this folder still the one on the screen? */
+  isShown: (location: string, path: string) => boolean;
 }) {
-  const { location, currentPath, files, clipboard, setClipboard, setError, setUploading, setDragging, setConfirmAction, setNotice, fetchFiles } = opts;
+  const { location, currentPath, files, clipboard, setClipboard, setError, setUploading, setDragging, setConfirmAction, setNotice, fetchFiles, isShown } = opts;
   const dragCounter = useRef(0);
 
   /** null when it worked, else the reason: the dialog shows it. */
@@ -57,23 +59,26 @@ export function useFileActions(opts: {
       setError(`Not everything was uploaded. ${said(e, "The controller did not answer.")}`);
     } finally {
       setUploading(false);
-      void fetchFiles(currentPath);
+      void fetchFiles(currentPath, true); // what did arrive is shown beside the reason
     }
   }, [currentPath, location, fetchFiles]);
 
-  const handleDelete = useCallback(async (filePath: string) => {
+  /** null when it worked, else the reason: the dialog shows it. */
+  const handleDelete = useCallback(async (filePath: string): Promise<string | null> => {
     const delUrl = workspaceDeleteUrl(location, filePath);
-    if (!delUrl) return;
+    if (!delUrl) return "Nothing can be deleted here.";
     try {
       await apiFetch(delUrl, { method: "DELETE" });
-      fetchFiles(currentPath);
-      if (isAgentLocation(location) || isProjectLocation(location)) {
+      void fetchFiles(currentPath);
+      // the notice and its button speak of the folder on the screen
+      if ((isAgentLocation(location) || isProjectLocation(location)) && isShown(location, currentPath)) {
         setNotice(`“${filePath.split("/").pop()}” is in this folder's Recycle Bin.`);
       }
+      return null;
     } catch (e: unknown) {
-      setError(`Not deleted. ${said(e, "The controller did not answer.")}`);
+      return `Not deleted. ${said(e, "The controller did not answer.")}`;
     }
-  }, [currentPath, fetchFiles, location, setError, setNotice]);
+  }, [currentPath, fetchFiles, isShown, location, setNotice]);
 
   const askDelete = useCallback((file: FileEntry) => {
     setConfirmAction({ kind: "delete-file", file });
