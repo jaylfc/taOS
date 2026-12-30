@@ -18,7 +18,7 @@ from tinyagentos.catalog.resolver import (
     resolve,
 )
 from tinyagentos.installers.base import get_installer
-from tinyagentos.installers.packaged import installer_kwargs, installer_kwargs_for_uninstall, register_store_plugin_with_rollback
+from tinyagentos.installers.packaged import installer_kwargs, installer_kwargs_for_uninstall, register_store_plugin_with_rollback, uninstall_method
 from tinyagentos.routes.store_install import forget_install_location, get_device_capability
 from tinyagentos.store_popularity import (
     parse_repo,
@@ -560,7 +560,7 @@ async def uninstall_app(request: Request, body: UninstallRequest):
         return JSONResponse({"error": f"App '{body.app_id}' not installed"}, status_code=404)
 
     manifest = registry.get(body.app_id)
-    method = manifest.install.get("method", "") if manifest else "pip"
+    method = manifest.install.get("method", "") if manifest else uninstall_method(request, body.app_id)
     try:
         installer = get_installer(method, **installer_kwargs_for_uninstall(request, method, body.app_id))
     except ValueError:

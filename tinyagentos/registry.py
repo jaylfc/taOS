@@ -481,15 +481,18 @@ class AppRegistry:
         self.installed_path.write_text(json.dumps(apps, indent=2))
 
     def list_installed(self) -> list[dict]:
-        return self._read_installed()
+        return [{**a, "name": a.get("name") or self._name_of(a.get("id", ""))} for a in self._read_installed()]
 
     def is_installed(self, app_id: str) -> bool:
         return any(a["id"] == app_id for a in self._read_installed())
 
+    def _name_of(self, app_id: str) -> str:  # stored with the app, for when it leaves the catalogue
+        name = getattr(self.get(app_id), "name", None)
+        return name if isinstance(name, str) else app_id
+
     def mark_installed(self, app_id: str, version: str, state: str = "installed") -> None:
-        apps = self._read_installed()
-        apps = [a for a in apps if a["id"] != app_id]
-        apps.append({"id": app_id, "version": version, "state": state})
+        apps = [a for a in self._read_installed() if a["id"] != app_id]
+        apps.append({"id": app_id, "version": version, "state": state, "name": self._name_of(app_id)})
         self._write_installed(apps)
 
     def mark_uninstalled(self, app_id: str) -> None:

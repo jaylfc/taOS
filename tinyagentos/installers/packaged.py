@@ -72,6 +72,18 @@ def resolve_uninstall_apps_dir(request, app_id: str) -> Path | None:
     return None
 
 
+def uninstall_method(request, app_id: str) -> str:
+    """How to remove an app the catalogue no longer has.
+
+    Its folder still tells: with a compose file it is a Docker app, and
+    anything else would leave its container running.
+    """
+    apps_dir = resolve_uninstall_apps_dir(request, app_id)
+    if apps_dir is not None and (apps_dir / app_id / "docker-compose.yaml").is_file():
+        return "docker"
+    return "pip"
+
+
 def installer_kwargs_for_uninstall(request, method: str, app_id: str) -> dict:
     """``installer_kwargs`` for uninstall, preferring the folder that holds the app.
 
