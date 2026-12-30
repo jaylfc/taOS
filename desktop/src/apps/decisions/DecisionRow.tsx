@@ -1,7 +1,7 @@
 import { AlertTriangle } from "lucide-react";
 import { PersonRow, useMenu } from "@/components/look";
 import type { Decision } from "./types";
-import { agentDisplay, relativeTime } from "./format";
+import { agentDisplay, lastChange, relativeTime } from "./format";
 
 export function DecisionRow({
   decision,
@@ -31,7 +31,7 @@ export function DecisionRow({
         {...bind}
         id={decision.id}
         name={decision.question}
-        status={`${agentDisplay(decision)} · ${status} · ${relativeTime(decision.created_at)}`}
+        status={`${agentDisplay(decision)} · ${status} · ${relativeTime(lastChange(decision))}`}
         icon={decision.priority === "blocking" ? AlertTriangle : undefined}
         problem={decision.priority === "blocking" && decision.status === "pending"}
         dot={decision.status === "pending"}

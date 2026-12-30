@@ -46,7 +46,7 @@ export function DecisionHistory({ decisionId }: { decisionId: string }) {
       {open && (
         <div className="flex flex-col gap-2 border-l border-shell-border pl-3">
           {loading && <p className="m-0 text-sm text-shell-text/70">Loading history...</p>}
-          {error && <p className="m-0 text-sm text-red-400" role="alert">{error}</p>}
+          {error && <p className="m-0 text-sm text-shell-danger" role="alert">{error}</p>}
           {chain && chain.length > 0 && (
             <ol className="m-0 flex list-none flex-col gap-2 p-0" data-testid="decision-history">
               {chain.map((d, i) => (

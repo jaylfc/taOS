@@ -22,6 +22,8 @@ const TABS: { id: TabKey; label: string }[] = [
   { id: "withdrawn", label: "Withdrawn" },
 ];
 
+const NONE_FAILED: Record<TabKey, boolean> = { pending: false, answered: false, withdrawn: false };
+
 type Selected =
   | { kind: "decision"; id: string }
   | { kind: "auth"; id: string }
@@ -70,17 +72,19 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
   const [authRequests, setAuthRequests] = useState<AuthRequest[]>([]);
   const [scopeRequests, setScopeRequests] = useState<ScopeRequest[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [failed, setFailed] = useState<Record<TabKey, boolean>>(NONE_FAILED);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Selected | null>(null);
-  const [answerSaved, setAnswerSaved] = useState(false);
+  // After an answer, or when the open entry went away, nothing is opened by
+  // itself: a second click must never land on somebody else's request.
+  const [rest, setRest] = useState<"saved" | "gone" | null>(null);
   const latestSeq = useRef(0);
 
   const load = useCallback(async (opts?: { silent?: boolean }) => {
     const seq = ++latestSeq.current;
     if (!opts?.silent) {
       setLoading(true);
-      setLoadError(null);
+      setFailed(NONE_FAILED);
     }
     void (async () => {
       try {
@@ -100,19 +104,16 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
         fetch("/api/decisions?status=answered", { credentials: "include" }),
         fetch("/api/agents/auth-requests?status=pending", { credentials: "include" }),
       ]);
-      let gotAny = false;
       if (pRes.ok) {
         const next = asDecisionList(await pRes.json());
         if (seq === latestSeq.current) {
           setPending(next);
-          gotAny = true;
         }
       }
       if (aRes.ok) {
         const next = asDecisionList(await aRes.json());
         if (seq === latestSeq.current) {
           setAnswered(next);
-          gotAny = true;
         }
       }
       if (rRes.ok) {
@@ -120,28 +121,24 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
         const reqs = (data?.requests ?? data ?? []) as AuthRequest[];
         if (seq === latestSeq.current) {
           setAuthRequests(Array.isArray(reqs) ? reqs : []);
-          gotAny = true;
         }
       }
+      let withdrawnOk = false;
       try {
         const wRes = await fetch("/api/decisions?status=withdrawn", { credentials: "include" });
+        withdrawnOk = wRes.ok;
         if (wRes.ok) {
           const next = asDecisionList(await wRes.json());
           if (seq === latestSeq.current) {
             setWithdrawn(next);
-            gotAny = true;
           }
         }
       } catch {
-        // Best-effort: keep the last withdrawn list in place.
+        withdrawnOk = false;
       }
-      if (!gotAny && seq === latestSeq.current) {
-        setLoadError("Could not load decisions. Check your connection and try again.");
-      } else if (seq === latestSeq.current) {
-        setLoadError(null);
-      }
+      if (seq === latestSeq.current) setFailed({ pending: !pRes.ok, answered: !aRes.ok, withdrawn: !withdrawnOk });
     } catch {
-      if (seq === latestSeq.current) setLoadError("Could not load decisions. Check your connection and try again.");
+      if (seq === latestSeq.current) setFailed({ pending: true, answered: true, withdrawn: true });
     } finally {
       if (!opts?.silent) setLoading(false);
     }
@@ -172,15 +169,11 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
         const data = await res.json().catch(() => ({}));
         throw new Error(serverErrorText(data, "Could not record answer."));
       }
-      if (compact) {
-        setSelected(null);
-      } else {
-        setSelected(null);
-        setAnswerSaved(true);
-      }
+      setSelected(null);
+      setRest("saved");
       await load({ silent: true });
     },
-    [load, compact],
+    [load],
   );
 
   const addNote = useCallback(
@@ -199,13 +192,18 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
     [load],
   );
 
+  const requestResolved = useCallback(() => {
+    setRest("saved");
+    void load({ silent: true });
+  }, [load]);
+
   const list = tab === "pending" ? pending : tab === "answered" ? answered : withdrawn;
   const q = query.trim().toLowerCase();
   const filtered = useMemo(() => {
     if (!q) return list;
     return list.filter((d) => {
-      const name = d.from_agent_name ?? "";
-      const withdrawnBy = d.withdrawn_by_name ?? d.withdrawn_by ?? "";
+      const name = d.from_name ?? "";
+      const withdrawnBy = d.withdrawn_by ?? "";
       const hay = `${d.question} ${d.from_agent} ${name} ${withdrawnBy} ${d.project_id ?? ""} ${d.context ?? ""}`.toLowerCase();
       return hay.includes(q);
     });
@@ -225,14 +223,15 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
 
   useEffect(() => {
     if (!selected) return;
-    if (selected.kind === "decision" && !filtered.some((d) => d.id === selected.id)) setSelected(null);
-    if (selected.kind === "auth" && !filteredAuth.some((r) => r.id === selected.id)) setSelected(null);
-    if (selected.kind === "scope" && !filteredScope.some((r) => r.id === selected.id)) setSelected(null);
+    const shown = selected.kind === "decision" ? filtered : selected.kind === "auth" ? filteredAuth : filteredScope;
+    if (shown.some((entry) => entry.id === selected.id)) return;
+    setSelected(null);
+    setRest((was) => was ?? "gone");
   }, [filtered, filteredAuth, filteredScope, selected]);
 
   useEffect(() => {
     if (compact || selected) return;
-    if (answerSaved) return;
+    if (rest) return;
     if (tab === "pending") {
       if (filteredAuth[0]) { setSelected({ kind: "auth", id: filteredAuth[0].id }); return; }
       if (filteredScope[0]) { setSelected({ kind: "scope", id: filteredScope[0].id }); return; }
@@ -240,7 +239,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
       return;
     }
     if (filtered[0]) setSelected({ kind: "decision", id: filtered[0].id });
-  }, [compact, selected, tab, filtered, filteredAuth, filteredScope, answerSaved]);
+  }, [compact, selected, tab, filtered, filteredAuth, filteredScope, rest]);
 
   const selectedDecision = selected?.kind === "decision" ? list.find((d) => d.id === selected.id) ?? null : null;
   const selectedAuth = selected?.kind === "auth" ? authRequests.find((r) => r.id === selected.id) ?? null : null;
@@ -270,7 +269,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
           onSelect={(id) => {
             setTab(id as TabKey);
             setSelected(null);
-            setAnswerSaved(false);
+            setRest(null);
           }}
           className="w-full [&_[role=tab]]:min-w-0 [&_[role=tab]]:flex-1 [&_[role=tab]]:shrink [&_[role=tab]]:px-1 [&_[role=tab]]:text-[11px] sm:[&_[role=tab]]:text-[12px] [&_[role=tablist]]:w-full [&_[role=tablist]]:gap-0"
         />
@@ -278,9 +277,9 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
       {stale && <p className="m-0 px-2.5 pt-2 text-[11px] text-shell-text/70" aria-label="live updates paused">Live updates paused</p>}
       {loading ? (
         <p className="m-0 px-2.5 py-4 text-sm text-shell-text/70">Loading...</p>
-      ) : loadError && list.length === 0 && filteredAuth.length === 0 && filteredScope.length === 0 ? (
+      ) : failed[tab] && list.length === 0 && filteredAuth.length === 0 && filteredScope.length === 0 ? (
         <div role="alert" className="flex flex-col items-start gap-2 px-2.5 py-4">
-          <p className="m-0 text-sm text-red-400">{loadError}</p>
+          <p className="m-0 text-sm text-shell-danger">Could not load decisions. Check your connection and try again.</p>
           <button type="button" onClick={() => void load()} className="inline-flex min-h-11 items-center gap-2 rounded-full bg-shell-surface-active px-4 text-sm font-medium text-shell-text">
             <RefreshCw size={14} aria-hidden="true" />
             Try again
@@ -311,7 +310,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
                   icon={ShieldQuestion}
                   selected={selected?.kind === "auth" && selected.id === req.id}
                   onOpen={() => {
-                    setAnswerSaved(false);
+                    setRest(null);
                     setSelected({ kind: "auth", id: req.id });
                   }}
                 />
@@ -327,7 +326,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
                   icon={KeyRound}
                   selected={selected?.kind === "scope" && selected.id === req.id}
                   onOpen={() => {
-                    setAnswerSaved(false);
+                    setRest(null);
                     setSelected({ kind: "scope", id: req.id });
                   }}
                 />
@@ -339,14 +338,14 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
                 decision={d}
                 selected={selected?.kind === "decision" && selected.id === d.id}
                 onOpen={() => {
-                  setAnswerSaved(false);
+                  setRest(null);
                   setSelected({ kind: "decision", id: d.id });
                 }}
                 menu={() => [
                   {
                     label: "Open",
                     action: () => {
-                      setAnswerSaved(false);
+                      setRest(null);
                       setSelected({ kind: "decision", id: d.id });
                     },
                   },
@@ -365,7 +364,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
           <section className="flex flex-col gap-2" aria-label="Access request">
             <ul className="m-0 flex list-none flex-col gap-2 p-0">
-              <AuthRequestCard req={selectedAuth} onResolved={() => void load({ silent: true })} />
+              <AuthRequestCard key={selectedAuth.id} req={selectedAuth} onResolved={requestResolved} />
             </ul>
           </section>
         </div>
@@ -373,7 +372,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
           <section className="flex flex-col gap-2" aria-label="Scope request">
             <ul className="m-0 flex list-none flex-col gap-2 p-0">
-              <ScopeRequestCard req={selectedScope} onResolved={() => void load({ silent: true })} />
+              <ScopeRequestCard key={selectedScope.id} req={selectedScope} onResolved={requestResolved} />
             </ul>
           </section>
         </div>
@@ -383,7 +382,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
         <div className="flex h-full flex-col items-center justify-center gap-2 py-16 text-center">
           <Inbox size={28} className="text-shell-text/40" aria-hidden="true" />
           <p className="m-0 text-sm text-shell-text/70">
-            {answerSaved
+            {rest === "saved"
               ? "Answer saved."
               : tab === "pending"
                 ? "Pick a request or decision to answer it."

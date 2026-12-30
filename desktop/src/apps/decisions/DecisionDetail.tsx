@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, Clock, X } from "lucide-react";
-import { Button } from "@/components/ui";
-import { GroupCard } from "@/components/look";
+import { GroupCard, PillButton } from "@/components/look";
 import { answerProvenance } from "@/lib/decision-answer-provenance";
 import { GateGrantDetails } from "@/components/GateGrantDetails";
 import type { Decision, DecisionType } from "./types";
-import { agentDisplay, answerLabel, relativeTime, withdrawnByDisplay } from "./format";
+import { agentDisplay, answerLabel, lastChange, relativeTime, withdrawnByDisplay } from "./format";
 import { DecisionAnswerForm } from "./DecisionAnswerForm";
 import { DecisionHistory } from "./DecisionHistory";
 
@@ -95,6 +94,7 @@ export function DecisionDetail({
           <span className="text-shell-text/70 [overflow-wrap:anywhere]">
             {decision.status === "superseded" ? "Superseded" : answerLabel(decision)}
           </span>
+          {decision.answer?.answered_at && <span className="ml-auto shrink-0 text-xs text-shell-text/70">{relativeTime(lastChange(decision))}</span>}
           {decision.status === "answered" && decision.answer?.source === "mirrored_from_chat" && (
             <span className="text-xs text-shell-text/70">{answerProvenance(decision.answer)}</span>
           )}
@@ -106,7 +106,7 @@ export function DecisionDetail({
       )}
 
       {error && (
-        <div className="flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-400" role="alert">
+        <div className="flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-shell-danger" role="alert">
           <AlertCircle size={14} className="shrink-0" aria-hidden="true" />
           {error}
         </div>
@@ -142,9 +142,9 @@ export function DecisionDetail({
                   }}
                 />
               </label>
-              <Button type="button" disabled={noteSubmitting || !noteText.trim()} onClick={() => void submitNote()} className="min-h-11 shrink-0 self-end sm:self-auto">
+              <PillButton disabled={noteSubmitting || !noteText.trim()} onClick={() => void submitNote()} className="self-end sm:self-auto">
                 {noteSubmitting ? "Adding..." : "Add note"}
-              </Button>
+              </PillButton>
             </div>
           )}
         </div>

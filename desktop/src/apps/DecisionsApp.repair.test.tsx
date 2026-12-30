@@ -227,15 +227,74 @@ describe("DecisionsApp repairs", () => {
     expect(submit).toBeDisabled();
   });
 
-  it("shows withdrawn_by_name/from_agent_name when present", async () => {
+  it("allowing one request does not put the next one under the pointer", async () => {
+    const req = (id: string, who: string) => ({ id, identity_claim: who, framework: "smolagents", requested_scopes: ["memory_read"] });
+    let left = [req("req-1", "owl@lab"), req("req-2", "fox@lab")];
+    const base = mockFetch({ ...empty, "POST /api/agents/auth-requests/req-1/approve": { ok: true, body: { status: "accepted" } } });
+    const fetchMock = vi.fn().mockImplementation((input: string, init?: RequestInit) => {
+      if (init?.method === "POST") left = left.filter((r) => !input.includes(r.id));
+      if (input === "/api/agents/auth-requests?status=pending")
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ requests: left }) });
+      return base(input, init);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DecisionsApp windowId="w1" />);
+    await waitFor(() => expect(screen.getByRole("button", { name: /allow/i })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole("button", { name: /allow/i }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /owl@lab/i })).toBeNull());
+    expect(screen.getByRole("button", { name: /fox@lab/i })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /allow/i })).toBeNull();
+    // Opened by hand, the next one starts fresh and can be answered.
+    fireEvent.click(screen.getByRole("button", { name: /fox@lab/i }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /allow/i })).not.toBeDisabled());
+  });
+
+  it("a question answered elsewhere does not swap in the next one", async () => {
+    let open = [makeDecision({ id: "dec-1", question: "First question?" }), makeDecision({ id: "dec-2", question: "Second question?" })];
+    const base = mockFetch(empty);
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((input: string, init?: RequestInit) =>
+      input === "/api/decisions?status=pending"
+        ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(open) })
+        : base(input, init)));
+    render(<DecisionsApp windowId="w1" />);
+    expect(await screen.findByText("Excalidraw")).toBeTruthy();
+    open = open.slice(1);
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(screen.queryAllByText("First question?")).toHaveLength(0), { timeout: 4000 });
+    expect(screen.getByRole("button", { name: /second question/i })).toBeTruthy();
+    expect(screen.queryByText("Excalidraw")).toBeNull();
+    expect(screen.queryByText(/answer saved/i)).toBeNull();
+  });
+
+  it("says so when only the open questions could not be loaded", async () => {
+    vi.stubGlobal("fetch", mockFetch({ ...empty, "GET /api/decisions?status=pending": { ok: false, status: 500, body: {} } }));
+    render(<DecisionsApp windowId="w1" />);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/could not load/i);
+    expect(screen.queryByText(/no decisions waiting on you/i)).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: /archive/i }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText(/no answered decisions yet/i)).toBeTruthy();
+  });
+
+  it("the archive says when it was answered, not when it was asked", async () => {
+    const now = Date.now() / 1000;
+    const done = makeDecision({ id: "dec-a", status: "answered", created_at: now - 9 * 86400, answer: { value: "konva", answered_at: now - 7200 } });
+    vi.stubGlobal("fetch", mockFetch({ ...empty, "GET /api/decisions?status=answered": { ok: true, body: [done] } }));
+    render(<DecisionsApp windowId="w1" />);
+    await flush();
+    fireEvent.click(screen.getByRole("tab", { name: /archive/i }));
+    expect((await screen.findByRole("button", { name: /which canvas engine/i })).textContent).toContain("2h ago");
+    expect(screen.getByText("Konva").closest("div")?.textContent).toContain("2h ago");
+  });
+
+  it("names the asker, also when it withdrew its own question", async () => {
     const withdrawn = makeDecision({
       id: "dec-w",
       status: "withdrawn",
       question: "Old question",
       from_agent: "agent-id-1",
-      from_agent_name: "Alice Agent",
-      withdrawn_by: "agent-id-2",
-      withdrawn_by_name: "Bob Agent",
+      from_name: "Alice Agent",
+      withdrawn_by: "agent-id-1",
       withdraw_reason: "no longer needed",
     });
     vi.stubGlobal("fetch", mockFetch({ ...empty, "GET /api/decisions?status=withdrawn": { ok: true, body: [withdrawn] } }));
@@ -244,7 +303,7 @@ describe("DecisionsApp repairs", () => {
     fireEvent.click(screen.getByRole("tab", { name: /withdrawn/i }));
     await waitFor(() => expect(screen.getAllByText(/old question/i).length).toBeGreaterThan(0));
     expect(screen.getAllByText(/Alice Agent/).length).toBeGreaterThan(0);
-    expect(screen.getByText(/Withdrawn by Bob Agent/)).toBeTruthy();
+    expect(screen.getByText(/Withdrawn by Alice Agent/)).toBeTruthy();
   });
 
   it("labels answer note and lower note distinctly", async () => {

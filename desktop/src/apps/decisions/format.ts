@@ -41,13 +41,17 @@ export function answerLabel(decision: Decision): string {
 }
 
 export function agentDisplay(decision: Decision): string {
-  const name = decision.from_agent_name?.trim();
+  const name = decision.from_name?.trim();
   if (name) return name;
   return decision.from_agent.startsWith("@") ? decision.from_agent : `@${decision.from_agent}`;
 }
 
 export function withdrawnByDisplay(decision: Decision): string {
-  const name = decision.withdrawn_by_name?.trim() || decision.withdrawn_by?.trim();
-  if (name) return name;
-  return agentDisplay(decision);
+  const by = decision.withdrawn_by?.trim();
+  return by && by !== decision.from_agent ? by : agentDisplay(decision);
+}
+
+/** When it was answered or withdrawn; when it was asked while it is open. */
+export function lastChange(decision: Decision): number | string {
+  return decision.answer?.answered_at || decision.withdrawn_at || decision.created_at;
 }
