@@ -51,6 +51,8 @@ def test_text_that_is_not_an_attribute_is_left_alone(page):
      '<img srcset="data:image/jpeg;base64,/9j/4AAQ 1x, /apps/svc/b.png 2x">'),
     ('<img srcset=" /a.png,\n/b.png 2x,/c.png 3x , //cdn/d.png 4x">',
      '<img srcset=" /apps/svc/a.png,\n/apps/svc/b.png 2x,/apps/svc/c.png 3x , //cdn/d.png 4x">'),
+    ('<img srcset="/apps/svc, /b.png 2x">', '<img srcset="/apps/svc, /apps/svc/b.png 2x">'),
+    ('<img srcset="/a.png,, /b.png">', '<img srcset="/apps/svc/a.png,, /apps/svc/b.png">'),
     ("<img srcset='/a.png'>", "<img srcset='/apps/svc/a.png'>"),
     ("<img srcset=''>", "<img srcset=''>"),
     ("<meta content=no-referrer name=referrer>", "<meta content=same-origin name=referrer>"),

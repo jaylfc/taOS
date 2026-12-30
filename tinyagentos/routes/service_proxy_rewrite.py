@@ -59,7 +59,9 @@ def _rewrite_srcset(value: str, prefix: str) -> str:
     pos = 0
     while found := _SRCSET_URL_RE.match(value, pos):
         lead, url = found.groups()
-        parts += (lead, prefix_path(url, prefix))
+        # Commas at its end part it from the next one, they are not its own.
+        bare = url.rstrip(",")
+        parts += (lead, prefix_path(bare, prefix), url[len(bare):])
         pos = found.end()
         if not url.endswith(","):
             descriptor = _SRCSET_DESCRIPTOR_RE.match(value, pos)
