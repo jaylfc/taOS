@@ -8,6 +8,9 @@ loopback upstream (tests/service_proxy_upstream.py).
 """
 from __future__ import annotations
 
+import asyncio
+
+import httpx
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
@@ -297,3 +300,36 @@ async def test_a_request_without_a_body_is_sent_without_one(proxied):
     assert "transfer-encoding" not in upstream.seen["/search"]
     resp = await client.post("/apps/svc/search", content=b"q=1", headers={"Origin": "http://test"})
     assert resp.json()["body"] == "q=1"
+
+
+# --- an app that stalls or breaks off after its headers ----------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending, status", [("stall", 504), ("break", 502)])
+async def test_an_answer_that_never_ends_is_reported_and_closed(proxied, monkeypatch, ending, status):
+    client, _, _ = proxied
+    let_go = asyncio.Event()
+    closed = asyncio.Event()
+
+    async def half_an_answer(reader, writer):
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 999\r\n\r\n<p>")
+        await writer.drain()
+        if ending == "stall":
+            await reader.read()  # returns when the proxy closes the connection
+            closed.set()
+        writer.close()
+        let_go.set()
+
+    server = await asyncio.start_server(half_an_answer, "127.0.0.1", 0)
+    monkeypatch.setattr(service_proxy._http_client, "_timeout", httpx.Timeout(5, read=0.3))
+    store = client._transport.app.state.installed_apps
+    await store.update_runtime_location("svc", host="127.0.0.1", port=server.sockets[0].getsockname()[1])
+    try:
+        resp = await client.get("/apps/svc/")
+        assert resp.status_code == status, resp.text
+        assert "svc" in resp.json()["error"]
+        await asyncio.wait_for(let_go.wait(), 5)
+        assert closed.is_set() == (ending == "stall")
+    finally:
+        server.close()

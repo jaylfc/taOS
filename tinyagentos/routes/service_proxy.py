@@ -211,18 +211,22 @@ async def _rewritten_response(upstream_resp, charset: str, prefix: str):
     content_type = upstream_resp.headers.get("content-type", "").lower()
     chunks, size = [], 0
     stream = upstream_resp.aiter_bytes()
-    async for chunk in stream:
-        chunks.append(chunk)
-        size += len(chunk)
-        if size > MAX_REWRITE_BYTES:
-            # Too big to hold: send what we have and the rest unchanged.
-            async def _rest():
-                for c in chunks:
-                    yield c
-                async for c in stream:
-                    yield c
-            return StreamingResponse(_rest(), status_code=upstream_resp.status_code,
-                                     background=BackgroundTask(upstream_resp.aclose))
+    try:
+        async for chunk in stream:
+            chunks.append(chunk)
+            size += len(chunk)
+            if size > MAX_REWRITE_BYTES:
+                # Too big to hold: send what we have and the rest unchanged.
+                async def _rest():
+                    for c in chunks:
+                        yield c
+                    async for c in stream:
+                        yield c
+                return StreamingResponse(_rest(), status_code=upstream_resp.status_code,
+                                         background=BackgroundTask(upstream_resp.aclose))
+    except BaseException:  # also when the browser goes away
+        await upstream_resp.aclose()
+        raise
     await upstream_resp.aclose()
     # In a thread: a page of several MB must not hold up other requests.
     body = await asyncio.to_thread(rewrite_body, b"".join(chunks), content_type, charset, prefix)
@@ -289,7 +293,13 @@ async def service_proxy(app_id: str, path: str, request: Request):
     headers = _response_headers(upstream_resp, prefix, upstream_base, ui_path,
                                 rewritten=charset is not None)
     if charset is not None:
-        response = await _rewritten_response(upstream_resp, charset, prefix)
+        # The app can still stall or break off after its headers.
+        try:
+            response = await _rewritten_response(upstream_resp, charset, prefix)
+        except httpx.TimeoutException:
+            return _json_error(f"Upstream {app_id} timed out", 504)
+        except httpx.TransportError:
+            return _json_error(f"Upstream {app_id} broke off its answer", 502)
     else:
         # Raw bytes: the body stays in the Content-Encoding its headers name.
         response = StreamingResponse(

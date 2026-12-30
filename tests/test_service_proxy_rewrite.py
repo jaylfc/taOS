@@ -18,6 +18,9 @@ P = "/apps/svc"
     """<script>var t = '<a href="/x">'; var c = "url(/y)";</script>""",
     "<SCRIPT type=module>let action = /a/</SCRIPT >",
     "<!-- <a href='/x'> -->",
+    "<!--!> <a href='/x'> -->",
+    "<!---!> <a href='/x'> -->",
+    "<!-- <a href='/x'> --!",
     '<textarea><a href="/x"></textarea>',
     '<p>write href="/x" or href=/x in your page</p>',
     '<a title=\'say href="/x"\'>t</a>',
@@ -40,6 +43,16 @@ def test_text_that_is_not_an_attribute_is_left_alone(page):
     ('<svg><title/><style/></svg><a href="/x">', '<svg><title/><style/></svg><a href="/apps/svc/x">'),
     ('<meta http-equiv="refresh" content="0; url=/next">',
      '<meta http-equiv="refresh" content="0; url=/apps/svc/next">'),
+    ("<!-- a --!><a href=/x><!-- b -->", "<!-- a --!><a href=/apps/svc/x><!-- b -->"),
+    ("<!--><a href=/x>", "<!--><a href=/apps/svc/x>"),
+    ("<!----!><a href=/x>", "<!----!><a href=/apps/svc/x>"),
+    ("<style>body{background:url(/auth/bg.png)}", "<style>body{background:url(/apps/svc/auth/bg.png)}"),
+    ('<img srcset="data:image/jpeg;base64,/9j/4AAQ 1x, /b.png 2x">',
+     '<img srcset="data:image/jpeg;base64,/9j/4AAQ 1x, /apps/svc/b.png 2x">'),
+    ('<img srcset=" /a.png,\n/b.png 2x,/c.png 3x , //cdn/d.png 4x">',
+     '<img srcset=" /apps/svc/a.png,\n/apps/svc/b.png 2x,/apps/svc/c.png 3x , //cdn/d.png 4x">'),
+    ("<img srcset='/a.png'>", "<img srcset='/apps/svc/a.png'>"),
+    ("<img srcset=''>", "<img srcset=''>"),
     ("<meta content=no-referrer name=referrer>", "<meta content=same-origin name=referrer>"),
     ('<meta name="description" content="url=/x">', '<meta name="description" content="url=/x">'),
 ])
@@ -57,8 +70,9 @@ def test_css_urls_and_imports_are_moved_under_the_app():
 @pytest.mark.parametrize("piece", [
     "<meta ", "<a href=\"/", "<a href='", "<a b", "<!--", "<script>", "<style>", "<svg><title/>",
     "url(/", 'url("/', '@import "/', "<a style='url(/", "<", "</", "= ", "<a = ", "<a " + " " * 50,
+    "<!-- --!", "<!---!", "<img srcset='(", "<img srcset='/a (,",
 ])
-@pytest.mark.parametrize("rewrite", [rewrite_html, rewrite_css])
+@pytest.mark.parametrize("rewrite", [rewrite_html, rewrite_css, lambda t, p: rewrite_html(f"<img srcset='{t}'>", p)])
 def test_broken_markup_takes_time_by_its_size_only(rewrite, piece):
     # 1 MB of tags and brackets that never close. Reading the rest again for
     # each of them took minutes; one pass takes well under a second.

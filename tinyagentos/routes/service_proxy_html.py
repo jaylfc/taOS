@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
+# A comment ends at "-->" or "--!>" (HTML standard).
+_COMMENT_END_RE = re.compile(r"--!?>")
 _TAG_OPEN_RE = re.compile(r"<([a-zA-Z][^\s/>]*)")
 # An attribute name may start with "=" (HTML standard, "before attribute name").
 _NAME_RE = re.compile(r"[ \t\r\n\f/]*(=?[^ \t\r\n\f/>=]*)")
@@ -54,6 +56,15 @@ def _read_attributes(text: str, pos: int) -> tuple[list[Attribute], int] | None:
             pos = end
 
 
+def _comment_end(text: str, start: int) -> int:
+    """The position after the comment that starts at *start*; -1 when it never ends."""
+    # "<!-->" is complete, "<!--!>" and "<!---!>" are not.
+    end = _COMMENT_END_RE.search(text, start + 2)
+    while end and end.start() < start + 4 and end.group() == "--!>":
+        end = _COMMENT_END_RE.search(text, end.start() + 1)
+    return end.end() if end else -1
+
+
 def rewrite_page(text: str, change_value: Callable[[dict[str, str], str, str], str],
                  change_css: Callable[[str], str]) -> str:
     """Return *text* with its attribute values and ``<style>`` bodies changed.
@@ -66,10 +77,9 @@ def rewrite_page(text: str, change_value: Callable[[dict[str, str], str, str], s
     in_svg = False
     while (start := text.find("<", pos)) >= 0:
         if text.startswith("<!--", start):
-            end = text.find("-->", start + 2)
-            if end < 0:
+            pos = _comment_end(text, start)
+            if pos < 0:
                 break
-            pos = end + 3
             continue
         tag = _TAG_OPEN_RE.match(text, start)
         if not tag:
@@ -98,11 +108,13 @@ def rewrite_page(text: str, change_value: Callable[[dict[str, str], str, str], s
         closing = _TEXT_ELEMENTS.get(element)
         if closing and not complete:
             close = closing.search(text, pos)
+            if element == "style":
+                # Without an end tag the rest of the page is the stylesheet.
+                end = close.start() if close else len(text)
+                out += (text[done:pos], change_css(text[pos:end]))
+                done = end
             if not close:
                 break
-            if element == "style":
-                out += (text[done:pos], change_css(text[pos:close.start()]))
-                done = close.start()
             pos = close.start() + 2
     out.append(text[done:])
     return "".join(out)

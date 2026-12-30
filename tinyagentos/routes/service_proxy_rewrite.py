@@ -30,6 +30,10 @@ _REFRESH_URL_RE = re.compile(r"(url[ \t]*=[ \t]*['\"]?)(/(?!/)[^'\";]*)", re.IGN
 # "url(" of a broken stylesheet would read the rest of the file again.
 _CSS_URL_RE = re.compile(r"""(url\([ \t\r\n]*["']?)(/(?!/)[^"'()\s]*)""", re.IGNORECASE)
 _CSS_IMPORT_RE = re.compile(r"""(@import[ \t\r\n]+["'])(/(?!/)[^"']*)""", re.IGNORECASE)
+# One srcset candidate, read as a browser does: the URL goes up to the next
+# space (a data: URL has commas in it), its descriptor up to the next comma.
+_SRCSET_URL_RE = re.compile(r"([ \t\r\n\f,]*)([^ \t\r\n\f]+)")
+_SRCSET_DESCRIPTOR_RE = re.compile(r"[^,(]*(?:\([^)]*\)?[^,(]*)*")
 
 
 def app_prefix(app_id: str) -> str:
@@ -52,12 +56,16 @@ def rewrite_css(text: str, prefix: str) -> str:
 
 def _rewrite_srcset(value: str, prefix: str) -> str:
     parts = []
-    for item in value.split(","):
-        stripped = item.strip()
-        url, sep, descriptor = stripped.partition(" ")
-        lead = item[: len(item) - len(item.lstrip())]
-        parts.append(lead + prefix_path(url, prefix) + sep + descriptor)
-    return ",".join(parts)
+    pos = 0
+    while found := _SRCSET_URL_RE.match(value, pos):
+        lead, url = found.groups()
+        parts += (lead, prefix_path(url, prefix))
+        pos = found.end()
+        if not url.endswith(","):
+            descriptor = _SRCSET_DESCRIPTOR_RE.match(value, pos)
+            parts.append(descriptor.group())
+            pos = descriptor.end()
+    return "".join(parts) + value[pos:]
 
 
 def _rewrite_value(attributes: dict[str, str], name: str, value: str, prefix: str) -> str:

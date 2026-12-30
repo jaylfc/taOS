@@ -52,7 +52,7 @@ Security release cut from beta.64.
 
 ### Fixed
 
-- Store apps work through `/apps/<id>/`: pages, stylesheets, redirects and cookies that use root paths (`/static/...`) stay inside the app, the text of its scripts is left as it is, the app's own forms post, HTTP Basic sign-in reaches the app, and WebSockets pass through with the same sign-in.
+- Store apps work through `/apps/<id>/`: pages, stylesheets, redirects and cookies that use root paths (`/static/...`) stay inside the app, the text of its scripts is left as it is, the app's own forms post, HTTP Basic sign-in reaches the app, and WebSockets pass through with the same sign-in. Pictures written into a page (`data:` addresses in `srcset`) stay whole, and an app that stops in the middle of a page gives a clear message instead of a server error.
 - The app, agent-dashboard and user-app proxies no longer keep cookies between requests, so one person's app sign-in is never sent on another person's request.
 
 ### Upgrade
