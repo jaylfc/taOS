@@ -52,7 +52,10 @@ async def test_a_fetch_waits_until_the_other_one_is_done(client, monkeypatch, ca
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", no_program)
     monkeypatch.setattr("tinyagentos.update_preflight.check_preflight", lambda *a: [])
-    monkeypatch.setattr(apply, "_memory_dir", lambda config: HERE)
+    async def _memory_dir(config):
+        return HERE
+
+    monkeypatch.setattr(apply, "_memory_dir", _memory_dir)
 
     async def call():
         try:
@@ -126,14 +129,16 @@ async def test_what_hangs_ends_with_its_helpers_before_the_turn_is_given_back(tm
 
 @pytest.mark.asyncio
 async def test_the_pull_of_taosmd_waits_for_its_turn(tmp_path, monkeypatch):
-    (tmp_path / ".git").mkdir()
+    import subprocess as _sp
+    _sp.run(["git", "init", "-q", "-b", "master", str(tmp_path)], check=True)
+    _sp.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-q", "-m", "init"], cwd=tmp_path, check=True)
     ran = []
 
     async def capture(cmd, **kw):
         ran.append(cmd)
         return 1, "stopped here"
 
-    monkeypatch.setattr(settings, "_run_capture", capture)
+    monkeypatch.setattr("tinyagentos.memory_update._run_capture", capture)
     config = MagicMock(memory_url="http://127.0.0.1:7900", taosmd_dir=str(tmp_path), taosmd_restart_cmd="true")
     request = MagicMock()
     request.app.state.config = config

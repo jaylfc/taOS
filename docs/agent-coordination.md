@@ -918,20 +918,33 @@ silently extended. `release` also accepts an optional `epoch` field.
 
 ## Bus restarts during a controller update
 
-`POST /api/settings/update` on a host that also runs taOSmd locally (config
-keys `taosmd_dir` + `taosmd_restart_cmd` set, `memory_url` local) brings
-taOSmd to latest in the same action: ff-only pull of the checkout, then a
-service restart, then verification against the **running** server's `/health`
-(Content-Type must be `application/json` and the core capability identifiers
-must appear in the body -- a `text/html` 200 is the SPA catch-all answering and
-fails the update loudly). Two consequences for agents:
+`POST /api/settings/update` on a host that also runs taOSmd locally brings
+taOSmd to latest in the same action. taOS uses `taosmd_dir` and
+`taosmd_restart_cmd` when they are set, or finds the `taosmd` systemd service by
+itself: a service of the system (restart via `sudo -n systemctl restart taosmd`)
+or of the account taOS runs as (`systemctl --user`). A service started with
+`-m taosmd` runs the program in its working folder, so that folder is taken
+first; otherwise the service's Python is asked where taosmd is installed.
+
+The update pulls the checkout (ff-only), installs packages with the service's
+own Python (not when `taosmd_dir` is set by hand; the answer says so in `note`),
+announces on the bus, restarts, then verifies the **running** server: `/health`
+must return JSON with the core capabilities and the new commit (or only the
+capabilities when it has no `commit` field) within 60 seconds. Then
+`/a2a/messages?limit=1` must answer as before the update: `200`, or the same
+`401`/`403` on a server that asks for a token. The first read may take up to
+5 minutes while `/health` keeps answering. If that fails, taOS puts the old
+commit and its packages back, restarts again and reports the failure. Data the
+new version has saved or converted is not changed back.
+
+Two consequences for agents:
 
 - A `SYSTEM: taOSmd updating…` message is posted to the `build` thread
   **before** the bus restarts. If your SSE stream drops right after that
   message, it is the update, not an outage -- reconnect and carry on.
-- If the hooks are not configured (or `memory_url` is remote) the update
-  response reports `taosmd: {"skipped": <why>}`; the skip is visible in the
-  response, never silent. On those installs taOSmd is updated on its own host.
+- A skip is reported in the update response (`taosmd.skipped`). A remote or
+  undiscovered memory service is a normal skip (no notification). A local
+  problem that needs attention is shown as a notification for the owner.
 
 An admin session may also call it and set an explicit `from`. On a bus failure
 the proxy returns 502 (the read proxies degrade to an empty 200 instead).
