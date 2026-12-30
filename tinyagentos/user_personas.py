@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+from tinyagentos.data_permissions import create_private
 from tinyagentos.db_migrations import apply_wal_pragmas
 
 _SCHEMA = """
@@ -32,6 +33,7 @@ class UserPersonaStore:
         if self._initialized:
             return
         self._db.parent.mkdir(parents=True, exist_ok=True)
+        create_private(self._db)
         with self._connect() as con:
             apply_wal_pragmas(con)
             con.executescript(_SCHEMA)

@@ -11,7 +11,6 @@ value references ``host.docker.internal`` (so Linux Docker Engine, which
 does not resolve the magic name by default, can still reach the host).
 """
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
 
 import pytest
 import yaml
@@ -54,13 +53,14 @@ class TestQdrantHostContainerPorts:
         # drawn from the managed pool (allocate_host_port handles the
         # pool + reservation rules).
         for mapping, declared in zip(mappings, install_config["ports"]):
-            _, _, container_str = mapping.partition(":")
+            _, _, container_str = mapping.rpartition(":")
             container_port = int(container_str)
             declared_host_str, _, declared_container_str = str(declared).partition(":")
             assert container_port == int(declared_container_str)
             # The host half must be a managed-pool port, never the literal
             # "host:container" string from the manifest.
-            host_str, _, _ = mapping.partition(":")
+            bind, host_str, _ = mapping.split(":")
+            assert bind == "127.0.0.1", mapping
             assert ":" not in host_str, (
                 f"host side of mapping {mapping!r} must not be host:container"
             )

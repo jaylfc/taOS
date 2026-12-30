@@ -19,10 +19,12 @@ from tinyagentos.auth_context import (
 from tinyagentos.chat.channel_store import NOTIFICATION_LEVELS
 from tinyagentos.chat.message_store import mentions_user
 from tinyagentos.chat.reactions import maybe_trigger_semantic
+from tinyagentos.chat.socket_access import frame_refusal, user_can_read_channel as _user_can_read_channel
 from tinyagentos.device_auth import current_user_or_device
 from tinyagentos.session_turns import UNKNOWN, session_date, stamp_turn
 from tinyagentos.turn_ingest import agent_shelves, enqueue_turn, role_for
 from tinyagentos.user_memory import user_namespace
+from tinyagentos.ws_session import ws_session_user
 
 router = APIRouter()
 
@@ -181,27 +183,6 @@ async def _beads_on_chat_message(app, channel: dict, message: dict) -> None:
         logger.warning("beads on_chat_message failed", exc_info=True)
 
 
-def _user_can_read_channel(channel: dict, user_id: str, is_admin: bool = False) -> bool:
-    """Shared channel-read rule (taOStalk P1a): one implementation, two callers.
-
-    ``caller_can_read_channel`` (request-based) and the background unread_tick
-    fanout (user-id-based) both delegate here, so the membership and legacy-DM
-    owner rules cannot drift between the HTTP path and the tick path.
-
-    ``user_id`` may be ``None``/empty (an id-less caller): only admins and the
-    legacy ``"user"`` member token pass for such callers.
-    """
-    if is_admin:
-        return True
-    members = [str(m) for m in (channel.get("members") or [])]
-    if user_id is not None and str(user_id) in members:
-        return True
-    # An agent DM lists the literal "user" as a member; the agent's registry
-    # owner is recorded on the channel (migrations/agent_dm_owner.py).
-    owner = (channel.get("settings") or {}).get("owner_user_id")
-    return bool(owner) and "user" in members and str(owner) == str(user_id)
-
-
 async def _fan_out_unread_tick(app, channel_id: str, message: dict) -> None:
     """Emit lightweight unread_tick frames to BACKGROUND readers of *channel_id*.
 
@@ -270,15 +251,7 @@ async def get_chat_guide():
 
 @router.websocket("/ws/chat")
 async def chat_ws(websocket: WebSocket):
-    auth_mgr = websocket.app.state.auth
-    token = websocket.cookies.get("taos_session", "")
-    user_id = (
-        auth_mgr.validate_session(
-            token, user_agent=websocket.headers.get("user-agent", "")
-        )
-        if token
-        else None
-    )
+    user_id = ws_session_user(websocket)
     if user_id is None:
         await websocket.close(code=1008)
         return
@@ -290,6 +263,10 @@ async def chat_ws(websocket: WebSocket):
         while True:
             data = json.loads(await websocket.receive_text())
             msg_type = data.get("type")
+            refusal = await frame_refusal(websocket.app.state, user_id, data)
+            if refusal:
+                await websocket.send_text(json.dumps(refusal))
+                continue
 
             if msg_type == "join":
                 hub.join(websocket, data["channel_id"])
@@ -528,7 +505,13 @@ async def post_message(request: Request, user: CurrentUser = Depends(current_use
         # which compare against the session user's id, match the sender.
         body["author_id"] = str(user.user_id)
         body["author_type"] = "user"
-    
+        # Same channel rule as the chat socket.
+        if not user.is_admin:
+            channel = await request.app.state.chat_channels.get_channel(body.get("channel_id"))
+            if channel is None or not _user_can_read_channel(channel, str(user.user_id)):
+                from fastapi import HTTPException
+                raise HTTPException(status_code=403, detail="Not a member of this channel")
+
     msg_store = request.app.state.chat_messages
     ch_store = request.app.state.chat_channels
     hub = request.app.state.chat_hub

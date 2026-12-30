@@ -187,17 +187,7 @@ def register_all_routers(app):
     from tinyagentos.routes import wallhaven as wallhaven_routes  # noqa: F401
     from tinyagentos.routes.council import router as council_router  # noqa: F401
 
-    import importlib
-
-    def _mount(app, module_name, csrf=None, optional=False):
-        """Import one router module lazily and mount it (file-size ratchet)."""
-        try:
-            module = importlib.import_module(module_name)
-        except ImportError:
-            if optional:
-                return
-            raise
-        app.include_router(module.router, dependencies=csrf)
+    from tinyagentos.routes.router_mount import mount_router as _mount
 
     _mount(app, 'tinyagentos.routes.auth', _csrf)
     _mount(app, 'tinyagentos.routes.system', _csrf)
@@ -449,7 +439,7 @@ def register_all_routers(app):
 
     _mount(app, 'tinyagentos.routes.recycle', _csrf)
 
-    _mount(app, 'tinyagentos.routes.service_proxy', _csrf)
+    _mount(app, 'tinyagentos.routes.service_proxy')  # same-origin check, not the CSRF token (see module)
 
     _mount(app, 'tinyagentos.routes.apps', _csrf)
 
