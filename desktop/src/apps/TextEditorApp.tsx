@@ -1,203 +1,96 @@
-import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { EditorState } from "@codemirror/state";
-import { EditorView, keymap, lineNumbers, highlightActiveLine, drawSelection } from "@codemirror/view";
-import { markdown } from "@codemirror/lang-markdown";
-import { languages } from "@codemirror/language-data";
-import { oneDark } from "@codemirror/theme-one-dark";
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { syntaxHighlighting, defaultHighlightStyle } from "@codemirror/language";
-import { FilePlus, Trash2, ChevronLeft, Menu, FileText } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronLeft, FilePlus, FileText, Menu, Trash2 } from "lucide-react";
 import { useDropTarget } from "@/shell/dnd/use-drop-target";
 import { randomId } from "@/lib/uid";
+import { Dialog, PillButton, RoundButton, SideList, useCompact, useMenu } from "@/components/look";
+import { cn } from "@/lib/utils";
+import { MarkdownEditor, type MarkdownEditorHandle } from "./TextEditorApp/MarkdownEditor";
+import {
+  loadNotes,
+  notePreview,
+  noteTitle,
+  saveNotesToStorage,
+  saveToUserMemory,
+  wordCount,
+  type Note,
+} from "./TextEditorApp/notes";
 
-/* ── Note storage ────────────────────────────────────────── */
+const QUIET = "text-shell-text/70";
 
-interface Note {
-  id: string;
-  content: string;
-  updatedAt: number;
-}
+type LoadState =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "error" };
 
-const STORAGE_KEY = "tinyagentos-notes";
-
-function loadNotes(): Note[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
-  } catch { /* ignore */ }
-  return [];
-}
-
-function saveNotesToStorage(notes: Note[]) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
-}
-
-function noteTitle(content: string): string {
-  const first = content.split("\n").find((l) => l.trim().length > 0);
-  if (!first) return "Untitled";
-  return first.replace(/^#+\s*/, "").slice(0, 40) || "Untitled";
-}
-
-function notePreview(content: string): string {
-  const lines = content.split("\n").filter((l) => l.trim().length > 0);
-  return (lines[1] || "").slice(0, 60);
-}
-
-function saveToUserMemory(note: Note) {
-  if (!note.content || !note.content.trim()) return;
+function NoteRow({
+  note,
+  active,
+  onOpen,
+  onDelete,
+}: {
+  note: Note;
+  active: boolean;
+  onOpen: () => void;
+  onDelete: () => void;
+}) {
   const title = noteTitle(note.content);
-  fetch("/api/user-memory/save", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      content: note.content,
-      title,
-      collection: "notes",
-      metadata: { noteId: note.id, updatedAt: note.updatedAt },
-    }),
-  }).catch(() => {});
+  const menu = useMenu(() => [
+    { label: "Open", action: onOpen },
+    { label: "Delete", action: onDelete, danger: true },
+  ]);
+  return (
+    <li className="group relative" {...menu.bind}>
+      <button
+        type="button"
+        aria-label={`Open ${title}`}
+        aria-current={active ? "true" : undefined}
+        onClick={onOpen}
+        className={cn(
+          "flex w-full min-w-0 flex-col items-start gap-0.5 rounded-[14px] px-2.5 py-2.5 text-left max-md:py-3",
+          "outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
+          active ? "bg-accent-soft" : "hover:bg-shell-surface-hover",
+        )}
+      >
+        <span className="min-w-0 w-full truncate pr-12 text-sm font-semibold">{title}</span>
+        {notePreview(note.content) && (
+          <span className={cn("min-w-0 w-full truncate pr-12 text-[13px]", QUIET)}>{notePreview(note.content)}</span>
+        )}
+        <span className={cn("text-[11px]", QUIET)}>{new Date(note.updatedAt).toLocaleDateString()}</span>
+      </button>
+      <RoundButton
+        icon={Trash2}
+        label={`Delete ${title}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onDelete();
+        }}
+        className="absolute right-1.5 top-2 size-9 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-100"
+      />
+      {menu.node}
+    </li>
+  );
 }
-
-/* ── Obsidian-style theme ────────────────────────────────── */
-
-const obsidianTheme = EditorView.theme({
-  "&": {
-    backgroundColor: "#151625",
-    color: "rgba(255,255,255,0.85)",
-    height: "100%",
-    fontSize: "15px",
-  },
-  ".cm-content": {
-    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
-    lineHeight: "1.75",
-    padding: "24px 32px",
-    caretColor: "#8b92a3",
-  },
-  ".cm-cursor": {
-    borderLeftColor: "#8b92a3",
-    borderLeftWidth: "2px",
-  },
-  ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": {
-    backgroundColor: "rgba(139, 146, 163, 0.25) !important",
-  },
-  ".cm-gutters": {
-    backgroundColor: "#151625",
-    color: "rgba(255,255,255,0.15)",
-    border: "none",
-    paddingLeft: "8px",
-  },
-  ".cm-activeLineGutter": {
-    backgroundColor: "transparent",
-    color: "rgba(255,255,255,0.3)",
-  },
-  ".cm-activeLine": {
-    backgroundColor: "rgba(255,255,255,0.02)",
-  },
-  ".cm-line": {
-    padding: "0",
-  },
-  // Markdown-specific styling
-  "&.cm-focused .cm-matchingBracket": {
-    backgroundColor: "rgba(139, 146, 163, 0.3)",
-  },
-  ".cm-scroller": {
-    overflow: "auto",
-  },
-});
-
-/* ── CodeMirror Editor Component ─────────────────────────── */
-
-export interface MarkdownEditorHandle {
-  insertAtCursor: (text: string) => void;
-}
-
-const MarkdownEditor = React.forwardRef<
-  MarkdownEditorHandle,
-  { content: string; onChange: (value: string) => void }
->(function MarkdownEditor({ content, onChange }, ref) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const viewRef = useRef<EditorView | null>(null);
-  const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
-
-  useImperativeHandle(ref, () => ({
-    insertAtCursor(text: string) {
-      const view = viewRef.current;
-      if (!view) return;
-      const from = view.state.selection.main.from;
-      view.dispatch({ changes: { from, insert: text }, selection: { anchor: from + text.length } });
-      view.focus();
-    },
-  }));
-
-  useEffect(() => {
-    if (!containerRef.current) return;
-
-    // Clean up previous instance
-    if (viewRef.current) {
-      viewRef.current.destroy();
-      viewRef.current = null;
-    }
-
-    const state = EditorState.create({
-      doc: content,
-      extensions: [
-        lineNumbers(),
-        highlightActiveLine(),
-        drawSelection(),
-        history(),
-        keymap.of([...defaultKeymap, ...historyKeymap]),
-        markdown({ codeLanguages: languages }),
-        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-        obsidianTheme,
-        oneDark,
-        EditorView.updateListener.of((update) => {
-          if (update.docChanged) {
-            onChangeRef.current(update.state.doc.toString());
-          }
-        }),
-        EditorView.lineWrapping,
-      ],
-    });
-
-    const view = new EditorView({
-      state,
-      parent: containerRef.current,
-    });
-    viewRef.current = view;
-
-    return () => {
-      view.destroy();
-      viewRef.current = null;
-    };
-    // Mount once per note, not on every keystroke. The parent already remounts
-    // this component (via `key={activeNote.id}`) when the user switches notes,
-    // which re-runs this effect with the new note's `content` as the initial
-    // doc. Depending on `content` here instead destroyed and recreated the
-    // CodeMirror view on every `onChange` (i.e. every character typed), which
-    // dropped focus after exactly one keystroke (#1596).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  return <div ref={containerRef} className="h-full w-full" />;
-});
-
-/* ── Main App ────────────────────────────────────────────── */
 
 export function TextEditorApp({ windowId: _windowId, url }: { windowId: string; url?: string }) {
+  const root = useRef<HTMLDivElement>(null);
+  const compact = useCompact(root);
   const [notes, setNotes] = useState<Note[]>(loadNotes);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [loadState, setLoadState] = useState<LoadState>({ kind: "idle" });
+  const [saveError, setSaveError] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<Note | null>(null);
+  const [urlNonce, setUrlNonce] = useState(0);
+  const editorRef = useRef<MarkdownEditorHandle>(null);
 
-  const isMobile = typeof window !== "undefined" && window.innerWidth < 640;
-  const activeNote = notes.find((n) => n.id === activeId);
+  const activeNote = notes.find((n) => n.id === activeId) ?? null;
 
-  // Persist notes
   useEffect(() => {
-    saveNotesToStorage(notes);
+    const ok = saveNotesToStorage(notes);
+    setSaveError(!ok);
   }, [notes]);
 
-  // Debounced user-memory capture when active note changes
   useEffect(() => {
     if (!activeNote) return;
     const timer = setTimeout(() => saveToUserMemory(activeNote), 2000);
@@ -205,58 +98,52 @@ export function TextEditorApp({ windowId: _windowId, url }: { windowId: string; 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeNote?.content, activeNote?.id]);
 
-  const createNote = useCallback(() => {
-    const note: Note = {
-      id: randomId("note-"),
-      content: "# New Note\n\nStart writing...",
-      updatedAt: Date.now(),
-    };
-    setNotes((prev) => [note, ...prev]);
-    setActiveId(note.id);
-  }, []);
-
-  const deleteNote = useCallback((id: string) => {
-    setNotes((prev) => prev.filter((n) => n.id !== id));
-    if (activeId === id) setActiveId(null);
-  }, [activeId]);
-
   useEffect(() => {
     if (!url) return;
     let cancelled = false;
+    setLoadState({ kind: "loading" });
     fetch(url)
       .then((r) => (r.ok ? r.text() : Promise.reject(r.status)))
       .then((text) => {
         if (cancelled) return;
-        const note: Note = {
-          id: randomId("file-"),
-          content: text,
-          updatedAt: Date.now(),
-        };
+        const note: Note = { id: randomId("file-"), content: text, updatedAt: Date.now() };
         setNotes((prev) => [note, ...prev]);
         setActiveId(note.id);
+        setLoadState({ kind: "idle" });
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setLoadState({ kind: "error" });
+      });
     return () => {
       cancelled = true;
     };
-  }, [url]);
+  }, [url, urlNonce]);
+
+  const createNote = useCallback(() => {
+    const note: Note = { id: randomId("note-"), content: "# New Text\n\nStart writing...", updatedAt: Date.now() };
+    setNotes((prev) => [note, ...prev]);
+    setActiveId(note.id);
+  }, []);
+
+  const confirmDelete = useCallback((note: Note) => {
+    setPendingDelete(note);
+  }, []);
+
+  const doDelete = useCallback(() => {
+    if (!pendingDelete) return;
+    const id = pendingDelete.id;
+    setNotes((prev) => prev.filter((n) => n.id !== id));
+    setActiveId((cur) => (cur === id ? null : cur));
+    setPendingDelete(null);
+  }, [pendingDelete]);
 
   const handleChange = useCallback(
     (value: string) => {
       if (!activeId) return;
-      setNotes((prev) =>
-        prev.map((n) =>
-          n.id === activeId ? { ...n, content: value, updatedAt: Date.now() } : n,
-        ),
-      );
+      setNotes((prev) => prev.map((n) => (n.id === activeId ? { ...n, content: value, updatedAt: Date.now() } : n)));
     },
     [activeId],
   );
-
-  const sortedNotes = [...notes].sort((a, b) => b.updatedAt - a.updatedAt);
-
-  /* ── Drop target for message / knowledge payloads ────────── */
-  const editorRef = useRef<MarkdownEditorHandle>(null);
 
   const { dropHandlers, isOver, isValidTarget } = useDropTarget({
     accept: ["message", "knowledge"],
@@ -273,164 +160,145 @@ export function TextEditorApp({ windowId: _windowId, url }: { windowId: string; 
     },
   });
 
-  /* ── Sidebar ──────────────────────────────────────────── */
-  const sidebar = (
-    <div
-      className="flex flex-col border-r border-shell-border bg-shell-surface/30 overflow-hidden"
-      style={{ width: isMobile ? "100%" : 220 }}
+  const q = query.trim().toLowerCase();
+  const sorted = [...notes].sort((a, b) => b.updatedAt - a.updatedAt);
+  const shown = q
+    ? sorted.filter((n) => `${noteTitle(n.content)} ${n.content}`.toLowerCase().includes(q))
+    : sorted;
+
+  const side = (
+    <SideList
+      title="Text Editor"
+      actionIcon={FilePlus}
+      actionLabel="New text"
+      onAction={createNote}
+      query={query}
+      onQueryChange={setQuery}
+      searchLabel="Search texts"
+      searchPlaceholder="Search"
     >
-      {/* Header */}
-      <div className="flex items-center justify-between px-3 py-2.5 border-b border-shell-border">
-        <div className="flex items-center gap-2">
-          <FileText size={14} className="text-shell-text-secondary" />
-          <span className="text-xs font-medium text-shell-text">Notes</span>
-          <span className="text-[10px] text-shell-text-tertiary">{notes.length}</span>
+      {notes.length === 0 ? (
+        <div className="flex flex-col items-start gap-2 px-2.5 py-3">
+          <p className="m-0 text-sm font-semibold">No texts yet</p>
+          <p className={cn("m-0 text-[13px]", QUIET)}>Create a text to start writing.</p>
+          <PillButton variant="primary" onClick={createNote}>Create your first text</PillButton>
         </div>
-        <button
-          onClick={createNote}
-          className="p-1 rounded hover:bg-shell-surface-hover transition-colors"
-          aria-label="New note"
-        >
-          <FilePlus size={14} className="text-shell-text-secondary" />
-        </button>
+      ) : shown.length === 0 ? (
+        <p className={cn("m-0 px-2.5 py-3 text-[13px]", QUIET)}>No text matches.</p>
+      ) : (
+        <ul className="m-0 flex list-none flex-col gap-0.5 p-0" aria-label="Texts">
+          {shown.map((note) => (
+            <NoteRow
+              key={note.id}
+              note={note}
+              active={note.id === activeId}
+              onOpen={() => setActiveId(note.id)}
+              onDelete={() => confirmDelete(note)}
+            />
+          ))}
+        </ul>
+      )}
+    </SideList>
+  );
+
+  const editorPane = (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex min-h-11 items-center gap-2 border-b border-shell-border px-2 py-1.5">
+        {compact && activeNote ? (
+          <RoundButton icon={ChevronLeft} label="Back to texts" onClick={() => setActiveId(null)} />
+        ) : (
+          <RoundButton
+            icon={Menu}
+            label={sidebarOpen ? "Hide texts list" : "Show texts list"}
+            onClick={() => setSidebarOpen((v) => !v)}
+          />
+        )}
+        {activeNote && <span className="min-w-0 flex-1 truncate text-sm font-medium">{noteTitle(activeNote.content)}</span>}
+        {!activeNote && <span className="flex-1" />}
+        {activeNote && (
+          <span className={cn("shrink-0 text-[12px] tabular-nums", QUIET)}>{wordCount(activeNote.content)} words</span>
+        )}
       </div>
 
-      {/* Note list */}
-      <div className="flex-1 overflow-y-auto">
-        {sortedNotes.length === 0 ? (
-          <div className="px-3 py-8 text-center">
-            <p className="text-xs text-shell-text-tertiary mb-3">No notes yet</p>
-            <button
-              onClick={createNote}
-              className="px-3 py-1.5 rounded-lg bg-accent/15 text-accent text-xs hover:bg-accent/25 transition-colors"
-            >
-              Create your first note
-            </button>
-          </div>
+      {loadState.kind === "error" && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 border-b border-shell-border px-3 py-2 text-sm text-shell-danger">
+          <span>Could not load the file.</span>
+          <PillButton onClick={() => setUrlNonce((n) => n + 1)}>Try again</PillButton>
+        </div>
+      )}
+      {loadState.kind === "loading" && (
+        <p className={cn("m-0 border-b border-shell-border px-3 py-2 text-sm", QUIET)} aria-live="polite">Loading file...</p>
+      )}
+      {saveError && (
+        <p role="status" className={cn("m-0 border-b border-shell-border px-3 py-2 text-sm text-shell-danger")}>The text could not be saved.</p>
+      )}
+
+      <div
+        className={cn("min-h-0 flex-1 overflow-hidden bg-shell-bg", isOver && isValidTarget && "ring-2 ring-inset ring-accent/50")}
+        {...dropHandlers}
+      >
+        {activeNote ? (
+          <MarkdownEditor key={activeNote.id} ref={editorRef} content={activeNote.content} onChange={handleChange} />
         ) : (
-          sortedNotes.map((note) => (
-            <button
-              key={note.id}
-              onClick={() => setActiveId(note.id)}
-              className={`w-full text-left px-3 py-2.5 border-b border-shell-border/50 transition-colors group ${
-                activeId === note.id
-                  ? "bg-accent/10"
-                  : "hover:bg-shell-surface-hover"
-              }`}
-            >
-              <div className="flex items-start justify-between gap-1">
-                <div className="min-w-0 flex-1">
-                  <div className={`text-xs font-medium truncate ${activeId === note.id ? "text-accent" : "text-shell-text"}`}>
-                    {noteTitle(note.content)}
-                  </div>
-                  <div className="text-[10px] text-shell-text-tertiary truncate mt-0.5">
-                    {notePreview(note.content)}
-                  </div>
-                  <div className="text-[9px] text-shell-text-tertiary mt-1">
-                    {new Date(note.updatedAt).toLocaleDateString()}
-                  </div>
-                </div>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    deleteNote(note.id);
-                  }}
-                  className="p-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-red-500/20 transition-all shrink-0"
-                  aria-label={`Delete ${noteTitle(note.content)}`}
-                >
-                  <Trash2 size={11} className="text-red-400" />
-                </button>
-              </div>
-            </button>
-          ))
+          <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+            <FileText aria-hidden="true" size={44} className={QUIET} />
+            <p className={cn("m-0 text-sm", QUIET)}>Select a text or create a new one.</p>
+            <PillButton variant="primary" onClick={createNote}>New text</PillButton>
+          </div>
         )}
       </div>
     </div>
   );
 
-  /* ── Mobile: stacked layout ───────────────────────────── */
-  if (isMobile) {
-    if (activeNote) {
-      return (
-        <div className="flex flex-col h-full">
-          <button
-            onClick={() => setActiveId(null)}
-            className="flex items-center gap-1 px-3 py-2 text-xs text-accent border-b border-shell-border bg-shell-surface/30"
-          >
-            <ChevronLeft size={14} /> Notes
-          </button>
-          <div
-            className={`flex-1 overflow-hidden transition-colors ${isOver && isValidTarget ? "ring-2 ring-inset ring-accent/50" : ""}`}
-            {...dropHandlers}
-          >
-            <MarkdownEditor
-              key={activeNote.id}
-              ref={editorRef}
-              content={activeNote.content}
-              onChange={handleChange}
-            />
-          </div>
-        </div>
-      );
-    }
-    return <div className="h-full">{sidebar}</div>;
+  const deleteDialog = pendingDelete && (
+    <Dialog
+      title="Delete text"
+      onClose={() => setPendingDelete(null)}
+      actions={
+        <>
+          <PillButton onClick={() => setPendingDelete(null)}>Cancel</PillButton>
+          <PillButton danger onClick={doDelete}>Delete</PillButton>
+        </>
+      }
+    >
+      <p className={cn("m-0 text-sm", QUIET)}>
+        Delete “{noteTitle(pendingDelete.content)}”? This cannot be undone.
+      </p>
+    </Dialog>
+  );
+
+  if (compact) {
+    return (
+      <div ref={root} className="flex h-full min-h-0 flex-col overflow-hidden bg-shell-bg text-shell-text">
+        {activeNote ? (
+          editorPane
+        ) : (
+          <>
+            <div className="min-h-0 flex-1 overflow-hidden">{side}</div>
+            {loadState.kind === "error" && (
+              <div role="alert" className="flex flex-wrap items-center gap-3 border-b border-shell-border px-3 py-2 text-sm text-shell-danger">
+                <span>Could not load the file.</span>
+                <PillButton onClick={() => setUrlNonce((n) => n + 1)}>Try again</PillButton>
+              </div>
+            )}
+            {loadState.kind === "loading" && (
+              <p className={cn("m-0 border-b border-shell-border px-3 py-2 text-sm", QUIET)} aria-live="polite">Loading file...</p>
+            )}
+            {saveError && (
+              <p role="status" className={cn("m-0 border-b border-shell-border px-3 py-2 text-sm text-shell-danger")}>The text could not be saved.</p>
+            )}
+          </>
+        )}
+        {deleteDialog}
+      </div>
+    );
   }
 
-  /* ── Desktop: side-by-side ────────────────────────────── */
   return (
-    <div className="flex h-full overflow-hidden">
-      {sidebarOpen && sidebar}
-
-      <div className="flex-1 flex flex-col overflow-hidden">
-        {/* Toolbar */}
-        <div className="flex items-center gap-2 px-2 py-1 border-b border-shell-border bg-shell-surface/30">
-          <button
-            onClick={() => setSidebarOpen((v) => !v)}
-            className="p-1 rounded hover:bg-shell-surface-hover transition-colors"
-            aria-label="Toggle sidebar"
-          >
-            <Menu size={14} className="text-shell-text-secondary" />
-          </button>
-          {activeNote && (
-            <span className="text-xs text-shell-text-secondary truncate">
-              {noteTitle(activeNote.content)}
-            </span>
-          )}
-          <div className="flex-1" />
-          {activeNote && (
-            <span className="text-[10px] text-shell-text-tertiary">
-              {activeNote.content.split(/\s+/).filter(Boolean).length} words
-            </span>
-          )}
-        </div>
-
-        {/* Editor */}
-        <div
-          className={`flex-1 overflow-hidden transition-colors ${isOver && isValidTarget ? "ring-2 ring-inset ring-accent/50" : ""}`}
-          style={{ backgroundColor: "#151625" }}
-          {...dropHandlers}
-        >
-          {activeNote ? (
-            <MarkdownEditor
-              key={activeNote.id}
-              ref={editorRef}
-              content={activeNote.content}
-              onChange={handleChange}
-            />
-          ) : (
-            <div className="flex flex-col items-center justify-center h-full gap-3">
-              <FileText size={48} className="text-shell-text-tertiary" />
-              <p className="text-sm text-shell-text-tertiary">Select a note or create a new one</p>
-              <button
-                onClick={createNote}
-                className="px-4 py-2 rounded-lg bg-accent/15 text-accent text-sm hover:bg-accent/25 transition-colors"
-              >
-                New Note
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
+    <div ref={root} className="flex h-full min-h-0 overflow-hidden bg-shell-bg text-shell-text">
+      {sidebarOpen && side}
+      {editorPane}
+      {deleteDialog}
     </div>
   );
 }
