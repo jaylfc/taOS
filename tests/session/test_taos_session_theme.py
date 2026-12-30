@@ -1,4 +1,4 @@
-"""taos-session: theme lookup, whole-or-nothing apply, and the keyboard opt-in.
+"""taos-kiosk-settings: theme lookup, whole-or-nothing apply, and the keyboard opt-in.
 
 A theme package that lists a variant but lacks one of its files must never be
 half applied: the fallback (taos-default dark) is applied whole, the state file
@@ -14,7 +14,7 @@ import subprocess
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "session" / "bin" / "taos-session"
+SCRIPT = ROOT / "session" / "bin" / "taos-kiosk-settings"
 DEFAULT_PKG = ROOT / "session" / "themes"
 
 

@@ -8,20 +8,17 @@ enrollment and the safe-range listener.
 
 from __future__ import annotations
 
+import json
+
+import httpx
+
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from tinyagentos.worker import join_in_place as jip
 from tinyagentos.worker.pairing import save_signing_key
-
-
-def _run_main(argv):
-    import sys
-    from tinyagentos.worker import __main__ as wmain
-
-    with patch.object(sys, "argv", ["tinyagentos.worker", *argv]):
-        wmain.main()
+from tinyagentos.worker.node_signin import RELEASE_PATH
 
 
 # ======================================================================
@@ -59,16 +56,20 @@ def test_pair_only_pairs_then_exits_without_registering(tmp_path, monkeypatch):
 
 
 def test_pair_only_already_paired_exits_at_once(tmp_path, monkeypatch):
-    """A signing key already in the state dir: exit 0 with no round-trip."""
+    """A signing key already in the state dir: one probe, accepted -> exit 0, no pairing."""
     monkeypatch.setenv("TAOS_WORKER_STATE_DIR", str(tmp_path))
     save_signing_key(tmp_path, b"\x77" * 32)
 
     async def never(*a, **k):
         raise AssertionError("must not poll when already paired")
 
+    fake = _FakeClient(lambda url, content, headers: _Resp(200, {"ok": True, "released": 0}))
     with patch.object(jip, "run_manual_pairing", never), \
-         patch.object(jip, "_lan_ip_for", lambda url: "10.0.0.5"):
+         patch.object(jip, "_lan_ip_for", lambda url: "10.0.0.5"), \
+         patch("httpx.AsyncClient", return_value=fake):
         _run_main(["http://pi:6969", "--name", "box", "--pair-only"])
+    assert len(fake.calls) == 1
+    assert fake.calls[0]["url"].endswith(RELEASE_PATH)
 
 
 @pytest.mark.asyncio
@@ -212,3 +213,190 @@ def test_pair_only_real_run_with_key_makes_no_http_call_and_no_pin(tmp_path, mon
     # No PIN / manual-pairing instructions were printed (the key short-circuits
     # the flow before _print_manual_instructions).
     assert "PIN" not in captured.out, f"a PIN was printed:\n{captured.out}"
+
+class _Resp:
+    def __init__(self, status_code, body, text=""):
+        self.status_code = status_code
+        self._body = body
+        self.text = text or json.dumps(body)
+
+    def json(self):
+        return self._body
+
+
+class _FakeClient:
+    def __init__(self, responder):
+        self._responder = responder
+        self.calls = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def post(self, url, content=None, headers=None):
+        self.calls.append({"url": url, "content": content, "headers": headers})
+        return self._responder(url, content, headers)
+
+
+@pytest.mark.asyncio
+async def test_pair_only_existing_key_accepted_makes_one_probe_no_pairing(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAOS_WORKER_STATE_DIR", str(tmp_path))
+    key = b"\x77" * 32
+    save_signing_key(tmp_path, key)
+    fake = _FakeClient(lambda url, content, headers: _Resp(200, {"ok": True, "released": 0}))
+
+    with patch.object(jip, "_lan_ip_for", lambda url: "10.0.0.5"):
+        with patch("httpx.AsyncClient", return_value=fake):
+            with patch.object(jip, "run_manual_pairing", AsyncMock(side_effect=AssertionError("no pairing"))):
+                result = await jip.run_pair_only("http://pi:6969", "box", tmp_path, probe_existing=True)
+
+    assert result["status"] == "paired"
+    assert result["signing_key"] == key
+    assert len(fake.calls) == 1
+    assert fake.calls[0]["url"] == "http://pi:6969" + RELEASE_PATH
+    sent = json.loads(fake.calls[0]["content"])
+    assert sent["local_uid"] == 0
+    assert sent["kind"] == "desktop"
+    assert "nonce" in sent
+
+
+@pytest.mark.asyncio
+async def test_pair_only_refused_key_hub_code_field_starts_new_pairing(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAOS_WORKER_STATE_DIR", str(tmp_path))
+    old_key = b"\x01" * 32
+    new_key = b"\x02" * 32
+    save_signing_key(tmp_path, old_key)
+    fake = _FakeClient(lambda url, content, headers: _Resp(401, {"error": "Signature verification failed", "code": "bad_signature"}))
+
+    async def fake_pair(client, controller_url, name, url, state_dir, **kw):
+        save_signing_key(state_dir, new_key)
+        return new_key
+
+    with patch.object(jip, "_lan_ip_for", lambda url: "10.0.0.5"):
+        with patch("httpx.AsyncClient", return_value=fake):
+            with patch.object(jip, "run_manual_pairing", fake_pair):
+                result = await jip.run_pair_only("http://pi:6969", "box", tmp_path, probe_existing=True)
+
+    assert result["status"] == "paired"
+    assert result["signing_key"] == new_key
+    assert result["repaired"] is True
+
+
+@pytest.mark.asyncio
+async def test_pair_only_stale_timestamp_hub_code_field_exits_no_pairing(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAOS_WORKER_STATE_DIR", str(tmp_path))
+    old_key = b"\x01" * 32
+    save_signing_key(tmp_path, old_key)
+    fake = _FakeClient(lambda url, content, headers: _Resp(401, {"error": "Timestamp too far from server time", "code": "stale_timestamp"}))
+
+    with patch.object(jip, "_lan_ip_for", lambda url: "10.0.0.5"):
+        with patch("httpx.AsyncClient", return_value=fake):
+            with patch.object(jip, "run_manual_pairing", AsyncMock(side_effect=AssertionError("no pairing"))):
+                with pytest.raises(RuntimeError) as e:
+                    await jip.run_pair_only("http://pi:6969", "box", tmp_path, probe_existing=True)
+    assert "stale_timestamp" in str(e.value) or "Timestamp" in str(e.value)
+    assert (tmp_path / "signing_key").read_bytes() == old_key
+
+
+@pytest.mark.asyncio
+async def test_pair_only_refused_key_starts_new_pairing_and_replaces_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAOS_WORKER_STATE_DIR", str(tmp_path))
+    old_key = b"\x01" * 32
+    new_key = b"\x02" * 32
+    save_signing_key(tmp_path, old_key)
+    fake = _FakeClient(lambda url, content, headers: _Resp(401, {"error": "This worker is not paired", "code": "worker_not_paired"}))
+
+    async def fake_pair(client, controller_url, name, url, state_dir, **kw):
+        assert kw.get("force_new") is True
+        # old key must still be on disk until success
+        assert state_dir.joinpath("signing_key").read_bytes() == old_key
+        save_signing_key(state_dir, new_key)
+        return new_key
+
+    with patch.object(jip, "_lan_ip_for", lambda url: "10.0.0.5"):
+        with patch("httpx.AsyncClient", return_value=fake):
+            with patch.object(jip, "run_manual_pairing", fake_pair):
+                result = await jip.run_pair_only("http://pi:6969", "box", tmp_path, probe_existing=True)
+
+    assert result["status"] == "paired"
+    assert result["signing_key"] == new_key
+    assert result["repaired"] is True
+    assert (tmp_path / "signing_key").read_bytes() == new_key
+    assert len(fake.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_pair_only_refused_key_timeout_keeps_old_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAOS_WORKER_STATE_DIR", str(tmp_path))
+    old_key = b"\x03" * 32
+    save_signing_key(tmp_path, old_key)
+    fake = _FakeClient(lambda url, content, headers: _Resp(401, {"error": "bad_signature"}))
+
+    async def fake_pair(*a, **k):
+        raise TimeoutError("timed out")
+
+    with patch.object(jip, "_lan_ip_for", lambda url: "10.0.0.5"):
+        with patch("httpx.AsyncClient", return_value=fake):
+            with patch.object(jip, "run_manual_pairing", fake_pair):
+                with pytest.raises(TimeoutError):
+                    await jip.run_pair_only("http://pi:6969", "box", tmp_path, probe_existing=True)
+
+    assert (tmp_path / "signing_key").read_bytes() == old_key
+
+
+@pytest.mark.asyncio
+async def test_pair_only_hub_unreachable_exits_with_reason_no_pairing(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAOS_WORKER_STATE_DIR", str(tmp_path))
+    old_key = b"\x04" * 32
+    save_signing_key(tmp_path, old_key)
+
+    def boom(*a, **k):
+        raise httpx.ConnectError("no route")
+
+    fake = _FakeClient(boom)
+
+    with patch.object(jip, "_lan_ip_for", lambda url: "10.0.0.5"):
+        with patch("httpx.AsyncClient", return_value=fake):
+            with patch.object(jip, "run_manual_pairing", AsyncMock(side_effect=AssertionError("no pairing"))):
+                with pytest.raises(RuntimeError) as e:
+                    await jip.run_pair_only("http://pi:6969", "box", tmp_path, probe_existing=True)
+    assert "hub not reachable" in str(e.value)
+    assert (tmp_path / "signing_key").read_bytes() == old_key
+
+
+@pytest.mark.asyncio
+async def test_pair_only_clock_error_exits_with_reason_no_pairing(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAOS_WORKER_STATE_DIR", str(tmp_path))
+    old_key = b"\x05" * 32
+    save_signing_key(tmp_path, old_key)
+    fake = _FakeClient(lambda url, content, headers: _Resp(401, {"error": "stale_timestamp"}))
+
+    with patch.object(jip, "_lan_ip_for", lambda url: "10.0.0.5"):
+        with patch("httpx.AsyncClient", return_value=fake):
+            with patch.object(jip, "run_manual_pairing", AsyncMock(side_effect=AssertionError("no pairing"))):
+                with pytest.raises(RuntimeError) as e:
+                    await jip.run_pair_only("http://pi:6969", "box", tmp_path, probe_existing=True)
+    assert "stale_timestamp" in str(e.value).lower() or "remote_unavailable" in str(e.value).lower()
+    assert (tmp_path / "signing_key").read_bytes() == old_key
+
+
+@pytest.mark.asyncio
+async def test_a_forced_pairing_that_runs_out_of_time_names_a_command_that_works(tmp_path):
+    """``pair --manual`` would find the refused key and say "paired"."""
+    from tinyagentos.worker.pairing import run_manual_pairing
+
+    save_signing_key(tmp_path, b"\x04" * 32)
+
+    async def text(**kw):
+        with pytest.raises(TimeoutError) as err:
+            await run_manual_pairing(None, "http://pi:6969/", "box", "http://10.0.0.5", tmp_path,
+                                     timeout=0, print_fn=lambda *a, **k: None, **kw)
+        return str(err.value)
+
+    forced = await text(force_new=True)
+    assert "tinyagentos.worker http://pi:6969 --name box --pair-only" in forced
+    assert "--manual" not in forced
+    (tmp_path / "signing_key").unlink()
+    assert "tinyagentos.worker.pair http://pi:6969 --name box --manual" in await text()

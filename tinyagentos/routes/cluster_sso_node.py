@@ -25,6 +25,7 @@ import re
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from tinyagentos.auth_sessions import end_sessions
 from tinyagentos.cluster.identity import node_did_for
 from tinyagentos.routes.auth import _require_admin
 from tinyagentos.cluster.worker_auth import _HMACError, require_worker_hmac
@@ -159,9 +160,14 @@ async def _resolve_link(request: Request, sso, node_did: str, name: str, fp: str
         await sso.set_link_request_status(node_did=node_did, local_uid=uid, status="denied")
         await _audit(sso, node_did, "refused", user_id=req["user_id"], code="approval_denied")
         return _err("approval_denied", 403, "the owner said no")
-    await sso.set_node_link(node_did=node_did, local_uid=uid, user_id=req["user_id"])
-    await sso.approve_device(user_id=req["user_id"], node_did=node_did)  # the addressee's own opt-in
-    await sso.drop_link_request(node_did=node_did, local_uid=uid)
+    # The addressee's own opt-in, and the link.
+    if not await sso.accept_link_request(node_did=node_did, local_uid=uid, user_id=req["user_id"],
+                                         decision_id=req["decision_id"]):
+        # Another sign-in of the same account accepted it first, or it was removed.
+        if await sso.get_node_link(node_did=node_did, local_uid=uid) == req["user_id"]:
+            return req["user_id"]
+        await _audit(sso, node_did, "refused", user_id=req["user_id"], code="removed")
+        return _err("removed", 403, "this device was removed")
     await _audit(sso, node_did, "linked", user_id=req["user_id"])
     return req["user_id"]
 
@@ -188,11 +194,18 @@ async def node_issue(request: Request):
     if not await sso.is_device_approved(user_id=user_id, node_did=node_did):
         await _audit(sso, node_did, "refused", user_id=user_id, code="not_opted_in")
         return _err("not_opted_in", 403, "sign-in from this computer is off for this person")
-    for old in await sso.live_tokens(node_did=node_did, user_id=user_id, kind=kind):
-        auth.revoke_session(old)
-    token = auth.create_session(user_id=user_id, long_lived=False, user_agent=NODE_USER_AGENT)
-    await sso.record_issue(token=token, node_did=node_did, user_id=user_id,
-                           username=user["username"], kind=kind)
+    async with sso.issue_lock:
+        await end_sessions(auth, await sso.live_tokens(node_did=node_did, user_id=user_id, kind=kind))
+        token = auth.create_session(user_id=user_id, long_lived=False, user_agent=NODE_USER_AGENT)
+        await sso.record_issue(token=token, node_did=node_did, user_id=user_id,
+                               username=user["username"], kind=kind)
+    # A removal that landed while we were issuing must end this session too:
+    # approval and link are gone, so node-issue refuses.
+    if not await sso.is_device_approved(user_id=user_id, node_did=node_did):
+        await end_sessions(auth, [token])
+        await sso.mark_revoked([token])
+        await _audit(sso, node_did, "refused", user_id=user_id, code="removed")
+        return _err("removed", 403, "this device was removed")
     await _audit(sso, node_did, "issued", user_id=user_id)
     return {
         "session": token,
@@ -214,8 +227,7 @@ async def node_release(request: Request):
     if user_id is None:
         return {"ok": True, "released": 0}
     tokens = await sso.live_tokens(node_did=node_did, user_id=user_id, kind=body.get("kind", "desktop"))
-    for token in tokens:
-        auth.revoke_session(token)
+    await end_sessions(auth, tokens)
     await sso.mark_revoked(tokens)
     return {"ok": True, "released": len(tokens)}
 
@@ -258,11 +270,13 @@ async def revoke_worker_sessions(app, name: str) -> None:
     if sso is None or auth is None or getattr(sso, "_db", None) is None:
         return
     prefix = f"worker:{name}:"
-    tokens = await sso.live_tokens_by_node_prefix(prefix)
-    for token in tokens:
-        auth.revoke_session(token)
-    await sso.mark_revoked(tokens)
-    await sso.forget_node_prefix(prefix)
+    # Before and after the links go: a sign-in under way may add one in between.
+    for forget in (True, False):
+        tokens = await sso.live_tokens_by_node_prefix(prefix)
+        await end_sessions(auth, tokens)
+        await sso.mark_revoked(tokens)
+        if forget:
+            await sso.forget_node_prefix(prefix)
 
 
 async def worker_node_is_linked_to(app, node_did: str, user_id: str) -> bool:

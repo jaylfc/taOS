@@ -48,6 +48,7 @@ from tinyagentos.worker.pairing import (
     run_manual_pairing,
     sign_request_headers,
 )
+from tinyagentos.worker.key_probe import mark_key_accepted, probe_existing_key
 
 logger = logging.getLogger(__name__)
 
@@ -72,16 +73,38 @@ async def pair_join_controller(
     poll_interval: float = 3.0,
     timeout: float = 600.0,
     print_fn=print,
+    probe_existing: bool = False,
 ) -> dict:
     """Pair this machine with the controller over the manual-PIN flow.
 
-    Returns ``{"status": "paired", "signing_key": key}``. The signing key is
-    persisted in ``state_dir`` (0600) by ``run_manual_pairing``; a key already
+    Returns {"status": "paired", "signing_key": key}. The signing key is
+    persisted in state_dir (0600) by run_manual_pairing; a key already
     present means this machine paired before and no round-trip runs.
+    With *probe_existing* one signed request checks an existing key first.
     """
     existing = load_signing_key(state_dir)
     if existing is not None:
-        return {"status": "paired", "signing_key": existing}
+        if not probe_existing:
+            return {"status": "paired", "signing_key": existing}
+        probe = await probe_existing_key(client, controller_url, name, existing)
+        if probe["status"] == "accepted":
+            mark_key_accepted(state_dir, print_fn)
+            return {"status": "paired", "signing_key": existing}
+        if probe["status"] == "refused":
+            print_fn("This device is no longer known by the hub. Starting pairing again.")
+            key = await run_manual_pairing(
+                client,
+                controller_url,
+                name,
+                worker_url,
+                state_dir,
+                poll_interval=poll_interval,
+                timeout=timeout,
+                print_fn=print_fn,
+                force_new=True,
+            )
+            return {"status": "paired", "signing_key": key, "repaired": True}
+        raise RuntimeError(probe.get("error") or "hub not reachable")
 
     key = await run_manual_pairing(
         client,
@@ -435,11 +458,14 @@ async def run_pair_only(
     state_dir: Path | None = None,
     *,
     advertise_ip: str | None = None,
+    probe_existing: bool = False,
 ) -> dict:
     """Pair this machine in the foreground and return; never registers.
 
     The installer runs this before the service starts so the PIN shows on its
-    terminal. Already paired (a signing key in the state dir) returns at once.
+    terminal. If a key exists, one signed request checks whether the hub still
+    accepts it. A refused key starts a new pairing; a hub or clock error exits
+    with the reason and no new pairing.
     """
     import httpx
 
@@ -451,6 +477,7 @@ async def run_pair_only(
     async with httpx.AsyncClient(timeout=15) as client:
         result = await pair_join_controller(
             client, controller_url, name, f"http://{advertise_ip}", state_dir,
+            probe_existing=probe_existing,
         )
     print(f"[join] paired as '{name}' -> {controller_url}")
     # Flush before returning so the pairing output (PIN + result) reaches a

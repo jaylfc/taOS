@@ -1,0 +1,331 @@
+import asyncio
+import stat
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
+
+from tinyagentos import memory_update
+from tinyagentos.routes import settings as settings_mod
+
+
+def _git(cwd: Path, *args: str) -> str:
+    r = subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *args],
+        cwd=cwd, capture_output=True, text=True, check=True,
+    )
+    return r.stdout.strip()
+
+
+def _init_repo(path: Path) -> str:
+    path.mkdir(parents=True, exist_ok=True)
+    _git(path, "init", "-q", "-b", "master")
+    (path / "pyproject.toml").write_text('[project]\nname = "taosmd"\nversion = "0.0.1"\n')
+    pkg = path / "src" / "taosmd"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("__version__='0.0.1'\n")
+    _git(path, "add", ".")
+    _git(path, "commit", "-q", "-m", "init")
+    return _git(path, "rev-parse", "HEAD")
+
+
+def _clone(origin: Path, dest: Path) -> Path:
+    subprocess.run(["git", "clone", "-q", str(origin), str(dest)], check=True, capture_output=True)
+    return dest
+
+
+def _client(handler):
+    return httpx.AsyncClient(transport=httpx.MockTransport(lambda req: handler(str(req.url))))
+
+
+class _Notes:
+    def __init__(self):
+        self.items = []
+
+    async def add(self, **kw):
+        self.items.append(kw)
+
+    async def archive_by_source_ref(self, source, ref):
+        self.items = [i for i in self.items if not (i.get("source") == source and (i.get("data") or {}).get("request_id") == ref)]
+        return 0
+
+
+def _write_exe(path: Path, content: str) -> Path:
+    path.write_text(content)
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return path
+
+
+@pytest.fixture(autouse=True)
+def _no_real_bus(monkeypatch):
+    monkeypatch.setattr(memory_update, "_announce_restart", AsyncMock(return_value=True))
+
+
+def _make_request(*, memory_url, taosmd_dir="", taosmd_restart_cmd="", handler=None, notifications=None):
+    config = SimpleNamespace(memory_url=memory_url, taosmd_dir=taosmd_dir, taosmd_restart_cmd=taosmd_restart_cmd)
+    http_client = _client(handler) if handler else None
+    state = SimpleNamespace(config=config, http_client=http_client, notifications=notifications or _Notes())
+    return SimpleNamespace(app=SimpleNamespace(state=state))
+
+
+def _health_handler(commit: str, *, fail_times: int = 0, a2a_fail: bool = False, commit_header: bool = True):
+    state = {"health": 0}
+
+    def handler(url: str):
+        if url.endswith("/health"):
+            state["health"] += 1
+            if state["health"] <= fail_times:
+                return httpx.Response(503, json={"status": "down"})
+            body = {"status": "ok", "capabilities": sorted(settings_mod.REQUIRED_TAOSMD_CAPABILITIES)}
+            if commit_header:
+                body["commit"] = commit
+            return httpx.Response(200, json=body)
+        if "/a2a/messages" in url:
+            if a2a_fail:
+                return httpx.Response(500, json={"error": "x"})
+            return httpx.Response(200, json={"messages": []})
+        return httpx.Response(404, json={})
+
+    return handler
+
+
+@pytest.mark.asyncio
+async def test_update_installs_restarts_and_verifies(tmp_path, monkeypatch):
+    origin = tmp_path / "origin"
+    _init_repo(origin)
+    checkout = _clone(origin, tmp_path / "checkout")
+    # add new commit to origin
+    (origin / "x.txt").write_text("new\n")
+    _git(origin, "add", "x.txt")
+    _git(origin, "commit", "-q", "-m", "new")
+    new = _git(origin, "rev-parse", "HEAD")
+
+    # fake python/pip recorder
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    py = _write_exe(bin_dir / "python3", f"#!/bin/sh\necho \"PY={bin_dir / 'python3'};$@\" >> {log}\nexit 0\n")
+    # restart command records
+    restart = _write_exe(bin_dir / "restart.sh", f"#!/bin/sh\necho restart >> {log}\nexit 0\n")
+
+    req = _make_request(memory_url="http://127.0.0.1:7900", taosmd_dir=str(checkout), taosmd_restart_cmd=str(restart),
+                        handler=_health_handler(new))
+    monkeypatch.setattr("tinyagentos.memory_health._VERIFY_DELAY", 0)
+    monkeypatch.setattr("tinyagentos.memory_health._VERIFY_TIMEOUT", 5)
+
+    # monkeypatch find_local to return our Found with python
+    found = memory_update.Found(folder=checkout, python=str(py), restart_argv=[str(restart)])
+    with patch.object(memory_update, "find_local", AsyncMock(return_value=found)):
+        report = await memory_update.update_local_taosmd(req)
+
+    assert report.get("updated") is True, report
+    assert _git(checkout, "rev-parse", "HEAD") == new
+    calls = log.read_text().splitlines()
+    # pip install then pip check then restart
+    pip_lines = [c for c in calls if " pip install " in f" {c} "]
+    check_lines = [c for c in calls if " pip check" in f" {c} "]
+    assert pip_lines and check_lines
+    assert pip_lines[0].startswith(f"PY={py};")
+    assert check_lines[0].startswith(f"PY={py};")
+    pip_idx = next(i for i, c in enumerate(calls) if " pip install " in f" {c} ")
+    # one check before the install (to compare with), one after it
+    check_idx = max(i for i, c in enumerate(calls) if " pip check" in f" {c} ")
+    restart_idx = next(i for i, c in enumerate(calls) if c.strip() == "restart")
+    assert pip_idx < check_idx < restart_idx
+
+
+@pytest.mark.asyncio
+async def test_pip_failure_rolls_back_no_restart(tmp_path, monkeypatch):
+    origin = tmp_path / "origin"
+    old = _init_repo(origin)
+    checkout = _clone(origin, tmp_path / "checkout")
+    (origin / "x.txt").write_text("new\n")
+    _git(origin, "add", "x.txt")
+    _git(origin, "commit", "-q", "-m", "new")
+    _git(origin, "rev-parse", "HEAD")
+
+    bin_dir = tmp_path / "bin"; bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    py = _write_exe(bin_dir / "python3", f"#!/bin/sh\necho \"$@\" >> {log}\nif echo \"$@\" | grep -q install && [ ! -e {bin_dir}/failed ]; then touch {bin_dir}/failed; exit 1; fi\nexit 0\n")
+    restart = _write_exe(bin_dir / "restart.sh", f"#!/bin/sh\necho restart >> {log}\nexit 0\n")
+    req = _make_request(memory_url="http://127.0.0.1:7900", taosmd_dir=str(checkout), taosmd_restart_cmd=str(restart),
+                        handler=_health_handler(old))
+    monkeypatch.setattr("tinyagentos.memory_health._VERIFY_DELAY", 0)
+    found = memory_update.Found(folder=checkout, python=str(py), restart_argv=[str(restart)])
+    with patch.object(memory_update, "find_local", AsyncMock(return_value=found)):
+        report = await memory_update.update_local_taosmd(req)
+
+    assert "error" in report
+    assert report.get("restored") is True
+    assert _git(checkout, "rev-parse", "HEAD") == old
+    calls = log.read_text().splitlines() if log.exists() else []
+    assert "restart" not in calls
+
+
+@pytest.mark.asyncio
+async def test_server_comes_back_old_commit_rolls_back_and_restarts_twice(tmp_path, monkeypatch):
+    origin = tmp_path / "origin"
+    old = _init_repo(origin)
+    checkout = _clone(origin, tmp_path / "checkout")
+    (origin / "x.txt").write_text("new\n")
+    _git(origin, "add", "x.txt")
+    _git(origin, "commit", "-q", "-m", "new")
+    _git(origin, "rev-parse", "HEAD")
+
+    bin_dir = tmp_path / "bin"; bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    py = _write_exe(bin_dir / "python3", "#!/bin/sh\nexit 0\n")
+    restart = _write_exe(bin_dir / "restart.sh", f"#!/bin/sh\necho restart >> {log}\nexit 0\n")
+    # handler always reports old commit
+    req = _make_request(memory_url="http://127.0.0.1:7900", taosmd_dir=str(checkout), taosmd_restart_cmd=str(restart),
+                        handler=_health_handler(old))
+    monkeypatch.setattr("tinyagentos.memory_health._VERIFY_DELAY", 0)
+    monkeypatch.setattr("tinyagentos.memory_health._VERIFY_TIMEOUT", 0.1)
+    found = memory_update.Found(folder=checkout, python=str(py), restart_argv=[str(restart)])
+    with patch.object(memory_update, "find_local", AsyncMock(return_value=found)):
+        report = await memory_update.update_local_taosmd(req)
+
+    assert "error" in report
+    assert report.get("restored") is True
+    assert _git(checkout, "rev-parse", "HEAD") == old
+    calls = log.read_text().splitlines()
+    assert calls.count("restart") == 2
+
+
+@pytest.mark.asyncio
+async def test_server_never_answers_rolls_back(tmp_path, monkeypatch):
+    origin = tmp_path / "origin"
+    old = _init_repo(origin)
+    checkout = _clone(origin, tmp_path / "checkout")
+    (origin / "x.txt").write_text("new\n")
+    _git(origin, "add", "x.txt")
+    _git(origin, "commit", "-q", "-m", "new")
+
+    bin_dir = tmp_path / "bin"; bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    py = _write_exe(bin_dir / "python3", "#!/bin/sh\nexit 0\n")
+    restart = _write_exe(bin_dir / "restart.sh", f"#!/bin/sh\necho restart >> {log}\nexit 0\n")
+
+    def handler(url):
+        if url.endswith("/health"):
+            raise httpx.ConnectError("nope")
+        return httpx.Response(500)
+
+    req = _make_request(memory_url="http://127.0.0.1:7900", taosmd_dir=str(checkout), taosmd_restart_cmd=str(restart), handler=handler)
+    monkeypatch.setattr("tinyagentos.memory_health._VERIFY_DELAY", 0)
+    monkeypatch.setattr("tinyagentos.memory_health._VERIFY_TIMEOUT", 0.2)
+    found = memory_update.Found(folder=checkout, python=str(py), restart_argv=[str(restart)])
+    with patch.object(memory_update, "find_local", AsyncMock(return_value=found)):
+        report = await memory_update.update_local_taosmd(req)
+    assert "error" in report
+    assert _git(checkout, "rev-parse", "HEAD") == old
+    assert report.get("restored") is False
+
+
+@pytest.mark.asyncio
+async def test_no_restart_right_notifies_and_changes_nothing(tmp_path, monkeypatch):
+    origin = tmp_path / "origin"
+    old = _init_repo(origin)
+    checkout = _clone(origin, tmp_path / "checkout")
+    notes = _Notes()
+    req = _make_request(memory_url="http://127.0.0.1:7900", taosmd_dir=str(checkout), taosmd_restart_cmd="echo x",
+                        handler=_health_handler(old), notifications=notes)
+    # find_local returns skip with notify
+    skip = memory_update.Skip("The memory service could not be restarted by taOS.", notify=True)
+    with patch.object(memory_update, "find_local", AsyncMock(return_value=skip)):
+        report = await memory_update.update_local_taosmd(req)
+    assert report["skipped"]
+    assert _git(checkout, "rev-parse", "HEAD") == old
+    assert len(notes.items) == 1
+    assert notes.items[0]["source"] == "system.memory-update"
+
+
+@pytest.mark.asyncio
+async def test_run_capture_default_timeout_is_600():
+    """Default timeout preserved at 600s."""
+    import inspect
+    from tinyagentos.run_command import run_capture
+    sig = inspect.signature(run_capture)
+    assert sig.parameters["timeout"].default == 600.0
+
+
+@pytest.mark.asyncio
+async def test_already_newest_no_restart(tmp_path, monkeypatch):
+    origin = tmp_path / "origin"
+    old = _init_repo(origin)
+    checkout = _clone(origin, tmp_path / "checkout")
+    bin_dir = tmp_path / "bin"; bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    restart = _write_exe(bin_dir / "restart.sh", f"#!/bin/sh\necho restart >> {log}\nexit 0\n")
+    req = _make_request(memory_url="http://127.0.0.1:7900", taosmd_dir=str(checkout), taosmd_restart_cmd=str(restart),
+                        handler=_health_handler(old))
+    found = memory_update.Found(folder=checkout, python=None, restart_argv=[str(restart)])
+    with patch.object(memory_update, "find_local", AsyncMock(return_value=found)):
+        report = await memory_update.update_local_taosmd(req)
+    assert report.get("updated") is False
+    assert report.get("current") is True
+    assert not log.exists()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_during_wait_rolls_back_then_raises(tmp_path, monkeypatch):
+    origin = tmp_path / "origin"
+    old = _init_repo(origin)
+    checkout = _clone(origin, tmp_path / "checkout")
+    (origin / "x.txt").write_text("new\n")
+    _git(origin, "add", "x.txt")
+    _git(origin, "commit", "-q", "-m", "new")
+
+    bin_dir = tmp_path / "bin"; bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    py = _write_exe(bin_dir / "python3", "#!/bin/sh\nexit 0\n")
+    restart = _write_exe(bin_dir / "restart.sh", f"#!/bin/sh\necho restart >> {log}\nexit 0\n")
+
+    async def slow_sleep(_):
+        raise asyncio.CancelledError()
+
+    req = _make_request(memory_url="http://127.0.0.1:7900", taosmd_dir=str(checkout), taosmd_restart_cmd=str(restart),
+                        handler=_health_handler("never-seen"))
+    monkeypatch.setattr("tinyagentos.memory_health._VERIFY_DELAY", 0.01)
+    monkeypatch.setattr("tinyagentos.memory_health._VERIFY_TIMEOUT", 0.1)
+    monkeypatch.setattr("tinyagentos.memory_health.asyncio.sleep", slow_sleep)
+    found = memory_update.Found(folder=checkout, python=str(py), restart_argv=[str(restart)])
+    with patch.object(memory_update, "find_local", AsyncMock(return_value=found)):
+        with pytest.raises(asyncio.CancelledError):
+            await memory_update.update_local_taosmd(req)
+    assert _git(checkout, "rev-parse", "HEAD") == old
+    # restarted once for new, once for rollback
+    calls = log.read_text().splitlines()
+    assert calls.count("restart") >= 1
+
+
+@pytest.mark.asyncio
+async def test_skip_other_machine_no_notification(tmp_path):
+    notes = _Notes()
+    req = _make_request(memory_url="http://10.0.0.5:7900", notifications=notes)
+    with patch.object(memory_update, "find_local", AsyncMock(return_value=memory_update.Skip("The memory service runs on another machine and is updated there.", notify=False))):
+        report = await memory_update.update_local_taosmd(req)
+    assert "skipped" in report
+    assert notes.items == []
+
+
+@pytest.mark.asyncio
+async def test_dirty_worktree_errors_without_changes(tmp_path, monkeypatch):
+    origin = tmp_path / "origin"
+    _init_repo(origin)
+    checkout = _clone(origin, tmp_path / "checkout")
+    # make dirty
+    (checkout / "dirty.txt").write_text("x")
+    _git(checkout, "add", "dirty.txt")
+    (checkout / "dirty.txt").write_text("changed")
+    # tracked dirty state
+    req = _make_request(memory_url="http://127.0.0.1:7900", taosmd_dir=str(checkout), taosmd_restart_cmd="echo x",
+                        handler=_health_handler("x"))
+    found = memory_update.Found(folder=checkout, python=None, restart_argv=["echo", "x"])
+    with patch.object(memory_update, "find_local", AsyncMock(return_value=found)):
+        report = await memory_update.update_local_taosmd(req)
+    assert "error" in report
+    assert "changed" in report["error"].lower() or "local" in report["error"].lower()

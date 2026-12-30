@@ -6,6 +6,7 @@ takes reports; the start-up adopts a saved plan and runs the loop.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 import uuid
@@ -121,6 +122,12 @@ class ClusterUpdates:
 
     async def memory_is_behind(self, target: str | None) -> bool:
         return await apply.memory_is_behind(self.app.state.config, target)
+
+    async def memory_left_out(self) -> None:
+        from tinyagentos import memory_update
+
+        with contextlib.suppress(Exception):   # a word to the owner, never a reason to stop
+            await memory_update.tell_when_left_out(self.app)
 
     async def controller_health(self, taosmd_target: str | None) -> str | None:
         return await apply.controller_health(self.app, taosmd_target)

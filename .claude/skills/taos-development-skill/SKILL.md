@@ -33,7 +33,7 @@ Procedures and architecture for contributing to
     migrations/                ← DB migrations
   desktop/                     ← React + TypeScript SPA (Vite)
   app-catalog/                 ← YAML app manifests + catalog.yaml
-  session/                     ← phone kiosk: taos-session, taos-kiosk-*, themes, install-session.sh
+  session/                     ← phone kiosk: taos-kiosk-settings, taos-kiosk-*, themes, install-session.sh
   tests/                       ← pytest suite (large; counts rot - trust the tree)
   docs/                        ← documentation; agent manual compiled from docs/agent-manual/
 ```
