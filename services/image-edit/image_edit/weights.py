@@ -57,6 +57,26 @@ LAMA = WeightsFile(
     license_class="permissive",
 )
 
+# U2-Net (background removal), part 3 of #4491. The trained weights are
+# the U-2-Net project's own release (the project's LICENSE is Apache-2.0,
+# re-checked on 2026-12-30); the ONNX artifact is the one the rembg
+# project distributes from its v0.0.0 release, the canonical ONNX form
+# of those weights. The URL pins that release tag and the sha256 below
+# is the contract: it was computed from the downloaded artifact on
+# 2026-12-30 and cross-checked against the md5 the ecosystem publishes
+# for this file (60024c5c889badc19c04ad937298a77b).
+U2NET = WeightsFile(
+    filename="u2net.onnx",
+    url=(
+        "https://github.com/danielgatis/rembg/releases/download/"
+        "v0.0.0/u2net.onnx"
+    ),
+    sha256="8d10d2f3bb75ae3b6d527c77944fc5e7dcd94b29809d47a739a7a728a912b491",
+    size=175_997_641,
+    license="Apache-2.0",
+    license_class="permissive",
+)
+
 _CHUNK = 1024 * 1024
 
 

@@ -10,7 +10,10 @@ It is built in parts:
   installs keep working throughout). The route's adapter also uprights
   a picture that carries an EXIF orientation before sending it, so the
   picture and the mask drawn on the rotated view agree in size.
-- Part 3: background removal and upscale endpoints.
+- **Part 3 (first PR):** the background-removal endpoint (U2-Net), and
+  idle unload: a model loaded on first use is dropped again after a
+  quiet period, so a small host does not hold every model's memory at
+  once. Upscale follows in the second part-3 PR.
 - Part 4: GPU support.
 
 ## API
@@ -20,6 +23,7 @@ A clean taOS shape — not IOPaint's internals:
 | Endpoint | What |
 |---|---|
 | `POST /v1/inpaint` | Erase the masked region. JSON body `{"image": <base64>, "mask": <base64>}` (a data-URI prefix is accepted); returns the result as PNG bytes at the input's dimensions. |
+| `POST /v1/remove-bg` | Remove the background. JSON body `{"image": <base64>}`; returns the picture as RGBA PNG bytes at the input's dimensions, the subject kept and the background transparent. Listed in `/v1/models` only when the U2-Net weights are on disk. |
 | `GET /health` | Liveness, plus device, thread count, and whether the weights are present / the model is loaded. |
 | `GET /v1/models` | The models this service can run: id, op, licence, licence class, device, loaded state. |
 
@@ -44,10 +48,34 @@ masked pixels only. The input's alpha channel (including palette
 transparency) is preserved end-to-end.
 
 All blocking work runs in a worker thread, off the event loop, so
-`/health` stays live during an erase. Erases are serialised: one
-inference at a time (each takes ~1.1 GB), with at most
+`/health` stays live during an erase. Inferences are serialised: one
+at a time (each takes ~1 GB), with at most
 `TAOS_IMAGE_EDIT_MAX_WAITING` requests waiting; further requests
 get a 503 asking the caller to try again shortly.
+
+## Background-removal engine
+
+U2-Net on ONNX Runtime, CPU execution provider only. The network is
+a fixed 320x320 saliency model: the engine resizes the picture,
+standardises it the way the model's reference pipeline does, runs
+the model and reads the first output as the subject map. The map
+becomes the result's alpha channel; the RGB channels are the
+input's, untouched. A picture that already carries transparency
+keeps it: the result alpha is the model's map multiplied by the
+input alpha, so removal never adds opacity the input did not have.
+
+The U2-Net weights are the U-2-Net project's own release
+(Apache-2.0), in the ONNX form the rembg project distributes from
+its v0.0.0 release (176 MB), pinned by URL + sha256 in
+`image_edit/weights.py` like the erase weights. The service lists
+the model in `/v1/models` only when the weights are really on disk;
+`python -m image_edit` fetches them in the background at startup
+(once per weights volume), and the endpoint still fetches them
+lazily if a request arrives first.
+
+Every model loads on first use and is unloaded again after
+`TAOS_IMAGE_EDIT_UNLOAD_AFTER_SECONDS` of quiet, so the service
+holds at most the models in active use.
 
 The pinned weights are `Carve/LaMa-ONNX` `lama_fp32.onnx`
 (208 MB, Apache-2.0 — licence re-checked on the model card when the
@@ -69,7 +97,8 @@ All settings come from the environment:
 | `TAOS_IMAGE_EDIT_THREADS` | half the logical CPUs, minimum 1 | ONNX Runtime `intra_op_num_threads`. On a one-CPU host the default is that single CPU. This caps the inference thread pool; it does not reserve CPU for other processes. |
 | `TAOS_IMAGE_EDIT_MAX_UPLOAD_MB` | 20 | Per-payload decoded byte limit for image and mask. |
 | `TAOS_IMAGE_EDIT_MAX_DIMENSION` | 8192 | Largest allowed image width/height in pixels. |
-| `TAOS_IMAGE_EDIT_MAX_WAITING` | 1 | Erase requests allowed to wait while one inference runs; further requests get a 503. |
+| `TAOS_IMAGE_EDIT_MAX_WAITING` | 1 | Requests allowed to wait while one inference runs; further requests get a 503. |
+| `TAOS_IMAGE_EDIT_UNLOAD_AFTER_SECONDS` | 300 | Quiet period after which a loaded model is unloaded, giving its memory back. `0` keeps models loaded. |
 | `TAOS_IMAGE_EDIT_HOST` | `127.0.0.1` | Bind host for `python -m image_edit`. Loopback only: any non-loopback address is refused, because the service has no login — unless the flag below says this bind is the service's own container. |
 | `TAOS_IMAGE_EDIT_ALLOW_NON_LOOPBACK` | unset | Set to `1` only by the service's container (its Dockerfile), where the service binds `0.0.0.0` so the published port can reach it and the installer publishes that port on the host's loopback only. Never set it for a direct run. |
 | `TAOS_IMAGE_EDIT_PORT` | `30910` | Bind port for `python -m image_edit` (taOS range 30000-32767). |
@@ -98,7 +127,8 @@ python3 -m venv .venv
 ## Tests
 
 The test suite lives with the main repo tests
-(`tests/test_image_edit_service.py`) and drives this service through
+(`tests/test_image_edit_service.py`, with the part-3 tests in
+`tests/test_image_edit_part3.py`) and drives this service through
 its real FastAPI app with a fake ONNX session, so CI needs no model
-download. One real-model test in the same file is opt-in
-(`TAOS_IMAGE_EDIT_REAL_MODEL=1`) and is skipped in CI.
+download. The real-model tests in those files are opt-in
+(`TAOS_IMAGE_EDIT_REAL_MODEL=1`) and are skipped in CI.

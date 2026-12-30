@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
@@ -48,7 +49,7 @@ class Session(Protocol):
     uses, so tests can substitute a fake without onnxruntime.
     """
 
-    input_names: tuple[str, str]
+    input_names: tuple[str, ...]
 
     def run(self, feeds: dict[str, np.ndarray]) -> list[np.ndarray]:
         ...
@@ -74,27 +75,39 @@ class _OrtSession:
         return self._session.run(None, feeds)
 
 
-def build_engine(settings: Settings) -> "LamaEngine":
-    """The production engine: verified weights + a real ONNX session."""
+class LazySession:
+    """A lazily loaded session that gives its memory back when idle.
 
-    def factory() -> Session:
-        path = weights_mod.ensure_weights(settings)
-        return _OrtSession(path, settings.threads)
+    Every engine holds its session through one of these (part 3 of
+    #4491): the session is created on first use, and once it has been
+    idle for ``unload_after_seconds`` the holder drops it, so a small
+    host does not hold every model's memory at once. Dropping is only
+    dropping the holder's reference -- a request already running keeps
+    its own reference and finishes normally. A non-positive idle
+    period disables unloading.
+    """
 
-    return LamaEngine(session_factory=factory)
-
-
-class LamaEngine:
-    def __init__(self, session_factory: Callable[[], Session]):
+    def __init__(
+        self,
+        session_factory: Callable[[], Session],
+        *,
+        model_label: str,
+        unload_after_seconds: float = 0,
+        clock: Callable[[], float] = time.monotonic,
+    ):
         self._session_factory = session_factory
+        self._model_label = model_label
+        self._unload_after_seconds = float(unload_after_seconds)
+        self._clock = clock
         self._session: Session | None = None
         self._lock = threading.Lock()
+        self._last_used = 0.0
 
     @property
     def loaded(self) -> bool:
         return self._session is not None
 
-    def _load_session(self) -> Session:
+    def get(self) -> Session:
         if self._session is None:
             with self._lock:
                 if self._session is None:
@@ -103,8 +116,64 @@ class LamaEngine:
                     except EngineError:
                         raise
                     except Exception as exc:
-                        raise EngineError(f"could not load the LaMa model: {exc}") from exc
+                        raise EngineError(
+                            f"could not load the {self._model_label} model: {exc}"
+                        ) from exc
+        self._last_used = self._clock()
         return self._session
+
+    def unload_if_idle(self) -> bool:
+        """Drop the session if it has been idle past the configured
+        period. Returns True when a session was dropped."""
+        if self._session is None or self._unload_after_seconds <= 0:
+            return False
+        if self._clock() - self._last_used < self._unload_after_seconds:
+            return False
+        with self._lock:
+            if self._session is None:
+                return False
+            if self._clock() - self._last_used < self._unload_after_seconds:
+                return False
+            self._session = None
+            return True
+
+
+def build_engine(settings: Settings) -> "LamaEngine":
+    """The production engine: verified weights + a real ONNX session."""
+
+    def factory() -> Session:
+        path = weights_mod.ensure_weights(settings)
+        return _OrtSession(path, settings.threads)
+
+    return LamaEngine(
+        session_factory=factory, unload_after_seconds=settings.unload_after_seconds
+    )
+
+
+class LamaEngine:
+    def __init__(
+        self,
+        session_factory: Callable[[], Session],
+        *,
+        unload_after_seconds: float = 0,
+        clock: Callable[[], float] = time.monotonic,
+    ):
+        self._sessions = LazySession(
+            session_factory,
+            model_label="LaMa",
+            unload_after_seconds=unload_after_seconds,
+            clock=clock,
+        )
+
+    @property
+    def loaded(self) -> bool:
+        return self._sessions.loaded
+
+    def unload_if_idle(self) -> bool:
+        return self._sessions.unload_if_idle()
+
+    def _load_session(self) -> Session:
+        return self._sessions.get()
 
     def inpaint(self, image: np.ndarray, mask: np.ndarray) -> np.ndarray:
         """Erase the masked region of an RGB image.
