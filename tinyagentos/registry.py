@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from pydantic_core import PydanticCustomError
 
 from tinyagentos.agent_permissions import AgentPermissions
+from tinyagentos.fast_yaml import load_yaml
 from tinyagentos.store_rows import shown_name
 
 logger = logging.getLogger(__name__)
@@ -170,7 +171,7 @@ class AppManifest(BaseModel):
     @classmethod
     def from_file(cls, path: Path) -> AppManifest:
         try:
-            data = yaml.safe_load(path.read_text())
+            data = load_yaml(path.read_text())
         except yaml.YAMLError as exc:
             raise ValidationError.from_exception_data(
                 title=cls.__name__,
@@ -332,7 +333,7 @@ class AppRegistry:
                 if not manifest.exists():
                     continue
                 try:
-                    raw_dict = yaml.safe_load(manifest.read_text())
+                    raw_dict = load_yaml(manifest.read_text())
                 except yaml.YAMLError as exc:
                     logger.warning(
                         "skipping manifest %s: unparseable YAML (%s)",
@@ -465,7 +466,7 @@ class AppRegistry:
         if not manifest_path.exists():
             return False
         try:
-            on_disk = yaml.safe_load(manifest_path.read_text())
+            on_disk = load_yaml(manifest_path.read_text())
         except (yaml.YAMLError, OSError):
             return False
         from tinyagentos.store_signing import verify_manifest_signature

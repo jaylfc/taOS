@@ -13,6 +13,7 @@ from slugify import slugify
 
 from tinyagentos.agent_names import names_held_by_archive
 from tinyagentos.atomic_io import atomic_write_text
+from tinyagentos.fast_yaml import load_yaml
 from tinyagentos.providers import ALL_TYPES as VALID_BACKEND_TYPES
 
 log = logging.getLogger(__name__)
@@ -485,7 +486,7 @@ def auto_register_from_manifest(
     is **skipped** rather than registered. Stops e.g. rk-llama.cpp from
     auto-registering on x86 hardware.
     """
-    data = yaml.safe_load(manifest_path.read_text())
+    data = load_yaml(manifest_path.read_text())
     lifecycle = data.get("lifecycle", {})
 
     # Resolve backend_type and default_url: for catalog manifests (type: service)
