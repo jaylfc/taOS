@@ -14,6 +14,9 @@ describe("findAgentDm", () => {
     ];
     expect(findAgentDm(channels, "sage")?.id).toBe("d");
     expect(findAgentDm(channels.slice(0, 3), "sage")).toBeUndefined();
+    const old = { id: "old", type: "dm", members: ["user", "sage"], settings: { archived: true } };
+    expect(findAgentDm([old], "sage")).toBeUndefined();
+    expect(findAgentDm([old, ...channels], "sage")?.id).toBe("d");
   });
 });
 

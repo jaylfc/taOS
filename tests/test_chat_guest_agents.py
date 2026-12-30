@@ -165,3 +165,30 @@ class TestListAgentsGuests:
         assert "model" not in guest and "llm_key" not in guest
         cfg = next(a for a in data if a["name"] == "dup")
         assert "guest" not in cfg
+
+
+# -- the clean-up of chats without an agent ------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_clean_up_keeps_the_chat_of_a_guest_only_while_it_is_one(client, stores):
+    await _register(stores, "visitor")
+    await _register(stores, "gone", expires_at=(datetime.now(timezone.utc) - timedelta(days=1)).isoformat())
+    chats = {}
+    for name in ("visitor", "gone"):
+        chats[name] = (await stores.chat_channels.create_channel(
+            name=name, type="dm", created_by="user", members=["user", name]))["id"]
+    resp = await client.post("/api/agents/reconcile-orphan-channels")
+    assert resp.status_code == 200, resp.text
+    assert [c["channel_id"] for c in resp.json()["archived"]] == [chats["gone"]]
+    assert not (await stores.chat_channels.get_channel(chats["visitor"]))["settings"].get("archived")
+
+
+@pytest.mark.asyncio
+async def test_guests_that_cannot_be_read_are_not_taken_for_none(stores, monkeypatch):
+    from tinyagentos.chat.guest_agents import guest_slugs
+
+    monkeypatch.setattr(stores.agent_registry, "list_all", AsyncMock(side_effect=RuntimeError("busy")))
+    with pytest.raises(RuntimeError):
+        await guest_slugs(stores)
+    assert await list_guests(stores) == []
