@@ -69,7 +69,7 @@ int main(int argc, char **argv) {
                "keys: position (bottom|left|right) attached autohide size (20..64, small, medium, large)\n"
                "      magnify (true|false|0..100) hideInTiling outputs (primary|all)\n"
                "      gap (0..24|default) zoneStyle (theme|pills|dividers|gaps) limitsStyle (rings|numbers|names)\n"
-               "      previews (true|false) previewDelay (0..2000 ms)\n"
+               "      previews (true|false) previewPictures (true|false) previewDelay (0..2000 ms)\n"
                "The setting is ~/.config/taos/dock.json; a running dock follows changes at once.\n");
         return 0;
     }

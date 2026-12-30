@@ -345,6 +345,19 @@ target_compile_definitions(test_dockpreviews PRIVATE TAOS_DOCK_FIXTURES="${CMAKE
 add_test(NAME test_dockpreviews COMMAND test_dockpreviews)
 set_tests_properties(test_dockpreviews PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C.UTF-8" TIMEOUT 150)
 
+# What the owner allows the pictures: only while the panel is open, in memory only, never locked, never a window that
+# forbids it. The same rig as test_dockpreviews.
+qt_add_executable(test_dockpreviewslimits tests/test_dockpreviewslimits.cpp tests/dockpreviews_fakes.h tests/fakescreensaver.h
+    src/windowpreviews_surface.cpp src/windowpreviews_surface.h)
+qt_add_resources(test_dockpreviewslimits dockpreviewslimits_resources PREFIX /taos/dock BASE ${CMAKE_CURRENT_SOURCE_DIR}
+    FILES qml/WindowPreviews.qml qml/DockGlass.qml)
+target_link_libraries(test_dockpreviewslimits PRIVATE taosdock_core taosbar_core LayerShellQt::Interface Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)
+target_include_directories(test_dockpreviewslimits PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../bar/tests)
+target_compile_definitions(test_dockpreviewslimits PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+    TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_DOCK_ICONS="${CMAKE_CURRENT_SOURCE_DIR}/../../apps/icons" TAOS_DBUS_DAEMON="dbus-daemon")
+add_test(NAME test_dockpreviewslimits COMMAND test_dockpreviewslimits)
+set_tests_properties(test_dockpreviewslimits PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C.UTF-8" TIMEOUT 150)
+
 # The agents panel on the drawn dock: a fake controller (the Agents app's own), a fake taos-window and lock screen.
 # The AI limits panel stands on the same rig, with the limits tests' own fake controller.
 foreach(_t test_dockagents test_dockailimitspanel)

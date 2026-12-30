@@ -5,7 +5,7 @@
 - Settings > Dock has a switch and a delay for previews; the same from a terminal or an agent with `taos-dock set previews true|false` and `taos-dock set previewDelay 0..2000`. Agents act on windows with `taos-window focus` and `close`.
 - `taos-window list --json` now also gives each window's `uuid` and `no_capture`.
 
-- Known limitation: the cards show the app's icon instead of a picture of the window. KWin only gives pictures to programs it has been told to allow, and that permission for the dock is not part of this change. The sway session shows no previews, because its lock state cannot be read.
+- Known limitation: the sway session shows no previews, because its lock state cannot be read.
 
 ### Security and privacy
 

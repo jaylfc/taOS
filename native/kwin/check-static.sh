@@ -73,7 +73,7 @@ is_declared_dep() { # PATH: true when PATH is in the declared distribution depen
 }
 is_installed_piece() { # PATH: true when the installer itself puts PATH there
     case $1 in /opt/taos/shell/bin/*) ;; *) return 1 ;; esac
-    grep -qE "^(inner_)?pieces=\".*\b${1##*/}\b" "$installer" 2>/dev/null
+    grep -qE "^(pieces|inner_pieces)=\"([^\"]* )?${1##*/}( [^\"]*)?\"" "$installer" 2>/dev/null
 }
 for f in $(grep -rlE '^X-KDE-(Wayland-Interfaces|DBUS-Restricted-Interfaces)=' "$tree" --include='*.desktop' 2>/dev/null); do
     for exe in $(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$f" | sort -u); do

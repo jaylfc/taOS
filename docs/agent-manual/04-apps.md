@@ -31,6 +31,7 @@ On the native desktop, resting the pointer on a running app in the dock shows it
 from the keyboard it is Super+D, the app, then the arrow away from the screen edge. To do the same without the panel:
 `taos-window list --json`, `taos-window focus <id>`, `taos-window close <id>`. The user can turn the previews off or
 change their delay in Settings > Dock, or with `taos-dock set previews false` and `taos-dock set previewDelay <ms>`.
+The pictures in them are for the person at the screen only: there is no command or API that gives them to an agent.
 
 ## Pairing a small device
 

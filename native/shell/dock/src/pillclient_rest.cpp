@@ -2,6 +2,7 @@
 // The lock state and the resting pill's words. The count comes over HTTP, past taos-pilld's lock filter, so the lock
 // is applied here.
 #include "pillclient.h"
+#include <algorithm>
 
 #include "decisioncount.h"
 
@@ -50,4 +51,11 @@ void PillClient::setLockedState(bool locked) {
         for (const char *key : {"title", "artist", "artUrl", "appName", "icon"}) m_media.remove(QLatin1String(key));
     }
     emit changed();
+}
+
+// The approving answer stands last, where the face paints it; the others keep their order.
+void PillClient::primaryLast(QVariantList &actions) {
+    std::stable_partition(actions.begin(), actions.end(), [](const QVariant &a) {
+        return a.toMap().value(QStringLiteral("role")).toString() != QLatin1String("primary");
+    });
 }

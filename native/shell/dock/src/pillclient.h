@@ -104,6 +104,7 @@ private slots:
     void onServiceUnregistered(const QString &service);
 
 private:
+    static void primaryLast(QVariantList &actions);
     void registerAndFetch();
     void call(const QString &method, const QVariantList &args = {});
     void refreshMedia();

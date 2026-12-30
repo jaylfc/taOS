@@ -213,6 +213,21 @@ private slots:
         QCOMPARE(readJson(file)["previews"].toBool(), false);
         QCOMPARE(readJson(file)["previewDelay"].toInt(), 900);
     }
+    void dockPreviewPictures() {
+        Rig r;
+        const QString file = r.path("config/taos/dock.json");
+        DockSettings *d = r.ctx->dock();
+        QCOMPARE(d->property("previewPictures").toBool(), true);   // nothing said: on
+        writeText(file, "{\"previewPictures\":\"maybe\"}");
+        d->file()->reload();
+        QCOMPARE(d->property("previewPictures").toBool(), true);   // broken: on
+        QVERIFY(d->set(QStringLiteral("previewPictures"), false));
+        QCOMPARE(d->property("previewPictures").toBool(), false);
+        QCOMPARE(readJson(file)["previewPictures"].toBool(), false);
+        QVERIFY(d->set(QStringLiteral("previewPictures"), true));
+        QCOMPARE(d->property("previewPictures").toBool(), true);
+        QCOMPARE(readJson(file)["previewPictures"].toBool(), true);
+    }
     void dockDefaultsAndExternalChange() {
         Rig r;
         DockSettings *d = r.ctx->dock();

@@ -22,6 +22,7 @@ public:
     QStringList asked;
     bool refuse = false;
     int delayMs = 0;
+    int cut = 0;   // bytes of the end that never come, as KWin 6.3.6 loses them on a full pipe
     QSize size = QSize(960, 600);
     bool serve(QDBusConnection &bus) {
         return bus.registerService(QStringLiteral("org.kde.KWin"))
@@ -53,11 +54,12 @@ public slots:
         const QImage img = picture(handle, size);
         const int fd = ::dup(pipe.fileDescriptor());
         const int wait = delayMs;
-        std::thread([fd, img, wait] {
+        const qsizetype send = img.sizeInBytes() - cut;
+        std::thread([fd, img, wait, send] {
             if (wait) ::usleep(wait * 1000);
             qsizetype done = 0;
-            while (done < img.sizeInBytes()) {
-                const ssize_t n = ::write(fd, img.constBits() + done, size_t(img.sizeInBytes() - done));
+            while (done < send) {
+                const ssize_t n = ::write(fd, img.constBits() + done, size_t(send - done));
                 if (n <= 0) break;
                 done += n;
             }

@@ -1,0 +1,10 @@
+[Desktop Entry]
+# The taOS dock. KWin answers its requests for a still picture of one window (ScreenShot2) only because this file names
+# the program and the interface; KWin matches the running program's real path. The interface also pictures whole
+# screens: the dock asks for single windows only, and only while its preview panel is open (the person allowed that
+# and no more). Without this file the previews show app icons.
+Type=Application
+Name=taOS dock
+Exec=/opt/taos/shell/bin/taos-dock
+NoDisplay=true
+X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2

@@ -52,6 +52,10 @@ PageFrame {
             TaosSwitch { label: qsTr("Show window previews"); checked: page.dock.previews; onFlipped: (on) => page.dock.set("previews", on) }
         }
         SettingRow {
+            settingId: "dock.previewPictures"
+            TaosSwitch { label: qsTr("Live pictures of the windows"); checked: page.dock.previewPictures; enabled: page.dock.previews; onFlipped: (on) => page.dock.set("previewPictures", on) }
+        }
+        SettingRow {
             settingId: "dock.previewDelay"
             Choice {
                 label: qsTr("Preview delay")
