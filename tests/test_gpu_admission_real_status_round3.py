@@ -29,7 +29,6 @@ import pytest
 from test_gpu_claim_swap_round5 import (
     BASE_USED_MB,
     CARD_ROWS,
-    ENGINE_USED_MB,
     FakeBroker,
     FakeEngine,
     _const,

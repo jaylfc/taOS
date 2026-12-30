@@ -3,9 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import secrets
 import time
-from typing import TYPE_CHECKING, Callable, Coroutine
+from typing import TYPE_CHECKING, Coroutine
 
 from tinyagentos.cluster.monitor_error import RepeatedErrorLog
 from tinyagentos.cluster.offline_alert import offline_alert_text, offline_duration_prefix
@@ -262,33 +261,27 @@ class ClusterManager:
                                 )
                             except Exception:
                                 logger.exception("Failed to emit worker.leave event")
-                        # Release any active leases for this worker's resources.
-                        # Match on the exact worker name (not a resource_id
-                        # prefix) so "gpu-node" and "gpu-node-2" don't collide.
+                        # tsk-qokywl: a worker that misses one heartbeat window
+                        # must not silently drop a long job's reservation. Keep
+                        # this worker's leases until their own expires_at: the
+                        # sweep (_sweep_expired_leases) lapses them if the worker
+                        # never returns, and a returning worker's renewals keep
+                        # working. They still count against admission (a second
+                        # claim on the same card is refused while they hold it).
+                        # A fenced controller and a hard drain still release at
+                        # once; only this missed-heartbeat path keeps them.
                         async with self._lease_lock:
-                            offline_lids = [
+                            kept_lids = [
                                 lid for lid, lease in self._leases.items()
                                 if (parsed := self._parse_resource_id(lease.resource_id))
                                 and parsed[0] == worker.name
                             ]
-                            for lid in offline_lids:
-                                take_and_give_back(self, lid)
-                                logger.debug("Lease %s released — worker %s went offline", lid, worker.name)
-                        # Cancel any running GPU arbiter tasks for the
-                        # released leases (taOS #890 C2 — cross-cutting wiring).
-                        # This mirrors the cancellation done for stale-drain and
-                        # stale-update workers; the update-available path was
-                        # previously missing it, leaving orphaned arbiter tasks.
-                        if offline_lids and self._gpu_arbiter is not None:
-                            try:
-                                cancelled, already_done = await self._gpu_arbiter.cancel_running_for_leases(set(offline_lids))
-                                logger.info(
-                                    "Worker '%s' stale-update-available: arbiter cancelled %d tasks, %d already done",
-                                    worker.name, cancelled, already_done)
-                            except Exception:
-                                logger.exception(
-                                    "gpu-arbiter: cancel for stale-update-available of '%s' failed",
-                                    worker.name)
+                        if kept_lids:
+                            logger.info(
+                                "Worker '%s' offline: keeping %d lease(s) until their own expiry (%s)",
+                                worker.name, len(kept_lids),
+                                ", ".join(sorted(kept_lids)),
+                            )
 
                     # Handle draining workers: auto-complete if no active leases (taOS #890)
                     elif worker.status == "draining":

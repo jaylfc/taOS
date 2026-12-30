@@ -277,7 +277,24 @@ need `files_read`.
     or `editor` permission on. Your own writes do not notify you.
   - `todo_list_lists()`, `todo_add_item(list_id, text)` and
     `todo_set_done(list_id, item_id, done)` work on todo lists you have access to
-    (`todo_set_done` replaced the old `notes_set_done`).
+    (`todo_set_done` replaced the old `notes_set_done`). These are the person's
+    lists; they stay exactly as they are.
+- **Your own list** (`list_show`, `list_add`, `list_change`, `list_order`): one
+  running list of YOUR work, kept in taOS so the person watches it live. You are
+  always the agent who is signed in -- identity comes from your credential, never
+  from an argument, and a made-up extra argument is refused.
+  - `list_show(state?)` reads it; `list_add(text, asked?, question_id?)`
+    adds an item (`asked` is the person's own words).
+  - `list_change(item_id, base_version, state?, proof?, reason?, text?, question_id?)`: pass the
+    version you read; `done` needs `proof`, `dropped` needs `reason`; `asked` never
+    changes. `question_id` links the item to a question you yourself asked; any
+    other id is refused as not found.
+  - `list_order(items)` takes the item ids in the order you want, top first
+    (the `taosctl lists order` command instead takes `id:position` pairs).
+  - The rule: add every request, error and change request at once with the person's
+    own words; check against the list and earlier decisions; ask on conflict; work
+    from the top; done only with proof; never drop one silently. An item you moved
+    to `asks` from a question goes back to `open` when the person answers it.
 
 ## Messages and chat conventions
 
@@ -299,7 +316,8 @@ The user talks to agents through chat:
   resolve yourself. Types: `single_select` / `multi_select` (need `options`),
   `approve_deny` (yes/no), `free_text` (open answer). Returns a `decision_id`; the
   answer arrives later -- poll or move on. Use `priority="blocking"` only when you
-  genuinely cannot proceed without the answer.
+  genuinely cannot proceed without the answer. A signed-in agent is recorded as the
+  asker from its sign-in; `from_agent` is then ignored.
 - `notify_user(message, title?, level?)` -- send a brief notification to the user's
   bell for an async heads-up (a finished long task, a blocker you paused on). No
   answer needed. For a question that needs an answer, use `request_decision` instead.

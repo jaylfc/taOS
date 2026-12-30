@@ -82,7 +82,7 @@ const AGENT_WITH_PERMS = {
 function makeFetch(putBodies: Array<Record<string, unknown>>) {
   return vi.fn().mockImplementation((url: string, init?: RequestInit) => {
     const method = (init?.method ?? "GET").toUpperCase();
-    if (method === "GET" && url === "/api/agents") {
+    if (method === "GET" && url === "/api/agents?include_guests=1") {
       return Promise.resolve({
         ok: true,
         headers: { get: () => "application/json" },

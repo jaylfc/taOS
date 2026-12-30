@@ -1164,6 +1164,7 @@ async def deploy_agent_endpoint(request: Request, body: DeployAgentRequest):
                             agent["placement_source"] = "user"
                         agent["status"] = "running"
                         agent["llm_key"] = result.get("llm_key")
+                        agent.update(result.get("record") or {})
                         # Pin the Incus project the container was created in so
                         # GET /api/agents/containers can disambiguate a
                         # taos-agent-<name> that lives in two projects. Only set
@@ -1714,7 +1715,7 @@ async def _import_agent_json(request: Request, body: AgentImport):
     # JSON import never suffixes: it reuses the slugified name verbatim
     # and refuses to overwrite an existing or in-flight agent.
     slug = slugify_agent_name(name)
-    if find_agent(config, slug) is not None:
+    if find_agent(config, slug) is not None or slug in agent_archive.names_held_by_archive(config):
         return JSONResponse({"error": f"Agent '{name}' already exists"}, status_code=409)
     async with _reserved_slugs_lock:
         if slug in _reserved_agent_slugs:
@@ -1781,13 +1782,13 @@ async def reconcile_orphan_channels(request: Request):
     """Archive agent DM channels whose agent is in no list (active, failed,
     or archived). Idempotent; never hard-deletes. Returns the channels
     archived on this pass."""
+    from tinyagentos.chat.guest_agents import guest_slugs
     from tinyagentos.chat.orphan_reconcile import reconcile_orphan_dm_channels
-
     config = request.app.state.config
     chat_channels = request.app.state.chat_channels
     registry_ids = await _registry_canonical_ids(request.app.state)
     archived = await reconcile_orphan_dm_channels(
-        config, chat_channels, registry_ids=registry_ids
+        config, chat_channels, registry_ids=registry_ids, guest_slugs=await guest_slugs(request.app.state)
     )
     return {"status": "ok", "archived": archived, "count": len(archived)}
 

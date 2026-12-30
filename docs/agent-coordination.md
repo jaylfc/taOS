@@ -274,6 +274,13 @@ to keep it read-only: listing, download and `GET /api/photos/trash` work, while
 `DELETE /api/photos/files/{path}` and `POST /api/photos/trash/{id}/restore`
 answer `403`.
 
+**Removing an agent can be restored.** `DELETE /api/agents/{name}` stops and
+archives the container, by snapshot or, where the install refuses snapshots, by
+keeping the stopped container. `503` means incus did not answer and nothing
+changed. An agent left as `failed` with "Removing did not finish" is removed by
+calling the same route again. The internal name of a removed agent stays taken
+until it is purged. Details: `docs/runbooks/agent-archive-restore.md`.
+
 **Agent reads are owner-only and never carry `llm_key`.** `GET /api/agents/{name}`,
 `/export`, `/logs`, `/budget` and `/deploy-status` (`tinyagentos/routes/agents.py`)
 require the agent's owner or an admin, with a per-agent local token fenced to its
@@ -804,6 +811,15 @@ checks the channel and posts the line, but there is no local reservation to
 expire, so the bus-side `[GPU RELEASE]` is the only thing that frees it. The
 endpoint reports a node it cannot measure as `vram_verified: false` rather than
 as free.
+
+A worker that misses one heartbeat window is marked offline, but its leases are
+kept until their own `expires_at` (the monitor sweep lapses them if the worker
+never returns) instead of being dropped at once, so a long job's reservation
+survives a brief blip and its next renewal succeeds. A fenced controller and a
+hard drain still release their leases at once. The cluster lease renew
+(`POST /api/cluster/leases/renew`, not the bus-side `/api/a2a/gpu/renew`) reports
+`worker_offline: true` in its response while the holder is not heartbeating, so
+the caller can tell its lease is kept but its worker is not answering.
 
 Admission makes room itself on the controller's own card. A claim on a card whose
 memory is held by an IDLE resident engine taOS can unload (an `exclusive` or
@@ -1402,7 +1418,9 @@ different project, and 403 when the agent lacks the `canvas_read` scope or the
   differs, posted back to the asker; ask the owner once more. Answering,
   mirroring or withdrawing archives the Decision's notification on every
   device and sends a live `notification.archived` event to the owner. The
-  answer is posted to the asker's registered handle on the bus as the
+  answer is posted to the asker's registered handle on the bus (an active agent
+  with no handle is addressed as `@<registry id>`, which the bus's mention feed
+  records as its own) as the
   controller's own service identity (signed token); with no valid controller
   token nothing is posted, and the asker polls `GET /api/decisions/{id}/agent`.
   An already delivered phone push or desktop toast cannot be withdrawn (no
@@ -4014,6 +4032,63 @@ IDs strip to the same slug cannot share a session: only the first-registered
 agent may use it; subsequent agents receive 403 `handle collides with another
 registry agent`.
 
+## Agent link (agents reach the controller over the Incus bridge)
+
+`tinyagentos/agent_link/`. A fresh Debian 13 or Fedora install gives the
+`taos` user a restricted Incus project that forbids proxy devices, so new
+agents use the machine's own bridge. Nothing on the path of creating an agent
+runs `incus project set`.
+
+- **Which bridge.** The `network` (or `parent`) of the `eth0` nic in the
+  `default` profile of the project taOS deploys into. Never guessed from a
+  name. `python -m tinyagentos.agent_link.bridge` prints `card llm_port
+  controller_port`.
+- **Listening.** One extra socket per inner port (`server.llm_gateway_port`
+  7838, `server.agent_controller_port` 6972; 0 turns it off), tied to the card
+  with `SO_BINDTODEVICE` and bound to the card's IPv4 address. If it cannot be
+  tied there is no socket; it is never bound anywhere wider. The two loopback
+  listeners are unchanged. A watcher checks the card's address and interface
+  number every 5 s.
+- **Who is answered.** The peer address must be the `eth0` address of a
+  running local agent (or of the container being deployed). Everything else,
+  Store apps included, gets 403 before a body is read; websockets are closed.
+  On 7838 a presented key must be that agent's own (the machine's local token
+  is refused). On 6972 a per-agent token or agent key of another agent is
+  refused. The app behind still sees client `192.0.2.1`.
+- **Inside the agent.** `taos-link-llm` and `taos-link-ctl` socket and service
+  units (`systemd-socket-proxyd`) listen on `127.0.0.1:4000` and
+  `127.0.0.1:6969`. The only place that names the controller is
+  `/etc/taos/link.env`.
+- **Creating an agent.** After the network is up the deployer writes the
+  forwarders and lets the container fetch `/api/health` through both. If that
+  fails and the project already allows proxy devices (read only), the two
+  proxy devices are used as before; otherwise the deploy fails with the reason
+  and the container is removed. New agents also get
+  `security.mac_filtering` and `security.ipv4_filtering` where Incus takes it.
+- **Restart and new address.** At controller start, on a new bridge address
+  and when a linked container is started through taOS, `link.env` is
+  rewritten if it differs, `security.ipv4_filtering` is set again (Incus pins
+  the old address on a running nic and would drop the new lease),
+  `networkctl reconfigure eth0` runs and the container checks from inside. A
+  container started outside taOS after an address change gets the new target
+  at the next controller start.
+- **Firewall.** The installer allows the two ports on the bridge when ufw or
+  firewalld is already active. With firewalld it is a rich rule on the bridge's
+  address. After that address changes, or after enabling a firewall or updating
+  from inside the app, run the installer again (the command in the README).
+- **Not covered.** Remote agents, Docker, native and Apple back ends, and
+  `taos worker convert-to-lxc` (a separate process, so proxy devices only).
+  The command stops before it deletes anything when the Incus project forbids
+  proxy devices or cannot be read.
+  Going back to beta.64 or older: a `link: network` agent has no route there.
+  Stay on this release to keep using it. Only where the Incus project already
+  allows proxy devices can the agent be created again on the older release.
+
+Debugging from an agent: `cat /etc/taos/link.env`,
+`systemctl status taos-link-llm.socket taos-link-ctl.socket`, and on the host
+`ss -ltn` (the tied sockets show as `address%card:port`). A 403 names its
+reason in the body and in the controller log (`agent link: refused`).
+
 ## In-process LLM gateway (`/api/llm/v1`, scoped gateway keys, session or host local token)
 
 `tinyagentos/llm_gateway/` is the in-controller replacement for the LiteLLM
@@ -4023,7 +4098,9 @@ ignored (logged once at startup); `/api/llm/v1/*` is always mounted.
 
 How agents reach it. An agent's base URL does not change: it is still
 `http://127.0.0.1:4000/v1` inside its container (openclaw:
-`http://127.0.0.1:4000`). That address is the incus proxy device
+`http://127.0.0.1:4000`). For an agent created since the agent link (record
+field `link: network`) that address is a forwarder to the bridge, see "Agent
+link" below. For an older agent it is the incus proxy device
 `taos-proxy-litellm`; its host side (`connect`) used to be LiteLLM's host port
 (`server.litellm_port`, 7834) and is now the gateway's AGENT LISTENER,
 `127.0.0.1:7838` on the host (`server.llm_gateway_port` or
@@ -4055,7 +4132,8 @@ capped at 32 MiB (413). Every response carries `x-taos-llm-listener: <nonce>`,
 a value minted fresh at each controller start.
 
 At every controller start `llm_gateway/cutover.py` reconciles each local
-agent's device, resolving the container's incus project (agent containers
+agent's device (an agent with `link: network` has none and is reported
+unchanged), resolving the container's incus project (agent containers
 live in e.g. `user-999`) and passing `--project`:
 
 - The listener must be VERIFIED first: `GET /v1/models` with no key has to
@@ -4644,6 +4722,9 @@ is answering. Details and the per-framework table: `docs/agents/taos-skills-mcp.
 The rows, words, choices and defaults come from `shared/scene/settings.json`. Only rows kept for the person (`kept` P, kind choice, percent or object) are written, by `tinyagentos/screensaver_store.py`, to `data_dir/screensaver/<user id>.json`. Device rows and power rows are listed and are not written here. `agents_shown` is the existing `activity_shown` mark on `tinyagentos/routes/activity_agents.py`. A corrupt person file is HTTP 500, not the defaults. A save writes no activity event. Preview and Back to defaults are list rows, not start, stop or clear endpoints. Guide: `docs/screensaver-settings.md`. Agent note: `docs/agent-manual/repo/26-screensaver-settings.md`.
 
 ## Calendar (`/api/calendar/*`)
+The web Calendar app (`desktop/src/apps/calendar/`) and the native one use these routes.
+The web app sends its own `ical_uid` with a new event, so a repeat after a lost answer finds the
+first one (409) instead of making a second.
 
 Calendars and events of the signed-in person, stored in `data/calendar.db`. Every route works only on the caller's own data; anyone else's calendar or event answers 404, and no route takes an account id. Agents have no calendar permission yet: a local agent token gets 403, a registry JWT 401, and neither is sent calendar frames on `/api/events/stream` or `/api/os/events`.
 
@@ -4775,6 +4856,70 @@ Rules the routes enforce:
   writes one row to `agent_list_history` (item, version, who, when, what
   changed), so nothing is lost by a change either; going back to `open` keeps
   the old proof in the history.
+
+### The agent's own list from inside the agent (tsk-2g3oow)
+
+The four routes above are the wire. An agent reaches the same list through four
+MCP tools and a `taosctl lists` command group, so it never has to spell out its
+own identity:
+
+- `list_show` / `list_add` / `list_change` / `list_order` (`tinyagentos/tools/
+  agent_list_tools.py`, dispatched from `routes/skill_exec.py`). The agent is
+  ALWAYS the one signed in: identity is resolved from the credential
+  (`signed_in_agent`), never from an argument, and a made-up extra argument is
+  REFUSED with an error, not ignored. `list_add` records the person's own words
+  in `asked`; `list_change` passes `base_version` through (the version rule) and
+  `done` needs proof, `dropped` needs a reason (the store refuses); `list_order`
+  takes `items`, the item ids in the order you want, top first; ids left out
+  follow in their present order, only items whose place changes are written,
+  and an id given twice is refused (the `taosctl lists order` command instead
+  takes `id:position` pairs).
+- `taosctl lists show|add|change|order` (`tinyagentos/cli/taosctl/commands/
+  lists.py`) hits the same routes. `--agent` names the list to act on (the
+  route authorises it against the caller's identity); no verb deletes.
+
+The tool schemas live in `tinyagentos/skills_lists.py` (`LIST_TOOL_DEFAULTS`),
+seeded into the skills table beside the person's `todo_` tools, which stay
+exactly as they are. The three `todo_` schemas moved there verbatim, so their
+seeded rows are byte-identical to before; an existing database gets the four new
+rows at its next start (`_seed_defaults` is INSERT OR IGNORE).
+
+The rule (add every request, error and change request at once with the person's
+own words; check it against the list and earlier decisions; if they conflict,
+ask; work from the top; done only with proof; never drop one silently) reaches
+an agent's instructions in one place today:
+
+- At deploy, `agents_md.write_agents_md` splices it into `AGENTS.md` between
+  sentinels, for the frameworks in `AGENTS_MD_PATHS` (OpenClaw and Hermes),
+  whatever the `memory_mode` and whether or not taosmd can supply its rules.
+  Text outside the sentinels is kept, and the list-rule block is appended
+  after it as it stands. A file whose markers are not exactly one
+  begin followed by one end is left unchanged and a warning is logged.
+- Who does not get it: agents deployed before this change, until they are
+  deployed again, every other framework and the built-in taOS agent. The list
+  tool descriptions state only what each call needs, not the whole rule.
+- `prompt_assembly.assemble_system_prompt` carries the same rule, but no running
+  agent is fed from it today (the OpenClaw bootstrap sends no system prompt).
+
+An answered question reopens its item: `agent_list_store.reopen_asked_for_question`
+sets items still in `asks` carrying that `question_id` back to `open` (the
+version rule: an item changed meanwhile is NOT overwritten), called best-effort
+from `decision_events.reopen_asked_list_items` when a person or a linked device
+answers a decision, and when the asking agent records the answer itself
+(`/answer/agent`, also on a repeat of the same answer). `list_change` checks
+after its write: an item in `asks` on a question that is no longer pending is
+reopened in the same call. A reopened item and
+every change made with the list tools tell the owner and taOSmd like a change
+through the routes.
+
+Who is asking is read from the credential, both by the list tools and by
+`request_decision` (`tools/agent_identity.py`): a registry JWT is its subject, a
+bound token is the configured agent of that name. For an agent,
+`request_decision` stores that registry id as `from_agent` and ignores a
+`from_agent` argument; a person's session or the host token keeps the argument.
+Without an active registry identity the bound name is stored, or `@agent`. The
+lock screen matches a row by its configured name and its own registry id, never
+by a name that is another agent's registry id.
 
 ## Scheduled routines (`/api/tasks/*`, admin only)
 

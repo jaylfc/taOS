@@ -1041,6 +1041,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # bypassed archive (a cleaned-up failed deploy, a hard-delete of a
         # never-used config row).  Idempotent -- safe on every startup.
         try:
+            from tinyagentos.chat.guest_agents import guest_slugs
             from tinyagentos.chat.orphan_reconcile import (
                 reconcile_orphan_dm_channels,
             )
@@ -1052,7 +1053,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             except Exception:  # noqa: BLE001
                 _registry_ids = []
             reconciled = await reconcile_orphan_dm_channels(
-                config, chat_channels, registry_ids=_registry_ids
+                config, chat_channels, registry_ids=_registry_ids,
+                guest_slugs=await guest_slugs(app.state),
             )
             if reconciled:
                 logger.info(
@@ -1061,6 +1063,15 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 )
         except Exception:
             logger.exception("orphan DM channel reconcile failed")
+
+        # Finish restores that were cut off after the agent was saved as live.
+        try:
+            from tinyagentos.agent_restore_kept import finish_interrupted_restores
+            _finished = await finish_interrupted_restores(config)
+            if _finished:
+                logger.info("restore: finished at startup for %s", ", ".join(_finished))
+        except Exception:
+            logger.exception("finishing interrupted restores failed")
 
         # Report (do NOT auto-clean) taOS containers with no backing agent
         # record.  Cleaning destroys a live container, so startup only surfaces
@@ -1874,6 +1885,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         _create_supervised_task(run_startup_reconcile(app.state), app.state._background_tasks)
         from tinyagentos.agent_controller_listener import run_startup_reconcile as _agent_ctl_reconcile
         _create_supervised_task(_agent_ctl_reconcile(app.state), app.state._background_tasks)
+        from tinyagentos.agent_link.link import start_agent_link, stop_agent_link
+        start_agent_link(app)  # tied sockets on the agents' bridge
 
         from tinyagentos.qmd_service import run_qmd_service_check
         _create_supervised_task(run_qmd_service_check(app.state), app.state._background_tasks)
@@ -1902,6 +1915,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         app.state.render_resume = asyncio.create_task(resume_renders(app))  # renders a restart cut off
 
         yield
+        await stop_agent_link()
         if _sso is not None:
             await _sso.stop()
         # NOTE: controller restart/shutdown does NOT touch agent containers --

@@ -23,7 +23,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from tinyagentos.auto_update import PREF_NAMESPACE, is_valid_branch_name, resolve_tracked_branch
-from tinyagentos.cluster_update.git import end, fetch as git_fetch, turn
+from tinyagentos.cluster_update.git import end, fetch_branch, turn
 from tinyagentos.config import save_config_locked, validate_config
 from tinyagentos.config_from_mapping import app_config_from_mapping
 from tinyagentos.data_snapshot import snapshot_data_dir
@@ -33,7 +33,7 @@ from tinyagentos.middleware.upload_body_limit import register_upload_cap
 from tinyagentos.providers.priority import adopt_backends
 from tinyagentos.restart_orchestrator import write_pending_restart
 from tinyagentos.safe_archive import ArchiveError, extract_tar_safely, open_tar_gz
-from tinyagentos.update_runner import switch_to_branch
+from tinyagentos.update_runner import UNREACHABLE, not_offered, switch_to_branch
 
 logger = logging.getLogger(__name__)
 
@@ -698,9 +698,9 @@ async def check_for_updates(request: Request):
 
     # Fetch remote refs so origin/<branch> is current, then compare SHAs.
     # Parsing dry-run output is unreliable on shallow clones / no tracking branch.
-    # `--` forces `branch` to be read as a refspec, never an option, even
-    # though resolve_tracked_branch already validates it (defence in depth).
-    fetch_rc, fetch_out = await git_fetch(project_dir, "origin", "--", branch)
+    # fetch_branch uses an explicit refspec, so origin/<branch> moves on every
+    # clone shape (a bare fetch leaves it stale on a single-branch clone).
+    fetch_rc, fetch_out = await fetch_branch(project_dir, branch)
     if fetch_rc != 0:
         # Surface fetch failure as an error field, never as 'unknown'
         return {
@@ -1504,8 +1504,9 @@ async def run_update(request, *, commit: str | None = None, taosmd_commit: str |
     # the update applies; the change is recoverable via `git stash pop`.
     stashed_local = await _stash_local_source_changes(project_dir)
 
-    # Fetch first so we can verify GPG signature before merging.
-    fetch_rc, fetch_out = await git_fetch(project_dir, "origin", "--", branch)
+    # Fetch first so we can verify GPG signature before merging. fetch_branch
+    # uses an explicit refspec, so origin/<branch> moves on every clone shape.
+    fetch_rc, fetch_out = await fetch_branch(project_dir, branch)
     if fetch_rc != 0:
         return JSONResponse(
             {"error": f"Fetch failed: {(fetch_out or 'unknown error')[:300]}"},
@@ -1724,29 +1725,33 @@ async def rebuild_frontend(request: Request):
     }
 
 
-async def _remote_branches(project_dir: str) -> list[str]:
-    """Branch names available on origin, via git ls-remote --heads."""
+async def _remote_branches(project_dir: str) -> list[str] | None:
+    """Branch names available on origin, or None when origin cannot be asked."""
     rc, out = await _run_capture(["git", "ls-remote", "--heads", "origin"], cwd=project_dir, timeout=30.0)
     if rc != 0:
-        return []
-    names = []
-    for line in out.splitlines():
-        if "refs/heads/" in line:
-            names.append(line.split("refs/heads/", 1)[1].strip())
-    return sorted(set(n for n in names if n))
+        return None
+    names = {line.split("refs/heads/", 1)[1].strip() for line in out.splitlines() if "refs/heads/" in line}
+    return sorted(names - {""})
 
 
 @router.get("/api/settings/branches")
 async def list_branches(request: Request):
     """List branches available on origin + the one this install tracks."""
     project_dir = str(Path(__file__).parent.parent.parent)
-    branches = await _remote_branches(project_dir)
+    branches = await _remote_branches(project_dir) or []
     current = await resolve_tracked_branch(request.app.state.desktop_settings, Path(project_dir))
     return {"branches": branches, "current": current}
 
 
 class UpdateChannel(BaseModel):
     branch: str
+
+
+# Map a switch_to_branch failure kind to the HTTP status the route returns
+# (tsk-oqv3ue). A git failure is the user's branch/repo state, not a server
+# fault: branch-not-found is 404, a network failure is 502, anything else
+# (local changes, an unmapped reason) is a plain 400. Never a bare 500.
+_SWITCH_FAILURE_STATUS = {"not_found": 404, "network": 502, "local": 400}
 
 
 @router.post("/api/settings/update-channel")
@@ -1762,8 +1767,10 @@ async def set_update_channel(request: Request, body: UpdateChannel):
         return JSONResponse({"error": f"invalid branch name '{branch}'"}, status_code=400)
 
     available = await _remote_branches(str(project_dir))
+    if available is None:
+        return JSONResponse({"error": UNREACHABLE}, status_code=502)
     if branch not in available:
-        return JSONResponse({"error": f"unknown branch '{branch}'"}, status_code=400)
+        return JSONResponse({"error": not_offered(branch)}, status_code=404)
 
     store = request.app.state.desktop_settings
     current = await resolve_tracked_branch(store, project_dir)
@@ -1783,9 +1790,12 @@ async def set_update_channel(request: Request, body: UpdateChannel):
     )
     # switch_to_branch sets ok=False (and performs no destructive change) on any
     # failed step — fetch, stash, checkout. Surface it rather than proceeding to
-    # rebuild/restart on a branch that never actually switched.
+    # rebuild/restart on a branch that never actually switched. A git failure
+    # here is the user's branch/repo state, not a server fault, so it answers
+    # with a plain-English status (404 / 502 / 400), never an opaque 500.
     if not result.ok:
-        return JSONResponse({"error": result.message}, status_code=500)
+        status = _SWITCH_FAILURE_STATUS.get(result.failure_kind, 400)
+        return JSONResponse({"error": result.message}, status_code=status)
 
     prefs = await store.get_preference("user", PREF_NAMESPACE) or {}
     prefs["tracked_branch"] = branch
