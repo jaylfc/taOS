@@ -15,8 +15,10 @@ pytestmark = pytest.mark.skipif(sys.platform != "linux" or not shutil.which("bas
                                 reason="installer step is Linux bash")
 
 
-def _run(tmp_path, *, ufw=None, firewalld=None, bridges="incusbr-999 7838 6972", zone="", real_bridge="incusbr-999"):
-    """Run the script with fake tools; returns ``(process, recorded calls)``."""
+def _run(tmp_path, *, ufw="inactive", firewalld="not-running", bridges="incusbr-999 7838 6972", zone="",
+         real_bridge="incusbr-999", me="root", owner="taos"):
+    """Run the script with fake tools; returns ``(process, recorded calls)``.
+    Both firewall tools are always fake: the real ones must never be reached."""
     bin_dir, log = tmp_path / "bin", tmp_path / "calls"
     bin_dir.mkdir()
     log.touch()
@@ -26,13 +28,12 @@ def _run(tmp_path, *, ufw=None, firewalld=None, bridges="incusbr-999 7838 6972",
         path.write_text(f'#!/bin/bash\necho "{name} $*" >> "{log}"\n{body}\n')
         path.chmod(0o755)
 
-    tool("id", 'case "$*" in -u) echo 0 ;; "-u taos") echo 999 ;; *) echo root ;; esac')
+    tool("id", f'case "$*" in -u) echo {0 if me == "root" else 1000} ;; *) echo {me} ;; esac')
+    tool("stat", f"echo {owner}")
     tool("sudo", 'while [[ "$1" == -* ]]; do [[ "$1" == -u ]] && shift; shift; done; "$@"')
     tool("ip", 'echo "7: incusbr-999    inet 10.7.7.1/24 scope global incusbr-999"')
-    if ufw is not None:
-        tool("ufw", f'[[ "$1" == status ]] && echo "Status: {ufw}"; exit 0')
-    if firewalld is not None:
-        tool("firewall-cmd", f'''case "$*" in
+    tool("ufw", f'[[ "$1" == status ]] && echo "Status: {ufw}"; exit 0')
+    tool("firewall-cmd", f'''case "$*" in
   --state) echo {firewalld}; [[ {firewalld} == running ]] ;;
   --get-zone-of-interface=*) [[ -n "{zone}" ]] && echo "{zone}" || exit 2 ;;
   --get-default-zone) echo public ;;
@@ -86,6 +87,20 @@ def test_no_active_firewall_changes_nothing_and_asks_incus_nothing(tmp_path, sta
     assert done.returncode == 0, done.stderr
     assert _changes(calls) == []
     assert not [c for c in calls if c.startswith("python")]
+
+
+@pytest.mark.parametrize("me,owner,asked_as", [
+    ("root", "taos", "taos"),
+    ("jo", "taos", "taos"),  # an installer with sudo; the service still runs as taos
+    ("jo", "jo", None),
+    ("root", "root", None),
+])
+def test_the_bridge_is_asked_for_as_the_service_user(tmp_path, me, owner, asked_as):
+    done, calls = _run(tmp_path, ufw="active", me=me, owner=owner)
+    assert done.returncode == 0, done.stderr
+    asked = [c for c in calls if c.startswith("sudo") and "agent_link.bridge" in c]
+    assert [c.split(" -u ")[1].split()[0] for c in asked] == ([asked_as] if asked_as else [])
+    assert len(_changes([c for c in calls if not c.startswith("sudo")])) == 2
 
 
 def test_unknown_bridge_warns_and_opens_nothing(tmp_path):

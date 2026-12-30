@@ -42,7 +42,8 @@ def link_apps(main_app, card: str, directory, *, llm_port: int, ctl_port: int) -
         ctl_port: create_sender_app(
             ctl, card=card, directory=directory,
             refuse=functools.partial(
-                credentials.controller_refusal, auth=getattr(state, "auth", None), data_dir=data_dir)),
+                credentials.controller_refusal, auth=getattr(state, "auth", None), data_dir=data_dir,
+                agents=directory.agents)),
     }
 
 
@@ -143,6 +144,10 @@ class AgentLink:
                     problem = str(exc) or type(exc).__name__
                 except LinkError as exc:
                     problem = str(exc)
+                    break
+                except Exception as exc:  # noqa: BLE001 - one agent must not stop the others
+                    logger.exception("agent link: updating %s failed", container)
+                    problem = type(exc).__name__
                     break
         if not problem:
             return

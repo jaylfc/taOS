@@ -1,6 +1,7 @@
 """Creating an agent over the bridge: no proxy device, no project change."""
 from __future__ import annotations
 
+import asyncio
 import socket
 import sys
 
@@ -9,7 +10,7 @@ import pytest_asyncio
 
 from agent_link_container import FakeContainerHost
 from tinyagentos import containers
-from tinyagentos.agent_link import forwarder
+from tinyagentos.agent_link import connect, forwarder
 from tinyagentos.agent_link import link as link_mod
 from tinyagentos.deployer import DeployRequest, deploy_agent
 
@@ -188,3 +189,36 @@ def test_the_forwarder_units_listen_on_loopback_and_name_no_address():
     assert script == forwarder.install_script(forwarder.parse_env(forwarder.env_text(
         {"TAOS_LINK_LLM": "10.1.2.1:7838", "TAOS_LINK_CTL": "10.1.2.1:6972",
          "TAOS_LINK_LLM_LISTEN": "4000", "TAOS_LINK_CTL_LISTEN": "6969"})))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [TimeoutError(), asyncio.TimeoutError(), FileNotFoundError()])
+async def test_a_command_that_hangs_is_a_refusal_not_a_failed_deploy(rig, tmp_path, monkeypatch, caplog, error):
+    async def run(cmd, timeout=120):
+        if "security.mac_filtering=true" in cmd or cmd[1:3] == ["project", "get"]:
+            raise error
+        return await rig(cmd, timeout)
+
+    monkeypatch.setattr(containers, "_run", run)
+    result = await deploy_agent(_request(tmp_path))
+    assert result["success"] is True, result
+    assert result["record"] == {"link": "network"}
+    assert "filter" in caplog.text
+    assert await connect.proxy_devices_allowed("user-999") is True, "unknown: Incus itself will say"
+    assert "could not say" in await connect.proxy_devices_problem("user-999")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("project,problem", [
+    ({"restricted": "true", "restricted.devices.proxy": ""}, "does not allow"),
+    ({"restricted": "true", "restricted.devices.proxy": "allow"}, None),
+    ({"restricted": "", "restricted.devices.proxy": ""}, None),
+])
+async def test_agents_are_only_deleted_when_they_can_come_back(rig, project, problem):
+    from tinyagentos.cluster.convert_to_lxc import why_agents_cannot_return
+
+    rig.exists, rig.project = True, project
+    said = await why_agents_cannot_return([{"name": rig.name, "state": "RUNNING"}])
+    assert (said is None) if problem is None else (problem in said)
+    assert rig.of("project", "set") == [] and rig.of("delete") == []
+    assert "could not say" in await why_agents_cannot_return([{"name": "taos-agent-gone", "state": "RUNNING"}])

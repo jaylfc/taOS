@@ -1,6 +1,7 @@
 """What the deployer calls: link a new agent, or keep today's proxy devices."""
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import functools
 import logging
@@ -26,8 +27,16 @@ def registers_deploy(deploy):
     return wrapper
 
 
+async def _incus(command: list[str], timeout: float) -> tuple[int, str]:
+    """Best effort: a command that hangs or cannot start is a refusal."""
+    try:
+        return await containers._run(command, timeout=timeout)
+    except (OSError, asyncio.TimeoutError) as exc:
+        return 1, type(exc).__name__
+
+
 async def _project_get(project: str, key: str) -> str | None:
-    code, output = await containers._run(["incus", "project", "get", project, key], timeout=30)
+    code, output = await _incus(["incus", "project", "get", project, key], 30)
     return output.strip() if code == 0 else None
 
 
@@ -40,13 +49,23 @@ async def proxy_devices_allowed(project: str | None) -> bool:
     return await _project_get(project, "restricted.devices.proxy") in ("allow", None)
 
 
+async def proxy_devices_problem(project: str | None) -> str | None:
+    """For a caller that is about to delete agents: why they could not come
+    back over proxy devices. A project that cannot be read is a reason too."""
+    if project is None or await _project_get(project, "restricted") is None:
+        return "Incus could not say whether its project allows proxy devices"
+    if not await proxy_devices_allowed(project):
+        return f"the Incus project {project} does not allow proxy devices"
+    return None
+
+
 async def apply_nic_filters(container: str, project: str | None) -> None:
     """No other address or card number from a new agent, where Incus takes it."""
     command = ["incus", "config", "device", "override", container, "eth0",
                "security.mac_filtering=true", "security.ipv4_filtering=true"]
     if project:
         command += ["--project", project]
-    code, output = await containers._run(command, timeout=60)
+    code, output = await _incus(command, 60)
     if code != 0:
         logger.warning("agent link: nic filters not applied to %s: %s",
                        container, output.strip()[-200:])
@@ -58,7 +77,7 @@ async def drop_address_filter(container: str, project: str | None) -> None:
     command = ["incus", "config", "device", "unset", container, "eth0", "security.ipv4_filtering"]
     if project:
         command += ["--project", project]
-    code, output = await containers._run(command, timeout=60)
+    code, output = await _incus(command, 60)
     if code != 0:
         logger.warning("agent link: address filter of %s not removed: %s",
                        container, output.strip()[-200:])

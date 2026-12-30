@@ -52,7 +52,10 @@ async def update_container(link, container: str) -> str | None:
         return None
     _, address = link._address()
     old = await forwarder.read_env(container)
-    env = link.env_for(address, int(old.get("TAOS_LINK_CTL_LISTEN") or 6969))
+    listen = old.get("TAOS_LINK_CTL_LISTEN") or "6969"
+    if not (listen.isascii() and listen.isdigit() and 0 < int(listen) < 65536):
+        return "the port saved in its link settings is not a port number"
+    env = link.env_for(address, int(listen))
     if old == env and await link.check(container, env) is None:
         return None
     await reapply_address_filter(container, state["project"])

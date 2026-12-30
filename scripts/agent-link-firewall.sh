@@ -28,10 +28,12 @@ if (( ! ufw_on && ! firewalld_on )); then
 fi
 
 # The bridge is asked for as the user the controller runs as: its Incus project
-# is the one agents are created in.
+# is the one agents are created in, and only it may read the settings. That user
+# owns the data folder, whoever runs the installer.
 ask=("$install_dir/.venv/bin/python" -m tinyagentos.agent_link.bridge)
-if [[ "$(id -u)" == "0" ]] && id -u taos >/dev/null 2>&1; then
-    ask=(sudo -H -u taos "${ask[@]}")
+owner=$(stat -c %U "$install_dir/data" 2>/dev/null)
+if [[ -n "$owner" && "$owner" != "$(id -un)" ]]; then
+    ask=(sudo -n -H -u "$owner" "${ask[@]}")
 fi
 if ! bridges=$(cd "$install_dir" && "${ask[@]}") || [[ -z "$bridges" ]]; then
     warn "could not find the agents' bridge, so no firewall rule was added."

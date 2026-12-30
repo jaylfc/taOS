@@ -6,6 +6,7 @@ The app behind still sees the constant agent address it always did.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from starlette.responses import JSONResponse
@@ -30,7 +31,8 @@ def create_sender_app(inner, *, card: str, directory, refuse, drop_cookies: bool
             if agent is None:
                 reason = "this address is not one of the running agents"
             else:
-                reason = refuse(scope.get("headers") or [], agent)
+                # Reads files and SQLite, so not on the event loop.
+                reason = await asyncio.to_thread(refuse, scope.get("headers") or [], agent)
         except Exception:  # noqa: BLE001 - when it cannot be checked, it is refused
             logger.exception("agent link: could not check a caller")
             reason = "the caller could not be checked"

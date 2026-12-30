@@ -173,6 +173,51 @@ async def test_unreadable_list_keeps_known_addresses_and_refuses_the_rest(rig):
     assert (await rig.get(rig.ctl, "/api/health")).status_code == 200
     assert (await rig.get(rig.ctl, "/api/health", source=OTHER_AGENT)).status_code == 200
     assert (await rig.get(rig.ctl, "/api/health", source="127.0.0.99")).status_code == 403
+    rig.clock.now += 600
+    assert (await rig.get(rig.ctl, "/api/health")).status_code == 403
+    rig.incus.readable = True
+    rig.clock.now += 3
+    assert (await rig.get(rig.ctl, "/api/health")).status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("own_id", ["id-one", None])
+async def test_another_agents_registry_token_is_refused(rig, own_id):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from tinyagentos.agent_registry_store import mint_registry_token
+
+    pem = Ed25519PrivateKey.generate().private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    rig.app.state.config.agents = [{"name": "one", "registry_canonical_id": own_id},
+                                   {"name": "two", "registry_canonical_id": "id-two"}]
+
+    async def ask(who):
+        token = mint_registry_token(who, pem)
+        reply = await rig.get(rig.ctl, "/api/health", headers={"Authorization": f"Bearer {token}"})
+        return reply.status_code
+
+    assert await ask("id-two") == 403
+    assert await ask("id-one") == 200
+    assert await ask("id-of-nobody-here") == (403 if own_id else 200)
+
+
+@pytest.mark.asyncio
+async def test_a_slow_credential_check_does_not_hold_up_the_others(rig):
+    import threading
+
+    from tinyagentos.agent_link.sender import create_sender_app
+
+    loop_thread, seen = threading.get_ident(), []
+
+    async def inner(scope, receive, send):
+        pass
+
+    app = create_sender_app(inner, card="lo", directory=rig.directory,
+                            refuse=lambda headers, agent: seen.append(threading.get_ident()))
+    await app({"type": "http", "client": (OURS, 5), "headers": []}, None, None)
+    assert seen and seen[0] != loop_thread
 
 
 @pytest.mark.asyncio

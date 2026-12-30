@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 READ_INTERVAL_SECS = 2.0
 # A known address is checked again after this long: a lease can be handed on.
 MAX_AGE_SECS = 10.0
+# While the list cannot be read, what was known counts this long: agents stay
+# connected through an Incus restart, but an address is not trusted for ever.
+MAX_UNREADABLE_SECS = 600.0
 
 
 def container_of(agent: dict) -> str:
@@ -50,7 +53,7 @@ def addresses_by_card(instances) -> dict[tuple[str, str], set[str]]:
 class AgentDirectory:
     def __init__(self, agents, *, clock=time.monotonic):
         """``agents()`` gives the configured agent records, read every time."""
-        self._agents = agents
+        self.agents = agents
         self._clock = clock
         self._deploying: dict[str, str] = {}
         self._seen: dict[tuple[str, str], set[str]] = {}
@@ -72,7 +75,7 @@ class AgentDirectory:
             return None
         ours = {
             container_of(a): a.get("name")
-            for a in self._agents() or []
+            for a in self.agents() or []
             if isinstance(a, dict) and a.get("name") and not a.get("remote")
         }
         ours.update(self._deploying)
@@ -87,6 +90,8 @@ class AgentDirectory:
             if self._clock() - self._tried >= READ_INTERVAL_SECS:
                 self._tried = self._clock()
                 await self._read_list()
+        if self._clock() - self._read >= MAX_UNREADABLE_SECS:
+            return None
         # An unreadable list leaves what was known; the rest stays nobody.
         return self._match(card, address)
 

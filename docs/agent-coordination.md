@@ -4043,8 +4043,11 @@ runs `incus project set`.
   from inside the app, run the installer again (the command in the README).
 - **Not covered.** Remote agents, Docker, native and Apple back ends, and
   `taos worker convert-to-lxc` (a separate process, so proxy devices only).
-  Going back to beta.64 or older: a `link: network` agent has no route there;
-  remove and create it again.
+  The command stops before it deletes anything when the Incus project forbids
+  proxy devices or cannot be read.
+  Going back to beta.64 or older: a `link: network` agent has no route there.
+  Stay on this release to keep using it. Only where the Incus project already
+  allows proxy devices can the agent be created again on the older release.
 
 Debugging from an agent: `cat /etc/taos/link.env`,
 `systemctl status taos-link-llm.socket taos-link-ctl.socket`, and on the host

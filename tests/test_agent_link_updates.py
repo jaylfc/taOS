@@ -180,3 +180,28 @@ async def test_startup_reconciles_leave_a_linked_agent_alone(rig, tmp_data_dir):
         assert report["skipped"] == [] and report["repointed"] == []
         assert report["unchanged"] == [{"agent": "new", "connect": "network"}]
     assert rig.of("device") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("port", ["bad", "0", "65536", "-1"])
+async def test_an_invalid_saved_port_is_reported_and_left_alone(rig, port, caplog):
+    rig.files["/etc/taos/link.env"] = kept = (
+        f"TAOS_LINK_LLM=127.0.0.9:1\nTAOS_LINK_CTL=127.0.0.9:2\nTAOS_LINK_LLM_LISTEN=4000\nTAOS_LINK_CTL_LISTEN={port}\n")
+    await rig.link.update_agents()
+    assert "not a port number" in caplog.text
+    assert rig.files["/etc/taos/link.env"] == kept
+
+
+@pytest.mark.asyncio
+async def test_one_agent_that_fails_does_not_stop_the_others(rig, monkeypatch):
+    rig.app.state.config.agents = [{"name": n, "link": "network"} for n in ("odd", "fine")]
+    seen = []
+
+    async def update(link, container):
+        seen.append(container)
+        if container == "taos-agent-odd":
+            raise ValueError("something nobody thought of")
+
+    monkeypatch.setattr(link_mod, "update_container", update)
+    await rig.link.update_agents()
+    assert seen == ["taos-agent-odd", "taos-agent-fine"]
