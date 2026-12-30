@@ -9,440 +9,35 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
-from pathlib import Path
 
 from fastapi import Request
 
-from tinyagentos.agent_db import find_agent
+from tinyagentos.agent_names import (  # noqa: F401 - re-exported for the routes
+    RESTORE_NAME,
+    RESTORE_UNFINISHED,
+    holds_container,
+    names_held_by_archive,
+)
+from tinyagentos.agent_restore_kept import (
+    NEVER_HAD_A_CONTAINER,
+    RestoreUndo,
+    _safe_archive_base,
+    check_kept_container,
+    current_container,
+    finish_kept,
+    lifecycle_lock,
+)
 from tinyagentos.config import release_agent_slug, reserve_agent_slug, save_config_locked
-from tinyagentos.containers import SNAPSHOT_TIMEOUT_S
+from tinyagentos.containers import kept
+from tinyagentos.routes.agent_remove import (  # noqa: F401 - re-exported for the routes
+    _revoke_gateway_keys,
+    archive_agent_fully,
+)
 
 logger = logging.getLogger(__name__)
 
-# Serializes restores from the archive-entry lookup through the config
-# publication. Without it two restores (of one archive, or of two archives
-# wanting the same slug) both pass the lookup and unique_agent_slug, both mint
-# a local token for the same name (the second revoking the first) and both
-# append the agent. Per-process: it does not span controller workers.
-_restore_lock = asyncio.Lock()
-
-
-def _safe_archive_base(data_dir: Path, entry: dict) -> Path | None:
-    """Return resolved archive base path only if it is strictly inside data_dir/archive.
-
-    Returns None and logs a warning when archive_dir is missing, empty, absolute,
-    contains path traversal (..), or resolves outside the archive root.
-    """
-    archive_dir = entry.get("archive_dir", "")
-    archive_id = entry.get("id", "unknown")
-    if not archive_dir or not isinstance(archive_dir, str):
-        logger.warning("purge/restore: archive entry %s has missing or empty archive_dir", archive_id)
-        return None
-    # Reject absolute paths (pathlib drops left side for absolute right side)
-    if Path(archive_dir).is_absolute():
-        logger.warning("purge/restore: archive entry %s has absolute archive_dir: %s", archive_id, archive_dir)
-        return None
-    archive_root = (data_dir / "archive").resolve()
-    candidate = (data_dir / archive_dir).resolve()
-    # Must be strictly inside archive_root (not equal, and is_relative_to)
-    try:
-        if not candidate.is_relative_to(archive_root) or candidate == archive_root:
-            logger.warning(
-                "purge/restore: archive entry %s archive_dir %s escapes archive root",
-                archive_id, archive_dir,
-            )
-            return None
-    except Exception:
-        logger.warning(
-            "purge/restore: archive entry %s archive_dir %s caused resolution error",
-            archive_id, archive_dir,
-        )
-        return None
-    return candidate
-
-
-def _archive_timestamp() -> str:
-    """UTC timestamp as YYYYMMDDTHHMMSS for archive naming."""
-    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
-
-
-def _revoke_gateway_keys(request: Request, slug: str, agent_id: str | None) -> None:
-    """Revoke the agent's local token, then LLM gateway keys bound to it (by slug and by id).
-
-    Legacy per-agent keys are keyed by the agent NAME (slug); gateway keys may
-    be bound to either, so both are revoked.
-
-    Raises when the local token cannot be revoked: an archive that reported
-    success while the token still authenticates would leave a live credential
-    for an agent the config no longer lists. Callers must stop before
-    changing the config.
-    """
-    from tinyagentos.auth import AuthManager
-    from tinyagentos.llm_gateway.auth import revoke_keys_for
-
-    data_dir = request.app.state.data_dir
-    # The per-agent local token first: it is bound by name, and a later deploy
-    # may take the name. Restore mints a fresh one.
-    AuthManager(data_dir).unbind_local_token_agent(slug)
-    for principal in {slug, agent_id} - {None, ""}:
-        revoke_keys_for(principal, data_dir=data_dir)
-
-
-async def _revoke_shelf_grants(request: Request, agent: dict, slug: str) -> None:
-    """Drop every memory shelf grant tied to an archived agent.
-
-    The agent's own shelf grant, and any person's read grant on that shelf, must
-    not outlive the agent: a later agent reusing the slug would otherwise start
-    with access it was never given. Raises on a store failure so the archive
-    can be retried, like the credential revoke next to it.
-    """
-    from tinyagentos.agent_grants_store import SHELF_SCOPES
-
-    grants = getattr(request.app.state, "agent_grants", None)
-    if grants is None or getattr(grants, "_db", None) is None:
-        return
-    cid = agent.get("registry_canonical_id")
-    if cid:
-        await grants.revoke_all_shelf_grants(cid)
-    for scope in SHELF_SCOPES:
-        await grants.revoke_shelf_grants_on_shelf(scope, slug)
-
-
-async def archive_agent_fully(request: Request, name: str) -> dict:
-    """Archive via incus snapshot. Zero-copy on btrfs/ZFS pools; rsync fallback
-    on dir-backed. Container stays intact (snapshots live alongside); restoring
-    is snapshot restore. Purge = incus delete.
-
-    Archive target:
-      - pool: (default) — snapshot lives in-pool alongside the container.
-      - path:/abs/path — export snapshot tarball to that path.
-      - s3://bucket — export + upload (not yet implemented; log + skip).
-
-    Returns ``{"error": ..., "status_code": ...}`` on failure so callers
-    can re-raise as JSONResponse.
-    """
-    import json as _json
-
-    from tinyagentos.containers import (
-        container_exists,
-        resolve_agent_container,
-        snapshot_create,
-        stop_container,
-    )
-
-    config = request.app.state.config
-    agent = find_agent(config, name)
-    if agent is None:
-        return {"error": f"Agent '{name}' not found", "status_code": 404}
-
-    agent_id = agent.get("id")
-    if not agent_id:
-        import uuid
-        agent_id = uuid.uuid4().hex[:12]
-        agent["id"] = agent_id
-
-    ts = _archive_timestamp()
-    slug = agent["name"]
-    container = f"taos-agent-{slug}"
-    snapshot_name = f"taos-archive-{ts}"
-    data_dir = request.app.state.data_dir
-    archive_subdir = f"{slug}-{ts}"
-    archive_base = data_dir / "archive" / archive_subdir
-
-    # 0) Probe container existence first. A failed deploy can leave a config
-    #    row with no container behind it; in that case we skip stop/snapshot
-    #    entirely and decide between hard-delete and tombstone based on
-    #    whether there is any history worth preserving.
-    has_container = await container_exists(container)
-
-    # 0a) Record lost its container link, or the standard name is gone: probe
-    #     the legacy ``taos-<slug>`` convention and display-name variants across
-    #     ALL projects before treating this as an orphan row. A record whose
-    #     container_name drifted (e.g. an old "test" agent backed by a live
-    #     ``taos-test`` container) must NOT be hard-deleted while its container
-    #     keeps running -- resolve it and archive it through the snapshot path.
-    if not has_container:
-        resolved = await resolve_agent_container(slug, agent.get("display_name"))
-        if resolved:
-            container = resolved
-            has_container = True
-
-    if not has_container:
-        # Hard-delete when the agent has no chat history and no trace dir —
-        # a tombstone for a never-used failed deploy is just archive clutter.
-        # Otherwise create a tombstone (no snapshot) so the user can still
-        # see it in Archived and purge from there.
-        has_chat_history = False
-        channel_id = agent.get("chat_channel_id")
-        if channel_id:
-            try:
-                msg_store = request.app.state.chat_messages
-                msgs = await msg_store.get_all_messages_for_channel(channel_id)
-                has_chat_history = bool(msgs)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("archive(orphan): chat check failed for %s: %s", slug, exc)
-        trace_dir = data_dir / "trace" / slug
-        has_trace_history = trace_dir.exists() and any(trace_dir.iterdir())
-
-        # Always revoke the agent's credentials first; stop if the local token
-        # cannot be revoked (see _revoke_gateway_keys).
-        try:
-            await asyncio.to_thread(_revoke_gateway_keys, request, slug, agent_id)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("archive(orphan): credential revoke failed for %s: %s", slug, exc)
-            return {"error": f"archive failed: credential revoke failed: {exc}", "status_code": 500}
-        try:
-            await _revoke_shelf_grants(request, agent, slug)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("archive(orphan): shelf grant revoke failed for %s: %s", slug, exc)
-            return {"error": f"archive failed: shelf grant revoke failed: {exc}", "status_code": 500}
-        llm_key = agent.get("llm_key")
-        llm_proxy = getattr(request.app.state, "llm_proxy", None)
-        if llm_key and llm_proxy:
-            try:
-                await llm_proxy.delete_agent_key(llm_key)
-            except Exception:
-                pass
-
-        if not has_chat_history and not has_trace_history:
-            # Hard-delete: drop the config row and return. No tombstone for
-            # orphan rows from a never-used failed deploy. A DM channel may
-            # still exist (created on a prior deploy) with no messages -- archive
-            # it with the agent linkage so it is never left as a live orphan.
-            if channel_id:
-                try:
-                    ch_store = request.app.state.chat_channels
-                    await ch_store.set_settings(
-                        channel_id,
-                        {
-                            "archived": True,
-                            "archived_at": ts,
-                            "archived_agent_id": agent_id,
-                            "archived_agent_slug": slug,
-                        },
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning(
-                        "archive(orphan): channel flag failed for %s: %s",
-                        channel_id, exc,
-                    )
-            config.agents = [a for a in config.agents if a["name"] != name]
-            await save_config_locked(config, config.config_path)
-            _deploy_tasks = getattr(request.app.state, "deploy_tasks", None)
-            if _deploy_tasks is not None:
-                _deploy_tasks.pop(slug, None)
-            try:
-                await asyncio.to_thread(request.app.state.auth.unbind_local_token_agent, slug)
-            except Exception as exc:  # noqa: BLE001 - best-effort revocation
-                logger.warning("archive(orphan): unbind local token for %s failed: %s", slug, exc)
-            return {
-                "status": "deleted",
-                "name": slug,
-                "id": agent_id,
-                "note": "orphan config row (no container); hard-deleted",
-            }
-
-        # Tombstone path: write an archive entry with no snapshot so the
-        # user can purge it from the Archived view.
-        original_snapshot = dict(agent)
-        archive_entry = {
-            "id": agent_id,
-            "archived_at": ts,
-            "archived_slug": slug,
-            "snapshot_name": None,
-            "export_path": None,
-            "archive_dir": f"archive/{archive_subdir}",
-            "original": original_snapshot,
-        }
-        config.agents = [a for a in config.agents if a["name"] != name]
-        config.archived_agents.append(archive_entry)
-        await save_config_locked(config, config.config_path)
-        _deploy_tasks = getattr(request.app.state, "deploy_tasks", None)
-        if _deploy_tasks is not None:
-            _deploy_tasks.pop(slug, None)
-        try:
-            await asyncio.to_thread(request.app.state.auth.unbind_local_token_agent, slug)
-        except Exception as exc:  # noqa: BLE001 - best-effort revocation
-            logger.warning("archive(orphan): unbind local token for %s failed: %s", slug, exc)
-        return {
-            "status": "archived",
-            "name": slug,
-            "id": agent_id,
-            "archived_at": ts,
-            "snapshot_name": None,
-            "export_path": None,
-            "note": "orphan config row (no container); tombstone created",
-        }
-
-    # 1) Force-stop the container. Best-effort — container may not exist
-    #    (partial deploy), which is fine; the snapshot step below is the gate.
-    try:
-        await stop_container(container, force=True)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("archive: stop failed for %s: %s", slug, exc)
-
-    # 2) Create snapshot. If this fails (container not found, pool error, etc.)
-    #    we abort without mutating config so the agent stays in the live list.
-    try:
-        snap_result = await snapshot_create(container, snapshot_name)
-    except asyncio.TimeoutError:
-        return {
-            "error": (
-                f"archive failed: snapshot {snapshot_name} on {container} "
-                f"did not finish within {SNAPSHOT_TIMEOUT_S}s (dir-backed pools "
-                f"copy the full rootfs). Agent left in live list; check "
-                f"`incus snapshot list {container}` for a partial taos-archive "
-                f"snapshot before retrying."
-            ),
-            "status_code": 504,
-        }
-
-    if not snap_result.get("success"):
-        out = (snap_result.get("output") or "").strip()
-        return {
-            "error": (
-                f"archive failed: could not create snapshot {snapshot_name} "
-                f"on {container}: {out or 'unknown error'}. "
-                f"Agent left in live list — fix container state and retry."
-            ),
-            "status_code": 500,
-        }
-
-    # 3) If archive.target is set to something other than "pool:", export
-    #    the snapshot as a tarball. "s3://" is logged + skipped (not yet
-    #    implemented per pivot doc §10.2).
-    export_path: str | None = None
-    archive_target = (config.archive or {}).get("target", "pool:")
-    if archive_target and archive_target != "pool:":
-        if archive_target.startswith("path:"):
-            dest_dir = archive_target[len("path:"):]
-            tarball_dir = Path(dest_dir) / archive_subdir
-            tarball_dir.mkdir(parents=True, exist_ok=True)
-            tarball_path = tarball_dir / f"{snapshot_name}.tar.gz"
-            from tinyagentos.containers import _run as _c_run
-            ecode, eout = await _c_run([
-                "incus", "export", f"{container}/{snapshot_name}",
-                str(tarball_path),
-            ], timeout=600)
-            if ecode == 0:
-                export_path = str(tarball_path)
-                logger.info("archive: exported snapshot to %s", export_path)
-            else:
-                logger.warning(
-                    "archive: incus export failed for %s/%s: %s — "
-                    "snapshot still in-pool, export path not recorded",
-                    container, snapshot_name, eout,
-                )
-        elif archive_target.startswith("s3://"):
-            logger.warning(
-                "archive: s3 export target '%s' not yet implemented — "
-                "snapshot lives in-pool only",
-                archive_target,
-            )
-        else:
-            logger.warning("archive: unknown archive.target '%s', ignoring", archive_target)
-
-    # 4) Export chat history to a host-side path alongside any tarball.
-    #    Chat is host-owned state; we don't write inside the container.
-    channel_id = agent.get("chat_channel_id")
-    if channel_id:
-        try:
-            msg_store = request.app.state.chat_messages
-            all_msgs = await msg_store.get_all_messages_for_channel(channel_id)
-            chat_export_dir = archive_base / "chat"
-            chat_export_dir.mkdir(parents=True, exist_ok=True)
-            chat_export_file = chat_export_dir / "chat-export.jsonl"
-            try:
-                with chat_export_file.open("w", encoding="utf-8") as fh:
-                    for m in all_msgs:
-                        fh.write(_json.dumps(m, default=str) + "\n")
-                chat_export_file.chmod(0o600)
-                logger.info(
-                    "archive: wrote %d messages to %s", len(all_msgs), chat_export_file
-                )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "archive: chat-export write failed for %s: %s — "
-                    "messages still in global DB, re-export safe to retry",
-                    slug, exc,
-                )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("archive: chat-export failed for %s: %s", slug, exc)
-
-    # 5) Revoke the agent's key-store key (best effort) and every LLM gateway
-    #    key bound to the agent. Both stores are local; nothing is gated on a
-    #    process. A failed local-token revoke stops here, before the config
-    #    moves the agent out of agents, so the archive can be retried.
-    try:
-        await asyncio.to_thread(_revoke_gateway_keys, request, slug, agent_id)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("archive: credential revoke failed for %s: %s", slug, exc)
-        return {"error": f"archive failed: credential revoke failed: {exc}", "status_code": 500}
-    try:
-        await _revoke_shelf_grants(request, agent, slug)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("archive: shelf grant revoke failed for %s: %s", slug, exc)
-        return {"error": f"archive failed: shelf grant revoke failed: {exc}", "status_code": 500}
-
-    # 4b) Flag the channel archived with full metadata.
-    if channel_id:
-        try:
-            ch_store = request.app.state.chat_channels
-            await ch_store.set_settings(
-                channel_id,
-                {
-                    "archived": True,
-                    "archived_at": ts,
-                    "archived_agent_id": agent_id,
-                    "archived_agent_slug": slug,
-                },
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("archive: channel flag failed for %s: %s", channel_id, exc)
-    llm_key = agent.get("llm_key")
-    llm_proxy = getattr(request.app.state, "llm_proxy", None)
-    if llm_key and llm_proxy:
-        try:
-            await llm_proxy.delete_agent_key(llm_key)
-        except Exception:
-            pass
-
-    # 6) Move config entry out of agents into archived_agents. Record the
-    #    actual container name (which may be the legacy ``taos-<slug>`` form when
-    #    resolved in step 0a) so restore/purge act on the real container rather
-    #    than the derived ``taos-agent-<slug>`` name.
-    original_snapshot = dict(agent)
-    archive_entry = {
-        "id": agent_id,
-        "archived_at": ts,
-        "archived_slug": slug,
-        "container_name": container,
-        "snapshot_name": snapshot_name,
-        "export_path": export_path,
-        "archive_dir": f"archive/{archive_subdir}",
-        "original": original_snapshot,
-    }
-    config.agents = [a for a in config.agents if a["name"] != name]
-    config.archived_agents.append(archive_entry)
-    await save_config_locked(config, config.config_path)
-
-    _deploy_tasks = getattr(request.app.state, "deploy_tasks", None)
-    if _deploy_tasks is not None:
-        _deploy_tasks.pop(slug, None)
-
-    return {
-        "status": "archived",
-        "name": slug,
-        "id": agent_id,
-        "archived_at": ts,
-        "snapshot_name": snapshot_name,
-        "export_path": export_path,
-    }
-
-
 async def restore_archived(request: Request, archive_id: str):
-    async with _restore_lock:
+    async with lifecycle_lock:
         return await _restore_archived(request, archive_id)
 
 
@@ -450,7 +45,6 @@ async def _restore_archived(request: Request, archive_id: str):
     import json as _json
 
     from tinyagentos.containers import (
-        exec_in_container,
         rename_container,
         set_env,
         snapshot_restore,
@@ -470,8 +64,13 @@ async def _restore_archived(request: Request, archive_id: str):
         return JSONResponse({"error": "Archive entry is corrupted (no slug)"}, status_code=500)
 
     snapshot_name = entry.get("snapshot_name")
-    if not snapshot_name:
+    kept_container = bool(entry.get("kept_container"))
+    if not snapshot_name and not kept_container:
         from fastapi.responses import JSONResponse
+        # ``archive_container`` is the pre-snapshot legacy format; anything
+        # else without a snapshot never had a container at all.
+        if not entry.get("archive_container"):
+            return JSONResponse({"error": NEVER_HAD_A_CONTAINER}, status_code=409)
         return JSONResponse(
             {"error": "Archive entry has no snapshot_name — created with legacy archive path"},
             status_code=500,
@@ -481,12 +80,13 @@ async def _restore_archived(request: Request, archive_id: str):
     # ``container_name`` (set by the archive path, and may be the legacy
     # ``taos-<slug>`` form); fall back to the derived name for entries written
     # before that field existed.
-    container = entry.get("container_name") or f"taos-agent-{desired_slug}"
+    recorded = entry.get("container_name") or f"taos-agent-{desired_slug}"
+    container = await current_container(entry, recorded)
 
     # Reserve a unique slug for this restore path. This prevents concurrent
     # deploy/import/restore paths from picking the same name.
     try:
-        final_slug = await reserve_agent_slug(config, desired_slug)
+        final_slug = await reserve_agent_slug(config, desired_slug, own_entry_id=archive_id)
     except ValueError:
         from fastapi.responses import JSONResponse
         return JSONResponse({"error": "Could not resolve restore slug"}, status_code=500)
@@ -495,8 +95,15 @@ async def _restore_archived(request: Request, archive_id: str):
         data_dir = request.app.state.data_dir
         archive_base = _safe_archive_base(data_dir, entry)
 
-        # 1) Restore snapshot. Container must be stopped (archive left it stopped).
-        snap_result = await snapshot_restore(container, snapshot_name)
+        # 1) Restore snapshot. Container must be stopped (archive left it
+        #    stopped). A kept container is only checked: it IS the archive.
+        if kept_container:
+            _found, refusal = await check_kept_container(entry, container)
+            if refusal is not None:
+                return refusal
+            snap_result = {"success": True}
+        else:
+            snap_result = await snapshot_restore(container, snapshot_name)
         if not snap_result.get("success"):
             out = (snap_result.get("output") or "").strip()
             from fastapi.responses import JSONResponse
@@ -509,6 +116,17 @@ async def _restore_archived(request: Request, archive_id: str):
                 },
                 status_code=500,
             )
+
+        # From here to the publication of the config entry every failure takes
+        # back what was done and keeps the archive entry (``undo``).
+        undo = RestoreUndo(config, entry, container)
+        llm_proxy = getattr(request.app.state, "llm_proxy", None)
+        new_key = None
+
+        async def revoke_new_credentials() -> None:
+            await asyncio.to_thread(_revoke_gateway_keys, request, final_slug, archive_id)
+            if new_key is not None:
+                await llm_proxy.delete_agent_key(new_key)
 
         # 1b) Re-mint the per-agent local token under the restored name before the
         #     container starts. The archived token is bound to the old name, which
@@ -526,40 +144,43 @@ async def _restore_archived(request: Request, archive_id: str):
                 final_slug,
                 canonical_id=restored_canonical_id,
             )
+            undo.revoke = revoke_new_credentials
             env_result = await set_env(container, "TAOS_LOCAL_TOKEN", local_token)
             if not env_result.get("success"):
                 raise RuntimeError(
                     f"set_env TAOS_LOCAL_TOKEN failed: {env_result.get('output') or 'unknown error'}"
                 )
         except Exception as exc:  # noqa: BLE001
-            logger.warning("restore: local token re-mint failed for %s: %s", container, exc)
-            from fastapi.responses import JSONResponse
-            return JSONResponse(
-                {"error": f"restore failed: local token re-mint failed: {exc}"},
-                status_code=500,
-            )
+            return await undo.fail(f"restore failed: local token re-mint failed: {exc}")
 
-        # 2) Rename if the slug changed (collision resolution).
+        # 2) Rename if the slug changed (collision resolution). A failed rename
+        #    stops the restore: the record must not name a missing container.
         rename_ok = True
-        target_container = f"taos-agent-{final_slug}"
-        if final_slug != desired_slug:
+        target_container = container
+        if final_slug != desired_slug or container != recorded or entry.get(RESTORE_NAME):
+            target_container = f"taos-agent-{final_slug}"
+        if target_container != container:
+            # Saved first, the name it has and the name it gets: whatever stops
+            # this restore, the next one (or Purge) still finds the container.
+            entry["container_name"] = container
+            entry[RESTORE_NAME] = target_container
+            try:
+                await save_config_locked(config, config.config_path)
+            except Exception as exc:  # noqa: BLE001
+                return await undo.fail(f"restore failed: config save failed: {exc}")
             try:
                 rename_result = await rename_container(container, target_container)
-                rename_ok = rename_result.get("success", False)
-                if not rename_ok:
-                    logger.warning(
-                        "restore: rename %s -> %s failed: %s",
-                        container, target_container, rename_result.get("output", ""),
-                    )
+                failure = None if rename_result.get("success") else rename_result.get("output")
             except Exception as exc:  # noqa: BLE001
-                rename_ok = False
-                logger.warning("restore: rename failed: %s", exc)
-        else:
-            target_container = container
+                failure = str(exc) or type(exc).__name__
+            if failure is not None:
+                return await undo.fail(
+                    f"restore failed: could not rename {container} to "
+                    f"{target_container}: {failure}"
+                )
+            undo.name = target_container
 
         # 4) Mint a new key in the local key store.
-        llm_proxy = getattr(request.app.state, "llm_proxy", None)
-        new_key = None
         if llm_proxy:
             # Scoped to the models the agent had when archived (the default alias
             # when it had none), as a deploy would scope it.
@@ -571,6 +192,24 @@ async def _restore_archived(request: Request, archive_id: str):
             except Exception:
                 pass
 
+        # 5) Give the stopped container the new key. Before the save: from then
+        #    on nobody repeats this restore, and a container that still had the
+        #    revoked key would come back unable to answer. The value stays in
+        #    the container's config, so no file has to be mounted.
+        warnings = []
+        if new_key is not None:
+            try:
+                for variable in ("LITELLM_API_KEY", "OPENAI_API_KEY"):
+                    env_result = await set_env(target_container, variable, new_key)
+                    if not env_result.get("success"):
+                        raise RuntimeError(env_result.get("output") or env_result.get("note") or "unknown error")
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("restore: env key update failed for %s: %s", target_container, exc)
+                warnings.append(
+                    "The agent could not be given its new model key and may not "
+                    f"answer. Remove and restore it again: {exc}"
+                )
+
         # 8) Move config entry from archived_agents back to agents BEFORE
         #    starting the container. The restored agent's local token is bound
         #    to the canonical id, so the middleware looks up the CURRENT config
@@ -578,63 +217,49 @@ async def _restore_archived(request: Request, archive_id: str):
         #    bootstrap request answers 401 and fetch_bootstrap does not retry.
         restored = dict(original)
         restored["name"] = final_slug
-        restored["status"] = "stopped"
+        # An agent that was half made comes back as it was, and is not started.
+        was_failed = original.get("status") == "failed"
+        restored["status"] = "failed" if was_failed else "stopped"
         restored["host"] = ""
+        restored.pop(RESTORE_UNFINISHED, None)
+        if kept_container:
+            restored[RESTORE_UNFINISHED] = {
+                "archive_id": archive_id,
+                "container_name": target_container,
+                "autostart_before": entry.get("autostart_before"),
+            }
         if new_key is not None:
             restored["llm_key"] = new_key
-
-        # Save original state for rollback on save failure
-        original_agents = list(config.agents)
-        original_archived = list(config.archived_agents)
 
         config.agents.append(restored)
         config.archived_agents = [a for a in config.archived_agents if a.get("id") != archive_id]
         try:
             await save_config_locked(config, config.config_path)
         except Exception as exc:  # noqa: BLE001
-            # Roll back in-memory mutations before returning 500
-            config.agents = original_agents
-            config.archived_agents = original_archived
-            logger.warning("restore: save_config_locked failed for %s: %s", final_slug, exc)
-            from fastapi.responses import JSONResponse
-            release_agent_slug(final_slug)
-            return JSONResponse(
-                {"error": f"restore failed: config save failed: {exc}"},
-                status_code=500,
-            )
+            # Take back only this agent: others may have changed meanwhile.
+            config.agents = [a for a in config.agents if a is not restored]
+            if not any(a is entry for a in config.archived_agents):
+                config.archived_agents.append(entry)
+            return await undo.fail(f"restore failed: config save failed: {exc}")
+
+        # 8b) Only now does a kept container give up its marks and get its
+        #     autostart back. Interrupted before the save, it is still a
+        #     complete archive and Restore can be run again; interrupted after
+        #     it, the record on the agent is finished at the next start.
+        if kept_container and (left := await finish_kept(config, restored, target_container)):
+            warnings.append(left)
 
         # 3) Start container.
-        try:
-            await start_container(target_container)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("restore: start_container failed for %s: %s", target_container, exc)
-
-        # 5) Update openclaw env in the restored container with the new key.
-        #    Uses incus config set environment.OPENAI_API_KEY=<new> so the
-        #    value persists in the container's config and does not require a
-        #    bind-mounted file. Also restart openclaw.service if present.
-        if new_key is not None:
+        if not was_failed:
             try:
-                # LITELLM_API_KEY first: the framework units read that name.
-                await set_env(target_container, "LITELLM_API_KEY", new_key)
-                env_result = await set_env(target_container, "OPENAI_API_KEY", new_key)
-                if not env_result.get("success"):
+                start_result = await start_container(target_container)
+                if not start_result.get("success"):
                     logger.warning(
-                        "restore: set_env OPENAI_API_KEY failed for %s: %s",
-                        target_container, env_result.get("output", ""),
+                        "restore: start_container failed for %s: %s",
+                        target_container, start_result.get("output", ""),
                     )
-                else:
-                    # Best-effort: restart openclaw.service if it is present.
-                    try:
-                        await exec_in_container(
-                            target_container,
-                            ["systemctl", "restart", "openclaw.service"],
-                            timeout=30,
-                        )
-                    except Exception:
-                        pass
             except Exception as exc:  # noqa: BLE001
-                logger.warning("restore: env key update failed for %s: %s", target_container, exc)
+                logger.warning("restore: start_container failed for %s: %s", target_container, exc)
 
         # 6) Re-import chat-export.jsonl from the archive path if present.
         try:
@@ -680,7 +305,7 @@ async def _restore_archived(request: Request, archive_id: str):
         if _deploy_tasks is not None:
             _deploy_tasks.pop(final_slug, None)
 
-        return {
+        result = {
             "status": "restored",
             "id": archive_id,
             "name": final_slug,
@@ -688,6 +313,9 @@ async def _restore_archived(request: Request, archive_id: str):
             "container_renamed": rename_ok,
             "new_llm_key": new_key is not None,
         }
+        if warnings:
+            result["warning"] = " ".join(warnings)
+        return result
     finally:
         # Release the reservation once the entry is appended (or the restore
         # failed before config mutation) so a later deploy can reuse the name.
@@ -697,6 +325,11 @@ async def _restore_archived(request: Request, archive_id: str):
 
 
 async def purge_archived(request: Request, archive_id: str):
+    async with lifecycle_lock:
+        return await _purge_archived(request, archive_id)
+
+
+async def _purge_archived(request: Request, archive_id: str):
     """True permanent deletion: destroys the archived container (and all its
     snapshots) via ``incus delete --force``, wipes any exported tarball,
     deletes chat channels and messages, and drops the config entry.
@@ -713,19 +346,32 @@ async def purge_archived(request: Request, archive_id: str):
         return JSONResponse({"error": f"Archived agent '{archive_id}' not found"}, status_code=404)
 
     archived_slug = entry.get("archived_slug") or (entry.get("original") or {}).get("name") or ""
+    # Derive a name only for an entry that has a container: an entry that never
+    # had one must not destroy the container a later agent of that name owns.
+    has_container = holds_container(entry) or bool(entry.get("archive_container"))
     container_name = entry.get("container_name") or (
-        f"taos-agent-{archived_slug}" if archived_slug else ""
+        f"taos-agent-{archived_slug}" if archived_slug and has_container else ""
     )
     data_dir = request.app.state.data_dir
     archive_base = _safe_archive_base(data_dir, entry)
 
     # 1) Destroy container (destroys all snapshots too in incus).
-    #    "not found" is fine — container may already be gone.
+    #    Already gone is fine. Still there, or no answer: keep the entry, it is
+    #    the only way to the container and to a second try.
     if container_name:
+        container_name = await current_container(entry, container_name)
         try:
-            await destroy_container(container_name)
-        except Exception:
-            pass
+            result = await destroy_container(container_name)
+        except Exception as exc:  # noqa: BLE001 - reported below
+            result = {"success": False, "output": str(exc) or type(exc).__name__}
+        if not result.get("success") and await kept.lookup([container_name]) != kept.ABSENT:
+            from fastapi.responses import JSONResponse
+            logger.warning("purge: could not delete %s: %s", container_name, result.get("output"))
+            return JSONResponse(
+                {"error": f"purge failed: could not delete {container_name}: "
+                          f"{(result.get('output') or '').strip()}. Nothing else was deleted, try again."},
+                status_code=500,
+            )
 
     # 2) Wipe exported archive tarball path if one was recorded.
     export_path = entry.get("export_path")

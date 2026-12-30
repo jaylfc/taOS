@@ -6,6 +6,8 @@ transcriptions joined them after).
 All through the real app (create_app on a tmp data dir, gateway flag on) and
 the real gateway routes.
 """
+# The app, client and token fixtures are imported from test_llm_gateway_auth.
+# ruff: noqa: F811
 from __future__ import annotations
 
 import json as _json
@@ -15,6 +17,7 @@ import pytest_asyncio
 
 import tinyagentos.llm_gateway.auth as gw
 from tinyagentos.auth_middleware import _is_exempt
+from fakes.remove_agent import every_agent_has_a_container, install_fake
 from tinyagentos.config import load_config
 
 from test_llm_gateway_auth import (  # noqa: F401
@@ -139,15 +142,7 @@ class TestNodeRevocationCutsModelAccess:
 @_ASYNC
 class TestAgentArchiveCutsModelAccess:
     async def test_archive_with_container_revokes(self, client, app, bare, monkeypatch):
-        async def _exists(name):
-            return True
-
-        async def _ok(*a, **k):
-            return {"success": True, "output": ""}
-
-        monkeypatch.setattr("tinyagentos.containers.container_exists", _exists)
-        monkeypatch.setattr("tinyagentos.containers.stop_container", _ok)
-        monkeypatch.setattr("tinyagentos.containers.snapshot_create", _ok)
+        every_agent_has_a_container(monkeypatch, app)
         key = gw.mint_gateway_key(
             bound_to="test-agent", kind="agent", allowed_models=["gpt-small"],
             data_dir=app.state.data_dir,
@@ -159,14 +154,7 @@ class TestAgentArchiveCutsModelAccess:
         _assert_openai_401(await bare.get(MODELS, headers=_h(key)))
 
     async def test_orphan_hard_delete_revokes(self, client, app, bare, monkeypatch):
-        async def _no(name, *a, **k):
-            return False
-
-        async def _none(*a, **k):
-            return None
-
-        monkeypatch.setattr("tinyagentos.containers.container_exists", _no)
-        monkeypatch.setattr("tinyagentos.containers.resolve_agent_container", _none)
+        install_fake(monkeypatch, snapshots_allowed=True)  # no container
         key = gw.mint_gateway_key(
             bound_to="test-agent", kind="agent", allowed_models=["gpt-small"],
             data_dir=app.state.data_dir,

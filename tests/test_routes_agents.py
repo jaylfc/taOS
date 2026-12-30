@@ -5,17 +5,12 @@ from tinyagentos.config import load_config
 from tinyagentos.cluster.worker_protocol import WorkerInfo
 from tinyagentos.cluster.placement import rank
 from tinyagentos.containers.backend import ContainerInfo
+from fakes.remove_agent import every_agent_has_a_container
 
 
 @pytest.fixture(autouse=True)
-def _default_container_exists(monkeypatch):
-    """Default to "container present" for DELETE/archive flows so the
-    happy-path tests below don't need to patch container_exists themselves.
-    Orphan-specific tests override this with their own monkeypatch.
-    """
-    async def _exists(name):
-        return True
-    monkeypatch.setattr("tinyagentos.containers.container_exists", _exists)
+def incus(monkeypatch, app):
+    return every_agent_has_a_container(monkeypatch, app)
 
 
 @pytest.mark.asyncio
@@ -45,11 +40,7 @@ class TestAgentsPage:
         async def fake_stop(name, force=False):
             return {"success": True, "output": ""}
 
-        async def fake_snapshot_create(name, snapshot_name):
-            return {"success": True, "output": ""}
-
         monkeypatch.setattr("tinyagentos.containers.stop_container", fake_stop)
-        monkeypatch.setattr("tinyagentos.containers.snapshot_create", fake_snapshot_create)
         resp = await client.delete("/api/agents/test-agent")
         assert resp.status_code == 200
         config = load_config(tmp_data_dir / "config.yaml")
@@ -847,10 +838,9 @@ class TestDeployUsesAppScopedTaosmdRegistry:
 @pytest.mark.asyncio
 class TestAgentArchiveLifecycle:
 
-    async def test_archive_creates_snapshot_not_rename(self, client, monkeypatch):
+    async def test_archive_creates_snapshot_not_rename(self, client, monkeypatch, incus):
         """DELETE /api/agents/{name} archives via snapshot; no rename called."""
         stopped = []
-        snapshots_created = []
 
         async def fake_deploy(req):
             return {"success": True, "name": req.name, "ip": "10.0.0.44",
@@ -861,13 +851,8 @@ class TestAgentArchiveLifecycle:
             stopped.append(name)
             return {"success": True, "output": ""}
 
-        async def fake_snapshot_create(name, snapshot_name):
-            snapshots_created.append((name, snapshot_name))
-            return {"success": True, "output": ""}
-
         monkeypatch.setattr("tinyagentos.deployer.deploy_agent", fake_deploy)
         monkeypatch.setattr("tinyagentos.containers.stop_container", fake_stop)
-        monkeypatch.setattr("tinyagentos.containers.snapshot_create", fake_snapshot_create)
 
         await client.post("/api/agents/deploy", json={"name": "archiver", "framework": "none"})
         import asyncio
@@ -881,7 +866,9 @@ class TestAgentArchiveLifecycle:
         assert data["snapshot_name"].startswith("taos-archive-")
 
         assert "taos-agent-archiver" in stopped
+        snapshots_created = [(c[3], c[4]) for c in incus.ran("snapshot", "create")]
         assert len(snapshots_created) == 1
+        assert incus.ran("rename") == []
         assert snapshots_created[0][0] == "taos-agent-archiver"
         assert snapshots_created[0][1].startswith("taos-archive-")
 
@@ -902,12 +889,8 @@ class TestAgentArchiveLifecycle:
         async def fake_stop(name, force=False):
             return {"success": True, "output": ""}
 
-        async def fake_snapshot_create(name, snapshot_name):
-            return {"success": True, "output": ""}
-
         monkeypatch.setattr("tinyagentos.deployer.deploy_agent", fake_deploy)
         monkeypatch.setattr("tinyagentos.containers.stop_container", fake_stop)
-        monkeypatch.setattr("tinyagentos.containers.snapshot_create", fake_snapshot_create)
 
         await client.post("/api/agents/deploy", json={"name": "archiver2", "framework": "none"})
         import asyncio
@@ -923,7 +906,7 @@ class TestAgentArchiveLifecycle:
         archived = (await client.get("/api/agents/archived")).json()
         assert any(a["original"]["name"] == "archiver2" for a in archived)
 
-    async def test_archive_aborts_when_snapshot_fails(self, client, app, monkeypatch):
+    async def test_archive_aborts_when_snapshot_fails(self, client, app, monkeypatch, incus):
         """If snapshot_create fails, config must NOT move to archived_agents."""
         async def fake_deploy(req):
             return {"success": True, "name": req.name, "ip": "10.0.0.82",
@@ -932,12 +915,9 @@ class TestAgentArchiveLifecycle:
         async def fake_stop(name, force=False):
             return {"success": True, "output": ""}
 
-        async def fake_snapshot_create(name, snapshot_name):
-            return {"success": False, "output": "Error: pool storage error"}
-
         monkeypatch.setattr("tinyagentos.deployer.deploy_agent", fake_deploy)
         monkeypatch.setattr("tinyagentos.containers.stop_container", fake_stop)
-        monkeypatch.setattr("tinyagentos.containers.snapshot_create", fake_snapshot_create)
+        incus.fail("snapshot create", output="Error: pool storage error")
 
         await client.post("/api/agents/deploy", json={"name": "stuck", "framework": "none"})
         import asyncio
@@ -963,9 +943,6 @@ class TestAgentArchiveLifecycle:
         async def fake_stop(name, force=False):
             return {"success": True, "output": ""}
 
-        async def fake_snapshot_create(name, snapshot_name):
-            return {"success": True, "output": ""}
-
         async def fake_snapshot_restore(name, snapshot_name):
             restored_snapshots.append((name, snapshot_name))
             return {"success": True, "output": ""}
@@ -981,7 +958,6 @@ class TestAgentArchiveLifecycle:
 
         monkeypatch.setattr("tinyagentos.deployer.deploy_agent", fake_deploy)
         monkeypatch.setattr("tinyagentos.containers.stop_container", fake_stop)
-        monkeypatch.setattr("tinyagentos.containers.snapshot_create", fake_snapshot_create)
         monkeypatch.setattr("tinyagentos.containers.snapshot_restore", fake_snapshot_restore)
         monkeypatch.setattr("tinyagentos.containers.start_container", fake_start)
         monkeypatch.setattr("tinyagentos.containers.set_env", fake_set_env)
@@ -1016,9 +992,6 @@ class TestAgentArchiveLifecycle:
         async def fake_stop(name, force=False):
             return {"success": True, "output": ""}
 
-        async def fake_snapshot_create(name, snapshot_name):
-            return {"success": True, "output": ""}
-
         async def fake_snapshot_restore(name, snapshot_name):
             calls.append(("restore", name, snapshot_name))
             return {"success": True, "output": ""}
@@ -1039,7 +1012,6 @@ class TestAgentArchiveLifecycle:
 
         monkeypatch.setattr("tinyagentos.deployer.deploy_agent", fake_deploy)
         monkeypatch.setattr("tinyagentos.containers.stop_container", fake_stop)
-        monkeypatch.setattr("tinyagentos.containers.snapshot_create", fake_snapshot_create)
         monkeypatch.setattr("tinyagentos.containers.snapshot_restore", fake_snapshot_restore)
         monkeypatch.setattr("tinyagentos.containers.rename_container", fake_rename)
         monkeypatch.setattr("tinyagentos.containers.start_container", fake_start)
@@ -1051,8 +1023,9 @@ class TestAgentArchiveLifecycle:
         await asyncio.sleep(0.2)
         await client.delete("/api/agents/rest")
 
-        await client.post("/api/agents/deploy", json={"name": "rest", "framework": "none"})
-        await asyncio.sleep(0.2)
+        # A live agent on the archived name: only old settings can hold this,
+        # a new deploy is now given rest-2.
+        app.state.config.agents.append({"name": "rest", "host": "", "color": ""})
 
         archived = (await client.get("/api/agents/archived")).json()
         archive_id = archived[0]["id"]
@@ -1079,9 +1052,6 @@ class TestAgentArchiveLifecycle:
         async def fake_stop(name, force=False):
             return {"success": True, "output": ""}
 
-        async def fake_snapshot_create(name, snapshot_name):
-            return {"success": True, "output": ""}
-
         async def fake_snapshot_restore(name, snapshot_name):
             return {"success": True, "output": ""}
 
@@ -1097,7 +1067,6 @@ class TestAgentArchiveLifecycle:
 
         monkeypatch.setattr("tinyagentos.deployer.deploy_agent", fake_deploy)
         monkeypatch.setattr("tinyagentos.containers.stop_container", fake_stop)
-        monkeypatch.setattr("tinyagentos.containers.snapshot_create", fake_snapshot_create)
         monkeypatch.setattr("tinyagentos.containers.snapshot_restore", fake_snapshot_restore)
         monkeypatch.setattr("tinyagentos.containers.start_container", fake_start)
         monkeypatch.setattr("tinyagentos.containers.set_env", fake_set_env)
@@ -1136,16 +1105,12 @@ class TestAgentArchiveLifecycle:
         async def fake_stop(name, force=False):
             return {"success": True, "output": ""}
 
-        async def fake_snapshot_create(name, snapshot_name):
-            return {"success": True, "output": ""}
-
         async def fake_destroy(name):
             destroyed.append(name)
             return {"success": True, "output": ""}
 
         monkeypatch.setattr("tinyagentos.deployer.deploy_agent", fake_deploy)
         monkeypatch.setattr("tinyagentos.containers.stop_container", fake_stop)
-        monkeypatch.setattr("tinyagentos.containers.snapshot_create", fake_snapshot_create)
         monkeypatch.setattr("tinyagentos.containers.destroy_container", fake_destroy)
 
         await client.post("/api/agents/deploy", json={"name": "purgeable", "framework": "none"})
@@ -1170,11 +1135,7 @@ class TestAgentArchiveLifecycle:
         async def fake_stop(name, force=False):
             return {"success": True, "output": ""}
 
-        async def fake_snapshot_create(name, snapshot_name):
-            return {"success": True, "output": ""}
-
         monkeypatch.setattr("tinyagentos.containers.stop_container", fake_stop)
-        monkeypatch.setattr("tinyagentos.containers.snapshot_create", fake_snapshot_create)
 
         resp = await client.delete("/api/agents/test-agent")
         assert resp.status_code == 200
@@ -1184,14 +1145,11 @@ class TestAgentArchiveLifecycle:
         archived = (await client.get("/api/agents/archived")).json()
         assert archived[0]["export_path"] is None
 
-    async def test_archive_target_path_exports_tarball(self, client, app, tmp_data_dir, monkeypatch):
+    async def test_archive_target_path_exports_tarball(self, client, app, tmp_data_dir, monkeypatch, incus):
         """When archive.target=path:..., incus export is invoked."""
         incus_export_calls = []
 
         async def fake_stop(name, force=False):
-            return {"success": True, "output": ""}
-
-        async def fake_snapshot_create(name, snapshot_name):
             return {"success": True, "output": ""}
 
         async def fake_run(cmd, timeout=120):
@@ -1202,10 +1160,9 @@ class TestAgentArchiveLifecycle:
                 os.makedirs(os.path.dirname(out_file), exist_ok=True)
                 open(out_file, "w").close()
                 return (0, "")
-            return (0, "")
+            return await incus.run(cmd, timeout)
 
         monkeypatch.setattr("tinyagentos.containers.stop_container", fake_stop)
-        monkeypatch.setattr("tinyagentos.containers.snapshot_create", fake_snapshot_create)
         monkeypatch.setattr("tinyagentos.containers._run", fake_run)
 
         app.state.config.archive["target"] = f"path:{tmp_data_dir}/exports"
@@ -1230,12 +1187,8 @@ class TestArchivedChatPersistence:
         async def fake_stop(name, force=False):
             return {"success": True, "output": ""}
 
-        async def fake_snapshot_create(name, snapshot_name):
-            return {"success": True, "output": ""}
-
         monkeypatch.setattr("tinyagentos.deployer.deploy_agent", fake_deploy)
         monkeypatch.setattr("tinyagentos.containers.stop_container", fake_stop)
-        monkeypatch.setattr("tinyagentos.containers.snapshot_create", fake_snapshot_create)
 
         deploy_resp = await client.post("/api/agents/deploy", json={"name": slug, "framework": "none"})
         assert deploy_resp.status_code == 200
@@ -1270,11 +1223,7 @@ class TestArchivedChatPersistence:
         async def fake_stop(name, force=False):
             return {"success": True, "output": ""}
 
-        async def fake_snapshot_create(name, snapshot_name):
-            return {"success": True, "output": ""}
-
         monkeypatch.setattr("tinyagentos.containers.stop_container", fake_stop)
-        monkeypatch.setattr("tinyagentos.containers.snapshot_create", fake_snapshot_create)
 
         resp = await client.delete("/api/agents/chat-agent")
         assert resp.status_code == 200
@@ -1311,9 +1260,6 @@ class TestArchivedChatPersistence:
         async def fake_stop(name, force=False):
             return {"success": True, "output": ""}
 
-        async def fake_snapshot_create(name, snapshot_name):
-            return {"success": True, "output": ""}
-
         async def fake_snapshot_restore(name, snapshot_name):
             return {"success": True, "output": ""}
 
@@ -1327,7 +1273,6 @@ class TestArchivedChatPersistence:
             return (0, "")
 
         monkeypatch.setattr("tinyagentos.containers.stop_container", fake_stop)
-        monkeypatch.setattr("tinyagentos.containers.snapshot_create", fake_snapshot_create)
         monkeypatch.setattr("tinyagentos.containers.snapshot_restore", fake_snapshot_restore)
         monkeypatch.setattr("tinyagentos.containers.start_container", fake_start)
         monkeypatch.setattr("tinyagentos.containers.set_env", fake_set_env)
@@ -1364,11 +1309,7 @@ class TestArchivedChatPersistence:
         async def fake_stop(name, force=False):
             return {"success": True, "output": ""}
 
-        async def fake_snapshot_create(name, snapshot_name):
-            return {"success": True, "output": ""}
-
         monkeypatch.setattr("tinyagentos.containers.stop_container", fake_stop)
-        monkeypatch.setattr("tinyagentos.containers.snapshot_create", fake_snapshot_create)
 
         await client.delete("/api/agents/idem-agent")
 
@@ -1398,14 +1339,10 @@ class TestArchivedChatPersistence:
         async def fake_stop(name, force=False):
             return {"success": True, "output": ""}
 
-        async def fake_snapshot_create(name, snapshot_name):
-            return {"success": True, "output": ""}
-
         async def fake_destroy(name):
             return {"success": True, "output": ""}
 
         monkeypatch.setattr("tinyagentos.containers.stop_container", fake_stop)
-        monkeypatch.setattr("tinyagentos.containers.snapshot_create", fake_snapshot_create)
         monkeypatch.setattr("tinyagentos.containers.destroy_container", fake_destroy)
 
         await client.delete("/api/agents/purge-agent")
@@ -1436,12 +1373,10 @@ class TestOrphanAgentDeletion:
     LXC container was never fully created (failed deploy left only config)."""
 
     async def test_delete_agent_with_missing_container_succeeds(
-        self, client, tmp_data_dir, monkeypatch
+        self, client, tmp_data_dir, monkeypatch, incus
     ):
         """Orphan with no chat + no trace is hard-deleted; no 500."""
-        async def _no_container(name):
-            return False
-        monkeypatch.setattr("tinyagentos.containers.container_exists", _no_container)
+        incus.appear = lambda: []
 
         async def fake_stop(name, force=False):
             raise AssertionError("stop_container should not be called for orphans")
@@ -1459,12 +1394,10 @@ class TestOrphanAgentDeletion:
         assert not any(a["name"] == "test-agent" for a in config.agents)
 
     async def test_delete_agent_with_missing_container_skips_snapshot(
-        self, client, monkeypatch
+        self, client, monkeypatch, incus
     ):
         """Recording mock: snapshot_create and stop_container never invoked."""
-        async def _no_container(name):
-            return False
-        monkeypatch.setattr("tinyagentos.containers.container_exists", _no_container)
+        incus.appear = lambda: []
 
         stop_calls = []
         snap_calls = []
@@ -1487,12 +1420,10 @@ class TestOrphanAgentDeletion:
         assert snap_calls == []
 
     async def test_delete_orphan_hard_deletes_when_no_history(
-        self, client, tmp_data_dir, monkeypatch
+        self, client, tmp_data_dir, monkeypatch, incus
     ):
         """No chat_channel_id and no trace dir -> hard-delete, no tombstone."""
-        async def _no_container(name):
-            return False
-        monkeypatch.setattr("tinyagentos.containers.container_exists", _no_container)
+        incus.appear = lambda: []
 
         resp = await client.delete("/api/agents/test-agent")
         assert resp.status_code == 200
@@ -1507,12 +1438,10 @@ class TestOrphanAgentDeletion:
         )
 
     async def test_delete_orphan_creates_tombstone_when_trace_history_exists(
-        self, client, tmp_data_dir, monkeypatch
+        self, client, tmp_data_dir, monkeypatch, incus
     ):
         """Trace dir present -> keep a tombstone (no snapshot) so user can purge."""
-        async def _no_container(name):
-            return False
-        monkeypatch.setattr("tinyagentos.containers.container_exists", _no_container)
+        incus.appear = lambda: []
 
         # Seed a trace dir for the agent so the orphan path records a tombstone.
         trace_dir = tmp_data_dir / "trace" / "test-agent"
@@ -1532,12 +1461,10 @@ class TestOrphanAgentDeletion:
         assert tombstones[0]["snapshot_name"] is None
 
     async def test_purge_archived_with_missing_snapshot_succeeds(
-        self, client, tmp_data_dir, monkeypatch
+        self, client, tmp_data_dir, monkeypatch, incus
     ):
         """Tombstone (snapshot_name=None) purge returns 200 and removes record."""
-        async def _no_container(name):
-            return False
-        monkeypatch.setattr("tinyagentos.containers.container_exists", _no_container)
+        incus.appear = lambda: []
 
         # Seed trace history so DELETE yields a tombstone.
         trace_dir = tmp_data_dir / "trace" / "test-agent"
@@ -1570,12 +1497,10 @@ class TestOrphanAgentDeletion:
         assert archived_after == []
 
     async def test_orphan_hard_delete_unbinds_local_token(
-        self, client, app, tmp_data_dir, monkeypatch
+        self, client, app, tmp_data_dir, monkeypatch, incus
     ):
         """Hard-delete orphan (no chat, no trace) revokes the agent's local token."""
-        async def _no_container(name):
-            return False
-        monkeypatch.setattr("tinyagentos.containers.container_exists", _no_container)
+        incus.appear = lambda: []
 
         async def fake_stop(name, force=False):
             raise AssertionError("stop_container should not be called for orphans")
@@ -1599,12 +1524,10 @@ class TestOrphanAgentDeletion:
         assert app.state.auth.get_local_token_agent(token) is None
 
     async def test_orphan_tombstone_unbinds_local_token(
-        self, client, app, tmp_data_dir, monkeypatch
+        self, client, app, tmp_data_dir, monkeypatch, incus
     ):
         """Tombstone orphan (trace dir exists) revokes the agent's local token."""
-        async def _no_container(name):
-            return False
-        monkeypatch.setattr("tinyagentos.containers.container_exists", _no_container)
+        incus.appear = lambda: []
 
         trace_dir = tmp_data_dir / "trace" / "test-agent"
         trace_dir.mkdir(parents=True, exist_ok=True)
@@ -1624,12 +1547,10 @@ class TestOrphanAgentDeletion:
         assert app.state.auth.get_local_token_agent(token) is None
 
     async def test_orphan_hard_delete_unbind_failure_falls_back(
-        self, client, app, tmp_data_dir, monkeypatch
+        self, client, app, tmp_data_dir, monkeypatch, incus
     ):
         """Hard-delete orphan continues when unbinding the local token fails."""
-        async def _no_container(name):
-            return False
-        monkeypatch.setattr("tinyagentos.containers.container_exists", _no_container)
+        incus.appear = lambda: []
 
         async def fake_stop(name, force=False):
             raise AssertionError("stop_container should not be called for orphans")
@@ -1658,12 +1579,10 @@ class TestOrphanAgentDeletion:
         assert not any(a["name"] == "test-agent" for a in config.agents)
 
     async def test_orphan_tombstone_unbind_failure_falls_back(
-        self, client, app, tmp_data_dir, monkeypatch
+        self, client, app, tmp_data_dir, monkeypatch, incus
     ):
         """Tombstone orphan continues when unbinding the local token fails."""
-        async def _no_container(name):
-            return False
-        monkeypatch.setattr("tinyagentos.containers.container_exists", _no_container)
+        incus.appear = lambda: []
 
         trace_dir = tmp_data_dir / "trace" / "test-agent"
         trace_dir.mkdir(parents=True, exist_ok=True)
@@ -1690,13 +1609,11 @@ class TestOrphanAgentDeletion:
         assert len(tombstones) == 1
 
     async def test_orphan_with_chat_history_is_archived(
-        self, client, app, tmp_data_dir, monkeypatch
+        self, client, app, tmp_data_dir, monkeypatch, incus
     ):
         """Orphan (no container) WITH chat history is archived: tombstone written,
         status 'archived', snapshot_name None."""
-        async def _no_container(name):
-            return False
-        monkeypatch.setattr("tinyagentos.containers.container_exists", _no_container)
+        incus.appear = lambda: []
 
         ch_store = app.state.chat_channels
         msg_store = app.state.chat_messages
@@ -1727,13 +1644,11 @@ class TestOrphanAgentDeletion:
         assert tombstones[0]["snapshot_name"] is None
 
     async def test_orphan_without_history_is_deleted(
-        self, client, app, tmp_data_dir, monkeypatch
+        self, client, app, tmp_data_dir, monkeypatch, incus
     ):
         """Orphan (no container) WITHOUT chat or trace history is hard-deleted:
         status 'deleted', no tombstone."""
-        async def _no_container(name):
-            return False
-        monkeypatch.setattr("tinyagentos.containers.container_exists", _no_container)
+        incus.appear = lambda: []
 
         # Ensure no trace dir for test-agent.
         import shutil
@@ -1763,38 +1678,27 @@ class TestDeleteResolvesOrphanedContainer:
     """
 
     async def test_null_link_resolves_and_archives_legacy_container(
-        self, client, tmp_data_dir, monkeypatch
+        self, client, tmp_data_dir, monkeypatch, incus
     ):
         # The derived ``taos-agent-test-agent`` does not exist...
-        async def _no_container(name):
-            return False
-        monkeypatch.setattr("tinyagentos.containers.container_exists", _no_container)
+        incus.appear = lambda: []
 
         # ...but a legacy ``taos-test-agent`` container is live in some project.
-        async def fake_list_all(*_a, **_k):
-            return [{"name": "taos-test-agent", "project": "user-999"}]
-        monkeypatch.setattr(
-            "tinyagentos.containers.list_all_taos_containers", fake_list_all
-        )
+        incus.add("taos-test-agent", project="user-999", status="Stopped")
 
         stop_calls = []
-        snap_calls = []
 
         async def fake_stop(name, force=False):
             stop_calls.append(name)
             return {"success": True, "output": ""}
 
-        async def fake_snapshot_create(name, snapshot_name):
-            snap_calls.append((name, snapshot_name))
-            return {"success": True, "output": ""}
-
         monkeypatch.setattr("tinyagentos.containers.stop_container", fake_stop)
-        monkeypatch.setattr("tinyagentos.containers.snapshot_create", fake_snapshot_create)
 
         resp = await client.delete("/api/agents/test-agent")
         assert resp.status_code == 200
         data = resp.json()
         assert data["status"] == "archived"
+        snap_calls = [(c[3], c[4]) for c in incus.ran("snapshot", "create")]
         # The resolved legacy container is the one snapshotted, not the derived name.
         assert stop_calls == ["taos-test-agent"]
         assert snap_calls and snap_calls[0][0] == "taos-test-agent"
@@ -1809,18 +1713,11 @@ class TestDeleteResolvesOrphanedContainer:
         assert entry["snapshot_name"] is not None
 
     async def test_truly_container_less_row_still_hard_deletes(
-        self, client, tmp_data_dir, monkeypatch
+        self, client, tmp_data_dir, monkeypatch, incus
     ):
         """When NO container exists anywhere, the bare row is hard-deleted."""
-        async def _no_container(name):
-            return False
-        monkeypatch.setattr("tinyagentos.containers.container_exists", _no_container)
+        incus.appear = lambda: []
 
-        async def fake_list_all(*_a, **_k):
-            return []  # nothing on the host
-        monkeypatch.setattr(
-            "tinyagentos.containers.list_all_taos_containers", fake_list_all
-        )
 
         async def fake_snapshot_create(name, snapshot_name):
             raise AssertionError("no container -> snapshot must not run")
@@ -2320,7 +2217,7 @@ class TestAgentWakeBudget:
         # Close task_b and create a new ready task so the third tick reaches
         # can_wake (same task would re-debounce and skip budget enforcement).
         await app.state.project_task_store.update_task(task_b["id"], status="closed")
-        task_c = await app.state.project_task_store.create_task(
+        await app.state.project_task_store.create_task(
             project_id=project_b["id"],
             title="task c",
             created_by="test",
@@ -2729,9 +2626,6 @@ class TestNameReservationReleaseFixes:
         async def fake_stop(name, force=False):
             return {"success": True, "output": ""}
 
-        async def fake_snapshot_create(name, snapshot_name):
-            return {"success": True, "output": ""}
-
         async def fake_snapshot_restore(name, snapshot_name):
             return {"success": True, "output": ""}
 
@@ -2748,9 +2642,6 @@ class TestNameReservationReleaseFixes:
             return (0, "")
 
         monkeypatch.setattr("tinyagentos.containers.stop_container", fake_stop)
-        monkeypatch.setattr(
-            "tinyagentos.containers.snapshot_create", fake_snapshot_create
-        )
         monkeypatch.setattr(
             "tinyagentos.containers.snapshot_restore", fake_snapshot_restore
         )
@@ -2808,8 +2699,9 @@ class TestNameReservationReleaseFixes:
         assert rest_resp.status_code == 200, rest_resp.text
         assert rest_resp.json()["name"] == "restore-helper"
 
-    # (c) create, delete, second create of the same name gets the original name
-    async def test_create_delete_create_reuses_original_name(
+    # (c) create, delete, second create of the same name: the removed agent keeps
+    # its internal name, the new one only shows it
+    async def test_create_delete_create_gets_next_free_name(
         self, client, app, monkeypatch
     ):
         await self._archive_container_mocks(monkeypatch)
@@ -2822,7 +2714,7 @@ class TestNameReservationReleaseFixes:
 
         resp2 = await self._deploy(client, app, monkeypatch, name="delete-helper")
         assert resp2.status_code == 200, resp2.text
-        assert resp2.json()["name"] == "delete-helper"
+        assert resp2.json()["name"] == "delete-helper-2"
 
     # (d) the import path honours a reservation held by an in-flight deploy
     async def test_json_import_honours_active_reservation(

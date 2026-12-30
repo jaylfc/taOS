@@ -43,6 +43,7 @@ class FakeConfig:
     """Minimal config stub with an agents list."""
     def __init__(self, agents=None):
         self.agents = agents or []
+        self.archived_agents = []
 
 
 class TestReserveAgentSlug:
