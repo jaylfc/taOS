@@ -1,5 +1,6 @@
-import pytest
+from unittest.mock import AsyncMock
 
+import pytest
 from fakes.remove_agent import every_agent_has_a_container
 
 
@@ -669,7 +670,6 @@ class TestRestoreRollbackOnSaveFailure:
         assert resp2.json()["status"] == "restored"
         assert resp2.json()["name"] == "ghost"
 
-        # Agent is now live, archive entry is gone
         assert any(a["name"] == "ghost" for a in config.agents)
         assert not any(e["id"] == "ghost-1" for e in config.archived_agents)
 
