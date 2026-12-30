@@ -96,6 +96,19 @@ private Q_SLOTS:
         QCOMPARE(e.notice(), u"Cannot paste that"_s);
     }
 
+    void aHistoryResultAtTheLimitIsNotSilent()
+    {
+        CalcEngine e;
+        e.run(u"1+1="_s);
+        e.run(u"C"_s);
+        e.run(QString(199, u'9'));
+        e.run(u"+"_s);
+        QCOMPARE(e.expression().size(), 200);
+        e.useHistory(0);
+        QCOMPARE(e.expression(), QString(199, u'9') + u"+"_s);
+        QCOMPARE(e.notice(), u"Cannot paste that"_s);
+    }
+
     void copyTakesTheResultElseTheCalculation()
     {
         CalcEngine e;

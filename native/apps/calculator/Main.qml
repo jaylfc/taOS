@@ -63,12 +63,22 @@ TaosWindow {
         Accessible.name: qsTr("Calculator")
         // whatever has the focus, typing works: a key on screen takes Space, Enter is always equals
         Keys.onPressed: (event) => {
-            event.accepted = true
             if (win.historyPage) {
-                if (event.key === Qt.Key_Escape)
+                if (event.key === Qt.Key_Escape) {
+                    event.accepted = true
                     win.showHistory(false)
+                } else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab
+                           || event.key === Qt.Key_Up || event.key === Qt.Key_Down
+                           || event.key === Qt.Key_Left || event.key === Qt.Key_Right
+                           || event.key === Qt.Key_Home || event.key === Qt.Key_End
+                           || event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown) {
+                    event.accepted = false
+                } else {
+                    event.accepted = true
+                }
                 return
             }
+            event.accepted = true
             if (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier)) {
                 if (event.matches(StandardKey.Copy))
                     calc.copy()

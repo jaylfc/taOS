@@ -158,6 +158,20 @@ private Q_SLOTS:
         QCOMPARE(h.text(u"expressionText"_s), u"3+4"_s);
     }
 
+    void history_page_keeps_keyboard_navigation()
+    {
+        QVERIFY(h.open(412, 915));
+        h.type(u"1+1="_s);
+        QVERIFY(h.click(u"historyButton"_s));
+        QVERIFY(h.item(u"historyList"_s));
+        auto *before = h.win->activeFocusItem();
+        QTest::keyClick(h.win, Qt::Key_Tab);
+        QTest::qWait(50);
+        auto *after = h.win->activeFocusItem();
+        QVERIFY(after);
+        QVERIFY(after != before);
+    }
+
     void start_arguments_drive_the_window()
     {
         QVERIFY(h.open(412, 915));
