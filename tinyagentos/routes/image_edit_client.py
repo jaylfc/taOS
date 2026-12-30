@@ -108,9 +108,10 @@ class ImageEditClient:
     Endpoints (services/image-edit):
       POST /v1/inpaint   — JSON {image, mask} base64 in, PNG bytes out.
       POST /v1/remove-bg — JSON {image} base64 in, PNG bytes out (part 3).
+      POST /v1/upscale   — JSON {image, scale} base64 in, PNG bytes out (part 3).
     The mirror of :class:`IOPaintClient.inpaint` so ``edit_image`` can call
     either with identical arguments. The service has no outpaint (it
-    cannot grow the canvas); upscale arrives later in part 3.
+    cannot grow the canvas).
     """
 
     def __init__(self, base_url: str, *, timeout: float = 300.0):
@@ -147,6 +148,19 @@ class ImageEditClient:
             resp.raise_for_status()
             return _require_image(resp)
 
+    async def upscale(self, image_b64: str, scale: int) -> bytes:
+        # Same EXIF step as erase and remove-bg: the service upscales
+        # the picture as viewed, so a turned phone photo is uprighted
+        # before it is sent. Off the event loop, like the others.
+        payload = {
+            "image": await asyncio.to_thread(_upright_for_edit, image_b64),
+            "scale": scale,
+        }
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            resp = await client.post(f"{self.base}/v1/upscale", json=payload)
+            resp.raise_for_status()
+            return _require_image(resp)
+
 
 # The no-backend answers the edit routes return, per operation. Kept here
 # so images_edit.py stays within its size baseline; the route module
@@ -155,11 +169,6 @@ _NO_BACKEND = {
     "error": "No image-editing backend installed. Install Image Edit from the Store."
 }
 
-# upscale is served by IOPaint only (the image-edit service grows that
-# endpoint later in part 3 of #4491), so its advice names it.
-_NO_BACKEND_IOPAINT = {
-    "error": "No image-editing backend installed. Install IOPaint from the Store."
-}
 
 # Outpaint needs a backend that can grow the canvas; when only the
 # image-edit service is installed it is filtered out of selection, and the

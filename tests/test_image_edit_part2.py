@@ -310,11 +310,14 @@ def test_outpaint_never_selects_image_edit():
 
 
 def test_no_backend_message_for_iopaint_only_operations():
-    """remove_background and upscale are served by IOPaint only in this part;
-    their no-backend message must say so, not send the user to Image Edit."""
-    from tinyagentos.routes.images_edit import _NO_BACKEND_IOPAINT
+    """Part 2 left remove-bg and upscale on IOPaint, with a message to
+    match; part 3 of #4491 moved both to image-edit, so the shared
+    message naming Image Edit now covers every operation and the
+    IOPaint-only message is gone (the part-3 route tests pin the new
+    503 answers)."""
+    import tinyagentos.routes.images_edit as route
 
-    assert "IOPaint" in _NO_BACKEND_IOPAINT["error"]
+    assert not hasattr(route, "_NO_BACKEND_IOPAINT")
     assert "Image Edit" in _NO_BACKEND["error"]
 
 
@@ -444,11 +447,10 @@ def test_uprighting_steps_quality_down_until_within_the_limit():
 # ---------------------------------------------------------------------------
 
 def test_route_no_backend_messages_are_the_client_objects():
-    """The route must import the three no-backend messages from the client
+    """The route must import the no-backend messages from the client
     module, not keep equal-but-separate local copies."""
     from tinyagentos.routes import image_edit_client as client
     from tinyagentos.routes import images_edit as route
 
     assert route._NO_BACKEND is client._NO_BACKEND
-    assert route._NO_BACKEND_IOPAINT is client._NO_BACKEND_IOPAINT
     assert route._NO_BACKEND_OUTPAINT is client._NO_BACKEND_OUTPAINT

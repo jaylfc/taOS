@@ -35,7 +35,6 @@ from pydantic import BaseModel
 from tinyagentos.routes.images import _get_user_id, _image_url_path, _images_dir
 from tinyagentos.routes.image_edit_client import (
     _NO_BACKEND,
-    _NO_BACKEND_IOPAINT,
     _NO_BACKEND_OUTPAINT,
     ImageEditClient,
     _require_image,
@@ -64,8 +63,8 @@ _TIER_PREFERENCE: dict[str, dict[str, list[str]]] = {
         "fast": ["image-edit", "iopaint"],
     },
     "upscale": {
-        "quality": ["iopaint"],
-        "fast": ["iopaint"],
+        "quality": ["image-edit", "iopaint"],
+        "fast": ["image-edit", "iopaint"],
     },
 }
 
@@ -490,24 +489,23 @@ async def remove_background(request: Request, body: RemoveBgRequest):
 
 @router.post("/api/images/upscale")
 async def upscale_image(request: Request, body: UpscaleRequest):
-    """Upscale an image 2x or 4x via the RealESRGAN plugin."""
+    """Upscale an image 2x or 4x via image-edit (Real-ESRGAN) or IOPaint."""
     source = _resolve_source(request, body.image_ref)
     if source is None:
         return JSONResponse({"error": f"Image '{body.image_ref}' not found"}, status_code=404)
 
     backend = _get_edit_backend(request, "upscale", "fast")
     if backend is None:
-        return JSONResponse(_NO_BACKEND_IOPAINT, status_code=503)
+        return JSONResponse(_NO_BACKEND, status_code=503)
     url, _backend_type, _name = backend
 
     image_b64 = base64.b64encode(source.read_bytes()).decode()
-    client = IOPaintClient(url)
     try:
-        result_bytes = await client.run_plugin("RealESRGAN", image_b64, scale=float(body.scale))
-        return _save_result(
-            request, result_bytes, source_ref=body.image_ref, op="upscale",
-            backend_type=_backend_type,
-        )
+        if _backend_type == "image-edit":
+            result_bytes = await ImageEditClient(url).upscale(image_b64, body.scale)
+        else:
+            result_bytes = await IOPaintClient(url).run_plugin("RealESRGAN", image_b64, scale=float(body.scale))
+        return _save_result(request, result_bytes, source_ref=body.image_ref, op="upscale", backend_type=_backend_type)
     except Exception as exc:  # noqa: BLE001
         return _backend_error_response(exc)
 
