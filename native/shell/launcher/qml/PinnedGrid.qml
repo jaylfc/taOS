@@ -8,6 +8,7 @@ Item {
     property real cellW: Style.space(88)
     property real cellH: Style.space(88)
     property bool showGroup: false
+    property bool labelHangs: false
     readonly property int columns: Math.max(1, Math.floor(width / cellW))
     onColumnsChanged: Launcher.menu.setColumns("pinned", columns)
     Component.onCompleted: Launcher.menu.setColumns("pinned", columns)
@@ -35,6 +36,7 @@ Item {
             selected: Launcher.menu.zone === "pinned" && Launcher.menu.index === index
             showGroup: pg.showGroup
             labelRoom: Launcher.menu.pinned.labelled
+            labelHangs: pg.labelHangs
             iconSize: Style.space(40)
             onActivated: Launcher.menu.activate("pinned", index)
             onContextRequested: Launcher.menu.openContextFor("pinned", index)

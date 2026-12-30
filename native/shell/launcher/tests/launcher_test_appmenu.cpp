@@ -350,6 +350,94 @@ private slots:
         QVERIFY(web.valid());
         QCOMPARE(QString(locationKindName(web.locationKind)), QString("web"));
         QCOMPARE(web.locationLabel, QString("Web"));
+        const DesktopEntry re = parseDesktopEntry("[Desktop Entry]\nType=Application\nName=Remote\nExec=r\nX-taOS-Location=remote:taoscw1\n", "remote.desktop", "/x", "C");
+        const taos::LocationInfo li = taos::locationFrom(re.location, re.appGroup, re.containerApp, re.webApp);
+        QCOMPARE(QString(locationKindName(li.kind)), QString("remote"));
+        QCOMPARE(li.label, QString("on taoscw1"));
+    }
+
+    void phoneDefaultsAndFiltering() {
+        put("my.taos.decisions.desktop", "[Desktop Entry]\nType=Application\nName=Decisions\nExec=d\nX-taOS-AppId=my.taos.decisions\n");
+        put("my.taos.notifications.desktop", "[Desktop Entry]\nType=Application\nName=Notifications\nExec=n\nX-taOS-AppId=my.taos.notifications\n");
+        put("my.taos.dashboard.desktop", "[Desktop Entry]\nType=Application\nName=Activity\nExec=a\nX-taOS-AppId=my.taos.dashboard\n");
+        put("my.taos.task.desktop", "[Desktop Entry]\nType=Application\nName=taOStask\nExec=t\nX-taOS-AppId=my.taos.task\n");
+        put("my.taos.calculator.desktop", "[Desktop Entry]\nType=Application\nName=Calculator\nExec=c\nX-taOS-AppId=my.taos.calculator\n");
+        put("my.taos.terminal.desktop", "[Desktop Entry]\nType=Application\nName=Terminal\nExec=term\nX-taOS-AppId=my.taos.terminal\n");
+        put("org.gnome.clocks.desktop", "[Desktop Entry]\nType=Application\nName=Clock\nExec=cl\n");
+        put("org.gnome.Weather.desktop", "[Desktop Entry]\nType=Application\nName=Weather\nExec=w\n");
+        put("org.gnome.Snapshot.desktop", "[Desktop Entry]\nType=Application\nName=Camera\nExec=cam\n");
+        put("org.gnome.Loupe.desktop", "[Desktop Entry]\nType=Application\nName=Photos\nExec=ph\n");
+        put("org.gnome.Calls.desktop", "[Desktop Entry]\nType=Application\nName=Phone\nExec=phone\n");
+        put("sm.puri.Chatty.desktop", "[Desktop Entry]\nType=Application\nName=SMS\nExec=sms\n");
+        put("foot-server.desktop", "[Desktop Entry]\nType=Application\nName=Foot Server\nExec=foot --server\n");
+        put("footclient.desktop", "[Desktop Entry]\nType=Application\nName=Foot Client\nExec=footclient\n");
+        put("btop.desktop", "[Desktop Entry]\nType=Application\nName=btop++\nExec=btop\n");
+        put("nvtop.desktop", "[Desktop Entry]\nType=Application\nName=nvtop\nExec=nvtop\n");
+        put("system-config-printer.desktop", "[Desktop Entry]\nType=Application\nName=Manage Printing\nExec=scp\n");
+        put("org.kde.drkonqi.coredump.gui.desktop", "[Desktop Entry]\nType=Application\nName=Crashed Processes Viewer\nExec=drk\n");
+        put("org.kde.kdeconnect.nonplasma.desktop", "[Desktop Entry]\nType=Application\nName=KDE Connect Indicator\nExec=kci\n");
+        put("org.kde.kdeconnect.sms.desktop", "[Desktop Entry]\nType=Application\nName=KDE Connect SMS\nExec=kcs\n");
+        put("taos-kiosk.desktop", "[Desktop Entry]\nType=Application\nName=taOS Web Kiosk\nExec=kiosk\n");
+        put("org.gnome.Calculator.desktop", "[Desktop Entry]\nType=Application\nName=GNOME Calculator\nExec=gcalc\n");
+        auto m = menu();
+        m->setFormFactor(QStringLiteral("phone"));
+        const QStringList p = names(m->pinned());
+        QCOMPARE(p, (QStringList{ "Messages", "Decisions", "Notifications", "Activity", "taOStask", "Camera", "Photos", "Clock", "Calculator", "Weather", "Store", "Settings", "Terminal", "Phone", "SMS", "Firefox", "Agents" }));
+        const QStringList a = names(m->all());
+        QVERIFY(!a.contains("Foot Server"));
+        QVERIFY(!a.contains("Foot Client"));
+        QVERIFY(!a.contains("btop++"));
+        QVERIFY(!a.contains("nvtop"));
+        QVERIFY(!a.contains("Manage Printing"));
+        QVERIFY(!a.contains("Crashed Processes Viewer"));
+        QVERIFY(!a.contains("KDE Connect Indicator"));
+        QVERIFY(!a.contains("KDE Connect SMS"));
+        QVERIFY(!a.contains("taOS Web Kiosk"));
+        QVERIFY(a.contains("GNOME Calculator"));
+        QVERIFY(a.contains("Firefox"));
+        QVERIFY(m->find("btop").valid());
+        QVERIFY(m->find("foot-server").valid());
+    }
+
+    void phoneDefaultsWithMissingAndSavedPins() {
+        put("my.taos.decisions.desktop", "[Desktop Entry]\nType=Application\nName=Decisions\nExec=d\nX-taOS-AppId=my.taos.decisions\n");
+        put("my.taos.dashboard.desktop", "[Desktop Entry]\nType=Application\nName=Activity\nExec=a\nX-taOS-AppId=my.taos.dashboard\n");
+        put("my.taos.calculator.desktop", "[Desktop Entry]\nType=Application\nName=Calculator\nExec=c\nX-taOS-AppId=my.taos.calculator\n");
+        put("foot-server.desktop", "[Desktop Entry]\nType=Application\nName=Foot Server\nExec=foot --server\n");
+        put("btop.desktop", "[Desktop Entry]\nType=Application\nName=btop++\nExec=btop\n");
+        put("org.gnome.Calculator.desktop", "[Desktop Entry]\nType=Application\nName=GNOME Calculator\nExec=gcalc\n");
+        auto m = menu();
+        m->setFormFactor(QStringLiteral("phone"));
+        const QStringList p = names(m->pinned());
+        QVERIFY(p.contains("Messages"));
+        QVERIFY(p.contains("Decisions"));
+        QVERIFY(p.contains("Activity"));
+        QVERIFY(p.contains("Calculator"));
+        QVERIFY(!p.contains("Clock"));
+        QVERIFY(!p.contains("Phone"));
+
+        auto m2 = menu();
+        QVERIFY(m2->pin("gimp"));
+        const QStringList saved = names(m2->pinned());
+        QVERIFY(saved.contains("GIMP"));
+        m2->setFormFactor(QStringLiteral("phone"));
+        QCOMPARE(names(m2->pinned()), saved);
+
+        auto m3 = menu();
+        QCOMPARE(names(m3->pinned()), saved);
+        const QStringList all = names(m3->all());
+        QVERIFY(all.contains("Foot Server"));
+        QVERIFY(all.contains("btop++"));
+        QVERIFY(all.contains("GNOME Calculator"));
+
+        m3->setFormFactor(QStringLiteral("phone"));
+        QCOMPARE(names(m3->pinned()), saved);
+        const QStringList phoneAll = names(m3->all());
+        QVERIFY(!phoneAll.contains("Foot Server"));
+        QVERIFY(!phoneAll.contains("btop++"));
+        QVERIFY(phoneAll.contains("GNOME Calculator"));
+        QVERIFY(m3->find("btop").valid());
+        QVERIFY(m3->find("foot-server").valid());
     }
 };
 

@@ -487,6 +487,41 @@ private slots:
         pinned->setApps(apps);
         QTRY_COMPARE(iconY("alpha"), centred);
     }
+    void phoneLocalTileLeavesNoGapWhenSiblingIsRemote() {
+        load("phone");
+        reopen();
+        auto *pinned = qobject_cast<taos::launcher::AppListModel *>(mc()->pinnedModel());
+        QVERIFY(pinned && pinned->count() == 4);
+        QList<MenuApp> apps;
+        for (int i = 0; i < 4; ++i) apps << *pinned->at(i);
+        const auto iconY = [this](const QString &name) {
+            QQuickItem *tile = item([&](QQuickItem *i) { return has(i, "labelRoom") && i->property("name").toString() == name; });
+            QQuickItem *icon = tile ? findItem(tile, [](QQuickItem *i) { return has(i, "hasIcon") && !has(i, "labelRoom"); }) : nullptr;
+            return icon ? icon->mapToScene(QPointF(0, 0)).y() : -1.0;
+        };
+        QTRY_VERIFY(iconY("alpha") > 0);
+        const qreal centred = iconY("alpha");
+        QCOMPARE(iconY("bravo"), centred);
+        apps[1].locationLabel = QStringLiteral("on studio");
+        apps[1].locationKind = taos::LocationKind::Remote;
+        pinned->setApps(apps);
+        const auto label = [this] { return item([](QQuickItem *i) { return i->isVisible() && i->property("text").toString() == QStringLiteral("on studio"); }); };
+        QTRY_VERIFY(label());
+        QTest::qWait(50);
+        for (const char *name : {"alpha", "bravo", "delta"}) QCOMPARE(iconY(QString::fromLatin1(name)), centred);
+        // The whole label stands inside its tile: the grid cuts off what hangs out of the last row.
+        QQuickItem *tileOfLabel = item([](QQuickItem *i) { return has(i, "labelRoom") && i->property("name").toString() == "bravo"; });
+        QVERIFY(tileOfLabel);
+        QVERIFY(label()->mapToItem(tileOfLabel, QPointF(0, label()->height())).y() <= tileOfLabel->height());
+        QQuickItem *remote = item([](QQuickItem *i) { return has(i, "labelRoom") && i->property("name").toString() == "bravo"; });
+        QVERIFY(remote);
+        QCOMPARE(remote->property("locationLabel").toString(), QStringLiteral("on studio"));
+        QCOMPARE(remote->property("locationKind").toString(), QStringLiteral("remote"));
+        apps[1].locationLabel.clear();
+        apps[1].locationKind = taos::LocationKind::Host;
+        pinned->setApps(apps);
+        QTRY_COMPARE(iconY("alpha"), centred);
+    }
     // keep last: it records use and moves a pin. The anchored list shows a used app twice (Recent, then its
     // category); a reload must leave the cursor on the copy it was on.
     void aReloadKeepsTheCursorOnTheSameCopyOfAnApp() {
