@@ -203,7 +203,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
     if (!q) return list;
     return list.filter((d) => {
       const name = d.from_name ?? "";
-      const withdrawnBy = d.withdrawn_by ?? "";
+      const withdrawnBy = `${d.withdrawn_by ?? ""} ${d.withdrawn_by_name ?? ""}`;
       const hay = `${d.question} ${d.from_agent} ${name} ${withdrawnBy} ${d.project_id ?? ""} ${d.context ?? ""}`.toLowerCase();
       return hay.includes(q);
     });

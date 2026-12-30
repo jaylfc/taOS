@@ -51,6 +51,8 @@ export interface Decision {
   withdraw_reason?: string | null;
   withdrawn_at?: number | null;
   withdrawn_by?: string | null;
+  /** The name of who withdrew it; absent from an older controller. */
+  withdrawn_by_name?: string | null;
   metadata?: Record<string, unknown> | null;
 }
 

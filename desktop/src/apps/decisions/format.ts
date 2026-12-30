@@ -48,7 +48,7 @@ export function agentDisplay(decision: Decision): string {
 
 export function withdrawnByDisplay(decision: Decision): string {
   const by = decision.withdrawn_by?.trim();
-  return by && by !== decision.from_agent ? by : agentDisplay(decision);
+  return by && by !== decision.from_agent ? decision.withdrawn_by_name?.trim() || by : agentDisplay(decision);
 }
 
 /** When it was answered or withdrawn; when it was asked while it is open. */

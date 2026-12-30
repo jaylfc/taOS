@@ -1385,7 +1385,9 @@ different project, and 403 when the agent lacks the `canvas_read` scope or the
   differs, posted back to the asker; ask the owner once more. Answering,
   mirroring or withdrawing archives the Decision's notification on every
   device and sends a live `notification.archived` event to the owner. The
-  answer is posted to the asker's registered handle on the bus as the
+  answer is posted to the asker's registered handle on the bus (an active agent
+  with no handle is addressed as `@<registry id>`, which the bus's mention feed
+  records as its own) as the
   controller's own service identity (signed token); with no valid controller
   token nothing is posted, and the asker polls `GET /api/decisions/{id}/agent`.
   An already delivered phone push or desktop toast cannot be withdrawn (no
@@ -4761,6 +4763,70 @@ Rules the routes enforce:
   writes one row to `agent_list_history` (item, version, who, when, what
   changed), so nothing is lost by a change either; going back to `open` keeps
   the old proof in the history.
+
+### The agent's own list from inside the agent (tsk-2g3oow)
+
+The four routes above are the wire. An agent reaches the same list through four
+MCP tools and a `taosctl lists` command group, so it never has to spell out its
+own identity:
+
+- `list_show` / `list_add` / `list_change` / `list_order` (`tinyagentos/tools/
+  agent_list_tools.py`, dispatched from `routes/skill_exec.py`). The agent is
+  ALWAYS the one signed in: identity is resolved from the credential
+  (`signed_in_agent`), never from an argument, and a made-up extra argument is
+  REFUSED with an error, not ignored. `list_add` records the person's own words
+  in `asked`; `list_change` passes `base_version` through (the version rule) and
+  `done` needs proof, `dropped` needs a reason (the store refuses); `list_order`
+  takes `items`, the item ids in the order you want, top first; ids left out
+  follow in their present order, only items whose place changes are written,
+  and an id given twice is refused (the `taosctl lists order` command instead
+  takes `id:position` pairs).
+- `taosctl lists show|add|change|order` (`tinyagentos/cli/taosctl/commands/
+  lists.py`) hits the same routes. `--agent` names the list to act on (the
+  route authorises it against the caller's identity); no verb deletes.
+
+The tool schemas live in `tinyagentos/skills_lists.py` (`LIST_TOOL_DEFAULTS`),
+seeded into the skills table beside the person's `todo_` tools, which stay
+exactly as they are. The three `todo_` schemas moved there verbatim, so their
+seeded rows are byte-identical to before; an existing database gets the four new
+rows at its next start (`_seed_defaults` is INSERT OR IGNORE).
+
+The rule (add every request, error and change request at once with the person's
+own words; check it against the list and earlier decisions; if they conflict,
+ask; work from the top; done only with proof; never drop one silently) reaches
+an agent's instructions in one place today:
+
+- At deploy, `agents_md.write_agents_md` splices it into `AGENTS.md` between
+  sentinels, for the frameworks in `AGENTS_MD_PATHS` (OpenClaw and Hermes),
+  whatever the `memory_mode` and whether or not taosmd can supply its rules.
+  Text outside the sentinels is kept, and the list-rule block is appended
+  after it as it stands. A file whose markers are not exactly one
+  begin followed by one end is left unchanged and a warning is logged.
+- Who does not get it: agents deployed before this change, until they are
+  deployed again, every other framework and the built-in taOS agent. The list
+  tool descriptions state only what each call needs, not the whole rule.
+- `prompt_assembly.assemble_system_prompt` carries the same rule, but no running
+  agent is fed from it today (the OpenClaw bootstrap sends no system prompt).
+
+An answered question reopens its item: `agent_list_store.reopen_asked_for_question`
+sets items still in `asks` carrying that `question_id` back to `open` (the
+version rule: an item changed meanwhile is NOT overwritten), called best-effort
+from `decision_events.reopen_asked_list_items` when a person or a linked device
+answers a decision, and when the asking agent records the answer itself
+(`/answer/agent`, also on a repeat of the same answer). `list_change` checks
+after its write: an item in `asks` on a question that is no longer pending is
+reopened in the same call. A reopened item and
+every change made with the list tools tell the owner and taOSmd like a change
+through the routes.
+
+Who is asking is read from the credential, both by the list tools and by
+`request_decision` (`tools/agent_identity.py`): a registry JWT is its subject, a
+bound token is the configured agent of that name. For an agent,
+`request_decision` stores that registry id as `from_agent` and ignores a
+`from_agent` argument; a person's session or the host token keeps the argument.
+Without an active registry identity the bound name is stored, or `@agent`. The
+lock screen matches a row by its configured name and its own registry id, never
+by a name that is another agent's registry id.
 
 ## Scheduled routines (`/api/tasks/*`, admin only)
 

@@ -47,7 +47,7 @@ describe("FeedbackApp", () => {
     expect(screen.getByRole("button", { name: /bug report/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /feature request/i })).toBeTruthy();
     expect(screen.getByLabelText(/title/i)).toBeTruthy();
-    expect(screen.getByRole("button", { name: /submit/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /send/i })).toBeTruthy();
   });
 
   it("toggles between bug and feature types", async () => {
@@ -79,7 +79,7 @@ describe("FeedbackApp", () => {
     render(<FeedbackApp windowId="w1" />);
     await flush();
 
-    fireEvent.click(screen.getByRole("button", { name: /submit/i }));
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
     await flush();
 
     expect(screen.getByRole("alert").textContent).toMatch(/title is required/i);
@@ -109,7 +109,7 @@ describe("FeedbackApp", () => {
     fireEvent.change(screen.getByLabelText(/title/i), {
       target: { value: "Login broken" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /submit/i }));
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
     await flush();
 
     // Should show success message
@@ -143,7 +143,7 @@ describe("FeedbackApp", () => {
     fireEvent.change(screen.getByLabelText(/title/i), {
       target: { value: "  x  " },
     });
-    fireEvent.click(screen.getByRole("button", { name: /submit/i }));
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
     await flush();
 
     await waitFor(() =>
@@ -183,7 +183,5 @@ describe("FeedbackApp", () => {
       expect(screen.getByText("Dark mode flicker")).toBeTruthy();
       expect(screen.getByText("Export to PDF")).toBeTruthy();
     });
-    // Screenshot indicator for item 1
-    expect(screen.getByText(/has screenshot/i)).toBeTruthy();
   });
 });

@@ -66,6 +66,19 @@ async def actor_label(app_state: Any, actor_id: Optional[str]) -> str:
     return actor_id
 
 
+async def with_asker_names(app_state: Any, decisions: list[dict]) -> list[dict]:
+    """Decisions as a person reads them: ``from_name`` beside ``from_agent``.
+
+    ``from_agent`` stays the id that proves who asked; the name is only shown.
+    """
+    names: dict[str, str] = {}
+    for decision in decisions:
+        asker = decision.get("from_agent") or ""
+        if asker not in names:
+            names[asker] = await actor_label(app_state, asker)
+    return [{**d, "from_name": names[d.get("from_agent") or ""]} for d in decisions]
+
+
 def task_label(task: Optional[dict], task_id: str) -> str:
     """The task's title in quotes, or *task_id* when the task has no title."""
     title = (task or {}).get("title")

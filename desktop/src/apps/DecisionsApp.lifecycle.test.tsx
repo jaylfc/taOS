@@ -68,6 +68,18 @@ describe("DecisionsApp server errors and held handles", () => {
     vi.unstubAllGlobals();
   });
 
+  it("names the asker instead of showing its registry id", async () => {
+    const asked = { ...singleSelect, from_agent: "agent-7f3a", from_name: "mira" };
+    vi.stubGlobal(
+      "fetch",
+      mockFetch({ ...lists, "GET /api/decisions?status=pending": { ok: true, body: [asked] } }),
+    );
+    render(<DecisionsApp windowId="w1" />);
+    await flush();
+    await waitFor(() => expect(screen.getAllByText(/mira/).length).toBeGreaterThan(0));
+    expect(screen.queryByText(/agent-7f3a/)).toBeNull();
+  });
+
   it("shows the server's error sentence when an answer is refused", async () => {
     vi.stubGlobal(
       "fetch",

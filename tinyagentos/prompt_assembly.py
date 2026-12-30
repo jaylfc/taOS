@@ -11,6 +11,17 @@ STRICT_READ_DIRECTIVE = (
     "Every section below is load-bearing."
 )
 
+# The running-list rule (tsk-2g3oow). ``agents_md`` writes it into AGENTS.md
+# at deploy; that is how an agent gets it today (see docs/agent-coordination.md).
+AGENT_LIST_RULE = (
+    "Your list is your own: the agent signed in, never another. "
+    "Add every request, error and change request at once, with the person's own "
+    "words. Before you act, check an item against your list and your earlier "
+    "decisions; if they conflict, ask the person instead of choosing. Work from "
+    "the top item down. Mark an item done only with proof of the work. Never "
+    "drop an item silently: a dropped item keeps its reason."
+)
+
 _SEPARATOR = "\n\n---\n\n"
 
 
@@ -56,9 +67,11 @@ def _taosmd_agent_rules(slug: str) -> str:
 def assemble_system_prompt(agent) -> str:
     """Assemble the agent's system prompt from its record fields.
 
-    Pure function — call every turn rather than caching.
+    Pure function: call every turn rather than caching. The list rule is a
+    fixed part, carried once. No running agent is fed from here today (only
+    ``build_bootstrap_system_prompt`` calls it, and nothing sends its result).
     """
-    parts: list[str] = [STRICT_READ_DIRECTIVE]
+    parts: list[str] = [STRICT_READ_DIRECTIVE, AGENT_LIST_RULE]
     if getattr(agent, "memory_plugin", "taosmd") == "taosmd":
         rules = _taosmd_agent_rules(agent.slug)
         if rules:

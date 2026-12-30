@@ -82,8 +82,9 @@ def _count_model_manifests() -> int:
 
 
 def _count_builtin_skills() -> int:
-    src = (REPO / "tinyagentos" / "skills.py").read_text(encoding="utf-8")
-    return src.count('"install_method": "builtin"')
+    # skills.py and the lists split off from it (skills_<part>.py)
+    files = (REPO / "tinyagentos").glob("skills*.py")
+    return sum(f.read_text(encoding="utf-8").count('"install_method": "builtin"') for f in files)
 
 
 def _count_template_categories() -> int:

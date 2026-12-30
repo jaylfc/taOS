@@ -71,7 +71,7 @@ describe("GuidesApp", () => {
 
     expect(screen.getByRole("heading", { name: "Model Guides" })).toBeTruthy();
     expect(
-      screen.getByText(/opinionated, curated recommendations/i),
+      screen.getByText(/our own recommendations/i),
     ).toBeTruthy();
     expect(
       screen.getByText(/select your hardware tier and use case above/i),
