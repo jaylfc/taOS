@@ -25,13 +25,13 @@ async def shares_client(client, tmp_data_dir):
 
     Builds on the conftest client fixture (which handles auth + store init).
     """
-    from tinyagentos.user_shares_store import UserSharesStore
+    from tinyagentos.share_ownership import checked_shares_store
     from taos_test_csrf import bound_csrf_token
 
     app = client._transport.app
 
     # Init user_shares store (lifespan not running in tests).
-    store = UserSharesStore(tmp_data_dir / "user_shares.db")
+    store = checked_shares_store(tmp_data_dir / "user_shares.db", lambda: app)
     await store.init()
     app.state.user_shares = store
 
@@ -66,7 +66,6 @@ async def shares_client_target(shares_client):
 
     Reuses shares_client's setup and just swaps session to target user.
     """
-    from httpx import ASGITransport, AsyncClient
     from taos_test_csrf import bound_csrf_token
 
     app = shares_client._transport.app
@@ -233,7 +232,6 @@ class TestShareRoutes:
         assert r.json()["status"] == "pending"
 
         # Before accept, user_can_access returns False (status != 'accepted').
-        from tinyagentos.routes.user_shares import user_can_access
         store = shares_client._transport.app.state.user_shares
         can = await store.user_can_access("project", "proj-accept", shares_client._target_uid)
         assert can is False

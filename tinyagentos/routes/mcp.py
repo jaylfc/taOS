@@ -69,6 +69,7 @@ async def list_servers(request: Request):
     supervisor = request.app.state.mcp_supervisor
     servers = await store.list_servers()
     for s in servers:
+        s["config"] = redact_config_env(s.get("config"))
         status = supervisor.get_status(s["id"])
         s.update(status)
         entry = _catalog_entry(request, s["id"])

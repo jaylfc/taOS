@@ -18,6 +18,7 @@ from tinyagentos.agent_token_auth import (
     check_agent_scope_for_project,
 )
 from tinyagentos.auth_context import CurrentUser, current_user, require_owner_or_admin
+from tinyagentos.projects.card_rules import overrides_card_holder, refuse_reopen
 from tinyagentos.projects.element_store import _SLUG_RE
 from tinyagentos.projects.folders import (
     ensure_element_folder,
@@ -1398,16 +1399,8 @@ async def close_task(
     existing = await store.get_task(task_id)
     if existing is None or existing["project_id"] != project_id:
         return JSONResponse({"error": "not found"}, status_code=404)
-    # Ownership-guard bypass: a card claimed by one agent may still be closed
-    # by the project lead (lead_member_id), the project owner (user_id), or a
-    # session admin.  The lead is typically an AGENT registry id, so an
-    # admin/owner session caller (a USER id) can never equal it -- widen the
-    # bypass to cover all three (issue #2191).
-    force = (
-        project.get("lead_member_id") == actor_id
-        or project.get("user_id") == actor_id
-        or bool(getattr(request.state, "is_admin", False))
-    )
+    # A card claimed by one agent may still be closed by the lead or the owner.
+    force = overrides_card_holder(request, project, actor_id)
     if not force and not existing.get("claimed_by") and existing.get("created_by") != closed_by:
         return JSONResponse(
             {"error": "only the card's author, the project lead, owner or an admin may close an unclaimed card"},
@@ -1444,7 +1437,7 @@ async def reopen_task(
     auth = await _authorize_task_actor(request, pstore, project_id)
     if isinstance(auth, JSONResponse):
         return auth
-    actor_id, is_agent, _project = auth
+    actor_id, is_agent, project = auth
     body_actor = payload.reopened_by if payload and payload.reopened_by else None
     resolved = _resolve_actor(is_agent, actor_id, body_actor)
     if isinstance(resolved, JSONResponse):
@@ -1454,6 +1447,9 @@ async def reopen_task(
     existing = await store.get_task(task_id)
     if existing is None or existing["project_id"] != project_id:
         return JSONResponse({"error": "not found"}, status_code=404)
+    refusal = refuse_reopen(request, project, existing, actor_id, actor)
+    if refusal is not None:
+        return refusal
     ok = await store.reopen_task(task_id, reopened_by=actor)
     if not ok:
         return JSONResponse({"error": "task is not closed"}, status_code=409)

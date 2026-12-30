@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 
 from tinyagentos.auth_context import can_access_agent, is_human_admin, require_agent_access
 from tinyagentos.channel_hub.connect_lock import connect_lock, stop_prior_connector
+from tinyagentos.ws_session import ws_session_user
 
 router = APIRouter(tags=["channel-hub"])
 
@@ -231,22 +232,14 @@ async def list_adapters(request: Request):
 @router.websocket("/ws/chat/{agent_name}")
 async def webchat_ws(websocket: WebSocket, agent_name: str):
     """WebSocket endpoint for web chat."""
-    auth_mgr = websocket.app.state.auth
-    token = websocket.cookies.get("taos_session", "")
-    user_id = (
-        auth_mgr.validate_session(
-            token, user_agent=websocket.headers.get("user-agent", "")
-        )
-        if token
-        else None
-    )
+    user_id = ws_session_user(websocket)
     if user_id is None:
         await websocket.close(code=1008)
         return
 
     # The auth middleware does not run for sockets: record the session's person
     # here so the same agent check as the HTTP routes applies.
-    user = auth_mgr.get_user_by_id(user_id) or {}
+    user = websocket.app.state.auth.get_user_by_id(user_id) or {}
     websocket.state.user_id = user_id
     websocket.state.is_admin = bool(user.get("is_admin"))
     websocket.state.via = "session"

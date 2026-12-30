@@ -24,6 +24,7 @@ from helpers.pair_qr import (
     _record_events,
     _scan,
     _secret_of,
+    _refused_token,
     _still_locked,
     _view,
 )
@@ -98,15 +99,14 @@ class TestNoApprovalBeforeTheScan:
         async with _at(app, "http://test") as c:
             r = await _answer(c, card, headers={
                 "Authorization": f"Bearer {phone['scoped_token']}"})
-        assert r.status_code == 409 and "QR code" in r.json()["error"], r.text
-        assert (await app.state.decision_store.get(card["id"]))["status"] == "pending"
+        await _refused_token(app, r, card)
 
     async def test_the_local_token(self, client, app, device):
         card = await _card(client, await _ask(device))
         async with _at(app, "http://test", "127.0.0.1") as c:
             r = await _answer(c, card, headers={
                 "Authorization": f"Bearer {app.state.auth.get_local_token()}"})
-        await _still_locked(app, r, card)
+        await _refused_token(app, r, card)
 
     async def test_a_linked_device(self, client, app, device):
         from starlette.requests import Request
@@ -118,7 +118,7 @@ class TestNoApprovalBeforeTheScan:
             Request({"type": "http", "app": app, "headers": [], "state": {}}),
             peer={"local_user_id": _owner(app), "peer_did": "did:test:phone"},
             decision_id=card["id"], answer="approve")
-        assert (status, code) == (409, "scan_required"), body
+        assert (status, code) == (403, "session_only_kind"), body
         assert (await app.state.decision_store.get(card["id"]))["status"] == "pending"
         assert await _devices(app) == []
 
@@ -134,7 +134,10 @@ class TestNoApprovalBeforeTheScan:
         async with _agent_client(app, token) as agent:
             r = await agent.post(
                 f"/api/decisions/{card['id']}/answer/agent", json={"value": "approve"})
-        await _still_locked(app, r, card)
+        assert (r.status_code, r.json()["error"]) == (
+            409, "gate decisions cannot be answered by the asking agent")
+        assert (await app.state.decision_store.get(card["id"]))["status"] == "pending"
+        assert await _devices(app) == []
 
     async def test_the_store_itself_refuses(self, client, app, device):
         pid = await _ask(device)

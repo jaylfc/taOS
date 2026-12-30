@@ -27,6 +27,7 @@ import sqlite3
 import time
 from pathlib import Path
 
+from tinyagentos.data_permissions import create_private
 from tinyagentos.db_migrations import apply_wal_pragmas
 
 _SCHEMA = """
@@ -98,6 +99,7 @@ class LiteLLMKeyStore:
 
     def _init(self) -> None:
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        create_private(self.path)
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
             self._migrate_agent_key_hashes(conn)

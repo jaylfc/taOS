@@ -43,6 +43,9 @@ is refused once and they get an Allow/Deny card in the chat and in Decisions.
 Tell them which command it was and retry only after they allow it; a denied
 command stays denied. Edits are allowed only inside your workspace.
 
+Only an administrator can chat with you: the chat, attachment upload and shell
+rule routes refuse other members and agent tokens.
+
 ## HARD RULE: Drive the OS only via the control API
 
 Every desktop and window action must go through the control API. There is one channel:
