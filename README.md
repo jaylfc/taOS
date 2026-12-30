@@ -486,7 +486,7 @@ taOS Controller (FastAPI + htmx + React Desktop Shell)
 ├── Mobile/Tablet Shell (widget home, dock, app title bars, swipeable pages, iOS PWA)
 ├── Skills & Plugins Registry (28+ built-in skills, 24+ framework adapters)
 ├── User Memory (taosmd proxy: /ingest/batch + /search?mode=bm25, SQLite FTS5 fallback, auto-capture, global search)
-├── Web Dashboard (160+ route modules, React SPA frontend)
+├── Web Dashboard (230+ route modules, React SPA frontend)
 ├── Channel Hub (8 connectors, 24+ framework adapters)
 │   ├── Telegram, Discord, Slack, Matrix, Email, Web Chat, Webhooks
 │   └── Universal message format → framework-specific translation
