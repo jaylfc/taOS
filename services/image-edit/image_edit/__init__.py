@@ -5,4 +5,4 @@ IOPaint back end. It runs in its own venv/container (installed by a
 later part of #4491); this package is the service itself.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

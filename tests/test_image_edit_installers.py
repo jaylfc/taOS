@@ -28,7 +28,7 @@ echo "$@" >> "$FAKE_DOCKER_LOG"
 if [ "$1" = "inspect" ]; then
   case "$3" in
     *State.Running*) echo "true" ;;
-    *Config.Image*) echo "${FAKE_IMAGE:-taos-image-edit:0.2.0}" ;;
+    *Config.Image*) echo "${FAKE_IMAGE:-taos-image-edit:0.3.0}" ;;
     *PortBindings*) echo "${FAKE_BINDINGS:-127.0.0.1:30910 }" ;;
     *Mounts*) echo "${FAKE_MOUNTS:-taos-image-edit-models:/models }" ;;
   esac
@@ -85,7 +85,7 @@ case "$1" in
     [ "${FAKE_INSPECT_FAIL:-0}" = "1" ] && exit 1
     case "$3" in
       *State.Running*) echo "true" ;;
-      *Config.Image*) echo "${FAKE_IMAGE:-taos-image-edit:0.2.0}" ;;
+      *Config.Image*) echo "${FAKE_IMAGE:-taos-image-edit:0.3.0}" ;;
       *PortBindings*) echo "${FAKE_BINDINGS:-127.0.0.1:30910 }" ;;
       *Mounts*) echo "${FAKE_MOUNTS:-taos-image-edit-models:/models }" ;;
     esac ;;

@@ -132,7 +132,7 @@ In its own container (how the Store installs it, via
 `scripts/install-image-edit.sh` from the taOS checkout):
 
 ```sh
-scripts/install-image-edit.sh   # builds taos-image-edit:0.2.0, runs the
+scripts/install-image-edit.sh   # builds taos-image-edit:0.3.0, runs the
                                 # container on 127.0.0.1:30910, weights in
                                 # the taos-image-edit-models volume
 ```
