@@ -25,7 +25,7 @@ export function MobileAppWindow({ appId, windowId, props, launchNonce = 0, onClo
   if (!app || !LazyComponent) return null;
 
   return (
-    <div className="flex flex-col h-full w-full">
+    <div data-app-window="" className="flex flex-col h-full w-full">
       {/* Title bar */}
       <div
         className="flex items-center px-3 gap-2 shrink-0"
