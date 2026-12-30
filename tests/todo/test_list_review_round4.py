@@ -65,6 +65,42 @@ async def test_the_route_does_the_same_for_the_agents_own_question_only(env, ask
     assert (await env["store"].get_item(item["id"]))["state"] == state
 
 
+async def _link_by_route(env, who, question):
+    """An item on *who*'s own list that asks *question*, whoever asked it."""
+    client, cid = env[who], env[f"cid_{who}"]
+    made = await client.post(f"/api/agents/{cid}/list/items", json={"text": "t"})
+    assert made.status_code == 200, made.text
+    item = made.json()
+    resp = await client.patch(f"/api/agents/{cid}/list/items/{item['id']}", json={
+        "base_version": item["version"], "state": "asks", "question_id": question})
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+@pytest.mark.asyncio
+async def test_a_change_never_touches_the_list_of_another_agent(env):
+    question = await _ask(env)
+    await _answer(env, question)
+    theirs = await _link_by_route(env, "b", question)
+    mine = await _link_by_route(env, "a", question)
+    assert mine["state"] == "open"
+    assert await env["store"].get_item(theirs["id"]) == theirs
+
+
+@pytest.mark.asyncio
+async def test_the_tool_does_not_tell_whether_somebody_elses_question_waits(env):
+    question = (await env["app"].state.decision_store.create(
+        from_agent="agent-b", question="q", type="approve_deny",
+        user_id=env["owner_user"]["id"]))["id"]
+    item = await _link_by_route(env, "a", question)
+    await _answer(env, question)
+    now = await env["store"].change_item(item["id"], by="t", base_version=(
+        await env["store"].get_item(item["id"]))["version"], state="asks")
+    changed = await _call(env, "list_change", {
+        "item_id": item["id"], "base_version": now["version"], "text": "u"})
+    assert changed["item"]["state"] == "asks", changed
+
+
 @pytest.mark.asyncio
 async def test_an_earlier_link_counts_too(env):
     question = await _ask(env)

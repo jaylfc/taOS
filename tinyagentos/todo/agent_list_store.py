@@ -225,7 +225,9 @@ class AgentListStore(AgentListHistoryMixin, BaseStore):
         item = await self.get_item(item_id)
         return item["version"] if item is not None else None
 
-    async def reopen_asked_for_question(self, question_id: str) -> list[dict]:
+    async def reopen_asked_for_question(
+        self, question_id: str, item_id: str | None = None,
+    ) -> list[dict]:
         """Set items back to ``open`` when the question they asked is answered.
 
         Only an item still in ``asks`` carrying this ``question_id`` is touched,
@@ -234,13 +236,14 @@ class AgentListStore(AgentListHistoryMixin, BaseStore):
         reads each item's CURRENT version inside the transaction and writes with
         ``WHERE id = ? AND version = ?`` (the version rule of step 1), so a
         change landing between the read and the write refuses instead of
-        clobbering. Returns the items it reopened.
+        clobbering. With ``item_id`` only that item. Returns the items it reopened.
         """
         async def work() -> list[dict]:
             cur = await self._db.execute(
                 "SELECT * FROM agent_list_items "
-                "WHERE question_id = ? AND state = 'asks' ORDER BY position",
-                (question_id,),
+                "WHERE question_id = ? AND state = 'asks' AND (? IS NULL OR id = ?) "
+                "ORDER BY position",
+                (question_id, item_id, item_id),
             )
             rows = await cur.fetchall()
             reopened: list[dict] = []

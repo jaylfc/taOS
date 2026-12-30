@@ -38,16 +38,20 @@ async def question_owned_by_agent(request: Request, question_id: str, canonical:
 
 async def reopen_if_not_waiting(request: Request, item: dict) -> dict:
     """*item* as it stands, set back to ``open`` if it asks a question that no
-    longer waits: nothing would ever reopen it.
+    longer waits: nothing would ever reopen it. Only this item, and only for a
+    question its own agent asked: the answer must not tell whether somebody
+    else's question still waits.
 
     Call this AFTER the write. An answer is recorded before its own reopen runs,
     so one that lands meanwhile is seen here or finds the written item there.
     """
     if item["state"] != "asks" or not item.get("question_id"):
         return item
+    if not await question_owned_by_agent(request, item["question_id"], item["agent_id"]):
+        return item
     dstore = getattr(request.app.state, "decision_store", None)
     decision = await dstore.get(item["question_id"]) if dstore is not None else None
     if decision is None or decision.get("status") == "pending":
         return item
-    await reopen_asked_list_items(request, decision)
+    await reopen_asked_list_items(request, decision, item_id=item["id"])
     return await request.app.state.agent_list_store.get_item(item["id"])

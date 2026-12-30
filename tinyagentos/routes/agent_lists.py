@@ -32,7 +32,7 @@ from tinyagentos.routes.agent_list_support import (
     owner_of,
     session_user,
 )
-from tinyagentos.todo.agent_list_questions import question_owned_by_agent, reopen_if_not_waiting
+from tinyagentos.todo.agent_list_questions import reopen_if_not_waiting
 from tinyagentos.todo.agent_list_store import ConflictError
 
 router = APIRouter()
@@ -186,12 +186,7 @@ async def change_item(agent_id: str, item_id: str, body: ChangeItemIn,
     owner = owner_of(record)
     await emit_change(request, owner_id=owner, canonical=canonical,
                       item=updated, what="changed")
-    # Only for the agent's own question: the answer must not tell whether
-    # somebody else's question still waits.
-    if updated["state"] == "asks" and await question_owned_by_agent(
-            request, updated.get("question_id") or "", canonical):
-        updated = await reopen_if_not_waiting(request, updated)
-    return updated
+    return await reopen_if_not_waiting(request, updated)
 
 
 @router.put("/api/agents/{agent_id}/list/items/reorder")
