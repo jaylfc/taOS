@@ -77,6 +77,10 @@ class ClusterSsoStore(NodeSsoMixin, SaverSsoMixin, BaseStore):
         # Held while a sign-in is accepted and while a device is removed, so
         # neither can write into the middle of the other.
         self._device_lock = asyncio.Lock()
+        # Held from reading a device's live sessions to recording its new one.
+        # Two sign-ins at once would each find none, and the first session
+        # would stay valid while its row says it ended.
+        self.issue_lock = asyncio.Lock()
         # sso_sessions.kind (tsk-4j6xcg): one live session per (node, user,
         # kind), so a by-hand "cli" acquire never ends the desktop's session.
         await self._ensure_kind_column()

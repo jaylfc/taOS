@@ -7,6 +7,7 @@ existing importers and tests keep working unchanged.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import threading
@@ -173,3 +174,9 @@ class _PersistentSessions:
                     del data[token]
             self._save(data)
             self._cache_key = None  # invalidate cache after write
+
+
+async def end_sessions(auth, tokens) -> None:
+    """End these sessions. Each one is a durable write, so off the event loop."""
+    for token in tokens:
+        await asyncio.to_thread(auth.revoke_session, token)

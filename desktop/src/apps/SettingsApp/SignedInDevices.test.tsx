@@ -77,6 +77,25 @@ describe("SignedInDevices", () => {
     await waitFor(() => expect(deleteCalls).toBe(1));
   });
 
+  it("a retry of a removal whose answer got lost takes the row away", async () => {
+    let deleteCalls = 0;
+    mockFetch((input, init) => {
+      if (init?.method === "DELETE") {
+        deleteCalls += 1;
+        if (deleteCalls === 1) return new Response(null, { status: 502 });
+        return new Response(JSON.stringify({ error: "not_found", detail: "no such signed-in device" }), { status: 404, headers: { "Content-Type": "application/json" } });
+      }
+      if (String(input).includes("/api/settings/signed-in-devices")) return jsonResponse({ devices: [DEVICES[0]] });
+      return new Response(null, { status: 404 });
+    });
+    render(<SignedInDevices />);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Pixel" }));
+    fireEvent.click((await screen.findAllByRole("button", { name: "Remove" })).find((b) => b.closest("[role='dialog']"))!);
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Pixel is signed out already.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove Pixel" })).not.toBeInTheDocument();
+  });
+
   it("shows row error with Try again on failed removal and retries", async () => {
     let deleteCalls = 0;
     mockFetch((input, init) => {

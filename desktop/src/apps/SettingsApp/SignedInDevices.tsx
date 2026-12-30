@@ -74,6 +74,13 @@ export function SignedInDevices() {
       });
       if (!res.ok) {
         const body = await res.json().catch(() => null);
+        // The answer to an earlier try got lost: the device is out already.
+        if (res.status === 404 && body?.error === "not_found") {
+          set((prev) => (prev ? prev.filter((d) => d.id !== device.id) : []));
+          closeFor(device.id);
+          setStatus(`${device.name} is signed out already.`);
+          return;
+        }
         throw new Error(typeof body?.detail === "string" ? `Could not remove ${device.name}: ${body.detail}.` : `Could not remove ${device.name}.`);
       }
       set((prev) => (prev ? prev.filter((d) => d.id !== device.id) : []));
