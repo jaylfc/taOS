@@ -59,3 +59,4 @@ share/kwin/decorations/taos/contents/ui/RimBorder.qml	added	tsk-hppksc: 1 px top
 share/kwin/decorations/taos/contents/ui/AppIcon.qml	added	tsk-hppksc: optional Loader bridge to Kirigami.Icon for real app icons with monogram fallback
 share/kwin/decorations/taos/contents/ui/IconCheckBridge.qml	added	tsk-hppksc: optional Loader bridge to IconCheck of org.taos.kwin.glassregion: a letter for an app icon that draws nothing
 lib/taos_window_location.py	added	tsk-kbe3dp: the bridge says where every window runs, read from the window's process
+share/defaults/auroraerc	added	tsk-47jcf2: the window frame a new desktop starts with (Islands); Settings writes the choice of the person into ~/.config/auroraerc
