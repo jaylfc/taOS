@@ -339,7 +339,7 @@ shell_is_told_the_profile() {
 apps_from_flathub_have_their_icons() {
     local u m=/var/lib/flatpak/exports/share given
     for given in /usr/local/share:/usr/share "/var/lib/flatpak/exports/share:/usr/share"; do
-        setup; u=$D/home/.local/share/flatpak/exports/share
+        setup; u="$D/home"/.local/share/flatpak/exports/share
         XDG_DATA_DIRS=$given run_until_shell desktop || return 1
         stop_and_wait
         case $given in
