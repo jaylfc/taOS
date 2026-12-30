@@ -107,10 +107,17 @@ async def list_signed_in_devices(request: Request) -> dict:
 
     approved = await sso.list_device_approvals(user_id=user_id)
     links = await sso.list_node_links_for_user(user_id=user_id)
+    auth = request.app.state.auth
+    active = {s["node_did"] for s in await sso.live_sessions_for_user(user_id=user_id)
+              if auth.session_exists(s["token"])}
 
-    meta: dict[str, dict] = {}
+    # A device whose removal was cut short has only its session left: it stays
+    # in the list, so it can be removed again.
+    meta: dict[str, dict] = {node_did: {} for node_did in active}
+    # The approvals table keeps 128 characters of an id, the others keep all.
+    full = {d[:128]: d for d in (*active, *(row["node_did"] for row in links))}
     for row in approved:
-        node_did = row["node_did"]
+        node_did = full.get(row["node_did"], row["node_did"])
         entry = meta.setdefault(node_did, {})
         ts = row.get("approved_ts")
         if ts is not None and (entry.get("approved_ts") is None or ts < entry["approved_ts"]):
@@ -130,7 +137,6 @@ async def list_signed_in_devices(request: Request) -> dict:
         since = min(candidates) if candidates else None
 
         last_ts = await sso.latest_issue_ts(node_did=node_did, user_id=user_id)
-        active_tokens = await sso.live_tokens(node_did=node_did, user_id=user_id)
         worker = await _is_worker_node(request.app, node_did)
 
         devices_raw.append({
@@ -140,7 +146,7 @@ async def list_signed_in_devices(request: Request) -> dict:
             "kind": "worker" if worker else "device",
             "signed_in_since": _iso(since),
             "last_sign_in": _iso(last_ts),
-            "active": bool(active_tokens),
+            "active": node_did in active,
             "online": (await _worker_online(request.app, node_did)) if worker else None,
         })
 
@@ -158,13 +164,12 @@ async def remove_signed_in_device(request: Request, id: str):
 
     approved = await sso.list_device_approvals(user_id=user_id)
     links = await sso.list_node_links_for_user(user_id=user_id)
-    owned = id in {a["node_did"] for a in approved} or id in {link["node_did"] for link in links}
-    if not owned:
+    sessions = await sso.live_sessions_for_user(user_id=user_id)
+    if id[:128] not in {a["node_did"] for a in approved} and id not in {r["node_did"] for r in (*links, *sessions)}:
         return JSONResponse({"error": "not_found", "detail": "no such signed-in device"}, status_code=404)
 
-    # Approval and link first.
-    await sso.remove_device_approval(user_id=user_id, node_did=id)
-    await sso.remove_node_links_for_user(node_did=id, user_id=user_id)
+    # Approval, link and open requests first, so nothing new can start.
+    await sso.forget_device(node_did=id, user_id=user_id)
 
     from tinyagentos.routes.cluster_sso import _revoke_node_sessions_for_user
 

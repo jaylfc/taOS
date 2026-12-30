@@ -42,10 +42,13 @@ describe("SignedInDevices", () => {
       if (url.includes("/api/settings/signed-in-devices")) return jsonResponse({ devices: DEVICES });
       return new Response(null, { status: 404 });
     });
+    // The day and the month's name are those of the computer the test runs on.
+    const used = new Date(DEVICES[0].last_sign_in!);
+    const month = new Intl.DateTimeFormat(undefined, { month: "long" }).format(used);
     render(<SignedInDevices />);
     expect(await screen.findByText("Pixel")).toBeInTheDocument();
     expect(screen.getByText("Deskbox")).toBeInTheDocument();
-    expect(screen.getByText("Last used on 28 December")).toBeInTheDocument();
+    expect(screen.getByText(`Last used on ${used.getDate()} ${month}`)).toBeInTheDocument();
     expect(screen.getByText("Signed in now")).toBeInTheDocument();
     expect(screen.getByText("Also works for your cluster")).toBeInTheDocument();
   });
@@ -100,7 +103,7 @@ describe("SignedInDevices", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(deleteCalls).toBe(2));
     await waitFor(() => expect(screen.queryByText("Pixel")).not.toBeInTheDocument());
-    expect(await screen.findByText("Pixel is signed out")).toBeInTheDocument();
+    expect(await screen.findByText(/^Pixel is signed out\./)).toBeInTheDocument();
   });
 
   it("shows failed read and not empty state", async () => {
@@ -146,9 +149,46 @@ describe("SignedInDevices", () => {
       ? jsonResponse({ devices: DEVICES }) : new Response(null, { status: 404 }));
     render(<SignedInDevices />);
     fireEvent.click(await screen.findByRole("button", { name: "Remove Pixel" }));
-    expect(await screen.findByText(/pair it again and approve it here/)).toBeInTheDocument();
+    expect(await screen.findByText(/approve it again\. It may have to be paired again first/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove Deskbox" }));
     expect(await screen.findByText(/goes on working for your cluster/)).toBeInTheDocument();
+  });
+
+  it.each([[true, /pair it again/], [false, /approve it again/]])(
+    "says after the removal what the device needs (key gone: %s)", async (unpaired, words) => {
+      mockFetch((input, init) => {
+        if (init?.method === "DELETE") return jsonResponse({ removed: true, unpaired, key_kept: !unpaired });
+        return String(input).includes("/api/settings/signed-in-devices")
+          ? jsonResponse({ devices: [DEVICES[0]] }) : new Response(null, { status: 404 });
+      });
+      render(<SignedInDevices />);
+      fireEvent.click(await screen.findByRole("button", { name: "Remove Pixel" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+      expect(await screen.findByText(/^Pixel is signed out\./)).toHaveTextContent(words);
+    });
+
+  it("a removal that ends late leaves the question about another device open", async () => {
+    const answers: Array<(r: Response) => void> = [];
+    let tries = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      if (init?.method === "DELETE") {
+        tries += 1;
+        if (tries === 1) return Promise.resolve(new Response(null, { status: 500 }));
+        return new Promise((resolve) => { answers.push(resolve); });
+      }
+      return Promise.resolve(String(input).includes("/api/settings/signed-in-devices")
+        ? jsonResponse({ devices: DEVICES }) : new Response(null, { status: 404 }));
+    });
+    render(<SignedInDevices />);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Pixel" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(answers).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Deskbox" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Remove Deskbox?");
+    answers[0]!(jsonResponse({ removed: true, unpaired: true }));
+    expect(await screen.findByText(/^Pixel is signed out\./)).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toHaveTextContent("Remove Deskbox?");
   });
 });

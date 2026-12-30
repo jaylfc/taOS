@@ -132,6 +132,12 @@ async def issue_cluster_sso_session(request: Request):
 
     token = auth.create_session(user_id=user_id, long_lived=False, user_agent=SSO_USER_AGENT)
     await sso.record_issue(token=token, node_did=node_did, user_id=user_id, username=username)
+    # The approval may have been taken back while this session was being made.
+    if not await sso.is_device_approved(user_id=user_id, node_did=node_did):
+        auth.revoke_session(token)
+        await sso.mark_revoked([token])
+        await _audit(sso, node_did, user_id=user_id, username=username, outcome="refused", refusal_code="removed")
+        return JSONResponse({"error": "removed", "detail": "this device was removed"}, status_code=403)
     await _audit(sso, node_did, user_id=user_id, username=username, outcome="issued")
     return {
         "session": token,

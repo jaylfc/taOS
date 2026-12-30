@@ -387,6 +387,28 @@ async def test_removing_the_approval_revokes_sessions_and_blocks_again(mesh3):
 
 
 @pytest.mark.asyncio
+async def test_a_session_made_while_the_approval_is_taken_back_is_dead(mesh3, monkeypatch):
+    a, b, _c, _m = mesh3
+    a_did, b_did = await link(a, b)
+    tok = await _outbound_token(a, b_did)
+    env = _sign_vouch(a, username="admin", recipient_did=b.app.state.device_link.device_id)
+    sso, tokens = b.app.state.sso, []
+    async with admin_client(b) as owner:
+        assert (await _approve(owner, a_did)).status_code in (200, 201)
+        record = sso.record_issue
+
+        async def removed_meanwhile(**kw):
+            tokens.append(kw["token"])
+            assert (await owner.delete(f"{APPROVE_PATH}/{a_did}")).status_code == 200
+            await record(**kw)
+        monkeypatch.setattr(sso, "record_issue", removed_meanwhile)
+        r = await _issue(b, tok, env)
+    assert (r.status_code, r.json()["error"]) == (403, "removed"), r.text
+    assert b.app.state.auth.validate_session(tokens[0], user_agent=SSO_UA) is None
+    assert await sso.live_tokens(node_did=a_did) == []
+
+
+@pytest.mark.asyncio
 async def test_approval_for_one_person_does_not_vouch_another(mesh3):
     # The approval is per person: approving the node for admin does not let
     # the node vouch for a different linked account.

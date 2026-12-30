@@ -159,9 +159,14 @@ async def _resolve_link(request: Request, sso, node_did: str, name: str, fp: str
         await sso.set_link_request_status(node_did=node_did, local_uid=uid, status="denied")
         await _audit(sso, node_did, "refused", user_id=req["user_id"], code="approval_denied")
         return _err("approval_denied", 403, "the owner said no")
-    await sso.set_node_link(node_did=node_did, local_uid=uid, user_id=req["user_id"])
-    await sso.approve_device(user_id=req["user_id"], node_did=node_did)  # the addressee's own opt-in
-    await sso.drop_link_request(node_did=node_did, local_uid=uid)
+    # The addressee's own opt-in, and the link.
+    if not await sso.accept_link_request(node_did=node_did, local_uid=uid, user_id=req["user_id"],
+                                         decision_id=req["decision_id"]):
+        # Another sign-in of the same account accepted it first, or it was removed.
+        if await sso.get_node_link(node_did=node_did, local_uid=uid) == req["user_id"]:
+            return req["user_id"]
+        await _audit(sso, node_did, "refused", user_id=req["user_id"], code="removed")
+        return _err("removed", 403, "this device was removed")
     await _audit(sso, node_did, "linked", user_id=req["user_id"])
     return req["user_id"]
 
@@ -265,11 +270,14 @@ async def revoke_worker_sessions(app, name: str) -> None:
     if sso is None or auth is None or getattr(sso, "_db", None) is None:
         return
     prefix = f"worker:{name}:"
-    tokens = await sso.live_tokens_by_node_prefix(prefix)
-    for token in tokens:
-        auth.revoke_session(token)
-    await sso.mark_revoked(tokens)
-    await sso.forget_node_prefix(prefix)
+    # Before and after the links go: a sign-in under way may add one in between.
+    for forget in (True, False):
+        tokens = await sso.live_tokens_by_node_prefix(prefix)
+        for token in tokens:
+            auth.revoke_session(token)
+        await sso.mark_revoked(tokens)
+        if forget:
+            await sso.forget_node_prefix(prefix)
 
 
 async def worker_node_is_linked_to(app, node_did: str, user_id: str) -> bool:

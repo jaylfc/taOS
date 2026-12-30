@@ -59,6 +59,8 @@ export function SignedInDevices() {
 
   const remove = useCallback(async (device: Device) => {
     if (busyIds.has(device.id)) return;
+    // The question on screen may be about another device by now.
+    const closeFor = (id: string) => setConfirming((c) => (c?.id === id ? null : c));
     setBusyIds((prev) => new Set(prev).add(device.id));
     setErrors((prev) => {
       const next = { ...prev };
@@ -75,14 +77,17 @@ export function SignedInDevices() {
         throw new Error(typeof body?.detail === "string" ? `Could not remove ${device.name}: ${body.detail}.` : `Could not remove ${device.name}.`);
       }
       set((prev) => (prev ? prev.filter((d) => d.id !== device.id) : []));
-      setConfirming(null);
-      setStatus(`${device.name} is signed out`);
+      const answer = await res.json().catch(() => null);
+      closeFor(device.id);
+      setStatus(isObject(answer) && answer.unpaired === true
+        ? `${device.name} is signed out. To use it again, pair it again.`
+        : `${device.name} is signed out. To use it again, approve it again.`);
     } catch (err) {
       setErrors((prev) => ({
         ...prev,
         [device.id]: err instanceof Error ? err.message : "Could not remove.",
       }));
-      setConfirming(null);
+      closeFor(device.id);
     } finally {
       setBusyIds((prev) => {
         const next = new Set(prev);
@@ -156,7 +161,7 @@ export function SignedInDevices() {
           <p className="m-0 text-sm [overflow-wrap:anywhere]">
             {confirming.kind === "worker"
               ? "It is signed out at once and goes on working for your cluster. The next time somebody signs in there, you are asked again."
-              : "It is signed out at once. To use it again, pair it again and approve it here."}
+              : "It is signed out at once. To use it again, approve it again. It may have to be paired again first."}
           </p>
         </Dialog>
       )}

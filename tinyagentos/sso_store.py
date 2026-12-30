@@ -14,6 +14,7 @@ controller restart still find and end the session it issued.
 """
 from __future__ import annotations
 
+import asyncio
 import time
 
 import aiosqlite
@@ -73,6 +74,9 @@ class ClusterSsoStore(NodeSsoMixin, SaverSsoMixin, BaseStore):
     SCHEMA = SCHEMA + NODE_SCHEMA + SAVER_SCHEMA
 
     async def _post_init(self) -> None:
+        # Held while a sign-in is accepted and while a device is removed, so
+        # neither can write into the middle of the other.
+        self._device_lock = asyncio.Lock()
         # sso_sessions.kind (tsk-4j6xcg): one live session per (node, user,
         # kind), so a by-hand "cli" acquire never ends the desktop's session.
         await self._ensure_kind_column()

@@ -409,3 +409,96 @@ async def test_a_session_issued_during_the_removal_is_dead(pi, monkeypatch):
     r = await _issue(pi, key, "phone")
     assert (r.status_code, r.json()["error"]) == (403, "removed")
     assert auth.validate_session(tokens[0], user_agent="taOS-node-sso/1") is None
+
+
+async def _asked_and_approved(pi, name):
+    """A paired device whose first sign-in the owner has just approved: (key, id)."""
+    key = await _pair(pi, name, paired_by=pi.owner_user_id)
+    assert (await _issue(pi, key, name)).json()["error"] == "pending_approval"
+    did = node_did_for(name, key)
+    req = await pi.app.state.sso.get_link_request(node_did=did, local_uid=1000)
+    async with admin_client(pi) as c:
+        r = await c.post(f"/api/decisions/{req['decision_id']}/answer", json={"value": "approve"})
+        assert r.status_code == 200, r.text
+    return key, did
+
+
+@pytest.mark.asyncio
+async def test_a_removal_is_not_undone_by_a_sign_in_that_had_read_the_request(pi, monkeypatch):
+    key, did = await _asked_and_approved(pi, "phone")
+    sso, store = pi.app.state.sso, pi.app.state.decision_store
+    get = store.get
+
+    async def removed_meanwhile(decision_id):
+        answer = await get(decision_id)
+        await sso.remove_device_approval(user_id=pi.owner_user_id, node_did=did)
+        await sso.remove_node_links_for_user(node_did=did, user_id=pi.owner_user_id)
+        return answer
+    monkeypatch.setattr(store, "get", removed_meanwhile)
+    r = await _issue(pi, key, "phone")
+    assert (r.status_code, r.json()["error"]) == (403, "removed")
+    assert await sso.get_node_link(node_did=did, local_uid=1000) is None
+    assert not await sso.is_device_approved(user_id=pi.owner_user_id, node_did=did)
+    assert await sso.live_tokens(node_did=did) == []
+
+
+@pytest.mark.asyncio
+async def test_two_first_sign_ins_at_once_both_work(pi):
+    import asyncio
+    key, did = await _asked_and_approved(pi, "phone")
+    answers = await asyncio.gather(_issue(pi, key, "phone"), _issue(pi, key, "phone"))
+    assert [a.status_code for a in answers] == [200, 200], [a.text for a in answers]
+    assert await pi.app.state.sso.get_node_link(node_did=did, local_uid=1000) == pi.owner_user_id
+
+
+@pytest.mark.asyncio
+async def test_a_removal_that_was_cut_short_can_be_done_again(pi, monkeypatch):
+    key, did = await _signed_in(pi, "phone")
+    token = (await _issue(pi, key, "phone")).json()["session"]
+    sso, auth = pi.app.state.sso, pi.app.state.auth
+    look = sso.live_tokens
+
+    async def broken(**_kw):
+        raise RuntimeError("disk")
+    monkeypatch.setattr(sso, "live_tokens", broken)
+    async with admin_client(pi) as c:
+        with pytest.raises(RuntimeError):
+            await c.delete(f"/api/settings/signed-in-devices/{did}")
+        monkeypatch.setattr(sso, "live_tokens", look)
+        assert auth.validate_session(token, user_agent="taOS-node-sso/1") == pi.owner_user_id
+        listed = (await c.get("/api/settings/signed-in-devices")).json()["devices"]
+        assert [(d["id"], d["active"]) for d in listed] == [(did, True)]
+        assert (await c.delete(f"/api/settings/signed-in-devices/{did}")).status_code == 200
+        assert (await c.get("/api/settings/signed-in-devices")).json()["devices"] == []
+    assert auth.validate_session(token, user_agent="taOS-node-sso/1") is None
+
+
+@pytest.mark.asyncio
+async def test_a_device_whose_session_ran_out_is_not_signed_in_now(pi):
+    key, _did = await _signed_in(pi, "phone")
+    token = (await _issue(pi, key, "phone")).json()["session"]
+    auth = pi.app.state.auth
+    async with admin_client(pi) as c:
+        assert (await c.get("/api/settings/signed-in-devices")).json()["devices"][0]["active"] is True
+        auth._sessions[token] = {**auth._sessions[token], "expires_at": 1.0}
+        assert (await c.get("/api/settings/signed-in-devices")).json()["devices"][0]["active"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_name_of_the_longest_length_is_removed_completely(pi):
+    name = "a" * 105
+    key, did = await _signed_in(pi, name)
+    assert len(did) == 129
+    member = await _make_member(pi)
+    sso = pi.app.state.sso
+    await sso.set_node_link(node_did=did, local_uid=1001, user_id=member)
+    assert (await _issue(pi, key, name)).status_code == 200
+    assert await sso.others_use_node(node_did=did, user_id=pi.owner_user_id)
+    async with admin_client(pi) as c:
+        listed = (await c.get("/api/settings/signed-in-devices")).json()["devices"]
+        assert [d["id"] for d in listed] == [did] and listed[0]["last_sign_in"]
+        r = await c.delete(f"/api/settings/signed-in-devices/{did}")
+        assert (await c.get("/api/settings/signed-in-devices")).json()["devices"] == []
+    assert r.json()["key_kept"] is True
+    assert await sso.get_node_link(node_did=did, local_uid=1000) is None
+    assert await sso.get_node_link(node_did=did, local_uid=1001) == member
