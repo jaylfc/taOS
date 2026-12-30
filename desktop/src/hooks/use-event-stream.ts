@@ -6,6 +6,7 @@ import { mapRow, ServerNotificationRow } from "@/lib/server-notifications";
 import { createSseConnection, MAX_SEEN_IDS } from "@/lib/sse";
 import { DEVICES_CHANGED } from "@/lib/devices-changed";
 import { CALENDAR_CHANGED } from "@/apps/calendar/changed";
+import { UPDATES_PLAN_CHANGED } from "@/apps/SettingsApp/use-update-plan";
 
 type EventPayload = Record<string, unknown>;
 type EventHandler = (payload: EventPayload) => void;
@@ -17,6 +18,10 @@ const devicesChanged: EventHandler = () => {
 /* The person's calendar changed (another window, device or program): an open Calendar reads again. */
 const calendarChanged: EventHandler = () => {
   window.dispatchEvent(new Event(CALENDAR_CHANGED));
+};
+
+const updatesPlanChanged: EventHandler = () => {
+  window.dispatchEvent(new Event(UPDATES_PLAN_CHANGED));
 };
 
 /**
@@ -45,6 +50,7 @@ const handlers: Record<string, EventHandler> = {
   "device.added": devicesChanged,
   "device.removed": devicesChanged,
   "device.changed": devicesChanged,
+  "updates.plan.changed": updatesPlanChanged,
   device_pair_request: (payload) => {
     const pairing = useDevicePairingStore.getState();
     const state = payload["state"];

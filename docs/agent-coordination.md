@@ -918,20 +918,33 @@ silently extended. `release` also accepts an optional `epoch` field.
 
 ## Bus restarts during a controller update
 
-`POST /api/settings/update` on a host that also runs taOSmd locally (config
-keys `taosmd_dir` + `taosmd_restart_cmd` set, `memory_url` local) brings
-taOSmd to latest in the same action: ff-only pull of the checkout, then a
-service restart, then verification against the **running** server's `/health`
-(Content-Type must be `application/json` and the core capability identifiers
-must appear in the body -- a `text/html` 200 is the SPA catch-all answering and
-fails the update loudly). Two consequences for agents:
+`POST /api/settings/update` on a host that also runs taOSmd locally brings
+taOSmd to latest in the same action. taOS uses `taosmd_dir` and
+`taosmd_restart_cmd` when they are set, or finds the `taosmd` systemd service by
+itself: a service of the system (restart via `sudo -n systemctl restart taosmd`)
+or of the account taOS runs as (`systemctl --user`). A service started with
+`-m taosmd` runs the program in its working folder, so that folder is taken
+first; otherwise the service's Python is asked where taosmd is installed.
+
+The update pulls the checkout (ff-only), installs packages with the service's
+own Python (not when `taosmd_dir` is set by hand; the answer says so in `note`),
+announces on the bus, restarts, then verifies the **running** server: `/health`
+must return JSON with the core capabilities and the new commit (or only the
+capabilities when it has no `commit` field) within 60 seconds. Then
+`/a2a/messages?limit=1` must answer as before the update: `200`, or the same
+`401`/`403` on a server that asks for a token. The first read may take up to
+5 minutes while `/health` keeps answering. If that fails, taOS puts the old
+commit and its packages back, restarts again and reports the failure. Data the
+new version has saved or converted is not changed back.
+
+Two consequences for agents:
 
 - A `SYSTEM: taOSmd updating…` message is posted to the `build` thread
   **before** the bus restarts. If your SSE stream drops right after that
   message, it is the update, not an outage -- reconnect and carry on.
-- If the hooks are not configured (or `memory_url` is remote) the update
-  response reports `taosmd: {"skipped": <why>}`; the skip is visible in the
-  response, never silent. On those installs taOSmd is updated on its own host.
+- A skip is reported in the update response (`taosmd.skipped`). A remote or
+  undiscovered memory service is a normal skip (no notification). A local
+  problem that needs attention is shown as a notification for the owner.
 
 An admin session may also call it and set an explicit `from`. On a bus failure
 the proxy returns 502 (the read proxies degrade to an empty 200 instead).
@@ -1631,6 +1644,8 @@ one device at a time (`tinyagentos/cluster_update/`, state in
 - `GET /api/updates/plan`: `{plan, active, preview}`. `plan` is the one that is
   going or ended last, `preview` what a new one would do. Every signed-in caller
   and every agent may read it, a registry JWT included (no scope needed).
+  `target.date` and each device's `running_date` are the commit time (ISO UTC)
+  or `null` when not known.
 - `POST /api/updates/plan` (starts one, or gives back the one that is going:
   `created` says which), `/retry` `{device?}`, `/leave-out` `{device}`, `/stop`:
   admin session or the host's local token. **An agent gets 403 on all four: ask
@@ -4760,6 +4775,8 @@ A paired node may only vouch for a person who has APPROVED that node on the home
 - `GET /api/settings/cluster-sso/approvals` - the signed-in person's approved-node list (their device list).
 - `POST /api/settings/cluster-sso/approvals` (`{"peer_did": ...}`) - approve a paired node for the signed-in person; the node must be a real peer OF THAT PERSON (404 `not_your_peer` otherwise), so an approval never authorises a node to vouch for anyone else.
 - `DELETE /api/settings/cluster-sso/approvals/{peer_did}` - remove the approval; this ends the live sessions that node vouched for THIS person (revocation ends its sessions, per the ruling) and audits `approval_removed`.
+- `GET /api/settings/signed-in-devices` - the signed-in person's devices (one row per device approved by, or linked to, them), owner session + CSRF.
+- `DELETE /api/settings/signed-in-devices/{id:path}` - ends every session that device issued for the person, removes their approval and account link, revokes the pairing key when nobody else is linked and it is not a registered worker (the phone case); audits `removed`. Another controller joined by a device link is the exception: its sign-in ends here, the link itself stays (it also carries notifications and decisions) and is removed under device links; the answer says `key_kept: true`.
 
 The ruling's second approval source, "signing in on the node once", is deliberately NOT wired: the vouch envelope carries only a username, so the home controller cannot verify a sign-in the node claims happened on it, and trusting a node's self-declaration would let any paired node vouch for any linked user. Until a verifiable sign-in bootstrap lands (follow-up, coordinate tsk-edrlfa), owner-route approval is the only path (fail closed).
 

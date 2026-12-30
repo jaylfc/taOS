@@ -1,5 +1,25 @@
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type TouchEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type PointerEvent, type TouchEvent } from "react";
 import { ContextMenu, type MenuItem } from "@/components/ContextMenu";
+
+/** Windows sends the browser's own menu when the menu key is let go; by then
+ *  the focus is in our menu, so it is stopped on the document, once. */
+function stopBrowserMenuOfKey() {
+  const stop = (e: Event) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const released = (e: KeyboardEvent) => {
+    if (e.key === "ContextMenu") setTimeout(end); // the menu event comes right after
+  };
+  const end = () => {
+    document.removeEventListener("contextmenu", stop, true);
+    document.removeEventListener("keyup", released, true);
+    window.removeEventListener("blur", end);
+  };
+  document.addEventListener("contextmenu", stop, true);
+  document.addEventListener("keyup", released, true);
+  window.addEventListener("blur", end);
+}
 
 const TEXT_FIELD = "input, textarea, select, [contenteditable='true']";
 
@@ -36,6 +56,16 @@ export function useMenu(items: () => MenuItem[]) {
       // the menu key gives no position: open at the thing itself
       const box = e.currentTarget.getBoundingClientRect();
       show(e.clientX || box.left + 16, e.clientY || box.top + 16);
+    },
+    onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => {
+      if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+      if (e.defaultPrevented) return; // a thing inside this one opened its own
+      if (!ours(e as unknown as { target: EventTarget; currentTarget: HTMLElement })) return;
+      e.preventDefault();
+      if (e.key === "ContextMenu" && !e.repeat) stopBrowserMenuOfKey();
+      cancel();
+      const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      show(box.left + 16, box.top + 16);
     },
     onPointerDown: (e: PointerEvent<HTMLElement>) => {
       held.current = false;

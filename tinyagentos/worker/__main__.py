@@ -72,9 +72,12 @@ def _run_pair_only(controller: str, name: str | None) -> None:
     from tinyagentos.worker.join_in_place import run_pair_only
 
     try:
-        asyncio.run(run_pair_only(controller, name))
+        asyncio.run(run_pair_only(controller, name, probe_existing=True))
     except KeyboardInterrupt:
         sys.exit(130)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)
 
 
 def main():
@@ -120,7 +123,7 @@ def main():
         "--pair-only",
         action="store_true",
         help="Pair with the controller in the foreground (prints the PIN), "
-        "then exit 0 without registering; exits at once when already paired",
+        "then exit 0 without registering; exits at once when the controller still accepts this machine's key",
     )
     args = parser.parse_args()
 

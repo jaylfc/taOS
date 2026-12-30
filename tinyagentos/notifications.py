@@ -14,6 +14,7 @@ from tinyagentos.notification_delivery import (
     refresh_delivery_decision,
 )
 from tinyagentos.notification_updates import state_is_outdated, take_newer_copy
+from tinyagentos.notifications_os import OsNotificationsMixin
 from tinyagentos.webhook_notifier import post_webhook_once
 
 # Canonical notification level vocabulary — single source of truth.
@@ -38,9 +39,6 @@ def _valid_hhmm(value) -> bool:
 
 logger = logging.getLogger(__name__)
 
-
-class OsIdConflict(Exception):
-    """An OS notification id was reused with different content (a replay must be identical)."""
 
 # Sources that should be pinned at the top of the notifications feed.
 # These are grant/consent requests that must stay visible until acted upon.
@@ -115,7 +113,7 @@ def _serialize_row(r) -> dict:
     }
 
 
-class NotificationStore(BaseStore):
+class NotificationStore(OsNotificationsMixin, BaseStore):
     SCHEMA = NOTIF_SCHEMA
 
     EVENT_TYPES = [
@@ -354,6 +352,7 @@ class NotificationStore(BaseStore):
         timestamp: int | None = None,
         os_client_id: str | None = None,
         os_digest: str = "",
+        quiet: bool = False,
     ) -> int | None:
         """Create a notification row and fan out to emitters + push.
 
@@ -375,6 +374,8 @@ class NotificationStore(BaseStore):
             os_client_id: The client-chosen id of an OS notification. It is
                 recorded for ``user_id`` in the SAME transaction as the row, so
                 a crash can never leave a row without its idempotency record.
+            quiet: Store the row as read and tell nobody (no live event, no
+                push, no linked controller): the person has seen it already.
         """
         pref = await self._pref_for(user_id, source)
         if pref["muted"]:
@@ -393,8 +394,8 @@ class NotificationStore(BaseStore):
         # show_centre off (#206): the row is STILL stored, marked
         # show_centre = 0, and list() filters it from the Centre view.
         cursor = await self._db.execute(
-            "INSERT INTO notifications (timestamp, level, title, message, source, data, user_id, show_centre) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (ts, level, title, message, source, data_json, user_id, 1 if pref["show_centre"] else 0),
+            "INSERT INTO notifications (timestamp, level, title, message, source, data, user_id, show_centre, read) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (ts, level, title, message, source, data_json, user_id, 1 if pref["show_centre"] else 0, int(quiet)),
         )
         row_id = cursor.lastrowid
         if os_client_id is not None:
@@ -403,6 +404,8 @@ class NotificationStore(BaseStore):
                 (user_id or "", os_client_id, row_id, os_digest),
             )
         await self._db.commit()
+        if quiet:
+            return row_id
         if webhook:
             await self.post_webhook(title, message, level)
         # Re-read DND after the awaited webhook, before the fan-out (#206).
@@ -449,103 +452,6 @@ class NotificationStore(BaseStore):
                 task.add_done_callback(self._push_tasks.discard)
             except Exception:
                 logger.warning("NotificationStore: could not schedule web-push", exc_info=True)
-
-    async def add_os(
-        self,
-        *,
-        user_id: str,
-        client_id: str,
-        title: str,
-        message: str,
-        level: str,
-        source: str,
-        data: dict,
-        timestamp: int | None = None,
-        replaces: str | None = None,
-        digest: str = "",
-    ) -> tuple[int | None, bool]:
-        """Store one OS-originated (freedesktop) notification for ``user_id``.
-
-        Idempotent on ``(user_id, client_id)``: a retry of the same id returns
-        the row the first call made and creates nothing (even if the person has
-        since read or dismissed it). Ids are per person, so two people can use
-        the same id. When ``replaces`` names an earlier client id of the same
-        person the row is updated in place (and made unread again) instead of
-        a new one being created. Webhooks never see OS rows.
-
-        Raises ``OsIdConflict`` when ``client_id`` was used before with a different
-        ``digest`` (the fields that matter); a true retry is byte-equivalent.
-        Returns ``(row id, created)``; ``(None, False)`` when the source is muted.
-
-        The id records live exactly as long as their rows: ``cleanup()`` prunes
-        them together. The daemon stamps ``timestamp`` with the time the app raised
-        the notification and the route clamps it to the last 30 days, which is the
-        retention window, so a retry can only outlive its record after 30 days of
-        failed delivery; it then yields one fresh row that ages out again.
-        """
-        async with self._os_lock:
-            async with self._db.execute(
-                "SELECT notification_id, digest FROM os_notification_ids WHERE user_id = ? AND client_id = ?",
-                (user_id, client_id),
-            ) as cur:
-                found = await cur.fetchone()
-            if found:
-                if found[1] != digest:
-                    raise OsIdConflict(client_id)
-                return found[0], False
-            if user_id and await self._is_event_muted(user_id, source):
-                return None, False
-            if replaces:
-                async with self._db.execute(
-                    "SELECT notification_id FROM os_notification_ids WHERE user_id = ? AND client_id = ?",
-                    (user_id, replaces),
-                ) as cur:
-                    target = await cur.fetchone()
-                if target:
-                    ts = int(time.time()) if timestamp is None else int(timestamp)
-                    _pref = await self._pref_for(user_id, source)
-                    upd = await self._db.execute(
-                        "UPDATE notifications SET timestamp = ?, level = ?, title = ?, message = ?, "
-                        "source = ?, data = ?, read = 0, archived = 0, show_centre = ? WHERE id = ? AND user_id = ?",
-                        (ts, level, title, message, source, json.dumps(data), 1 if _pref["show_centre"] else 0, target[0], user_id),
-                    )
-                    if upd.rowcount == 0:
-                        # The row was removed (retention): the replacement must not be lost.
-                        # Store it as a new row and point the old id at it.
-                        rid = await self.add(
-                            title, message, level=level, source=source, data=data, user_id=user_id,
-                            webhook=False, timestamp=timestamp, os_client_id=client_id, os_digest=digest,
-                        )
-                        if rid is not None:
-                            await self._db.execute(
-                                "UPDATE os_notification_ids SET notification_id = ? WHERE user_id = ? AND client_id = ?",
-                                (rid, user_id, replaces),
-                            )
-                            await self._db.commit()
-                        return rid, rid is not None
-                    await self._db.execute(
-                        "INSERT INTO os_notification_ids (user_id, client_id, notification_id, digest) VALUES (?, ?, ?, ?)",
-                        (user_id, client_id, target[0], digest),
-                    )
-                    await self._db.commit()
-                    _row = {
-                        "id": target[0], "timestamp": ts, "level": level, "title": title,
-                        "message": message, "read": False, "source": source, "data": data,
-                        "user_id": user_id, "show_centre": _pref["show_centre"],
-                    }
-                    if _pref["style"] == "alert":
-                        _row["persistent"] = True
-                    await self._publish(
-                        _row,
-                        deliver=_pref["style"] != "none"
-                        and not (user_id and await self.dnd_active(user_id)),
-                    )
-                    return target[0], False
-            rid = await self.add(
-                title, message, level=level, source=source, data=data, user_id=user_id,
-                webhook=False, timestamp=timestamp, os_client_id=client_id, os_digest=digest,
-            )
-            return rid, rid is not None
 
     async def list(
         self,

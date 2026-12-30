@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from tinyagentos.auto_update import resolve_tracked_branch
+from tinyagentos.build_info import build_date
 from tinyagentos.cluster import identity
 from tinyagentos.cluster_update import apply, git
 
@@ -73,6 +74,7 @@ async def make(updates, scope: str, *, accept_old_workers: bool, only: set[str] 
 async def preview(updates) -> dict:
     """What a new plan would do. Looks only; changes nothing."""
     plan = await target_of(updates, "cluster")
+    plan["date"] = await build_date(updates.project_dir, plan["target"])
     rows, unpaired = await rows_of(updates, "cluster")
     devices = []
     for row in rows:
@@ -80,8 +82,14 @@ async def preview(updates) -> dict:
         if row["running"]:
             needed = await updates.compare(row["running"], plan["target"], plan["branch"]) == git.OLDER
         if row["kind"] == "controller" and not needed:
-            needed = await updates.memory_is_behind(plan["taosmd_target"])
+            try:
+                needed = await updates.memory_is_behind(plan["taosmd_target"])
+            except Exception:  # noqa: BLE001 - only a look: not known is said as not known
+                needed = None
         devices.append({"device": row["device_id"], "name": row["name"], "kind": row["kind"],
-                        "running": row["running"], "needed": needed})
-    return {"target": {"commit": plan["target"], "branch": plan["branch"], "taosmd_commit": plan["taosmd_target"]},
+                        "running": row["running"],
+                        "running_date": await build_date(updates.project_dir, row["running"]),
+                        "needed": needed})
+    return {"target": {"commit": plan["target"], "branch": plan["branch"],
+                       "taosmd_commit": plan["taosmd_target"], "date": plan["date"]},
             "devices": devices, "not_paired": unpaired}

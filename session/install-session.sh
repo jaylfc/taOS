@@ -160,8 +160,9 @@ install_display_conf
 # 3b2. Session settings: the theme/keyboard command, theme packages and the
 #      theme packages. Inert until a device opts in to the keyboard.
 TAOS_UID="$(id -u taos)"
-install -m 755 "$HERE/bin/taos-session" /usr/local/bin/taos-session
-sh -n /usr/local/bin/taos-session || { echo "FAIL: installed taos-session is not valid sh"; exit 1; }
+install -d -m 755 "$DESTDIR/usr/local/bin"
+install -m 755 "$HERE/bin/taos-kiosk-settings" "$DESTDIR/usr/local/bin/taos-kiosk-settings"
+sh -n "$DESTDIR/usr/local/bin/taos-kiosk-settings" || { echo "FAIL: installed taos-kiosk-settings is not valid sh"; exit 1; }
 install -d -m 755 /usr/share/taos/themes
 cp -R "$HERE/themes/." /usr/share/taos/themes/
 chmod -R a+rX /usr/share/taos/themes
@@ -169,12 +170,24 @@ chmod -R a+rX /usr/share/taos/themes
 # never re-own it. Only the session directory belongs to the session user.
 [ -d /var/lib/taos ] || install -d -m 755 /var/lib/taos
 install -d -m 755 -o taos /var/lib/taos/session
-echo "installed taos-session and the theme packages"
+echo "installed taos-kiosk-settings and the theme packages"
 
-# The keyboard wrapper is inert without the sway drop-in, and `taos-session
+# The keyboard wrapper is inert without the sway drop-in, and `taos-kiosk-settings
 # keyboard on` refuses to run without it, so it is always installed.
-install -m 755 "$HERE/bin/taos-kiosk-keyboard" /usr/local/bin/taos-kiosk-keyboard
-sh -n /usr/local/bin/taos-kiosk-keyboard || { echo "FAIL: installed taos-kiosk-keyboard is not valid sh"; exit 1; }
+install -m 755 "$HERE/bin/taos-kiosk-keyboard" "$DESTDIR/usr/local/bin/taos-kiosk-keyboard"
+sh -n "$DESTDIR/usr/local/bin/taos-kiosk-keyboard" || { echo "FAIL: installed taos-kiosk-keyboard is not valid sh"; exit 1; }
+
+# The kiosk settings tool and the keyboard wrapper are in place above. Only now
+# may the old name be retired, and only when it is our old script: a regular
+# file (never a link) whose second line names it. A binary, a link, or a script
+# with any other second line is left byte-identical. Removing it twice is fine.
+OLD_SESSION="$DESTDIR/usr/local/bin/taos-session"
+if [ -e "$DESTDIR/usr/local/bin/taos-kiosk-settings" ] && [ -f "$OLD_SESSION" ] && [ ! -L "$OLD_SESSION" ]; then
+    _old_second_line="$(sed -n '2p' "$OLD_SESSION" 2>/dev/null || true)"
+    case "$_old_second_line" in
+        "# taos-session -- per-device session settings"*) rm -f "$OLD_SESSION" ;;
+    esac
+fi
 
 # 3b3. The system keyboard, only when asked for.
 if [ "$KEYBOARD" = 1 ]; then
@@ -190,8 +203,8 @@ if [ "$KEYBOARD" = 1 ]; then
     echo "PASS: squeekboard reachable at $SQUEEKBOARD"
     # Writes the sway drop-in and the screen-keyboard-enabled gsetting, then
     # reads the gsetting back and fails if it did not stick.
-    /usr/local/bin/taos-session keyboard on || {
-        echo "FAIL: taos-session keyboard on failed (is the taos session running, with a user bus?)"; exit 1; }
+    "$DESTDIR/usr/local/bin/taos-kiosk-settings" keyboard on || {
+        echo "FAIL: taos-kiosk-settings keyboard on failed (is the taos session running, with a user bus?)"; exit 1; }
     # The drop-in, not the main config, names this helper, so the check in 3b
     # does not cover it.
     for path in $(grep -oE '/usr/local/bin/taos-kiosk-[a-z0-9-]+' /etc/taos/sway.d/50-keyboard.conf | sort -u); do

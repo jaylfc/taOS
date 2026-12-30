@@ -301,13 +301,14 @@ class ClusterPairingStore(BaseStore):
             raise RuntimeError("ClusterPairingStore not initialised")
         await self._db.execute(
             """
-            INSERT INTO cluster_pairings (name, signing_key, created_ts, confirmed, paired_by)
-            VALUES (?, ?, ?, 0, ?)
+            INSERT INTO cluster_pairings (name, signing_key, created_ts, confirmed, paired_by, kind)
+            VALUES (?, ?, ?, 0, ?, 'worker')
             ON CONFLICT(name) DO UPDATE SET
                 signing_key = excluded.signing_key,
                 paired_by   = excluded.paired_by,
                 blocked     = 0,
-                revoked     = 0
+                revoked     = 0,
+                kind        = 'worker'
             """,
             (name, key, _now(), paired_by),
         )
@@ -396,6 +397,15 @@ class ClusterPairingStore(BaseStore):
         """Who confirmed or added this pairing; "" when that was not recorded."""
         row = await self._fetch_row(name)
         return (row["paired_by"] or "") if row is not None else ""
+
+    async def stored_node_did(self, name: str) -> str | None:
+        """The node_did this pairing's key currently implies, or None."""
+        row = await self._fetch_row(name)
+        if row is None or row["signing_key"] is None:
+            return None
+        from tinyagentos.cluster.identity import node_did_for
+
+        return node_did_for(name, bytes(row["signing_key"]))
 
     async def record_failed_attempt(self, name: str) -> None:
         """Increment the failed-attempt counter for a worker.

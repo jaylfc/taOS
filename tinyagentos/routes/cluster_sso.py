@@ -28,6 +28,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from tinyagentos.auth_sessions import end_sessions
 from tinyagentos.cluster_sso_wiring import DOMAIN_SSO_ISSUE
 from tinyagentos.device_link import DeviceLinkAuthError
 from tinyagentos.device_link_policy import require_owner_session
@@ -126,12 +127,16 @@ async def issue_cluster_sso_session(request: Request):
         )
 
     # One live session per (node, user): a renewal revokes the previous token.
-    previous = await sso.live_tokens(node_did=node_did, user_id=user_id)
-    for token in previous:
-        auth.revoke_session(token)
-
-    token = auth.create_session(user_id=user_id, long_lived=False, user_agent=SSO_USER_AGENT)
-    await sso.record_issue(token=token, node_did=node_did, user_id=user_id, username=username)
+    async with sso.issue_lock:
+        await end_sessions(auth, await sso.live_tokens(node_did=node_did, user_id=user_id))
+        token = auth.create_session(user_id=user_id, long_lived=False, user_agent=SSO_USER_AGENT)
+        await sso.record_issue(token=token, node_did=node_did, user_id=user_id, username=username)
+    # The approval may have been taken back while this session was being made.
+    if not await sso.is_device_approved(user_id=user_id, node_did=node_did):
+        await end_sessions(auth, [token])
+        await sso.mark_revoked([token])
+        await _audit(sso, node_did, user_id=user_id, username=username, outcome="refused", refusal_code="removed")
+        return JSONResponse({"error": "removed", "detail": "this device was removed"}, status_code=403)
     await _audit(sso, node_did, user_id=user_id, username=username, outcome="issued")
     return {
         "session": token,
@@ -166,8 +171,7 @@ async def revoke_node_sessions(app, node_did: str) -> None:
     if sso is None or auth is None or getattr(sso, "_db", None) is None:
         return
     tokens = await sso.live_tokens(node_did=node_did)
-    for token in tokens:
-        auth.revoke_session(token)
+    await end_sessions(auth, tokens)
     await sso.mark_revoked(tokens)
 
 
@@ -185,8 +189,7 @@ async def revoke_user_node_sessions(app, user_id: str) -> None:
     if sso is None or auth is None or not user_id or getattr(sso, "_db", None) is None:
         return
     tokens = await sso.live_tokens(user_id=user_id)
-    for token in tokens:
-        auth.revoke_session(token)
+    await end_sessions(auth, tokens)
     await sso.mark_revoked(tokens)
 
 
@@ -266,8 +269,7 @@ async def _revoke_node_sessions_for_user(app, sso, node_did: str, user_id: str) 
     if auth is None:
         return
     tokens = await sso.live_tokens(node_did=node_did, user_id=user_id)
-    for token in tokens:
-        auth.revoke_session(token)
+    await end_sessions(auth, tokens)
     await sso.mark_revoked(tokens)
 
 # Node sign-in (tsk-4j6xcg): paired worker nodes vouch for their logged-in
@@ -289,3 +291,7 @@ approvals_router.include_router(_node_settings_router)
 from tinyagentos.routes.saver_settings import router as _saver_settings_router  # noqa: E402
 
 approvals_router.include_router(_saver_settings_router)
+
+from tinyagentos.routes.signed_in_devices import router as _signed_in_devices_router  # noqa: E402
+
+approvals_router.include_router(_signed_in_devices_router)

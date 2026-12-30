@@ -417,7 +417,7 @@ The CI job runs on pull requests to `dev` and `native` (`.github/workflows/file-
 tinyagentos/
   app.py               # FastAPI application factory, lifespan, route registration
   config.py            # Platform config, hardware detection
-  routes/              # One module per feature area (160+ route modules)
+  routes/              # One module per feature area (230+ route modules)
   templates/           # Minimal: only agent_debugger.html remains (frontend is a React SPA)
   channel_hub/         # Framework-agnostic messaging (8 connectors + message router)
   adapters/            # Framework adapters (24+ adapters, varying size)

@@ -163,6 +163,16 @@ describe("CardSwitcher in-page windows", () => {
     expect(screen.getByText("No apps open")).toBeTruthy();
   });
 
+  it("the chosen app becomes the window in front, also when it was minimised", () => {
+    const mail = { ...FILES, id: "w-mail", appId: "mail", focused: true, zIndex: 2 };
+    useProcessStore.setState({ windows: [{ ...FILES, minimized: true }, mail], nextZIndex: 3 } as never);
+    const props = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Switch to Files" }));
+    expect(props.onSelectApp).toHaveBeenCalledWith("w-files");
+    const state = Object.fromEntries(useProcessStore.getState().windows.map((w) => [w.id, [w.focused, w.minimized]]));
+    expect(state).toEqual({ "w-files": [true, false], "w-mail": [false, false] });
+  });
+
   it("swiping a card up removes the app", () => {
     vi.useFakeTimers();
     setup();

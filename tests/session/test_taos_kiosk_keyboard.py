@@ -228,7 +228,7 @@ def _default_bin_dirs(path):
 
 def test_both_scripts_probe_the_same_default_squeekboard_dirs():
     a = _default_bin_dirs(WRAPPER)
-    assert a == _default_bin_dirs(BIN / "taos-session")
+    assert a == _default_bin_dirs(BIN / "taos-kiosk-settings")
     # Control: the extractor reads a real, non-empty list.
     assert a.split() and all(d.startswith("/") for d in a.split())
 

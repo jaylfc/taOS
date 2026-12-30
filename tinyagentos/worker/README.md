@@ -84,7 +84,9 @@ Flags added for the installer path (tsk-4dfk6e):
 
 - `--pair-only` pairs in the foreground (prints the PIN), then exits 0
   without registering or starting the daemon. A machine that already holds a
-  signing key in its state dir exits 0 at once.
+  signing key in its state dir is checked once with the hub: an accepted key
+  exits 0 at once, a refused key starts a new pairing, and a hub or clock
+  error exits with the reason and no new pairing.
 - `--no-incus-enroll` registers and heartbeats and advertises engines, but
   leaves this host's incus configuration alone (no listener change, no
   enrollment) and logs that it was skipped.

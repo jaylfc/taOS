@@ -7,6 +7,8 @@ injected; everything else is the shipped code path.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import logging
 import json
 import socket
 from pathlib import Path
@@ -186,4 +188,200 @@ async def test_another_persons_uid_on_the_same_node_gets_no_session(pi, tmp_path
         out = await _ask(svc.socket_path, {"op": "session"})
         assert out == {"error": "pending_approval"}
     finally:
+        await _stop(svc, client)
+
+
+# ---------------------------------------------------------------------------
+# tsk-5do5ab: a removed device stays signed out
+# ---------------------------------------------------------------------------
+
+
+class _CountingTransport(httpx.AsyncBaseTransport):
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    async def handle_async_request(self, request):
+        self.calls.append({"method": request.method, "path": request.url.path})
+        status, body = self.responses.pop(0)
+        return httpx.Response(status, json=body)
+
+
+async def _service_with_transport(tmp_path, *, key_bytes, responses, uid=1000, account="jay", state_dir=None, controller_url="https://pi.tailnet.ts.net"):
+    state = state_dir or (tmp_path / "state")
+    save_signing_key(state, key_bytes)
+    transport = _CountingTransport(responses)
+    client = httpx.AsyncClient(transport=transport, base_url=controller_url)
+    d = _sock_dir()
+    svc = _svc_cls()(
+        controller_url, "taosdesktop", state, d / "desktop-sso.sock",
+        peer_uid_fn=lambda _s: uid,
+        account_fn=lambda _u: account,
+        http_client=client,
+    )
+    await svc.start()
+    return svc, client, transport, state
+
+
+def _session_resp():
+    return (200, {"session": "s1", "user_agent": NODE_UA, "expires_in": 3600, "username": "admin"})
+
+
+def _saver_resp():
+    return (200, {"key": "k1", "expires_in": 3600, "path": "/api/saver/v1/activity", "user_id": "u1"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", ["worker_not_paired", "bad_signature"])
+async def test_refused_key_stops_hub_calls_until_key_changes(tmp_path, code):
+    key = b"\x11" * 32
+    responses = [(401, {"error": "refused by the hub", "code": code})]  # first request reaches hub and is refused
+    svc, client, transport, state = await _service_with_transport(tmp_path, key_bytes=key, responses=responses)
+    try:
+        first = await _ask(svc.socket_path, {"op": "session", "kind": "desktop"})
+        assert first == {"error": "unpaired"}
+        assert len(transport.calls) == 1
+
+        for i in range(10):
+            out = await _ask(svc.socket_path, {"op": "session", "kind": "desktop"})
+            assert out == {"error": "unpaired"}
+        # no more hub calls
+        assert len(transport.calls) == 1
+
+        # release and saver also answer unpaired with no hub calls
+        rel = await _ask(svc.socket_path, {"op": "release", "kind": "desktop"})
+        assert rel == {"error": "unpaired"}
+        sav = await _ask(svc.socket_path, {"op": "saver"})
+        assert sav == {"error": "unpaired"}
+        assert len(transport.calls) == 1
+
+        # a new key in the file clears it; next request reaches hub and gets a session
+        new_key = b"\x22" * 32
+        save_signing_key(state, new_key)
+        transport.responses.extend([_session_resp()])
+        out = await _ask(svc.socket_path, {"op": "session", "kind": "desktop"})
+        assert out.get("session") == "s1"
+        assert out["base_url"] == "https://pi.tailnet.ts.net"
+        assert len(transport.calls) == 2
+        assert transport.calls[-1]["path"] == "/api/cluster/sso/node-issue"
+    finally:
+        await _stop(svc, client)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", ["worker_not_paired", "bad_signature"])
+async def test_refused_key_needs_no_writable_state_dir(tmp_path, code):
+    state = tmp_path / "state"
+    state.mkdir()
+    key = b"\x33" * 32
+    # as in the unit: the service may read the state folder, never write it
+    responses = [(401, {"error": "refused by the hub", "code": code})]
+    transport = _CountingTransport(responses)
+    client = httpx.AsyncClient(transport=transport, base_url=HUB)
+    save_signing_key(state, key)
+    d = _sock_dir()
+    state.chmod(0o555)
+    svc = _svc_cls()(
+        HUB, "taosdesktop", state, d / "desktop-sso.sock",
+        peer_uid_fn=lambda _s: 1000,
+        account_fn=lambda _u: "jay",
+        http_client=client,
+    )
+    try:
+        await svc.start()
+        first = await _ask(svc.socket_path, {"op": "session", "kind": "desktop"})
+        assert first == {"error": "unpaired"}
+        for _ in range(10):
+            out = await _ask(svc.socket_path, {"op": "session", "kind": "desktop"})
+            assert out == {"error": "unpaired"}
+        assert len(transport.calls) == 1  # memory alone is enough
+    finally:
+        await _stop(svc, client)
+        state.chmod(0o755)
+
+
+@pytest.mark.asyncio
+async def test_stale_timestamp_is_remote_unavailable_and_does_not_block_future_requests(tmp_path):
+    key = b"\x44" * 32
+    responses = [
+        (401, {"error": "Timestamp too far from server time", "code": "stale_timestamp"}),
+        _session_resp(),
+    ]
+    svc, client, transport, state = await _service_with_transport(tmp_path, key_bytes=key, responses=responses)
+    try:
+        out = await _ask(svc.socket_path, {"op": "session", "kind": "desktop"})
+        assert out == {"error": "remote_unavailable"}
+        assert len(transport.calls) == 1
+        # next request reaches hub again
+        out2 = await _ask(svc.socket_path, {"op": "session", "kind": "desktop"})
+        assert out2.get("session") == "s1"
+        assert len(transport.calls) == 2
+    finally:
+        await _stop(svc, client)
+
+
+@pytest.mark.asyncio
+async def test_unknown_401_is_remote_unavailable(tmp_path):
+    key = b"\x55" * 32
+    responses = [(401, {"error": "Authentication required"}), _session_resp()]
+    svc, client, transport, state = await _service_with_transport(tmp_path, key_bytes=key, responses=responses)
+    try:
+        out = await _ask(svc.socket_path, {"op": "saver"})
+        assert out == {"error": "remote_unavailable"}
+        out2 = await _ask(svc.socket_path, {"op": "session", "kind": "desktop"})
+        assert out2.get("session") == "s1"
+        assert len(transport.calls) == 2
+    finally:
+        await _stop(svc, client)
+
+
+@pytest.mark.asyncio
+async def test_refused_key_not_logged_or_printed(tmp_path, capsys, caplog):
+    key = b"\x66" * 32
+    responses = [(401, {"error": "This worker is not paired", "code": "worker_not_paired"})]
+    svc, client, transport, state = await _service_with_transport(tmp_path, key_bytes=key, responses=responses)
+    try:
+        with caplog.at_level(logging.DEBUG, logger="tinyagentos.worker.node_signin"):
+            out = await _ask(svc.socket_path, {"op": "session", "kind": "desktop"})
+        assert out == {"error": "unpaired"}
+        captured = capsys.readouterr()
+        key_hex = key.hex()
+        key_hash = hashlib.sha256(key).hexdigest()
+        assert key_hex not in captured.out
+        assert key_hex not in captured.err
+        assert key_hash not in captured.out
+        assert key_hash not in captured.err
+        for rec in caplog.records:
+            msg = rec.getMessage()
+            assert key_hex not in msg
+            assert key_hash not in msg
+    finally:
+        await _stop(svc, client)
+
+
+@pytest.mark.asyncio
+async def test_a_key_the_hub_accepts_after_all_works_again_at_once(pi, tmp_path):
+    """Real hub: the mark of a refusal goes when ``--pair-only`` finds the key
+    accepted, and the running service asks the hub again."""
+    from tinyagentos.worker.join_in_place import pair_join_controller
+    from tinyagentos.worker.pairing import load_signing_key
+
+    svc, client = await _service(pi, tmp_path)
+    try:
+        key = load_signing_key(svc.state_dir)
+        svc._refused = svc._key_mark(key)
+        svc.state_dir.chmod(0o555)  # the unit may not write here
+        assert await _ask(svc.socket_path, {"op": "session"}) == {"error": "unpaired"}
+
+        out = await pair_join_controller(client, HUB, "taosdesktop", "http://10.0.0.5", svc.state_dir,
+                                         probe_existing=True)
+        assert out == {"status": "paired", "signing_key": key}
+        assert await _ask(svc.socket_path, {"op": "session"}) == {"error": "pending_approval"}
+
+        await pi.app.state.cluster_pairing.revoke("taosdesktop")
+        assert await _ask(svc.socket_path, {"op": "session"}) == {"error": "unpaired"}
+        assert await _ask(svc.socket_path, {"op": "session"}) == {"error": "unpaired"}
+        assert [p.name for p in svc.state_dir.iterdir()] == ["signing_key"]
+    finally:
+        svc.state_dir.chmod(0o755)
         await _stop(svc, client)
