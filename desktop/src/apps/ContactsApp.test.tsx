@@ -155,7 +155,7 @@ describe("ContactsApp", () => {
 
     const list = screen.getByTestId("split-list");
     expect(within(list).getByText("Ada Lovelace")).toBeInTheDocument();
-    expect(within(list).getByText("ada@example.com")).toBeInTheDocument();
+    expect(within(list).queryAllByText("ada@example.com").length).toBeGreaterThan(0);
   });
 
   it("disables Save until a name is entered", () => {
@@ -215,9 +215,50 @@ describe("ContactsApp", () => {
     fireEvent.click(within(screen.getByTestId("split-list")).getByText("Katherine Johnson"));
     fireEvent.click(screen.getByRole("button", { name: "Delete Katherine Johnson" }));
 
+    expect(screen.getByText('Delete "Katherine Johnson"?')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+
     const list = screen.getByTestId("split-list");
     expect(within(list).queryByText("Katherine Johnson")).not.toBeInTheDocument();
     expect(screen.getByText("0 contacts")).toBeInTheDocument();
+  });
+
+  it("renders email and phone as mailto/tel links", () => {
+    render(<ContactsApp windowId="win-1" />);
+    clickAddContact();
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Ada Lovelace" } });
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "ada@example.com" } });
+    fireEvent.change(screen.getByLabelText("Phone"), { target: { value: "+1 555 0100" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    fireEvent.click(within(screen.getByTestId("split-list")).getByText("Ada Lovelace"));
+
+    const detail = screen.getByTestId("split-detail");
+    expect(within(detail).getByRole("link", { name: "ada@example.com" })).toHaveAttribute("href", "mailto:ada@example.com");
+    expect(within(detail).getByRole("link", { name: "+1 555 0100" })).toHaveAttribute("href", "tel:+1 555 0100");
+  });
+
+  it("copies a value from a row menu", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+
+    render(<ContactsApp windowId="win-1" />);
+    clickAddContact();
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Grace" } });
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "grace@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    const row = screen.getByRole("button", { name: "Grace" });
+    row.focus();
+    fireEvent.keyDown(row, { key: "ContextMenu" });
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy email" }));
+    await flush();
+    expect(writeText).toHaveBeenCalledWith("grace@example.com");
+
+    delete (navigator as any).clipboard;
   });
 
   it("filters the list by the search query", () => {

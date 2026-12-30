@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type TouchEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type PointerEvent, type TouchEvent } from "react";
 import { ContextMenu, type MenuItem } from "@/components/ContextMenu";
 
 const TEXT_FIELD = "input, textarea, select, [contenteditable='true']";
@@ -36,6 +36,14 @@ export function useMenu(items: () => MenuItem[]) {
       // the menu key gives no position: open at the thing itself
       const box = e.currentTarget.getBoundingClientRect();
       show(e.clientX || box.left + 16, e.clientY || box.top + 16);
+    },
+    onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => {
+      if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+      if (!ours(e as unknown as { target: EventTarget; currentTarget: HTMLElement })) return;
+      e.preventDefault();
+      cancel();
+      const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      show(box.left + 16, box.top + 16);
     },
     onPointerDown: (e: PointerEvent<HTMLElement>) => {
       held.current = false;
