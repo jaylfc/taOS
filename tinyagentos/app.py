@@ -261,6 +261,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         if example.exists():
             import shutil
             shutil.copy2(example, config_path)
+    from tinyagentos.data_permissions import close_data_dir, keep_closed
+    close_data_dir(data_dir)
     config = load_config(config_path)
     controller_port = bind_address(config.server)[1]
 
@@ -377,8 +379,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     agent_scope_requests_store = AgentScopeRequestsStore(data_dir / "agent_scope_requests.db")
     from tinyagentos.agent_grants_store import AgentGrantsStore
     agent_grants_store = AgentGrantsStore(data_dir / "agent_grants.db")
-    from tinyagentos.user_shares_store import UserSharesStore
-    user_shares_store = UserSharesStore(data_dir / "user_shares.db")
+    from tinyagentos.share_ownership import checked_shares_store
+    user_shares_store = checked_shares_store(data_dir / "user_shares.db", lambda: app)
     from tinyagentos.sharing_grants import SharingGrantStore
     sharing_grants_store = SharingGrantStore(data_dir / "sharing_grants.db")
     from tinyagentos.auth_broker import AuthBrokerStore
@@ -1847,19 +1849,15 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         from tinyagentos.agent_budget_store import AgentBudgetStore, default_budget_path
         app.state.agent_budget_store = AgentBudgetStore(default_budget_path(data_dir))
 
-        # Gateway cutover: point every agent proxy device still on an old
-        # LiteLLM port at the gateway agent listener (there is no LiteLLM to
-        # go back to). A no-op unless __main__ recorded the listener port.
-        from tinyagentos.llm_gateway.cutover import run_startup_reconcile
-        _create_supervised_task(run_startup_reconcile(app.state), app.state._background_tasks)
-        from tinyagentos.agent_controller_listener import run_startup_reconcile as _agent_ctl_reconcile
-        _create_supervised_task(_agent_ctl_reconcile(app.state), app.state._background_tasks)
+        # Gateway cutover, agent controllers, qmd and service-app port
+        # exposure: see tinyagentos/startup_reconcilers.py.
+        from tinyagentos.startup_reconcilers import start_startup_reconcilers
+        start_startup_reconcilers(app.state)
         from tinyagentos.agent_link.link import start_agent_link, stop_agent_link
         start_agent_link(app)  # tied sockets on the agents' bridge
 
-        from tinyagentos.qmd_service import run_qmd_service_check
-        _create_supervised_task(run_qmd_service_check(app.state), app.state._background_tasks)
-
+        close_data_dir(data_dir)  # again: files the stores made during startup
+        _create_supervised_task(keep_closed(data_dir), app.state._background_tasks)
         app.state._startup_complete = True
         # Repair the installed stop script when this process can write it.
         # A service user cannot write /usr/local/bin or /etc; that case logs
@@ -2175,6 +2173,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
 
     from tinyagentos.middleware.csrf import CSRFMiddleware
     app.add_middleware(CSRFMiddleware)
+
+    from tinyagentos.middleware.app_referer_route import AppRefererRouteMiddleware
+    app.add_middleware(AppRefererRouteMiddleware)
 
     # Startup guard — return 503 for non-exempt requests that arrive before
     # the lifespan has finished initialising app state.  Added last so it is

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import hashlib
 import io
-import os
 import tempfile
 from pathlib import Path
 
@@ -264,7 +263,6 @@ async def test_avatar_cache_hit_and_invalidation(vapp, monkeypatch):
         {"name": "cache-agent", "framework": "openclaw", "user_id": "u1"},
     ]
 
-    call_count = {"convert": 0}
 
     # We'll patch the converter function once it exists
     # For now, just test the cache behavior via ETag changes
@@ -499,29 +497,29 @@ async def test_avatar_old_hash_entry_removed(vapp, monkeypatch):
         assert etag2.strip('"') in lvimg_files[0].name, f"cache file {lvimg_files[0].name} should carry new hash {etag2}"
 
 
-# (j) test_avatar_shared_agent_served
+# (j) test_avatar_of_an_agent_nobody_owns_is_not_served
 @pytest.mark.asyncio
-async def test_avatar_shared_agent_served(vapp, monkeypatch):
+async def test_avatar_of_an_agent_nobody_owns_is_not_served(vapp, monkeypatch):
     from tinyagentos import agent_avatars as avatars
 
     app = vapp
     app.state.config.agents = [
-        {"name": "shared-agent", "framework": "openclaw", "user_id": ""},
+        {"name": "ownerless-agent", "framework": "openclaw", "user_id": ""},
     ]
 
     with tempfile.TemporaryDirectory() as tmpdir:
         monkeypatch.setattr(avatars, "LOCK_AVATAR_DIR", tmpdir)
-        slug = avatars._avatar_slug("shared-agent")
+        slug = avatars._avatar_slug("ownerless-agent")
         img_path = Path(tmpdir) / f"{slug}.jpg"
         img_path.write_bytes(_make_image_bytes(100, 100, (80, 80, 80)))
 
         tok = await _device(app, user_id="u1", scopes=("agents:read",))
 
         async with _client(app) as c:
-            r = await c.get("/api/device/v1/agents/shared-agent/avatar?size=96", headers=_bearer(tok))
+            r = await c.get("/api/device/v1/agents/ownerless-agent/avatar?size=96", headers=_bearer(tok))
 
-    assert r.status_code == 200, f"shared agent should be served to device owner: {r.text}"
-    assert r.headers.get("content-type") == "application/x-taos-lvimg"
+    assert r.status_code == 404, r.text
+    assert r.json()["detail"]["error"] == "avatar_not_found"
 
 
 # (k) test_avatar_if_none_match_multiple_values

@@ -393,12 +393,12 @@ def test_unread_tick_background_case(tmp_path):
         # opened on another loop breaks aiosqlite's thread affinity). Channel
         # creation goes through the store via the portal on that loop
         # (POST /api/chat/channels is admin-only; the sockets are regular users).
-        # bea and erin are members; dana posts without joining (the HTTP route
-        # checks membership only for device bearers); carol is in neither list.
+        # dana, bea and erin are members; dana posts over HTTP without joining
+        # the socket; carol is in neither list.
         async def _mk():
             ch = await app.state.chat_channels.create_channel(
                 name="g", type="group", description="", topic="",
-                members=["user", bea["id"], erin["id"]], created_by="user",
+                members=["user", dana["id"], bea["id"], erin["id"]], created_by="user",
             )
             return ch["id"]
         ch_id = c.portal.call(_mk)
