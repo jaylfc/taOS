@@ -9,6 +9,9 @@
   agent of yours is answered, and a key or agent token must be that agent's
   own. A machine that already allows proxy devices falls back to them if the
   bridge route cannot be made.
+- `taos worker convert-to-lxc` stops before it deletes anything when the agents
+  could not be created again (the Incus project forbids proxy devices, or
+  Incus cannot say).
 ### Changed
 - The installer, when ufw or firewalld is already active, allows the two agent
   ports on the agents' bridge only. It never turns a firewall on. If you
