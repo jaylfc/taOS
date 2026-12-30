@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from tinyagentos.account_cleanup import alert_stored
+from tinyagentos.auth_context import is_legacy_owner
 from tinyagentos.agent_token_auth import check_agent_scope_for_project, registry_agent_caller
 from tinyagentos.auth import get_current_user
 from tinyagentos.notifications import DELIVERY_STYLES, VALID_LEVELS, OsIdConflict
@@ -31,14 +32,13 @@ def _notif_user_id(request: Request) -> str:
     AuthMiddleware sets ``request.state.user_id`` for BOTH the session cookie
     and the local token (``Authorization: Bearer <token>``, which it maps to
     the primary user), so browser sessions, ``taosctl`` and host scripts all
-    resolve here. A cookie-only dependency such as ``get_current_user`` would
-    401 every local-token caller. Same idiom as ``routes/event_stream.py`` and
-    ``routes/desktop_control.py``.
+    resolve here; a cookie-only ``get_current_user`` would 401 every local-token
+    caller. Same idiom as ``routes/event_stream.py``.
     """
     uid = getattr(request.state, "user_id", None)
-    if not uid:
+    if not uid and not is_legacy_owner(request):  # single-password owner: scope ""
         raise HTTPException(status_code=401, detail="Authentication required")
-    return str(uid)
+    return str(uid or "")
 
 
 def _format_ts(ts: int) -> str:
