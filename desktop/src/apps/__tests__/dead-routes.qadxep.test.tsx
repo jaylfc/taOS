@@ -65,7 +65,8 @@ describe("tsk-qadxep: four previously nonexistent backend routes", () => {
     const doc = {
       id: "doc-1",
       title: "My Note",
-      owner_id: "usr_1",
+      owner_user_id: "usr_1",
+      access: "owner",
       created_at: 1700000000,
       updated_at: 1700000000,
     };
@@ -84,12 +85,12 @@ describe("tsk-qadxep: four previously nonexistent backend routes", () => {
       if (url === "/api/notes/doc-1") return okJson({ ...doc, entries: [entry], members: [] });
       if (url === "/api/notes/doc-1/entries/ent-1/history") {
         return okJson([
-          { rev_index: 0, text: "Initial", author: "usr_1", edited_at: 1700000000 },
-          { rev_index: 1, text: "Hello", author: "usr_1", edited_at: 1700000100 },
+          { rev_index: 0, editor_id: "usr_1", editor_type: "user", editor_name: "Ada", op: "create", created_at: 1700000000 },
+          { rev_index: 1, editor_id: "usr_1", editor_type: "user", editor_name: "Ada", op: "edit", created_at: 1700000100 },
         ]);
       }
       if (url === "/api/notes/doc-1/entries/ent-1/at/0") {
-        return okJson({ rev_index: 0, text: "Initial", author: "usr_1", edited_at: 1700000000 });
+        return okJson({ text: "Initial", diff: null });
       }
       return okJson([]);
     });
@@ -101,11 +102,11 @@ describe("tsk-qadxep: four previously nonexistent backend routes", () => {
     await flush();
     await waitFor(() => expect(screen.getByText("Hello")).toBeTruthy());
 
-    fireEvent.click(screen.getByLabelText("View entry history"));
+    fireEvent.click(screen.getByRole("button", { name: "Entry history" }));
     await flush();
-    await waitFor(() => expect(screen.getByRole("dialog", { name: /entry history/i })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("region", { name: "Entry history" })).toBeTruthy());
 
-    fireEvent.click(await screen.findByLabelText("View revision 1"));
+    fireEvent.click(await screen.findByRole("button", { name: /^Version 1/ }));
     await flush();
 
     const urls = fetchMock.mock.calls.map(([u]) => String(u));
@@ -117,7 +118,8 @@ describe("tsk-qadxep: four previously nonexistent backend routes", () => {
     const doc = {
       id: "doc-1",
       title: "Shared Note",
-      owner_id: "usr_1",
+      owner_user_id: "usr_1",
+      access: "owner",
       created_at: 1700000000,
       updated_at: 1700000000,
     };
@@ -125,7 +127,7 @@ describe("tsk-qadxep: four previously nonexistent backend routes", () => {
       doc_id: "doc-1",
       member_id: "agent-alpha",
       member_type: "agent" as const,
-      permission: "write" as const,
+      permission: "editor" as const,
       added_at: 1700000000,
     };
     const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
@@ -144,13 +146,12 @@ describe("tsk-qadxep: four previously nonexistent backend routes", () => {
     await flush();
     fireEvent.click(await screen.findByText("Shared Note"));
     await flush();
-    await waitFor(() => expect(screen.getByLabelText(/share note/i)).toBeTruthy());
-
-    fireEvent.click(screen.getByLabelText(/share note/i));
+    fireEvent.click(await screen.findByRole("tab", { name: "Shared with 1" }));
     await flush();
     await waitFor(() => expect(screen.getByText("agent-alpha")).toBeTruthy());
 
     fireEvent.click(screen.getByLabelText(/remove agent-alpha/i));
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     await flush();
 
     const delCall = fetchMock.mock.calls.find(
