@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { TasksApp } from "./TasksApp";
 import { presetResult } from "./TasksApp.preset";
 import { localZone } from "./TasksApp.schedule";
@@ -65,6 +65,32 @@ describe("Routines: presets", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Preset not found or has no tasks");
     fireEvent.click(within(dialog).getByRole("button", { name: "Back" }));
     expect(await screen.findByRole("dialog", { name: "New routine" })).toBeInTheDocument();
+  });
+
+  it("keeps the newer list of agents when an older answer comes late", async () => {
+    const waiting: ((list: unknown) => void)[] = [];
+    routes["GET /api/agents"] = () => new Promise((r) => waiting.push((list) => r(answer(list))));
+    const dialog = await openPreset(); // the app asked once, opening the dialog asked again
+    expect(waiting).toHaveLength(2);
+    waiting[1]!([{ name: "mira" }, { name: "tom" }]);
+    await within(dialog).findByRole("option", { name: "tom" });
+    fireEvent.change(within(dialog).getByLabelText("Agent"), { target: { value: "tom" } });
+    await act(async () => waiting[0]!([{ name: "mira" }]));
+    expect(within(dialog).getByLabelText("Agent")).toHaveValue("tom");
+  });
+
+  it("offers no preset while a routine is being saved", async () => {
+    routes["POST /api/tasks"] = () => new Promise(() => {});
+    render(<TasksApp windowId="w1" />);
+    await screen.findByRole("button", { name: "Morning brief" });
+    fireEvent.click(screen.getByRole("button", { name: "Add routine" }));
+    const dialog = await screen.findByRole("dialog", { name: "New routine" });
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Backup" } });
+    fireEvent.change(within(dialog).getByLabelText("Schedule (cron)"), { target: { value: "0 3 * * *" } });
+    fireEvent.change(within(dialog).getByLabelText("Command"), { target: { value: "create_backup" } });
+    expect(within(dialog).getByRole("button", { name: "Nightly care" })).toBeEnabled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add Routine" }));
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Nightly care" })).toBeDisabled());
   });
 
   it("cannot be added without an agent and says why", async () => {

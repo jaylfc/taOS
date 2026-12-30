@@ -64,7 +64,7 @@ function OpenDialog({
             <p className="text-xs font-medium text-shell-text/70">Presets</p>
             <div className="flex flex-wrap gap-2">
               {presets.map((preset) => (
-                <PillButton key={preset.id ?? preset.name} onClick={() => setPreset(preset)}>
+                <PillButton key={preset.id ?? preset.name} disabled={submitting} onClick={() => setPreset(preset)}>
                   {preset.name}
                 </PillButton>
               ))}

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import type { Task, Preset } from "./TasksApp.types";
 
@@ -57,13 +57,16 @@ export function useTasksData() {
     } catch { /* keep */ }
   }, []);
 
+  const agentsAsked = useRef(0);
   const fetchAgents = useCallback(async () => {
+    const mine = ++agentsAsked.current; // a late answer must not replace a newer one
     try {
       const res = await fetch("/api/agents", { headers: { Accept: "application/json" } });
       if (res.ok) {
         const ct = res.headers.get("content-type") ?? "";
         if (ct.includes("application/json")) {
           const data = await res.json();
+          if (mine !== agentsAsked.current) return;
           if (Array.isArray(data)) {
             setAgents(data.map((a: Record<string, unknown>) => String(a.name ?? "unknown")));
             setAgentsFailed(false);
@@ -72,7 +75,7 @@ export function useTasksData() {
         }
       }
     } catch { /* use fallback */ }
-    setAgentsFailed(true);
+    if (mine === agentsAsked.current) setAgentsFailed(true);
   }, []);
 
   useEffect(() => {
