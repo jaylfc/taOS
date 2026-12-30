@@ -163,3 +163,58 @@ def test_ensure_weights_restarts_after_a_416_for_a_stale_part(tmp_path, monkeypa
     path = weights_mod.ensure_weights(settings)
     assert path.read_bytes() == content
     assert calls == ["bytes=5-", None]
+
+
+def test_ensure_weights_for_one_model_does_not_block_another(tmp_path, monkeypatch):
+    """The startup background fetch of one model's weights must not
+    block another model whose weights are already cached: the weights
+    lock is per file, not per directory (CodeRabbit review on PR
+    #5267)."""
+    import threading
+
+    lama_content = b"cached lama weights"
+    settings = _tiny_weights(tmp_path, monkeypatch, lama_content)
+    settings.model_dir.mkdir(parents=True, exist_ok=True)
+    (settings.model_dir / "tiny.onnx").write_bytes(lama_content)
+
+    other_content = b"other model weights"
+    other = weights_mod.WeightsFile(
+        filename="other.onnx",
+        url="https://example.invalid/other.onnx",
+        sha256=hashlib.sha256(other_content).hexdigest(),
+        size=len(other_content),
+        license="Apache-2.0",
+        license_class="permissive",
+    )
+    entered = threading.Event()
+    release = threading.Event()
+
+    def blocking_download(weights, part_path):
+        if weights.filename == "other.onnx":
+            entered.set()
+            release.wait(timeout=30)
+            part_path.write_bytes(other_content)
+
+    monkeypatch.setattr(weights_mod, "_download", blocking_download)
+    fetch = threading.Thread(
+        target=weights_mod.ensure_weights, args=(settings, other), daemon=True
+    )
+    fetch.start()
+    assert entered.wait(timeout=10), "the other model's download never started"
+    try:
+        done = threading.Event()
+        result = {}
+
+        def check_cached():
+            result["path"] = weights_mod.ensure_weights(settings)
+            done.set()
+
+        checker = threading.Thread(target=check_cached, daemon=True)
+        checker.start()
+        assert done.wait(timeout=5), (
+            "checking the cached weights blocked behind another model's download"
+        )
+        assert result["path"].read_bytes() == lama_content
+    finally:
+        release.set()
+        fetch.join(timeout=10)

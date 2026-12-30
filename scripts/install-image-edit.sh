@@ -22,7 +22,7 @@
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
-IMAGE_EDIT_VERSION="0.1.0"
+IMAGE_EDIT_VERSION="0.2.0"
 IMAGE_EDIT_IMAGE="${TAOS_IMAGE_EDIT_IMAGE:-taos-image-edit:${IMAGE_EDIT_VERSION}}"
 IMAGE_EDIT_CONTAINER="${TAOS_IMAGE_EDIT_CONTAINER:-taos-image-edit}"
 IMAGE_EDIT_PORT="${TAOS_IMAGE_EDIT_PORT:-30910}"

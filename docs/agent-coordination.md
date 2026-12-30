@@ -4718,6 +4718,19 @@ One API for every face (the taOStask app, `taosctl`, agents), authorised as the 
 
 Order: band (0 live person, 1 watched, 2 app, 3 agent background, 4 maintenance), then priority, then people take turns, then arrival. Waiting jobs move up a band every `aging_after_s` (band 4: `aging_after_maintenance_s`), never into band 0; past `max_wait_s` a job goes ahead of all but band 0. Engine lifecycle events are `engine_starting|ready|stopping|stopped|stop_failed` with `detail.engine` and `detail.label` (the registry label; set `label:` on a `gpu_engines` entry). Every bump, aging step and settings change writes an event. CLI: `taosctl gpu jobs|bump|devices|config get|set`. Also: `taosctl gpu-queue status <job_id>` and `GET /api/gpu-queue/jobs/{id}` show the structured record; `taosctl gpu-queue status --help` prints it.
 
+## Image editing (`/api/images/edit`, `/api/images/remove-bg`, `/api/images/upscale`)
+
+The Images Studio's edit tools are served by whichever healthy backend the catalog names for the capability, in tier-preference order: the taOS image-edit service (services/image-edit, #4491), IOPaint, or FLUX Fill (image-editing only). The catalog names `background-removal` and `upscale` for an image-edit backend only when the service it probed lists the model in `/v1/models`, which it does only when that model's weights are on disk — so an older image-edit service is routed erase work only, and remove-bg / upscale keep going to IOPaint until the service can really serve them.
+
+| Method | Path | Who | What |
+| --- | --- | --- | --- |
+| POST | `/api/images/edit` | signed-in user | Erase / inpaint / outpaint a region: body `{image_ref, op, mask, prompt?, tier?}`; outpaint never resolves to image-edit (it cannot grow the canvas) |
+| POST | `/api/images/remove-bg` | signed-in user | Remove the background: body `{image_ref}`; image-edit (U2-Net) when it has the capability, else IOPaint's RemoveBG plugin |
+| POST | `/api/images/upscale` | signed-in user | Upscale: body `{image_ref, scale: 2\|4}`; IOPaint's RealESRGAN plugin until the image-edit upscale endpoint lands later in #4491 part 3 |
+| GET | `/api/images/edit/capabilities` | signed-in user | Which edit capabilities currently have a healthy backend, with per-tier health for image-editing |
+
+Results are saved into the user's generated-images dir and returned as `{status: "edited", image_ref, url, backend, degraded}`; `degraded` marks a quality-tier request served by a non-primary backend. A turned (EXIF) phone photo is uprighted by the route's client before it is sent to image-edit, for erase and remove-bg alike.
+
 ## Offline model licence acceptance (tsk-t2n6na)
 
 `POST /api/system/offline-model/accept-licence` records a person's acceptance of
