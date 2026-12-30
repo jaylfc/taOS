@@ -419,6 +419,18 @@ apps_from_flathub_have_their_icons() {
     done
 }
 
+# A link in a Flathub app is opened by a service that D-Bus starts: it finds the browser only in the folders it is told.
+services_know_the_app_folders() {
+    setup
+    stub "$D/bin/dbus-update-activation-environment" "for v; do case \$v in -*) ;; *) eval \"echo handed \$v=\\\$\$v\" >>'$D/events.log' ;; esac; done"
+    # only the inner half runs as on a real computer; every program it calls is a stub
+    stub "$D/prefix/bin/taos-kwin-session-inner" "TAOS_KWIN_TEST=0 exec '$D/prefix/bin/taos-kwin-session' inner"
+    run_until_shell desktop || return 1
+    stop_and_wait
+    has "^handed XDG_DATA_DIRS=$D/prefix/share:$D/home/.local/share/flatpak/exports/share:/var/lib/flatpak/exports/share:" || return 1
+    clean
+}
+
 # All of them, or only those named on the command line.
 [ $# -gt 0 ] || set -- phone_starts_locked_with_its_own_defaults phone_leaves_config_and_display_alone guard_runs_before_the_shell \
     no_guard_means_no_session guard_lost_later_ends_the_session healthy_guard_keeps_the_session two_bad_checks_are_forgiven \
@@ -431,7 +443,7 @@ apps_from_flathub_have_their_icons() {
     launcher_is_the_home_screen keyboard_tool_is_not_started_as_the_sign_in lock_settings_cannot_be_overridden home_button_puts_the_apps_away_then_resets_home logout_brings_the_previous_shell_back \
     desktop_is_unchanged desktop_end_with_status_0_stays_0 shell_is_told_the_profile \
     mobile_locks_internal_panel_rotation mobile_locks_panel_rotation_by_name_when_type_is_string desktop_does_not_touch_rotation hanging_kscreen_doctor_does_not_hold_mobile_session \
-    apps_from_flathub_have_their_icons
+    apps_from_flathub_have_their_icons services_know_the_app_folders
 for t; do
     check "$t" "$t"
 done
