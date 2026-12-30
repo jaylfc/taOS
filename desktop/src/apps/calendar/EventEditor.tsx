@@ -18,10 +18,10 @@ export function EventEditor({ editing, calendars, writes }: { editing: Editing; 
     : REPEATS;
   const when = (label: string, dateField: "date" | "endDate", timeField: "start" | "end", word: string) => (
     <Field label={label}>
-      <div className="flex gap-2 max-md:flex-col">
+      <div className="flex gap-2 max-[379px]:flex-col">
         <Input label={`${word} date`} type="date" value={v[dateField]} onChange={(e) => set(dateField)(e.target.value)} />
         {!v.allDay && (
-          <Input label={`${word} time`} type="time" value={v[timeField]} onChange={(e) => set(timeField)(e.target.value)} className="w-32 shrink-0 max-md:w-full" />
+          <Input label={`${word} time`} type="time" value={v[timeField]} onChange={(e) => set(timeField)(e.target.value)} className="w-32 shrink-0 max-md:w-40 max-[379px]:w-full" />
         )}
       </div>
     </Field>
