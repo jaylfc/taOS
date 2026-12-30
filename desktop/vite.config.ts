@@ -280,8 +280,8 @@ export default defineConfig({
     target: "es2022",
     outDir: "../static/desktop",
     emptyOutDir: true,
-    // CodeMirror + mathjs + lucide each ship genuinely large libraries
-    // that we use in full (TextEditor, Calculator, icons everywhere).
+    // CodeMirror + lucide each ship genuinely large libraries
+    // that we use in full (TextEditor, icons everywhere).
     // Warning set above them — the splits below ensure none of these
     // land in the eager main bundle.
     chunkSizeWarningLimit: 1600,
@@ -322,7 +322,6 @@ export default defineConfig({
           }
           if (id.includes("@milkdown") || id.includes("prosemirror")) return "vendor-milkdown";
           if (id.includes("@xterm")) return "vendor-xterm";
-          if (id.includes("mathjs")) return "vendor-mathjs";
           if (id.includes("plyr")) return "vendor-plyr";
           if (id.includes("chess.js")) return "vendor-chess";
           if (id.includes("react-grid-layout") || id.includes("react-resizable") || id.includes("react-rnd")) {

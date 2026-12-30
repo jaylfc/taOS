@@ -13,7 +13,7 @@ id: anything-llm
 install:
   env:
     STORAGE_DIR: /app/server/storage
-  image: mintplexlabs/anythingllm:1.7.0
+  image: mintplexlabs/anythingllm:1.21.0
   method: docker
   ports:
   - 3001
@@ -25,4 +25,4 @@ requires:
   disk_mb: 3000
   ram_mb: 1024
 type: service
-version: 1.7.0
+version: 1.21.0

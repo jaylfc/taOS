@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 import os
+import re
 import secrets
 import shutil
 from pathlib import Path
@@ -24,6 +27,10 @@ def _healthcheck_enabled(hc) -> bool:
     if test == ["NONE"] or test == "NONE":
         return False
     return True
+
+
+# {secret_key} or {secret_key:<name>:<length>}, see _substitute_secret_key
+_SECRET_PLACEHOLDER = re.compile(r"\{secret_key(?::([a-z0-9_-]+):(\d+))?\}")
 
 
 class DockerInstaller(AppInstaller):
@@ -55,9 +62,30 @@ class DockerInstaller(AppInstaller):
             secret_key_path.chmod(0o600)
         return secret_key
 
+    @staticmethod
+    def _wants_secret_key(value) -> bool:
+        """True when *value* is a string that carries a secret placeholder."""
+        return isinstance(value, str) and _SECRET_PLACEHOLDER.search(value) is not None
+
     def _substitute_secret_key(self, value: str, secret_key: str) -> str:
-        """Replace the ``{secret_key}`` placeholder in a single string value."""
-        return value.replace("{secret_key}", secret_key)
+        """Fill in the secret placeholders of a single string value.
+
+        ``{secret_key}`` is the app's own 64-hex-char key. An app that needs
+        several different keys, or one of a fixed length, writes
+        ``{secret_key:<name>:<length>}``: 1 to 64 hex characters derived from
+        that key, another value for every name, the same after a re-install.
+        """
+
+        def fill(found: re.Match) -> str:
+            name, length = found.group(1), found.group(2)
+            if name is None:
+                return secret_key
+            if not 1 <= int(length) <= 64:
+                raise ValueError(f"secret_key placeholder {name!r}: length must be 1 to 64")
+            derived = hmac.new(secret_key.encode(), name.encode(), hashlib.sha256)
+            return derived.hexdigest()[: int(length)]
+
+        return _SECRET_PLACEHOLDER.sub(fill, value)
 
     def _write_config_files(self, app_id: str, install_config: dict) -> None:
         """Write declarative config files from the manifest to the app directory.
@@ -113,7 +141,7 @@ class DockerInstaller(AppInstaller):
         for entry in config_files:
             path = entry["path"]
             content = entry["content"]
-            if "{secret_key}" in content:
+            if self._wants_secret_key(content):
                 content = self._substitute_secret_key(content, secret_key)
             full_path = app_dir / path
             full_path.parent.mkdir(parents=True, exist_ok=True)
@@ -241,7 +269,7 @@ class DockerInstaller(AppInstaller):
             # <app_dir>/.secret_key so re-installs don't rotate it. The key is
             # only created when an env value actually carries the placeholder.
             env = install_config["env"]
-            if any("{secret_key}" in v for v in env.values() if isinstance(v, str)):
+            if any(self._wants_secret_key(v) for v in env.values()):
                 secret_key = self._get_or_create_secret_key(app_id)
                 env = {
                     k: self._substitute_secret_key(v, secret_key) if isinstance(v, str) else v
@@ -263,7 +291,7 @@ class DockerInstaller(AppInstaller):
         companion_names: list[str] = []
         if companions:
             companion_needs_secret = any(
-                isinstance(v, str) and "{secret_key}" in v
+                self._wants_secret_key(v)
                 for comp in companions
                 for v in (comp.get("env") or {}).values()
             )

@@ -8,12 +8,14 @@ hardware_tiers:
   x86-cuda-12gb: full
   x86-cuda-24gb: full
   x86-cuda-8gb: full
-  x86-rocm-12gb: full
-  x86-vulkan-8gb: degraded
+  x86-rocm-12gb: unsupported
+  x86-vulkan-8gb: unsupported
 homepage: https://github.com/AUTOMATIC1111/stable-diffusion-webui
 id: stable-diffusion-webui
 install:
-  image: ghcr.io/ai-dock/stable-diffusion-webui:1.10.0
+  gpu:
+    device: any
+  image: ghcr.io/ai-dock/stable-diffusion-webui:v2-cuda-12.1.1-base-22.04-v1.10.1
   method: docker
   ports:
   - 7860
@@ -27,4 +29,4 @@ requires:
   disk_mb: 10000
   ram_mb: 2048
 type: service
-version: 1.10.0
+version: 1.10.1

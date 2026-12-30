@@ -12,6 +12,7 @@ named notification is addressed to instead (tsk-g7w4yu).
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Optional
 
@@ -56,7 +57,8 @@ async def actor_label(app_state: Any, actor_id: Optional[str]) -> str:
     auth = getattr(app_state, "auth", None)
     if auth is not None:
         try:
-            user = auth.get_user_by_id(actor_id)
+            # Reads the account file, so not on the event loop.
+            user = await asyncio.to_thread(auth.get_user_by_id, actor_id)
         except Exception:
             user = None
         if user:
@@ -64,6 +66,29 @@ async def actor_label(app_state: Any, actor_id: Optional[str]) -> str:
             if name:
                 return name
     return actor_id
+
+
+async def with_asker_names(app_state: Any, decisions: list[dict]) -> list[dict]:
+    """Decisions as a person reads them: ``from_name`` beside ``from_agent`` and,
+    once withdrawn, ``withdrawn_by_name`` beside ``withdrawn_by``.
+
+    The ids stay: they prove who asked and who withdrew; the names are only
+    shown. Every id is looked up once.
+    """
+    names: dict[str, str] = {}
+
+    async def name_of(actor_id: str) -> str:
+        if actor_id not in names:
+            names[actor_id] = await actor_label(app_state, actor_id)
+        return names[actor_id]
+
+    out = []
+    for decision in decisions:
+        shown = {**decision, "from_name": await name_of(decision.get("from_agent") or "")}
+        if withdrawer := decision.get("withdrawn_by"):
+            shown["withdrawn_by_name"] = await name_of(withdrawer)
+        out.append(shown)
+    return out
 
 
 def task_label(task: Optional[dict], task_id: str) -> str:

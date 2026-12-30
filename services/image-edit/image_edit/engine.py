@@ -13,6 +13,7 @@ nothing beyond numpy and Pillow.
 
 from __future__ import annotations
 
+import os
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -23,6 +24,14 @@ from PIL import Image
 
 from . import weights as weights_mod
 from .config import Settings
+
+# tsk-duiuws: recent onnxruntime releases (seen with 1.32.0 on Linux, the
+# version pinned in requirements.txt) open an HTTPS connection to their maker
+# as soon as a model is loaded, unless ORT_DISABLE_TELEMETRY=1 is set before the
+# library starts. Set it here, at module import, before the lazy
+# ``import onnxruntime`` in _OrtSession. setdefault, so a value the user set (a
+# 0 to keep telemetry on, or an explicit 1) stays untouched.
+os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
 
 MODEL_INPUT_SIZE = 512
 _CONTEXT_MIN_PX = 32

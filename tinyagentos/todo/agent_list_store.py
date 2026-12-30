@@ -225,5 +225,52 @@ class AgentListStore(AgentListHistoryMixin, BaseStore):
         item = await self.get_item(item_id)
         return item["version"] if item is not None else None
 
+    async def reopen_asked_for_question(
+        self, question_id: str, item_id: str | None = None,
+    ) -> list[dict]:
+        """Set items back to ``open`` when the question they asked is answered.
+
+        Only an item still in ``asks`` carrying this ``question_id`` is touched,
+        so an item the agent moved on meanwhile (working/done/dropped) is NOT
+        overwritten: its state and text stay exactly as they are. The reopen
+        reads each item's CURRENT version inside the transaction and writes with
+        ``WHERE id = ? AND version = ?`` (the version rule of step 1), so a
+        change landing between the read and the write refuses instead of
+        clobbering. With ``item_id`` only that item. Returns the items it reopened.
+        """
+        async def work() -> list[dict]:
+            cur = await self._db.execute(
+                "SELECT * FROM agent_list_items "
+                "WHERE question_id = ? AND state = 'asks' AND (? IS NULL OR id = ?) "
+                "ORDER BY position",
+                (question_id, item_id, item_id),
+            )
+            rows = await cur.fetchall()
+            reopened: list[dict] = []
+            now = time.time()
+            for raw in rows:
+                item = row(cur.description, raw)
+                new_version = item["version"] + 1
+                await self._db.execute(
+                    "UPDATE agent_list_items SET state = ?, version = ?, updated_at = ? "
+                    "WHERE id = ? AND version = ?",
+                    ("open", new_version, now, item["id"], item["version"]),
+                )
+                cur3 = await self._db.execute("SELECT changes()")
+                if not (await cur3.fetchone())[0]:
+                    # The version moved between the read and the write: the item
+                    # changed meanwhile, so it is not overwritten (version rule).
+                    continue
+                await self._write_history(
+                    item_id=item["id"], version=new_version, who="", at=now,
+                    changes={"state": "open"},
+                )
+                reopened.append(await self._read_item(item["id"]))
+            return reopened
+
+        return await self._immediate_write(
+            work, what="agent_list_store.reopen_asked_for_question"
+        )
+
     # NOTE: there is deliberately no delete_item or delete method. The new kind
     # has no delete at all, in the store or on a route; the old kinds keep theirs.
