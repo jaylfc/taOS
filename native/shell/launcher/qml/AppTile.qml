@@ -17,6 +17,7 @@ Item {
     property real iconSize: Style.space(40)
     property bool showGroup: true
     property bool labelRoom: false   // another tile of this row has a label: keep its room, so the icons line up
+    property bool labelHangs: false  // the label hangs under the name and never moves the icon (phone)
     signal activated()
     signal contextRequested()
     signal hovered()
@@ -39,7 +40,7 @@ Item {
         id: lines
         readonly property real kept: t.labelRoom && t.locationLabel.length === 0 ? pill.height + spacing : 0
         anchors.horizontalCenter: parent.horizontalCenter
-        y: Math.round((parent.height - height - kept) / 2)
+        y: t.labelHangs ? Style.space(6) : Math.round((parent.height - height - kept) / 2)
         width: parent.width - Style.space(8)
         spacing: Style.space(4)
         AppIcon { anchors.horizontalCenter: parent.horizontalCenter; size: t.iconSize; source: t.icon; hasIcon: t.hasIcon; name: t.name }

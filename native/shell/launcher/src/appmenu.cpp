@@ -97,15 +97,60 @@ QJsonArray appsJson(const QList<MenuApp> &l, const AppMenu &m) {
 }
 
 // what the dock pins when the person has not chosen: one slot per candidate group, first installed wins
-const QList<QStringList> &defaultCandidates() {
+const QList<QStringList> &defaultCandidatesDesktop() {
     static const QList<QStringList> c = {
         { "my.taos.files" }, { "foot", "my.taos.terminal" }, { "my.taos.browser", "chromium", "org.chromium.Chromium", "firefox" },
         { "my.taos.dashboard" }, { "my.taos.notifications" }, { "my.taos.decisions" }, { "my.taos.agents" }, { "my.taos.messages" }, { "my.taos.task" }, { "my.taos.settings" } };
     return c;
 }
+const QList<QStringList> &defaultCandidatesPhone() {
+    static const QList<QStringList> c = {
+        { "my.taos.messages" }, { "my.taos.decisions" }, { "my.taos.notifications" }, { "my.taos.dashboard" }, { "my.taos.task" },
+        { "my.taos.camera", "org.gnome.Snapshot", "org.kde.plasma.camera", "org.gnome.Camera" },
+        { "my.taos.photos", "org.gnome.Loupe", "org.gnome.Photos", "org.kde.gwenview" },
+        { "my.taos.clock", "org.gnome.clocks", "org.kde.kclock" },
+        { "my.taos.calculator", "org.gnome.Calculator", "org.kde.kcalc" },
+        { "my.taos.weather", "org.gnome.Weather" },
+        { "my.taos.store" }, { "my.taos.settings" }, { "my.taos.terminal", "foot" },
+        { "my.taos.phone", "org.gnome.Calls", "org.kde.phone.dialer", "sm.puri.Calls" },
+        { "my.taos.sms", "org.gnome.Chatty", "sm.puri.Chatty" },
+        { "my.taos.browser", "chromium", "org.chromium.Chromium", "firefox", "org.mozilla.firefox" },
+        { "my.taos.agents" } };
+    return c;
+}
+const QSet<QString> &phoneHiddenIds() {
+    static const QSet<QString> s = {
+        QStringLiteral("foot-server.desktop"), QStringLiteral("footclient.desktop"), QStringLiteral("org.codeberg.dnkl.foot-server.desktop"),
+        QStringLiteral("org.codeberg.dnkl.footclient.desktop"),
+        QStringLiteral("btop.desktop"), QStringLiteral("nvtop.desktop"),
+        QStringLiteral("system-config-printer.desktop"),
+        QStringLiteral("org.kde.drkonqi.coredump.gui.desktop"),
+        QStringLiteral("org.kde.kdeconnect.sms.desktop"), QStringLiteral("org.kde.kdeconnect.nonplasma.desktop"),
+        QStringLiteral("taos-kiosk.desktop"), QStringLiteral("my.taos.kiosk.desktop") };
+    return s;
+}
 }  // namespace
 
 QString AppMenu::normId(const QString &id) { return id.endsWith(QLatin1String(".desktop")) ? id : id + QStringLiteral(".desktop"); }
+
+bool AppMenu::phoneMode() const { return m_formFactor == QLatin1String("phone"); }
+
+void AppMenu::setFormFactor(const QString &form) {
+    if (m_formFactor == form) return;
+    m_formFactor = form;
+    m_pinsLoaded = false;
+    emit changed();
+}
+
+const QList<QStringList> &AppMenu::defaultPinnedSlots() const {
+    return phoneMode() ? defaultCandidatesPhone() : defaultCandidatesDesktop();
+}
+
+bool AppMenu::showInAllApps(const DesktopEntry &e) const {
+    if (!phoneMode()) return true;
+    if (phoneHiddenIds().contains(e.id)) return false;
+    return true;
+}
 
 AppMenu::Paths AppMenu::defaultPaths() {
     return { configHome() + QStringLiteral("/taos/startmenu.json"), configHome() + QStringLiteral("/taos/dock.json") };
@@ -189,6 +234,7 @@ QList<MenuApp> AppMenu::all() const {
     const QStringList pins = pinnedIds();
     QList<MenuApp> out;
     for (const DesktopEntry &e : m_apps->entries()) {
+        if (!showInAllApps(e)) continue;
         MenuApp a = make(e);
         a.pinned = pins.contains(a.id);
         out << a;
@@ -252,7 +298,7 @@ QStringList AppMenu::pinnedIds() const {
         if (!(!m_paths.dockPath.isEmpty() && readIds(m_paths.dockPath, QStringLiteral("pinned"), &ids))) {
             ids.clear();
             const QList<DesktopEntry> entries = m_apps->entries();
-            for (const QStringList &slot : defaultCandidates())
+            for (const QStringList &slot : defaultPinnedSlots())
                 for (const QString &c : slot) {
                     const QString n = normId(c);
                     const bool have = std::any_of(entries.cbegin(), entries.cend(), [&](const DesktopEntry &e) { return e.id == n; });

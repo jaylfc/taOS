@@ -69,6 +69,8 @@ public:
     QJsonObject toJson() const;                  // pinned, recent, categories, letters, count
     void refresh();                              // rescan now
     int count() const;
+    void setFormFactor(const QString &form);
+    QString formFactor() const { return m_formFactor; }
     // Normalised id with ".desktop"
     static QString normId(const QString &id);
 
@@ -79,6 +81,9 @@ private:
     MenuApp make(const DesktopEntry &e) const;
     QStringList pinnedIds() const;
     bool writePins(const QStringList &ids, QString *error);
+    bool phoneMode() const;
+    bool showInAllApps(const DesktopEntry &e) const;
+    const QList<QStringList> &defaultPinnedSlots() const;
     void watchDirs();
     std::shared_ptr<AppsProvider> m_apps;
     std::shared_ptr<Frecency> m_frec;
@@ -88,6 +93,7 @@ private:
     QFileSystemWatcher m_watch;
     QTimer m_debounce;
     bool m_watching;
+    QString m_formFactor;
 };
 
 }  // namespace taos::search
