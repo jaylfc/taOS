@@ -15,7 +15,6 @@ import base64
 import io
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import httpx
 import numpy as np
@@ -352,3 +351,42 @@ def test_remove_bg_with_real_u2net_model(tmp_path):
     assert alpha.shape == pixels.shape[:2]
     assert alpha[120, 160] > 200  # the subject is kept
     assert alpha[5, 5] < 60  # the corners are background
+
+
+def test_lazy_session_get_never_returns_none_when_the_reaper_races():
+    """LazySession.get() must return the session it acquired even if
+    the idle reaper unloads it in the same instant: the reference and
+    the last-used timestamp are taken under the lock (CodeRabbit
+    review on PR #5267)."""
+    import threading
+
+    from image_edit.engine import LazySession
+
+    now = {"t": 1000.0}
+    session_obj = object()
+    state = {"in_wrapper": False}
+    holder = None
+
+    def racing_clock():
+        if state["in_wrapper"]:
+            return now["t"]
+        state["in_wrapper"] = True
+        try:
+            # The reaper fires while get() is between acquiring the
+            # session and returning it.
+            reaper = threading.Thread(target=holder.unload_if_idle, daemon=True)
+            reaper.start()
+            reaper.join(timeout=2)
+        finally:
+            state["in_wrapper"] = False
+        return now["t"]
+
+    holder = LazySession(
+        lambda: session_obj,
+        model_label="test",
+        unload_after_seconds=10,
+        clock=racing_clock,
+    )
+    assert holder.get() is session_obj
+    now["t"] += 100  # idle-expired: the reaper is entitled to unload
+    assert holder.get() is session_obj

@@ -109,19 +109,22 @@ def weights_present(settings: Settings, weights: WeightsFile | None = None) -> b
 
 
 @contextmanager
-def _weights_lock(settings: Settings):
-    """Serialise weights publication across service processes.
+def _weights_lock(settings: Settings, weights: WeightsFile):
+    """Serialise publication of one weights file across processes.
 
-    Two processes sharing one model directory would otherwise write
+    Two processes fetching the same artifact would otherwise write
     the same .part file concurrently and could publish bytes the
-    other writer then changes. The lock file lives beside the
-    weights; on platforms without fcntl this degrades to the
-    in-process lock the engine already holds.
+    other writer then changes. The lock is per file: the startup
+    background fetch of one model must not block another model whose
+    weights are already cached (an erase cannot wait minutes behind
+    an unrelated download). The lock file lives beside the weights;
+    on platforms without fcntl this degrades to the in-process lock
+    the engine already holds.
     """
     if fcntl is None:
         yield
         return
-    lock_path = settings.model_dir / ".weights.lock"
+    lock_path = settings.model_dir / f".weights-{weights.filename}.lock"
     with lock_path.open("a+b") as lock_file:
         fcntl.flock(lock_file, fcntl.LOCK_EX)
         try:
@@ -195,7 +198,7 @@ def ensure_weights(settings: Settings, weights: WeightsFile | None = None) -> Pa
     weights = LAMA if weights is None else weights
     target = weights_path(settings, weights)
     settings.model_dir.mkdir(parents=True, exist_ok=True)
-    with _weights_lock(settings):
+    with _weights_lock(settings, weights):
         if target.is_file():
             if verify_file(target, weights.sha256):
                 return target

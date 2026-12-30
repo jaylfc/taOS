@@ -108,19 +108,24 @@ class LazySession:
         return self._session is not None
 
     def get(self) -> Session:
-        if self._session is None:
-            with self._lock:
-                if self._session is None:
-                    try:
-                        self._session = self._session_factory()
-                    except EngineError:
-                        raise
-                    except Exception as exc:
-                        raise EngineError(
-                            f"could not load the {self._model_label} model: {exc}"
-                        ) from exc
-        self._last_used = self._clock()
-        return self._session
+        # The reference and the timestamp are taken under the lock:
+        # the idle reaper clears _session under the same lock, and a
+        # caller must never be handed None (or a just-unloaded
+        # session) by a race with it. A request that holds the
+        # returned reference is unaffected by a later unload.
+        with self._lock:
+            if self._session is None:
+                try:
+                    self._session = self._session_factory()
+                except EngineError:
+                    raise
+                except Exception as exc:
+                    raise EngineError(
+                        f"could not load the {self._model_label} model: {exc}"
+                    ) from exc
+            session = self._session
+            self._last_used = self._clock()
+            return session
 
     def unload_if_idle(self) -> bool:
         """Drop the session if it has been idle past the configured

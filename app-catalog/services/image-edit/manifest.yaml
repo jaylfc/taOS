@@ -2,7 +2,7 @@ id: image-edit
 name: Image Edit
 type: service
 category: image-gen
-version: 0.1.0
+version: 0.2.0
 description: "taOS image editing — erase objects with LaMa and remove backgrounds with U2-Net, on ONNX Runtime. The maintained successor to IOPaint; runs on CPU including ARM."
 homepage: https://github.com/jaylfc/taOS
 license: Apache-2.0
