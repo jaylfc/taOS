@@ -96,6 +96,23 @@ def test_same_version_different_builds(tmp_path, monkeypatch):
     assert res["has_updates"] is True
 
 
+def test_the_builds_are_those_of_the_commits_that_were_compared(tmp_path, monkeypatch):
+    """Another update moves HEAD while this check runs: it still tells of the commit it read."""
+    import tinyagentos.routes.settings as s
+    clone = _repo(tmp_path)
+    before, real = _sha(clone, "HEAD"), s.build_info
+
+    async def moved_first(folder, ref, since=None):
+        _g(clone, "reset", "-q", "--hard", "origin/dev")
+        return await real(folder, ref, since)
+
+    monkeypatch.setattr(s, "build_info", moved_first)
+    res = _call(clone, monkeypatch, has_updates=True)
+    assert res["current_build"]["commit"] == before[:9]
+    assert res["new_build"]["commit"] == _sha(clone, "origin/dev")[:9]
+    assert res["new_build"]["changes"] == 1
+
+
 def test_build_dates_are_utc_even_for_offset_commits(tmp_path, monkeypatch):
     """A commit stored with a non-UTC offset must be reported as UTC."""
     origin = tmp_path / "origin.git"

@@ -721,8 +721,8 @@ async def check_for_updates(request: Request):
         _rev_parse("HEAD"),
         _rev_parse(f"origin/{branch}"),
     )
-    current_build = await build_info(project_dir, "HEAD")
-    new_build = await build_info(project_dir, f"origin/{branch}", since=local_sha) if remote_sha else None
+    current_build = await build_info(project_dir, local_sha or "HEAD")  # the commit read above: HEAD may move meanwhile
+    new_build = await build_info(project_dir, remote_sha, since=local_sha) if remote_sha else None
     # Only a real update when the remote is strictly ahead of us — never offer
     # an older or divergent commit.
     has_updates = await remote_is_strictly_ahead(project_dir, local_sha, remote_sha)
