@@ -16,6 +16,8 @@ export function ContactsApp({ windowId: _windowId }: { windowId: string }) {
   const [pendingDelete, setPendingDelete] = useState<Contact | null>(null);
   const [search, setSearch] = useState("");
   const lastSelected = useRef<string | null>(null);
+  /** After a deletion: the contact that gets the focus, "" when none is left. */
+  const focusNext = useRef<string | null>(null);
 
   const filtered = contacts.filter(
     (c) =>
@@ -76,8 +78,19 @@ export function ContactsApp({ windowId: _windowId }: { windowId: string }) {
     lastSelected.current = null;
   }, [selectedId, compact]);
 
+  // The row that opened the question is gone with its contact: the keyboard
+  // goes on at the next one. Runs after the dialog has given its focus back.
+  useEffect(() => {
+    if (pendingDelete || focusNext.current === null) return;
+    const id = focusNext.current;
+    focusNext.current = null;
+    const row = id ? root.current?.querySelector<HTMLElement>(`[data-contact-id="${id}"]`) : null;
+    (row ?? root.current?.querySelector<HTMLElement>('[aria-label="Add contact"]'))?.focus();
+  }, [pendingDelete]);
+
   const listPane = (
     <ContactsList
+      compact={compact}
       contacts={contacts}
       filtered={filtered}
       search={search}
@@ -112,7 +125,7 @@ export function ContactsApp({ windowId: _windowId }: { windowId: string }) {
   return (
     <div ref={root} className="flex h-full min-h-0 overflow-hidden bg-shell-bg-deep text-shell-text select-none relative">
       {(!compact || !paneOpen) && (
-        <div data-testid="split-list" className="h-full">{listPane}</div>
+        <div data-testid="split-list" className={compact ? "h-full min-w-0 flex-1" : "h-full"}>{listPane}</div>
       )}
       {compact ? (
         paneOpen && (
@@ -144,6 +157,8 @@ export function ContactsApp({ windowId: _windowId }: { windowId: string }) {
             confirm: "Delete",
             danger: true,
             run: async () => {
+              const at = filtered.findIndex((c) => c.id === pendingDelete.id);
+              focusNext.current = (filtered[at + 1] ?? filtered[at - 1])?.id ?? "";
               setContacts((prev) => prev.filter((c) => c.id !== pendingDelete.id));
               if (selectedId === pendingDelete.id) setSelectedId(null);
               return null;

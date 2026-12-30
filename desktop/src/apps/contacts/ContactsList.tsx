@@ -1,9 +1,11 @@
+import { useState } from "react";
 import { Plus } from "lucide-react";
 import { SideList } from "@/components/look";
 import type { Contact } from "./types";
 import { ContactRow } from "./ContactRow";
 
 export function ContactsList({
+  compact,
   contacts,
   filtered,
   search,
@@ -14,6 +16,8 @@ export function ContactsList({
   onDelete,
   onAdd,
 }: {
+  /** Alone in the window, so it takes all of it. */
+  compact: boolean;
   contacts: Contact[];
   filtered: Contact[];
   search: string;
@@ -24,8 +28,10 @@ export function ContactsList({
   onDelete: (id: string) => void;
   onAdd: () => void;
 }) {
+  const [problem, setProblem] = useState<string | null>(null);
   return (
     <SideList
+      className={compact ? "w-full" : undefined}
       title="Contacts"
       actionIcon={Plus}
       actionLabel="Add contact"
@@ -38,6 +44,7 @@ export function ContactsList({
       <p className="m-0 px-2.5 pb-1 text-xs text-shell-text-tertiary">
         {contacts.length} {contacts.length === 1 ? "contact" : "contacts"}
       </p>
+      {problem && <p role="alert" className="m-0 px-2.5 pb-1 text-[13px] text-shell-danger">{problem}</p>}
       {contacts.length === 0 ? (
         <div className="flex flex-col items-start gap-2 px-2.5 py-4">
           <p className="m-0 text-sm font-semibold">No contacts yet</p>
@@ -62,6 +69,7 @@ export function ContactsList({
               onSelect={() => onSelect(c.id)}
               onEdit={() => onEdit(c.id)}
               onDelete={() => onDelete(c.id)}
+              onProblem={setProblem}
             />
           ))}
         </ul>

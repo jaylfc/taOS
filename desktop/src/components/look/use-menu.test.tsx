@@ -23,3 +23,13 @@ it.each(["cancelled", "without a click"])("does not swallow the next Enter: %s",
   fireEvent.click(row);
   expect(run).toHaveBeenCalledOnce();
 });
+
+it("opens only the menu of the inner thing with the menu key", () => {
+  function Outer() {
+    const { bind, node } = useMenu(() => [{ label: "Day", action: () => {} }]);
+    return (<div {...bind}><Thing run={() => {}} />{node}</div>);
+  }
+  render(<Outer />);
+  fireEvent.keyDown(screen.getByRole("button", { name: "Row" }), { key: "ContextMenu" });
+  expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Do"]);
+});

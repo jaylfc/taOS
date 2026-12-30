@@ -2,7 +2,7 @@ import { Mail, Phone, FileText } from "lucide-react";
 import { Avatar, GroupCard, PillButton } from "@/components/look";
 import type { Contact } from "./types";
 
-function DetailField({ icon, label, value, children }: { icon: React.ReactNode; label: string; value: string; children?: React.ReactNode }) {
+function DetailField({ icon, label, children }: { icon: React.ReactNode; label: string; children: React.ReactNode }) {
   return (
     <div className="flex items-start gap-3 py-2">
       <span className="mt-0.5 inline-flex h-7 w-7 items-center justify-center rounded-lg bg-shell-surface-active text-shell-text-secondary shrink-0">
@@ -10,7 +10,7 @@ function DetailField({ icon, label, value, children }: { icon: React.ReactNode; 
       </span>
       <div className="min-w-0">
         <div className="text-[10px] uppercase tracking-wide text-shell-text-secondary mb-0.5">{label}</div>
-        <div className="text-sm text-shell-text break-words [overflow-wrap:anywhere]">{children ?? value}</div>
+        <div className="text-sm text-shell-text break-words [overflow-wrap:anywhere]">{children}</div>
       </div>
     </div>
   );
@@ -66,16 +66,20 @@ export function ContactDetail({
         {contact.email || contact.phone || contact.notes ? (
           <GroupCard label="Contact details" className="max-w-xl">
             {contact.email && (
-              <DetailField icon={<Mail size={14} />} label="Email" value={contact.email}>
+              <DetailField icon={<Mail size={14} />} label="Email">
                 <a href={`mailto:${contact.email}`} className="text-accent-strong hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">{contact.email}</a>
               </DetailField>
             )}
             {contact.phone && (
-              <DetailField icon={<Phone size={14} />} label="Phone" value={contact.phone}>
+              <DetailField icon={<Phone size={14} />} label="Phone">
                 <a href={`tel:${contact.phone}`} className="text-accent-strong hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">{contact.phone}</a>
               </DetailField>
             )}
-            {contact.notes && <DetailField icon={<FileText size={14} />} label="Notes" value={contact.notes} />}
+            {contact.notes && (
+              <DetailField icon={<FileText size={14} />} label="Notes">
+                <span className="whitespace-pre-wrap">{contact.notes}</span>
+              </DetailField>
+            )}
           </GroupCard>
         ) : (
           <p className="text-xs text-shell-text-tertiary italic px-1">No details recorded</p>

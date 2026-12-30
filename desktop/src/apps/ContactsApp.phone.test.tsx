@@ -1,7 +1,9 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { ContactsApp } from "./ContactsApp";
 
+const copyText = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/clipboard", () => ({ copyText }));
 vi.mock("@/components/ui", () => ({
   Button: ({ children, onClick, "aria-label": ariaLabel, disabled, className }: any) => (
     <button onClick={onClick} aria-label={ariaLabel} disabled={disabled} className={className}>{children}</button>
@@ -92,5 +94,68 @@ describe("ContactsApp keyboard", () => {
     row.focus();
     fireEvent.keyDown(row, { key: "ContextMenu" });
     expect(screen.getByRole("menu")).toBeInTheDocument();
+  });
+});
+
+const add = (name: string, more: Record<string, string> = {}) => {
+  fireEvent.click(screen.getAllByRole("button", { name: "Add contact" })[0]!);
+  for (const [label, value] of Object.entries({ Name: name, ...more })) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+};
+const fromMenu = (row: string, item: string) => {
+  screen.getByRole("button", { name: row }).focus();
+  fireEvent.keyDown(screen.getByRole("button", { name: row }), { key: "ContextMenu" });
+  fireEvent.click(screen.getByRole("menuitem", { name: item }));
+};
+
+describe("ContactsApp after the review", () => {
+  it("keeps the line breaks of the notes", () => {
+    render(<ContactsApp windowId="win-1" />);
+    add("Ada", { Notes: "one\ntwo" });
+    const notes = within(screen.getByTestId("split-detail")).getByText(/one/);
+    expect(notes.textContent).toBe("one\ntwo");
+    expect(notes).toHaveClass("whitespace-pre-wrap");
+  });
+
+  it.each(["Name", "Email", "Phone"])("does not save while a character is composed in %s", (label) => {
+    render(<ContactsApp windowId="win-1" />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Add contact" })[0]!);
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Ada" } });
+    fireEvent.keyDown(screen.getByLabelText(label), { key: "Enter", isComposing: true });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByLabelText(label), { key: "Enter" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("says when a value could not be copied, and forgets it after one that worked", async () => {
+    copyText.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    render(<ContactsApp windowId="win-1" />);
+    add("Ada", { Email: "ada@example.com" });
+    fromMenu("Ada", "Copy email");
+    expect(await screen.findByRole("alert")).toHaveTextContent("email could not be copied");
+    fromMenu("Ada", "Copy email");
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
+  it("goes on with the keyboard at the next contact after a deletion", async () => {
+    render(<ContactsApp windowId="win-1" />);
+    add("Ada");
+    add("Bob");
+    for (const [gone, next] of [["Ada", "Bob"], ["Bob", "Add contact"]] as const) {
+      fromMenu(gone, "Delete");
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(document.activeElement).toBe(screen.getAllByRole("button", { name: next })[0]);
+    }
+  });
+
+  it("gives the focus back to the row when the deletion is cancelled", () => {
+    render(<ContactsApp windowId="win-1" />);
+    add("Ada");
+    fromMenu("Ada", "Delete");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Ada" })).toHaveFocus();
   });
 });

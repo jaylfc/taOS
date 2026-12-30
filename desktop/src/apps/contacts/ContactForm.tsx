@@ -29,6 +29,13 @@ export function ContactForm({
   const [discardOpen, setDiscardOpen] = useState(false);
   useFocusTrap(box, !discardOpen);
 
+  function saveOnEnter(e: React.KeyboardEvent) {
+    // while a character is being composed, Enter only confirms it
+    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+    e.preventDefault();
+    if (editing.name.trim()) onSave();
+  }
+
   function requestClose() {
     if (!dirty) {
       onCancel();
@@ -92,7 +99,7 @@ export function ContactForm({
                   onChange={(e) => onChange({ ...editing, name: e.target.value })}
                   placeholder="Full name"
                   aria-label="Name"
-                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (editing.name.trim()) onSave(); } }}
+                  onKeyDown={saveOnEnter}
                   className="h-9 w-full rounded-xl bg-shell-surface-active px-3 text-sm text-shell-text outline-none placeholder:text-shell-text/70 focus-visible:ring-2 focus-visible:ring-accent max-md:h-11 max-md:text-base"
                 />
               </div>
@@ -104,7 +111,7 @@ export function ContactForm({
                   onChange={(e) => onChange({ ...editing, email: e.target.value })}
                   placeholder="email@example.com"
                   aria-label="Email"
-                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (editing.name.trim()) onSave(); } }}
+                  onKeyDown={saveOnEnter}
                   className="h-9 w-full rounded-xl bg-shell-surface-active px-3 text-sm text-shell-text outline-none placeholder:text-shell-text/70 focus-visible:ring-2 focus-visible:ring-accent max-md:h-11 max-md:text-base"
                 />
               </div>
@@ -116,7 +123,7 @@ export function ContactForm({
                   onChange={(e) => onChange({ ...editing, phone: e.target.value })}
                   placeholder="+1 234 567 890"
                   aria-label="Phone"
-                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (editing.name.trim()) onSave(); } }}
+                  onKeyDown={saveOnEnter}
                   className="h-9 w-full rounded-xl bg-shell-surface-active px-3 text-sm text-shell-text outline-none placeholder:text-shell-text/70 focus-visible:ring-2 focus-visible:ring-accent max-md:h-11 max-md:text-base"
                 />
               </div>

@@ -39,6 +39,7 @@ export function useMenu(items: () => MenuItem[]) {
     },
     onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => {
       if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+      if (e.defaultPrevented) return; // a thing inside this one opened its own
       if (!ours(e as unknown as { target: EventTarget; currentTarget: HTMLElement })) return;
       e.preventDefault();
       cancel();
