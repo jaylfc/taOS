@@ -5,12 +5,18 @@ import { useDevicePairingStore } from "@/stores/device-pairing-store";
 import { mapRow, ServerNotificationRow } from "@/lib/server-notifications";
 import { createSseConnection, MAX_SEEN_IDS } from "@/lib/sse";
 import { DEVICES_CHANGED } from "@/lib/devices-changed";
+import { CALENDAR_CHANGED } from "@/apps/calendar/changed";
 
 type EventPayload = Record<string, unknown>;
 type EventHandler = (payload: EventPayload) => void;
 
 const devicesChanged: EventHandler = () => {
   window.dispatchEvent(new Event(DEVICES_CHANGED));
+};
+
+/* The person's calendar changed (another window, device or program): an open Calendar reads again. */
+const calendarChanged: EventHandler = () => {
+  window.dispatchEvent(new Event(CALENDAR_CHANGED));
 };
 
 /**
@@ -33,6 +39,9 @@ const handlers: Record<string, EventHandler> = {
     const decisionId = payload["decision_id"] as string | undefined;
     if (decisionId) useDecisionEventsStore.getState().recordAnswered(decisionId);
   },
+  "calendar.event_created": calendarChanged,
+  "calendar.event_updated": calendarChanged,
+  "calendar.event_deleted": calendarChanged,
   "device.added": devicesChanged,
   "device.removed": devicesChanged,
   "device.changed": devicesChanged,
@@ -90,6 +99,7 @@ export function useEventStream(enabled: boolean = true): void {
       onOpen: () => {
         useDevicePairingStore.getState().changed();
         window.dispatchEvent(new Event(DEVICES_CHANGED));
+        window.dispatchEvent(new Event(CALENDAR_CHANGED));
       },
       getMessageId: (msg) => {
         let event: { id?: string } | null;
