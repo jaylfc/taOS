@@ -16,5 +16,5 @@ PrivateTmp=yes
 # /home or /root, and steps write to /etc, /usr and /var.
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-RestrictSUIDSGID=yes
+# No RestrictSUIDSGID: the memory step sets shared folders to mode 2770, which that setting refuses.
 LockPersonality=yes
