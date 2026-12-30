@@ -96,7 +96,7 @@ describe("Agents app — outside agents", () => {
     render(<AgentsApp windowId="t" />);
     await screen.findAllByText(/deploy/i);
     const lists = asked.mock.calls.map((c) => String(c[0])).filter((u) => /^\/api\/agents(\?|$)/.test(u));
-    expect(lists.every((u) => u.includes("include_guests=1"))).toBe(true);
+    expect(lists).toEqual(["/api/agents?include_guests=1"]);
   });
 
   it("shows guests on a phone too", async () => {

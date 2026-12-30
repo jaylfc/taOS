@@ -39,20 +39,13 @@ export function useAgentsData() {
 
   const fetchAgents = useCallback(async () => {
     try {
-      const read = async (url: string): Promise<unknown[] | null> => {
-        const res = await fetch(url);
-        if (!res.ok) return null;
-        const ct = res.headers.get("content-type") ?? "";
-        if (!ct.includes("application/json")) return null;
-        const data = await res.json();
-        return Array.isArray(data) ? data : null;
-      };
-      const [withGuests, live] = await Promise.all([
-        read("/api/agents?include_guests=1"),
+      const [res, live] = await Promise.all([
+        fetch("/api/agents?include_guests=1"),
         fetchLiveContainerStates(),
       ]);
-      const data = withGuests ?? (await read("/api/agents"));
-      if (data) {
+      const isJson = (res.headers.get("content-type") ?? "").includes("application/json");
+      const data = res.ok && isJson ? await res.json() : null;
+      if (Array.isArray(data)) {
         const rows = data as Record<string, unknown>[];
         setGuests(
           rows
