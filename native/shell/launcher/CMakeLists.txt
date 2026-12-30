@@ -107,6 +107,15 @@ qt_add_resources(launcher_test_glass glass_test_resources
     FILES ${TAOS_LAUNCHER_QML})
 target_link_libraries(launcher_test_glass PRIVATE taos_common Qt6::Quick Qt6::Qml)
 set_tests_properties(launcher_test_glass PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
+qt_add_executable(launcher_test_home tests/launcher_test_home.cpp src/host.cpp src/host.h)
+target_link_libraries(launcher_test_home PRIVATE taos_launcher_ui taos_search_core taos_common Qt6::Test Qt6::Quick Qt6::Qml LayerShellQt::Interface)
+target_compile_definitions(launcher_test_home PRIVATE TAOS_LAUNCHER_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+qt_add_resources(launcher_test_home home_test_resources
+    PREFIX /taos/launcher
+    BASE ${CMAKE_CURRENT_SOURCE_DIR}
+    FILES ${TAOS_LAUNCHER_QML})
+add_test(NAME launcher_test_home COMMAND launcher_test_home)
+set_tests_properties(launcher_test_home PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
 qt_add_executable(launcher_test_cli tests/launcher_test_cli.cpp)
 target_link_libraries(launcher_test_cli PRIVATE Qt6::Test)
 target_compile_definitions(launcher_test_cli PRIVATE TAOS_LAUNCHER_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" TAOS_SEARCH_BIN="$<TARGET_FILE:taos-search>")

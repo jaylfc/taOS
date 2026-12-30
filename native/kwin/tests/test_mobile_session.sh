@@ -322,6 +322,75 @@ desktop_end_with_status_0_stays_0() {
     clean
 }
 
+mobile_locks_internal_panel_rotation() {
+    setup
+    cat >"$D/bin/kscreen-doctor" <<'SH'
+#!/bin/sh
+case "$1" in
+-j) cat <<'JSON'
+{"outputs":[{"name":"HDMI-1","connected":true,"type":6},{"name":"DSI-1","connected":true,"type":7,"modes":[{"id":"1","name":"1080x2400@60","refreshRate":59.99,"size":{"height":2400,"width":1080}}],"pos":{"x":0,"y":0},"priority":1,"rotation":1,"scale":2,"size":{"height":2400,"width":1080},"currentModeId":"10","enabled":true,"id":1,"clones":[]}]}
+JSON
+;;
+*) echo "kscreen-doctor $*" >>"$EVENTS_LOG" ;;
+esac
+SH
+    sed -i "s|\$EVENTS_LOG|$D/events.log|g" "$D/bin/kscreen-doctor"
+    chmod 755 "$D/bin/kscreen-doctor"
+    run_until_shell mobile || return 1
+    wait_for '^kscreen-doctor output.DSI-1.autoRotatePolicy.never output.DSI-1.rotation.none$' || return 1
+    stop_and_wait
+    [ "$(grep -c '^kscreen-doctor output\.' "$D/events.log")" -eq 1 ] || { echo "wrong number of kscreen-doctor output commands"; show; return 1; }
+    clean
+}
+
+mobile_locks_panel_rotation_by_name_when_type_is_string() {
+    setup
+    cat >"$D/bin/kscreen-doctor" <<'SH'
+#!/bin/sh
+case "$1" in
+-j) cat <<'JSON'
+{"outputs":[{"name":"DSI-1","connected":true,"type":"Panel"}]}
+JSON
+;;
+*) echo "kscreen-doctor $*" >>"$EVENTS_LOG" ;;
+esac
+SH
+    sed -i "s|\$EVENTS_LOG|$D/events.log|g" "$D/bin/kscreen-doctor"
+    chmod 755 "$D/bin/kscreen-doctor"
+    run_until_shell mobile || return 1
+    wait_for '^kscreen-doctor output.DSI-1.autoRotatePolicy.never output.DSI-1.rotation.none$' || return 1
+    stop_and_wait
+    clean
+}
+desktop_does_not_touch_rotation() {
+    setup
+    cat >"$D/bin/kscreen-doctor" <<'SH'
+#!/bin/sh
+echo "kscreen-doctor $*" >>"$EVENTS_LOG"
+[ "$1" = -j ] && echo '{"outputs":[]}'
+exit 0
+SH
+    sed -i "s|\$EVENTS_LOG|$D/events.log|g" "$D/bin/kscreen-doctor"
+    chmod 755 "$D/bin/kscreen-doctor"
+    run_until_shell desktop || return 1
+    stop_and_wait
+    hasnt '^kscreen-doctor output\.' || return 1
+    clean
+}
+hanging_kscreen_doctor_does_not_hold_mobile_session() {
+    setup
+    cat >"$D/bin/kscreen-doctor" <<'SH'
+#!/bin/sh
+echo "kscreen-doctor $*" >>"$EVENTS_LOG"
+sleep 30
+SH
+    sed -i "s|\$EVENTS_LOG|$D/events.log|g" "$D/bin/kscreen-doctor"
+    chmod 755 "$D/bin/kscreen-doctor"
+    run_until_shell mobile || return 1
+    stop_and_wait
+    has '^taos-shell-session start' || return 1
+    clean
+}
 # The window bridge leaves the window-fit rule out on a phone by this variable.
 shell_is_told_the_profile() {
     local p
@@ -361,6 +430,7 @@ apps_from_flathub_have_their_icons() {
     phone_end_nobody_asked_for_is_a_failure phone_keeps_kwins_own_error_code unknown_profile_is_refused \
     launcher_is_the_home_screen keyboard_tool_is_not_started_as_the_sign_in lock_settings_cannot_be_overridden home_button_puts_the_apps_away_then_resets_home logout_brings_the_previous_shell_back \
     desktop_is_unchanged desktop_end_with_status_0_stays_0 shell_is_told_the_profile \
+    mobile_locks_internal_panel_rotation mobile_locks_panel_rotation_by_name_when_type_is_string desktop_does_not_touch_rotation hanging_kscreen_doctor_does_not_hold_mobile_session \
     apps_from_flathub_have_their_icons
 for t; do
     check "$t" "$t"

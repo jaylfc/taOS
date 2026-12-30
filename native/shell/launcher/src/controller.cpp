@@ -97,6 +97,7 @@ void Controller::show() {
     const bool opened = !m_open;
     m_open = true;
     m_visible = true;
+    m_windowVisible = true;
     m_query.clear();
     m_actionsOpen = false;
     m_confirmId.clear();
@@ -124,6 +125,7 @@ void Controller::hide() {
     if (!m_open) return;
     if (m_home) { m_launchTimer.stop(); show(); return; }
     m_open = false;
+    m_windowVisible = false;
     m_pointer.release();
     m_engine->cancel();
     m_launchTimer.stop();
@@ -132,7 +134,17 @@ void Controller::hide() {
 
 void Controller::closeFinished() {
     if (m_open) return;   // reopened during the fade
-    if (m_visible) { m_visible = false; emit hideWindow(); }
+    if (m_visible) { m_visible = false; m_windowVisible = false; emit hideWindow(); }
+}
+
+void Controller::setWindowVisible(bool on) {
+    const bool was = isOpen();
+    m_windowVisible = on;
+    if (m_home) {
+        if (!on) m_open = false;
+        else m_open = true;
+    }
+    if (isOpen() != was) emit openChanged();
 }
 
 void Controller::toggle() { if (m_open && !m_home) hide(); else show(); }

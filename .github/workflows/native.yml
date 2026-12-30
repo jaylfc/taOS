@@ -164,7 +164,7 @@ jobs:
             python3-gi python3-pil chromium fonts-dejavu-core build-essential cmake ninja-build qt6-base-dev \
             qt6-declarative-dev qt6-declarative-dev-tools libgl1-mesa-dri libegl-mesa0 libgles2 qt6-svg-plugins \
             qml6-module-org-kde-kirigami qml6-module-qt-labs-folderlistmodel qml6-module-qtquick-controls \
-            qml6-module-qtquick-templates qml6-module-qttest libwayland-dev pkg-config
+            qml6-module-qtquick-templates qml6-module-qttest libwayland-dev pkg-config liblayershellqtinterface-dev libpulse-dev qt6-base-private-dev libxkbcommon-dev layer-shell-qt
       - name: Build org.taos.kwin.glassregion against Debian system Qt
         run: |
           cmake -S native/kwin/decoration/glassregion -B /tmp/build-glassregion -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -193,6 +193,16 @@ jobs:
         run: |
           su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_TEST_REQUIRE_CHROMIUM=1 TAOS_TEST_CHROMIUM_ARGS=--no-sandbox \
             TAOS_KWIN_QML_DIR=/tmp/kwin-qml python3 native/kwin/tests/window-fit/test_window_feel_kwin.py'
+      - name: build shell for rotation test
+        run: |
+          cmake -S native/shell -B /tmp/build-shell -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/build-shell --target taos-bar taos-launcher --parallel 2
+          install -D -t /tmp/taos-rot-root/opt/taos/shell/bin /tmp/build-shell/bar/taos-bar /tmp/build-shell/launcher/taos-launcher
+          chmod -R a+rX /tmp/taos-rot-root
+      - name: home screen and bar survive rotation in real KWin
+        run: |
+          su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_KWIN_TEST_ROOT=/tmp/taos-rot-root \
+            python3 native/kwin/tests/window-fit/test_home_rotation_kwin.py'
       - name: OpenGL (llvmpipe) blur and frame screenshots
         run: |
           mkdir -p /tmp/frame-shots && chown tester:tester /tmp/frame-shots

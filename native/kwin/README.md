@@ -30,6 +30,10 @@ the same account. `taos-screen-guard.service` owns screen off. Any end nobody as
 unit that runs it can bring the previous shell back. Only TERM (`systemctl stop`) asks for an end: a hangup of the
 terminal or an interrupt is a failure too.
 
+At its start the phone session sets the internal panel upright and turns off its automatic rotation (`kscreen-doctor`);
+the desktop session does not touch rotation. `tests/window-fit/test_home_rotation_kwin.py` turns the display in a real KWin
+and checks that the home screen and the bar keep the right size.
+
 The session looks every 20 s and ends itself when the panel could stay lit unattended:
 
 - the guard is not running, or has restarted more than three times within an hour;

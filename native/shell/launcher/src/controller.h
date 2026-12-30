@@ -38,6 +38,7 @@ class Controller : public QObject {
     Q_PROPERTY(QObject *pointer READ pointerGate CONSTANT)             // may hover steer? (pointergate.h)
     Q_PROPERTY(QString styleOverride READ styleOverride CONSTANT)   // "" = the theme decides; centered anchored ring text phone force one
     Q_PROPERTY(bool home READ home CONSTANT)                          // the home screen of a phone: always there, under the apps
+    Q_PROPERTY(bool mobileProfile READ mobileProfile CONSTANT)        // the mobile profile (phone layout even when turned)
     Q_PROPERTY(bool menuMode READ menuMode CONSTANT)                  // the app menu is wired in (the daemon); tests of search alone leave it off
     Q_PROPERTY(bool menuVisible READ menuVisible NOTIFY queryChanged)   // open, nothing typed: the menu is what shows
     Q_PROPERTY(bool actionsMode READ actionsMode NOTIFY queryChanged)   // the query starts with ">": the system action menu
@@ -45,7 +46,7 @@ public:
     Controller(taos::search::SearchEngine *engine, std::shared_ptr<taos::search::Frecency> frec, QObject *parent = nullptr);
 
     QString query() const { return m_query; }
-    bool isOpen() const { return m_open; }
+    bool isOpen() const { return m_open && (!m_home || m_windowVisible); }
     QObject *rows() { return &m_model; }
     int count() const { return m_model.count(); }
     int currentIndex() const { return m_cur; }
@@ -69,6 +70,7 @@ public:
     // Home mode: the launcher is never closed. What would close it (a launch, Escape, hide) puts it back to its start.
     bool home() const { return m_home; }
     void setHome(bool on) { m_home = on; }
+    bool mobileProfile() const { return qEnvironmentVariable("TAOS_KWIN_PROFILE") == QLatin1String("mobile"); }
     MenuController *menuController() { return m_menuCtl.get(); }
     bool menuMode() const { return m_menuCtl != nullptr; }
     bool menuVisible() const { return m_menuCtl && m_open && (m_query.isEmpty() || m_query.startsWith(QLatin1Char('>'))); }
@@ -103,6 +105,7 @@ public:
     Q_INVOKABLE void windowDeactivated();         // lost keyboard focus
     Q_INVOKABLE void windowActivated();
     Q_INVOKABLE void announce(const QString &text);
+    void setWindowVisible(bool on);
     void show();
     void toggle();
 
@@ -132,7 +135,7 @@ private:
     RowModel m_model;
     PointerGate m_pointer;
     QString m_query;
-    bool m_open = false, m_actionsOpen = false, m_searching = false, m_launching = false, m_userMoved = false, m_visible = false, m_home = false;
+    bool m_open = false, m_actionsOpen = false, m_searching = false, m_launching = false, m_userMoved = false, m_visible = false, m_home = false, m_windowVisible = false;
     int m_cur = -1, m_actionIdx = 0, m_gen = 0;
     QString m_confirmId;      // result id waiting for a second Enter
     QString m_keptApp;        // the menu cursor's app while the lists are read again

@@ -12,7 +12,8 @@ FocusScope {
     property bool ctrlHeld: false
     // The style (layout.launcher) is a renderer of the one shared menu: centered, anchored (needs the taskbar), ring or text.
     // A narrow screen is a phone: the whole screen, whatever the theme says. `--style` forces one (a phone home screen).
-    readonly property bool phone: Launcher.styleOverride === "phone" || (Launcher.styleOverride === "" && width < 640)
+    // The home screen in the mobile profile stays in the phone style even when the output is turned on its side.
+    readonly property bool phone: Launcher.styleOverride === "phone" || (Launcher.styleOverride === "" && (width < 640 || (Launcher.home && Launcher.mobileProfile)))
     readonly property string styleName: phone ? "phone"
         : Launcher.styleOverride !== "" ? Launcher.styleOverride
         : Style.launcherPlace === "anchored" ? (Style.dockMode === "taskbar" ? "anchored" : "centered") : Style.launcherPlace
