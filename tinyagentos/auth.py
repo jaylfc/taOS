@@ -1266,6 +1266,12 @@ class AuthManager:
             return {"user_id": "", "expires_at": float(entry), "long_lived": False}
         return entry
 
+    def session_exists(self, token: str) -> bool:
+        """True while the session is there and has not run out. Says nothing
+        about who holds the token: signing in is ``validate_session``."""
+        entry = self._get_session_entry(token)
+        return entry is not None and time.time() < entry["expires_at"]
+
     def validate_session(self, token: str, user_agent: str | None = None) -> str | None:
         """Return user_id if the session is valid, else None.
 

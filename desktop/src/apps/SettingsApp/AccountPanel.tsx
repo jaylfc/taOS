@@ -6,6 +6,7 @@ import { Loading, Problem, Spot } from "./parts";
 import { SignInMethodCard } from "./SignInMethodCard";
 import { SignedIn, SignedOut } from "./TaosAccountViews";
 import { isObject, useRead } from "./use-read";
+import { SignedInDevices } from "./SignedInDevices";
 
 /** Who is signed in here, read once for the three cards about it. */
 function ThisDevice() {
@@ -65,6 +66,9 @@ export function AccountSection() {
   return (
     <section aria-label="Account">
       <ThisDevice />
+      <Spot id="account.devices">
+        <SignedInDevices />
+      </Spot>
       <Spot id="account.taos">
         <h3 className="m-0 mb-1 text-[15px] font-semibold">taOS account</h3>
         <p className="m-0 mb-3 text-[13px] text-shell-text/70">
