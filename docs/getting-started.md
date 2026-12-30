@@ -272,7 +272,7 @@ Here's a quick map of the apps available from the desktop dock and launchpad.
 
 | App | What it's for |
 |-----|--------------|
-| **Calculator** | Full math.js expression engine. |
+| **Calculator** | The four operations, percent and plus or minus, with a history of the window. Works from the keyboard and takes a pasted calculation. |
 | **Calendar** | Day, week and month views of your events; on a phone a week strip and the day's list. |
 | **Contacts** | Simple CRUD address book. |
 | **Browser** | Built-in web browser that goes through a server-side URL-rewriting proxy so any site renders inline. Bookmarks, Open in Tab, Agent Browse button. |

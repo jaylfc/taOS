@@ -256,3 +256,23 @@ def _post_taosmd_later(request: Request, canonical: str, item: dict, what: str) 
     if tasks is not None:
         tasks.add(task)
         task.add_done_callback(tasks.discard)
+
+
+async def announce_agent_changes(request: Request, canonical: str,
+                                 items: list[dict], what: str) -> None:
+    """:func:`emit_change` for writes made outside the list routes (the agent's
+    tools, an answered question). The owner comes from the agent's own registry
+    row. Never raises: the write is already committed.
+    """
+    try:
+        record = await resolve_agent_record(request, canonical, exact=True)
+    except Exception:  # noqa: BLE001
+        logger.warning("agent list: owner lookup failed for %s", canonical, exc_info=True)
+        record = None
+    for item in items:
+        try:
+            await emit_change(request, owner_id=owner_of(record), canonical=canonical,
+                              item=item, what=what)
+        except Exception:  # noqa: BLE001
+            logger.warning("agent list: change effects failed for %s",
+                           item.get("id"), exc_info=True)

@@ -15,6 +15,33 @@ Format per entry: date, change (PR), affected installs, symptom, check, fix.
 
 ---
 
+## 2026-12-29 - Settings branch switch 500s on a single-branch clone (tsk-oqv3ue)
+
+- **Affected:** any install whose `remote.origin.fetch` refspec covers only one
+  branch (a `git clone --single-branch`, or a repo whose refspec was narrowed),
+  changing the update channel in Settings > Updates to a branch the clone does
+  not already track.
+- **Symptom:** `POST /api/settings/update-channel {"branch":"dev"}` returned 500
+  with a bare `Command 'git' exited with non-zero exit code 128`. The branch
+  switch ran `git fetch origin dev` (a bare fetch), which writes no
+  `refs/remotes/origin/dev` under a narrow refspec, so the following
+  `git checkout -B dev origin/dev` failed because `origin/dev` did not exist.
+- **Check:** `git -C /opt/tinyagentos config --get remote.origin.fetch` shows a
+  single-branch refspec such as `+refs/heads/master:refs/remotes/origin/master`
+  while switching to another branch.
+- **Fix (tsk-oqv3ue):** the branch switch now fetches the target explicitly into
+  its remote-tracking ref (`git fetch origin
+  +refs/heads/<branch>:refs/remotes/origin/<branch>`), which works on every
+  clone shape. A branch missing from the remote returns 404 with a plain
+  reason, a network failure returns 502, and local-change blocks return 400,
+  never an opaque 500. The update check no longer refuses such a clone
+  (`narrow_fetch_refspec` is gone). No user action needed once on a build with this fix; an
+  install stuck before it can widen the refspec
+  (`git -C /opt/tinyagentos config --add remote.origin.fetch
+  '+refs/heads/*:refs/remotes/origin/*'`) as a workaround.
+
+---
+
 ## 2026-06-13 — Install Update 500s when desktop/package-lock.json is dirty (#852)
 
 - **Affected:** any install whose desktop rebuild has run `npm install` (which

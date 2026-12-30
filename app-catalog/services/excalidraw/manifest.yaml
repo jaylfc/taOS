@@ -10,16 +10,16 @@ hardware_tiers:
 homepage: https://excalidraw.com
 id: excalidraw
 install:
-  image: excalidraw/excalidraw:0.17.0
+  image: excalidraw/excalidraw:latest
   method: docker
   ports:
-  - 3000
+  - 80
 license: MIT
 lifecycle:
-  health_check: curl -sf http://localhost:3000
+  health_check: curl -sf http://localhost:80
 name: Excalidraw
 requires:
   disk_mb: 200
   ram_mb: 128
 type: service
-version: 0.17.0
+version: latest

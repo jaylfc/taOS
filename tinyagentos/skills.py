@@ -4,6 +4,7 @@ import json
 import time
 
 from tinyagentos.base_store import BaseStore
+from tinyagentos.skills_lists import LIST_TOOL_DEFAULTS
 
 
 class SkillStore(BaseStore):
@@ -451,7 +452,7 @@ class SkillStore(BaseStore):
                             "options": {"type": "array", "items": {"type": "string"}, "description": "Choices (required for select types)."},
                             "context": {"type": "string", "description": "Optional background to help the user decide."},
                             "priority": {"type": "string", "enum": ["normal", "blocking"], "description": "'blocking' only if you cannot proceed without it."},
-                            "from_agent": {"type": "string", "description": "Your agent name, shown as the asker."},
+                            "from_agent": {"type": "string", "description": "Your name, shown as the asker. Ignored for a signed-in agent: its sign-in says who asks."},
                         },
                         "required": ["question", "type"],
                     },
@@ -689,82 +690,10 @@ class SkillStore(BaseStore):
                 "install_method": "builtin",
                 "install_target": "tinyagentos.tools.notes_tools",
             },
-            {
-                "id": "todo_list_lists",
-                "name": "List Todo Lists",
-                "category": "todo",
-                "description": "List the non-archived todo lists the agent has access to",
-                "tool_schema": {
-                    "name": "todo_list_lists",
-                    "description": "List the non-archived todo lists this agent has access to. Returns id, title, and updated_at for each list.",
-                    "input_schema": {
-                        "type": "object",
-                        "properties": {},
-                    },
-                },
-                "frameworks": {
-                    "smolagents": "adapter", "openclaw": "adapter", "pocketflow": "adapter",
-                    "langroid": "adapter", "hermes": "adapter", "agent-zero": "adapter",
-                    "openai-agents-sdk": "adapter", "generic": "adapter",
-                },
-                "install_method": "builtin",
-                "install_target": "tinyagentos.tools.todo_tools",
-            },
-            {
-                "id": "todo_add_item",
-                "name": "Add Todo Item",
-                "category": "todo",
-                "description": "Append a new item to a todo list the agent has access to",
-                "tool_schema": {
-                    "name": "todo_add_item",
-                    "description": "Append a new item to a todo list this agent has access to. Use todo_list_lists first to get the list_id.",
-                    "input_schema": {
-                        "type": "object",
-                        "properties": {
-                            "list_id": {"type": "string", "description": "Id of the todo list (from todo_list_lists)."},
-                            "text": {"type": "string", "description": "The item text to append."},
-                        },
-                        "required": ["list_id", "text"],
-                    },
-                },
-                "frameworks": {
-                    "smolagents": "adapter", "openclaw": "adapter", "pocketflow": "adapter",
-                    "langroid": "adapter", "hermes": "adapter", "agent-zero": "adapter",
-                    "openai-agents-sdk": "adapter", "generic": "adapter",
-                },
-                "install_method": "builtin",
-                "install_target": "tinyagentos.tools.todo_tools",
-            },
-            {
-                "id": "todo_set_done",
-                "name": "Set Todo Item Done",
-                "category": "todo",
-                "description": "Mark a todo item done or not done on a list the agent has access to",
-                "tool_schema": {
-                    "name": "todo_set_done",
-                    "description": "Mark a todo item done or not done. Use todo_list_lists to find the list_id and read the item ids. The agent needs access to the list (owner match).",
-                    "input_schema": {
-                        "type": "object",
-                        "properties": {
-                            "list_id": {"type": "string", "description": "Id of the todo list (from todo_list_lists)."},
-                            "item_id": {"type": "string", "description": "Id of the todo item to mark."},
-                            "done": {"type": "boolean", "description": "True to mark done, false to reopen."},
-                        },
-                        "required": ["list_id", "item_id", "done"],
-                    },
-                },
-                "frameworks": {
-                    "smolagents": "adapter", "openclaw": "adapter", "pocketflow": "adapter",
-                    "langroid": "adapter", "hermes": "adapter", "agent-zero": "adapter",
-                    "openai-agents-sdk": "adapter", "generic": "adapter",
-                },
-                "install_method": "builtin",
-                "install_target": "tinyagentos.tools.todo_tools",
-            },
 
         ]
 
-        for skill in defaults:
+        for skill in [*defaults, *LIST_TOOL_DEFAULTS]:
             await self._db.execute(
                 """INSERT OR IGNORE INTO skills (id, name, category, description, tool_schema, frameworks,
                    requires_services, install_method, install_target, installed, created_at)

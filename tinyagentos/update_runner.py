@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from tinyagentos.cluster_update.git import fetch as git_fetch
+from tinyagentos.cluster_update.git import fetch_branch
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +36,12 @@ class UpdateResult:
     branch_tag: Optional[str] = None
     message: str = ""
     ok: bool = True  # False when a step failed and no (or partial) switch happened
+    # Why a switch failed, so the route can return a plain-English error status
+    # (404 / 502 / 400) instead of an opaque 500 (tsk-oqv3ue). One of: "",
+    # "not_found" (the branch is not on the remote), "network" (fetch could not
+    # reach origin), "local" (local changes blocked the switch). "" means
+    # success or an unmapped failure.
+    failure_kind: str = ""
 
 
 def record_rollback_target(project_dir, branch: str, sha: str, ts: int) -> bool:
@@ -142,10 +148,48 @@ async def _run(args: list[str], cwd: Path, timeout: float = 30) -> tuple[int, st
         if proc.returncode is None:
             proc.kill()
             await proc.wait()
+        # The exception stays short; what the command said is for the log.
+        logger.info("update_runner: %s failed: %s", " ".join(args[:2]),
+                    (stdout or b"").decode(errors="replace").strip()[-500:])
         raise RuntimeError(
             f"Command {args[0]!r} exited with non-zero exit code {proc.returncode}"
         )
     return proc.returncode, (stdout.decode() if stdout else "")
+
+
+UNREACHABLE = "Could not reach the update server. No changes were made."
+
+# What git says when this machine, not the update server, is the problem.
+_LOCAL_FETCH_FAILURES = (
+    "cannot lock ref", "unable to create '", "unable to write", "insufficient permission",
+    "no space left on device", "read-only file system", "not a git repository",
+)
+
+
+def not_offered(branch: str) -> str:
+    return f"The version '{branch}' is no longer offered. Pick another one."
+
+
+async def _undo_failed_pop(project_dir: Path) -> bool:
+    """Clean tree of the new version after ``git stash pop`` met a conflict.
+
+    The stash entry is kept, so nothing is lost; without this the app would be
+    rebuilt from files with conflict markers. The untracked files the pop had
+    already put back are taken out again, or a later pop would refuse.
+    """
+    try:
+        await _run(["git", "reset", "--hard", "HEAD"], project_dir)
+        _, tracked = await _run(["git", "ls-files", "-z"], project_dir)
+        try:
+            _, stashed = await _run(["git", "ls-tree", "-r", "-z", "--name-only", "stash@{0}^3"], project_dir)
+        except RuntimeError:
+            stashed = ""  # no untracked files were saved
+        for name in set(stashed.split("\0")) - set(tracked.split("\0")) - {""}:
+            (project_dir / name).unlink(missing_ok=True)
+    except (RuntimeError, OSError) as exc:
+        logger.warning("update_runner: could not clean up after the stash pop: %s", exc)
+        return False
+    return True
 
 
 async def switch_to_branch(
@@ -176,12 +220,31 @@ async def switch_to_branch(
     ts = int(time.time())
 
     logger.info("update_runner: fetching origin/%s", branch)
-    # `--` forces `branch` to be read as a refspec, never an option.
-    rc, out = await git_fetch(project_dir, "origin", "--", branch)
+    # Fetch the target EXPLICITLY into its remote-tracking ref (fetch_branch):
+    # a bare `git fetch origin <branch>` only writes refs/remotes/origin/
+    # <branch> when remote.origin.fetch covers it, so on a narrow (single-
+    # branch) clone it does not and the later `checkout -B <branch>
+    # origin/<branch>` would fail 128 (tsk-oqv3ue). fetch_branch runs the
+    # fetch under LC_ALL=C so a translated git still reports a missing branch
+    # with the same English text matched below.
+    rc, out = await fetch_branch(project_dir, branch)
     if rc != 0:
         logger.warning("update_runner: fetch returned non-zero: %s", out[:500])
+        low = out.lower()
+        # Only git's own "couldn't find remote ref" means the branch is not on
+        # the remote. A repository-level "not found" (a repo problem, not a
+        # missing branch) must NOT match here, so the match is this one phrase.
+        if "couldn't find remote ref" in low:
+            kind = "not_found"
+            message = not_offered(branch)
+        elif any(said in low for said in _LOCAL_FETCH_FAILURES):
+            kind = "local"
+            message = "This computer could not store the update. No changes were made."
+        else:
+            kind = "network"
+            message = UNREACHABLE
         return UpdateResult(previous_sha="", new_sha="", ok=False,
-                            message=f"Fetch failed — no changes applied. ({out.strip()[:200]})")
+                            failure_kind=kind, message=message)
 
     # ── GPG signature verification (defence-in-depth) ──────────────────
     merge_target = f"origin/{branch}"
@@ -283,9 +346,8 @@ async def switch_to_branch(
         except RuntimeError as exc:
             logger.warning("update_runner: stash failed: %s", exc)
             result.ok = False
-            result.message = (
-                f"Could not stash local changes — no switch performed. ({exc})"
-            )
+            result.failure_kind = "local"
+            result.message = "Could not save your local changes, so nothing was switched."
             return result
         result.stash_ref = "stash@{0}"
 
@@ -363,14 +425,22 @@ async def switch_to_branch(
     if result.stash_ref:
         try:
             rc_pop, pop_out = await _run(["git", "stash", "pop"], project_dir)
-        except RuntimeError:
-            rc_pop = 1
+        except RuntimeError as exc:
+            rc_pop, pop_out = 1, str(exc)
         if rc_pop == 0:
             result.stash_restored = True
         else:
             logger.warning(
                 "update_runner: stash pop conflicts — left in place. %s", pop_out[:300],
             )
+            if not await _undo_failed_pop(project_dir):
+                result.ok = False
+                result.failure_kind = "local"
+                result.message = (
+                    "Your local changes do not fit the new version and could not be set aside. "
+                    f"They are kept in the stash ('{stash_msg}'). The app was not rebuilt."
+                )
+                return result
 
     _, new_sha_out = await _run(["git", "rev-parse", "HEAD"], project_dir)
     result.new_sha = new_sha_out.strip()

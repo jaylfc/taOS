@@ -17,6 +17,7 @@ interface DecisionOption {
 interface Decision {
   id: string;
   from_agent: string;
+  from_name?: string;
   question: string;
   status: DecisionStatus;
   options: DecisionOption[];
@@ -125,9 +126,8 @@ export function ProjectDecisions({ projectId }: { projectId: string }) {
   return (
     <ul className="mx-auto m-0 flex w-full max-w-3xl list-none flex-col gap-2 p-0" aria-label="Project decisions">
       {items.map((d) => {
-        const handle = d.from_agent.startsWith("@")
-          ? d.from_agent
-          : `@${d.from_agent}`;
+        const asker = d.from_name || d.from_agent;
+        const handle = asker.startsWith("@") ? asker : `@${asker}`;
         // Show the recorded answer whenever there is one, including a
         // superseded decision (it was answered before being replaced).
         const answer = answerText(d);

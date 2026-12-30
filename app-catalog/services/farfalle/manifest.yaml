@@ -1,7 +1,7 @@
 category: ai-app
-description: "Self-hosted Perplexity clone \u2014 answers questions with web-search\
-  \ + citations. Plays well with local models via Ollama or any OpenAI-compatible\
-  \ API."
+description: "Answers questions with web search and citations. Limited for now: the\
+  \ page opens, but its searches fail, because the published image sends them to port\
+  \ 8000 of the computer your browser runs on. Perplexica is an alternative."
 hardware_tiers:
   apple-silicon: full
   arm-npu-16gb: full
@@ -12,14 +12,14 @@ hardware_tiers:
 homepage: https://github.com/rashadphz/farfalle
 id: farfalle
 install:
-  image: ghcr.io/rashadphz/farfalle:1.0.0
+  image: ghcr.io/rashadphz/farfalle:main
   method: docker
   ports:
-  - 3002
+  - 3000
 license: Apache-2.0
 name: Farfalle
 requires:
   disk_mb: 1500
   ram_mb: 1024
 type: service
-version: 1.0.0
+version: main
