@@ -228,11 +228,12 @@ async def test_a_change_is_not_lost_to_one_read_error(live, clock, monkeypatch):
     # One failure of the check that runs after the changed list was read.
     real, failed = _SessionFeed._allowed, []
 
-    async def allowed(feed):
-        if not failed and feed.sent and any(r["state"] == "waiting" for r in feed.sent.values()):
+    # Keep-alive frames ask with ``needed``: they pass, or the stream would end here.
+    async def allowed(feed, needed=None):
+        if needed is None and not failed and feed.sent and any(r["state"] == "waiting" for r in feed.sent.values()):
             failed.append(1)
             raise sqlite3.OperationalError("disk I/O error")
-        return await real(feed)
+        return await real(feed, needed)
 
     monkeypatch.setattr(_SessionFeed, "_allowed", allowed)
     assert (await live.sync(made["credential"], delta(row(state="waiting")))).status_code == 200
