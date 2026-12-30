@@ -95,6 +95,16 @@ describe("installUserspaceApp", () => {
     await expect(installUserspaceApp(file)).rejects.toThrow("invalid package");
   });
 
+  it("tells a member that an administrator has to install it", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 403,
+      json: async () => ({ detail: "forbidden" }),
+    });
+
+    await expect(installUserspaceApp(new File(["x"], "x.zip"))).rejects.toThrow(/Only an administrator/);
+  });
+
   it("throws with status message when error body is non-JSON", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: false,

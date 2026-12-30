@@ -1,12 +1,21 @@
 from __future__ import annotations
 
 import io
+import re
 import zipfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import yaml
 
-from tinyagentos.safe_archive import ArchiveError, check_zip_limits
+from tinyagentos.safe_archive import (
+    ArchiveError,
+    check_zip_limits,
+    put_in_place,
+    staging_dir,
+    unpack_members,
+)
 from tinyagentos.userspace.capabilities import (
     KNOWN_CAPS,
     NET_ORIGIN_RE,
@@ -21,6 +30,14 @@ from tinyagentos.userspace.capabilities import (
 
 _ALLOWED_TYPES = {"web", "container", "tui"}
 _REQUIRED = ("id", "name", "version", "app_type")
+
+# The id names the app's folder and is the key every trust check looks up, so
+# it is one plain name: no separators, no leading dot.
+_APP_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+# Subfolder of an installed app where the broker keeps what the app saved
+# (app.files.*). Survives an update.
+APP_FILES_DIR = "files"
 
 # Zip-bomb defenses live in tinyagentos/safe_archive.py, shared with the theme
 # package and backup-restore extractors.
@@ -42,6 +59,14 @@ def parse_manifest(text: str) -> dict:
     for key in _REQUIRED:
         if not data.get(key):
             raise PackageError(f"manifest missing required field: {key}")
+    # Text, as the registry stores it: YAML also reads `name: true`, `version: 1.0`.
+    for key in ("name", "version"):
+        data[key] = str(data[key])
+    if not isinstance(data["id"], str) or not _APP_ID_RE.fullmatch(data["id"]):
+        raise PackageError(
+            f"unsafe path in package: id {data['id']!r} must be 1 to 64 letters, "
+            "digits, dots, dashes or underscores and start with a letter or digit"
+        )
     if data["app_type"] not in _ALLOWED_TYPES:
         raise PackageError(
             f"app_type {data['app_type']!r} not allowed for userspace apps "
@@ -78,8 +103,11 @@ def parse_manifest(text: str) -> dict:
         ):
             raise PackageError("tui app 'env' must be a map of string to string")
         data["env"] = env
-    data.setdefault("entry", "index.html")
-    data.setdefault("icon", "")
+    for key, default in (("entry", "index.html"), ("icon", "")):
+        value = data.get(key)  # `icon:` with nothing behind it is the same as no line
+        if isinstance(value, (dict, list)):
+            raise PackageError(f"manifest '{key}' must be text")
+        data[key] = default if value is None else str(value)
     data.setdefault("permissions", [])
     if not isinstance(data["permissions"], list):
         raise PackageError("manifest 'permissions' must be a list")
@@ -122,8 +150,8 @@ def build_package(manifest: dict, files: dict[str, str]) -> bytes:
     return buf.getvalue()
 
 
-def extract_package(data: bytes, apps_root: Path) -> dict:
-    """Validate + extract a .taosapp zip into apps_root/{id}/. Returns the manifest."""
+def open_package(data: bytes) -> tuple[zipfile.ZipFile, dict]:
+    """Validate a .taosapp zip without writing anything. Returns (zip, manifest)."""
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as exc:
@@ -135,24 +163,36 @@ def extract_package(data: bytes, apps_root: Path) -> dict:
     except ArchiveError as exc:
         raise PackageError(str(exc)) from exc
     try:
-        manifest = parse_manifest(zf.read("manifest.yaml").decode("utf-8"))
+        return zf, parse_manifest(zf.read("manifest.yaml").decode("utf-8"))
     except KeyError as exc:
         raise PackageError("manifest.yaml missing from package") from exc
 
+
+def unpack_package(zf: zipfile.ZipFile, staged: Path) -> None:
+    """Unpack an opened package into a staging folder."""
+    try:
+        unpack_members(zf, staged)
+    except ArchiveError as exc:
+        raise PackageError(str(exc)) from exc
+
+
+@contextmanager
+def package_in_place(data: bytes, apps_root: Path, *, keep: str | None = APP_FILES_DIR) -> Iterator[dict]:
+    """Install the files of a .taosapp zip as apps_root/{id}/ and register the
+    app in the body: when that fails, the folder from before comes back.
+
+    Only for packages that are trusted already (the bundled apps). The public
+    install endpoint runs its checks between unpacking and putting in place.
+    """
+    zf, manifest = open_package(data)
     apps_root = Path(apps_root).resolve()
-    app_dir = (apps_root / manifest["id"]).resolve()
-    # app_dir itself must stay within apps_root (defends against a crafted id)
-    if not app_dir.is_relative_to(apps_root) or app_dir == apps_root:
-        raise PackageError(f"unsafe path in package: id {manifest['id']!r}")
-    app_dir.mkdir(parents=True, exist_ok=True)
-    for member in zf.namelist():
-        if member.endswith("/"):
-            continue
-        dest = (app_dir / member).resolve()
-        # dest must be a file strictly inside app_dir -- reject traversals and
-        # members that resolve to app_dir itself (e.g. "." -> IsADirectoryError)
-        if dest == app_dir or not dest.is_relative_to(app_dir):
-            raise PackageError(f"unsafe path in package: {member}")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(zf.read(member))
-    return manifest
+    with staging_dir(apps_root) as staged:
+        unpack_package(zf, staged)
+        with put_in_place(staged, apps_root / manifest["id"], keep=keep):
+            yield manifest
+
+
+def extract_package(data: bytes, apps_root: Path) -> dict:
+    """package_in_place without anything to register."""
+    with package_in_place(data, apps_root) as manifest:
+        return manifest

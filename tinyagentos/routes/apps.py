@@ -11,9 +11,11 @@ a runtime location.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from packaging.version import InvalidVersion, Version
+
+from tinyagentos.auth_context import require_admin
 
 router = APIRouter()
 
@@ -297,7 +299,7 @@ async def optional_app_catalog(request: Request):
     return {"apps": result}
 
 
-@router.post("/api/apps/optional/{app_id}/install")
+@router.post("/api/apps/optional/{app_id}/install", dependencies=[Depends(require_admin)])
 async def install_optional_app(app_id: str, request: Request):
     """Mark an optional frontend app installed. Instant -- no service is spawned.
 
@@ -320,7 +322,7 @@ async def install_optional_app(app_id: str, request: Request):
     return {"status": "installed", "app_id": app_id}
 
 
-@router.post("/api/apps/optional/{app_id}/uninstall")
+@router.post("/api/apps/optional/{app_id}/uninstall", dependencies=[Depends(require_admin)])
 async def uninstall_optional_app(app_id: str, request: Request):
     """Remove an optional frontend app so it leaves the launcher again."""
     if app_id not in OPTIONAL_FRONTEND_APPS:
