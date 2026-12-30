@@ -58,6 +58,7 @@ bool read(const QString &path, DockConfig *out, QString *error) {
     out->hideInTiling = o.value(QStringLiteral("hideInTiling")).toBool(true);
     // Window previews: anything missing or broken means on, after the usual delay.
     out->previews = o.value(QStringLiteral("previews")).toBool(true);
+    out->previewPictures = o.value(QStringLiteral("previewPictures")).toBool(true);
     const QJsonValue delay = o.value(QStringLiteral("previewDelay"));
     if (delay.isDouble() && delay.toDouble() >= 0 && delay.toDouble() <= 2000) out->previewDelay = delay.toInt(450);
     const QString outs = o.value(QStringLiteral("outputs")).toString();
@@ -132,6 +133,7 @@ bool write(const QString &path, const DockConfig &c, QString *error) {
     o[QStringLiteral("magnify")] = DockValues::magnifyJson(c.magnify);
     o[QStringLiteral("hideInTiling")] = c.hideInTiling;
     o[QStringLiteral("previews")] = c.previews;
+    o[QStringLiteral("previewPictures")] = c.previewPictures;
     o[QStringLiteral("previewDelay")] = c.previewDelay;
     if (c.pinnedSet) o[QStringLiteral("pinned")] = QJsonArray::fromStringList(c.pinned);
     o[QStringLiteral("outputs")] = c.outputs;
@@ -183,6 +185,9 @@ bool setKey(DockConfig *c, const QString &key, const QString &value, QString *er
     } else if (key == QLatin1String("previews")) {
         if (!parseBool(value, &b)) return fail(QStringLiteral("previews must be true or false"));
         c->previews = b;
+    } else if (key == QLatin1String("previewPictures")) {
+        if (!parseBool(value, &b)) return fail(QStringLiteral("previewPictures must be true or false"));
+        c->previewPictures = b;
     } else if (key == QLatin1String("previewDelay")) {
         bool num = false;
         const int ms = value.toInt(&num);
@@ -237,6 +242,7 @@ QString getKey(const DockConfig &c, const QString &key, bool *ok) {
     if (key == QLatin1String("hideInTiling")) return c.hideInTiling ? QStringLiteral("true") : QStringLiteral("false");
     if (key == QLatin1String("magnify")) return c.magnify;
     if (key == QLatin1String("previews")) return c.previews ? QStringLiteral("true") : QStringLiteral("false");
+    if (key == QLatin1String("previewPictures")) return c.previewPictures ? QStringLiteral("true") : QStringLiteral("false");
     if (key == QLatin1String("previewDelay")) return QString::number(c.previewDelay);
     if (key == QLatin1String("pinned")) return c.pinned.join(QLatin1Char(' '));
     if (key == QLatin1String("gap")) return c.gap < 0 ? QStringLiteral("default") : QString::number(c.gap);

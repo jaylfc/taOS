@@ -179,6 +179,7 @@ bool DockSettings::autohide() const { return boolKey(m_file.object(), u"autohide
 int DockSettings::magnify() const { return DockValues::magnifyLevel(DockValues::magnifyToken(m_file.object().value(u"magnify"_s))); }
 bool DockSettings::hideInTiling() const { return boolKey(m_file.object(), u"hideInTiling"_s, true); }
 bool DockSettings::previews() const { return boolKey(m_file.object(), u"previews"_s, true); }
+bool DockSettings::previewPictures() const { return boolKey(m_file.object(), u"previewPictures"_s, true); }
 int DockSettings::previewDelay() const
 {
     const QJsonValue v = m_file.object().value(u"previewDelay"_s);   // as the dock reads it: else the usual delay
@@ -205,7 +206,7 @@ bool DockSettings::set(const QString &key, const QVariant &value)
         tellDock(u"preview end"_s);   // after the write: the dock reads the file, then drops what it was showing
         return ok;
     }
-    if (key == u"attached" || key == u"autohide" || key == u"hideInTiling" || key == u"previews")
+    if (key == u"attached" || key == u"autohide" || key == u"hideInTiling" || key == u"previews" || key == u"previewPictures")
         return m_file.merge({{key, value.toBool()}});
     if (key == u"previewDelay") {
         bool number = false;

@@ -28,6 +28,7 @@ struct DockConfig {
     bool pinnedSet = false;
     QString outputs = QStringLiteral("primary");
     bool previews = true;       // window previews when the pointer rests on an app (windowpreviews.h)
+    bool previewPictures = true;   // off: the panel shows icons and titles, no window is ever captured
     int previewDelay = 450;     // ms of rest before they open (0..2000)
     int gap = -1;               // px between the strip and the screen edge (0..24); -1: the session default
     QVector<DockZone> zones = DockZones::defaults();   // always the four zones, sanitised
@@ -43,7 +44,7 @@ struct DockConfig {
         return position == o.position && attached == o.attached && autohide == o.autohide && size == o.size
             && magnify == o.magnify && hideInTiling == o.hideInTiling && pinned == o.pinned && pinnedSet == o.pinnedSet && outputs == o.outputs
             && gap == o.gap && zones == o.zones && zonesSet == o.zonesSet && hiddenMetrics == o.hiddenMetrics && sections == o.sections && zoneStyle == o.zoneStyle && limitsStyle == o.limitsStyle
-            && previews == o.previews && previewDelay == o.previewDelay;
+            && previews == o.previews && previewPictures == o.previewPictures && previewDelay == o.previewDelay;
     }
     bool operator!=(const DockConfig &o) const { return !(*this == o); }
 };
@@ -78,6 +79,7 @@ class DockSettings : public QObject {
     Q_PROPERTY(bool hideInTiling READ hideInTiling NOTIFY changed)
     Q_PROPERTY(QString outputs READ outputs NOTIFY changed)
     Q_PROPERTY(bool previews READ previews NOTIFY changed)
+    Q_PROPERTY(bool previewPictures READ previewPictures NOTIFY changed)
     Q_PROPERTY(int previewDelay READ previewDelay NOTIFY changed)
     Q_PROPERTY(QString zoneStyle READ zoneStyle NOTIFY changed)
     Q_PROPERTY(QString limitsStyle READ limitsStyle NOTIFY changed)
@@ -101,6 +103,7 @@ public:
     void endPreview();   // reads the file again first, so a value written on release does not flash the old one
     int gap() const { return m_c.gap; }
     bool previews() const { return m_c.previews; }
+    bool previewPictures() const { return m_c.previewPictures; }
     int previewDelay() const { return m_c.previewDelay; }
     bool hideInTiling() const { return m_c.hideInTiling; }
     QString outputs() const { return m_c.outputs; }

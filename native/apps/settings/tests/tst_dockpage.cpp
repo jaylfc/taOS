@@ -37,6 +37,14 @@ private slots:
         for (const QVariant &v : c->search("sections")) ids << v.toMap()["id"].toString();
         QVERIFY(ids.contains("dock.sections"));
     }
+    void dockPreviewPicturesIsListed() {
+        std::unique_ptr<Catalog> c(Catalog::withBuiltins());
+        QCOMPARE(c->sectionOf(QStringLiteral("dock.previewPictures")), QStringLiteral("dock"));
+        QCOMPARE(c->title(QStringLiteral("dock.previewPictures")), QStringLiteral("Live pictures of the windows"));
+        QCOMPARE(c->description(QStringLiteral("dock.previewPictures")),
+                 QStringLiteral("Off: the previews show the app's icon and the window titles. "
+                                "The dock never reads the screen then."));
+    }
 };
 
 QTEST_MAIN(TestDockPage)

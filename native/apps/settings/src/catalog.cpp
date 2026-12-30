@@ -235,6 +235,7 @@ Catalog *Catalog::withBuiltins(QObject *parent)
     set(u"dock.magnify", u"dock", tr("Magnification"), tr("Icons grow as the pointer moves over them."), {tr("zoom"), tr("hover")});
     set(u"dock.previews", u"dock", tr("Window previews"), tr("Resting on an app shows its windows."), {tr("thumbnails"), tr("hover")});
     set(u"dock.previewDelay", u"dock", tr("Preview delay"), tr("How long the pointer rests before the windows show."), {tr("speed"), tr("hover")});
+    set(u"dock.previewPictures", u"dock", tr("Live pictures of the windows"), tr("Off: the previews show the app's icon and the window titles. The dock never reads the screen then."), {tr("previews"), tr("pictures"), tr("screen")});
     set(u"dock.sections", u"dock", tr("Customise the dock"), tr("Add, remove and move its sections, on the dock itself."), {tr("sections"), tr("islands"), tr("zones"), tr("widgets")});
     set(u"dock.hideInTiling", u"dock", tr("Hide in tiling mode"), tr("The dock stays out of the way on tiling workspaces."), {tr("tiling")});
     set(u"notifications.dnd", u"notifications", tr("Do Not Disturb"), tr("Nothing pops up except critical alerts. Notifications are still kept."),

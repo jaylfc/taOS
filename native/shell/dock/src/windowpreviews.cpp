@@ -22,7 +22,20 @@ WindowPreviews::WindowPreviews(DockController *dock, const QDBusConnection &bus,
     connect(dock, &DockController::quickSettingsRequested, this, &WindowPreviews::dismiss);
     connect(dock, &DockController::editingChanged, this, &WindowPreviews::dismiss);
     connect(dock, &DockController::keyboardActiveChanged, this, [this] { if (!m_dock->keyboardActive() && m_keyboard) dismiss(); });
-    connect(dock->settings(), &DockSettings::changed, this, [this] { if (!m_dock->settings()->previews()) dismiss(); });
+    connect(dock->settings(), &DockSettings::changed, this, [this] {
+        if (!m_dock->settings()->previews()) { dismiss(); return; }
+        if (m_open && !m_dock->settings()->previewPictures()) {
+            m_refresh.stop();
+            m_queue.clear();
+            m_asked.clear();
+            m_store->clear();
+            m_pictures.clear();
+            emit picturesChanged();
+        } else if (m_open && m_dock->settings()->previewPictures()) {
+            m_refresh.start();
+            pictureRound(true);
+        }
+    });
 }
 
 // Unknown lock state counts as locked (lockwatch.h): nothing is shown and no window is asked for.
@@ -144,7 +157,7 @@ void WindowPreviews::rebuild() {
 }
 
 void WindowPreviews::pictureRound(bool all) {
-    if (!m_open || m_refused) return;
+    if (!m_open || m_refused || !m_dock->settings()->previewPictures()) return;
     for (const QVariant &c : std::as_const(m_cards)) {
         const int id = c.toMap().value(QStringLiteral("id")).toInt();
         if (m_queue.contains(id) || (!all && m_asked.contains(id))) continue;
@@ -163,7 +176,7 @@ QString WindowPreviews::captureHandle(int id) const {
 
 // One picture at a time: a window is megabytes and KWin draws it on the GPU the person is using.
 void WindowPreviews::nextPicture() {
-    while (!m_busy && m_open && !m_refused && !m_lock.locked() && !m_queue.isEmpty()) {
+    while (!m_busy && m_open && !m_refused && !m_lock.locked() && m_dock->settings()->previewPictures() && !m_queue.isEmpty()) {
         const int id = m_queue.takeFirst();
         const QString handle = captureHandle(id);
         if (handle.isEmpty()) continue;
@@ -172,7 +185,7 @@ void WindowPreviews::nextPicture() {
         PreviewShot::take(m_bus, handle, this, [this, generation, id](const QImage &picture, bool refused) {
             m_busy = false;
             // Asked again: the window may have closed, or begun to forbid capture, while its picture was coming.
-            if (generation == m_generation && m_open && !m_lock.locked()) {
+            if (generation == m_generation && m_open && !m_lock.locked() && m_dock->settings()->previewPictures()) {
                 const QString key = QString::number(id);
                 if (refused) { m_refused = true; m_queue.clear(); }
                 else if (!picture.isNull() && !captureHandle(id).isEmpty()) {

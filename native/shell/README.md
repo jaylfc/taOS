@@ -952,7 +952,7 @@ runs it at start (`taos-kwin-session`), so a reboot heals the groups without a p
 
 The application dock: a layer-shell strip with pinned apps, running apps and minimised windows. Settings
 live in `~/.config/taos/dock.json` (`position` bottom|left|right, `attached`, `autohide`, `size`
-small|medium|large or 20 to 64, `magnify` true|false or 0 to 100, `hideInTiling` (default true), `previews` (default true), `previewDelay`
+small|medium|large or 20 to 64, `magnify` true|false or 0 to 100, `hideInTiling` (default true), `previews` (default true), `previewPictures` (default true), `previewDelay`
 (0 to 2000 ms, default 450), `pinned`, `outputs` primary|all, `gap`, `zones`,
 `zoneStyle`) and a running dock follows the file live.
 `taos-dock get|set <key> <value>|pin <id>|unpin <id>|list` edits it. Apps come from `.desktop` files; a window
@@ -1016,11 +1016,13 @@ screen edge (Up for a bottom dock, Right for a left one, Left for a right one); 
 windows, Enter or Space chooses, Delete, Backspace or Ctrl+W closes the window, Escape goes back to the app. Every card is a
 button with the whole title as its name (`dock-preview:<window id>`, `dock-preview-close:<window id>`). Settings >
 Dock, or `taos-dock set previews false` / `taos-dock set previewDelay 800`; a missing or broken value means on, after
-450 ms. Agents act on windows with `taos-window list --json`, `focus <id>` and `close <id>`.
+450 ms. Under "Show window previews" the switch "Live pictures of the windows" keeps the panel but turns the pictures off:
+the cards then show the app's icon and the window titles and the dock never asks KWin for a picture. Agents act on windows
+with `taos-window list --json`, `focus <id>` and `close <id>`.
 
 Pictures are stills from KWin (`org.kde.KWin.ScreenShot2.CaptureWindow`), taken one at a time while the panel is open
 and every 2 s after, kept in memory at most 440x264 and dropped when it closes or the screen locks; none is written or
-logged. KWin 6.3.6 can lose the last 16 KiB of a
+logged. With "Live pictures of the windows" off no picture is asked for at all, even while the panel is open. KWin 6.3.6 can lose the last 16 KiB of a
 picture on a full pipe; the rows that came are kept. Closing the panel also hands its freed memory back (`malloc_trim`).
 A lock counts from the moment it
 begins (`org.kde.screensaver` `AboutToLock`, `common/lockwatch`). A locked screen, or a lock state that cannot be read (`org.freedesktop.ScreenSaver`, so also a session without

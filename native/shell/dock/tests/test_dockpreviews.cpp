@@ -250,6 +250,35 @@ private slots:
         over(QStringLiteral("foot"));
         QTRY_VERIFY_WITH_TIMEOUT(previews->isOpen(), 1500);
     }
+    void previewPicturesOffAsksForNothing() {
+        setConfig("\"previewPictures\":false");
+        openOn(QStringLiteral("foot"));
+        QCOMPARE(shot->asked.size(), 0);
+        QVERIFY(previews->pictures().isEmpty());
+        QVERIFY(inPanel(QStringLiteral("dock-preview-icon:1")));
+        QVERIFY(!inPanel(QStringLiteral("dock-preview-picture:1")));
+    }
+    void previewPicturesFlippedWhileOpenDropsThePictures() {
+        openOn(QStringLiteral("foot"));
+        QTRY_COMPARE(previews->pictures().size(), 3);
+        QCOMPARE(previews->store()->size(), 3);
+        shot->asked.clear();
+        setConfig("\"previewPictures\":false");
+        QTest::qWait(300);
+        QCOMPARE(shot->asked.size(), 0);      // no further request
+        QCOMPARE(previews->pictures().size(), 0);
+        QCOMPARE(previews->store()->size(), 0);   // no picture left
+        QVERIFY(inPanel(QStringLiteral("dock-preview-icon:1")));
+        QVERIFY(!inPanel(QStringLiteral("dock-preview-picture:1")));
+        // Flipped back on while the panel stays open: pictures are asked for again.
+        shot->asked.clear();
+        setConfig("\"previewPictures\":true");
+        QTest::qWait(500);
+        QVERIFY(shot->asked.size() > 0);      // a new request goes out
+        QTRY_COMPARE_WITH_TIMEOUT(previews->pictures().size(), 3, 1500);
+        QVERIFY(inPanel(QStringLiteral("dock-preview-picture:1")));
+        QVERIFY(!inPanel(QStringLiteral("dock-preview-icon:1")));
+    }
 };
 
 #include "dockpreviews_shots.inc"
