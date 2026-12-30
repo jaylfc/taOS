@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Calculator
+Comment=Sums, with a history of this session
+Exec=taos-calculator %U
+Icon=my.taos.calculator
+Terminal=false
+Categories=Utility;Calculator;
+StartupWMClass=my.taos.calculator
+StartupNotify=true
+SingleMainWindow=true
+X-taOS-AppId=my.taos.calculator
