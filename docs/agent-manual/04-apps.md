@@ -1,5 +1,8 @@
 # Apps
 
+## Activity
+Live figures: `/api/activity` = the controller, `/api/activity/devices` = every cluster machine (administrators).
+
 <!-- One-line description of every taOS app. -->
 
 ## The apps (one line each)

@@ -440,9 +440,8 @@ class TestGetNpuFrequency:
 
 class TestGetCpuPerCore:
     @patch("tinyagentos.system_stats.Path")
-    @patch("tinyagentos.system_stats.psutil")
-    def test_no_cpufreq_dir(self, mock_psutil, mock_path_cls):
-        mock_psutil.cpu_percent.return_value = [5.0]
+    @patch("tinyagentos.system_stats.cpu_loads", return_value=[5.0])
+    def test_no_cpufreq_dir(self, _loads, mock_path_cls):
 
         base = MagicMock()
         base.exists.return_value = False
@@ -456,9 +455,8 @@ class TestGetCpuPerCore:
         assert "freq_khz" not in result[0]
 
     @patch("tinyagentos.system_stats.Path")
-    @patch("tinyagentos.system_stats.psutil")
-    def test_cpufreq_read_error(self, mock_psutil, mock_path_cls):
-        mock_psutil.cpu_percent.return_value = [5.0]
+    @patch("tinyagentos.system_stats.cpu_loads", return_value=[5.0])
+    def test_cpufreq_read_error(self, _loads, mock_path_cls):
 
         base = MagicMock()
         base.exists.return_value = True

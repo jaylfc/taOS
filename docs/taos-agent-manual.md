@@ -84,6 +84,9 @@ Old installs keep their old ports automatically. Users never need to change port
 
 # Apps
 
+## Activity
+Live figures: `/api/activity` = the controller, `/api/activity/devices` = every cluster machine (administrators).
+
 ## The apps (one line each)
 
 - **Messages**: the main chat. Talk to one agent (DM), several (group), or topic channels.

@@ -498,3 +498,5 @@ planes, `12 + w*h*3` bytes. `ETag: "<avatar_hash>-<size>"`; a matching
 `403` or `500`).
 
 Activity: `routes.d/device-activity.md`.
+
+Activity devices: `routes.d/activity-devices.md`.

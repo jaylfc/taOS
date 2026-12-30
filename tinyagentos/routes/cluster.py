@@ -312,6 +312,17 @@ class HeartbeatBody(BaseModel):
     # a reason to refuse the whole heartbeat and take the worker offline.
     gpu_devices: list[dict] | None = None
     gpu_devices_age_ms: int | None = Field(default=None, ge=0)
+    # Unified device stats (tsk-6c6fyh). Optional so legacy workers that
+    # don't send them leave stored values unchanged.
+    stats: dict | None = None
+    stats_age_ms: int | None = Field(default=None, ge=0)
+
+    @field_validator("stats", mode="before")
+    @classmethod
+    def _clean_stats(cls, v, info):
+        from tinyagentos.cluster.device_stats_report import clean_device_stats
+        return clean_device_stats(v, str(info.data.get("name", ""))[:64])
+
     # Registration-drift refresh (taOS #1538): workers report their live
     # host_lan_ip, url, and hardware on every heartbeat so the cluster
     # manager stays in sync with container reality. Optional so legacy
@@ -388,6 +399,9 @@ async def list_workers(request: Request):
         # non-utf8 signing key, and (2) even when serialization didn't
         # crash, the secret has no business being on the wire.
         d.pop("signing_key", None)
+        # The live figures have a page of their own: GET /api/activity/devices.
+        d.pop("stats", None)
+        d.pop("stats_sampled_at", None)
         if not full_view and not cluster_read_view:
             result.append({
                 "name": d["name"],
@@ -702,6 +716,8 @@ async def worker_heartbeat(request: Request, body: HeartbeatBody):
         vram_sampled_age_ms=body.vram_sampled_age_ms,
         gpu_devices=body.gpu_devices,
         gpu_devices_age_ms=body.gpu_devices_age_ms,
+        stats=body.stats,
+        stats_age_ms=body.stats_age_ms,
         # LXC storage counters (forwarded from worker heartbeat)
         storage_cap_bytes=body.storage_cap_bytes,
         storage_used_bytes=body.storage_used_bytes,

@@ -18,6 +18,8 @@ from pathlib import Path
 
 import psutil
 
+from tinyagentos.cpu_loads import cpu_loads
+
 _RKNPU_LOAD_PATHS = (
     "/sys/kernel/debug/rknpu/load",
     "/sys/class/devfreq/fdab0000.npu/load",
@@ -163,7 +165,7 @@ def read_all_nvidia_gpus() -> list[dict] | None:
         out = subprocess.run(
             [
                 "nvidia-smi",
-                "--query-gpu=index,name,utilization.gpu,clocks.gr,memory.used,memory.total,pci.bus_id",
+                "--query-gpu=index,name,utilization.gpu,clocks.gr,memory.used,memory.total,temperature.gpu,power.draw,pci.bus_id",
                 "--format=csv,noheader,nounits",
             ],
             capture_output=True,
@@ -180,7 +182,7 @@ def read_all_nvidia_gpus() -> list[dict] | None:
         if not line:
             continue
         parts = [p.strip() for p in line.split(",")]
-        if len(parts) != 7:
+        if len(parts) != 9:
             continue
         try:
             idx = int(parts[0])
@@ -189,7 +191,8 @@ def read_all_nvidia_gpus() -> list[dict] | None:
             freq = int(parts[3]) if parts[3] else 0
             mem_used = int(parts[4]) if parts[4] else 0
             mem_total = int(parts[5]) if parts[5] else 0
-            pci_bus_id = parts[6]
+            temp, power = (float(p) if re.fullmatch(r"\d+(\.\d+)?", p) else None for p in parts[6:8])   # "[N/A]"
+            pci_bus_id = parts[8]
         except ValueError:
             continue
         # Normalize PCI address to standard 4-digit domain format
@@ -206,6 +209,8 @@ def read_all_nvidia_gpus() -> list[dict] | None:
             "freq_hz": freq * 1_000_000,
             "mem_used_mb": mem_used,
             "mem_total_mb": mem_total,
+            "temp_c": temp,
+            "power_w": power,
             "pci_bus_id": pci_bus_id,
         })
     # Sort by PCI bus ID for stable cross-vendor ordering
@@ -528,8 +533,6 @@ def get_all_gpu_loads(gpus: list[dict]) -> list[dict]:
     amd_rocm_by_pci = {s.get("pci_address", "").lower(): s for s in (amd_rocm_list or []) if s.get("pci_address")}
 
     # Vendor-specific indices for matching by vendor order
-
-    # Vendor-specific indices for matching by vendor order
     nvidia_vendor_idx = 0
     amd_vendor_idx = 0
     intel_vendor_idx = 0
@@ -546,23 +549,16 @@ def get_all_gpu_loads(gpus: list[dict]) -> list[dict]:
             # Fallback to vendor index if PCI match failed or no PCI address
             if stat is None and nvidia_vendor_idx < len(nvidia_full_list):
                 stat = nvidia_full_list[nvidia_vendor_idx]
-            if stat:
-                entry["load_percent"] = stat.get("util_percent")
-                entry["freq_hz"] = stat.get("freq_hz")
-                used = stat.get("mem_used_mb")
-                total = stat.get("mem_total_mb")
-                if total is not None and total > 0 and used is not None:
-                    entry["vram_percent"] = round(used / total * 100.0, 1)
-                else:
-                    entry["vram_percent"] = None
-                entry["vram_used_mb"] = used
-                entry["vram_total_mb"] = total
-            else:
-                entry["load_percent"] = None
-                entry["freq_hz"] = None
-                entry["vram_percent"] = None
-                entry["vram_used_mb"] = None
-                entry["vram_total_mb"] = None
+            stat = stat or {}   # card without an answer: every figure stays None
+            used = stat.get("mem_used_mb")
+            total = stat.get("mem_total_mb")
+            entry["load_percent"] = stat.get("util_percent")
+            entry["freq_hz"] = stat.get("freq_hz")
+            entry["vram_percent"] = round(used / total * 100.0, 1) if total and used is not None else None
+            entry["vram_used_mb"] = used
+            entry["vram_total_mb"] = total
+            entry["temperature"] = stat.get("temp_c")
+            entry["watts"] = stat.get("power_w")
             nvidia_vendor_idx += 1
         elif gtype == "amd":
             # Try to match ROCm stat by PCI address first, then vendor index
@@ -695,7 +691,7 @@ def get_cpu_per_core() -> list[dict]:
     Uses psutil for load, sysfs for freq/governor (Linux only).
     """
 
-    loads = psutil.cpu_percent(percpu=True)
+    loads = cpu_loads()
     cores: list[dict] = []
 
     for i, load in enumerate(loads):

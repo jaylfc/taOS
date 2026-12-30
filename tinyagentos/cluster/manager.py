@@ -549,6 +549,8 @@ class ClusterManager:
         vram_sampled_age_ms: int | None = None,
         gpu_devices: list[dict] | None = None,
         gpu_devices_age_ms: int | None = None,
+        stats: dict | None = None,
+        stats_age_ms: int | None = None,
     ) -> bool:
         """Accept a worker heartbeat.
 
@@ -658,6 +660,8 @@ class ClusterManager:
             worker.kv_cache_quant_boundary_layer_protect = bool(kv_cache_quant_boundary_layer_protect)
         apply_vram_report(worker, free_vram_mb, used_vram_mb, vram_sampled_age_ms)
         apply_device_report(worker, gpu_devices, gpu_devices_age_ms)  # per card (tsk-3whzhd)
+        from tinyagentos.cluster.device_stats_report import apply_stats_report
+        apply_stats_report(worker, stats, stats_age_ms)
         # Registration-drift refresh (taOS #1538): update cached host_lan_ip,
         # url, and hardware from every heartbeat so the cluster manager stays
         # in sync with container reality. Optional — None leaves stale values
