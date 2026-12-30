@@ -958,11 +958,11 @@ small|medium|large or 20 to 64, `magnify` true|false or 0 to 100, `hideInTiling`
 `taos-dock get|set <key> <value>|pin <id>|unpin <id>|list` edits it. Apps come from `.desktop` files; a window
 belongs to an app by its app_id (file id or StartupWMClass). Every item knows where its app runs, derived from all
 four X-taOS keys exactly as the launcher does (`taos::locationRawFrom` in `common/location.h`: X-taOS-Location, else
-X-taOS-AppGroup, X-taOS-ContainerApp, X-taOS-WebApp, else the host). The tooltip and the accessible name always name it.
+X-taOS-AppGroup, X-taOS-ContainerApp, X-taOS-WebApp, else the host). The tooltip and the accessible name name it when it is not empty.
 The tooltip is two lines: the app's name, with the location below it, smaller and in the theme's secondary text colour
-("Chromium" over "internet-apps", "Files" over "This computer", "Mail" over "Web"; a minimised cell is its title over the
+("Chromium" over "internet-apps", "Mail" over "Web"; a host app's tip is one line; a minimised cell is its title over the
 location; the taskbar button its "Name: Title" over the location). The models carry the two lines as the `tooltip` and
-`tooltipDetail` roles; a tip with no location (unknown, or the Apps cell) stays one line. The accessible name keeps one
+`tooltipDetail` roles; a tip with no location (a host app, unknown, or the Apps cell) stays one line. The accessible name keeps one
 string ("Chromium (internet-apps), not running"), and a non-host item, or one whose name another item shares, carries a corner letter
 (G group, C container, V vm, R remote, W web, H host). The KWin bridge gives every window its place
 (`location` in `taos-window list --json`), read from the window's

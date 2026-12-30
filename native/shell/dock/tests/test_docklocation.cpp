@@ -30,6 +30,7 @@ const char kHostChromium[] = "[Desktop Entry]\nType=Application\nName=Chromium\n
 const char kGroupOnly[] = "[Desktop Entry]\nType=Application\nName=Notes\nExec=notes\nIcon=notes\nX-taOS-AppGroup=office\n";
 const char kHostFiles[] = "[Desktop Entry]\nType=Application\nName=Files\nExec=files\nIcon=files\n";
 const char kWebMail[] = "[Desktop Entry]\nType=Application\nName=Mail\nExec=taos-webapp mail\nIcon=mail\nX-taOS-WebApp=mail\n";
+const char kRemoteApp[] = "[Desktop Entry]\nType=Application\nName=Studio\nExec=studio\nIcon=studio\nX-taOS-Location=remote:studio\n";
 
 WindowInfo win(int id, const char *app, const char *title, bool focused = false, bool min = false, const char *location = "") {
     WindowInfo w;
@@ -98,9 +99,10 @@ private slots:
         write(QStringLiteral("notes.desktop"), kGroupOnly);
         write(QStringLiteral("files.desktop"), kHostFiles);
         write(QStringLiteral("taos-webapp-mail.desktop"), kWebMail);
+        write(QStringLiteral("studio.desktop"), kRemoteApp);
         QFile cfg(tmp.path() + QStringLiteral("/dock.json"));
         QVERIFY(cfg.open(QIODevice::WriteOnly));
-        cfg.write(R"({"pinned": ["notes", "files", "taos-webapp-mail", "taos-appgroups-chromium"]})");
+        cfg.write(R"({"pinned": ["notes", "files", "taos-webapp-mail", "taos-appgroups-chromium", "studio"]})");
         cfg.close();
 
         theme = new Theme;
@@ -151,14 +153,23 @@ private slots:
         QCOMPARE(s->property("locationLetter").toString(), QStringLiteral("G"));
         QVERIFY(s->property("showLocation").toBool());
     }
-    // A host app says 'This computer' on hover and in its accessible name; a solo host app gets no mark.
-    void hostAppSaysThisComputer() {
+    // A host app carries no location label: no pill, no gap; a solo host app gets no mark.
+    void hostAppHasNoLocationLabel() {
         QCOMPARE(role(QStringLiteral("files"), DockModel::TooltipRole), QStringLiteral("Files"));
-        QCOMPARE(tipDetail(QStringLiteral("files")), QStringLiteral("This computer"));
-        QCOMPARE(role(QStringLiteral("files"), DockModel::AccessibleRole), QStringLiteral("Files (This computer), not running"));
+        QCOMPARE(tipDetail(QStringLiteral("files")), QString());
+        QCOMPARE(role(QStringLiteral("files"), DockModel::AccessibleRole), QStringLiteral("Files, not running"));
         QQuickItem *s = slotFor(QStringLiteral("files"));
         QVERIFY(s);
         QVERIFY(!s->property("showLocation").toBool());
+    }
+    // A remote app still names its place (no regression for non-host).
+    void remoteAppShowsStudio() {
+        QCOMPARE(role(QStringLiteral("studio"), DockModel::TooltipRole), QStringLiteral("Studio"));
+        QCOMPARE(tipDetail(QStringLiteral("studio")), QStringLiteral("on studio"));
+        QCOMPARE(role(QStringLiteral("studio"), DockModel::AccessibleRole), QStringLiteral("Studio (on studio), not running"));
+        QQuickItem *s = slotFor(QStringLiteral("studio"));
+        QVERIFY(s);
+        QVERIFY(s->property("showLocation").toBool());
     }
     // A web app says 'Web' and carries the W mark.
     void webAppSaysWeb() {
@@ -202,7 +213,7 @@ private slots:
         dock->model()->setWindows({win(8, "chromium", "Host", true, false, "host")});
         QVERIFY(!dock->model()->items()[rowOf(QStringLiteral("taos-appgroups-chromium"))].running);
         QCOMPARE(role(QStringLiteral("chromium"), DockModel::TooltipRole), QStringLiteral("Chromium"));
-        QCOMPARE(tipDetail(QStringLiteral("chromium")), QStringLiteral("This computer"));
+        QCOMPARE(tipDetail(QStringLiteral("chromium")), QString());
     }
     // The raw value the dock carries reads back as exactly what the launcher derives from the same four keys.
     void rawLocationRoundTripsToTheLaunchersModel() {
@@ -227,7 +238,7 @@ private slots:
         QCOMPARE(t->data(t->index(0), detail).toString(), QStringLiteral("internet-apps"));
         QCOMPARE(t->data(t->index(0), TaskbarModel::AccessibleRole).toString(), QStringLiteral("News (internet-apps), active"));
         QCOMPARE(t->data(t->index(1), TaskbarModel::TooltipRole).toString(), QStringLiteral("Files"));
-        QCOMPARE(t->data(t->index(1), detail).toString(), QStringLiteral("This computer"));
+        QCOMPARE(t->data(t->index(1), detail).toString(), QString());
     }
     // Hovering a dock item asks for its tip with the name and the location as separate values (text, x, y, detail).
     void hoverAsksForNameAndLocationSeparately() {

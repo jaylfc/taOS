@@ -233,8 +233,8 @@ int DockModel::rowForKey(const QString &key) const {
     return -1;
 }
 
-// The location's label ("This computer", the group, "Web", ...). Empty only when the location is unknown: a
-// window that matches no entry and for which the engine reports none. Unknown is never shown as the host.
+// Where the app runs, in words: the group, "on <machine>", "Web", ... Empty for an app of this computer and when
+// the location is unknown (a window that matches no entry).
 static QString locationLabel(const DockItem &it) {
     return it.location.isEmpty() ? QString() : taos::locationFromRaw(it.location).label;
 }

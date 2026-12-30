@@ -120,12 +120,12 @@ private slots:
 
     void bothOpenEachHasItsOwnLabel() {
         open({kHost, kGroup}, {{1, kHost, QStringLiteral("host")}, {2, kHost, QStringLiteral("app-group:internet-apps")}});
-        QCOMPARE(apps(), (QStringList{QStringLiteral("chromium [This computer] 1"), QStringLiteral("taos-appgroups-chromium [internet-apps] 1")}));
+        QCOMPARE(apps(), (QStringList{QStringLiteral("chromium [] 1"), QStringLiteral("taos-appgroups-chromium [internet-apps] 1")}));
         // the taskbar says the same, window by window
         TaskbarModel *t = dock->taskbar();
         QStringList tips;
         for (int i = 0; i < t->rowCount(); ++i) tips << t->data(t->index(i), TaskbarModel::TooltipDetailRole).toString();
-        QCOMPARE(tips, (QStringList{QStringLiteral("This computer"), QStringLiteral("internet-apps")}));
+        QCOMPARE(tips, (QStringList{QString(), QStringLiteral("internet-apps")}));
     }
     void pinningPinsTheCopyThatRuns_data() {
         QTest::addColumn<QString>("key");
@@ -146,11 +146,11 @@ private slots:
     }
     void onlyTheOneOnTheComputerIsOpen() {
         open({kHost, kGroup}, {{1, kHost, QStringLiteral("host")}}, {kGroup});
-        QCOMPARE(apps(), (QStringList{QStringLiteral("chromium [This computer] 1"), QStringLiteral("taos-appgroups-chromium [internet-apps] 0 pinned")}));
+        QCOMPARE(apps(), (QStringList{QStringLiteral("chromium [] 1"), QStringLiteral("taos-appgroups-chromium [internet-apps] 0 pinned")}));
     }
     void onlyTheGroupOneIsOpen() {
         open({kHost, kGroup}, {{2, kHost, QStringLiteral("app-group:internet-apps")}}, {kHost});
-        QCOMPARE(apps(), (QStringList{QStringLiteral("chromium [This computer] 0 pinned"), QStringLiteral("taos-appgroups-chromium [internet-apps] 1")}));
+        QCOMPARE(apps(), (QStringList{QStringLiteral("chromium [] 0 pinned"), QStringLiteral("taos-appgroups-chromium [internet-apps] 1")}));
     }
     void anUnknownPlaceIsAsBefore() {
         open({kHost, kGroup}, {{1, kHost, QString()}});
@@ -158,13 +158,13 @@ private slots:
     }
     void twoGroupsWithTheSameApp() {
         open({kHost, kGroup, kWork}, {{1, kHost, QStringLiteral("app-group:work")}, {2, kHost, QStringLiteral("app-group:internet-apps")}, {3, kHost, QStringLiteral("host")}});
-        QCOMPARE(apps(), (QStringList{QStringLiteral("chromium [This computer] 1"), QStringLiteral("taos-appgroups-chromium [internet-apps] 1"),
+        QCOMPARE(apps(), (QStringList{QStringLiteral("chromium [] 1"), QStringLiteral("taos-appgroups-chromium [internet-apps] 1"),
                                       QStringLiteral("taos-appgroups-chromium-work [work] 1")}));
     }
     // No launcher for this program in the place the window runs: it is never given another place's launcher.
     void aPlaceWithNoLauncherBorrowsNone() {
         open({kGroup}, {{1, kHost, QStringLiteral("host")}, {2, kHost, QStringLiteral("app-group:work")}});
-        QCOMPARE(apps(), (QStringList{QStringLiteral("app:chromium|app-group:work [work] 1"), QStringLiteral("app:chromium|host [This computer] 1")}));
+        QCOMPARE(apps(), (QStringList{QStringLiteral("app:chromium|app-group:work [work] 1"), QStringLiteral("app:chromium|host [] 1")}));
         QVERIFY(!choose(QStringLiteral("app:chromium|host"), QStringLiteral("pin")));
         QVERIFY(!choose(QStringLiteral("app:chromium|host"), QStringLiteral("new-window")));
         QCOMPARE(pinnedOnDisk(), QStringList());

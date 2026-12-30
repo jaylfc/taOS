@@ -89,7 +89,7 @@ private slots:
         walk(root);
         QCOMPARE(buttons.size(), dock->model()->items().size());   // one item per model row, the apps item included
         bool found = false;
-        for (QQuickItem *b : buttons) if (b->property("accessibleText").toString() == QStringLiteral("Activity (This computer), running, 1 window, focused")) found = true;
+        for (QQuickItem *b : buttons) if (b->property("accessibleText").toString() == QStringLiteral("Activity, running, 1 window, focused")) found = true;
         QVERIFY(found);
         for (QQuickItem *b : buttons) {
             QVERIFY2(!b->property("accessibleText").toString().isEmpty(), qPrintable(b->objectName()));

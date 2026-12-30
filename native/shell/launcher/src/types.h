@@ -41,7 +41,7 @@ struct Result {
     QString subtitle;
     QString icon;      // icon theme name, absolute path, or empty (the UI draws a monogram)
     QString locationKind;    // the normalised location kind name ("host", "group", "container", "vm", "remote", "web"); empty when the result has no location
-    QString locationLabel;   // "This computer", the group name, the container/cluster label, or "Web"; empty when the result has no location
+    QString locationLabel;   // empty for a host app; otherwise the group name, the container/cluster label, or "Web"; empty when the result has no location
     double score = 0;  // higher is better; roughly 0..1.3
     QList<Action> actions;   // actions[0] is the primary one (Enter)
 };

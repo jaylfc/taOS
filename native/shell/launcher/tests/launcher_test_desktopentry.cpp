@@ -118,7 +118,7 @@ private slots:
     void locationNormalisesAllSixKinds() {
         const LocationInfo h = locationFrom("host", QString(), QString(), QString());
         QCOMPARE(QString(locationKindName(h.kind)), QString("host"));
-        QCOMPARE(h.label, QString("This computer"));
+        QCOMPARE(h.label, QString());
         QVERIFY(h.unsandboxed);
         const LocationInfo g = locationFrom("app-group:My apps", QString(), QString(), QString());
         QCOMPARE(QString(locationKindName(g.kind)), QString("group"));
@@ -131,6 +131,10 @@ private slots:
         QCOMPARE(QString(locationKindName(v.kind)), QString("vm"));
         const LocationInfo r = locationFrom("remote:cluster1", QString(), QString(), QString());
         QCOMPARE(QString(locationKindName(r.kind)), QString("remote"));
+        QCOMPARE(r.label, QString("on cluster1"));
+        const LocationInfo re = locationFrom("remote:", QString(), QString(), QString());
+        QCOMPARE(QString(locationKindName(re.kind)), QString("remote"));
+        QCOMPARE(re.label, QString());
         const LocationInfo w = locationFrom("web:https://example.com", QString(), QString(), QString());
         QCOMPARE(QString(locationKindName(w.kind)), QString("web"));
         QCOMPARE(w.label, QString("Web"));
@@ -147,7 +151,7 @@ private slots:
         QCOMPARE(w.label, QString("Web"));
         const LocationInfo h = locationFrom(QString(), QString(), QString(), QString());
         QCOMPARE(QString(locationKindName(h.kind)), QString("host"));
-        QCOMPARE(h.label, QString("This computer"));
+        QCOMPARE(h.label, QString());
         QVERIFY(h.unsandboxed);
     }
 };

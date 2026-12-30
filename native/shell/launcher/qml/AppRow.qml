@@ -86,7 +86,7 @@ Item {
         anchors.rightMargin: Style.space(16)
         anchors.verticalCenter: parent.verticalCenter
         width: visible ? implicitWidth : 0
-        visible: r.group.length > 0 && r.locationLabel.length === 0
+        visible: r.group.length > 0 && r.locationLabel.length === 0 && r.locationKind !== "host"
         text: r.group
         color: Style.textTertiary
         font.family: Style.fontStack

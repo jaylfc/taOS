@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
+#include <algorithm>
 #include <QAbstractListModel>
 #include <QObject>
 #include <QVariantMap>
@@ -15,6 +16,8 @@ namespace taos::launcher {
 // Apps for the faces: one row per app, with the section title on the first row of a group (category or letter).
 class AppListModel : public QAbstractListModel {
     Q_OBJECT
+    // Some app here says where it runs: the other tiles then keep that room too, so all icons of a row line up.
+    Q_PROPERTY(bool labelled READ labelled NOTIFY labelledChanged)
 public:
     enum Roles { IdRole = Qt::UserRole + 1, NameRole, IconRole, HasIconRole, GroupRole, CategoryRole, SectionRole, FirstInSectionRole, PinnedRole, KindRole, SubtitleRole, AccessibleRole, LocationLabelRole, LocationKindRole };
     using QAbstractListModel::QAbstractListModel;
@@ -22,8 +25,11 @@ public:
     QVariant data(const QModelIndex &i, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
     void setApps(const QList<taos::search::MenuApp> &apps, const QStringList &sections = {});   // sections: one title per app, or empty
+    bool labelled() const { return std::any_of(m_apps.cbegin(), m_apps.cend(), [](const auto &a) { return !a.locationLabel.isEmpty(); }); }
     const taos::search::MenuApp *at(int i) const { return i >= 0 && i < m_apps.size() ? &m_apps[i] : nullptr; }
     int count() const { return m_apps.size(); }
+signals:
+    void labelledChanged();
 private:
     QList<taos::search::MenuApp> m_apps;
     QStringList m_sections;

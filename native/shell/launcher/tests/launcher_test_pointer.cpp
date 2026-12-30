@@ -463,6 +463,30 @@ private slots:
         movePointer(p + QPoint(10, 0));
         QCOMPARE(mc()->actionIndex(), 2);
     }
+    // A label under one app must not push its icon out of line with its neighbours.
+    void iconsOfARowLineUpWhenOneAppHasALabel() {
+        auto *pinned = qobject_cast<taos::launcher::AppListModel *>(mc()->pinnedModel());
+        QVERIFY(pinned && pinned->count() == 4);
+        QList<MenuApp> apps;
+        for (int i = 0; i < 4; ++i) apps << *pinned->at(i);
+        const auto iconY = [this](const QString &name) {
+            QQuickItem *tile = item([&](QQuickItem *i) { return has(i, "labelRoom") && i->property("name").toString() == name; });
+            QQuickItem *icon = tile ? findItem(tile, [](QQuickItem *i) { return has(i, "hasIcon") && !has(i, "labelRoom"); }) : nullptr;
+            return icon ? icon->mapToScene(QPointF(0, 0)).y() : -1.0;
+        };
+        QTRY_VERIFY(iconY("alpha") > 0);
+        const qreal centred = iconY("alpha");
+        QCOMPARE(iconY("bravo"), centred);
+        apps[1].locationLabel = QStringLiteral("on studio");
+        apps[1].locationKind = taos::LocationKind::Remote;
+        pinned->setApps(apps);
+        QTRY_VERIFY(iconY("bravo") > 0 && iconY("bravo") < centred);
+        QCOMPARE(iconY("alpha"), iconY("bravo"));
+        QCOMPARE(iconY("delta"), iconY("bravo"));
+        apps[1].locationLabel.clear();
+        pinned->setApps(apps);
+        QTRY_COMPARE(iconY("alpha"), centred);
+    }
     // keep last: it records use and moves a pin. The anchored list shows a used app twice (Recent, then its
     // category); a reload must leave the cursor on the copy it was on.
     void aReloadKeepsTheCursorOnTheSameCopyOfAnApp() {
