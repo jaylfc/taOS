@@ -9,11 +9,13 @@ export interface SearchFieldProps extends Omit<InputHTMLAttributes<HTMLInputElem
   /** The accessible name. */
   label?: string;
   onEscape?: () => void;
+  /** Extra classes for the clear button. */
+  clearButtonClassName?: string;
 }
 
 /** A fully round search box: 38 px, 44 on a phone. Escape or the cross empties it. */
 export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(function SearchField(
-  { value, onChange, label = "Search", onEscape, placeholder = "Search", className, onKeyDown, ...rest }, ref,
+  { value, onChange, label = "Search", onEscape, placeholder = "Search", clearButtonClassName, className, onKeyDown, ...rest }, ref,
 ) {
   const input = useRef<HTMLInputElement>(null);
   useImperativeHandle(ref, () => input.current!);
@@ -59,6 +61,7 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
           className={cn(
             "flex size-7 shrink-0 items-center justify-center rounded-full text-shell-text/70 hover:bg-shell-surface-hover max-md:size-10",
             FOCUS_INSET,
+            clearButtonClassName,
           )}
         >
           <X aria-hidden="true" size={15} />
