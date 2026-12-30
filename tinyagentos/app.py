@@ -565,6 +565,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         audit=board_audit_store,
         project_store=project_store,
         strikes=strike_store,
+        notifications=notif_store,  # tsk-76z7rt: notify the owner on task lifecycle
+        agent_registry=agent_registry_store,  # tsk-76z7rt: agent-vs-hand + actor name
+        auth=auth_manager,  # tsk-76z7rt: project audience (owner + admins)
     )
     project_element_store = ProjectElementStore(data_dir / "projects.db")
     from tinyagentos.projects.routines_store import RoutineStore

@@ -13,6 +13,7 @@ from tinyagentos.notification_delivery import (
     initial_delivery_decision,
     refresh_delivery_decision,
 )
+from tinyagentos.webhook_notifier import post_webhook_once
 
 # Canonical notification level vocabulary — single source of truth.
 # The notify_user tool schema, the POST /api/notifications route, and the
@@ -141,6 +142,9 @@ class NotificationStore(BaseStore):
     def set_webhook_notifier(self, notifier) -> None:
         """Attach a WebhookNotifier to fire on every notification."""
         self._webhook_notifier = notifier
+
+    async def post_webhook(self, title: str, message: str, level: str = "info") -> None:
+        await post_webhook_once(self._webhook_notifier, title, message, level)
 
     def set_event_emitter(self, emitter) -> None:
         """Attach an async callable called with each new notification row dict.
@@ -363,9 +367,7 @@ class NotificationStore(BaseStore):
                 subscribed device (genuinely system-wide notices). When set to a
                 user id, web-push delivery fans out only to that user's
                 subscriptions.
-            webhook: Also post to the configured webhooks (default). A caller
-                writing one event as several per-user rows passes False on all
-                but one row, so a webhook sees the event once.
+            webhook: Also post to the webhooks (default); False writes a row without firing one (tsk-76z7rt).
             timestamp: Row time (epoch seconds); defaults to now. A buffered
                 OS notification that reaches the controller late keeps the time
                 the person actually saw it raised.
@@ -400,12 +402,8 @@ class NotificationStore(BaseStore):
                 (user_id or "", os_client_id, row_id, os_digest),
             )
         await self._db.commit()
-        # Fire webhook notifications in the background
-        if webhook and self._webhook_notifier:
-            try:
-                await self._webhook_notifier.notify(title, message, level)
-            except Exception as e:
-                logger.warning(f"Webhook notification error: {e}")
+        if webhook:
+            await self.post_webhook(title, message, level)
         # Re-read DND after the awaited webhook, before the fan-out (#206).
         deliver = await refresh_delivery_decision(self, pref, user_id, deliver_initial)
         row = {

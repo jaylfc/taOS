@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from tinyagentos.auth_context import CurrentUser, current_user
 from tinyagentos.github_sync import sync_issues_to_board
+from tinyagentos.projects import task_notify
 
 router = APIRouter()
 
@@ -95,7 +96,8 @@ async def github_sync(
     task_store = request.app.state.project_task_store
     lock = _sync_locks.setdefault(project_id, asyncio.Lock())
     async with lock:
-        result = await sync_issues_to_board(task_store, project_id, issues)
+        with task_notify.quiet():  # old issues are no news, however many there are
+            result = await sync_issues_to_board(task_store, project_id, issues)
 
     # Remember the repo so later syncs can omit it.
     if body.repo and settings.get("github_repo") != body.repo:
