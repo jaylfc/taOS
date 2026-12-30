@@ -78,7 +78,7 @@ def build_backup_archive(data_dir: Path) -> io.BytesIO:
     """The ``POST /api/backup`` tar.gz: config (redacted), app state, catalogue."""
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for name in ["config.yaml", "installed.json", "hardware.json"]:
+        for name in ["config.yaml", "installed.json", "hardware.json", "controller-id"]:
             path = data_dir / name
             if not path.exists():
                 continue
