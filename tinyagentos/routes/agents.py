@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from tinyagentos.agent_controller_listener import agent_controller_live_port
+from tinyagentos.agent_credentials import after_bulk_start, after_start, owner_stops, runs_unfinished
 from tinyagentos.agent_db import find_agent
 from tinyagentos.agent_registry_store import mint_registry_token
 from tinyagentos.agent_token_auth import _get_grants_store, _get_keypair
@@ -1305,7 +1306,7 @@ async def bulk_start_agents(request: Request):
     from tinyagentos.containers import start_container
     config = request.app.state.config
     results = await _bulk_container_op(config, start_container)
-    return {"action": "start", "results": results}
+    return {"action": "start", "results": await after_bulk_start(config, results)}
 
 
 @router.post("/api/agents/bulk/stop", dependencies=[Depends(require_admin)])
@@ -1325,8 +1326,8 @@ async def bulk_stop_agents(request: Request):
     if orchestrator is not None:
         report = await orchestrator.prepare("all", "stop")
 
-    # Phase 1: Grace window + force-kill (started first to overlap with graceful stop)
-    # (shielded from cancellation; no route-level timeout applies)
+    await owner_stops(config, [a["name"] for a in config.agents])
+    # Phase 1: grace window + force-kill, first to overlap with the stop; shielded, no route timeout
     async def _grace_kill():
         await asyncio.sleep(2)
         try:
@@ -1425,17 +1426,15 @@ async def start_agent(request: Request, name: str, user: CurrentUser = Depends(c
     await require_agent_owner_or_admin(request, user, name)
     from tinyagentos.containers import start_container
     result = await start_container(f"taos-agent-{name}")
+    if not result.get("success") and await runs_unfinished(request.app.state.config, name):
+        result = {"success": True, "output": ""}
     if not result.get("success"):
         return JSONResponse(
             {"error": f"Could not start agent '{name}': {result.get('output', '').strip()}"},
             status_code=500,
         )
-    agent = find_agent(request.app.state.config, name)
-    if agent is not None and agent.get("paused"):
-        agent["paused"] = False
-        config = request.app.state.config
-        await save_config_locked(config, config.config_path)
-    return result
+    warnings = await after_start(request.app.state.config, [name], unpause=True)
+    return {**result, "warning": warnings[name]} if name in warnings else result
 
 
 @router.post("/api/agents/{name}/pause")
@@ -1515,8 +1514,8 @@ async def stop_agent(request: Request, name: str, user: CurrentUser = Depends(cu
 
     container_name = f"taos-agent-{name}"
 
-    # Grace window + force-kill (started first to overlap with graceful stop)
-    # (shielded from cancellation; no route-level timeout applies)
+    await owner_stops(config, [name])
+    # Grace window + force-kill, first to overlap with the stop; shielded, no route timeout
     async def _grace_kill():
         await asyncio.sleep(2)
         try:

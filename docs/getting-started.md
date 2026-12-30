@@ -272,7 +272,7 @@ Here's a quick map of the apps available from the desktop dock and launchpad.
 
 | App | What it's for |
 |-----|--------------|
-| **Calculator** | Full math.js expression engine. |
+| **Calculator** | The four operations, percent and plus or minus, with a history of the window. Works from the keyboard and takes a pasted calculation. |
 | **Calendar** | Day, week and month views of your events; on a phone a week strip and the day's list. |
 | **Contacts** | Simple CRUD address book. |
 | **Browser** | Built-in web browser that goes through a server-side URL-rewriting proxy so any site renders inline. Bookmarks, Open in Tab, Agent Browse button. |
@@ -280,14 +280,6 @@ Here's a quick map of the apps available from the desktop dock and launchpad.
 | **Text Editor** | CodeMirror 6 editor with an Obsidian-style theme. Content written here can be captured into User Memory. |
 | **Image Viewer** | Zoom and rotate for images. |
 | **Terminal** | Real PTY terminal with xterm.js. Pick **Local Shell** for a shell on the host (admin accounts only: a member session is refused), or **SSH Connection** to connect to any remote host with host/port/user/password or key auth. Recent hosts are remembered. |
-
-### Games
-
-| App | What it's for |
-|-----|--------------|
-| **Chess** | Plays against your real agents via the LLM backend. |
-| **Wordle** | Daily word game. |
-| **Crosswords** | Classic crossword puzzles. |
 
 ---
 

@@ -72,6 +72,14 @@ const TARGET_ROUTES: Record<
       filePath: String(t.path ?? ""),
     },
   }),
+  project_task: (t) => ({
+    action: "projects",
+    meta: {
+      projectId: String(t.project_id ?? ""),
+      tab: "board",
+      ...(t.task_id ? { taskId: String(t.task_id) } : {}),
+    },
+  }),
 };
 
 /**
@@ -157,21 +165,22 @@ export function mapRow(row: ServerNotificationRow): Notification {
 
 /**
  * Fetch the backend notification feed as frontend Notifications. Any fetch or
- * parse failure resolves to an empty array; this never throws to the caller.
+ * parse failure resolves to null, which is not "no notifications": the caller
+ * keeps what it has. This never throws.
  */
-export async function fetchServerNotifications(): Promise<Notification[]> {
+export async function fetchServerNotifications(): Promise<Notification[] | null> {
   try {
     const res = await fetch("/api/notifications", {
       headers: { Accept: "application/json" },
     });
-    if (!res.ok) return [];
+    if (!res.ok) return null;
     const ct = res.headers.get("content-type") ?? "";
-    if (!ct.includes("application/json")) return [];
+    if (!ct.includes("application/json")) return null;
     const data = await res.json();
-    if (!Array.isArray(data)) return [];
+    if (!Array.isArray(data)) return null;
     return (data as ServerNotificationRow[]).map(mapRow);
   } catch {
-    return [];
+    return null;
   }
 }
 

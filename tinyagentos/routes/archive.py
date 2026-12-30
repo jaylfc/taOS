@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
-router = APIRouter()
+from tinyagentos.auth_context import require_admin
+
+# The archive holds everyone's messages and agent transcripts, so reading it,
+# writing to it and its tracking switch are for administrators only. taOS
+# itself records through the store, not through these routes.
+router = APIRouter(dependencies=[Depends(require_admin)])
 
 
 class RecordEventRequest(BaseModel):

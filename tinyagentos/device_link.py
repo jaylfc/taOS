@@ -712,7 +712,7 @@ class DeviceLinkStore(DecisionLinkMixin):
         *,
         origin_did: str,
         origin_id: str,
-        state: str,
+        state: str, rev: int | None = None,
         user_id: str | None = None,
         exclude_peer_did: str | None = None,
     ) -> int:
@@ -720,7 +720,7 @@ class DeviceLinkStore(DecisionLinkMixin):
         if self._db is None:
             return 0
         self._ensure_keys()
-        payload = {"origin_did": origin_did, "origin_id": str(origin_id), "state": state}
+        payload = {"origin_did": origin_did, "origin_id": str(origin_id), "state": state, "rev": rev}
         queued = 0
         if origin_did != self.device_id:
             # Receiver reporting dismiss/read back to origin.

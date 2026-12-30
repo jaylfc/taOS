@@ -67,13 +67,20 @@ class UserspaceAppStore(BaseStore):
             )
             await self._db.commit()
 
+    async def _write(self, sql: str, args: tuple) -> int:
+        """One statement, saved or taken back: a row that could not be saved
+        must not be shown, nor go to the disk with the next write."""
+        async def work():
+            return (await self._db.execute(sql, args)).rowcount
+
+        return await self._immediate_write(work, what="userspace apps")
+
     async def install(self, app_id, name, version, app_type, entry, icon,
                       permissions_requested, *, trust: str = "community",
                       provenance: str | None = None):
-        assert self._db is not None
         if provenance is None:
             provenance = default_provenance_for_trust(trust)
-        await self._db.execute(
+        await self._write(
             """INSERT INTO userspace_apps
                (app_id, name, version, app_type, entry, icon,
                 permissions_requested, permissions_granted, enabled, installed_at, trust, provenance)
@@ -88,7 +95,6 @@ class UserspaceAppStore(BaseStore):
             (app_id, name, version, app_type, entry, icon,
              json.dumps(permissions_requested), int(time.time()), trust, provenance),
         )
-        await self._db.commit()
 
     def _row_to_dict(self, row) -> dict:
         trust = row[12] if len(row) > 12 else "community"
@@ -115,27 +121,18 @@ class UserspaceAppStore(BaseStore):
         return [self._row_to_dict(r) for r in await cur.fetchall()]
 
     async def set_permissions_granted(self, app_id, perms):
-        assert self._db is not None
-        await self._db.execute("UPDATE userspace_apps SET permissions_granted=? WHERE app_id=?",
-                               (json.dumps(perms), app_id))
-        await self._db.commit()
+        await self._write("UPDATE userspace_apps SET permissions_granted=? WHERE app_id=?",
+                          (json.dumps(perms), app_id))
 
     async def set_enabled(self, app_id, enabled: bool):
-        assert self._db is not None
-        await self._db.execute("UPDATE userspace_apps SET enabled=? WHERE app_id=?",
-                               (1 if enabled else 0, app_id))
-        await self._db.commit()
+        await self._write("UPDATE userspace_apps SET enabled=? WHERE app_id=?",
+                          (1 if enabled else 0, app_id))
 
     async def set_runtime_location(self, app_id, host: str, port: int):
-        assert self._db is not None
-        await self._db.execute(
+        await self._write(
             "UPDATE userspace_apps SET container_host=?, container_port=? WHERE app_id=?",
             (host, port, app_id),
         )
-        await self._db.commit()
 
     async def uninstall(self, app_id) -> bool:
-        assert self._db is not None
-        cur = await self._db.execute("DELETE FROM userspace_apps WHERE app_id=?", (app_id,))
-        await self._db.commit()
-        return cur.rowcount > 0
+        return await self._write("DELETE FROM userspace_apps WHERE app_id=?", (app_id,)) > 0
