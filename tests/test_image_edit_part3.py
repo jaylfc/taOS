@@ -359,14 +359,16 @@ def test_lazy_session_get_never_returns_none_when_the_reaper_races():
     the last-used timestamp are taken under the lock (CodeRabbit
     review on PR #5267).
 
-    The interleaving is established with an explicit checkpoint, not
-    a bare join: the racing clock starts the reaper and waits until
-    the reaper has actually run (an event it sets on completion)
-    before get() may proceed. On the old implementation the reaper
-    completes inside that window and get() returned None; on the
-    fixed one the reaper cannot complete until get() releases the
-    lock, the checkpoint times out, and the reaper — joined after
-    get() returns — finds a fresh timestamp and unloads nothing.
+    The interleaving is forced, not hoped for. The racing clock
+    starts the reaper and then asserts its checkpoints before get()
+    may proceed: the reaper must have started, and — whenever the
+    session lock is not held, which is the old get()'s situation —
+    the reaper must have run to completion, so the unload really has
+    happened (or really has been refused) before get() reads the
+    session reference. On the fixed get() the clock runs with the
+    lock held, the reaper blocks on it, and completion is only
+    possible after get() returns — the workers are joined at the end
+    and must have finished without unloading anything.
     """
     import threading
 
@@ -383,11 +385,14 @@ def test_lazy_session_get_never_returns_none_when_the_reaper_races():
             return now["t"]
         state["in_wrapper"] = True
         state["spawns"] += 1
+        attempted = threading.Event()
         finished = threading.Event()
+        real_unload = holder.unload_if_idle
 
         def reaper():
+            attempted.set()
             try:
-                holder.unload_if_idle()
+                real_unload()
             finally:
                 finished.set()
 
@@ -395,9 +400,12 @@ def test_lazy_session_get_never_returns_none_when_the_reaper_races():
             thread = threading.Thread(target=reaper, daemon=True)
             reapers.append(thread)
             thread.start()
-            # The checkpoint: proceed only once the reaper has run,
-            # or once it is clear it cannot run until get() lets go.
-            finished.wait(timeout=1)
+            assert attempted.wait(timeout=10), "the reaper never started"
+            if not holder._lock.locked():
+                # The old get() updated its timestamp and read the
+                # session back with no lock held: the reaper can
+                # complete, and the race is only exercised if it has.
+                assert finished.wait(timeout=10), "the reaper never completed"
         finally:
             state["in_wrapper"] = False
         return now["t"]
@@ -412,5 +420,6 @@ def test_lazy_session_get_never_returns_none_when_the_reaper_races():
     now["t"] += 100  # idle-expired: the reaper is entitled to unload
     assert holder.get() is session_obj
     for thread in reapers:
-        thread.join(timeout=5)
+        thread.join(timeout=10)
+        assert not thread.is_alive()
     assert holder.loaded
