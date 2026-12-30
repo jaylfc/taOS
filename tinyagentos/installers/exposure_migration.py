@@ -28,6 +28,7 @@ import shutil
 from pathlib import Path
 
 from tinyagentos.installers.lxc_exposure import reconcile_lxc_apps
+from tinyagentos.installers.packaged import legacy_apps_dir
 from tinyagentos.installers.port_exposure import (
     LOOPBACK,
     apply_network_exposure,
@@ -52,6 +53,27 @@ def resolve_apps_dir(state) -> Path | None:
             return None
         apps_dir = Path(data_dir) / "apps"
     return Path(apps_dir)
+
+
+def docker_app_dir(state, app_id: str) -> Path | None:
+    """The folder that holds *app_id*: the current apps dir, else the one of
+    v1 installs, which the documented update never moved."""
+    for apps_dir in (resolve_apps_dir(state), legacy_apps_dir()):
+        if apps_dir is not None and (apps_dir / app_id / "docker-compose.yaml").is_file():
+            return apps_dir / app_id
+    return None
+
+
+async def narrow_all_docker_apps(state, only: set[str] | None = None) -> list[dict]:
+    """Both apps folders. An app that is in both is one Docker project (named
+    after its folder), so only the current copy is applied."""
+    current, legacy = resolve_apps_dir(state), legacy_apps_dir()
+    results = [] if current is None else await narrow_docker_apps(current, only)
+    if current is None or current.resolve() != legacy.resolve():
+        old = {p.name for p in legacy.iterdir()} if legacy.is_dir() else set()
+        old = {a for a in old if docker_app_dir(state, a) == legacy / a and (only is None or a in only)}
+        results += await narrow_docker_apps(legacy, old) if old else []
+    return results
 
 
 async def narrow_docker_apps(apps_dir: Path, only: set[str] | None = None) -> list[dict]:
@@ -142,10 +164,8 @@ async def _notify_admin(state, report: dict) -> None:
 
 
 async def run_port_exposure_migration(state) -> dict:
-    apps_dir = resolve_apps_dir(state)
     report: dict = {"docker": [], "lxc": await narrow_lxc_apps(state)}
-    if apps_dir is not None:
-        report["docker"] = await narrow_docker_apps(apps_dir)
+    report["docker"] = await narrow_all_docker_apps(state)
     for delay in DOCKER_RETRY_DELAYS:
         docker = {r["app_id"] for r in report["docker"] if not r.get("success")}
         lxc = any(not r.get("success") for r in report["lxc"])
@@ -155,7 +175,7 @@ async def run_port_exposure_migration(state) -> dict:
                        sorted(docker) + (["LXC apps"] if lxc else []), delay)
         await asyncio.sleep(delay)
         if docker:
-            retried = await narrow_docker_apps(apps_dir, only=docker)
+            retried = await narrow_all_docker_apps(state, only=docker)
             report["docker"] = [r for r in report["docker"] if r["app_id"] not in docker] + retried
         if lxc:
             report["lxc"] = [r for r in report["lxc"] if r.get("success")] + await narrow_lxc_apps(state)

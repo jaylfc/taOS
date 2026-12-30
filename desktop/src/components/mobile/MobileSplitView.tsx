@@ -146,9 +146,8 @@ export function MobileSplitView({
             leftAction={
               <button
                 onClick={onBack}
-                className="flex items-center gap-0.5 -ml-1 py-1 pr-2 pl-1 rounded-full active:opacity-60 transition-opacity min-h-[44px]"
+                className="flex min-h-[44px] items-center gap-0.5 -ml-1 text-accent-strong py-1 pr-2 pl-1 rounded-full active:opacity-60 transition-opacity"
                 aria-label={`Back to ${listTitle || "list"}`}
-                style={{ color: "rgb(100, 180, 255)" }}
               >
                 <ChevronLeft size={20} strokeWidth={2.5} />
                 <span className="text-[15px] font-medium truncate max-w-[100px]">
@@ -185,8 +184,9 @@ function MobileNavBar({
       style={{
         display: "flex",
         flexDirection: "column",
-        // Theme-aware graphite glass (was a hardcoded indigo rgba(15,15,30)).
-        background: "var(--color-shell-bg-glass)",
+        // The page's own colour, see-through: the glass token stays dark in
+        // the light theme outside the colour sets.
+        background: "color-mix(in srgb, var(--color-shell-bg) 72%, transparent)",
         backdropFilter: "blur(20px) saturate(180%)",
         WebkitBackdropFilter: "blur(20px) saturate(180%)",
         borderBottom: "1px solid var(--color-shell-border)",
@@ -216,7 +216,7 @@ function MobileNavBar({
             padding: "0 16px 10px",
             fontSize: 22,
             fontWeight: 700,
-            color: "rgba(255,255,255,0.95)",
+            color: "var(--color-shell-text)",
             letterSpacing: "-0.3px",
             lineHeight: 1.2,
             wordBreak: "break-word",

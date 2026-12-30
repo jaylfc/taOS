@@ -23,6 +23,7 @@ from pydantic import BaseModel
 
 from tinyagentos import backup_redaction, backup_restore
 from tinyagentos.auto_update import PREF_NAMESPACE, is_valid_branch_name, resolve_tracked_branch
+from tinyagentos.build_info import build_info
 from tinyagentos.cluster_update.git import fetch_branch
 from tinyagentos.config import save_config_locked, validate_config
 from tinyagentos.config_from_mapping import app_config_from_mapping
@@ -615,20 +616,17 @@ async def check_for_updates(request: Request):
     # dev box is told a stale master commit is "available" and Install fails.
     branch = await resolve_tracked_branch(request.app.state.desktop_settings, Path(project_dir))
 
+    nothing_new = {
+        "has_updates": False, "diverged": False, "diverged_message": None,
+        "current_version": __version__, "new_version": None,
+        "current_commit": None, "new_commit": None,
+        "current_build": None, "new_build": None,
+    }
+
     # Pre-flight validation to prevent confusing errors or partial updates
     preflight_issues = await asyncio.to_thread(check_preflight, project_dir, branch)
     if preflight_issues:
-        return {
-            "has_updates": False,
-            "diverged": False,
-            "diverged_message": None,
-            "current_version": __version__,
-            "new_version": None,
-            "current_commit": None,
-            "new_commit": None,
-            "preflight_errors": preflight_issues,
-            "fetch_error": None,
-        }
+        return {**nothing_new, "preflight_errors": preflight_issues, "fetch_error": None}
 
     # Fetch remote refs so origin/<branch> is current, then compare SHAs.
     # Parsing dry-run output is unreliable on shallow clones / no tracking branch.
@@ -638,13 +636,8 @@ async def check_for_updates(request: Request):
     if fetch_rc != 0:
         # Surface fetch failure as an error field, never as 'unknown'
         return {
-            "has_updates": False,
-            "diverged": False,
-            "diverged_message": None,
-            "current_version": __version__,
-            "new_version": None,
-            "current_commit": None,
-            "new_commit": None,
+            **nothing_new,
+            "current_build": await build_info(project_dir, "HEAD"),
             "preflight_errors": [],
             "fetch_error": (fetch_out or "unknown error")[:300],
         }
@@ -662,6 +655,8 @@ async def check_for_updates(request: Request):
         _rev_parse("HEAD"),
         _rev_parse(f"origin/{branch}"),
     )
+    current_build = await build_info(project_dir, local_sha or "HEAD")  # the commit read above: HEAD may move meanwhile
+    new_build = await build_info(project_dir, remote_sha, since=local_sha) if remote_sha else None
     # Only a real update when the remote is strictly ahead of us — never offer
     # an older or divergent commit.
     has_updates = await remote_is_strictly_ahead(project_dir, local_sha, remote_sha)
@@ -719,6 +714,8 @@ async def check_for_updates(request: Request):
         "new_version": new_version,
         "current_commit": current,
         "new_commit": new_commit,
+        "current_build": current_build,
+        "new_build": new_build,
     }
 
 

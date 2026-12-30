@@ -77,7 +77,9 @@ def mask_address(url: str) -> str:
     # A password may itself hold "/", "?" or "#": user:pa/ss@host. The digits
     # of host:8080/path@x are a port, except where a user name is the rule.
     web = re.match(r"(?i)(?:https?|wss?)://", url)
-    signin = re.match(r"^([A-Za-z][A-Za-z0-9+.\-]*://)([^/?#\s:@]*:" + (r"(?!\d+(?:[/?#]|$))" if web else "")
+    # An @ before the first "/", "?" or "#" ends the sign-in part; a later one
+    # belongs to the path or query. Only without it is the whole text searched.
+    signin = re.match(r"^([A-Za-z][A-Za-z0-9+.\-]*://)[^/?#]*@", url) or re.match(r"^([A-Za-z][A-Za-z0-9+.\-]*://)([^/?#\s:@]*:" + (r"(?!\d+(?:[/?#]|$))" if web else "")
                       + r"[^@]*|[^/?#]*)@(?!.*@[^/?#]*$)", url, re.DOTALL)
     head = ""
     if signin:
