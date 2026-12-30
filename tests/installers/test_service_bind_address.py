@@ -216,6 +216,49 @@ async def test_upgrade_moves_running_old_install_to_loopback_same_port(tmp_path)
     assert report["docker"][0]["changed"] is False
 
 
+def _legacy(folder):
+    return patch("tinyagentos.installers.exposure_migration.legacy_apps_dir", return_value=folder)
+
+
+@pytest.mark.asyncio
+async def test_an_app_in_the_old_apps_folder_is_moved_too(tmp_path):
+    legacy = tmp_path / "install" / "apps"
+    path = _old_install(legacy)
+    cli = _DockerCli(fail_up=1)
+    state = SimpleNamespace(apps_dir=tmp_path / "data" / "apps", installed_apps=None)
+    with patch("tinyagentos.installers.port_exposure.run_cmd", new=cli), _which(), _legacy(legacy), \
+         patch("tinyagentos.installers.exposure_migration.DOCKER_RETRY_DELAYS", (0,)):
+        report = await exposure_migration.run_port_exposure_migration(state)
+        assert exposure_migration.docker_app_dir(state, "searxng") == path.parent
+    assert len(cli.ups()) == 2 and cli.url == "127.0.0.1"
+    assert [(r["app_id"], r["success"]) for r in report["docker"]] == [("searxng", True)]
+
+
+@pytest.mark.asyncio
+async def test_an_app_in_both_folders_is_applied_once_from_the_current_one(tmp_path):
+    current, legacy = tmp_path / "data" / "apps", tmp_path / "install" / "apps"
+    path, old = _old_install(current), _old_install(legacy)
+    before = old.read_text()
+    cli = _DockerCli()
+    state = SimpleNamespace(apps_dir=current, installed_apps=None)
+    with patch("tinyagentos.installers.port_exposure.run_cmd", new=cli), _which(), _legacy(legacy):
+        report = await exposure_migration.run_port_exposure_migration(state)
+        assert exposure_migration.docker_app_dir(state, "searxng") == path.parent
+    assert [c[3] for c in cli.ups()] == [str(path)]
+    assert len(report["docker"]) == 1 and old.read_text() == before
+
+
+@pytest.mark.asyncio
+async def test_one_folder_that_is_both_is_applied_once(tmp_path):
+    apps = tmp_path / "apps"
+    _old_install(apps)
+    cli = _DockerCli()
+    with patch("tinyagentos.installers.port_exposure.run_cmd", new=cli), _which(), _legacy(apps):
+        report = await exposure_migration.run_port_exposure_migration(
+            SimpleNamespace(apps_dir=apps, installed_apps=None))
+    assert len(cli.ups()) == 1 and len(report["docker"]) == 1
+
+
 @pytest.mark.asyncio
 async def test_a_failed_recreate_is_retried_from_the_live_state(tmp_path):
     """The file is rewritten on the first pass but the recreate fails (Docker

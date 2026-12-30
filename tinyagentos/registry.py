@@ -14,6 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from pydantic_core import PydanticCustomError
 
 from tinyagentos.agent_permissions import AgentPermissions
+from tinyagentos.fast_yaml import load_yaml
+from tinyagentos.store_rows import shown_name
 
 logger = logging.getLogger(__name__)
 
@@ -169,7 +171,7 @@ class AppManifest(BaseModel):
     @classmethod
     def from_file(cls, path: Path) -> AppManifest:
         try:
-            data = yaml.safe_load(path.read_text())
+            data = load_yaml(path.read_text())
         except yaml.YAMLError as exc:
             raise ValidationError.from_exception_data(
                 title=cls.__name__,
@@ -331,7 +333,7 @@ class AppRegistry:
                 if not manifest.exists():
                     continue
                 try:
-                    raw_dict = yaml.safe_load(manifest.read_text())
+                    raw_dict = load_yaml(manifest.read_text())
                 except yaml.YAMLError as exc:
                     logger.warning(
                         "skipping manifest %s: unparseable YAML (%s)",
@@ -464,7 +466,7 @@ class AppRegistry:
         if not manifest_path.exists():
             return False
         try:
-            on_disk = yaml.safe_load(manifest_path.read_text())
+            on_disk = load_yaml(manifest_path.read_text())
         except (yaml.YAMLError, OSError):
             return False
         from tinyagentos.store_signing import verify_manifest_signature
@@ -481,16 +483,16 @@ class AppRegistry:
         self.installed_path.write_text(json.dumps(apps, indent=2))
 
     def list_installed(self) -> list[dict]:
-        return self._read_installed()
+        return [{**a, "name": shown_name(self.get(a.get("id", "")), a)} for a in self._read_installed()]
 
     def is_installed(self, app_id: str) -> bool:
         return any(a["id"] == app_id for a in self._read_installed())
 
     def mark_installed(self, app_id: str, version: str, state: str = "installed") -> None:
-        apps = self._read_installed()
-        apps = [a for a in apps if a["id"] != app_id]
-        apps.append({"id": app_id, "version": version, "state": state})
-        self._write_installed(apps)
+        before = self._read_installed()
+        old = next((a for a in before if a["id"] == app_id), {"id": app_id})
+        row = {"id": app_id, "version": version, "state": state, "name": shown_name(self.get(app_id), old)}
+        self._write_installed([a for a in before if a["id"] != app_id] + [row])
 
     def mark_uninstalled(self, app_id: str) -> None:
         apps = [a for a in self._read_installed() if a["id"] != app_id]

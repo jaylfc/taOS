@@ -7,6 +7,13 @@ import { Group, Loading, Nothing, Problem, Row, Spot } from "./parts";
 import { ReleaseChannel, SwitchChannelDialog } from "./ReleaseChannel";
 import { useUpdates } from "./use-updates";
 
+function buildDate(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleString(undefined, { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+}
+
 export function UpdatesPanel() {
   const updates = useUpdates();
   const {
@@ -15,6 +22,10 @@ export function UpdatesPanel() {
     triggerRestart, scrollToSystem, hasPendingRestart, installedOptional,
   } = updates;
   const news = info?.has_updates ? info : null;
+  const sameVersion = !!(news?.new_version && info?.current_version === news.new_version);
+  const curBuildDate = buildDate(info?.current_build?.date);
+  const newBuildDate = buildDate(news?.new_build?.date);
+  const showBuilds = sameVersion && !!(curBuildDate && newBuildDate);
 
   return (
     <section aria-label="System updates">
@@ -37,13 +48,28 @@ export function UpdatesPanel() {
             hint={(
               <>
                 {info ? (
-                  <>
-                    {news && "Installed "}<span className="tabular-nums">{info.current_version}</span>
-                    {news?.new_version && <>, new <span className="font-semibold tabular-nums text-shell-text">{news.new_version}</span></>}
-                    {info.current_commit && (
-                      <span className="block font-mono text-xs">{info.current_commit}{news?.new_commit ? ` → ${news.new_commit}` : ""}</span>
-                    )}
-                  </>
+                  showBuilds ? (
+                    <>
+                      <span className="block">Installed: build of {curBuildDate}</span>
+                      <span className="block">
+                        New: build of {newBuildDate}
+                        {typeof news?.new_build?.changes === "number" ? `, ${news.new_build.changes} ${news.new_build.changes === 1 ? "change" : "changes"}` : ""}
+                      </span>
+                      <span className="block text-xs text-shell-text/70">
+                        {info.current_version}
+                        {info.current_build?.commit ? ` · ${info.current_build.commit}` : ""}
+                        {news?.new_build?.commit ? ` → ${news.new_build.commit}` : ""}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      {news && "Installed "}<span className="tabular-nums">{info.current_version}</span>
+                      {news?.new_version && <>, new <span className="font-semibold tabular-nums text-shell-text">{news.new_version}</span></>}
+                      {info.current_commit && (
+                        <span className="block font-mono text-xs">{info.current_commit}{news?.new_commit ? ` → ${news.new_commit}` : ""}</span>
+                      )}
+                    </>
+                  )
                 ) : failed.info ? "Not known" : "Reading..."}
                 {/* also when the version is not known: a rebuild has its own answer */}
                 {status && <span role="status" className="mt-1 block text-shell-text">{status}</span>}

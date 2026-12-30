@@ -194,7 +194,7 @@ describe("ConsentActions", () => {
     );
     await screen.findByLabelText(/Grant project access for/i);
     await projectListLoaded();
-    fireEvent.click(screen.getByRole("checkbox", { name: /Make project lead/i }));
+    fireEvent.click(screen.getByRole("switch", { name: /Make project lead/i }));
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /allow/i })).not.toBeDisabled(),
     );
@@ -225,7 +225,7 @@ describe("ConsentActions", () => {
     );
     await screen.findByLabelText(/Grant project access for/i);
     await projectListLoaded();
-    fireEvent.click(screen.getByRole("checkbox", { name: /Make project lead/i }));
+    fireEvent.click(screen.getByRole("switch", { name: /Make project lead/i }));
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /allow/i })).not.toBeDisabled(),
     );
@@ -249,12 +249,12 @@ describe("ConsentActions", () => {
     expect(screen.queryByRole("button", { name: /allow/i })).toBeNull();
   });
 
-  it("offers no lead checkbox without a membership scope", async () => {
+  it("offers no lead switch without a membership scope", async () => {
     render(<ConsentActions requestId="req-nolead" scopes={["a2a_send"]} />);
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /allow/i })).not.toBeDisabled(),
     );
-    expect(screen.queryByRole("checkbox", { name: /Make project lead/i })).toBeNull();
+    expect(screen.queryByRole("switch", { name: /Make project lead/i })).toBeNull();
   });
 
   it("gates Allow until a project is chosen when several projects exist", async () => {
@@ -496,8 +496,8 @@ describe("ConsentActions", () => {
     // Explicit not-found message naming the unresolved project id.
     const msg = screen.getByText(/Requested project prj-btrdrl not found/i);
     expect(msg).toBeInTheDocument();
-    // The message is red (role="alert" + text-red-300).
-    expect(msg).toHaveClass("text-red-300");
+    // The message uses the danger token (role="alert" + text-shell-danger).
+    expect(msg).toHaveClass("text-shell-danger");
     expect(msg.closest('[role="alert"]')).toBeInTheDocument();
     // The select is marked invalid.
     const select = screen.getByLabelText(/Grant project access for/i);
@@ -532,7 +532,7 @@ describe("ConsentActions", () => {
 
     // The dropped scope is flagged.
     const droppedBadge = screen.getByText("memory_write");
-    expect(droppedBadge).toHaveClass("text-red-200");
+    expect(droppedBadge).toHaveClass("text-shell-danger");
     expect(droppedBadge).toHaveAttribute(
       "aria-label",
       "memory_write (dropped from request)",
@@ -545,7 +545,7 @@ describe("ConsentActions", () => {
     );
   });
 
-  it("renders Granted scopes highlighted yellow when a scope is added beyond the request", () => {
+  it("highlights a granted scope that is added beyond the request", () => {
     render(
       <ConsentActions
         requestId="req-widen"
@@ -556,7 +556,7 @@ describe("ConsentActions", () => {
 
     expect(screen.getByText("Granted")).toBeInTheDocument();
     const addedBadge = screen.getByText("files_read");
-    expect(addedBadge).toHaveClass("text-amber-200");
+    expect(addedBadge).toHaveClass("text-shell-text", "bg-accent/10", "border-accent/30");
     expect(addedBadge).toHaveAttribute(
       "aria-label",
       "files_read (granted beyond request)",

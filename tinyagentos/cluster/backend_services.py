@@ -26,6 +26,8 @@ from pathlib import Path
 import httpx
 import yaml
 
+from tinyagentos.fast_yaml import load_yaml
+
 logger = logging.getLogger(__name__)
 
 VALID_SCOPES = {"system", "user"}
@@ -55,7 +57,7 @@ def load_managed_backends(catalog_root: Path) -> list[ManagedBackend]:
     services_dir = catalog_root / "services"
     for manifest in sorted(services_dir.glob("*/manifest.yaml")):
         try:
-            data = yaml.safe_load(manifest.read_text())
+            data = load_yaml(manifest.read_text())
         except yaml.YAMLError:
             logger.warning("skipping unparseable service manifest %s", manifest)
             continue

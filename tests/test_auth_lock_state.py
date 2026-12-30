@@ -225,12 +225,12 @@ def test_session_seeded_from_time_at_import():
 
 @pytest.mark.asyncio
 async def test_body_has_exactly_locked_and_session(console, app):
-    before = int(time.time())
     body = await _body(console)
     assert set(body) == {"locked", "session"}
     assert body["locked"] is True
     assert type(body["session"]) is int
-    assert body["session"] >= before - 5
+    # The clock when the app was made, which a slow machine did a while ago.
+    assert time.time() - 600 < body["session"] <= time.time()
 
 
 @pytest.mark.asyncio
@@ -249,7 +249,7 @@ async def test_repeat_lock_signals_while_locked_do_not_change_it(app, console):
     await _pin_unlock(console)
     csrf = await _console_lock(app, console)
     n = (await _body(console))["session"]
-    r = await console.post("/auth/lock", headers={"X-CSRF-Token": csrf})
+    await console.post("/auth/lock", headers={"X-CSRF-Token": csrf})
     for _ in range(3):
         console.cookies.clear()
         await console.get("/auth/status")
