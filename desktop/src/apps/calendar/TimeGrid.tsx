@@ -130,11 +130,10 @@ export function TimeGrid(props: Props) {
               key={day}
               data-testid={`cal-column-${day}`}
               onClick={(e) => { if (e.target === e.currentTarget) onDismiss(); }}
-                onDoubleClick={(e) => {
-                  if (e.target !== e.currentTarget) return;
-                  if (props.canCreate === false) return;
-                  actions.create(day, at(day, e.clientY - e.currentTarget.getBoundingClientRect().top));
-                }}
+              onDoubleClick={(e) => {
+                if (e.target !== e.currentTarget || props.canCreate === false) return;
+                actions.create(day, at(day, e.clientY - e.currentTarget.getBoundingClientRect().top));
+              }}
               className={cn(
                 "relative min-w-0 flex-1 border-l border-shell-border",
                 count > 1 && (day === marked || (day === selected && day !== today)) && "bg-shell-text/[0.025]",
