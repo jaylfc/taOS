@@ -119,15 +119,32 @@ def _idents(item: dict) -> dict:
     return {k: item[k] for k in ("name", "id") if item.get(k) not in (None, "")}
 
 
-def _pick(item: Any, index: int, backup: list, live: list, shown: list) -> tuple[Any, Any, str]:
+def _pick(index: int, backup: list, live: list, shown: list) -> tuple[Any, Any, str]:
     """This machine's entry for a backup list item, and why not to use it."""
+    item = backup[index]
     if isinstance(item, dict) and _idents(item):
-        same = [(lv, sh) for lv, sh in zip(live, shown)
+        same = [i for i, sh in enumerate(shown[:len(live)])
                 if isinstance(sh, dict) and _idents(sh) == _idents(item)]
         if not same:
             return None, None, ABSENT
-        verdicts = [(lv, sh, _verdict(item, sh)) for lv, sh in same]
-        return next((v for v in verdicts if not v[2]), verdicts[0])
+        # Entries that look the same in every shown field go in order, each
+        # used once. With another number of them nobody can say which is which.
+        twins = [i for i in same if shown[i] == item]
+        if twins:
+            wanted = [i for i, b in enumerate(backup) if b == item]
+            if len(twins) != len(wanted):
+                return None, None, CHANGED
+            i = twins[wanted.index(index)]
+            return live[i], shown[i], ""
+        # An edited item never takes the entry that another item stands for.
+        free = [i for i in same if shown[i] not in backup]
+        fits = [i for i in free if not _verdict(item, shown[i])]
+        if len(fits) == 1:
+            return live[fits[0]], shown[fits[0]], ""
+        if fits:
+            return None, None, CHANGED
+        i = (free or same)[0]
+        return live[i], shown[i], _verdict(item, shown[i]) or CHANGED
     # Nothing to know it by (webhooks): the whole list must look the same.
     if index < len(shown) and len(backup) == len(shown) and shown[index] == item:
         return live[index], shown[index], ""
@@ -163,7 +180,7 @@ def _fill(backup: Any, live: Any, shown: Any, path: str, entry: _Entry, report: 
             return rest if any(rest) else []
         out_l = []
         for i, v in enumerate(backup):
-            lv, sv, refused = _pick(v, i, backup, live_l, shown_l)
+            lv, sv, refused = _pick(i, backup, live_l, shown_l)
             label = entry.label
             if isinstance(v, dict) and _idents(v):
                 own = str(next(iter(_idents(v).values())))

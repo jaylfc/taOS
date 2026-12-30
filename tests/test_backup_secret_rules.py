@@ -13,7 +13,7 @@ import time
 import pytest
 import yaml
 
-from tinyagentos.secret_scrub import mask_text
+from tinyagentos.secret_scrub import mask_address, mask_text
 
 S = "Zq9secretZq9"  # in every seeded secret, in nothing else
 
@@ -105,3 +105,21 @@ def test_long_text_does_not_stall_the_server(unit):
     start = time.monotonic()
     mask_text(unit * (60_000 // len(unit)))
     assert time.monotonic() - start < 5
+
+
+@pytest.mark.parametrize("address, shown", [
+    ("https://alice:{S}@dav.example.invalid/alice@example.invalid", "@dav.example.invalid/alice@example.invalid"),
+    ("https://alice:{S}@dav.example.invalid?to=bob@example.invalid", "@dav.example.invalid?to="),
+    ("https://{S}@api.example.invalid/a@b", "@api.example.invalid/a@b"),
+    ("https://u:p@{S}@api.example.invalid/a@b", "@api.example.invalid/a@b"),
+    ("postgres://app:12/{S}@db.invalid/x", "@db.invalid/x"),
+])
+def test_the_sign_in_part_is_masked_when_a_later_part_holds_an_at_sign(address, shown):
+    masked = mask_address(address.replace("{S}", S))
+    assert S not in masked
+    assert shown in masked, "the host must stay readable, a restore compares it"
+
+
+@pytest.mark.parametrize("address", ["http://h.invalid:8080/a@b", "https://h.invalid/@scope/pkg@1"])
+def test_an_address_without_a_sign_in_part_stays(address):
+    assert mask_address(address) == address

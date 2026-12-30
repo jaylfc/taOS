@@ -41,7 +41,7 @@ def installer_kwargs(request, method: str) -> dict:
     return {"apps_dir": apps_dir}
 
 
-def _legacy_apps_dir() -> Path:
+def legacy_apps_dir() -> Path:
     """The pre-migration install folder.
 
     Before installers took an ``apps_dir`` kwarg, v1 docker/pip installs went
@@ -66,7 +66,7 @@ def resolve_uninstall_apps_dir(request, app_id: str) -> Path | None:
     apps_dir = apps_dir_for(request)
     if apps_dir is not None and (apps_dir / app_id).exists():
         return apps_dir
-    legacy = _legacy_apps_dir()
+    legacy = legacy_apps_dir()
     if (legacy / app_id).exists():
         return legacy
     return None

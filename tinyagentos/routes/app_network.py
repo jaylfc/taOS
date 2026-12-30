@@ -18,8 +18,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from tinyagentos.installers.exposure_migration import (
+    docker_app_dir,
     local_lxc_app_ids,
-    resolve_apps_dir,
 )
 from tinyagentos.installers.lxc_exposure import get_lxc_lan, set_lxc_lan
 from tinyagentos.installers.port_exposure import (
@@ -44,15 +44,7 @@ router = APIRouter(dependencies=[Depends(_require_admin_or_local_token)])
 
 
 def _docker_app_dir(request: Request, app_id: str):
-    if not valid_app_id(app_id):
-        return None
-    apps_dir = resolve_apps_dir(request.app.state)
-    if apps_dir is None:
-        return None
-    app_dir = apps_dir / app_id
-    if not (app_dir / "docker-compose.yaml").is_file():
-        return None
-    return app_dir
+    return docker_app_dir(request.app.state, app_id) if valid_app_id(app_id) else None
 
 
 _NOT_FOUND = {"error": "not an installed Docker or local LXC service app"}

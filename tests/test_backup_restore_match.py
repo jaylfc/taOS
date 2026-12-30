@@ -106,6 +106,44 @@ async def test_two_entries_of_one_name_each_keep_their_own_key(client):
     assert [b["api_key"] for b in cfg["backends"]] == ["other-key-012345", KEY]
 
 
+K2 = "other-key-012345"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("second", [{}, {"model": "m2"}])
+async def test_same_named_entries_at_one_address_keep_both_keys(client, second):
+    live = {"backends": [_provider(), _provider(api_key=K2, **second)]}
+    cfg, answer = await _backup_edit_restore(client, live, lambda b: None)
+    assert [b["api_key"] for b in cfg["backends"]] == [KEY, K2]
+    assert "Enter them again" not in answer["message"]
+
+
+@pytest.mark.asyncio
+async def test_a_key_follows_its_entry_when_the_order_changed(client):
+    live = {"backends": [_provider(), _provider(api_key=K2, model="m2")]}
+    cfg, _ = await _backup_edit_restore(client, live, lambda b: b["backends"].reverse())
+    assert [(b["model"], b["api_key"]) for b in cfg["backends"]] == [("m2", K2), ("m1", KEY)]
+
+
+@pytest.mark.asyncio
+async def test_an_edited_entry_does_not_take_the_key_of_another(client):
+    live = {"backends": [_provider(), _provider(api_key=K2, model="m2")]}
+    cfg, _ = await _backup_edit_restore(client, live, lambda b: b["backends"][1].update(model="m3"))
+    assert [b["api_key"] for b in cfg["backends"]] == [KEY, K2]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("edit", [
+    lambda b: b["backends"].pop(),
+    lambda b: [e.update(model="m9") for e in b["backends"]] and None,
+])
+async def test_entries_nobody_can_tell_apart_are_reported_not_guessed(client, edit):
+    live = {"backends": [_provider(), _provider(api_key=K2)]}
+    cfg, answer = await _backup_edit_restore(client, live, lambda b: edit(b) and None)
+    assert all(not b.get("api_key") for b in cfg["backends"])
+    assert "Enter them again for" in answer["message"] and "cloud" in answer["message"]
+
+
 @pytest.mark.asyncio
 async def test_a_section_with_another_address_gets_no_secret(client):
     live = {"qmd": {"url": "http://127.0.0.1:7832", "token": KEY}}
