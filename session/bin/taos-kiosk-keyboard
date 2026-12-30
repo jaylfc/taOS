@@ -1,8 +1,8 @@
 #!/bin/sh
 # taos-kiosk-keyboard -- run squeekboard inside the kiosk session, themed.
-# Started by /etc/taos/sway.d/50-keyboard.conf (written by `taos-session
+# Started by /etc/taos/sway.d/50-keyboard.conf (written by `taos-kiosk-settings
 # keyboard on`) as the session user. `--restart` replaces a running instance
-# and returns; taos-session uses it after a theme change.
+# and returns; taos-kiosk-settings uses it after a theme change.
 #
 # squeekboard has no css override path and does not reload css, so the theme is
 # applied by starting it with a private XDG_CONFIG_HOME whose gtk-3.0/gtk.css
@@ -40,9 +40,9 @@ SELF="$0"
 PIDFILE="$XDG_RUNTIME_DIR/taos-keyboard.pid"
 KDIR="$XDG_RUNTIME_DIR/taos-keyboard"
 BIN_DIRS="${TAOS_KEYBOARD_BIN_DIRS:-/usr/bin /usr/local/bin /usr/sbin}"
-TAOS_SESSION="${TAOS_SESSION:-$(dirname "$SELF")/taos-session}"
-[ -x "$TAOS_SESSION" ] || TAOS_SESSION="$(command -v taos-session || true)"
-[ -n "$TAOS_SESSION" ] || { echo "taos-kiosk-keyboard: taos-session not found" >&2; exit 1; }
+TAOS_KIOSK_SETTINGS="${TAOS_KIOSK_SETTINGS:-$(dirname "$SELF")/taos-kiosk-settings}"
+[ -x "$TAOS_KIOSK_SETTINGS" ] || TAOS_KIOSK_SETTINGS="$(command -v taos-kiosk-settings || true)"
+[ -n "$TAOS_KIOSK_SETTINGS" ] || { echo "taos-kiosk-keyboard: taos-kiosk-settings not found" >&2; exit 1; }
 
 # Alpine's /usr/sbin is a symlink to /usr/bin, Debian's is not: probe, do not
 # assume.
@@ -134,11 +134,11 @@ if [ "$RESTART" = 1 ]; then
     exit 0
 fi
 
-# The theme is looked up by taos-session only, so the rules exist once. Exit 3
+# The theme is looked up by taos-kiosk-settings only, so the rules exist once. Exit 3
 # means it fell back to the default (already warned on stderr).
-if RES="$("$TAOS_SESSION" resolve-theme)"; then :; else
+if RES="$("$TAOS_KIOSK_SETTINGS" resolve-theme)"; then :; else
     rc=$?
-    [ "$rc" = 3 ] || { echo "taos-kiosk-keyboard: no usable theme (taos-session resolve-theme exit $rc)" >&2; exit 1; }
+    [ "$rc" = 3 ] || { echo "taos-kiosk-keyboard: no usable theme (taos-kiosk-settings resolve-theme exit $rc)" >&2; exit 1; }
 fi
 VCSS="$(printf '%s\n' "$RES" | sed -n 2p)"
 MCSS="$(printf '%s\n' "$RES" | sed -n 3p)"

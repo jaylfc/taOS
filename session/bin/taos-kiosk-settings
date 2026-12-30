@@ -1,10 +1,10 @@
 #!/bin/sh
-# taos-session -- per-device session settings: the theme and the system keyboard.
+# taos-kiosk-settings -- per-device session settings: the theme and the system keyboard.
 #
-#   taos-session theme <theme-id> <dark|light>   apply a theme package
-#   taos-session keyboard <on|off>               opt the device in or out of the
+#   taos-kiosk-settings theme <theme-id> <dark|light>   apply a theme package
+#   taos-kiosk-settings keyboard <on|off>               opt the device in or out of the
 #                                                system on-screen keyboard
-#   taos-session resolve-theme [<id> <variant>]  print what would be applied
+#   taos-kiosk-settings resolve-theme [<id> <variant>]  print what would be applied
 #
 # resolve-theme is the ONE place a theme is looked up and validated; the
 # keyboard wrapper calls it instead of repeating the rules. It prints three
@@ -32,9 +32,9 @@ FB_VARIANT="dark"
 
 usage() {
     cat >&2 <<'USAGE'
-usage: taos-session theme <theme-id> <dark|light>
-       taos-session keyboard <on|off>
-       taos-session resolve-theme [<theme-id> <dark|light>]
+usage: taos-kiosk-settings theme <theme-id> <dark|light>
+       taos-kiosk-settings keyboard <on|off>
+       taos-kiosk-settings resolve-theme [<theme-id> <dark|light>]
 USAGE
     exit 2
 }
@@ -50,7 +50,7 @@ as_user() {
         # ("su: unrecognized option: restart", measured on the handset).
         su -s /bin/sh -- "$SESSION_USER" -c \
             'export XDG_RUNTIME_DIR="$1" DBUS_SESSION_BUS_ADDRESS="unix:path=$1/bus"; shift; exec "$@"' \
-            taos-session "$_rd" "$@"
+            taos-kiosk-settings "$_rd" "$@"
     else
         # Already the session user, possibly from outside the session (the
         # controller service has neither variable): point at the user's own bus.
@@ -139,10 +139,10 @@ resolve() {
     if try_theme "$1" "$2"; then
         R_ID=$1; R_VARIANT=$2
     else
-        echo "taos-session: theme '$1' ($2) not applied: $T_WHY; falling back to $FB_ID $FB_VARIANT" >&2
+        echo "taos-kiosk-settings: theme '$1' ($2) not applied: $T_WHY; falling back to $FB_ID $FB_VARIANT" >&2
         R_FELL=1
         try_theme "$FB_ID" "$FB_VARIANT" || {
-            echo "taos-session: fallback $FB_ID $FB_VARIANT is also unusable: $T_WHY" >&2
+            echo "taos-kiosk-settings: fallback $FB_ID $FB_VARIANT is also unusable: $T_WHY" >&2
             exit 1
         }
         R_ID=$FB_ID; R_VARIANT=$FB_VARIANT
@@ -177,19 +177,19 @@ cmd_theme() {
     # the rename run AS that user: a symlink planted there cannot redirect a
     # root write. Root never creates the dir. Values go in as arguments.
     if [ "$(id -u)" = 0 ]; then
-        as_user sh -c '[ -d "$1" ] && [ -w "$1" ]' taos-session "$STATE_DIR" 2>/dev/null || {
-            echo "taos-session: state dir $STATE_DIR is missing or not writable by $SESSION_USER" >&2
+        as_user sh -c '[ -d "$1" ] && [ -w "$1" ]' taos-kiosk-settings "$STATE_DIR" 2>/dev/null || {
+            echo "taos-kiosk-settings: state dir $STATE_DIR is missing or not writable by $SESSION_USER" >&2
             exit 1
         }
     else
         mkdir -p "$STATE_DIR"
     fi
     as_user sh -c 'umask 022; _t="$1/.theme.$$"; printf "%s %s\n" "$2" "$3" > "$_t" && mv -f "$_t" "$1/theme"' \
-        taos-session "$STATE_DIR" "$R_ID" "$R_VARIANT" || {
-        echo "taos-session: cannot write $STATE_DIR/theme" >&2
+        taos-kiosk-settings "$STATE_DIR" "$R_ID" "$R_VARIANT" || {
+        echo "taos-kiosk-settings: cannot write $STATE_DIR/theme" >&2
         exit 1
     }
-    echo "taos-session: theme $R_ID $R_VARIANT"
+    echo "taos-kiosk-settings: theme $R_ID $R_VARIANT"
     as_user gsettings set org.gnome.desktop.interface color-scheme "prefer-$R_VARIANT" 2>/dev/null || true
     # The keyboard reads its css only at start. Restart it only on a device
     # that opted in; a theme change must not switch a keyboard on.
@@ -197,7 +197,7 @@ cmd_theme() {
         # A recorded theme the keyboard is not showing is a half-applied
         # theme: say so and fail, never exit 0.
         as_user "$KEYBOARD_BIN" --restart || {
-            echo "taos-session: theme recorded but the keyboard restart FAILED; it still shows the previous theme" >&2
+            echo "taos-kiosk-settings: theme recorded but the keyboard restart FAILED; it still shows the previous theme" >&2
             exit 4
         }
     fi
@@ -210,7 +210,7 @@ set_keyboard_gsetting() {
     # inside the process that made it.
     _got="$(as_user gsettings get org.gnome.desktop.a11y.applications screen-keyboard-enabled 2>/dev/null || true)"
     if [ "$_got" != "$1" ]; then
-        echo "taos-session: screen-keyboard-enabled reads back '${_got:-nothing}', wanted '$1' for $SESSION_USER (no session bus?)" >&2
+        echo "taos-kiosk-settings: screen-keyboard-enabled reads back '${_got:-nothing}', wanted '$1' for $SESSION_USER (no session bus?)" >&2
         exit 1
     fi
 }
@@ -221,12 +221,12 @@ cmd_keyboard() {
     # the drop-in directory). Say so instead of dying on a bare mkdir or rm.
     _w="$DROPIN_DIR"
     [ -d "$_w" ] || _w="$(dirname "$DROPIN_DIR")"
-    [ -w "$_w" ] || { echo "taos-session: cannot write $DROPIN_DIR (keyboard on|off must run as root)" >&2; exit 1; }
+    [ -w "$_w" ] || { echo "taos-kiosk-settings: cannot write $DROPIN_DIR (keyboard on|off must run as root)" >&2; exit 1; }
     case "$1" in
         on)
             # Refuse before writing anything if the keyboard could not start.
             [ -x "$KEYBOARD_BIN" ] || {
-                echo "taos-session: keyboard wrapper $KEYBOARD_BIN is missing or not executable (run install-session.sh --keyboard)" >&2
+                echo "taos-kiosk-settings: keyboard wrapper $KEYBOARD_BIN is missing or not executable (run install-session.sh --keyboard)" >&2
                 exit 1
             }
             _have=""
@@ -234,19 +234,19 @@ cmd_keyboard() {
                 [ -x "$_d/squeekboard" ] && _have=1 && break
             done
             [ -n "$_have" ] || {
-                echo "taos-session: no squeekboard binary in: $BIN_DIRS (run install-session.sh --keyboard)" >&2
+                echo "taos-kiosk-settings: no squeekboard binary in: $BIN_DIRS (run install-session.sh --keyboard)" >&2
                 exit 1
             }
             set_keyboard_gsetting true
             mkdir -p "$DROPIN_DIR"
             printf 'exec_always /usr/local/bin/taos-kiosk-keyboard\n' > "$DROPIN.$$"
             mv -f "$DROPIN.$$" "$DROPIN"
-            echo "taos-session: keyboard on"
+            echo "taos-kiosk-settings: keyboard on"
             ;;
         off)
             rm -f "$DROPIN"
             set_keyboard_gsetting false
-            echo "taos-session: keyboard off"
+            echo "taos-kiosk-settings: keyboard off"
             ;;
         *) usage ;;
     esac
