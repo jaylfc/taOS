@@ -54,6 +54,45 @@ describe("mergeServerNotifications", () => {
     store.mergeServerNotifications([srv(1, 100, false)]);
     expect(useNotificationStore.getState().notifications[0].read).toBe(true);
   });
+  it("marks a read grouped server item unread again when revision changes", () => {
+    const store = useNotificationStore.getState();
+    store.mergeServerNotifications([{ ...srv(1, 100, false), data: { rev: 1 } }]);
+    store.markRead("srv-1");
+    expect(useNotificationStore.getState().notifications[0].read).toBe(true);
+
+    store.mergeServerNotifications([{ ...srv(1, 100, false), data: { rev: 2 } }]);
+    expect(useNotificationStore.getState().notifications[0].read).toBe(false);
+  });
+
+  it("keeps a read item read when an older revision arrives late", () => {
+    const store = useNotificationStore.getState();
+    store.mergeServerNotifications([{ ...srv(1, 100, false), data: { rev: 2 } }]);
+    store.markRead("srv-1");
+    store.mergeServerNotifications([{ ...srv(1, 100, false), data: { rev: 1 } }]);
+    expect(useNotificationStore.getState().notifications[0].read).toBe(true);
+  });
+
+  it.each(["dismiss", "archiveRead", "clearAll"] as const)("shows a newer version of a row put away with %s", (way) => {
+    const store = useNotificationStore.getState();
+    const id = { dismiss: 9101, archiveRead: 9102, clearAll: 9103 }[way]; // put-away ids outlive a test
+    const row = (rev: number) => ({ ...srv(id, 100), data: { rev } });
+    const shown = () => useNotificationStore.getState().notifications.filter((n) => !n.archived);
+    store.mergeServerNotifications([row(1)]);
+    store[way](`srv-${id}`);
+    store.mergeServerNotifications([row(1)]);
+    expect(shown()).toEqual([]);
+    store.mergeServerNotifications([row(2)]);
+    expect(shown()).toEqual([expect.objectContaining({ id: `srv-${id}`, read: false })]);
+    expect(useNotificationStore.getState().notifications).toHaveLength(1);
+  });
+
+  it("keeps local read when revision is unchanged", () => {
+    const store = useNotificationStore.getState();
+    store.mergeServerNotifications([{ ...srv(1, 100, false), data: { rev: 2 } }]);
+    store.markRead("srv-1");
+    store.mergeServerNotifications([{ ...srv(1, 100, false), data: { rev: 2 }, message: "same" } as any]);
+    expect(useNotificationStore.getState().notifications[0].read).toBe(true);
+  });
 
   it("keeps client-origin (notif-) items untouched", () => {
     const store = useNotificationStore.getState();

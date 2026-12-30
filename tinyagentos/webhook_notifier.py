@@ -8,6 +8,21 @@ import httpx
 logger = logging.getLogger(__name__)
 
 
+async def post_webhook_once(notifier, title: str, message: str, level: str = "info") -> None:
+    """Post one event to *notifier*, never raising (tsk-76z7rt).
+
+    The fire-once policy the NotificationStore exposes as ``post_webhook``. A
+    missing notifier or a webhook failure is logged and swallowed: the caller
+    (a committed task mutation) must not break on a webhook.
+    """
+    if not notifier:
+        return
+    try:
+        await notifier.notify(title, message, level)
+    except Exception as e:  # noqa: BLE001 - never break the caller
+        logger.warning("Webhook notification error: %s", e)
+
+
 def _escape_slack(text: str) -> str:
     for old, new in (("&", "&amp;"), ("<", "&lt;"), (">", "&gt;")):
         text = text.replace(old, new)

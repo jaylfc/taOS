@@ -133,6 +133,19 @@ describe("server-notifications", () => {
     });
   });
 
+
+  describe("targetToAction", () => {
+    it("routes project_task to the project board task", () => {
+      const row = {
+        id: 9, timestamp: 1, level: "info", title: "Task", message: "x", read: false,
+        source: "task.claimed",
+        data: { target: { kind: "project_task", project_id: "p1", task_id: "t1" } },
+      } as const;
+      const n = mapRow(row as any);
+      expect(n.action).toBe("projects");
+      expect(n.meta).toEqual({ projectId: "p1", tab: "board", taskId: "t1" });
+    });
+  });
   describe("mapRow action/meta wiring", () => {
     it("sets action and meta from the source mapping", async () => {
       fetchMock.mockResolvedValue({

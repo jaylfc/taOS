@@ -27,10 +27,10 @@ import type { PendingDecision } from "./shell/use-pending-decisions";
 import { CommunityView } from "./CommunityView";
 import { ProjectLists } from "./ProjectLists";
 
-export function ProjectWorkspace({ project, onChanged, initialTab, filePath, decisions = null }: { project: Project; onChanged: () => void; initialTab?: string; filePath?: string; decisions?: PendingDecision[] | null }) {
+export function ProjectWorkspace({ project, onChanged, initialTab, filePath, taskId, decisions = null }: { project: Project; onChanged: () => void; initialTab?: string; filePath?: string; taskId?: string; decisions?: PendingDecision[] | null }) {
   const isMobile = useIsMobile();
   const [tab, setTab] = useState<Tab>(() => (isTab(initialTab) ? initialTab : "workspace"));
-  const [openTaskId, setOpenTaskId] = useState<string | null>(() => readTaskParam());
+  const [openTaskId, setOpenTaskId] = useState<string | null>(() => taskId ?? readTaskParam());
   const [taskRev, setTaskRev] = useState(0);
   const [createSheetOpen, setCreateSheetOpen] = useState(false);
   const [activeElementId, setActiveElementId] = useState<string | null>(() => readElementParam());
@@ -49,7 +49,11 @@ export function ProjectWorkspace({ project, onChanged, initialTab, filePath, dec
   useEffect(() => {
     if (isTab(initialTab)) setTab(initialTab);
     if (filePath) setDeepFilePath(filePath);
-  }, [initialTab, filePath]);
+    if (taskId) {
+      setOpenTaskId(taskId);
+      setTab("board");
+    }
+  }, [initialTab, filePath, taskId]);
 
   const handleCreateTask = async ({ title }: { title: string }) => {
     await projectsApi.tasks.create(project.id, { title });
