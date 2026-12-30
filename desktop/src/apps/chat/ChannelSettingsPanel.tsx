@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   patchChannel, addChannelMember, removeChannelMember, muteAgent, unmuteAgent,
 } from "@/lib/channel-admin-api";
+import { useMenu } from "@/components/look";
 import {
   NOTIFICATION_LEVELS, setNotificationLevel, type NotificationLevel,
 } from "@/lib/chat-notification-api";
@@ -153,22 +154,20 @@ export function ChannelSettingsPanel({
         <section aria-label="Members" className="flex flex-col gap-2">
           <h3 className="text-xs uppercase tracking-wider text-shell-text-tertiary">Members</h3>
           <ul className="flex flex-col gap-1">
-            {members.map((m) => (
-              <li key={m} className="flex items-center justify-between px-2 py-1 rounded hover:bg-shell-surface-hover">
-                <span>@{m}</span>
-                {m !== "user" && (
-                  <button
-                    className="text-xs text-red-300 hover:text-red-200"
-                    onClick={async () => {
-                      try { await removeChannelMember(channel.id, m); onChanged(); }
-                      catch (e) { setErr(e instanceof Error ? e.message : "failed"); }
-                    }}
-                  >
-                    Remove
-                  </button>
-                )}
-              </li>
-            ))}
+            {members.map((m) => {
+              const isMuted = muted.includes(m);
+              return (
+                <MemberRow
+                  key={m}
+                  name={m}
+                  canManage={m !== "user"}
+                  muted={isMuted}
+                  onMute={async () => { try { await muteAgent(channel.id, m); onChanged(); } catch (e) { setErr(e instanceof Error ? e.message : "failed"); } }}
+                  onUnmute={async () => { try { await unmuteAgent(channel.id, m); onChanged(); } catch (e) { setErr(e instanceof Error ? e.message : "failed"); } }}
+                  onRemove={async () => { try { await removeChannelMember(channel.id, m); onChanged(); } catch (e) { setErr(e instanceof Error ? e.message : "failed"); } }}
+                />
+              );
+            })}
           </ul>
           {candidateAdds.length > 0 && (
             <AddDropdown
@@ -272,6 +271,40 @@ export function ChannelSettingsPanel({
         )}
       </div>
     </aside>
+  );
+}
+
+function MemberRow({
+  name, canManage, muted, onMute, onUnmute, onRemove,
+}: {
+  name: string;
+  canManage: boolean;
+  muted: boolean;
+  onMute: () => Promise<void>;
+  onUnmute: () => Promise<void>;
+  onRemove: () => Promise<void>;
+}) {
+  const menu = useMenu(() => [
+    { id: "mute", label: muted ? "Unmute in this channel" : "Mute in this channel", action: () => { void (muted ? onUnmute() : onMute()); } },
+    { id: "sep", label: "", separator: true },
+    { id: "remove", label: "Remove from channel", action: () => { void onRemove(); }, danger: true },
+  ]);
+  if (!canManage) return <li className="flex min-h-[44px] items-center px-2 py-1.5">@{name}</li>;
+  return (
+    <li className="rounded hover:bg-shell-surface-hover">
+      <button
+        type="button"
+        className="flex min-h-[44px] w-full items-center justify-between px-2 py-1.5 text-left"
+        {...menu.bind}
+        onClick={(e) => menu.openFrom(e.currentTarget)}
+        aria-label={`Member ${name}`}
+        aria-haspopup="menu"
+      >
+        <span>@{name}</span>
+        <span className="text-xs text-shell-text-tertiary">{muted ? "Muted" : "More"}</span>
+      </button>
+      {menu.node}
+    </li>
   );
 }
 

@@ -28,6 +28,7 @@ export interface LiveAgent {
   framework?: string;
   model?: string;
   status?: string;
+  guest?: boolean;
 }
 
 export interface ArchivedAgentEntry {

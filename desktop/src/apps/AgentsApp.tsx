@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { peekOpenAgent, subscribeOpenAgent, takeOpenAgent } from "@/lib/agent-handoff";
 import { ChevronLeft, Upload } from "lucide-react";
 import { PillButton, RoundButton, useCompact } from "@/components/look";
 import { AgentDetailPanel, type DetailTab } from "./agents/AgentDetailPanel";
@@ -52,6 +53,15 @@ export function AgentsApp({ windowId: _windowId }: { windowId: string }) {
     ask: act.askLifecycle,
     remove: act.askDelete,
   };
+
+  useEffect(() => {
+    const pending = peekOpenAgent();
+    if (pending) {
+      takeOpenAgent();
+      setView({ kind: "agent", name: pending.slug, tab: pending.tab ?? "overview" });
+    }
+    return subscribeOpenAgent((d) => setView({ kind: "agent", name: d.slug, tab: d.tab ?? "overview" }));
+  }, []);
 
   const closeWizard = (done: boolean | undefined, close: (open: boolean) => void) => {
     close(false);

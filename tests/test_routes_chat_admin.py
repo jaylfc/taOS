@@ -169,3 +169,71 @@ async def test_muted_add_agent(tmp_path):
         assert r.status_code == 200
         ch = await app.state.chat_channels.get_channel(ch_id)
         assert "tom" in ch["settings"]["muted"]
+
+@pytest.mark.asyncio
+async def test_non_admin_cannot_patch_or_mute(tmp_path):
+    app = _make_app(tmp_path)
+    await app.state.chat_channels.init()
+    await app.state.chat_messages.init()
+    app.state.auth.setup_user("admin", "Test Admin", "", "testpass")
+    code = app.state.auth.add_user_invite("bob", "admin")
+    rec = app.state.auth.complete_invite("bob", code, "Bob", "", "bobpass1")
+    token = app.state.auth.create_session(user_id=rec["id"], long_lived=True)
+    client = AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        cookies={"taos_session": token},
+        event_hooks=csrf_event_hooks(),
+    )
+    async with client:
+        ch_id = await _make_channel(app)
+        r = await client.patch(f"/api/chat/channels/{ch_id}", json={"archived": True})
+        assert r.status_code == 403
+        r = await client.post(f"/api/chat/channels/{ch_id}/muted", json={"action": "add", "slug": "tom"})
+        assert r.status_code == 403
+        r = await client.post(f"/api/chat/channels/{ch_id}/members", json={"action": "add", "slug": "tom"})
+        assert r.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_patch_archived_round_trip(tmp_path):
+    app, client = await _setup_client(tmp_path)
+    async with client:
+        ch_id = await _make_channel(app)
+        await app.state.chat_messages.send_message(
+            channel_id=ch_id, author_id="user", author_type="user",
+            content="hello", content_type="text",
+        )
+
+        r = await client.patch(f"/api/chat/channels/{ch_id}", json={"archived": True})
+        assert r.status_code == 200
+        assert r.json()["ok"] is True
+
+        listed = await client.get("/api/chat/channels?archived=false")
+        ids = [c["id"] for c in listed.json()["channels"]]
+        assert ch_id not in ids
+
+        listed = await client.get("/api/chat/channels?archived=true")
+        ids = [c["id"] for c in listed.json()["channels"]]
+        assert ch_id in ids
+
+        msgs = await client.get(f"/api/chat/channels/{ch_id}/messages")
+        assert msgs.status_code == 200
+        assert len(msgs.json()["messages"]) == 1
+        assert msgs.json()["messages"][0]["content"] == "hello"
+
+        r = await client.patch(f"/api/chat/channels/{ch_id}", json={"archived": False})
+        assert r.status_code == 200
+        listed = await client.get("/api/chat/channels?archived=false")
+        ids = [c["id"] for c in listed.json()["channels"]]
+        assert ch_id in ids
+
+
+@pytest.mark.asyncio
+async def test_patch_archived_rejects_non_bool(tmp_path):
+    app, client = await _setup_client(tmp_path)
+    async with client:
+        ch_id = await _make_channel(app)
+        r = await client.patch(f"/api/chat/channels/{ch_id}", json={"archived": "yes"})
+        assert r.status_code == 400
+        assert "archived" in r.json()["error"]

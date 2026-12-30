@@ -21,7 +21,8 @@ states follow the native parts (`Taos.Apps`). Import from `@/components/look`.
 | `Dialog` | `title`, `onClose` | `children`, `actions`, `busy`, `label`, `className` |
 
 `useMenu(items)` gives a thing one menu for right-click, the menu key and a long
-press: spread `bind`, render `node`. `useCompact(ref)` is true on a phone and in
+press: spread `bind`, render `node`; a visible "More" button calls `openFrom` with
+itself. `useCompact(ref)` is true on a phone and in
 a narrow window, where an app shows one page at a time.
 
 `avatarColor(id)` gives the steady colour name (`Tone`) for an id; the native
