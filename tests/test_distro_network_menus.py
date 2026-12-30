@@ -11,7 +11,7 @@ REPO = Path(__file__).resolve().parents[1]
 NATIVE = REPO / "native"
 FACES = [
     NATIVE / "shell/bar/qml/NetMenuBody.qml",
-    NATIVE / "shell/dock/qml/QuickSettings.qml",
+    *sorted((NATIVE / "shell/quicksettings/qml").glob("*.qml")),
     NATIVE / "apps/settings/qml/NetworkPage.qml",
     *sorted((NATIVE / "shell/bar/src").glob("nm*")),
     *sorted((NATIVE / "shell/bar/src").glob("network*")),

@@ -118,7 +118,9 @@ private slots:
         QDirIterator it(QStringLiteral(TAOS_SHELL_DIR), { QStringLiteral("*.conf") }, QDir::Files, QDirIterator::Subdirectories);
         while (it.hasNext()) {
             const QString p = it.next();
-            if (p.contains(QLatin1String("/sway/")) && !p.contains(QLatin1String("/tests/")) && !p.contains(QLatin1String("/build"))) files << p;
+            // Only the part below the shell folder counts: the source itself may lie under a folder named "build...".
+            const QString rel = p.mid(int(qstrlen(TAOS_SHELL_DIR)));
+            if (rel.contains(QLatin1String("/sway/")) && !rel.contains(QLatin1String("/tests/")) && !rel.contains(QLatin1String("/build"))) files << p;
         }
         QDirIterator it2(QStringLiteral(TAOS_SHELL_DIR "/../compositor/sway"), { QStringLiteral("*.conf") }, QDir::Files);
         while (it2.hasNext()) files << it2.next();

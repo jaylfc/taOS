@@ -23,7 +23,10 @@
 #include "nmclient.h"
 #include "pluginfaces.h"
 #include "pluginregistry.h"
+#include "brightness.h"
+#include "quickhost.h"
 #include "quicktools.h"
+#include "toastsettings.h"
 #include "swayrunner.h"
 #include "theme.h"
 #include "thememanager.h"
@@ -181,20 +184,27 @@ private slots:
         QVERIFY(lockBus.registerService(QStringLiteral("org.freedesktop.ScreenSaver")));
         QuickTools session(fakeCliBus, {}, [](const QString &) { return true; });
         ToastSettings notify(tmp.path() + QStringLiteral("/notifications.json"));
-        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Brightness", &brightness);
-        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Session", &session);
-        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Notify", &notify);
         QTRY_VERIFY(!session.locked());
+        QuickHost host;
+        host.setCloseMenu([&dock] { dock.closeMenu(); });
+        host.setRunCommand([&dock](const QString &p, const QStringList &a) { dock.runCommand(p, a); });
 
-        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);
-        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Themes", &themes);
+        for (const char *uri : {"Taos.Dock", "Taos.QuickSettings"}) {
+            qmlRegisterSingletonInstance(uri, 1, 0, "Theme", &theme);
+            qmlRegisterSingletonInstance(uri, 1, 0, "Themes", &themes);
+            qmlRegisterSingletonInstance(uri, 1, 0, "Network", &network);
+            qmlRegisterSingletonInstance(uri, 1, 0, "Wifi", &nm);
+            qmlRegisterSingletonInstance(uri, 1, 0, "Bluetooth", &bluez);
+            qmlRegisterSingletonInstance(uri, 1, 0, "Audio", &audio);
+            qmlRegisterSingletonInstance(uri, 1, 0, "Battery", &battery);
+            qmlRegisterSingletonInstance(uri, 1, 0, "Brightness", &brightness);
+            qmlRegisterSingletonInstance(uri, 1, 0, "Session", &session);
+            qmlRegisterSingletonInstance(uri, 1, 0, "Notify", &notify);
+            qmlRegisterSingletonInstance(uri, 1, 0, "Host", &host);
+        }
         qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", &dock);
         qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "DockSettings", dock.settings());
-        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Network", &network);
-        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Wifi", &nm);
-        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Bluetooth", &bluez);
-        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Audio", &audio);
-        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Battery", &battery);
+
         qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", &theme);
         qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Themes", &themes);
         qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Network", &network);
@@ -205,6 +215,7 @@ private slots:
         qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Display", &display);
         qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "MenuHost", &menuHost);
         qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Plugins", &plugins);
+        qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Brightness", &brightness);
 
         QQmlEngine engine;
         const QString shotsDir = qEnvironmentVariable("TAOS_G2_SHOTS_DIR");
@@ -217,7 +228,7 @@ private slots:
             v.setInitialProperties({{QStringLiteral("anchorX"), 640}, {QStringLiteral("anchorY"), 700},
                                     {QStringLiteral("edge"), QStringLiteral("bottom")}});
             v.resize(1280, 720);
-            v.setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_DOCK_QML_DIR "/QuickSettings.qml")));
+            v.setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_QUICKSETTINGS_QML_DIR "/QuickSettings.qml")));
             QVERIFY2(v.errors().isEmpty(), qPrintable(v.errors().isEmpty() ? QString() : v.errors().first().toString()));
             QQuickItem *root = v.rootObject();
             // Two cable ports share one tile that says how many; their own switches are on the network page.
@@ -405,7 +416,7 @@ private slots:
                 v.setInitialProperties({{QStringLiteral("anchorX"), 640}, {QStringLiteral("anchorY"), 700},
                                         {QStringLiteral("edge"), QStringLiteral("bottom")}});
                 v.resize(1280, 720);
-                v.setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_DOCK_QML_DIR "/QuickSettings.qml")));
+                v.setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_QUICKSETTINGS_QML_DIR "/QuickSettings.qml")));
                 v.show();
                 QTest::qWait(80);
                 v.grabWindow().save(shotsDir + QStringLiteral("/quicksettings-main-%1.png").arg(mode));

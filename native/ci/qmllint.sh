@@ -8,6 +8,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 QMLLINT=${QMLLINT:-qmllint}
 LOG=${1:-qmllint.log}
+command -v "$QMLLINT" >/dev/null || { echo "qmllint: $QMLLINT not found, nothing was checked" >&2; exit 1; }
 files=$(find apps shell qt -name '*.qml' -not -path '*/tests/*' -not -path '*/build*' | sort)
 # shellcheck disable=SC2086
 "$QMLLINT" -I qt/style -I apps/common/qml -I apps/activity/qml $files >"$LOG" 2>&1

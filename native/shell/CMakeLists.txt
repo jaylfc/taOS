@@ -42,6 +42,7 @@ add_subdirectory(display)
 add_subdirectory(plugins)
 add_subdirectory(pairing)
 add_subdirectory(bar)
+add_subdirectory(quicksettings)
 add_subdirectory(bluetooth)
 # The first taOS plugin, built here and shipped as a package the Store offers (never installed for everyone).
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../plugins/org.taos.airpods plugins-airpods)

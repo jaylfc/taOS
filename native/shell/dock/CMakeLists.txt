@@ -24,12 +24,11 @@ add_library(taosdock_core STATIC
     src/pillclient.cpp src/pillclient_rest.cpp src/pillclient.h
     src/dockmetrics.cpp src/dockmetrics_limits.cpp src/dockmetrics.h src/controllerrequest.h
     src/ailimits.cpp src/ailimits.h src/ailimits_pace.cpp src/ailimits_pace.h src/limitswarn.cpp src/limitswarn.h
-    src/quicktools.cpp src/quicktools.h
     src/windowpreviews.cpp src/windowpreviews.h src/windowpreviews_shot.cpp src/windowpreviews_shot.h
     src/agentspanel.cpp src/agentspanel.h src/limitspanel.cpp src/limitspanel.h src/panelgate.h
     ../common/session/desktopcreds.cpp ../common/session/desktopcreds.h)
 target_include_directories(taosdock_core PUBLIC src ../common/session)
-target_link_libraries(taosdock_core PUBLIC taos_common taos_usermodel taos_iconwatch taos_localstats taosdock_agents Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus Qt6::Quick Qt6::Qml)
+target_link_libraries(taosdock_core PUBLIC taos_common taos_usermodel taos_iconwatch taos_localstats taosdock_agents taosquicksettings_core Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus Qt6::Quick Qt6::Qml)
 target_compile_definitions(taosdock_core PUBLIC TAOS_DOCK_VERSION="${PROJECT_VERSION}")
 
 set(TAOS_DOCK_SHARED_BAR_QML
@@ -124,11 +123,9 @@ qt_add_resources(taos-dock dock_resources
         qml/PillSeek.qml
         qml/PillCode.qml
         qml/MetricFace.qml qml/RingGauge.qml qml/LimitsPanel.qml qml/LimitsCard.qml
-        qml/QuickSettings.qml
-        qml/QsTile.qml
-        qml/QsAction.qml
-        qml/QsGlyph.qml qml/QsFoot.qml qml/QsMain.qml
         qml/AgentsPanel.qml qml/AgentLine.qml qml/AgentsMenu.qml qml/AgentButton.qml)
+include(${CMAKE_CURRENT_SOURCE_DIR}/../quicksettings/QuickSettingsQml.cmake)
+taos_add_quicksettings_qml(taos-dock)
 qt_add_resources(taos-dock dock_bar_resources
     PREFIX /taos/bar
     BASE ${CMAKE_CURRENT_SOURCE_DIR}/../bar
@@ -232,7 +229,7 @@ qt_add_resources(test_dockstatusqml dockstatus_bar_resources
     FILES ${TAOS_DOCK_SHARED_BAR_QML})
 target_link_libraries(test_dockstatusqml PRIVATE taosdock_core taosbar_core taostoasts_core taosplugins_core Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)
 target_include_directories(test_dockstatusqml PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../bar/tests)
-target_compile_definitions(test_dockstatusqml PRIVATE TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_DBUS_DAEMON="dbus-daemon")
+target_compile_definitions(test_dockstatusqml PRIVATE TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_QUICKSETTINGS_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../quicksettings/qml" TAOS_DBUS_DAEMON="dbus-daemon")
 add_test(NAME test_dockstatusqml COMMAND test_dockstatusqml)
 set_tests_properties(test_dockstatusqml PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
 
@@ -244,16 +241,33 @@ qt_add_resources(test_quicksettings quicksettings_dock_resources PREFIX /taos/do
     qml/Tip.qml qml/MenuGlyph.qml qml/MenuPanel.qml qml/DockGlass.qml qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml
     qml/StatusFace.qml qml/PillFace.qml qml/PillRest.qml qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml
     qml/PillTransport.qml qml/PillTimerText.qml qml/PillTimerStatus.qml qml/PillCard.qml qml/PillSeek.qml qml/PillCode.qml
-    qml/MetricFace.qml qml/RingGauge.qml qml/LimitsPanel.qml qml/LimitsCard.qml qml/QuickSettings.qml qml/QsTile.qml qml/QsAction.qml qml/QsGlyph.qml qml/QsFoot.qml qml/QsMain.qml)
+    qml/MetricFace.qml qml/RingGauge.qml qml/LimitsPanel.qml qml/LimitsCard.qml)
+taos_add_quicksettings_qml(test_quicksettings)
 qt_add_resources(test_quicksettings quicksettings_bar_resources
     PREFIX /taos/bar
     BASE ${CMAKE_CURRENT_SOURCE_DIR}/../bar
     FILES ${TAOS_DOCK_SHARED_BAR_QML})
 target_link_libraries(test_quicksettings PRIVATE taosdock_core taosbar_core taostoasts_core taosplugins_core LayerShellQt::Interface Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)
 target_include_directories(test_quicksettings PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../bar/tests)
-target_compile_definitions(test_quicksettings PRIVATE TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_DBUS_DAEMON="dbus-daemon")
+target_compile_definitions(test_quicksettings PRIVATE TAOS_DOCK_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml" TAOS_QUICKSETTINGS_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../quicksettings/qml" TAOS_DBUS_DAEMON="dbus-daemon")
 add_test(NAME test_quicksettings COMMAND test_quicksettings)
 set_tests_properties(test_quicksettings PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C.UTF-8" TIMEOUT 200)
+
+# Standalone quick settings: not the dock, proves the module works on its own.
+qt_add_executable(test_quicksettings_standalone ../quicksettings/tests/test_quicksettings_standalone.cpp ../bar/src/menuhost.cpp ../bar/src/menuhost.h ../bar/tests/fakeaudio.h)
+taos_add_quicksettings_qml(test_quicksettings_standalone)
+qt_add_resources(test_quicksettings_standalone test_quicksettings_standalone_bar_resources
+    PREFIX /taos/bar
+    BASE ${CMAKE_CURRENT_SOURCE_DIR}/../bar
+    FILES ${TAOS_DOCK_SHARED_BAR_QML})
+target_link_libraries(test_quicksettings_standalone PRIVATE
+    taosquicksettings_core taosbar_core taostoasts_core taosplugins_core Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)
+target_include_directories(test_quicksettings_standalone PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../bar/tests)
+target_compile_definitions(test_quicksettings_standalone PRIVATE TAOS_DBUS_DAEMON="dbus-daemon")
+add_test(NAME test_quicksettings_standalone COMMAND test_quicksettings_standalone)
+set_tests_properties(test_quicksettings_standalone PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C.UTF-8" TIMEOUT 120)
 
 qt_add_executable(test_dockpill tests/test_dockpill.cpp src/dockmanager.cpp src/dockoverlay.cpp src/dockmanager.h src/dockcard.cpp src/dockcard.h ../bar/src/barmanager.cpp ../bar/src/barmanager.h ../bar/src/menuhost.cpp ../bar/src/menuhost.h ../toasts/src/toastmanager.cpp ../toasts/src/toastmanager.h)
 qt_add_resources(test_dockpill dockpill_dock_resources
@@ -264,10 +278,9 @@ qt_add_resources(test_dockpill dockpill_dock_resources
         qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml qml/StatusFace.qml qml/PillFace.qml qml/PillRest.qml
         qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml qml/PillTransport.qml
         qml/PillTimerText.qml qml/PillTimerStatus.qml qml/PillCard.qml qml/PillSeek.qml qml/PillCode.qml
-        qml/MetricFace.qml qml/RingGauge.qml qml/LimitsPanel.qml qml/LimitsCard.qml qml/QuickSettings.qml
-        qml/QsTile.qml qml/QsAction.qml
-        qml/QsGlyph.qml qml/QsFoot.qml qml/QsMain.qml
+        qml/MetricFace.qml qml/RingGauge.qml qml/LimitsPanel.qml qml/LimitsCard.qml
         qml/AgentsPanel.qml qml/AgentLine.qml qml/AgentsMenu.qml qml/AgentButton.qml)
+taos_add_quicksettings_qml(test_dockpill)
 qt_add_resources(test_dockpill dockpill_toasts_resources
     PREFIX /taos/toasts
     BASE ${CMAKE_CURRENT_SOURCE_DIR}/../toasts
@@ -311,10 +324,9 @@ qt_add_resources(test_dockcard dockcard_resources
         qml/ItemFace.qml qml/ZoneGlyph.qml qml/ClockFace.qml qml/StatusFace.qml qml/PillFace.qml qml/PillRest.qml
         qml/PillGlyph.qml qml/PillKey.qml qml/PillCover.qml qml/PillBars.qml qml/PillMedia.qml qml/PillTransport.qml
         qml/PillTimerText.qml qml/PillTimerStatus.qml qml/PillCard.qml qml/PillSeek.qml qml/PillCode.qml
-        qml/MetricFace.qml qml/RingGauge.qml qml/LimitsPanel.qml qml/LimitsCard.qml qml/QuickSettings.qml
-        qml/QsTile.qml qml/QsAction.qml
-        qml/QsGlyph.qml qml/QsFoot.qml qml/QsMain.qml
+        qml/MetricFace.qml qml/RingGauge.qml qml/LimitsPanel.qml qml/LimitsCard.qml
         qml/AgentsPanel.qml qml/AgentLine.qml qml/AgentsMenu.qml qml/AgentButton.qml)
+taos_add_quicksettings_qml(test_dockcard)
 target_link_libraries(test_dockcard PRIVATE taosdock_core taosbar_core taospilld_core taosplugins_core LayerShellQt::Interface Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)
 target_include_directories(test_dockcard PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../bar/tests ${CMAKE_CURRENT_SOURCE_DIR}/../pilld/tests)
 target_compile_definitions(test_dockcard PRIVATE TAOS_DOCK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" TAOS_DBUS_DAEMON="dbus-daemon")
