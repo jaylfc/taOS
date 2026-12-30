@@ -28,8 +28,7 @@ Browser Tab
     ├── App Windows
     │   ├── Platform Apps — Messages, Agents, Store, Files, Settings, ...
     │   ├── OS Apps — Calculator, Calendar, Contacts, Browser, Media Player, ...
-    │   ├── Streaming Apps — Blender, GIMP, Code Server (KasmVNC iframes)
-    │   └── Games — Chess vs Agent, Wordle, Crosswords, ...
+    │   └── Streaming Apps — Blender, GIMP, Code Server (KasmVNC iframes)
     └── System Services
         ├── VFS Client — file ops via FastAPI REST
         ├── Process Manager — open windows, app state, z-order
@@ -191,7 +190,6 @@ interface AppManifest {
 | `platform` | React component (lazy loaded) | Messages, Agents, Store, Settings |
 | `os` | React component wrapping vendored lib | Calculator, Calendar, Media Player |
 | `streaming` | iframe pointing to KasmVNC session | Blender, GIMP, Code Server |
-| `game` | React component with agent integration | Chess, Wordle, Crosswords |
 
 ### Lazy Loading
 
@@ -202,7 +200,6 @@ const apps: Record<string, () => Promise<{ default: React.ComponentType }>> = {
   messages: () => import('./apps/Messages'),
   agents: () => import('./apps/Agents'),
   calculator: () => import('./apps/Calculator'),
-  chess: () => import('./apps/Chess'),
   // ...
 };
 ```
@@ -250,35 +247,6 @@ Total OS app bundle: ~630KB gzipped.
 Desktop apps running in containers, streamed via KasmVNC. Each opens in a window as an iframe pointing to the KasmVNC session URL. The existing app streaming infrastructure handles container lifecycle, session management, and the agent chat sidebar.
 
 Blender, LibreOffice, GIMP, Krita, FreeCAD, Obsidian, Excalidraw, JupyterLab, Grafana, n8n, Code Server, Terminal.
-
-### Games (play against agents)
-
-Games where the user can choose an agent as an opponent. The agent uses its LLM to evaluate game state and pick moves.
-
-| Game | Library | Agent Integration |
-|---|---|---|
-| Chess | chess.js (BSD-2) + cm-chessboard (MIT) + js-chess-engine (MIT) | Agent receives FEN position, returns move via LLM. Can also use js-chess-engine as fallback AI. Agents can play each other in tournaments. |
-| Wordle | reactle fork (MIT) | Agent guesses words. User can challenge an agent to beat their score. |
-| Crosswords | crosswords-js (MIT) | Collaborative — user and agent solve together. |
-
-More games added over time. The pattern: game renders board state, sends it to agent via the existing message/adapter system, agent returns a move.
-
-**Agent game API:**
-```json
-// POST to agent adapter
-{
-  "type": "game_action",
-  "game": "chess",
-  "state": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1",
-  "legal_moves": ["e7e5", "d7d5", "g8f6"],
-  "prompt": "You are playing chess as black. The current position is shown in FEN notation. Pick your move from the legal moves list. Respond with just the move."
-}
-// Response
-{
-  "move": "e7e5",
-  "commentary": "Classical response, fighting for the centre."
-}
-```
 
 ## Launchpad
 
@@ -480,9 +448,8 @@ The htmx → React migration is the largest piece of work. Approach:
 1. **Shell first** — build the desktop shell (top bar, dock, window manager, launchpad) as a standalone SPA. Mount it at a new route (`/desktop`) alongside the existing htmx UI.
 2. **Platform apps one by one** — migrate each page (starting with Messages, Agents, Store) from htmx template to React component. Each migrated page opens as a desktop window.
 3. **OS apps** — add calculator, calendar, media player, etc. as new React components.
-4. **Games** — add chess, wordle, etc. with agent integration.
-5. **Cut over** — once all pages are migrated, make the desktop the default route (`/`). Remove htmx templates.
-6. **Streaming apps** — already iframe-based, just need window wrappers.
+4. **Cut over** — once all pages are migrated, make the desktop the default route (`/`). Remove htmx templates.
+5. **Streaming apps** — already iframe-based, just need window wrappers.
 
 During migration, both UIs coexist. The API layer doesn't change at any point.
 

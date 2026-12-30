@@ -19,16 +19,16 @@ describe("TextEditorApp", () => {
   it("creates a note and shows it in the sidebar (crypto.randomUUID available)", () => {
     render(<TextEditorApp windowId="w1" />);
 
-    fireEvent.click(screen.getByRole("button", { name: /create your first note/i }));
+    fireEvent.click(screen.getByRole("button", { name: /create your first text/i }));
 
     // The new note becomes the active/selected entry, with a delete affordance
     // in the sidebar keyed to its (unique) title.
-    expect(screen.getByRole("button", { name: "Delete New Note" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete New Text" })).toBeInTheDocument();
 
     // Persisted to localStorage so it survives a reload.
     const stored = JSON.parse(localStorage.getItem("tinyagentos-notes") ?? "[]");
     expect(stored).toHaveLength(1);
-    expect(stored[0].content).toContain("New Note");
+    expect(stored[0].content).toContain("New Text");
   });
 
   it("still creates a note when crypto.randomUUID is unavailable (insecure-context regression, #1584)", () => {
@@ -45,9 +45,9 @@ describe("TextEditorApp", () => {
     try {
       render(<TextEditorApp windowId="w1" />);
 
-      fireEvent.click(screen.getByRole("button", { name: /create your first note/i }));
+      fireEvent.click(screen.getByRole("button", { name: /create your first text/i }));
 
-      expect(screen.getAllByText("New Note").length).toBeGreaterThan(0);
+      expect(screen.getAllByText("New Text").length).toBeGreaterThan(0);
       const stored = JSON.parse(localStorage.getItem("tinyagentos-notes") ?? "[]");
       expect(stored).toHaveLength(1);
       expect(typeof stored[0].id).toBe("string");
@@ -68,7 +68,7 @@ describe("TextEditorApp", () => {
 
     try {
       const { container } = render(<TextEditorApp windowId="w1" />);
-      fireEvent.click(screen.getByRole("button", { name: /create your first note/i }));
+      fireEvent.click(screen.getByRole("button", { name: /create your first text/i }));
 
       const cmEditorBefore = container.querySelector(".cm-editor");
       expect(cmEditorBefore).toBeTruthy();

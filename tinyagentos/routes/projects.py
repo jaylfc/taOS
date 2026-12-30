@@ -18,12 +18,7 @@ from tinyagentos.agent_token_auth import (
     check_agent_scope_for_project,
 )
 from tinyagentos.auth_context import CurrentUser, current_user, require_owner_or_admin
-from tinyagentos.notification_labels import (
-    actor_label,
-    project_audience,
-    project_label,
-    task_label,
-)
+from tinyagentos.projects.card_rules import overrides_card_holder, refuse_reopen
 from tinyagentos.projects.element_store import _SLUG_RE
 from tinyagentos.projects.folders import (
     ensure_element_folder,
@@ -803,47 +798,6 @@ async def _authorize_session_only(
     return (user.user_id, False, project_or_err)
 
 
-async def _task_event_message(
-    request: Request, task: dict, task_id: str, verb: str, actor_id: "str | None"
-) -> str:
-    """Notification text for a task lifecycle event, by name rather than id:
-    '"Fix login" closed by Jay on taOS' (tsk-i7ghpa)."""
-    state = request.app.state
-    actor = await actor_label(state, actor_id)
-    project = await project_label(state, task.get("project_id"))
-    return f"{task_label(task, task_id)} {verb} by {actor} on {project}"
-
-
-async def _notify_task_event(
-    request: Request,
-    event_type: str,
-    title: str,
-    task: dict,
-    task_id: str,
-    verb: str,
-    actor_id: "str | None",
-) -> None:
-    """Send a task lifecycle notification to the project's owner and admins.
-
-    The text names the task and project, so it is addressed per user rather
-    than broadcast to every user of the instance (tsk-g7w4yu)."""
-    notifs = getattr(request.app.state, "notifications", None)
-    if notifs is None:
-        return
-    message = await _task_event_message(request, task, task_id, verb, actor_id)
-    audience = await project_audience(request.app.state, task.get("project_id"))
-    for i, user_id in enumerate(audience):
-        # The task change is already committed: a failed write for one
-        # recipient must neither fail the request nor skip the others. Only
-        # the first row posts to webhooks, so a webhook sees the event once.
-        try:
-            await notifs.emit_event(
-                event_type, title, message, user_id=user_id, webhook=i == 0
-            )
-        except Exception:
-            logger.warning("task notification to %s failed", user_id, exc_info=True)
-
-
 def _resolve_actor(
     is_agent: bool, actor_id: str, body_actor: "str | None"
 ) -> "str | None | JSONResponse":
@@ -1285,9 +1239,6 @@ async def claim_task(
         return JSONResponse({"error": "already claimed"}, status_code=409)
     _beads_mark_dirty(request, project_id)
     await pstore.log_activity(project_id, claimer_id, "task.claimed", {"task_id": task_id})
-    await _notify_task_event(
-        request, "task.claimed", "Task claimed", existing, task_id, "claimed", claimer_id
-    )
     return await store.get_task(task_id)
 
 
@@ -1448,16 +1399,8 @@ async def close_task(
     existing = await store.get_task(task_id)
     if existing is None or existing["project_id"] != project_id:
         return JSONResponse({"error": "not found"}, status_code=404)
-    # Ownership-guard bypass: a card claimed by one agent may still be closed
-    # by the project lead (lead_member_id), the project owner (user_id), or a
-    # session admin.  The lead is typically an AGENT registry id, so an
-    # admin/owner session caller (a USER id) can never equal it -- widen the
-    # bypass to cover all three (issue #2191).
-    force = (
-        project.get("lead_member_id") == actor_id
-        or project.get("user_id") == actor_id
-        or bool(getattr(request.state, "is_admin", False))
-    )
+    # A card claimed by one agent may still be closed by the lead or the owner.
+    force = overrides_card_holder(request, project, actor_id)
     if not force and not existing.get("claimed_by") and existing.get("created_by") != closed_by:
         return JSONResponse(
             {"error": "only the card's author, the project lead, owner or an admin may close an unclaimed card"},
@@ -1470,9 +1413,6 @@ async def close_task(
         return JSONResponse({"error": "cannot close"}, status_code=409)
     _beads_mark_dirty(request, project_id)
     await pstore.log_activity(project_id, closed_by, "task.closed", {"task_id": task_id})
-    await _notify_task_event(
-        request, "task.closed", "Task closed", existing, task_id, "closed", closed_by
-    )
     task = await store.get_task(task_id)
     qmd = getattr(request.app.state, "qmd_client", None)
     if qmd is not None and task is not None:
@@ -1497,7 +1437,7 @@ async def reopen_task(
     auth = await _authorize_task_actor(request, pstore, project_id)
     if isinstance(auth, JSONResponse):
         return auth
-    actor_id, is_agent, _project = auth
+    actor_id, is_agent, project = auth
     body_actor = payload.reopened_by if payload and payload.reopened_by else None
     resolved = _resolve_actor(is_agent, actor_id, body_actor)
     if isinstance(resolved, JSONResponse):
@@ -1507,17 +1447,14 @@ async def reopen_task(
     existing = await store.get_task(task_id)
     if existing is None or existing["project_id"] != project_id:
         return JSONResponse({"error": "not found"}, status_code=404)
+    refusal = refuse_reopen(request, project, existing, actor_id, actor)
+    if refusal is not None:
+        return refusal
     ok = await store.reopen_task(task_id, reopened_by=actor)
     if not ok:
         return JSONResponse({"error": "task is not closed"}, status_code=409)
     _beads_mark_dirty(request, project_id)
     await pstore.log_activity(project_id, actor, "task.reopened", {"task_id": task_id})
-    # Name the session user, not the "user" placeholder, when the body gave
-    # no reopened_by.
-    await _notify_task_event(
-        request, "task.reopened", "Task reopened", existing, task_id, "reopened",
-        resolved or actor_id,
-    )
     return await store.get_task(task_id)
 
 
@@ -1549,10 +1486,6 @@ async def unquarantine_task(
         return JSONResponse({"error": "task is not quarantined"}, status_code=409)
     _beads_mark_dirty(request, project_id)
     await pstore.log_activity(project_id, actor_id, "task.unquarantined", {"task_id": task_id})
-    await _notify_task_event(
-        request, "task.unquarantined", "Task unquarantined", existing, task_id,
-        "unquarantined", actor_id,
-    )
     return await store.get_task(task_id)
 
 

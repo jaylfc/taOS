@@ -106,6 +106,16 @@ class TestTasksPage:
         assert resp.status_code == 200
         assert resp.json()["tasks_created"] > 0
 
+    async def test_a_preset_counts_in_the_zone_of_the_person(self, client):
+        preset_id = (await client.get("/api/tasks/presets")).json()[0]["id"]
+        url = f"/api/tasks/presets/{preset_id}/apply"
+        bad = await client.post(url, json={"agent_name": "mira", "timezone": "Mars/Base"})
+        assert bad.status_code == 400
+        assert (await client.get("/api/tasks")).json() == []
+        await client.post(url, json={"agent_name": "mira", "timezone": "Europe/London"})
+        zones = {t["timezone"] for t in (await client.get("/api/tasks")).json()}
+        assert zones == {"Europe/London"}
+
     async def test_apply_preset_missing_agent(self, client):
         resp = await client.get("/api/tasks/presets")
         presets = resp.json()
@@ -114,3 +124,13 @@ class TestTasksPage:
             "agent_name": "",
         })
         assert resp.status_code == 400
+
+    async def test_the_agent_of_a_routine_can_be_taken_out(self, client):
+        made = (await client.post("/api/tasks", json={
+            "name": "Job", "schedule": "0 * * * *", "command": "create_backup", "agent_name": "mira",
+        })).json()["id"]
+        await client.put(f"/api/tasks/{made}", json={"name": "Renamed"})
+        assert (await client.get(f"/api/tasks/{made}")).json()["agent_name"] == "mira"
+        assert (await client.put(f"/api/tasks/{made}", json={"agent_name": None})).status_code == 200
+        task = (await client.get(f"/api/tasks/{made}")).json()
+        assert task["agent_name"] is None and task["name"] == "Renamed"

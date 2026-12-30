@@ -12,6 +12,8 @@ RESTORE_NAME = "restore_name"
 # On a live agent: its restore is saved, but the archive marks of its container
 # are not off yet. Holds the archive id and the autostart setting to put back.
 RESTORE_UNFINISHED = "restore_unfinished"
+# On a live agent whose Remove did not finish: how it was before the first try.
+REMOVE_PENDING = "remove_pending"
 
 
 def holds_container(entry: dict) -> bool:

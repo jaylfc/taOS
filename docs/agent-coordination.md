@@ -279,7 +279,10 @@ archives the container, by snapshot or, where the install refuses snapshots, by
 keeping the stopped container. `503` means incus did not answer and nothing
 changed. An agent left as `failed` with "Removing did not finish" is removed by
 calling the same route again. The internal name of a removed agent stays taken
-until it is purged. Details: `docs/runbooks/agent-archive-restore.md`.
+until it is purged. A restored agent is `running` once its container started
+and its services have their new credentials; until then it is `stopped`, and
+Start tries again. A restore that was cut off is finished by the next start of taOS. Details:
+`docs/runbooks/agent-archive-restore.md`.
 
 **Agent reads are owner-only and never carry `llm_key`.** `GET /api/agents/{name}`,
 `/export`, `/logs`, `/budget` and `/deploy-status` (`tinyagentos/routes/agents.py`)
@@ -1164,6 +1167,9 @@ The registry-JWT surface, by scope:
   `POST .../tasks/{id}/(claim|release|close|reopen|status-line|to-check|send-back)`, and
   `GET /api/projects/tasks/{id}/context`. This is read + lifecycle + comments
   only. Granting project_tasks also makes the agent a project member.
+  `close` and `reopen` follow one rule (`tinyagentos/projects/card_rules.py`):
+  the agent holding the card (a closed card keeps its holder), the author of a
+  card nobody holds, the project lead, the owner or an administrator.
   `POST .../tasks/{id}/claimable` is also reachable, but LEAD-only: the
   route (`_authorize_project_lead`) refuses a plain project_tasks worker.
   It adds/removes the `claimable` label in place, preserving all other labels,
@@ -1546,9 +1552,17 @@ never trusted as a grant target.
 Because its text names the requested project, that notification (and the one an
 invite redeem raises in manual mode) is added once per admin user, never as a
 broadcast row every user reads; only an admin can approve it. Task lifecycle
-notifications (`task.claimed`, `task.closed`, `task.reopened`,
-`task.unquarantined`) name the task and project the same way, so they go only to
-the project's owner and each admin.
+notifications name the task and project the same way, but only `task.claimed`
+and `task.closed` notify, and only when an agent did it: a hand actor (an owner
+acting by hand) gets the webhook but no bell row, because what the owner does by
+hand must never notify the owner. Several claims, or several closes, on one project
+within a minute collapse into one entry ("2 tasks closed in <project>"). A claim and a
+close on one project in the same minute make two entries. The rows go only
+to the project's audience -- the owner and each admin -- never a broadcast;
+every audience member who has not muted the event gets their own row (while it is
+muted, a row that is there already does not count up either), and the configured
+webhooks get one post per event for every actor, mute or not. The one exception is a GitHub sync: the
+tasks it closes or claims send neither rows nor webhooks.
 
 Notifications about one person's agent or permission carry that person's
 `user_id`, never a broadcast row. A rename, a failed deploy or import, a
@@ -1995,7 +2009,7 @@ covers:
 - `POST /api/projects/{slug}/files/upload` — scope `files:upload`
 - `POST /api/chat/messages` — scope `chat:send`
 - `POST /api/device/v1/voice`, `POST /api/device/v1/voice/tts` — scope `voice:stt` / `voice:tts`
-- `GET /api/device/v1/state` — scope `agents:read` (owner-filtered agent list: deployed agents, plus outside agents that posted on the bus in the last 7 days; post on the bus to stay listed)
+- `GET /api/device/v1/state` — scope `agents:read` (agents of the device's own person, by registry owner; agents nobody owns only on an administrator's device; the same rule for events and avatars, `tinyagentos/device_visibility.py`; plus outside agents of that person that posted on the bus in the last 7 days; post on the bus to stay listed)
 - `GET /api/device/v1/activity` -- scope `agents:read` (who turned to whom between the owner's own agents, the A2A bus and memory: names and times, never a text; models only with `activity:read`; see docs/routes.d/16-device-v1.md)
 - `GET /api/device/v1/coding-sessions` -- scope `sessions:read`, which no platform holds by default; the signed-in owner switches it with `PUT /api/devices/{device_id}/sessions-read`
 - `GET|PUT /api/devices/{device_id}/rights` -- signed-in owner only; what a paired device may do, one right per change. No agent or device can call it. `device_rights` on a pairing approval is likewise honoured only from that signed-in person
@@ -2399,18 +2413,42 @@ notification and a Decision record (type `approve_deny`) are raised to the
 target user so the desktop consent actions can approve or deny:
 
 - `POST /api/shares {resource_type, resource_id, to_username, permission}` --
-  share a resource with another user by username. Resolves the target via
-  AuthManager; self-share is rejected (400). Duplicate shares (same owner,
-  resource, target, permission) are idempotent.
+  share a resource with another user by username. Only its owner or an
+  administrator may (403 otherwise, also for an agent token), and only kinds
+  with a known owner, `agent` and `project` (400 otherwise;
+  `tinyagentos/share_ownership.py`). Resolves the target via AuthManager;
+  self-share is rejected (400). Duplicate shares (same owner, resource, target,
+  permission) are idempotent.
 - `GET /api/shares?direction=out|in` -- list shares. `out` (default) returns
   shares the user owns; `in` returns shares where the user is the target.
 - `POST /api/shares/{id}/accept` -- accept a pending share (target user only).
-  Once accepted, the module-level helper `user_can_access()` returns True for
-  that resource.
+  Once accepted, `user_can_access()` returns True for that resource for as long
+  as the sender still owns it or is an administrator; this is checked on every
+  use. A share whose sender may not share the resource cannot be accepted (403).
 - `POST /api/shares/{id}/deny` -- deny a pending share (target user only).
   The share row is preserved with `status=denied` for audit.
 - `DELETE /api/shares/{id}` -- revoke a share. Owner or admin only
   (requires `require_owner_or_admin` against the share's `owner_user_id`).
+
+### Shared folders (/api/shared-folders)
+
+Route module `tinyagentos/routes/shared_folders.py`. A folder belongs to the
+person who made it (`owner_type: user`). A folder the caller has no rights on is
+404, like one that does not exist.
+
+- The owner and administrators: everything.
+- An agent token: what its own agent was given, `read` (list files) or
+  `readwrite` (also upload). A folder it makes belongs to its owner, and it gets
+  access itself; it cannot delete folders or give access.
+- Another person: what their own agents were given.
+- `POST /api/shared-folders/{id}/access {agent_name, permission}` and the
+  `agents` of a new folder need control of the folder and of each agent.
+  `DELETE /api/shared-folders/{id}/access/{agent_name}` takes access away
+  (`taosctl shared_folders revoke`).
+- Folders made before owners were recorded (`owner_type: global`) are under an
+  administrator's control; agents that had access keep it.
+  `PUT /api/shared-folders/{id}/owner {username}` (administrators only,
+  `taosctl shared_folders set-owner`) records whose a folder is.
 
 ### Sharing grants (/api/sharing/grants)
 
@@ -3185,6 +3223,101 @@ controller's environment at spawn time (never replacing it — replacing `PATH`
 would break an `npx`/`uvx` launch command). Credentials belong in the secrets
 store, not in a registry manifest.
 
+## Store service app network exposure (`/api/apps/{id}/network`, admin-only)
+
+Route module `tinyagentos/routes/app_network.py` (mounted through
+`routes/apps.py`); logic in `tinyagentos/installers/port_exposure.py`,
+`lxc_exposure.py` and `exposure_migration.py`.
+
+- Store service apps publish their host port on **127.0.0.1** and are opened
+  through the signed-in proxy `/apps/{id}/`. A local LXC service app's incus
+  proxy device listens on `tcp:127.0.0.1:<port>`. An LXC app placed on another
+  cluster host still listens on every interface of that host, because the
+  controller reaches it over the network.
+- `GET /api/apps/{id}/network` -- `{"app_id", "lan", "bind"}`.
+- `PUT /api/apps/{id}/network` -- body `{"lan": true|false}`. Opens the app's
+  raw port to every interface, or closes it again. An open port is reachable
+  WITHOUT the taOS sign-in. The choice is never taken from a manifest or an
+  install request. A browser sends its cookies to every port of a host, so an
+  app that is opened directly (its raw port on the network, or on `127.0.0.1`
+  in a browser on the controller itself) receives the taOS sign-in of whoever
+  visits it. taOS cannot prevent that: only do this with an app you trust.
+  Docker apps: stored in `<apps_dir>/<id>/.taos-network.json`,
+  and a running app is recreated (same port, volumes kept). Local LXC apps:
+  stored on the container as `user.taos-lan`, and the proxy device's listen
+  address is changed in place. Uninstalling removes the choice. `404` for
+  anything else.
+- Admin session or the host local token; a member gets `403`.
+- On every start the controller brings existing installs in line. Compose
+  files are rewritten with the same host ports. A running container whose
+  live published address differs from the choice is recreated with
+  `up -d --pull never` (no image upgrade); a stopped app stays stopped.
+  Apps whose state cannot be read (Docker or Incus not up yet), or whose containers
+  exist but have not started, are retried with backoff. `PUT` on a stopped
+  app answers `applies_on_next_start: true`. Local LXC proxy devices move to the chosen address. Each change
+  is logged per app. An app counts as moved only when its containers were read
+  again and none publishes the old address. A paused app is not started, so it
+  is reported as not moved. What still fails after the last retry is one
+  notification to the owner, replaced or removed at the next start.
+
+## Store app proxy (`/apps/{id}/`, signed-in)
+
+Route modules `tinyagentos/routes/service_proxy.py` (HTTP),
+`service_proxy_ws.py` (WebSocket), `service_proxy_rewrite.py` (what is changed)
+and `service_proxy_html.py` (reads the page once, start to end); middleware
+`tinyagentos/middleware/app_referer_route.py`.
+
+- Apps are written for the root of their own origin. The proxy tells the app
+  its prefix (`X-Forwarded-Prefix` and `X-Script-Name: /apps/{id}`) and moves
+  every root-relative URL it can see under the prefix: HTML attributes
+  (`href`, `src`, `action`, `srcset`, ...), CSS `url()`, meta refresh,
+  `Location` and `Set-Cookie` `Path` (a cookie `Domain` is removed). Script
+  text is not touched. Rewrites are idempotent. HTML and CSS bodies up to
+  8 MB are rewritten, never a download (`Content-Disposition: attachment`);
+  everything else streams unchanged in its own `Content-Encoding`. An app
+  that stalls in the middle of such a body is answered `504`, one that breaks
+  off `502`.
+- A URL the app's JavaScript builds (`fetch("/api/x")`) reaches the
+  controller root. App pages are served with `Referrer-Policy: same-origin`,
+  so such a request names its app page in `Referer` and is answered `307` to
+  `/apps/{id}/<path>` (method and body kept). Never for `/auth/...`,
+  service-worker script fetches or a foreign Referer. It is a redirect, not an
+  in-place proxy, so the next hop is signed-in.
+- A write signed in by the cookie needs a same-origin request instead of the
+  `X-CSRF-Token` header, which an app's own forms cannot send
+  (`tinyagentos/origin_check.py`). Where the browser sends `Sec-Fetch-Site` it
+  decides: only `same-origin` and `none` (started by the person: typed
+  address, bookmark) pass. Otherwise `Origin` must name the host that was
+  addressed (`Host`, or `X-Forwarded-Host` from a reverse proxy; the port
+  counts). A write with neither header is refused. Bearer clients are not
+  affected. The app sees `Origin`/`Referer` of its own upstream address when
+  they were ours, on every method; a foreign one is passed on as it is. taOS
+  cookies never reach an app and an app cannot set them: every cookie taOS
+  sets is listed in `tinyagentos/issued_cookies.py`, the one scrub all proxies
+  use, and a test fails when a new one is missing there. Bearer tokens never
+  reach the app; HTTP Basic credentials (the app's own sign-in) do.
+  The upstream client keeps no cookies between requests (the same client,
+  `tinyagentos/proxy_http_client.py`, serves the `/shortcut/` agent-dashboard
+  proxy and the user-app container proxy).
+- An app response without its own CSP gets `frame-ancestors 'self'` instead
+  of the desktop's policy (which would block the app's inline scripts).
+- WebSocket at any path under `/apps/{id}/`: valid `taos_session` (User-Agent
+  bound) and an Origin of this controller by the rule above, checked before
+  accepting and before the app is dialled; close code `1008` otherwise. Subprotocols pass
+  through. Limit: a socket URL built from the site root (`/socket.io/`)
+  cannot be routed back (a handshake has no Referer and follows no redirect).
+
+## Which page may open a taOS WebSocket
+
+`/ws/chat`, `/ws/chat/{agent}`, `/ws/canvas/{id}`, `/shortcut/terminal/...` and
+`/shortcut/dashboard/.../ws/...` accept a cookie, and a browser attaches it for
+a page on another port of the same host too. They follow the origin rule of
+the app proxy (`tinyagentos/ws_session.py`) and close with `1008` before
+accepting. A handshake with neither `Origin` nor `Sec-Fetch-Site` comes from a
+program, not a browser, and needs only its cookie. `/ws/terminal` refuses it
+unless a Bearer token is sent. A reverse proxy must keep `Host` or send
+`X-Forwarded-Host`: Chromium sends no `Sec-Fetch-Site` on a handshake.
+
 ## Config save and restore (`/api/config`, session-only)
 
 Route module `tinyagentos/routes/settings.py`. Owner routes behind the session
@@ -3193,8 +3326,28 @@ cookie plus the CSRF double-submit on writes; no registry scope reaches them.
 - `GET /api/config` -- `{"yaml": "<serialised AppConfig>"}`.
 - `PUT /api/config` -- body `{"yaml": "..."}`, optional `?validate_only=true` to
   check without saving. Answers `400` with `details` when validation fails.
+- `POST /api/backup` -- downloads a tar.gz of `config.yaml`, `installed.json`,
+  `hardware.json` and the app catalogue. The `config.yaml` inside has every
+  secret replaced with `[REDACTED]`. Which key names hold a secret is decided
+  in `tinyagentos/secret_names.py` (`api_key`, `api_keys`, `token`, `password`
+  ..., every `env` value but locale, timezone and terminal names, headers,
+  webhook addresses); secrets inside text in `tinyagentos/secret_scrub.py`
+  (sign-in part and query values of an address, `--token X`, `-e NAME=X`,
+  `-H "X-Key: X"`, `name: value`, known key shapes). Both hide too much rather
+  than too little. `GET /api/settings/export` uses the same two modules:
+  a new rule goes there, never into one of the two files alone.
 - `POST /api/restore` -- multipart `file`, restores a backup tarball into the
-  data dir. **The path is `/api/restore`, NOT `/api/settings/restore`**, even
+  data dir. Where the backup's `config.yaml` holds `[REDACTED]`, this
+  machine's own value is put back only when the entry's name AND its address
+  (scheme, host, port, path, and what else says where it points: proxy, type,
+  command) are unchanged (`tinyagentos/backup_restore.py`). Otherwise a
+  changed file could have a stored key sent to another server. An entry that
+  does not pass comes back without its secret: `secrets_to_reenter` lists the
+  paths, `entries_to_check` the entries with a `reason`
+  (`not_on_this_machine`, `address_changed`, `entry_changed`), and `message`
+  says it in words. An agent whose container address changed since the backup
+  counts as changed. Older backups carrying real values restore unchanged.
+  **The path is `/api/restore`, NOT `/api/settings/restore`**, even
   though the handler sits in `routes/settings.py` beside the `/api/settings/*`
   routes. The upload is capped at 64 MB and the tarball goes
   through `tinyagentos/safe_archive.py`: over the shared bomb caps (256 MB
@@ -4590,7 +4743,7 @@ other. A person can read an agent they own by opting in with
 
 Link management (`/api/settings/device-link/*`) is a person-only surface: it needs a signed-in owner session. Per-agent local tokens, the host local token, registry tokens and device bearers get 403 on every route, so an agent has no path to create, enable, repoint or remove a link. Details, the link-bundle flow and the wire routes are in [docs/device-link.md](device-link.md).
 
-Answering a mirrored decision from another linked device is a per-link opt-in (`answer_enabled`, off by default) and only a signed-in owner session on the answering device can send it; the answering controller supplies its own lock state, so agents have no path to approve a gate over a link. Session-only cards (`memory_store_convert`) are refused. See [docs/device-link.md](device-link.md).
+Answering a mirrored decision from another linked device is a per-link opt-in (`answer_enabled`, off by default) and only a signed-in owner session on the answering device can send it; the answering controller supplies its own lock state, so agents have no path to approve a gate over a link. Session-only cards (`memory_store_convert`, `device_pairing`) are refused. See [docs/device-link.md](device-link.md).
 
 A successful sign-in at an unlocked screen counts as the fresh unlock that answering over a device link requires (60 seconds).
 
@@ -4968,6 +5121,8 @@ there cannot run.
   (400). `PUT` also changes `agent_name` and answers 404 for an unknown id.
   Changing the schedule, time zone, or the on switch recomputes the next run
   in the same write.
+- `PUT /api/tasks/{id}` changes only the fields it is sent. `"agent_name": null`
+  (or empty) takes the agent out; leaving the field away keeps the agent.
 - `POST /api/tasks/{id}/run` runs the routine now, once, also when it is
   disabled; the schedule does not move and the result is recorded. A routine
   that cannot run is refused (400) and never marked as run. A routine has one
@@ -4985,7 +5140,8 @@ there cannot run.
   default UTC), and the next due instant is computed in that zone, so a
   routine stays right across both changes of the clock.
 - Presets (`GET /api/tasks/presets`, `POST /api/tasks/presets/{id}/apply`)
-  offer only commands that can run. Applying one twice for one agent changes
+  offer only commands that can run. The apply body takes `agent_name` and an
+  optional `timezone` its times count in (default UTC). Applying one twice for one agent changes
   nothing the second time and says so (`already_applied`); applying one skips
   tasks that cannot run and says so (`skipped_cannot_run`). On an existing
   install a default preset is replaced only while the stored tasks are
@@ -5003,3 +5159,22 @@ missed while taOS was off still runs once, and only once. Rows from an older
 version get their `next_run` recomputed once at the upgrade open; a row whose
 schedule is broken keeps `next_run` NULL and the tick skips it, so it can
 still be changed or switched off.
+
+## Person and administrator routes
+
+Some routes act for the whole install or decide on a person's behalf.
+
+- `POST /api/channel-hub/connect` and `/disconnect`: the owner of that agent, an administrator, or the agent's own local token.
+- On a single-password install the signed-in owner counts as administrator on the bot, app, taOS Agent and archive routes.
+- Userspace apps: install, permissions, enable, disable and delete are administrator only. An app id is up to 64 of `a-z`, `0-9`, `.`, `_`, `-`; a package is checked before anything is written.
+- taOS Agent: chat, attachment upload and the shell profile routes are administrator only (never an agent token). Members still read its configuration and settings.
+- Approving, denying and answering: an agent token is refused on `POST /api/decisions/{id}/answer` and on scope request approve and deny. Creating requests and decisions is unchanged, and so is `answer/agent`. A grant naming a project is approved only by that project's owner or an administrator. A `device_pairing` card is answered only from a signed-in owner or administrator session.
+- `/ws/chat`: every frame follows the same channel read rule as HTTP; a refused frame gets an `error` frame and the socket stays open. Only the author or an administrator deletes a message.
+- Mail (`/api/mail/*`): agent tokens are refused on every route, including `taosctl mail` run with one, until a mail grant exists.
+- `GET /api/dashboard/activity`: the caller's own and broadcast notifications only.
+- `GET /api/preferences/taos_agent` never returns the model key; saving the namespace without it keeps it.
+- Chat canvas reads (`GET /api/canvas`, `GET /api/canvas/{id}/data`) carry no `edit_token`; the creator receives it from `generate`.
+- `GET /api/mcp/servers` lists environment variable names with values redacted.
+- `/api/archive/*`: administrator only (reads, record, tracking switch and compression). Export and daily dates are `YYYY-MM-DD`.
+- `POST /api/chat/messages` from a signed-in session follows the channel read rule of `/ws/chat`.
+- `/api/notifications*` and `/api/dashboard/activity` answer the single-password owner.

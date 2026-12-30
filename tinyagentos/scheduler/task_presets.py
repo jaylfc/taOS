@@ -81,8 +81,10 @@ async def seed_presets(db, defaults: list[dict]) -> None:
             )
 
 
-async def apply_preset(store, preset_id: int, agent_name: str) -> dict:
+async def apply_preset(store, preset_id: int, agent_name: str, timezone: str = "") -> dict:
     """Apply a preset to one agent, skipping the tasks that cannot run.
+
+    The times of the preset count in *timezone* (IANA name, empty: UTC).
 
     Applying it twice changes nothing the second time: a task that already
     exists for that agent (same name, schedule and command) is skipped, and the
@@ -118,7 +120,7 @@ async def apply_preset(store, preset_id: int, agent_name: str) -> dict:
             continue
         await store.add_task(
             task["name"], task["schedule"], command,
-            agent_name, task.get("description", ""),
+            agent_name, task.get("description", ""), timezone,
         )
         created += 1
     return {

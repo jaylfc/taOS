@@ -78,7 +78,7 @@ describe("MediaPlayerApp", () => {
     const url = `http://localhost/api/files/${encodeURIComponent("nested/intro.mp4")}`;
     render(<MediaPlayerApp windowId="win-1" url={url} />);
     await flush();
-    expect(screen.getByText("intro.mp4")).toBeInTheDocument();
+    expect(screen.getAllByText("intro.mp4").length).toBeGreaterThan(0);
     expect(screen.queryByText("nested/intro.mp4")).not.toBeInTheDocument();
   });
 
@@ -91,7 +91,7 @@ describe("MediaPlayerApp", () => {
     expect(URL.createObjectURL).toHaveBeenCalledWith(
       expect.objectContaining({ name: "clip.mp4" }),
     );
-    expect(screen.getByText("clip.mp4")).toBeInTheDocument();
+    expect(screen.getAllByText("clip.mp4").length).toBeGreaterThan(0);
     const video = container.querySelector("video") as HTMLVideoElement;
     expect(video).toBeInTheDocument();
     expect(video).toHaveAttribute("src", "blob:mock-url");
@@ -162,5 +162,54 @@ describe("MediaPlayerApp", () => {
 
     expect(mockPlyrInstance.destroy).toHaveBeenCalled();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:mock-url");
+  });
+
+  it("passes local icon and blankVideo options to Plyr (no outside icon host)", async () => {
+    const { container } = render(<MediaPlayerApp windowId="win-1" />);
+    fireEvent.change(getFileInput(container), {
+      target: { files: [makeFile("clip.mp4")] },
+    });
+    await flush();
+
+    const opts = MockedPlyr.mock.calls[0][1] as Record<string, unknown>;
+    expect(opts.iconUrl).toMatch(/plyr\/dist\/plyr\.svg$/);
+    expect(opts.blankVideo).toBe("");
+    expect(opts.hideControls).toBe(false);
+    expect(opts.controls).toEqual(expect.arrayContaining(["play", "progress", "current-time", "mute", "volume", "fullscreen"]));
+  });
+
+  it("shows a plain message and a way to open another file when playback fails", async () => {
+    const { container } = render(<MediaPlayerApp windowId="win-1" />);
+    fireEvent.change(getFileInput(container), { target: { files: [makeFile("broken.mp4")] } });
+    const video = container.querySelector("video") as HTMLVideoElement;
+    fireEvent.error(video);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/could not play this file/i);
+    const openButtons = screen.getAllByRole("button", { name: /open another file/i });
+    expect(openButtons.length).toBeGreaterThan(0);
+  });
+
+  it("shows a plain message when a non-media file is picked", async () => {
+    const { container } = render(<MediaPlayerApp windowId="win-1" />);
+    const bad = new File([new ArrayBuffer(8)], "notes.txt", { type: "text/plain" });
+    fireEvent.change(getFileInput(container), { target: { files: [bad] } });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/not a sound or video/i);
+    expect(screen.getAllByRole("button", { name: /open another file/i }).length).toBeGreaterThan(0);
+    expect(container.querySelector("video")).not.toBeInTheDocument();
+    expect(container.querySelector("audio")).not.toBeInTheDocument();
+  });
+
+  it("shows an audio card for sound files instead of a video frame", async () => {
+    const { container } = render(<MediaPlayerApp windowId="win-1" />);
+    fireEvent.change(getFileInput(container), {
+      target: { files: [makeFile("song.mp3", "audio/mpeg")] },
+    });
+    await flush();
+
+    expect(screen.getAllByText("song.mp3").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("audio-card")).toBeInTheDocument();
+    // audio still mounts a media element for Plyr
+    expect(container.querySelector("audio")).toBeInTheDocument();
   });
 });

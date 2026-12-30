@@ -75,4 +75,21 @@ describe("TasksApp refresh-on-focus failure handling", () => {
     expect(screen.queryByText("No scheduled routines")).toBeNull();
     expect(screen.getByText("Nightly backup")).toBeTruthy();
   });
+
+  it("keeps a valid empty list when an older request fails after it", async () => {
+    const answer = (ok: boolean) => ({ ok, status: ok ? 200 : 503, headers: { get: () => (ok ? "application/json" : "text/html") }, json: () => Promise.resolve([]) });
+    let failFirst = () => {};
+    let asked = 0;
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/tasks" && ++asked === 1) return new Promise((done) => { failFirst = () => done(answer(false)); });
+      return Promise.resolve(answer(true));
+    }));
+    render(<TasksApp windowId="w1" />);
+    window.dispatchEvent(new Event("focus"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+    expect(asked).toBe(2);
+    await act(async () => { failFirst(); await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.queryByText("The routine list could not be read.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
 });

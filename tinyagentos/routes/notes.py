@@ -11,6 +11,7 @@ dedicated ``TodoStore`` (``tinyagentos.todo``).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, Request
@@ -19,6 +20,7 @@ from pydantic import BaseModel
 
 from tinyagentos.agent_db import find_agent
 from tinyagentos.auth_context import CurrentUser, current_user
+from tinyagentos.notes.people import PersonNotClear, doc_for, names_of, person_id, with_names
 from tinyagentos.notes.shared_docs_store import VALID_ACTIONS, VALID_PERMISSIONS
 
 logger = logging.getLogger(__name__)
@@ -157,7 +159,7 @@ async def get_doc(
     err = await _check_read_access(store, doc, user)
     if err:
         return err
-    return doc
+    return await doc_for(store, doc, user, request.app.state.auth)
 
 
 @router.patch("/api/notes/{doc_id}")
@@ -379,7 +381,8 @@ async def entry_history(
     err = await _entry_in_doc(store, doc, entry_id)
     if err:
         return err
-    return await store.list_revisions(entry_id)
+    names = await asyncio.to_thread(names_of, request.app.state.auth)
+    return with_names(await store.list_revisions(entry_id), names, "editor_id", "editor_name")
 
 
 @router.get("/api/notes/{doc_id}/entries/{entry_id}/at/{rev_index}")
@@ -425,7 +428,8 @@ async def list_members(
     err = await _check_read_access(store, doc, user)
     if err:
         return err
-    return await store.list_members(doc_id)
+    names = await asyncio.to_thread(names_of, request.app.state.auth)
+    return with_names(await store.list_members(doc_id), names, "member_id", "name")
 
 
 @router.post("/api/notes/{doc_id}/members")
@@ -452,18 +456,29 @@ async def add_member(
             {"error": f"invalid action {body.action!r}; expected one of {VALID_ACTIONS} or null"},
             status_code=400,
         )
+    member_id = body.member_id
+    if body.member_type == "user":
+        # A row with an unknown id would look shared and never open for anybody.
+        try:
+            member_id = await asyncio.to_thread(person_id, request.app.state.auth, body.member_id)
+        except PersonNotClear as exc:
+            return JSONResponse({"error": str(exc)}, status_code=exc.status)
+        # Never change somebody's rights by the way: the owner takes them away first.
+        if any(m["member_type"] == "user" and m["member_id"] == member_id for m in await store.list_members(doc_id)):
+            return JSONResponse({"error": "this person has access already"}, status_code=409)
     try:
         await store.add_member(
             doc_id,
             body.member_type,
-            body.member_id,
+            member_id,
             body.standing_instruction,
             permission=body.permission,
             action=body.action,
         )
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
-    return await store.list_members(doc_id)
+    names = await asyncio.to_thread(names_of, request.app.state.auth)
+    return with_names(await store.list_members(doc_id), names, "member_id", "name")
 
 
 @router.delete("/api/notes/{doc_id}/members/{member_type}/{member_id}")

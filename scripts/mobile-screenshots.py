@@ -28,7 +28,7 @@ def main():
         page.goto(f"{BASE}/desktop", wait_until="networkidle")
         time.sleep(2)
         page.screenshot(path=f"{OUT}/01-home.png", full_page=False)
-        print(f"[1/8] Home screen saved")
+        print("[1/7] Home screen saved")
 
         # 2. Open Messages app
         msgs_btn = page.locator("button", has_text="Messages").first
@@ -36,7 +36,7 @@ def main():
             msgs_btn.click()
             time.sleep(1.5)
             page.screenshot(path=f"{OUT}/02-messages.png", full_page=False)
-            print(f"[2/8] Messages app saved")
+            print("[2/7] Messages app saved")
             # Go back
             back = page.locator("button", has_text="Back").first
             if back.is_visible():
@@ -49,7 +49,7 @@ def main():
             settings_btn.click()
             time.sleep(1.5)
             page.screenshot(path=f"{OUT}/03-settings.png", full_page=False)
-            print(f"[3/8] Settings saved")
+            print("[3/7] Settings saved")
             back = page.locator("button", has_text="Back").first
             if back.is_visible():
                 back.click()
@@ -61,7 +61,7 @@ def main():
             store_btn.click()
             time.sleep(1.5)
             page.screenshot(path=f"{OUT}/04-store.png", full_page=False)
-            print(f"[4/8] Store saved")
+            print("[4/7] Store saved")
             back = page.locator("button", has_text="Back").first
             if back.is_visible():
                 back.click()
@@ -73,7 +73,7 @@ def main():
             calc_btn.click()
             time.sleep(1.5)
             page.screenshot(path=f"{OUT}/05-calculator.png", full_page=False)
-            print(f"[5/8] Calculator saved")
+            print("[5/7] Calculator saved")
             back = page.locator("button", has_text="Back").first
             if back.is_visible():
                 back.click()
@@ -85,7 +85,7 @@ def main():
             files_btn.click()
             time.sleep(1.5)
             page.screenshot(path=f"{OUT}/06-files.png", full_page=False)
-            print(f"[6/8] Files saved")
+            print("[6/7] Files saved")
             back = page.locator("button", has_text="Back").first
             if back.is_visible():
                 back.click()
@@ -97,19 +97,11 @@ def main():
             agents_btn.click()
             time.sleep(1.5)
             page.screenshot(path=f"{OUT}/07-agents.png", full_page=False)
-            print(f"[7/8] Agents saved")
+            print("[7/7] Agents saved")
             back = page.locator("button", has_text="Back").first
             if back.is_visible():
                 back.click()
                 time.sleep(0.5)
-
-        # 8. Open Chess
-        chess_btn = page.locator("button", has_text="Chess").first
-        if chess_btn.is_visible():
-            chess_btn.click()
-            time.sleep(1.5)
-            page.screenshot(path=f"{OUT}/08-chess.png", full_page=False)
-            print(f"[8/8] Chess saved")
 
         browser.close()
         print(f"\nAll screenshots in {OUT}/")

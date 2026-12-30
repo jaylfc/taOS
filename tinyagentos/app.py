@@ -261,6 +261,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         if example.exists():
             import shutil
             shutil.copy2(example, config_path)
+    from tinyagentos.data_permissions import close_data_dir, keep_closed
+    close_data_dir(data_dir)
     config = load_config(config_path)
     controller_port = bind_address(config.server)[1]
 
@@ -377,8 +379,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     agent_scope_requests_store = AgentScopeRequestsStore(data_dir / "agent_scope_requests.db")
     from tinyagentos.agent_grants_store import AgentGrantsStore
     agent_grants_store = AgentGrantsStore(data_dir / "agent_grants.db")
-    from tinyagentos.user_shares_store import UserSharesStore
-    user_shares_store = UserSharesStore(data_dir / "user_shares.db")
+    from tinyagentos.share_ownership import checked_shares_store
+    user_shares_store = checked_shares_store(data_dir / "user_shares.db", lambda: app)
     from tinyagentos.sharing_grants import SharingGrantStore
     sharing_grants_store = SharingGrantStore(data_dir / "sharing_grants.db")
     from tinyagentos.auth_broker import AuthBrokerStore
@@ -514,7 +516,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await device_link_store.enqueue_state_sync(
             origin_did=origin_did,
             origin_id=origin_id,
-            state=state,
+            state=state, rev=(row.get("data") or {}).get("rev"),
             user_id=row.get("user_id"),
         )
 
@@ -565,6 +567,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         audit=board_audit_store,
         project_store=project_store,
         strikes=strike_store,
+        notifications=notif_store,  # tsk-76z7rt: notify the owner on task lifecycle
+        agent_registry=agent_registry_store,  # tsk-76z7rt: agent-vs-hand + actor name
+        auth=auth_manager,  # tsk-76z7rt: project audience (owner + admins)
+        get_config=lambda: app.state.config,  # tsk-76z7rt: agent names; Settings replaces it
     )
     project_element_store = ProjectElementStore(data_dir / "projects.db")
     from tinyagentos.projects.routines_store import RoutineStore
@@ -1059,13 +1065,11 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             logger.exception("orphan DM channel reconcile failed")
 
         # Finish restores that were cut off after the agent was saved as live.
-        try:
-            from tinyagentos.agent_restore_kept import finish_interrupted_restores
-            _finished = await finish_interrupted_restores(config)
-            if _finished:
-                logger.info("restore: finished at startup for %s", ", ".join(_finished))
-        except Exception:
-            logger.exception("finishing interrupted restores failed")
+        # Beside the start: it starts containers, and nothing waits for them.
+        from tinyagentos.agent_restore_kept import finish_interrupted_restores
+        _create_supervised_task(
+            finish_interrupted_restores(app.state, config), app.state._background_tasks
+        )
 
         # Report (do NOT auto-clean) taOS containers with no backing agent
         # record.  Cleaning destroys a live container, so startup only surfaces
@@ -1313,37 +1317,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         except Exception:
             logger.exception("framework model reconciler failed to start")
         await cluster_manager.start()
-        # Enroll this controller as the 'local' cluster worker so route-layer
-        # code (get_local_worker) picks up the in-memory signing key.
-        from dataclasses import asdict as _asdict
-
-        from tinyagentos.cluster.local_worker import enroll_local_worker
-        from tinyagentos.cluster.worker_registry import set_active_manager
-        _bind_port = controller_port
-        # Give the local worker the controller's own hardware + backends so the
-        # Cluster view shows the host's real CPU/RAM/NPU and loaded backends.
-        _local_hw = _asdict(hardware_profile) if hardware_profile is not None else {}
-        await enroll_local_worker(
-            cluster_manager,
-            bind_port=_bind_port,
-            hardware=_local_hw,
-            backends=list(config.backends or []),
-        )
-        set_active_manager(cluster_manager)
-        # Self-heartbeat the local worker so it stays online + refreshes its
-        # backends/loaded-models like a real worker (it never gets heartbeats
-        # from elsewhere — it IS the controller). Source backends from the LIVE
-        # catalog (which probes for loaded models), not config.backends (static,
-        # no model data). The lambda is evaluated each tick so it self-heals
-        # once the catalog has completed its first probe.
-        from tinyagentos.cluster.local_worker import local_heartbeat_loop
-        app.state.local_heartbeat_task = asyncio.create_task(
-            local_heartbeat_loop(
-                cluster_manager,
-                config,
-                backends_provider=lambda: [e.to_dict() for e in backend_catalog.backends()],
-            ),
-            name="local-heartbeat",
+        # Enroll this controller as the 'local' cluster worker and keep it online.
+        from tinyagentos.cluster.local_worker import start_local_worker
+        app.state.local_heartbeat_task = await start_local_worker(
+            cluster_manager, config, hardware_profile, backend_catalog, controller_port,
         )
         # After the first probe, mark auto-managed backends that are not
         # currently reachable as "stopped" so the scheduler knows to start
@@ -1872,19 +1849,15 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         from tinyagentos.agent_budget_store import AgentBudgetStore, default_budget_path
         app.state.agent_budget_store = AgentBudgetStore(default_budget_path(data_dir))
 
-        # Gateway cutover: point every agent proxy device still on an old
-        # LiteLLM port at the gateway agent listener (there is no LiteLLM to
-        # go back to). A no-op unless __main__ recorded the listener port.
-        from tinyagentos.llm_gateway.cutover import run_startup_reconcile
-        _create_supervised_task(run_startup_reconcile(app.state), app.state._background_tasks)
-        from tinyagentos.agent_controller_listener import run_startup_reconcile as _agent_ctl_reconcile
-        _create_supervised_task(_agent_ctl_reconcile(app.state), app.state._background_tasks)
+        # Gateway cutover, agent controllers, qmd and service-app port
+        # exposure: see tinyagentos/startup_reconcilers.py.
+        from tinyagentos.startup_reconcilers import start_startup_reconcilers
+        start_startup_reconcilers(app.state)
         from tinyagentos.agent_link.link import start_agent_link, stop_agent_link
         start_agent_link(app)  # tied sockets on the agents' bridge
 
-        from tinyagentos.qmd_service import run_qmd_service_check
-        _create_supervised_task(run_qmd_service_check(app.state), app.state._background_tasks)
-
+        close_data_dir(data_dir)  # again: files the stores made during startup
+        _create_supervised_task(keep_closed(data_dir), app.state._background_tasks)
         app.state._startup_complete = True
         # Repair the installed stop script when this process can write it.
         # A service user cannot write /usr/local/bin or /etc; that case logs
@@ -2200,6 +2173,9 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
 
     from tinyagentos.middleware.csrf import CSRFMiddleware
     app.add_middleware(CSRFMiddleware)
+
+    from tinyagentos.middleware.app_referer_route import AppRefererRouteMiddleware
+    app.add_middleware(AppRefererRouteMiddleware)
 
     # Startup guard — return 503 for non-exempt requests that arrive before
     # the lifespan has finished initialising app state.  Added last so it is

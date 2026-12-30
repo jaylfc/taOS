@@ -72,26 +72,27 @@ function makeFleetFetch(agents: unknown[]) {
   });
 }
 
-describe("ObservatoryApp lane framework badge", () => {
+describe("ObservatoryApp lane framework", () => {
   beforeEach(() => vi.clearAllMocks());
   afterEach(() => vi.restoreAllMocks());
 
-  it("renders the framework badge for an agent that has one", async () => {
+  it("names the framework of an agent that has one", async () => {
     global.fetch = makeFleetFetch([
       { handle: "@lane-kilo", state: "idle", framework: "kilo", holds: null },
     ]) as typeof fetch;
     render(<ObservatoryApp windowId="w1" />);
     await waitFor(() => expect(screen.getByText("@lane-kilo")).toBeDefined());
-    expect(screen.getByText("kilo")).toBeDefined();
+    // The framework stands first in the line under the name, in the list and in the detail beside it.
+    expect(screen.getAllByText(/^kilo · /).length).toBeGreaterThan(0);
   });
 
-  it("renders no badge for an agent without a framework (graceful)", async () => {
+  it("leaves the framework out for an agent without one", async () => {
     global.fetch = makeFleetFetch([
       { handle: "@lane-bare", state: "idle", framework: "", holds: null },
     ]) as typeof fetch;
     render(<ObservatoryApp windowId="w1" />);
     await waitFor(() => expect(screen.getByText("@lane-bare")).toBeDefined());
-    // Only the handle renders, no empty badge node next to it.
-    expect(screen.queryByText("kilo")).toBeNull();
+    // No framework: the line starts with the state, without an empty part or a stray dot.
+    expect(screen.queryByText(/^ ?·|undefined/)).toBeNull();
   });
 });

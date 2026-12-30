@@ -180,10 +180,12 @@ async def test_a_configured_agent_keeps_its_own_picture(app, client, pictures):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("unowned", [None, ""])
 async def test_a_shared_agent_keeps_its_picture_whoever_registered_it(app, client, pictures, unowned):
-    """A shared entry's own registry row is under the account that set it up."""
+    """An agent nobody owns shows on an administrator's device, as in the state list; nobody else's."""
     await _configured(app, ("victim", unowned))
     await _outside(app, "owner-2", "victim")
-    assert await _avatar(app, "owner-1", "victim") == 200
+    admin = app.state.auth.find_user("admin")["id"]
+    assert await _avatar(app, admin, "victim") == 200
+    assert await _avatar(app, "owner-1", "victim") == 404
 
 
 @pytest.mark.asyncio

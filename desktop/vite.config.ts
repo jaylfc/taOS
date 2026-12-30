@@ -323,7 +323,6 @@ export default defineConfig({
           if (id.includes("@milkdown") || id.includes("prosemirror")) return "vendor-milkdown";
           if (id.includes("@xterm")) return "vendor-xterm";
           if (id.includes("plyr")) return "vendor-plyr";
-          if (id.includes("chess.js")) return "vendor-chess";
           if (id.includes("react-grid-layout") || id.includes("react-resizable") || id.includes("react-rnd")) {
             return "vendor-layout";
           }

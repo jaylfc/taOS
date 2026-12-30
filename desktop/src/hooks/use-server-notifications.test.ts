@@ -61,6 +61,16 @@ describe("useServerNotifications", () => {
     expect(useNotificationStore.getState().notifications[0].id).toBe("srv-1");
   });
 
+  it("keeps the list when the read failed", async () => {
+    fetchSpy.mockResolvedValueOnce(null);
+    const kept = { id: "srv-7", source: "system", title: "Still here", body: "", level: "info" as const, read: false, timestamp: 1 };
+    useNotificationStore.setState({ notifications: [kept] });
+    renderHook(() => useServerNotifications());
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(fetchSpy).toHaveBeenCalled();
+    expect(useNotificationStore.getState().notifications).toEqual([kept]);
+  });
+
   it("returns an empty array from fetch without affecting the store", async () => {
     fetchSpy.mockResolvedValueOnce([]);
 

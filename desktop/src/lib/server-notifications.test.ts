@@ -34,7 +34,7 @@ describe("server-notifications", () => {
         ],
       });
 
-      const items = await fetchServerNotifications();
+      const items = (await fetchServerNotifications())!;
 
       expect(items).toHaveLength(2);
       expect(items[0]).toMatchObject({
@@ -60,28 +60,28 @@ describe("server-notifications", () => {
           { id: 1, timestamp: 5, level: "critical", title: "X", message: "y", read: false, source: "system" },
         ],
       });
-      const items = await fetchServerNotifications();
+      const items = (await fetchServerNotifications())!;
       expect(items[0].level).toBe("info");
     });
 
-    it("returns [] when the request fails (non-ok)", async () => {
+    it("returns null when the request fails (non-ok)", async () => {
       fetchMock.mockResolvedValue({ ok: false, headers: { get: () => "application/json" }, json: async () => [] });
-      expect(await fetchServerNotifications()).toEqual([]);
+      expect(await fetchServerNotifications()).toBeNull();
     });
 
-    it("returns [] when fetch rejects", async () => {
+    it("returns null when fetch rejects", async () => {
       fetchMock.mockRejectedValue(new Error("network down"));
-      expect(await fetchServerNotifications()).toEqual([]);
+      expect(await fetchServerNotifications()).toBeNull();
     });
 
-    it("returns [] when the body is not JSON", async () => {
+    it("returns null when the body is not JSON", async () => {
       fetchMock.mockResolvedValue({ ok: true, headers: { get: () => "text/html" }, json: async () => "<div/>" });
-      expect(await fetchServerNotifications()).toEqual([]);
+      expect(await fetchServerNotifications()).toBeNull();
     });
 
-    it("returns [] when the JSON body is not an array", async () => {
+    it("returns null when the JSON body is not an array", async () => {
       fetchMock.mockResolvedValue({ ok: true, headers: { get: () => "application/json" }, json: async () => ({ oops: 1 }) });
-      expect(await fetchServerNotifications()).toEqual([]);
+      expect(await fetchServerNotifications()).toBeNull();
     });
 
     it("never sends an hx-request header (gets JSON back)", async () => {
@@ -133,6 +133,19 @@ describe("server-notifications", () => {
     });
   });
 
+
+  describe("targetToAction", () => {
+    it("routes project_task to the project board task", () => {
+      const row = {
+        id: 9, timestamp: 1, level: "info", title: "Task", message: "x", read: false,
+        source: "task.claimed",
+        data: { target: { kind: "project_task", project_id: "p1", task_id: "t1" } },
+      } as const;
+      const n = mapRow(row as any);
+      expect(n.action).toBe("projects");
+      expect(n.meta).toEqual({ projectId: "p1", tab: "board", taskId: "t1" });
+    });
+  });
   describe("mapRow action/meta wiring", () => {
     it("sets action and meta from the source mapping", async () => {
       fetchMock.mockResolvedValue({
@@ -144,7 +157,7 @@ describe("server-notifications", () => {
           { id: 3, timestamp: 3, level: "info", title: "Other", message: "x", read: false, source: "mystery" },
         ],
       });
-      const items = await fetchServerNotifications();
+      const items = (await fetchServerNotifications())!;
       expect(items[0]).toMatchObject({ action: "settings", meta: { section: "storage" } });
       expect(items[1].action).toBe("cluster");
       expect(items[1].meta).toBeUndefined();

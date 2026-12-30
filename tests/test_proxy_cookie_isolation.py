@@ -111,43 +111,51 @@ def test_every_proxy_shares_one_deny_list():
         )
 
 
+def _module_constants(tree: ast.Module) -> dict[str, str]:
+    """Module-level ``NAME = "literal"`` assignments, annotated or not."""
+    consts: dict[str, str] = {}
+    for node in tree.body:
+        targets: list[ast.expr] = []
+        if isinstance(node, ast.Assign):
+            targets = list(node.targets)
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        value = getattr(node, "value", None)
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            consts.update({t.id: value.value for t in targets if isinstance(t, ast.Name)})
+    return consts
+
+
+# Methods of ours that happen to be called set_cookie: they write the browser
+# app's encrypted store and set nothing on this origin.
+_NOT_A_RESPONSE = {"cookie_store"}
+
+
 def _cookie_names_the_code_issues(pkg: pathlib.Path) -> set[str]:
     """Every cookie name passed to a ``set_cookie`` call under *pkg*.
 
-    Parsed with ``ast`` rather than matched with a regex because the name is
-    not always a literal at the call site. ``middleware/csrf.py`` holds it in a
-    module constant::
-
-        _COOKIE_NAME = "csrf_token"      # line 36
-        response.set_cookie(_COOKIE_NAME, token, ...)   # line 94
-
-    A literal-only scanner sees four of the five cookies taOS issues and misses
-    exactly ``csrf_token`` -- the one this whole module exists for. It would
-    have reported a clean tree while a rename of ``_COOKIE_NAME`` leaked the
-    new cookie through all four proxies. So module-level ``NAME = "literal"``
-    assignments are resolved and the constant call shape is covered too.
+    The name is a literal, a constant of the module, or a constant of another
+    module (``console_secret.COOKIE_NAME``, how ``taos_console`` stayed out of
+    the list). A name that cannot be resolved FAILS the scan: a cookie nobody
+    can name is one nobody has put on the list.
     """
-    names: set[str] = set()
+    trees = {}
     for path in pkg.rglob("*.py"):
         try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
+            trees[path] = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
         except SyntaxError:  # pragma: no cover - the package parses
             continue
+    consts = {path: _module_constants(tree) for path, tree in trees.items()}
+    by_module: dict[str, dict[str, str]] = {}
+    for path, found in consts.items():
+        by_module.setdefault(path.stem, {}).update(found)
 
-        consts: dict[str, str] = {}
-        for node in tree.body:
-            targets: list[ast.expr] = []
-            if isinstance(node, ast.Assign):
-                targets = list(node.targets)
-            elif isinstance(node, ast.AnnAssign):
-                targets = [node.target]
-            value = getattr(node, "value", None)
-            if not isinstance(value, ast.Constant) or not isinstance(value.value, str):
-                continue
-            for target in targets:
-                if isinstance(target, ast.Name):
-                    consts[target.id] = value.value
-
+    names: set[str] = set()
+    for path, tree in trees.items():
+        imported = {
+            alias.asname or alias.name: by_module.get((node.module or "").rsplit(".", 1)[-1], {}).get(alias.name)
+            for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) for alias in node.names
+        }
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
@@ -155,14 +163,24 @@ def _cookie_names_the_code_issues(pkg: pathlib.Path) -> set[str]:
             called = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
             if called != "set_cookie":
                 continue
+            if isinstance(func, ast.Attribute) and getattr(func.value, "id", "") in _NOT_A_RESPONSE:
+                continue
             # Both call shapes in the tree: positional name, or key="name".
             arg: ast.expr | None = node.args[0] if node.args else None
             if arg is None:
                 arg = next((kw.value for kw in node.keywords if kw.arg == "key"), None)
-            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-                names.add(arg.value)
-            elif isinstance(arg, ast.Name) and arg.id in consts:
-                names.add(consts[arg.id])
+            name = None
+            if isinstance(arg, ast.Constant):
+                name = arg.value
+            elif isinstance(arg, ast.Name):
+                name = consts[path].get(arg.id) or imported.get(arg.id)
+            elif isinstance(arg, ast.Attribute) and isinstance(arg.value, ast.Name):
+                name = by_module.get(arg.value.id, {}).get(arg.attr)
+            assert isinstance(name, str), (
+                f"{path}:{node.lineno}: cannot tell which cookie this sets. Use a literal or a "
+                f"module constant, and put the name in TAOS_ISSUED_COOKIES."
+            )
+            names.add(name)
     return names
 
 
@@ -179,11 +197,13 @@ def test_deny_list_covers_every_cookie_the_code_issues():
 
     # The scanner must be able to SEE something, or an empty result would make
     # this test vacuously green -- the exact failure mode this suite is about.
-    # Both shapes are named on purpose: taos_session is a literal at its call
-    # site, csrf_token is a module constant. Asserting only the literal one
+    # All shapes are named on purpose: taos_session is a literal at its call
+    # site, csrf_token is a module constant, taos_console a constant of
+    # another module. Asserting only the literal one
     # would pass identically with constant resolution removed, so it could not
     # fail on the defect that resolution exists to fix.
-    for shape, name in [("literal", "taos_session"), ("module constant", "csrf_token")]:
+    for shape, name in [("literal", "taos_session"), ("module constant", "csrf_token"),
+                        ("constant of another module", "taos_console")]:
         assert name in found, (
             f"scanner found no {name} ({shape} call shape) among {sorted(found)}; "
             f"it is broken, not the tree. An empty or partial scan would pass "
@@ -220,8 +240,26 @@ def test_the_scanner_resolves_a_name_held_in_a_constant(tmp_path):
         '    response.set_cookie(key="held_as_a_kwarg", value=token)\n'
     )
 
+    (tmp_path / "attribute_named.py").write_text(
+        "import held\nfrom held import OTHER as O\n"
+        "def k(response, token):\n"
+        "    response.set_cookie(held.NAME, token)\n"
+        "    response.set_cookie(O, token)\n"
+    )
+    (tmp_path / "held.py").write_text('NAME = "held_elsewhere"\nOTHER = "imported"\n')
+
     assert _cookie_names_the_code_issues(tmp_path) == {
         "held_in_a_constant",
         "held_as_a_literal",
         "held_as_a_kwarg",
+        "held_elsewhere",
+        "imported",
     }
+
+
+def test_a_cookie_the_scanner_cannot_name_fails(tmp_path):
+    (tmp_path / "computed.py").write_text(
+        "def f(response, name):\n    response.set_cookie(name, 'x')\n"
+    )
+    with pytest.raises(AssertionError, match="cannot tell which cookie"):
+        _cookie_names_the_code_issues(tmp_path)
