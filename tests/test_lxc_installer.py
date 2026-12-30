@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 import pytest_asyncio
 import yaml
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 from httpx import AsyncClient, ASGITransport
 
 from tinyagentos.installers.lxc_installer import LXCInstaller
@@ -108,6 +108,8 @@ class TestLXCInstallerHappyPath:
             image="images:debian/bookworm",
             memory_limit="512MiB",
             cpu_limit=1,
+            mounts=[],
+            host_uid=None,
             devices=[],
         )
 
@@ -493,8 +495,7 @@ class TestLXCInstallerRollback:
                     INSTALL_CONFIG,
                     admin_password="secret",
                 )
-
-        destroy_mock.assert_awaited_once_with("taos-svc-gitea")
+            destroy_mock.assert_awaited_once_with("taos-svc-gitea")
 
 
 # ---------------------------------------------------------------------------
@@ -533,7 +534,6 @@ def lxc_catalog_dir(tmp_path):
         "install": {"method": "docker", "image": "gitea/gitea:1.22"},
     }))
     return tmp_path / "catalog"
-
 
 @pytest_asyncio.fixture
 async def lxc_client(tmp_data_dir, lxc_catalog_dir):
