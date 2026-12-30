@@ -20,6 +20,7 @@ last value. A worker that never sent the list (older worker) keeps the single
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 
@@ -197,6 +198,11 @@ def resolve_resource(worker, name: str, required_mb: int, leased: set[str],
     return device["id"] if device is not None else name
 
 
+# Asked while the lease lock is held, and renewals wait for that lock: an engine
+# that does not answer must not hold them up.
+ENGINE_STATUS_TIMEOUT_S = 3.0
+
+
 def swap_candidates(worker_name: str, adapters):
     """The engine adapters taOS could unload to free a card on *worker_name*.
 
@@ -294,7 +300,7 @@ async def swap_admit(device: dict, required_mb: int, leases, candidates,
         if not _card_matches(spec, device):
             continue
         try:
-            status = await adapter.status()
+            status = await asyncio.wait_for(adapter.status(), ENGINE_STATUS_TIMEOUT_S)
         except Exception:  # noqa: BLE001 - an unreadable engine is no swap
             continue
         if not _status_loaded(status):

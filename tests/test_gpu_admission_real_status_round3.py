@@ -18,6 +18,7 @@ hand-made device row.
 
 from __future__ import annotations
 
+import asyncio
 import time
 
 import httpx
@@ -201,3 +202,26 @@ async def test_the_old_engine_specs_path_no_longer_admits():
         "local:gpu-cuda-0", caller="bench", ttl_seconds=1800, required_vram_mb=6000,
     )
     assert lease is None, "the old _engine_specs path must not admit with swap"
+
+
+async def test_an_engine_that_does_not_answer_holds_up_nobody(monkeypatch):
+    """Renewals wait for the lock the claim holds: the question has a time limit."""
+    from tinyagentos.cluster import gpu_devices
+
+    monkeypatch.setattr(gpu_devices, "ENGINE_STATUS_TIMEOUT_S", 0.2, raising=False)
+
+    class Hanging:
+        spec = _engine()
+
+        async def status(self):
+            await asyncio.sleep(8)
+
+    mgr = ClusterManager()
+    worker = _local_worker()
+    mgr._workers["local"] = worker
+    worker.gpu_devices = CARD_ROWS
+    worker.gpu_devices_sampled_at = time.time()
+    mgr._engine_provider = lambda: [Hanging()]
+    start = time.monotonic()
+    assert await mgr.claim_lease("local:gpu-cuda-0", caller="t", required_vram_mb=18000) is None
+    assert time.monotonic() - start < 3
