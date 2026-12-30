@@ -21,6 +21,7 @@ add_library(taosdock_core STATIC
     src/dockipc.cpp src/dockipc.h src/dockvalues.h
     src/livesources.cpp src/livesources.h
     src/decisioncount.cpp src/decisioncount.h
+    src/mimeapps.cpp src/mimeapps.h
     src/pillclient.cpp src/pillclient_rest.cpp src/pillclient.h
     src/dockmetrics.cpp src/dockmetrics_limits.cpp src/dockmetrics.h src/controllerrequest.h
     src/ailimits.cpp src/ailimits.h src/ailimits_pace.cpp src/ailimits_pace.h src/limitswarn.cpp src/limitswarn.h

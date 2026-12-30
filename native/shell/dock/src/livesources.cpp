@@ -10,6 +10,8 @@
 #include <QStandardPaths>
 #include <unistd.h>
 
+#include "controllerrequest.h"
+
 DownloadsWatch::DownloadsWatch(const QString &dir, QObject *parent)
     : QObject(parent), m_dir(dir.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) : dir) {
     m_debounce.setSingleShot(true);
@@ -65,9 +67,8 @@ void NotifyCountSource::refresh() {
     const QString base = o.value(QStringLiteral("base_url")).toString(), ua = o.value(QStringLiteral("user_agent")).toString(),
                   session = o.value(QStringLiteral("session")).toString();
     if (base.isEmpty() || ua.isEmpty() || session.isEmpty()) { set(-1); return; }
-    QNetworkRequest req(QUrl(base + QStringLiteral("/api/notifications/count")));
-    req.setHeader(QNetworkRequest::UserAgentHeader, ua);
-    req.setRawHeader("Cookie", "taos_session=" + session.toUtf8());
+    QNetworkRequest req = controllerRequest(base, QStringLiteral("/api/notifications/count"), session, ua);
+    req.setRawHeader("Accept", "*/*");   // the answer is a piece of HTML
     req.setTransferTimeout(10000);
     m_inflight = true;
     QNetworkReply *r = m_net.get(req);

@@ -9,7 +9,6 @@ add_library(taosdesktopicons_core STATIC
     src/grid.cpp src/grid.h
     src/desktopitems.cpp src/desktopitems.h
     src/fileops.cpp src/fileops.h
-    src/mimeapps.cpp src/mimeapps.h
     src/desktopmenu.cpp src/desktopmenu.h
     src/desktopcontroller.cpp src/desktopcontroller.h
     src/desktopmodel.cpp src/desktopmodel.h

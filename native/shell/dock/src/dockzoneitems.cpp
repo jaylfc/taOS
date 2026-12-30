@@ -69,7 +69,7 @@ QString accessibleName(const DockItem &it) {
     if (id == QLatin1String("cpu")) return QObject::tr("Processor, open Activity");
     if (id == QLatin1String("memory")) return QObject::tr("Memory, open Activity");
     if (id == QLatin1String("limits")) return QObject::tr("AI limits, open details");
-    if (id == QLatin1String("disk")) return QObject::tr("Disk, open Activity");
+    if (id == QLatin1String("disk")) return QObject::tr("Disk, open Files");
     return it.name;   // the clock: the face adds the time
 }
 
@@ -81,7 +81,8 @@ QString actionText(const QString &id) {
     if (id == QLatin1String("downloads")) return QObject::tr("Open Downloads");
     if (id == QLatin1String("status")) return QObject::tr("Open Quick settings");
     if (id == QLatin1String("agents")) return QObject::tr("Show agents");
-    if (id == QLatin1String("cpu") || id == QLatin1String("memory") || id == QLatin1String("limits") || id == QLatin1String("disk"))
+    if (id == QLatin1String("disk")) return QObject::tr("Open Files");
+    if (id == QLatin1String("cpu") || id == QLatin1String("memory") || id == QLatin1String("limits"))
         return QObject::tr("Open Activity");
     return {};   // the clock has no action of its own
 }

@@ -174,6 +174,8 @@ public:
     void openAgentsApp();   // the Agents app's window, or start it
     Q_INVOKABLE void openLimits(qreal x, qreal y) { if (!m_editing) emit limitsRequested(x, y); }   // the AI limits panel
     void openActivityApp();
+    // The file manager: its window (or start it) without a folder, else that folder in it.
+    void openFiles(const QString &folder = QString());
     void overlayOpened() { m_menuBuild = nullptr; m_menuOpen = true; updateReveal(); }   // as an open menu: closeMenu() closes it, the dock stays
     // A System or Custom zone item: apps, search, overview, notifications, downloads (the clock has no action).
     void runSystemItem(const QString &id);
