@@ -21,7 +21,7 @@ CHANNEL_TYPES = {
     "web-chat": {
         "name": "Web Chat",
         "difficulty": "easy",
-        "description": "Built-in chat in TinyAgentOS UI \u2014 zero config",
+        "description": "The chat built into taOS, nothing to set up",
         "config_fields": [],
     },
     "telegram": {
