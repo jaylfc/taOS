@@ -139,6 +139,15 @@ views, built in `heartbeat_gpu.py`:
   card's own free memory. A card whose memory cannot be read is sent with
   `measured: false` and null figures, never as 0.
 
+### Live figures in the heartbeat
+
+`stats` holds what the Activity view shows of this machine: load of each core,
+memory, every graphics card (load, memory, temperature, watts), NPU,
+temperatures, real drives and network. `heartbeat_stats.py` measures at most
+every 5 s in a thread of its own, so a slow reader never delays a heartbeat;
+`stats_age_ms` says how old the figures are. A figure that cannot be read is
+null, never 0.
+
 ### Disk inventory in the heartbeat
 
 Every heartbeat also carries `hardware.disks`, a read-only inventory of the

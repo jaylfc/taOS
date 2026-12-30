@@ -84,9 +84,6 @@ Old installs keep their old ports automatically. Users never need to change port
 
 # Apps
 
-## Activity
-Live figures: `/api/activity` = the controller, `/api/activity/devices` = every cluster machine (administrators).
-
 ## The apps (one line each)
 
 - **Messages**: the main chat. Talk to one agent (DM), several (group), or topic channels.
@@ -100,7 +97,7 @@ Live figures: `/api/activity` = the controller, `/api/activity/devices` = every 
 - **Cluster**: pair machines into the compute mesh with a six-digit code; Devices tab unpairs.
 - **Memory**: agent memory: sessions and settings.
 - **Settings**: look, dock, network, updates, accounts, backup; search finds any.
-- **Activity**: load of the controller, models in memory, jobs, devices, health.
+- **Activity**: load (`/api/activity/devices`: every machine), models in memory, jobs, devices, health.
 - **Decisions**: your inbox for agent approvals and questions.
 - **Observatory**: watch the agent fleet; pause or throttle work lanes.
 - **Render**: `taosctl gpu render` (`gpu_render`).
