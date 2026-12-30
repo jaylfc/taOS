@@ -1306,8 +1306,7 @@ async def bulk_start_agents(request: Request):
     from tinyagentos.containers import start_container
     config = request.app.state.config
     results = await _bulk_container_op(config, start_container)
-    await after_bulk_start(config, results)
-    return {"action": "start", "results": results}
+    return {"action": "start", "results": await after_bulk_start(config, results)}
 
 
 @router.post("/api/agents/bulk/stop", dependencies=[Depends(require_admin)])
