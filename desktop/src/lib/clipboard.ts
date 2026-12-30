@@ -15,6 +15,7 @@ export async function copyText(text: string): Promise<boolean> {
 
 function fallbackCopy(text: string): boolean {
   if (typeof document.execCommand !== "function") return false;
+  const previouslyFocused = document.activeElement;
   const textarea = document.createElement("textarea");
   textarea.value = text;
   textarea.style.position = "fixed";
@@ -24,7 +25,6 @@ function fallbackCopy(text: string): boolean {
   textarea.focus();
   textarea.select();
   let ok = false;
-  const previouslyFocused = document.activeElement;
   try {
     ok = document.execCommand("copy");
   } catch {
