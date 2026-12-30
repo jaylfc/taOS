@@ -14,7 +14,7 @@ vi.mock("@/lib/server-notifications", () => ({
   markServerRead: vi.fn(),
   markAllServerRead: vi.fn(),
   archiveServerNotification: vi.fn(),
-  fetchServerNotifications: vi.fn().mockResolvedValue([]),
+  fetchServerNotifications: vi.fn().mockResolvedValue(null), // the store is the fixture
   mapRow: (row: Record<string, unknown>) => row as Notification,
 }));
 
