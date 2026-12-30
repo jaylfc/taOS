@@ -16,6 +16,7 @@ Item {
     property bool selected: false
     property real iconSize: Style.space(40)
     property bool showGroup: true
+    property bool labelRoom: false   // another tile of this row has a label: keep its room, so the icons line up
     signal activated()
     signal contextRequested()
     signal hovered()
@@ -35,7 +36,10 @@ Item {
         Behavior on color { ColorAnimation { duration: Style.reduceMotion ? 0 : 120 } }
     }
     Column {
-        anchors.centerIn: parent
+        id: lines
+        readonly property real kept: t.labelRoom && t.locationLabel.length === 0 ? pill.height + spacing : 0
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Math.round((parent.height - height - kept) / 2)
         width: parent.width - Style.space(8)
         spacing: Style.space(4)
         AppIcon { anchors.horizontalCenter: parent.horizontalCenter; size: t.iconSize; source: t.icon; hasIcon: t.hasIcon; name: t.name }
@@ -52,7 +56,7 @@ Item {
         }
         Text {
             width: parent.width
-            visible: t.showGroup && t.group.length > 0 && t.locationLabel.length === 0
+            visible: t.showGroup && t.group.length > 0 && t.locationLabel.length === 0 && t.locationKind !== "host"
             horizontalAlignment: Text.AlignHCenter
             text: t.group
             color: Style.textTertiary
@@ -60,9 +64,10 @@ Item {
             font.family: Style.fontStack
             font.pixelSize: Style.fontSize - 3
         }
-        // Location pill: a quiet chip that says where the app runs, so a host app and an app-group,
-        // container or web copy of the same program are unmistakable. Tokens only, no hard-coded colour.
+        // Location pill: a quiet chip that says where the app runs. An app of this computer has none, so a
+        // group, remote or web copy of the same program stands out. Tokens only, no hard-coded colour.
         Rectangle {
+            id: pill
             visible: t.locationLabel.length > 0
             width: visible ? implicitWidth : 0
             anchors.horizontalCenter: parent.horizontalCenter

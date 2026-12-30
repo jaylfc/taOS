@@ -331,7 +331,7 @@ private slots:
         QCOMPARE(m.data(m.index(app), DockModel::BadgeRole).toInt(), 3);
         QCOMPARE(m.data(m.index(app), m.roleNames().key("itemId")).toString(), QStringLiteral("notifications"));   // drawn with the badge
         QVERIFY(m.data(m.index(app), DockModel::AccessibleRole).toString().endsWith(QStringLiteral(", 3 unread")));
-        QCOMPARE(m.data(m.index(app), DockModel::TooltipDetailRole).toString(), QStringLiteral("This computer"));   // the tip keeps its location
+        QCOMPARE(m.data(m.index(app), DockModel::TooltipDetailRole).toString(), QString());   // a host app has no location line
         // the Pinned zone hidden: the System bell is the only way in, so it comes back
         QVector<DockZone> z = withBell;
         DockZones::setShown(&z, QStringLiteral("pinned"), false, nullptr);

@@ -24,6 +24,7 @@ Item {
                 height: rr.height
                 iconSize: Style.space(32)
                 showGroup: false
+                labelRoom: Launcher.menu.recent.labelled
                 visible: index < rr.columns
                 selected: Launcher.menu.zone === "recent" && Launcher.menu.index === index
                 onActivated: Launcher.menu.activate("recent", index)

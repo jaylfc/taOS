@@ -13,7 +13,7 @@ enum class LocationKind { Host, Group, Container, VM, Remote, Web };
 
 struct LocationInfo {
     LocationKind kind = LocationKind::Host;
-    QString label;            // "This computer", the group name, the container/cluster label, or "Web"
+    QString label;            // empty for a host app or an unnamed remote; otherwise the group name, the container/VM label, "on <machine>", or "Web"
     bool unsandboxed = true;  // true only for a host app: it runs directly on this computer
     bool operator==(const LocationInfo &o) const { return kind == o.kind && label == o.label && unsandboxed == o.unsandboxed; }
 };
@@ -32,7 +32,7 @@ inline const char *locationKindName(LocationKind k) {
 }
 
 // Split an X-taOS-Location value ("host", "app-group:<name>", "container:<id>", "vm:<name>",
-// "remote:<cluster>", "web:<origin>") into its kind and the label after the colon.
+// "remote:<machine>", "web:<origin>") into its kind and the label after the colon.
 inline LocationInfo locationFromRaw(const QString &raw) {
     LocationInfo info;
     const int colon = raw.indexOf(QLatin1Char(':'));
@@ -40,7 +40,7 @@ inline LocationInfo locationFromRaw(const QString &raw) {
     const QString value = colon < 0 ? QString() : raw.mid(colon + 1);
     if (kind == QLatin1String("host")) {
         info.kind = LocationKind::Host;
-        info.label = QStringLiteral("This computer");
+        info.label = QString();
         info.unsandboxed = true;
     } else if (kind == QLatin1String("app-group")) {
         info.kind = LocationKind::Group;
@@ -56,7 +56,7 @@ inline LocationInfo locationFromRaw(const QString &raw) {
         info.unsandboxed = false;
     } else if (kind == QLatin1String("remote")) {
         info.kind = LocationKind::Remote;
-        info.label = value;
+        info.label = value.isEmpty() ? QString() : QStringLiteral("on ") + value;
         info.unsandboxed = false;
     } else if (kind == QLatin1String("web")) {
         info.kind = LocationKind::Web;
@@ -64,7 +64,7 @@ inline LocationInfo locationFromRaw(const QString &raw) {
         info.unsandboxed = false;
     } else {
         info.kind = LocationKind::Host;   // an unknown value is treated as the host
-        info.label = QStringLiteral("This computer");
+        info.label = QString();
         info.unsandboxed = true;
     }
     return info;
@@ -98,7 +98,7 @@ inline LocationInfo locationFrom(const QString &location, const QString &appGrou
     }
     LocationInfo i;
     i.kind = LocationKind::Host;
-    i.label = QStringLiteral("This computer");
+    i.label = QString();
     i.unsandboxed = true;
     return i;
 }

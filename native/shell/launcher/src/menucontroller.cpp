@@ -50,10 +50,12 @@ QVariant AppListModel::data(const QModelIndex &i, int role) const {
 }
 
 void AppListModel::setApps(const QList<MenuApp> &apps, const QStringList &sections) {
+    const bool before = labelled();
     beginResetModel();
     m_apps = apps;
     m_sections = sections;
     endResetModel();
+    if (labelled() != before) emit labelledChanged();
 }
 
 QHash<int, QByteArray> ActionListModel::roleNames() const {

@@ -454,17 +454,22 @@ private slots:
         };
         put("chromium.desktop", "[Desktop Entry]\nType=Application\nName=Chromium\nExec=chromium\nX-taOS-Location=host\n");
         put("chromium-group.desktop", "[Desktop Entry]\nType=Application\nName=Chromium\nExec=taos-appgroups run chromium\nX-taOS-Location=app-group:My apps\n");
+        put("studio.desktop", "[Desktop Entry]\nType=Application\nName=Studio\nExec=studio\nX-taOS-Location=remote:studio\n");
         auto a = std::make_shared<AppsProvider>(frec(), QStringList{ apps }, "C", QStringList{});
         // Both copies survive: never folded by app id alone.
         QCOMPARE(a->query("chromium", kNoCancel).size(), 2);
         // A result carries its location kind and label.
-        bool sawHost = false, sawGroup = false;
+        bool sawHost = false, sawGroup = false, sawRemote = false;
         for (const Result &r : a->query("chromium", kNoCancel)) {
-            if (r.locationKind == QString::fromLatin1(taos::locationKindName(taos::LocationKind::Host)) && r.locationLabel == "This computer") sawHost = true;
+            if (r.locationKind == QString::fromLatin1(taos::locationKindName(taos::LocationKind::Host)) && r.locationLabel.isEmpty()) sawHost = true;
             if (r.locationKind == QString::fromLatin1(taos::locationKindName(taos::LocationKind::Group)) && r.locationLabel == "My apps") sawGroup = true;
+        }
+        for (const Result &r : a->query("studio", kNoCancel)) {
+            if (r.locationKind == QString::fromLatin1(taos::locationKindName(taos::LocationKind::Remote)) && r.locationLabel == "on studio") sawRemote = true;
         }
         QVERIFY(sawHost);
         QVERIFY(sawGroup);
+        QVERIFY(sawRemote);
         // Searching by a location label finds only that location's app.
         const QList<Result> mine = a->query("My apps", kNoCancel);
         QCOMPARE(mine.size(), 1);

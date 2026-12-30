@@ -48,12 +48,11 @@ Where an app runs is one normalised model the whole native shell shares, so the 
 drift apart. `taos::locationFrom(...)` reads the four X-taOS desktop keys an entry may carry
 (`X-taOS-Location`, `X-taOS-AppGroup`, `X-taOS-ContainerApp`, `X-taOS-WebApp`) and returns a
 `LocationInfo`: a `LocationKind` (`host`, `group`, `container`, `vm`, `remote`, `web`), a human `label`
-("This computer" for the host, the group name for an app group, the container or cluster label for a
-container or remote app, "Web" for a web app), and an `unsandboxed` flag that is true only for a host app.
+(empty for a host app or a remote app with no machine name, the group name for an app group, the container
+or VM label for a container/VM app, "on <machine>" for a remote app, "Web" for a web app), and an `unsandboxed` flag that is true only for a host app.
 An explicit `X-taOS-Location` wins; otherwise the location is derived from the other keys, and an entry with
 none of them is a host app. Every app row, tile and search result carries the label and kind, the launcher
-draws a quiet location pill (Style tokens only) on every app -- a host app's pill is subtle (tertiary text
-on the surface) and a non-host app's is clearly distinct -- and search matches the location label
+draws a quiet location pill (Style tokens only) on every app that has a label -- a non-host app's is clearly distinct -- and search matches the location label
 and kind, so a host copy and an app-group, container or web copy of the same program are never confused. The
 dock reads the same keys and gives a dock icon a corner letter only when it disambiguates: a duplicated name
 (host plus app-group copy) or a non-host app; a solo host app gets no mark (see `../README.md`).

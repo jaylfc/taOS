@@ -34,6 +34,7 @@ Item {
             height: grid.cellHeight
             selected: Launcher.menu.zone === "pinned" && Launcher.menu.index === index
             showGroup: pg.showGroup
+            labelRoom: Launcher.menu.pinned.labelled
             iconSize: Style.space(40)
             onActivated: Launcher.menu.activate("pinned", index)
             onContextRequested: Launcher.menu.openContextFor("pinned", index)

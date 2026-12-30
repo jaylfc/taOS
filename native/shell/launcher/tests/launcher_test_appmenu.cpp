@@ -339,7 +339,7 @@ private slots:
         const MenuApp host = m->find("firefox");
         QVERIFY(host.valid());
         QCOMPARE(QString(locationKindName(host.locationKind)), QString("host"));
-        QCOMPARE(host.locationLabel, QString("This computer"));
+        QCOMPARE(host.locationLabel, QString());
         QVERIFY(host.unsandboxed);
         const MenuApp grp = m->find("taos-appgroups-blender");
         QVERIFY(grp.valid());
