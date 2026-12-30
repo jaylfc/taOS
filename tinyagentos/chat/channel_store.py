@@ -1,10 +1,18 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 import uuid
+from typing import TYPE_CHECKING
 
 from tinyagentos.base_store import BaseStore
+from tinyagentos.events.bus import SystemEvent
+
+if TYPE_CHECKING:
+    from tinyagentos.events.bus import EventBus
+
+logger = logging.getLogger(__name__)
 
 CHANNELS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS chat_channels (
@@ -73,6 +81,84 @@ _CHANNEL_JSON_FIELDS = ("members", "settings")
 NOTIFICATION_LEVELS = ("all", "mentions", "muted")
 DEFAULT_NOTIFICATION_LEVEL = "all"
 
+# Event kind for channel changes
+CHANNEL_CHANGED_KIND = "chat.channels.changed"
+
+
+def _resolve_member_to_user_id(member: str, channel: dict) -> str | None:
+    """Resolve a channel member to a user_id for event delivery.
+
+    - For agent members (non-"user"), returns the agent name as the user channel target.
+    - For the literal "user" member, resolves to settings.owner_user_id if present.
+    - Returns None if the member cannot be resolved to a user channel.
+    """
+    if member == "user":
+        owner = (channel.get("settings") or {}).get("owner_user_id")
+        return str(owner) if owner else None
+    # Agent or other named member - they have their own user:<name> channel
+    return member
+
+
+async def _publish_channel_changed(
+    event_bus: "EventBus | None",
+    channel: dict,
+    action: str,
+    *,
+    member_id: str | None = None,
+) -> None:
+    """Publish a chat.channels.changed event to all relevant members.
+
+    The event is published to each human member's user channel (user:<user_id>)
+    and to a member who was just removed. The literal "user" member is resolved
+    to settings.owner_user_id.
+
+    The frame carries only kind, id, and action -- never the channel name or content.
+    """
+    if event_bus is None:
+        return
+
+    members = channel.get("members") or []
+    channel_id = channel.get("id")
+
+    # Determine target user_ids
+    targets: set[str] = set()
+
+    for member in members:
+        user_id = _resolve_member_to_user_id(member, channel)
+        if user_id:
+            targets.add(f"user:{user_id}")
+
+    # For member_removed, also notify the removed member
+    if action == "member_removed" and member_id:
+        removed_user_id = _resolve_member_to_user_id(member_id, channel)
+        if removed_user_id:
+            targets.add(f"user:{removed_user_id}")
+
+    if not targets:
+        return
+
+    payload = {
+        "action": action,
+        "channel_id": channel_id,
+    }
+    if member_id is not None:
+        payload["member_id"] = member_id
+
+    event = SystemEvent(
+        kind=CHANNEL_CHANGED_KIND,
+        source="chat_channels",
+        targets=list(targets),
+        payload=payload,
+    )
+
+    # Publish to each target's user channel. A publish failure is logged and
+    # never fails the write.
+    for target in targets:
+        try:
+            await event_bus.publish_to(target, event)
+        except Exception:
+            logger.exception("Failed to publish chat.channels.changed to %s", target)
+
 
 def _parse_channel(row: tuple, description) -> dict:
     keys = [d[0] for d in description]
@@ -89,6 +175,13 @@ def _parse_channel(row: tuple, description) -> dict:
 
 class ChatChannelStore(BaseStore):
     SCHEMA = CHANNELS_SCHEMA
+
+    def __init__(self, *args, event_bus: "EventBus | None" = None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._event_bus = event_bus
+
+    def set_event_bus(self, event_bus: "EventBus") -> None:
+        self._event_bus = event_bus
 
     async def _post_init(self) -> None:
         async with self._db.execute("PRAGMA table_info(chat_channels)") as cur:
@@ -112,6 +205,11 @@ class ChatChannelStore(BaseStore):
     ) -> dict:
         ch_id = uuid.uuid4().hex[:12]
         now = time.time()
+        settings_dict = dict(settings or {})
+        # If the literal "user" is a member and no owner_user_id is set,
+        # use created_by as the owner (the person who created the channel).
+        if "user" in (members or []) and "owner_user_id" not in settings_dict:
+            settings_dict["owner_user_id"] = created_by
         await self._db.execute(
             """INSERT INTO chat_channels
                (id, name, type, description, topic, members, settings, created_by, created_at, last_message_at, project_id)
@@ -119,12 +217,14 @@ class ChatChannelStore(BaseStore):
             (
                 ch_id, name, type, description, topic,
                 json.dumps(members or []),
-                json.dumps(settings or {}),
+                json.dumps(settings_dict),
                 created_by, now, project_id,
             ),
         )
         await self._db.commit()
-        return await self.get_channel(ch_id)
+        channel = await self.get_channel(ch_id)
+        await _publish_channel_changed(self._event_bus, channel, "created")
+        return channel
 
     async def get_channel(self, channel_id: str) -> dict | None:
         async with self._db.execute(
@@ -174,6 +274,10 @@ class ChatChannelStore(BaseStore):
         topic: str | None = None,
         settings: dict | None = None,
     ) -> None:
+        # Fetch channel before update to check for name change
+        channel_before = await self.get_channel(channel_id)
+        name_changed = name is not None and channel_before and channel_before.get("name") != name
+
         sets = []
         params = []
         if name is not None:
@@ -196,6 +300,10 @@ class ChatChannelStore(BaseStore):
         )
         await self._db.commit()
 
+        if name_changed:
+            channel_after = await self.get_channel(channel_id)
+            await _publish_channel_changed(self._event_bus, channel_after, "renamed")
+
     async def set_project(self, channel_id: str, project_id: str) -> None:
         await self._db.execute(
             "UPDATE chat_channels SET project_id = ? WHERE id = ?",
@@ -210,6 +318,10 @@ class ChatChannelStore(BaseStore):
         ``{key: False}`` (or any falsy value) to clear an individual key
         without touching others.
         """
+        # Fetch channel before update to check for archived change
+        channel_before = await self.get_channel(channel_id)
+        was_archived = bool((channel_before.get("settings") or {}).get("archived")) if channel_before else False
+
         async with self._db.execute(
             "SELECT settings FROM chat_channels WHERE id = ?", (channel_id,)
         ) as cursor:
@@ -223,6 +335,13 @@ class ChatChannelStore(BaseStore):
             (json.dumps(current), channel_id),
         )
         await self._db.commit()
+
+        # Check for archived/restored
+        is_archived = bool(current.get("archived"))
+        if channel_before and is_archived != was_archived:
+            channel_after = await self.get_channel(channel_id)
+            action = "archived" if is_archived else "restored"
+            await _publish_channel_changed(self._event_bus, channel_after, action)
 
     async def set_response_mode(self, channel_id: str, mode: str) -> None:
         if mode not in ("quiet", "lively"):
@@ -265,10 +384,13 @@ class ChatChannelStore(BaseStore):
         await self.set_settings(channel_id, {"muted": sorted(muted)})
 
     async def delete_channel(self, channel_id: str) -> bool:
+        channel = await self.get_channel(channel_id)
         cursor = await self._db.execute(
             "DELETE FROM chat_channels WHERE id = ?", (channel_id,)
         )
         await self._db.commit()
+        if cursor.rowcount > 0 and channel:
+            await _publish_channel_changed(self._event_bus, channel, "deleted")
         return cursor.rowcount > 0
 
     async def add_member(self, channel_id: str, member_id: str) -> None:
@@ -287,6 +409,10 @@ class ChatChannelStore(BaseStore):
         )
         await self._db.commit()
 
+        channel = await self.get_channel(channel_id)
+        if channel:
+            await _publish_channel_changed(self._event_bus, channel, "member_added", member_id=member_id)
+
     async def remove_member(self, channel_id: str, member_id: str) -> None:
         async with self._db.execute(
             "SELECT members FROM chat_channels WHERE id = ?", (channel_id,)
@@ -301,6 +427,11 @@ class ChatChannelStore(BaseStore):
             (json.dumps(members), channel_id),
         )
         await self._db.commit()
+
+        # Fetch channel after removal to get current members for event delivery
+        channel = await self.get_channel(channel_id)
+        if channel:
+            await _publish_channel_changed(self._event_bus, channel, "member_removed", member_id=member_id)
 
     async def update_read_position(
         self, user_id: str, channel_id: str, message_id: str
