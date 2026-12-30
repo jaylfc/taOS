@@ -996,27 +996,10 @@ async def _pip_rebuild_restart(project_dir: Path, target_sha: str) -> tuple[int,
     # update a hardcoded import list. Errors during walk_packages or import
     # bubble up via the smoke proc's exit code.
     if venv_python is not None and venv_python.exists():
-        smoke_script = (
-            "import importlib, pkgutil, sys, traceback\n"
-            "import tinyagentos\n"
-            "errors = []\n"
-            "for m in pkgutil.walk_packages(tinyagentos.__path__, prefix='tinyagentos.'):\n"
-            "    name = m.name\n"
-            "    # Skip optional dev/test scaffolding; stay on production code paths.\n"
-            "    if any(part in name for part in ('test', '_pycache_', '.scripts.')):\n"
-            "        continue\n"
-            "    try:\n"
-            "        importlib.import_module(name)\n"
-            "    except Exception:\n"
-            "        errors.append(name + ':\\n' + traceback.format_exc())\n"
-            "if errors:\n"
-            "    print('Import smoke FAILED for', len(errors), 'modules:\\n')\n"
-            "    print('\\n---\\n'.join(errors[:10]))\n"
-            "    sys.exit(1)\n"
-            "print('Import smoke OK')\n"
-        )
+        from tinyagentos.update_smoke import SMOKE_SCRIPT
+
         smoke_returncode, smoke_output = await _run_capture(
-            [str(venv_python), "-c", smoke_script],
+            [str(venv_python), "-c", SMOKE_SCRIPT],
             cwd=str(project_dir),
             timeout=60.0,  # imports should be fast; 60s is generous
         )
