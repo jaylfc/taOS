@@ -56,6 +56,13 @@ if(Qt6Quick_FOUND AND Qt6QuickControls2_FOUND AND TARGET taos_common)
   add_test(NAME tst_phonechrome COMMAND tst_phonechrome)
   set_tests_properties(tst_phonechrome PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+  # who draws the window frame: the taOS desktop session, or the app itself
+  add_executable(tst_windowframe tst_windowframe.cpp)
+  target_link_libraries(tst_windowframe PRIVATE taosqt taos_common Qt6::Quick Qt6::Qml Qt6::Test)
+  set_target_properties(tst_windowframe PROPERTIES AUTOMOC ON)
+  add_test(NAME tst_windowframe COMMAND tst_windowframe)
+  set_tests_properties(tst_windowframe PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
   # resizing a TaosWindow with a real pointer in a virtual KWin; skipped where kwin_wayland is not installed
   add_executable(resize_probe resize/resize_probe.cpp)
   target_link_libraries(resize_probe PRIVATE taosqt)
@@ -68,6 +75,12 @@ add_test(NAME apps-drop-shell-env
          COMMAND ${CMAKE_COMMAND}
                  "-DFILES=${CMAKE_CURRENT_SOURCE_DIR}/../taosqt/qmlapp.cpp;${CMAKE_CURRENT_SOURCE_DIR}/../../apps/settings/src/main.cpp"
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/check_apps_drop_shell_env.cmake)
+
+# With the desktop's frame the window owns the menus: the hidden title bar must not export them a second time.
+add_test(NAME titlebar-menu-loader-gated
+         COMMAND ${CMAKE_COMMAND}
+                 -DFILE=${CMAKE_CURRENT_SOURCE_DIR}/../style/Taos/Style/TaosTitleBar.qml
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/check_titlebar_menu_loader.cmake)
 
 # Standalone app builds (Activity, Settings) pull this folder in without building it: they leave out this label.
 get_property(foundation_tests DIRECTORY PROPERTY TESTS)

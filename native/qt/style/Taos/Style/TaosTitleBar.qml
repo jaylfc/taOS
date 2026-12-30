@@ -62,12 +62,13 @@ Item {
     }
 
     // The app's menus: in the top bar, or behind this button when the bar does not show them. Loaded by name so
-    // that a program without the menu type keeps its title bar.
+    // that a program without the menu type keeps its title bar. Off when the title bar is hidden: the window
+    // itself shows the menu button when the compositor draws the frame.
     Loader {
         id: appMenuLoader
         anchors.verticalCenter: parent.verticalCenter
         x: bar.buttonsRight ? 8 : bar.width - width - 8
-        active: !TaosStyle.onPhone                       // the phone has neither the bar's menus nor this button
+        active: !TaosStyle.onPhone && bar.visible
         source: "TaosAppMenu.qml"
         onLoaded: {
             item.window = Qt.binding(() => bar.window)
