@@ -5,6 +5,8 @@ from __future__ import annotations
 import subprocess
 from unittest.mock import MagicMock, patch
 
+import threading
+
 import pytest
 
 
@@ -824,8 +826,8 @@ class TestGetNetworkRates:
         result = get_network_rates()
         assert len(result) == 1
         assert result[0]["name"] == "eth0"
-        assert result[0]["rx_bps"] == 0
-        assert result[0]["tx_bps"] == 0
+        assert result[0]["rx_bps"] is None   # nothing to compare with yet
+        assert result[0]["tx_bps"] is None
         assert result[0]["rx_total"] == 1000000
         assert result[0]["tx_total"] == 2000000
 
@@ -1584,3 +1586,48 @@ class TestGetAllGpuLoadsMultiVendorIndex:
         assert len(result) == 2
         assert result[0]["load_percent"] == 5
         assert result[1]["load_percent"] == 15
+
+
+@pytest.mark.parametrize("reader", ["get_network_rates", "get_disk_io_rate"])
+def test_an_older_look_never_replaces_a_newer_one(monkeypatch, reader):
+    """Two requests at once: the first is held up between reading the counters and writing them down."""
+    from types import SimpleNamespace
+
+    from tinyagentos import system_stats
+
+    monkeypatch.setattr(system_stats, "_NET_IO_LAST", {})
+    monkeypatch.setattr(system_stats, "_DISK_IO_LAST", {"ts": 0.0, "read": 0, "write": 0})
+    clock = {"now": 10.0}
+    held, go = threading.Event(), threading.Event()
+
+    def counters(**_kw):
+        n = int(clock["now"] * 1000)
+        if threading.current_thread().name == "first":
+            held.set()
+            go.wait(2)
+        io = SimpleNamespace(bytes_recv=n, bytes_sent=n, read_bytes=n, write_bytes=n)
+        return {"eth0": io} if _kw else io
+
+    monkeypatch.setattr(system_stats.psutil, "net_io_counters", counters)
+    monkeypatch.setattr(system_stats.psutil, "disk_io_counters", counters)
+    monkeypatch.setattr(system_stats, "time", SimpleNamespace(time=lambda: clock["now"]))
+    read = getattr(system_stats, reader)
+
+    def rate(answer):
+        row = answer[0] if isinstance(answer, list) else answer
+        return row.get("rx_bps", row.get("read_bps"))
+
+    read()
+    clock["now"] = 11.0
+    first = threading.Thread(target=read, name="first")
+    first.start()
+    assert held.wait(2)
+    clock["now"] = 12.0
+    second = threading.Thread(target=read, name="second")
+    second.start()
+    second.join(0.3)   # must wait for the first; without the lock it is through already
+    go.set()
+    first.join(5)
+    second.join(5)
+    clock["now"] = 13.0
+    assert rate(read()) == 1000   # 1000 bytes a second all the time

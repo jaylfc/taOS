@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import threading
 import time
 from functools import lru_cache
 from pathlib import Path
@@ -819,6 +820,8 @@ def get_zram_stats() -> list[dict]:
 # ─── Disk I/O (rate calculation) ───────────────────────────────
 
 _DISK_IO_LAST: dict = {"ts": 0.0, "read": 0, "write": 0}
+# Requests read in threads: clock, counters and the point to compare with belong together.
+_DISK_IO_LOCK = threading.Lock()
 
 # Last RC6 residency sample per Intel DRM card, used to compute GPU load
 # between two samples. First sample reports null (no previous point).
@@ -831,12 +834,14 @@ _DRM_ROOT = Path("/sys/class/drm")
 def get_disk_io_rate() -> dict:
     """Overall disk read/write bytes per second (across all disks)."""
 
-    io = psutil.disk_io_counters()
-    if io is None:
-        return {"read_bps": 0, "write_bps": 0}
-    now = time.time()
     global _DISK_IO_LAST
-    last = _DISK_IO_LAST
+    with _DISK_IO_LOCK:
+        io = psutil.disk_io_counters()
+        if io is None:
+            return {"read_bps": 0, "write_bps": 0}
+        now = time.time()
+        last = _DISK_IO_LAST
+        _DISK_IO_LAST = {"ts": now, "read": io.read_bytes, "write": io.write_bytes}
 
     dt = now - last["ts"] if last["ts"] > 0 else 0
     read_bps = 0
@@ -844,43 +849,35 @@ def get_disk_io_rate() -> dict:
     if dt > 0:
         read_bps = int((io.read_bytes - last["read"]) / dt)
         write_bps = int((io.write_bytes - last["write"]) / dt)
-
-    _DISK_IO_LAST = {"ts": now, "read": io.read_bytes, "write": io.write_bytes}
     return {"read_bps": max(0, read_bps), "write_bps": max(0, write_bps)}
 
 
 # ─── Network I/O (rate calculation) ────────────────────────────
 
 _NET_IO_LAST: dict[str, dict] = {}
+_NET_IO_LOCK = threading.Lock()
 
 
 def get_network_rates() -> list[dict]:
-    """Per-interface network rx/tx bytes per second."""
+    """Per-interface network rx/tx bytes per second; ``None`` until there is a second look to compare with."""
 
-    now = time.time()
-    stats = psutil.net_io_counters(pernic=True)
     out: list[dict] = []
-    global _NET_IO_LAST
-
-    for name, io in stats.items():
-        if name == "lo" or name.startswith(("docker", "br-", "veth", "virbr", "dummy")):
-            continue
-        last = _NET_IO_LAST.get(name, {"ts": 0.0, "rx": 0, "tx": 0})
-        dt = now - last["ts"] if last["ts"] > 0 else 0
-        rx_bps = 0
-        tx_bps = 0
-        if dt > 0:
-            rx_bps = int((io.bytes_recv - last["rx"]) / dt)
-            tx_bps = int((io.bytes_sent - last["tx"]) / dt)
-        out.append({
-            "name": name,
-            "rx_bps": max(0, rx_bps),
-            "tx_bps": max(0, tx_bps),
-            "rx_total": io.bytes_recv,
-            "tx_total": io.bytes_sent,
-        })
-        _NET_IO_LAST[name] = {"ts": now, "rx": io.bytes_recv, "tx": io.bytes_sent}
-
+    with _NET_IO_LOCK:
+        stats = psutil.net_io_counters(pernic=True)
+        now = time.time()
+        for name, io in stats.items():
+            if name == "lo" or name.startswith(("docker", "br-", "veth", "virbr", "dummy")):
+                continue
+            last = _NET_IO_LAST.get(name)
+            dt = now - last["ts"] if last else 0
+            out.append({
+                "name": name,
+                "rx_bps": max(0, int((io.bytes_recv - last["rx"]) / dt)) if dt > 0 else None,
+                "tx_bps": max(0, int((io.bytes_sent - last["tx"]) / dt)) if dt > 0 else None,
+                "rx_total": io.bytes_recv,
+                "tx_total": io.bytes_sent,
+            })
+            _NET_IO_LAST[name] = {"ts": now, "rx": io.bytes_recv, "tx": io.bytes_sent}
     return out
 
 

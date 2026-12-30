@@ -116,15 +116,24 @@ def test_device_stats_timeout_returns_none_and_keeps_no_fake_sample(monkeypatch)
     _empty_cache(monkeypatch)
     out = ds.device_stats({"x": 1})
     assert out is None
-    time.sleep(0.6)
+    for attempt in list(ds._INFLIGHT.values()):
+        attempt.thread.join(5)
     assert ds._CACHE["value"] is None   # what came too late is not kept
 
 
 def test_a_slow_graphics_card_does_not_take_the_other_figures_along(monkeypatch):
     monkeypatch.setattr(ds, "_MEASURE_TIMEOUT", 0.6)
     _empty_cache(monkeypatch)
-    monkeypatch.setattr("tinyagentos.system_stats.get_all_gpu_loads", lambda _g: time.sleep(1.5) or [{"load_percent": 9}])
-    out = ds.device_stats({"gpus": [{"type": "nvidia", "model": "x"}]})
+    answer = threading.Event()
+    monkeypatch.setattr("tinyagentos.system_stats.get_all_gpu_loads", lambda _g: answer.wait(10) and [{"load_percent": 9}])
+    try:
+        out = ds.device_stats({"gpus": [{"type": "nvidia", "model": "x"}]})
+    finally:   # its thread ends inside this test, else it writes into the next one's cache
+        running = [a.thread for a in ds._INFLIGHT.values()]
+        answer.set()
+        for thread in running:
+            thread.join(5)
+    assert running and not any(t.is_alive() for t in running)
     assert out["cpu"]["cores"] and out["memory"]["total_mb"]
     assert out["disk"] is not None and "network" in out and "thermal" in out
     assert [(g["model"], g["load"], g["watts"]) for g in out["gpus"]] == [("x", None, None)]
@@ -283,3 +292,12 @@ def test_the_drives_of_a_windows_worker_are_shown(monkeypatch):
     monkeypatch.setattr(ds, "_is_absolute", ntpath.isabs)
     assert ds._real_drive(part("C:", "C:\\", "NTFS"))
     assert not ds._real_drive(part("x", "relative", "NTFS"))
+
+
+def test_a_first_look_at_the_network_is_not_known_and_not_zero(monkeypatch):
+    from tinyagentos import system_stats
+
+    monkeypatch.setattr(system_stats, "_NET_IO_LAST", {})
+    _empty_cache(monkeypatch)
+    rows = ds.device_stats({"n": 1})["network"]
+    assert all(r["rx_bps"] is None and r["tx_bps"] is None for r in rows)

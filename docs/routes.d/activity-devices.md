@@ -11,7 +11,7 @@ figures of every device in the cluster:
 ```
 
 Administrators see everything. Other people see the controller's figures and, for each worker, only its name and
-whether it is online (`hardware: {}`, `stats: null`). A figure that cannot be read is `null`, never 0.
+whether it is online (`hardware: {}`, `stats: null`). A figure that cannot be read is `null`, never 0; so is a network rate until there is a second look to compare with.
 
 The controller is listed first, then workers by name. Workers that are offline
 keep their last figures with their age; a worker that never reported stats has

@@ -188,6 +188,8 @@ def _build_activity(request: Request) -> JSONResponse:
             net_rates = []
         if net_rates is None:
             net_rates = []
+    # This answer has always held numbers here; /api/activity/devices says "not known" for a first look.
+    net_rates = [{**n, "rx_bps": n.get("rx_bps") or 0, "tx_bps": n.get("tx_bps") or 0} for n in net_rates]
 
     try:
         zram = get_zram_stats()
