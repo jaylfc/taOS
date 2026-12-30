@@ -18,6 +18,8 @@ from __future__ import annotations
 import asyncio
 from dataclasses import asdict
 
+import pytest
+
 from tinyagentos import hardware as hw
 from tinyagentos.hardware import GpuInfo, detect_hardware
 from tinyagentos.cluster.capabilities import worker_tier_id
@@ -177,3 +179,26 @@ def test_worker_without_gpus_list_is_left_untouched():
         stored = mgr._workers["w1"].hardware
         assert stored["gpu"]["model"] == "RTX 3090"
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("gpus", [
+    [{"type": "nvidia", "cuda": True, "vram_mb": None}, {"type": "nvidia", "cuda": True, "vram_mb": 8192}],
+    [{"type": "nvidia", "cuda": True, "vram_mb": "24576"}, {"type": "nvidia", "cuda": True, "vram_mb": 8192}],
+    ["not a card", None, {"type": "nvidia", "cuda": True, "vram_mb": 8192}],
+])
+def test_a_worker_with_odd_card_entries_can_still_register_and_beat(gpus):
+    """Workers send this, so nothing in it may stop the controller."""
+    async def run():
+        mgr = ClusterManager()
+        info = WorkerInfo(name="w1", url="http://w1:9000", platform="linux", hardware={"gpu": {}, "gpus": gpus})
+        ok, reason = await mgr.register_worker(info)
+        assert ok, reason
+        mgr.heartbeat("w1", hardware={"gpu": {}, "gpus": gpus})
+        assert mgr._workers["w1"].hardware["gpu"]["vram_mb"] == 8192
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("gpus", [["not a card"], "text", {"a": 1}, 7])
+def test_a_card_list_without_any_card_leaves_the_reported_gpu(gpus):
+    from tinyagentos.cluster.gpu_normalise import normalize_primary_gpu
+    assert normalize_primary_gpu({"gpu": {"type": "intel"}, "gpus": gpus})["gpu"] == {"type": "intel"}

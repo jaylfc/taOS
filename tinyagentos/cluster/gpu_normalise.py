@@ -37,7 +37,8 @@ def primary_gpu(gpus: list[dict]) -> dict:
     def _rank(pair):
         i, g = pair
         compute = bool(g.get("cuda") or g.get("rocm") or g.get("type") == "apple")
-        return (compute, g.get("vram_mb", 0), -i)
+        vram = g.get("vram_mb")
+        return (compute, vram if isinstance(vram, (int, float)) else 0, -i)
 
     return max(enumerate(gpus), key=_rank)[1]
 
@@ -67,6 +68,8 @@ def normalize_primary_gpu(hardware):
     """
     if isinstance(hardware, dict):
         gpus = hardware.get("gpus")
-        if gpus:
-            hardware["gpu"] = primary_gpu(gpus)
+        # A worker sent this: skip what is not a card instead of failing its heartbeat.
+        cards = [g for g in gpus if isinstance(g, dict)] if isinstance(gpus, list) else []
+        if cards:
+            hardware["gpu"] = primary_gpu(cards)
     return hardware
