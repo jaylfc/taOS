@@ -52,6 +52,16 @@ describe("targetToAction", () => {
     expect(out.action).toBe("projects");
     expect(out.meta).toEqual({ projectId: "", tab: "files", filePath: "" });
   });
+
+  it("routes a project_task target to the projects board", () => {
+    const out = targetToAction({
+      kind: "project_task",
+      project_id: "prj-1",
+      task_id: "tsk-1",
+    });
+    expect(out.action).toBe("projects");
+    expect(out.meta).toEqual({ projectId: "prj-1", tab: "board", taskId: "tsk-1" });
+  });
 });
 
 describe("mapRow target precedence", () => {
