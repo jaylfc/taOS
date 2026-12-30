@@ -68,7 +68,7 @@ function ServerRow({
 
 export function MCPServerList({
   servers,
-  busyId,
+  actionsDisabled,
   loading,
   error,
   query,
@@ -81,7 +81,7 @@ export function MCPServerList({
   onRetry,
 }: {
   servers: MCPServer[];
-  busyId: string | null;
+  actionsDisabled: boolean;
   loading: boolean;
   error: string | null;
   query: string;
@@ -143,7 +143,7 @@ export function MCPServerList({
           <p className="m-0 px-2.5 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-shell-text/60">{STATUS_LABEL[g.status]}</p>
           <ul className="m-0 flex list-none flex-col gap-0.5 p-0" aria-label={`${STATUS_LABEL[g.status]} servers`}>
             {g.items.map((s) => (
-              <ServerRow key={s.id} server={s} busy={busyId === s.id} selected={s.id === selectedId} onSelect={() => onSelect(s.id)} onAction={(action) => onAction(s.id, action)} onUninstall={() => onUninstall(s.id)} />
+              <ServerRow key={s.id} server={s} busy={actionsDisabled} selected={s.id === selectedId} onSelect={() => onSelect(s.id)} onAction={(action) => onAction(s.id, action)} onUninstall={() => onUninstall(s.id)} />
             ))}
           </ul>
         </div>

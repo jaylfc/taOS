@@ -29,10 +29,12 @@ const TONE: Record<MCPServer["status"], string> = {
 const when = (ts: number | null) =>
   ts ? new Date(ts * 1000).toLocaleString(undefined, { hour: "2-digit", minute: "2-digit", month: "short", day: "numeric" }) : "Never";
 
-export function MCPServerDetail({ server, busy, onAction, onBack, uninstalling, onUninstall, onUninstalled }: {
+export function MCPServerDetail({ server, busy, controlsDisabled, onAction, onBack, uninstalling, onUninstall, onUninstalled }: {
   server: MCPServer;
   /** What the controller is doing with this server now. */
   busy: ServerAction | null;
+  /** True while any server action is running. */
+  controlsDisabled: boolean;
   onAction: (action: ServerAction) => void;
   /** Given on a phone, where this is a page of its own. */
   onBack?: () => void;
@@ -89,10 +91,10 @@ export function MCPServerDetail({ server, busy, onAction, onBack, uninstalling, 
           <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4">
             <div className="flex flex-wrap gap-2">
               {running
-                ? <PillButton icon={Square} onClick={() => onAction("stop")} disabled={!!busy} accessibleName="Stop server">{busy === "stop" ? "Stopping..." : "Stop"}</PillButton>
-                : <PillButton icon={Play} variant="primary" onClick={() => onAction("start")} disabled={!!busy} accessibleName="Start server">{busy === "start" ? "Starting..." : "Start"}</PillButton>}
-              <PillButton icon={RotateCcw} onClick={() => onAction("restart")} disabled={!!busy} accessibleName="Restart server">{busy === "restart" ? "Restarting..." : "Restart"}</PillButton>
-              <PillButton icon={Trash2} danger onClick={() => onUninstall(true)} disabled={!!busy} accessibleName={`Uninstall ${server.name}`}>Uninstall</PillButton>
+                ? <PillButton icon={Square} onClick={() => onAction("stop")} disabled={controlsDisabled} accessibleName="Stop server">{busy === "stop" ? "Stopping..." : "Stop"}</PillButton>
+                : <PillButton icon={Play} variant="primary" onClick={() => onAction("start")} disabled={controlsDisabled} accessibleName="Start server">{busy === "start" ? "Starting..." : "Start"}</PillButton>}
+              <PillButton icon={RotateCcw} onClick={() => onAction("restart")} disabled={controlsDisabled} accessibleName="Restart server">{busy === "restart" ? "Restarting..." : "Restart"}</PillButton>
+              <PillButton icon={Trash2} danger onClick={() => onUninstall(true)} disabled={controlsDisabled} accessibleName={`Uninstall ${server.name}`}>Uninstall</PillButton>
             </div>
             {server.description && <p className="m-0 text-sm text-shell-text/85 [overflow-wrap:anywhere]">{server.description}</p>}
             {server.lastError && (

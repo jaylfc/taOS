@@ -33,6 +33,7 @@ export interface Scope {
 }
 
 export interface LogEntry {
+  idx?: number;
   ts: number;
   level: string;
   line: string;

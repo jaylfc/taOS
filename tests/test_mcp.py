@@ -8,7 +8,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from tinyagentos.mcp.registry import MCPServerStore
-from tinyagentos.mcp.permissions import check_permission, PermissionResult
+from tinyagentos.mcp.permissions import check_permission
 from tinyagentos.mcp.supervisor import MCPSupervisor
 
 

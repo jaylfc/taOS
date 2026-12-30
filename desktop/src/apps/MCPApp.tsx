@@ -23,13 +23,15 @@ export function MCPApp({ windowId: _windowId }: { windowId: string }) {
   const openWindow = useProcessStore((s) => s.openWindow);
   const addNotification = useNotificationStore((s) => s.addNotification);
   const asked = useRef(0);
+  const shown = useRef(0);
 
   const load = useCallback(async () => {
     const mine = ++asked.current;
     try {
       const now = await getServers();
-      // an older answer must not undo what a newer one showed
-      if (mine !== asked.current) return;
+      // an older answer must not undo what a newer one showed; a slow one still counts
+      if (mine < shown.current) return;
+      shown.current = mine;
       setServers(now);
       setError(null);
     } catch (e) {
@@ -37,6 +39,12 @@ export function MCPApp({ windowId: _windowId }: { windowId: string }) {
     }
     setLoading(false);
   }, []);
+
+  /** After a change: what was asked before it is out of date. */
+  function reload() {
+    shown.current = asked.current + 1;
+    void load();
+  }
 
   // a server can stop by itself: look again while somebody can see it
   useEffect(() => {
@@ -56,8 +64,8 @@ export function MCPApp({ windowId: _windowId }: { windowId: string }) {
     } catch (e) {
       addNotification({ source: "mcp", title: servers.find((s) => s.id === id)?.name ?? id, body: words(e), level: "error" });
     }
-    await load();
     setBusy(null);
+    reload();
   }
 
   function openStore() {
@@ -70,6 +78,7 @@ export function MCPApp({ windowId: _windowId }: { windowId: string }) {
       key={selected.id}
       server={selected}
       busy={busy?.id === selected.id ? busy.action : null}
+      controlsDisabled={busy !== null}
       onAction={(action) => void act(selected.id, action)}
       onBack={compact ? () => select(null) : undefined}
       uninstalling={uninstalling}
@@ -80,7 +89,7 @@ export function MCPApp({ windowId: _windowId }: { windowId: string }) {
           body: `${agents ? `${agents} agent${agents === 1 ? "" : "s"} lost access. ` : ""}${secrets} saved secret${secrets === 1 ? "" : "s"} deleted.`,
         });
         select(null);
-        void load();
+        reload();
       }}
     />
   );
@@ -90,7 +99,7 @@ export function MCPApp({ windowId: _windowId }: { windowId: string }) {
       {(!compact || !selected) && (
         <MCPServerList
           servers={servers}
-          busyId={busy?.id ?? null}
+          actionsDisabled={busy !== null}
           loading={loading}
           error={error}
           query={query}

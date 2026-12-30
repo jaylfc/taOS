@@ -20,7 +20,7 @@ export function MCPUsedByPanel({ serverId }: { serverId: string }) {
     <div className="mx-auto flex w-full max-w-[720px] flex-col gap-3">
       <p className="m-0 text-sm text-shell-text/70">Agents that may use this server. Groups are listed under Permissions.</p>
       {users.length === 0 ? (
-        <p className="m-0 rounded-[20px] bg-shell-surface p-4 text-sm font-semibold">No agent may use this server yet</p>
+        <p className="m-0 rounded-[20px] bg-shell-surface p-4 text-sm font-semibold">No agent has access of its own</p>
       ) : (
         <GroupCard label="Agents that may use this server">
           {users.map((u, i) => (

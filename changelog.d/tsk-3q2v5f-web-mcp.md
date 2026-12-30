@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- The live log goes on after 1000 lines and after a restart of the server; it used to fall silent (tsk-bghtom).
 - **The MCP app works with installed servers.** It stopped with an error as soon as one was installed, because it expected other answers than the controller gives. Servers now appear with their name, description and state.
 - Permissions shows who really has access. It always said that no agent had any.
 - Environment values can be saved. The page shows the names that are set; a saved value is never shown again, only replaced.

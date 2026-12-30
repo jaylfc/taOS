@@ -297,6 +297,26 @@ class TestMCPProxyCall:
 
 
 @pytest.mark.asyncio
+class TestMCPPutConfig:
+    async def test_put_config_rejects_redacted_unknown_key(self, app_client):
+        client, app = app_client
+        mcp_store = app.state.mcp_store
+        await mcp_store.register_server("mcp-fetch", "1.0.0", "stdio")
+        await mcp_store.set_config("mcp-fetch", {"env": {"TOKEN": "secret"}})
+
+        resp = await client.put(
+            "/api/mcp/servers/mcp-fetch/config",
+            json={"config": {"env": {"TOKEN": "[redacted]", "NEW_KEY": "[redacted]"}}},
+        )
+        assert resp.status_code == 400
+        assert "NEW_KEY" in resp.json()["error"]
+        # stored value must not be replaced
+        config = await mcp_store.get_config("mcp-fetch")
+        assert config["env"]["TOKEN"] == "secret"
+        assert "NEW_KEY" not in config["env"]
+
+
+@pytest.mark.asyncio
 class TestMCPGetEnv:
     async def test_env_empty_when_no_secrets(self, app_client):
         client, app = app_client

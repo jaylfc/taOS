@@ -212,8 +212,14 @@ async def put_config(server_id: str, body: ConfigBody, request: Request):
     if isinstance(env, dict):
         stored = (server.get("config") or {}).get("env")
         stored = stored if isinstance(stored, dict) else {}
+        unmatched = [key for key, value in env.items() if value == REDACTED_ENV_VALUE and key not in stored]
+        if unmatched:
+            return JSONResponse(
+                {"error": f"No stored value for {', '.join(unmatched)}. Enter the value instead of [redacted]."},
+                status_code=400,
+            )
         config["env"] = {
-            key: stored[key] if value == REDACTED_ENV_VALUE and key in stored else value
+            key: stored[key] if value == REDACTED_ENV_VALUE else value
             for key, value in env.items()
         }
     await store.set_config(server_id, config)

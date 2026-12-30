@@ -18,10 +18,15 @@ export function MCPConfigPanel({ serverId }: { serverId: string }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<{ words: string; bad: boolean } | null>(null);
+  const [savedText, setSavedText] = useState<string | null>(null);
 
   const load = useCallback(() => {
     setProblem(null);
-    getConfig(serverId).then((c) => setText(JSON.stringify(c, null, 2)), (e) => setProblem(words(e)));
+    getConfig(serverId).then((c) => {
+      const t = JSON.stringify(c, null, 2);
+      setText(t);
+      setSavedText(t);
+    }, (e) => setProblem(words(e)));
   }, [serverId]);
   useEffect(load, [load]);
 
@@ -32,10 +37,12 @@ export function MCPConfigPanel({ serverId }: { serverId: string }) {
   const config = read(text);
   async function save() {
     if (!config) return;
+    const sent = text;
     setSaving(true);
     setNote(null);
     try {
       await saveConfig(serverId, config);
+      setSavedText(sent);
       setNote({ words: "Saved. The server uses it from its next start.", bad: false });
     } catch (e) {
       setNote({ words: words(e), bad: true });
@@ -65,7 +72,8 @@ export function MCPConfigPanel({ serverId }: { serverId: string }) {
           {saving ? "Saving..." : "Save"}
         </PillButton>
         {!config && <p role="alert" className="m-0 text-sm text-shell-danger">This is not a JSON object.</p>}
-        {config && note && <p role={note.bad ? "alert" : "status"} className={cn("m-0 text-sm", note.bad ? "text-shell-danger" : "text-shell-text/70")}>{note.words}</p>}
+        {config && note && !note.bad && text === savedText && <p role="status" className="m-0 text-sm text-shell-text/70">{note.words}</p>}
+        {config && note && note.bad && <p role="alert" className="m-0 text-sm text-shell-danger">{note.words}</p>}
       </div>
     </div>
   );

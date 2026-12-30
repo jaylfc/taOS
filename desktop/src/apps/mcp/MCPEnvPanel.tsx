@@ -70,19 +70,19 @@ export function MCPEnvPanel({ serverId }: { serverId: string }) {
         const called = r.name || "new variable";
         return (
           <div key={r.id} className="flex flex-wrap items-center gap-2">
-            <input value={r.name} readOnly={r.saved} onChange={(e) => change(r.id, { name: e.target.value })} placeholder="NAME"
+            <input value={r.name} readOnly={r.saved} disabled={saving} onChange={(e) => change(r.id, { name: e.target.value })} placeholder="NAME"
               aria-label={r.saved ? `Name of ${called}` : "Name of the new variable"} autoCapitalize="none" spellCheck={false}
               className={cn(FIELD, "w-[13rem] max-md:w-full", r.saved && "bg-transparent px-1 font-semibold")} />
-            <input value={r.value} type={r.shown ? "text" : "password"} autoComplete="off" onChange={(e) => change(r.id, { value: e.target.value })}
+            <input value={r.value} type={r.shown ? "text" : "password"} autoComplete="off" disabled={saving} onChange={(e) => change(r.id, { value: e.target.value })}
               placeholder={r.saved ? "Saved. Type to replace it" : "Value"} aria-label={`Value of ${called}`} className={cn(FIELD, "flex-1")} />
             <RoundButton icon={r.shown ? EyeOff : Eye} label={r.shown ? `Hide value of ${called}` : `Show value of ${called}`}
-              disabled={r.value === ""} onClick={() => change(r.id, { shown: !r.shown })} />
-            {!r.saved && <RoundButton icon={X} label={`Discard ${called}`} onClick={() => setRows((all) => all && all.filter((x) => x.id !== r.id))} />}
+              disabled={saving || r.value === ""} onClick={() => change(r.id, { shown: !r.shown })} />
+            {!r.saved && <RoundButton icon={X} label={`Discard ${called}`} disabled={saving} onClick={() => setRows((all) => all && all.filter((x) => x.id !== r.id))} />}
           </div>
         );
       })}
       <div className="flex flex-wrap items-center gap-3 pt-1">
-        <PillButton onClick={() => { setNote(null); setRows([...rows, { id: next.current++, name: "", value: "", shown: false, saved: false }]); }}>Add variable</PillButton>
+        <PillButton onClick={() => { setNote(null); setRows([...rows, { id: next.current++, name: "", value: "", shown: false, saved: false }]); }} disabled={saving}>Add variable</PillButton>
         <PillButton variant="primary" onClick={() => void save()} disabled={saving || typed.length === 0} accessibleName="Save environment values">
           {saving ? "Saving..." : "Save"}
         </PillButton>

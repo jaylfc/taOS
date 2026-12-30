@@ -17,7 +17,10 @@ async function ask(url: string, failed: string, init?: RequestInit): Promise<Raw
     throw new Error(`${failed} The controller cannot be reached.`);
   }
   if (res.status === 403) throw new Error(`${failed} Only an administrator can do this.`);
-  if (!res.ok) throw new Error(failed);
+  if (!res.ok) {
+    const reason = await res.json().then((b) => (typeof b?.error === "string" ? b.error : ""), () => "");
+    throw new Error(res.status === 400 && reason ? `${failed} ${reason}` : failed);
+  }
   return (await res.json().catch(() => ({}))) as Raw;
 }
 
@@ -120,6 +123,6 @@ export async function getLogs(id: string): Promise<LogEntry[]> {
 
 export const logStream = (id: string) => at(id, "/logs/stream");
 
-export const readLog = (e: Raw): LogEntry => ({ ts: number(e.ts) ?? 0, level: text(e.level), line: text(e.line) });
+export const readLog = (e: Raw): LogEntry => ({ idx: number(e.idx) ?? undefined, ts: number(e.ts) ?? 0, level: text(e.level), line: text(e.line) });
 
 export const words = (e: unknown): string => (e instanceof Error ? e.message : "Something went wrong.");

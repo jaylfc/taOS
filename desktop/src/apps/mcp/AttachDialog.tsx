@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { Dialog, PillButton, RoundButton, Segmented, Toggle } from "@/components/look";
 import { cn } from "@/lib/utils";
@@ -18,6 +18,7 @@ export function AttachDialog({ serverId, attachments, onSaved, onClose }: {
 }) {
   const [kind, setKind] = useState<Kind>("agent");
   const [scopes, setScopes] = useState<Record<"agent" | "group", Scope[] | null>>({ agent: null, group: null });
+  const [scopeProblem, setScopeProblem] = useState<Record<"agent" | "group", string | null>>({ agent: null, group: null });
   const [search, setSearch] = useState("");
   const [scope, setScope] = useState<Scope | null>(null);
   const [allTools, setAllTools] = useState(true);
@@ -28,21 +29,29 @@ export function AttachDialog({ serverId, attachments, onSaved, onClose }: {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const loadScopes = useCallback((of: "agent" | "group") => {
+    setScopeProblem((all) => ({ ...all, [of]: null }));
+    (of === "agent" ? getAgents() : getGroups()).then(
+      (list) => setScopes((all) => ({ ...all, [of]: list })),
+      (e) => setScopeProblem((all) => ({ ...all, [of]: words(e) })),
+    );
+  }, []);
+
   useEffect(() => {
     let gone = false;
-    const problem = (e: unknown) => { if (!gone) setError(words(e)); };
-    getAgents().then((agent) => { if (!gone) setScopes((s) => ({ ...s, agent })); }, problem);
-    getGroups().then((group) => { if (!gone) setScopes((s) => ({ ...s, group })); }, problem);
+    loadScopes("agent");
+    loadScopes("group");
     // no list of tools: their names can be typed
     getTools(serverId).then((t) => { if (!gone) setTools(t); }, () => {});
     return () => { gone = true; };
-  }, [serverId]);
+  }, [serverId, loadScopes]);
 
   const allowed = [...new Set([...chosen, ...typedTools.split(/[\s,]+/).filter(Boolean)])];
   const resources = patterns.map((p) => p.trim()).filter(Boolean);
   const who = kind === "all" ? "All agents" : scope?.label;
   const known = kind === "all" ? [] : scopes[kind];
   const shown = known?.filter((s) => s.label.toLowerCase().includes(search.trim().toLowerCase()));
+  const listProblem = kind === "all" ? null : scopeProblem[kind];
 
   async function save() {
     if (!who) return setError(kind === "agent" ? "Choose an agent." : "Choose a group.");
@@ -78,7 +87,12 @@ export function AttachDialog({ serverId, attachments, onSaved, onClose }: {
         <div className="flex flex-col gap-2">
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search" aria-label={`Search ${kind}s`} className={cn(FIELD, "h-9 max-md:h-11")} />
           <div role="group" aria-label={kind === "agent" ? "Agents" : "Groups"} className="max-h-40 overflow-y-auto rounded-xl bg-shell-surface p-1">
-            {!shown ? <p className="m-0 p-2 text-[13px] text-shell-text/70">Loading...</p>
+            {listProblem ? (
+              <div className="flex flex-col items-start gap-2 p-2">
+                <p role="alert" className="m-0 text-[13px] text-shell-danger">{listProblem}</p>
+                <PillButton onClick={() => loadScopes(kind)}>Try again</PillButton>
+              </div>
+            ) : !shown ? <p className="m-0 p-2 text-[13px] text-shell-text/70">Loading...</p>
               : shown.length === 0 ? <p className="m-0 p-2 text-[13px] text-shell-text/70">{known?.length ? "No match." : `There is no ${kind} yet.`}</p>
               : shown.map((s) => (
                 <button key={s.id} type="button" aria-pressed={scope?.id === s.id} onClick={() => { setScope(s); setError(null); }}

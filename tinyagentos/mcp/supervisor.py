@@ -86,6 +86,7 @@ class ServerProcess:
     started_at: float = field(default_factory=time.time)
     stderr_task: asyncio.Task | None = None
     stdout_task: asyncio.Task | None = None
+    next_idx: int = 0
 
 
 def _secret_prefix(server_id: str) -> str:
@@ -297,13 +298,16 @@ class MCPSupervisor:
         if sp is None:
             return
 
-        seen = len(sp.log_buffer)
-        while server_id in self._processes:
-            buf = list(sp.log_buffer)
-            if len(buf) > seen:
-                for entry in buf[seen:]:
-                    yield entry
-                seen = len(buf)
+        seen = sp.next_idx
+        while (now := self._processes.get(server_id)) is not None:
+            if now is not sp:  # restarted: its lines are counted from 0 again
+                sp, seen = now, 0
+            # by number, not by place: a full buffer keeps its length
+            fresh = [entry for entry in sp.log_buffer if entry["idx"] >= seen]
+            for entry in fresh:
+                yield entry
+            if fresh:
+                seen = fresh[-1]["idx"] + 1
             await asyncio.sleep(0.2)
 
     def get_status(self, server_id: str) -> dict:
@@ -347,13 +351,15 @@ class MCPSupervisor:
         assert sp.process.stdout is not None
         try:
             async for line in _iter_lines(sp.process.stdout):
-                sp.log_buffer.append({
-                    "idx": len(sp.log_buffer),
+                entry = {
+                    "idx": sp.next_idx,
                     "ts": time.time(),
                     "level": "info",
                     "stream": "stdout",
                     "line": line,
-                })
+                }
+                sp.next_idx += 1
+                sp.log_buffer.append(entry)
         except asyncio.CancelledError:
             pass
         except Exception:
@@ -367,12 +373,13 @@ class MCPSupervisor:
                     kw in line.lower() for kw in ("error", "exception", "traceback", "fatal")
                 ) else "info"
                 entry = {
-                    "idx": len(sp.log_buffer),
+                    "idx": sp.next_idx,
                     "ts": time.time(),
                     "level": level,
                     "stream": "stderr",
                     "line": line,
                 }
+                sp.next_idx += 1
                 sp.log_buffer.append(entry)
         except asyncio.CancelledError:
             pass
