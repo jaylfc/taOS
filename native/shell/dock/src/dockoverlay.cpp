@@ -38,7 +38,10 @@ void DockManager::openOverlay(const QString &qml, const QPointF &p, QScreen *tar
     for (auto it = extraProps.cbegin(); it != extraProps.cend(); ++it) props.insert(it.key(), it.value());
     v->setInitialProperties(props);
     v->resize(s->geometry().size());
-    v->setSource(QUrl(QStringLiteral("qrc:/taos/dock/qml/") + qml));
+    const QString src = qml.startsWith(QLatin1String("qrc:")) ? qml
+                      : qml == QLatin1String("QuickSettings.qml") ? QStringLiteral("qrc:/taos/quicksettings/qml/QuickSettings.qml")
+                      : QStringLiteral("qrc:/taos/dock/qml/") + qml;
+    v->setSource(QUrl(src));
     if (v->status() != QQuickView::Ready) {
         for (const auto &e : v->errors()) fprintf(stderr, "taos-dock: overlay qml: %s\n", qPrintable(e.toString()));
         delete v;

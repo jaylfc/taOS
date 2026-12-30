@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
-import Taos.Dock
+import Taos.QuickSettings
 import Taos.Bar as Bar
 import "qrc:/taos/bar/qml" as BarQml
 
-// Quick settings glass panel opened above the dock's status island (radius 28,
-// blurred via GlassRegion on objectName "glassPanel"). The first page is QsMain
-// (tiles, thick sliders, buttons, the bottom line); second-level pages embed the
-// bar's real NetMenuBody, AudioMenuBody and DisplayMenuBody inside a clipped Flickable.
+// Quick settings glass panel (radius 28, blurred via GlassRegion on objectName "glassPanel").
+// The first page is QsMain (tiles, thick sliders, buttons, the bottom line); second-level pages
+// embed the bar's real NetMenuBody, AudioMenuBody and DisplayMenuBody inside a clipped Flickable.
 FocusScope {
     id: root
     property real anchorX: 0
@@ -40,7 +39,7 @@ FocusScope {
             return
         }
         if (closeWhole) {
-            Dock.closeMenu()
+            Host.closeMenu()
         } else {
             if (subLoader.item && typeof subLoader.item.clearSecrets === "function") subLoader.item.clearSecrets()
             root.subpage = ""

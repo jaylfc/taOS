@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
-import Taos.Dock
+import Taos.QuickSettings
 
 // One of the big tiles: a round icon, name and state, and an arrow to its page. Pressing the tile switches it
 // when there is one thing to switch, else it opens the page; the arrow is its own target.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
 import QtQml.Models
-import Taos.Dock
+import Taos.QuickSettings
 import Taos.Bar as Bar
 import "qrc:/taos/bar/qml" as BarQml
 
@@ -208,7 +208,7 @@ Column {
             objectName: "action-screenshot"
             visible: Session.hasScreenshot && !main.locked   // a screenshot hangs on a locked session
             label: qsTr("Screenshot"); glyph: "shot"
-            onClicked: { Dock.closeMenu(); Dock.runCommand("spectacle", []) }
+            onClicked: { Host.closeMenu(); Host.runCommand("spectacle", []) }
         }
         QsAction {
             objectName: "action-display"
@@ -216,7 +216,7 @@ Column {
             label: qsTr("Display"); glyph: "mon"
             onClicked: {
                 if (Bar.Display.outputs.length > 0) main.openPage("display")
-                else { Dock.closeMenu(); Dock.runCommand("taos-settings", ["--section", "display"]) }
+                else { Host.closeMenu(); Host.runCommand("taos-settings", ["--section", "display"]) }
             }
         }
     }

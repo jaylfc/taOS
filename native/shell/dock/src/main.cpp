@@ -37,7 +37,9 @@
 #include "pluginfaces.h"
 #include "pluginregistry.h"
 #include "pulsebackend.h"
+#include "quickhost.h"
 #include "quicktools.h"
+#include "registerquicksettings.h"
 #include "swayrunner.h"
 #include "theme.h"
 #include "thememanager.h"
@@ -161,34 +163,17 @@ int main(int argc, char **argv) {
     dock.attachMetrics(&metrics);
     LimitsWarner limitsWarner(&metrics, QDBusConnection::sessionBus(), LimitsWarner::defaultPath());
 
-    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Theme", &theme);
-    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Themes", &themes);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", &dock);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "DockSettings", dock.settings());
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Pill", &pill);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Metrics", &metrics);
-    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Network", &network);
-    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Wifi", &nm);
-    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Bluetooth", &bluez);
-    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Audio", &audio);
-    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Battery", &battery);
-    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Brightness", &brightness);
-    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Brightness", &brightness);   // the display page
-    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Session", &session);
-    qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Notify", &notifySettings);
-    // Shared bar singletons so QuickSettings.qml embeds NetMenuBody, AudioMenuBody and DisplayMenuBody directly.
-    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", &theme);
-    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Themes", &themes);
-    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Network", &network);
-    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Wifi", &nm);
-    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Bluetooth", &bluez);
-    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Audio", &audio);
-    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Battery", &battery);
-    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Display", &display);
-    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "MenuHost", &menuHost);
-    qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Plugins", &plugins);
+    QuickHost quickHost;
+    quickHost.setCloseMenu([&dock] { dock.closeMenu(); });
+    quickHost.setRunCommand([&dock](const QString &program, const QStringList &args) { dock.runCommand(program, args); });
     AgentsPanel agents(&dock, &metrics, QDBusConnection::sessionBus());
     QQmlEngine engine;
+    registerQuickSettings(&engine, &theme, &themes, &network, &nm, &bluez, &audio, &battery,
+                          &display, &plugins, &brightness, &session, &notifySettings, &menuHost, &quickHost);
     engine.addImageProvider(QStringLiteral("dockicon"), new DockIconProvider(&theme));
     DockManager mgr(&dock, &engine, &theme, &pill, &metrics);
     qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Agents", &agents);

@@ -97,7 +97,7 @@ void DockManager::start() {
                 if (it.key() && it.key()->name() == outputName) { target = it.key(); break; }
             }
         }
-        openOverlay(QStringLiteral("QuickSettings.qml"), QPointF(x, y), target);
+        openOverlay(QStringLiteral("qrc:/taos/quicksettings/qml/QuickSettings.qml"), QPointF(x, y), target);
         if (m_menu) m_c->overlayOpened();
     });
     connect(m_c, &DockController::agentsRequested, this, &DockManager::openAgents);
@@ -379,7 +379,7 @@ void DockManager::openQuickSettingsPage(const QString &kind, const QString &outp
     }
     QVariantMap extra;
     if (!sub.isEmpty()) extra.insert(QStringLiteral("subpage"), sub);
-    openOverlay(QStringLiteral("QuickSettings.qml"), anchor, target, extra);
+    openOverlay(QStringLiteral("qrc:/taos/quicksettings/qml/QuickSettings.qml"), anchor, target, extra);
     if (m_menu) m_c->overlayOpened();
 }
 

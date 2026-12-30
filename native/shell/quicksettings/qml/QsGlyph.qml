@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
 import QtQuick.Shapes
-import Taos.Dock
+import Taos.QuickSettings
 
 // The line icons of the panel, on a 24 unit grid (our own drawings, from the approved picture).
 Item {
