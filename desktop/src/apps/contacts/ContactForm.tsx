@@ -48,6 +48,7 @@ export function ContactForm({
     if (discardOpen) return; // the question on top closes itself with Escape
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.isComposing) return;
+      if (box.current?.closest("[inert]")) return; // minimised: the key is for another app
       e.preventDefault();
       e.stopPropagation();
       requestClose();

@@ -56,6 +56,20 @@ describe("ContactsApp phone view", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to Contacts" }));
     expect(screen.getByRole("button", { name: "Grace" })).toHaveFocus();
   });
+
+  it("goes to Add contact after Back when the search no longer shows the renamed one", () => {
+    render(<ContactsApp windowId="win-1" />);
+    add("Ada");
+    const back = screen.queryByRole("button", { name: "Back to Contacts" });
+    if (back) fireEvent.click(back);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Ada" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ada" }));
+    fireEvent.click(screen.getAllByRole("button", { name: /^Edit/ })[0]!);
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Bob" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to Contacts" }));
+    expect(screen.getAllByRole("button", { name: "Add contact" })).toContain(document.activeElement);
+  });
 });
 
 describe("ContactsApp unsaved text", () => {
@@ -68,6 +82,15 @@ describe("ContactsApp unsaved text", () => {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     expect(screen.queryByText("Discard changes?")).toBeNull();
     expect(screen.getByLabelText("Name")).toHaveValue("Ada");
+  });
+
+  it("leaves Escape to other apps while its window is minimised", () => {
+    const { container } = render(<ContactsApp windowId="win-1" />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Add contact" })[0]!);
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Ada" } });
+    container.setAttribute("inert", "");
+    expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(true);
+    expect(screen.queryByText("Discard changes?")).toBeNull();
   });
 });
 

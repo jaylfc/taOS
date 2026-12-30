@@ -33,3 +33,15 @@ it("opens only the menu of the inner thing with the menu key", () => {
   fireEvent.keyDown(screen.getByRole("button", { name: "Row" }), { key: "ContextMenu" });
   expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Do"]);
 });
+
+it("stops the browser's menu that follows the released menu key, once", async () => {
+  vi.useFakeTimers();
+  render(<Thing run={() => {}} />);
+  fireEvent.keyDown(screen.getByRole("button", { name: "Row" }), { key: "ContextMenu" });
+  const item = screen.getByRole("menuitem");
+  fireEvent.keyUp(item, { key: "ContextMenu" });
+  expect(fireEvent.contextMenu(item)).toBe(false); // false: the browser shows nothing
+  expect(screen.getByRole("menuitem")).toBeInTheDocument();
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(fireEvent.contextMenu(document.body)).toBe(true);
+});

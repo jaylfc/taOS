@@ -74,7 +74,9 @@ export function ContactsApp({ windowId: _windowId }: { windowId: string }) {
     }
     const id = lastSelected.current;
     if (!compact || !id) return;
-    root.current?.querySelector<HTMLElement>(`[data-contact-id="${id}"]`)?.focus();
+    // after a new name the search may not show it any more
+    const row = root.current?.querySelector<HTMLElement>(`[data-contact-id="${id}"]`);
+    (row ?? root.current?.querySelector<HTMLElement>('[aria-label="Add contact"]'))?.focus();
     lastSelected.current = null;
   }, [selectedId, compact]);
 
