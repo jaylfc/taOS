@@ -4,6 +4,7 @@ export interface UpdateInfo {
   new_version?: string | null;
   current_commit: string;
   new_commit?: string | null;
+  fetch_error?: string | null;
 }
 
 export interface AutoUpdatePrefs {

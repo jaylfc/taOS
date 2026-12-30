@@ -1,7 +1,6 @@
-.col { background: linear-gradient(180deg, rgba(255,255,255,.025), rgba(255,255,255,.01)); border: 1px solid var(--board-hair); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; min-height: 600px; }
-.head { display: flex; align-items: center; gap: 8px; padding: 2px 4px 8px; border-bottom: 1px solid var(--board-hair); }
-.name { font: 600 12.5px -apple-system; }
-.count { margin-left: auto; font: 600 11px -apple-system; background: rgba(255,255,255,.07); padding: 2px 8px; border-radius: 8px; color: #d2d2d7; }
-.body { display: flex; flex-direction: column; gap: 10px; }
-.showMore { background: transparent; border: 1px dashed var(--board-hair); color: #86868b; padding: 6px; border-radius: 8px; cursor: pointer; font: 11px -apple-system; }
-.ready, .claimed, .check, .closed, .quarantined {} /* status modifiers reserved for future glow */
+.col { display: flex; flex-direction: column; min-height: 0; border-radius: 20px; background: var(--color-shell-surface); }
+.head { display: flex; align-items: center; gap: 8px; padding: 12px 16px 8px; }
+.name { flex: 1; font-size: 14px; font-weight: 600; }
+.count { font-size: 12px; font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--color-shell-text) 70%, transparent); }
+.body { display: flex; flex: 1; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; padding: 2px 10px 12px; }
+.showMore { margin: 0 10px 10px; font-size: 13px; }

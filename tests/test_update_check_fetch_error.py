@@ -21,8 +21,11 @@ class TestUpdateCheckFetchError:
         """
         branch = "dev"
 
+        fetches = []
+
         async def _fake_create_subprocess_exec(*args, **kwargs):
-            if args[:4] == ("git", "fetch", "origin", "--"):
+            if args[1] == "fetch" and "origin" in args:
+                fetches.append(args)
                 assert kwargs.get("stderr") == asyncio.subprocess.STDOUT, (
                     "git fetch must redirect stderr so error output is surfaced")
             stdout = kwargs.get("stdout")
@@ -59,6 +62,7 @@ class TestUpdateCheckFetchError:
         ):
             result = await settings_mod.check_for_updates(request)
 
+        assert len(fetches) == 1
         assert result["has_updates"] is False
         assert result["fetch_error"] is not None
         assert "unable to access" in result["fetch_error"]

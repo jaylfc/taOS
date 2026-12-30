@@ -41,15 +41,15 @@ export function statusChipLabel(status: string, redeemedBy: string | null): stri
 export function statusChipClass(status: string): string {
   switch (status) {
     case "pending":
-      return "bg-sky-500/15 text-sky-300 border border-sky-500/25";
+      return "bg-shell-surface-active text-(--color-shell-hue-blue)";
     case "redeemed":
-      return "bg-emerald-500/15 text-emerald-300 border border-emerald-500/25";
+      return "bg-shell-surface-active text-(--color-shell-hue-green)";
     case "revoked":
-      return "bg-red-500/15 text-red-300 border border-red-500/25";
+      return "bg-shell-surface-active text-(--color-shell-hue-red)";
     case "expired":
-      return "bg-zinc-700/40 text-zinc-400 border border-zinc-600/40";
+      return "bg-shell-surface-active text-shell-text/70";
     default:
-      return "bg-zinc-700/40 text-zinc-300 border border-zinc-600/40";
+      return "bg-shell-surface-active text-shell-text";
   }
 }
 
@@ -67,11 +67,11 @@ export function kindChipLabel(kind: string | undefined): string {
 export function kindChipClass(kind: string | undefined): string {
   switch (kind) {
     case "collab":
-      return "bg-violet-500/15 text-violet-300 border border-violet-500/25";
+      return "bg-shell-surface-active text-(--color-shell-hue-purple)";
     case "cloud_agent":
-      return "bg-teal-500/15 text-teal-300 border border-teal-500/25";
+      return "bg-shell-surface-active text-(--color-shell-hue-teal)";
     default:
-      return "bg-sky-500/15 text-sky-300 border border-sky-500/25";
+      return "bg-shell-surface-active text-(--color-shell-hue-blue)";
   }
 }
 
@@ -173,7 +173,7 @@ export function PendingInvitesList({
 }) {
   const now = useNowSeconds();
   if (invites.length === 0) {
-    return <p className="text-xs text-zinc-500">{emptyText}</p>;
+    return <p className="text-xs text-shell-text/70">{emptyText}</p>;
   }
   return (
     <ul className="space-y-1" aria-label="Pending invites">
@@ -182,26 +182,26 @@ export function PendingInvitesList({
         return (
           <li
             key={inv.invite_id}
-            className="flex flex-col gap-1 text-xs bg-zinc-900/60 border border-zinc-800 rounded px-2 py-2 md:flex-row md:items-center md:justify-between md:gap-2"
+            className="flex flex-col gap-1 text-xs rounded-2xl bg-shell-surface px-3 py-2 md:flex-row md:items-center md:justify-between md:gap-2"
           >
             <div className="min-w-0 flex flex-wrap items-center gap-1.5">
               <span className="font-mono">{inv.invite_id}</span>
-              {inv.display_name && <span className="text-zinc-200">{inv.display_name}</span>}
-              {inv.contact_id && <span className="text-zinc-400">{inv.contact_id}</span>}
+              {inv.display_name && <span className="text-shell-text">{inv.display_name}</span>}
+              {inv.contact_id && <span className="text-shell-text/70">{inv.contact_id}</span>}
               <span
                 className={`px-1.5 py-0.5 rounded text-[10px] uppercase tracking-wide ${kindChipClass(inv.kind)}`}
               >
                 {kindChipLabel(inv.kind)}
               </span>
               {inv.pin_required && (
-                <span className="px-1.5 py-0.5 rounded text-[10px] uppercase tracking-wide bg-amber-500/15 text-amber-300 border border-amber-500/25">
+                <span className="px-1.5 py-0.5 rounded text-[10px] uppercase tracking-wide bg-shell-surface-active text-(--color-shell-hue-orange)">
                   PIN required
                 </span>
               )}
               {inv.scopes.map((scope) => (
                 <span
                   key={scope}
-                  className="px-1.5 py-0.5 rounded text-[10px] bg-zinc-800 text-zinc-300 border border-zinc-700/60"
+                  className="px-1.5 py-0.5 rounded text-[10px] bg-shell-surface-active text-shell-text"
                 >
                   {scope}
                 </span>
@@ -210,13 +210,13 @@ export function PendingInvitesList({
             <div className="flex flex-wrap items-center gap-2">
               {typeof inv.created_ts === "number" && (
                 <span
-                  className="text-zinc-500"
+                  className="text-shell-text/70"
                   title={new Date(inv.created_ts * 1000).toISOString()}
                 >
                   Created {new Date(inv.created_ts * 1000).toLocaleString()}
                 </span>
               )}
-              <span className="tabular-nums text-zinc-400" title="Time until expiry">
+              <span className="tabular-nums text-shell-text/70" title="Time until expiry">
                 {formatCountdown(remaining)}
               </span>
               <span
@@ -229,21 +229,21 @@ export function PendingInvitesList({
                   <button
                     type="button"
                     onClick={() => onOpenProject(inv)}
-                    className="text-xs text-sky-300 hover:underline"
+                    className="text-xs text-accent-strong hover:underline"
                     aria-label={`Open project ${inv.project_name || inv.project_id}`}
                   >
                     {inv.project_name || inv.project_id}
                   </button>
                 ) : (
-                  <span className="text-zinc-400">{inv.project_name || inv.project_id}</span>
+                  <span className="text-shell-text/70">{inv.project_name || inv.project_id}</span>
                 )
               ) : inv.project_id === null ? (
-                <span className="text-zinc-500">OS-level</span>
+                <span className="text-shell-text/70">OS-level</span>
               ) : null}
               <button
                 type="button"
                 onClick={() => onRevoke(inv)}
-                className="text-xs text-red-400 hover:underline"
+                className="min-h-8 rounded-full px-2 text-xs font-semibold text-shell-danger hover:underline max-md:min-h-11"
                 aria-label={`Cancel invite ${inv.invite_id}`}
               >
                 Cancel

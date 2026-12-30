@@ -27,7 +27,7 @@ from fastapi.responses import (
     StreamingResponse,
 )
 
-from tinyagentos import console_secret
+from tinyagentos import console_secret, lock_picture
 from tinyagentos.agent_avatars import LOCK_AVATAR_DIR, _avatar_slug
 from tinyagentos.lock_decisions import attach_pending_decisions
 from tinyagentos.atomic_io import atomic_write_text
@@ -8939,13 +8939,16 @@ async def login_page(
         sole = auth_mgr.lock_screen_user()
         if sole is not None:
             unlock_method = effective_unlock_method(sole)
-    page = HTMLResponse(_login_page(
+    body = _login_page(
         err_text,
         multi_user=auth_mgr.is_multi_user(),
         next_url=safe_next,
         unlock_method=unlock_method,
         pin_length=auth_mgr.pin_length() if unlock_method == "pin" else None,
-    ))
+    )
+    if unlock_method is not None:
+        body = await lock_picture.dress(request, body)
+    page = HTMLResponse(body)
     if stale_session:
         page.delete_cookie("taos_session")
     return page

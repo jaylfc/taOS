@@ -15,7 +15,7 @@ from tinyagentos.backend_adapters import get_adapter
 from tinyagentos.config import VALID_BACKEND_TYPES, save_config_locked
 from tinyagentos.lifecycle_manager import LifecycleManager
 from tinyagentos.providers import CLOUD_TYPES, repoint
-from tinyagentos.providers.priority import apply_priority
+from tinyagentos.providers.priority import apply_priority, adopt_live_backends
 from tinyagentos.routes.provider_category import _categorise
 
 logger = logging.getLogger(__name__)
@@ -612,6 +612,7 @@ async def add_provider(request: Request, body: ProviderCreate):
         request.app.state.litellm_models_cache_at = 0.0
         request.app.state.litellm_models_cache = None
         request.app.state.litellm_models_cache_wallclock = 0.0
+        adopt_live_backends(request.app.state)
     except Exception as exc:
         logger.debug("providers: models cache invalidation skipped: %s", exc)
     return {"status": "added", "name": body.name, "models_source": models_source}
@@ -656,11 +657,11 @@ async def patch_provider(request: Request, name: str, body: ProviderPatch):
     # Invalidate the models cache so the next dialog open re-reads LiteLLM
     # with the updated routing.  Clear the payload too so an empty live
     # fetch after a config change cannot fall back to a stale catalog.
-    # Best-effort — cache is optional.
     try:
         request.app.state.litellm_models_cache_at = 0.0
         request.app.state.litellm_models_cache = None
         request.app.state.litellm_models_cache_wallclock = 0.0
+        adopt_live_backends(request.app.state)
     except Exception as exc:
         logger.debug("providers: models cache invalidation skipped: %s", exc)
     _ = routing_changed  # retained for future use; currently all PATCHes re-probe
@@ -854,6 +855,7 @@ async def delete_provider(request: Request, name: str):
         request.app.state.litellm_models_cache_at = 0.0
         request.app.state.litellm_models_cache = None
         request.app.state.litellm_models_cache_wallclock = 0.0
+        adopt_live_backends(request.app.state)
     except Exception as exc:
         logger.debug("providers: models cache invalidation skipped: %s", exc)
     return {"status": "deleted", "name": name}

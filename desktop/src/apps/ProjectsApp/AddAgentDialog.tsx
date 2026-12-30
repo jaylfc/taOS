@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
 import { projectsApi } from "@/lib/projects";
+import { Dialog, PillButton } from "@/components/look";
+import { CHECK, FIELD, GROUP, LABEL } from "./shell/form";
 
 type Mode = "new" | "existing";
 type AgentMode = "native" | "clone";
@@ -102,24 +103,22 @@ export function AddAgentDialog({
     onClose();
   };
 
-  return createPortal(
-    <div role="dialog" aria-modal="true" aria-label="Add agent" className="fixed inset-0 bg-black/50 flex items-center justify-center p-4">
-      <form onSubmit={onSubmit} className="bg-zinc-900 p-4 rounded shadow w-full max-w-md space-y-3">
-        <h3 className="text-lg font-semibold">Add agent</h3>
-
-        <fieldset className="border border-zinc-800 p-2 rounded">
-          <legend className="text-xs px-1">Source</legend>
-          <label className="mr-3 text-sm">
+  return (
+    <Dialog title="Add agent" onClose={handleClose} busy={submitting} className="w-[32rem]">
+      <form onSubmit={onSubmit} className="flex flex-col gap-3">
+        <fieldset className={GROUP}>
+          <legend className={`${LABEL} float-left mb-1 w-full`}>Source</legend>
+          <label className="mr-4 inline-flex min-h-8 items-center gap-2 text-sm max-md:min-h-11">
             <input type="radio" checked={mode === "new"} onChange={() => setMode("new")} /> New agent
           </label>
-          <label className="text-sm">
+          <label className="inline-flex min-h-8 items-center gap-2 text-sm max-md:min-h-11">
             <input type="radio" checked={mode === "existing"} onChange={() => setMode("existing")} /> Existing agent
           </label>
         </fieldset>
 
-        <fieldset className="border border-zinc-800 p-2 rounded">
-          <legend className="text-xs px-1">Mode</legend>
-          <label className="mr-3 text-sm">
+        <fieldset className={GROUP}>
+          <legend className={`${LABEL} float-left mb-1 w-full`}>Mode</legend>
+          <label className="mr-4 inline-flex min-h-8 items-center gap-2 text-sm max-md:min-h-11">
             <input
               type="radio"
               checked={agentMode === "native"}
@@ -129,7 +128,7 @@ export function AddAgentDialog({
             Native
           </label>
           <label
-            className="text-sm"
+            className="inline-flex min-h-8 items-center gap-2 text-sm max-md:min-h-11"
             title={
               mode === "new"
                 ? "New agents are always native to this project. Clone exists for adding an existing agent without contaminating its memory."
@@ -143,23 +142,23 @@ export function AddAgentDialog({
               disabled={mode === "new"}
             />{" "}
             Clone
-            <span aria-hidden className="ml-1 text-zinc-500">ⓘ</span>
+            <span aria-hidden className="ml-1 text-shell-text/70">ⓘ</span>
           </label>
         </fieldset>
 
-        <label className="block text-sm">
+        <label className={LABEL}>
           {mode === "new" ? "New agent name" : "Existing agent ID"}
           <input
             value={agentId}
             onChange={(e) => setAgentId(e.target.value)}
             required
-            className="w-full mt-1 px-2 py-1 bg-zinc-800 rounded"
+            className={FIELD}
             placeholder={mode === "new" ? "e.g. researcher" : "agent-id"}
           />
         </label>
 
         {agentMode === "clone" && (
-          <label className="flex items-center gap-2 text-sm">
+          <label className={CHECK}>
             <input
               type="checkbox"
               checked={cloneMemory}
@@ -170,8 +169,8 @@ export function AddAgentDialog({
         )}
 
         {externalAgents.length > 0 && (
-          <section className="border border-zinc-800 p-2 rounded" aria-label="External / Connected agents">
-            <h4 className="text-xs font-medium text-zinc-300 mb-2">External / Connected agents</h4>
+          <section className={GROUP} aria-label="External / Connected agents">
+            <h4 className="text-xs font-medium text-shell-text/70 mb-2">External / Connected agents</h4>
             <ul className="space-y-1">
               {externalAgents.map((agent) => (
                 <li key={agent.handle}>
@@ -179,7 +178,7 @@ export function AddAgentDialog({
                     type="button"
                     disabled={submitting}
                     onClick={() => addExternal(agent.handle)}
-                    className="w-full text-left text-sm px-2 py-1 rounded hover:bg-zinc-800 disabled:opacity-50"
+                    className="min-h-9 w-full rounded-xl px-3 text-left text-sm hover:bg-shell-surface-hover disabled:opacity-45 max-md:min-h-11"
                     title={agent.display_name && agent.display_name !== agent.handle ? agent.display_name : undefined}
                   >
                     {agent.handle}
@@ -190,26 +189,23 @@ export function AddAgentDialog({
           </section>
         )}
 
-        {error && <div role="alert" className="text-red-400 text-xs">{error}</div>}
+        {error && <div role="alert" className="text-shell-danger text-xs">{error}</div>}
         <div className="flex justify-end gap-2">
-          <button
+          <PillButton
             type="button"
             onClick={handleClose}
             disabled={submitting}
-            className="px-3 py-1 text-sm disabled:opacity-50"
           >
             Cancel
-          </button>
-          <button
+          </PillButton>
+          <PillButton
             type="submit"
             disabled={submitting}
-            className="px-3 py-1 bg-blue-600 rounded text-sm disabled:opacity-50"
-          >
+           variant="primary">
             {submitting ? "Adding…" : "Add"}
-          </button>
+          </PillButton>
         </div>
       </form>
-    </div>,
-    document.body,
+    </Dialog>
   );
 }

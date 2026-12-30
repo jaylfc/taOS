@@ -176,7 +176,7 @@ class TestUpdateLocalTaosmd:
                             taosmd_restart_cmd="systemctl restart taosmd")
         calls = []
 
-        async def _fake_run(cmd, cwd=None, timeout=None, env=None):
+        async def _fake_run(cmd, cwd=None, timeout=None, env=None, helpers_too=False):
             calls.append(list(cmd))
             return 0, "ok"
 

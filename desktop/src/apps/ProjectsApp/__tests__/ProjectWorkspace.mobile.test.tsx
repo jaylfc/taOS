@@ -17,7 +17,7 @@ vi.mock("../ProjectMembers", () => ({ ProjectMembers: () => <div /> }));
 vi.mock("../ProjectActivity", () => ({ ProjectActivity: () => <div /> }));
 vi.mock("@/apps/FilesApp", () => ({ FilesApp: () => <div /> }));
 vi.mock("@/apps/MessagesApp", () => ({ MessagesApp: () => <div /> }));
-vi.mock("../ProjectWorkspacePane", () => ({ ProjectWorkspacePane: () => <div data-testid="workspace-pane" /> }));
+vi.mock("../overview/Overview", () => ({ Overview: () => <div data-testid="overview" /> }));
 
 const fakeProject: Project = {
   id: "p1",
@@ -63,13 +63,13 @@ describe("ProjectWorkspace tab strip", () => {
     expect(screen.queryByTestId("workspace-tab-pills-scroller")).not.toBeInTheDocument();
   });
 
-  it("defaults to the Workspace tab and renders the workspace pane", async () => {
+  it("defaults to the Workspace tab and renders the overview", async () => {
     (useIsMobile as ReturnType<typeof vi.fn>).mockReturnValue(false);
     await act(async () => {
       render(<ProjectWorkspace project={fakeProject} onChanged={() => {}} />);
     });
-    expect(screen.getByRole("tab", { name: "workspace" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByTestId("workspace-pane")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("overview")).toBeInTheDocument();
   });
 
   it("switches tabs when a tab is clicked", async () => {
@@ -78,10 +78,13 @@ describe("ProjectWorkspace tab strip", () => {
       render(<ProjectWorkspace project={fakeProject} onChanged={() => {}} />);
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("tab", { name: "members" }));
+      fireEvent.click(screen.getByRole("button", { name: "More" }));
     });
-    expect(screen.getByRole("tab", { name: "members" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.queryByTestId("workspace-pane")).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("menuitem", { name: "Members" }));
+    });
+    expect(screen.getByRole("tab", { name: "Members" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByTestId("overview")).not.toBeInTheDocument();
   });
 
   it("renders the FAB on mobile when the Tasks tab is active", async () => {

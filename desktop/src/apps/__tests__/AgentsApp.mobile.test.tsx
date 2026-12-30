@@ -101,60 +101,34 @@ describe("AgentsApp mobile layout (390px viewport)", () => {
     });
   });
 
-  it("renders agent name on its own line with status chip alongside it", async () => {
+  const openAgent = async () => fireEvent.click(await screen.findByRole("button", { name: "My Agent" }));
+
+  it("shows the name, the state and the host on the row", async () => {
     render(<AgentsApp windowId="test" />);
-
-    // Agent name must be visible
-    const nameEl = await screen.findByText("My Agent");
-    expect(nameEl).toBeTruthy();
-
-    // Status chip must be visible (taOS agent is also "running", so match at least one)
-    const statusEls = await screen.findAllByText("running");
-    expect(statusEls.length).toBeGreaterThan(0);
-
-    // Host must be visible on a second row (may appear multiple times for system + regular agent)
-    const hostEls = await screen.findAllByText("localhost");
-    expect(hostEls.length).toBeGreaterThan(0);
+    expect(await screen.findByRole("button", { name: "My Agent" })).toHaveAccessibleDescription(/Running.*localhost/);
   });
 
-  it("renders all 4 action buttons with accessible labels", async () => {
+  it("offers logs, skills, messages and delete on the agent's page", async () => {
     render(<AgentsApp windowId="test" />);
-
-    // All four action buttons must have aria-labels
-    const logsBtn = await screen.findByRole("button", { name: /view logs for my-agent/i });
-    const skillsBtn = screen.getByRole("button", { name: /manage skills for my-agent/i });
-    const messagesBtn = screen.getByRole("button", { name: /view messages for my-agent/i });
-    const deleteBtn = screen.getByRole("button", { name: /delete my-agent/i });
-
-    expect(logsBtn).toBeTruthy();
-    expect(skillsBtn).toBeTruthy();
-    expect(messagesBtn).toBeTruthy();
-    expect(deleteBtn).toBeTruthy();
+    await openAgent();
+    for (const name of ["Logs", "Skills", "Messages"]) expect(screen.getByRole("tab", { name })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /view messages for my-agent/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "More actions for my-agent" }));
+    expect(screen.getByRole("menuitem", { name: "Archive" })).toBeTruthy();
   });
 
-  it("renders a Back button in a full-window detail view when the detail panel is opened on mobile", async () => {
+  it("shows the page alone, with a Back button, on a phone", async () => {
     render(<AgentsApp windowId="test" />);
-
-    // Wait for the agent list to load and click the skills button
-    const skillsBtn = await screen.findByRole("button", { name: /manage skills for my-agent/i });
-    fireEvent.click(skillsBtn);
-
-    // The full-window detail view must render with a back button
-    const backBtn = screen.getByRole("button", { name: /back to agents/i });
-    expect(backBtn).toBeTruthy();
+    await openAgent();
+    expect(screen.getByRole("button", { name: /back to agents/i })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: /^agents$/i })).toBeNull();
   });
 
   it("returns to the agent list when the Back button is clicked", async () => {
     render(<AgentsApp windowId="test" />);
-
-    const skillsBtn = await screen.findByRole("button", { name: /manage skills for my-agent/i });
-    fireEvent.click(skillsBtn);
-
-    const backBtn = screen.getByRole("button", { name: /back to agents/i });
-    fireEvent.click(backBtn);
-
-    // Back button must be gone and the agent list heading must reappear
+    await openAgent();
+    fireEvent.click(screen.getByRole("button", { name: /back to agents/i }));
     expect(screen.queryByRole("button", { name: /back to agents/i })).toBeNull();
-    expect(screen.getByText("My Agent")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "My Agent" })).toBeTruthy();
   });
 });

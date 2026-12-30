@@ -6,6 +6,7 @@ export interface AccessPoint {
   strength: number;
   frequency: number;
   secured: boolean;
+  key_mgmt?: string;
   active: boolean;
   iface?: string;
 }

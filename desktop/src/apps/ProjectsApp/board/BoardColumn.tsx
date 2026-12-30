@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import styles from "./BoardColumn.module.css";
+import { COLUMN_NAME, type ColStatus } from "./columns";
 
 export interface BoardColumnProps {
-  status: "ready" | "claimed" | "check" | "closed" | "quarantined" | "parked";
+  status: ColStatus;
   count: number;
   showAllClosed?: boolean;
   onShowAllClosed?: () => void;
@@ -10,15 +11,13 @@ export interface BoardColumnProps {
   children: ReactNode;
 }
 
-const NAME = { ready: "Ready", claimed: "Claimed", check: "To check", closed: "Closed · 7d", quarantined: "Quarantined", parked: "Parked" } as const;
-
 export function BoardColumn(p: BoardColumnProps) {
   const onDropTask = p.onDropTask;
   return (
     <section
       role="region"
-      aria-label={NAME[p.status]}
-      className={`${styles.col} ${styles[p.status]}`}
+      aria-label={COLUMN_NAME[p.status]}
+      className={styles.col}
       onDragOver={onDropTask ? (e) => { e.preventDefault(); } : undefined}
       onDrop={onDropTask ? (e) => {
         e.preventDefault();
@@ -27,7 +26,7 @@ export function BoardColumn(p: BoardColumnProps) {
       } : undefined}
     >
       <header className={styles.head}>
-        <span className={styles.name}>{NAME[p.status]}</span>
+        <span className={styles.name}>{COLUMN_NAME[p.status]}</span>
         <span className={styles.count}>{p.count}</span>
       </header>
       <div className={styles.body}>{p.children}</div>

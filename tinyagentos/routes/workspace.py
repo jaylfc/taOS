@@ -11,6 +11,7 @@ from tinyagentos.auth_context import (
     current_user,
     require_agent_owner_or_admin,
 )
+from tinyagentos.agent_messages_access import require_agent_messages_read
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ async def api_agent_contacts(request: Request, name: str):
     return contacts
 
 
-@router.get("/api/agents/{name}/messages", dependencies=[Depends(_require_agent_access)])
+@router.get("/api/agents/{name}/messages", dependencies=[Depends(require_agent_messages_read)])
 async def api_agent_messages(request: Request, name: str, limit: int = 50, depth: int = 2):
     msg_store = request.app.state.agent_messages
     messages = await msg_store.get_messages(name, limit=limit, depth=depth)

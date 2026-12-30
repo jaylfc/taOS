@@ -24,7 +24,8 @@ export interface Agent {
   color: string;
   emoji?: string;
   status: "running" | "stopped" | "error" | "deploying";
-  vectors: number;
+  /** Absent when the server has no count. */
+  vectors?: number;
   framework?: string;
   /** Current chat model, shown as an indicator line on the card when known. */
   model?: string;

@@ -12,6 +12,10 @@ DEFAULT_SETTINGS = {
     # ("Classic") elsewhere in the catalog, so it cannot double as the
     # "nothing saved yet" sentinel without colliding with that choice.
     "wallpaper": "graphite",
+    # The lock screen shows the desktop's picture unless the owner picks one.
+    "lockOwn": False,
+    "lockWallpaper": "",
+    "wallpaperScheme": "dark",
     "dockMagnification": False,
     "topBarOpacity": 0.95,
 }
@@ -23,6 +27,11 @@ DEFAULT_DOCK = {
 }
 
 
+def _merge(defaults: str, saved: str, updates: str) -> str:
+    """One row merged: whole top-level values, the newest winning."""
+    return json.dumps({**json.loads(defaults), **json.loads(saved), **json.loads(updates)})
+
+
 class DesktopSettingsStore(BaseStore):
     SCHEMA = """
     CREATE TABLE IF NOT EXISTS desktop_settings (
@@ -32,6 +41,10 @@ class DesktopSettingsStore(BaseStore):
         PRIMARY KEY (user_id, key)
     );
     """
+
+    async def _post_init(self) -> None:
+        assert self._db is not None
+        await self._db.create_function("taos_merge", 3, _merge, deterministic=True)
 
     async def _get(self, user_id: str, key: str, default: dict) -> dict:
         assert self._db is not None
@@ -66,9 +79,16 @@ class DesktopSettingsStore(BaseStore):
         # {"wallpaper": ...}) must never wipe other saved settings fields.
         # Dock lives in its own separate row (see update_dock below), so a
         # Dock-only save can never reach this row at all (#1603, #1601).
-        current = await self._get(user_id, "settings", DEFAULT_SETTINGS)
-        current.update(updates)
-        await self._set(user_id, "settings", current)
+        # One statement: two saves that overlap cannot lose each other's fields.
+        assert self._db is not None
+        updates = dict(updates)
+        await self._db.execute(
+            "INSERT INTO desktop_settings (user_id, key, value) VALUES (?, 'settings', ?) "
+            "ON CONFLICT(user_id, key) DO UPDATE SET value = taos_merge(?, value, ?)",
+            (user_id, json.dumps({**DEFAULT_SETTINGS, **updates}),
+             json.dumps(DEFAULT_SETTINGS), json.dumps(updates)),
+        )
+        await self._db.commit()
 
     async def get_dock(self, user_id: str) -> dict:
         return await self._get(user_id, "dock", DEFAULT_DOCK)

@@ -80,10 +80,10 @@ function CanvasBackupMenu({ projectId, projectSlug }: { projectId: string; proje
             bottom: "calc(100% + 6px)",
             padding: 4,
             borderRadius: 8,
-            background: "var(--color-shell-surface, #1f2230)",
-            color: "var(--color-shell-text, #f2f3f7)",
-            border: "1px solid var(--color-shell-border, rgba(255,255,255,0.12))",
-            boxShadow: "0 6px 20px rgba(0,0,0,0.35)",
+            background: "var(--color-shell-bg)",
+            color: "var(--color-shell-text)",
+            border: "1px solid var(--color-shell-border-strong)",
+            boxShadow: "var(--shadow-card-hover)",
           }}
         >
           <a
@@ -117,12 +117,12 @@ function CanvasBackupMenu({ projectId, projectSlug }: { projectId: string; proje
           alignItems: "center",
           gap: 6,
           padding: "6px 10px",
-          borderRadius: 8,
+          borderRadius: 999,
           cursor: "pointer",
-          background: "var(--color-shell-surface, #1f2230)",
-          color: "var(--color-shell-text, #f2f3f7)",
-          border: "1px solid var(--color-shell-border, rgba(255,255,255,0.12))",
-          boxShadow: "0 2px 8px rgba(0,0,0,0.25)",
+          background: "var(--color-shell-bg)",
+          color: "var(--color-shell-text)",
+          border: "1px solid var(--color-shell-border-strong)",
+          boxShadow: "var(--shadow-card)",
         }}
       >
         <Download size={14} aria-hidden="true" />

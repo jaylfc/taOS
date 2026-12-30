@@ -5,7 +5,7 @@
 ## The apps (one line each)
 
 - **Messages**: the main chat. Talk to one agent (DM), several (group), or topic channels.
-- **Agents**: deploy or import agents (e.g. Hermes), configure, start, stop. Pick framework, model, and base images.
+- **Agents**: deploy, import, start, stop; pick framework, model, base images. Choose one for its tabs.
 - **Projects**: boards/docs; request access via auth-request.
 - **Files**: browse agent workspaces, user workspace, shared folders. Upload and download.
 - **Store**: one-click Get and Remove of community apps, each in a container on a safe port.
