@@ -18,6 +18,7 @@ Item {
             x: Style.space(8); y: pl.y + pl.height
             width: parent.width - Style.space(16)
             cellW: width / 4; cellH: Style.space(92); showGroup: false
+            labelHangs: true
             height: Math.min(cellH * 2, Math.max(cellH, Math.ceil(Launcher.menu.pinnedCount / columns) * cellH))
         }
         AllApps { y: pg.y + pg.height + Style.space(4); width: parent.width - Style.space(24); height: parent.height - y }

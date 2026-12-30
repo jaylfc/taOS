@@ -52,6 +52,10 @@ Data classes (C++, exposed to QML as singletons in module `Taos.Bar`):
 | `Theme` | `<themes dir>/<id>/theme.json`, see below | once |
 | `Launcher` | the command of the taOS button (on the phone `taos-home`, with `taos-launcher daemon --home` as the home screen under the apps) | on click |
 
+On the phone (`--home`) the pinned grid starts with the phone's own apps (Messages, Decisions, Camera, Photos, Phone, SMS and so on;
+a missing app leaves no gap), and All apps leaves out a short list of helper entries (`phoneHiddenIds` in `launcher/src/appmenu.cpp`),
+which search still finds. Saved pins always win.
+
 ### The Window menu
 Every focused window has a **Window** menu in the bar: Minimise, Full Size (ticked while it fills the screen), Move
 to Desktop, Move to Screen, Close Window. Close asks the program, which may ask about unsaved work or stay open. A

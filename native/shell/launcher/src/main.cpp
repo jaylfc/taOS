@@ -125,7 +125,9 @@ int main(int argc, char **argv) {
     controller.setConfig(installed.config);
     controller.setStyleOverride(styleOverride);
     controller.setHome(p.isSet(optHome));
-    controller.setMenu(std::make_shared<search::AppMenu>(installed.apps, installed.frecency), std::make_shared<search::ActionMenu>());
+    auto appMenu = std::make_shared<search::AppMenu>(installed.apps, installed.frecency);
+    if (p.isSet(optHome)) appMenu->setFormFactor(QStringLiteral("phone"));
+    controller.setMenu(appMenu, std::make_shared<search::ActionMenu>());
     controller.setSender(std::make_shared<search::UnavailableSender>());
     controller.setLaunchDelay(theme.reduceMotion() ? 0 : 170);
     QQmlEngine::setObjectOwnership(&controller, QQmlEngine::CppOwnership);
