@@ -18,6 +18,8 @@ from httpx import ASGITransport, AsyncClient
 from tinyagentos.app import create_app
 from tinyagentos.routes.desktop import SPA_DIR
 
+import fast_routes
+
 # Data-dir mutation guard: defined in tests/_data_guard_plugin.py (shared with
 # tests/test_xdist_data_mutation_guard.py) and re-bound here so pytest registers it.
 from _data_guard_plugin import (  # noqa: F401
@@ -541,14 +543,9 @@ def _verify_core_deps() -> None:
 # `tests/test_embed_backend_marker_debt.py` asserts this file defines the hook
 # exactly once.
 def pytest_configure(config):
-    """Stub the SPA bundle so the test suite doesn't depend on a real
-    `npm run build`. Two tests need actual files on disk to exercise
-    desktop routes (test_root_redirects_to_desktop checks the body
-    contains "taOS"; the sw.js header test reads the file). Building
-    the real bundle in every CI matrix job added ~3-5 min × 3 — the
-    SPA build itself stays covered by the lint job. Stubs are only
-    created when the file is missing so a real local build is left
-    untouched."""
+    """Stub the SPA bundle, whose real build has its own CI job: two tests read
+    the files (test_root_redirects_to_desktop and the sw.js header test).
+    A file of a real local build is left untouched."""
     SPA_DIR.mkdir(parents=True, exist_ok=True)
     stubs = {
         "index.html": "<!doctype html><title>taOS</title>",
@@ -559,6 +556,8 @@ def pytest_configure(config):
         f = SPA_DIR / name
         if not f.exists():
             f.write_text(body)
+
+    fast_routes.install()
 
     # Apply the aiosqlite daemon-thread patch unconditionally: the hang
     # (pytest blocked after test summary) reproduces on 3.12 and 3.13 in

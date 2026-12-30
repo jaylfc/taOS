@@ -131,7 +131,11 @@ class TestPersistentSessionsCache:
         # Replace the file with new content externally
         new_path = sessions._path
         new_content = {token: {"user_id": "user2", "expires_at": 9999999999, "long_lived": True}}
-        new_path.write_text(json.dumps(new_content))
+        # Another file under the same name. Written into the old one, the change can
+        # fall into the same clock tick with the same size, and nothing tells it apart.
+        other = new_path.with_name("replacement")
+        other.write_text(json.dumps(new_content))
+        other.replace(new_path)
 
         # Next _load() should detect the change and return new data
         data2 = sessions._load()
