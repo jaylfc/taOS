@@ -7,7 +7,7 @@ import { ContactForm } from "./contacts/ContactForm";
 import { Ask } from "./agents/Ask";
 import { emptyContact, type Contact } from "./contacts/types";
 
-export function ContactsApp({ windowId: _windowId }: { windowId: string }) {
+export function ContactsApp({ windowId }: { windowId: string }) {
   const root = useRef<HTMLDivElement>(null);
   const compact = useCompact(root);
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -144,6 +144,7 @@ export function ContactsApp({ windowId: _windowId }: { windowId: string }) {
       )}
       {editing && (
         <ContactForm
+          windowId={windowId}
           editing={editing}
           isNew={!contacts.find((c) => c.id === editing.id)}
           onChange={setEditing}

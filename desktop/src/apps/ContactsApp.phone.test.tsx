@@ -23,6 +23,7 @@ vi.mock("@/hooks/use-is-mobile", () => ({
   useIsMobile: vi.fn(() => false),
 }));
 import { useIsMobile } from "@/hooks/use-is-mobile";
+import { useProcessStore } from "@/stores/process-store";
 
 describe("ContactsApp phone view", () => {
   beforeEach(() => {
@@ -90,6 +91,38 @@ describe("ContactsApp unsaved text", () => {
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Ada" } });
     container.setAttribute("inert", "");
     expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(true);
+    expect(screen.queryByText("Discard changes?")).toBeNull();
+  });
+});
+
+describe("ContactsApp beside other windows", () => {
+  const frame = (id: string, focused: boolean) => ({ id, focused }) as never;
+  afterEach(() => useProcessStore.setState({ windows: [] }));
+
+  function openForm() {
+    render(
+      <>
+        <div className="react-draggable"><ContactsApp windowId="win-1" /></div>
+        <input aria-label="Launcher search" />
+      </>,
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "Add contact" })[0]!);
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Ada" } });
+  }
+
+  it("leaves Escape to the window in front", () => {
+    openForm();
+    useProcessStore.setState({ windows: [frame("win-1", false), frame("win-2", true)] });
+    expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(true);
+    expect(screen.queryByText("Discard changes?")).toBeNull();
+    useProcessStore.setState({ windows: [frame("win-1", true), frame("win-2", false)] });
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.getByText("Discard changes?")).toBeInTheDocument();
+  });
+
+  it("leaves Escape to a field outside its window", () => {
+    openForm();
+    expect(fireEvent.keyDown(screen.getByLabelText("Launcher search"), { key: "Escape" })).toBe(true);
     expect(screen.queryByText("Discard changes?")).toBeNull();
   });
 });
