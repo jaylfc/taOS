@@ -1,9 +1,7 @@
-import asyncio
 import os
-import stat
 import subprocess
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -22,11 +20,7 @@ class TestUpdatePreflight:
         # Mock the necessary git commands
         with patch("tinyagentos.update_preflight._ls_remote_heads") as mock_ls_remote:
             mock_ls_remote.return_value = (True, True)  # Remote reachable, branch exists
-            with patch("tinyagentos.update_preflight._get_fetch_refspecs") as mock_get_specs:
-                mock_get_specs.return_value = ["+refs/heads/*:refs/remotes/origin/*"]  # Default glob
-                issues = check_preflight(tmp_path)
-
-                assert issues == []
+            assert check_preflight(tmp_path) == []
 
     def test_check_preflight_branch_not_on_origin(self, tmp_path):
         """Branch missing on origin should be detected."""
@@ -42,23 +36,17 @@ class TestUpdatePreflight:
             assert len(branch_issues) == 1
             assert "branch" in branch_issues[0].message.lower()
 
-    def test_check_preflight_narrow_fetch_refspec(self, tmp_path):
-        """Narrow remote.origin.fetch should be detected."""
+    def test_a_clone_of_one_other_branch_is_no_problem(self, tmp_path):
+        """Fetches name their refspec, so the configured one does not matter."""
+        import subprocess
+
         from tinyagentos.update_preflight import check_preflight
 
-        with patch("tinyagentos.update_preflight._ls_remote_heads") as mock_ls_remote:
-            mock_ls_remote.return_value = (True, True)  # Remote reachable, branch exists
-
-            with patch("tinyagentos.update_preflight._get_fetch_refspecs") as mock_get_specs:
-                # Mock narrow refspec that doesn't cover our branch
-                mock_get_specs.return_value = ["+refs/heads/feat/x:refs/remotes/origin/feat/x"]
-
-                issues = check_preflight(tmp_path)
-
-                # Should have narrow_fetch_refspec error
-                narrow_issues = [i for i in issues if i.code == "narrow_fetch_refspec"]
-                assert len(narrow_issues) == 1
-                assert "fetch" in narrow_issues[0].message.lower()
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+        subprocess.run(["git", "config", "remote.origin.fetch", "+refs/heads/feat/x:refs/remotes/origin/feat/x"],
+                       cwd=tmp_path, check=True)
+        with patch("tinyagentos.update_preflight._ls_remote_heads", return_value=(True, True)):
+            assert check_preflight(tmp_path) == []
 
     def test_check_preflight_foreign_owned_files(self, tmp_path):
         """A file that is not writable by the current user is flagged."""
@@ -143,16 +131,6 @@ class TestUpdatePreflight:
                 # Verify stash was NOT called (update blocked early)
                 mock_stash.assert_not_called()
 
-    def test_narrow_refspec_auto_repair_success(self, tmp_path):
-        """Narrow refspec auto-repair should work when safe."""
-        from tinyagentos.update_preflight import _covers_ref
-
-        refspecs = ["+refs/heads/feat/x:refs/remotes/origin/feat/x"]
-        expected_ref = "refs/heads/dev"
-
-        # _covers_ref should return False for non-matching refspecs
-        assert not _covers_ref(expected_ref, refspecs)
-
     def test_ls_remote_heads_remote_unreachable(self, tmp_path):
         """When git ls-remote fails, treat as remote unreachable, not branch missing."""
         from tinyagentos.update_preflight import _ls_remote_heads
@@ -173,11 +151,9 @@ class TestUpdatePreflight:
 
         with patch("tinyagentos.update_preflight._ls_remote_heads") as mock_ls_remote:
             mock_ls_remote.return_value = (False, False)  # unreachable
-            with patch("tinyagentos.update_preflight._get_fetch_refspecs") as mock_get_specs:
-                mock_get_specs.return_value = ["+refs/heads/*:refs/remotes/origin/*"]
-                with patch("tinyagentos.update_preflight._find_foreign_owned_files") as mock_foreign:
-                    mock_foreign.return_value = (0, [])
-                    issues = check_preflight(tmp_path)
+            with patch("tinyagentos.update_preflight._find_foreign_owned_files") as mock_foreign:
+                mock_foreign.return_value = (0, [])
+                issues = check_preflight(tmp_path)
 
         branch_issues = [i for i in issues if i.code == "branch_not_on_origin"]
         assert branch_issues == []
@@ -189,30 +165,28 @@ class TestUpdatePreflight:
 
         with patch("tinyagentos.update_preflight._ls_remote_heads") as mock_ls_remote:
             mock_ls_remote.return_value = (True, True)
-            with patch("tinyagentos.update_preflight._get_fetch_refspecs") as mock_get_specs:
-                mock_get_specs.return_value = ["+refs/heads/*:refs/remotes/origin/*"]
-                with patch("tinyagentos.update_preflight._find_foreign_owned_files") as mock_foreign:
-                    mock_foreign.return_value = (0, [])
-                    with patch("tinyagentos.update_preflight._run_cmd") as mock_run_cmd:
-                        def run_cmd_side_effect(cmd, *args, **kwargs):
-                            if cmd[:3] == ["git", "rev-parse", "--abbrev-ref"]:
-                                return 0, "feature/x"
-                            elif cmd[:3] == ["git", "check-ref-format", "--branch"]:
-                                if cmd[-1] == "feature/x":
-                                    return 0, ""
-                                elif cmd[-1] == "a..b":
-                                    return 128, "fatal: 'a..b' is not a valid branch name"
-                            return -1, "unexpected"
+            with patch("tinyagentos.update_preflight._find_foreign_owned_files") as mock_foreign:
+                mock_foreign.return_value = (0, [])
+                with patch("tinyagentos.update_preflight._run_cmd") as mock_run_cmd:
+                    def run_cmd_side_effect(cmd, *args, **kwargs):
+                        if cmd[:3] == ["git", "rev-parse", "--abbrev-ref"]:
+                            return 0, "feature/x"
+                        elif cmd[:3] == ["git", "check-ref-format", "--branch"]:
+                            if cmd[-1] == "feature/x":
+                                return 0, ""
+                            elif cmd[-1] == "a..b":
+                                return 128, "fatal: 'a..b' is not a valid branch name"
+                        return -1, "unexpected"
 
-                        mock_run_cmd.side_effect = run_cmd_side_effect
-                        issues = check_preflight(tmp_path)
-                        bad = [i for i in issues if i.code == "invalid_tracked_branch"]
-                        assert bad == []
+                    mock_run_cmd.side_effect = run_cmd_side_effect
+                    issues = check_preflight(tmp_path)
+                    bad = [i for i in issues if i.code == "invalid_tracked_branch"]
+                    assert bad == []
 
-                        mock_run_cmd.side_effect = lambda cmd, *a, **kw: (128, "fatal: 'a..b' is not a valid branch name") if cmd[:3] == ["git", "check-ref-format", "--branch"] else (0, "a..b")
-                        issues = check_preflight(tmp_path)
-                        bad = [i for i in issues if i.code == "invalid_tracked_branch"]
-                        assert len(bad) == 1
+                    mock_run_cmd.side_effect = lambda cmd, *a, **kw: (128, "fatal: 'a..b' is not a valid branch name") if cmd[:3] == ["git", "check-ref-format", "--branch"] else (0, "a..b")
+                    issues = check_preflight(tmp_path)
+                    bad = [i for i in issues if i.code == "invalid_tracked_branch"]
+                    assert len(bad) == 1
 
     def test_writable_file_not_counted_as_foreign(self, tmp_path):
         """A writable file under a non-pruned dir must not be counted as foreign."""
@@ -260,38 +234,6 @@ class TestUpdatePreflight:
 
         assert count == 0
 
-    def test_empty_fetch_refspecs(self, tmp_path):
-        """Empty git config for remote.origin.fetch should be detected."""
-        from tinyagentos.update_preflight import _get_fetch_refspecs
-
-        with patch("subprocess.run") as mock_run:
-            mock_result = MagicMock()
-            mock_result.returncode = 0
-            mock_result.stdout = ""
-            mock_result.stderr = ""
-            mock_run.return_value = mock_result
-
-            refspecs = _get_fetch_refspecs(tmp_path)
-
-            assert refspecs == []
-
-    def test_valid_fetch_refspecs(self, tmp_path):
-        """Valid fetch refspecs should be parsed correctly."""
-        from tinyagentos.update_preflight import _get_fetch_refspecs
-
-        with patch("subprocess.run") as mock_run:
-            mock_result = MagicMock()
-            mock_result.returncode = 0
-            mock_result.stdout = "+refs/heads/*:refs/remotes/origin/*\n+refs/tags/*:refs/tags/*"
-            mock_result.stderr = ""
-            mock_run.return_value = mock_result
-
-            refspecs = _get_fetch_refspecs(tmp_path)
-
-            assert len(refspecs) == 2
-            assert "refs/heads/*" in refspecs[0]
-            assert "refs/tags/*" in refspecs[1]
-
     def test_check_preflight_accepts_str_path(self, tmp_path):
         """The update-check route passes project_dir as a str; coercion must not
         crash and the foreign-file scan must actually run over a real repo.
@@ -330,15 +272,10 @@ class TestUpdatePreflight:
 
         with patch("tinyagentos.update_preflight._ls_remote_heads") as mock_ls_remote:
             mock_ls_remote.return_value = (True, True)  # remote reachable, branch exists
-            with patch("tinyagentos.update_preflight._get_fetch_refspecs") as mock_get_specs:
-                mock_get_specs.return_value = [
-                    "+refs/heads/*:refs/remotes/origin/*",
-                    "+refs/tags/*:refs/tags/*",
-                ]  # realistic two-refspec config
-                with patch("os.access", side_effect=fake_access):
-                    from tinyagentos.update_preflight import check_preflight
+            with patch("os.access", side_effect=fake_access):
+                from tinyagentos.update_preflight import check_preflight
 
-                    issues = check_preflight(str(repo))
+                issues = check_preflight(str(repo))
 
         foreign_issues = [i for i in issues if i.code == "foreign_owned_files"]
         assert foreign_issues
@@ -355,13 +292,11 @@ class TestUpdatePreflight:
 
         with patch("tinyagentos.update_preflight._ls_remote_heads") as mock_ls_remote:
             mock_ls_remote.return_value = (True, True)
-            with patch("tinyagentos.update_preflight._get_fetch_refspecs") as mock_get_specs:
-                mock_get_specs.return_value = ["+refs/heads/*:refs/remotes/origin/*"]
-                with patch("tinyagentos.update_preflight._find_foreign_owned_files") as mock_foreign:
-                    mock_foreign.return_value = (0, [])
-                    with patch("tinyagentos.update_preflight._run_cmd") as mock_run_cmd:
-                        mock_run_cmd.return_value = (0, "local-only\n")
-                        issues = check_preflight(tmp_path, branch="master")
+            with patch("tinyagentos.update_preflight._find_foreign_owned_files") as mock_foreign:
+                mock_foreign.return_value = (0, [])
+                with patch("tinyagentos.update_preflight._run_cmd") as mock_run_cmd:
+                    mock_run_cmd.return_value = (0, "local-only\n")
+                    issues = check_preflight(tmp_path, branch="master")
 
         branch_issues = [i for i in issues if i.code == "branch_not_on_origin"]
         assert branch_issues == []
@@ -374,19 +309,17 @@ class TestUpdatePreflight:
 
         with patch("tinyagentos.update_preflight._ls_remote_heads") as mock_ls_remote:
             mock_ls_remote.return_value = (True, False)
-            with patch("tinyagentos.update_preflight._get_fetch_refspecs") as mock_get_specs:
-                mock_get_specs.return_value = ["+refs/heads/*:refs/remotes/origin/*"]
-                with patch("tinyagentos.update_preflight._find_foreign_owned_files") as mock_foreign:
-                    mock_foreign.return_value = (0, [])
-                    with patch("tinyagentos.update_preflight._run_cmd") as mock_run_cmd:
-                        mock_run_cmd.return_value = (0, "local-only\n")
-                        issues = check_preflight(tmp_path)
+            with patch("tinyagentos.update_preflight._find_foreign_owned_files") as mock_foreign:
+                mock_foreign.return_value = (0, [])
+                with patch("tinyagentos.update_preflight._run_cmd") as mock_run_cmd:
+                    mock_run_cmd.return_value = (0, "local-only\n")
+                    issues = check_preflight(tmp_path)
 
-                        assert any(c.args[0][:4] == ["git", "rev-parse", "--abbrev-ref", "HEAD"] for c in mock_run_cmd.call_args_list)
+                    assert any(c.args[0][:4] == ["git", "rev-parse", "--abbrev-ref", "HEAD"] for c in mock_run_cmd.call_args_list)
 
-                        branch_issues = [i for i in issues if i.code == "branch_not_on_origin"]
-                        assert len(branch_issues) == 1
-                        assert "local-only" in branch_issues[0].message
+                    branch_issues = [i for i in issues if i.code == "branch_not_on_origin"]
+                    assert len(branch_issues) == 1
+                    assert "local-only" in branch_issues[0].message
 
     def test_root_user_can_write_all_files(self, tmp_path):
         """When running as root (geteuid==0), _find_foreign_owned_files must
