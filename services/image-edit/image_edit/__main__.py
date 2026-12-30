@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 # The erase weights keep their part-1 behaviour -- downloaded on the
 # first erase -- and every endpoint still fetches its own weights
 # lazily if a request arrives before the background fetch finishes.
-_BACKGROUND_WEIGHTS = (weights_mod.U2NET,)
+_BACKGROUND_WEIGHTS = (weights_mod.U2NET, weights_mod.REALESR)
 
 
 def _fetch_background_weights(settings: Settings) -> None:

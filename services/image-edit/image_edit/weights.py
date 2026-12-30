@@ -37,6 +37,12 @@ class WeightsFile:
     size: int
     license: str
     license_class: str
+    # Bundled weights ship inside the service package (the upscale
+    # model, part 3 of #4491): ensure_weights copies them out of the
+    # package after the same sha256 check a download gets, and never
+    # touches the network. For a bundled pin, `url` records where the
+    # artifact came from (provenance), not a download source.
+    bundled: bool = False
 
 
 # LaMa (big-lama) ONNX export by Carve. The licence was re-checked
@@ -77,7 +83,40 @@ U2NET = WeightsFile(
     license_class="permissive",
 )
 
+# realesr-general-x4v3 (upscale), part 3 of #4491. Real-ESRGAN is
+# BSD-3-Clause (LICENSE in the project repo, re-checked 2026-12-30).
+# Per the 2026-12-09 engine decision for this issue, the ONNX was
+# exported from the official release weights by the pinned build step
+# in tools/export_realesr_onnx.py (torch 2.16.0+cpu; the input .pth is
+# sha256 8dc7edb9ac80...e96292, 4,885,111 bytes, from the v0.2.5.0
+# release URL recorded in that script) -- not taken from a community
+# upload. The export was verified against the torch model (max abs
+# diff < 5e-6) and is bundled with the service: it is 4.9 MB, and
+# bundling keeps installs offline-capable. The sha256 below is the
+# export's own, computed 2026-12-30; moving the artifact to a
+# taOS-controlled model repo later is a URL change with the same
+# sha256.
+REALESR = WeightsFile(
+    filename="realesr-general-x4v3.onnx",
+    url=(
+        "https://github.com/xinntao/Real-ESRGAN/releases/download/"
+        "v0.2.5.0/realesr-general-x4v3.pth"
+    ),
+    sha256="ef73faefb8aa8c2ed0e07d3f087fc6270e153acaa3df7df2eb81d4cec628d257",
+    size=4_866_418,
+    license="BSD-3-Clause",
+    license_class="permissive",
+    bundled=True,
+)
+
 _CHUNK = 1024 * 1024
+
+_BUNDLED_DIR = Path(__file__).resolve().parent / "bundled"
+
+
+def bundled_weights_path(weights: WeightsFile) -> Path:
+    """Where a bundled weights file ships inside the package."""
+    return _BUNDLED_DIR / weights.filename
 
 
 def weights_path(settings: Settings, weights: WeightsFile | None = None) -> Path:
@@ -105,7 +144,15 @@ def weights_present(settings: Settings, weights: WeightsFile | None = None) -> b
     """
     weights = LAMA if weights is None else weights
     path = weights_path(settings, weights)
-    return path.is_file() and path.stat().st_size == weights.size
+    if path.is_file() and path.stat().st_size == weights.size:
+        return True
+    if weights.bundled:
+        # Bundled weights are really there if the package carries
+        # them: ensure_weights materialises the local copy offline,
+        # so the model is servable without a download.
+        bundled = bundled_weights_path(weights)
+        return bundled.is_file() and bundled.stat().st_size == weights.size
+    return False
 
 
 @contextmanager
@@ -204,6 +251,22 @@ def ensure_weights(settings: Settings, weights: WeightsFile | None = None) -> Pa
                 return target
             target.unlink()  # Corrupt or substituted: fetch a fresh copy.
         part = target.with_name(target.name + ".part")
+        if weights.bundled:
+            bundled = bundled_weights_path(weights)
+            if not bundled.is_file():
+                raise WeightsError(
+                    f"bundled weights {weights.filename} are missing from the "
+                    "service package; the install is incomplete"
+                )
+            part.write_bytes(bundled.read_bytes())
+            if not verify_file(part, weights.sha256):
+                part.unlink(missing_ok=True)
+                raise WeightsError(
+                    f"sha256 mismatch for bundled {weights.filename}; "
+                    "refusing to load it"
+                )
+            _publish(part, target)
+            return target
         if part.is_file() and part.stat().st_size == weights.size:
             # Recover a completed download left behind by a process
             # that stopped before publication: verify and promote it

@@ -46,6 +46,7 @@ from . import weights as weights_mod
 from .config import Settings
 from .engine import EngineError, LamaEngine, build_engine
 from .removebg import RemoveBgEngine, build_removebg_engine
+from .upscale import UpscaleEngine, build_upscale_engine
 
 logger = logging.getLogger(__name__)
 
@@ -211,6 +212,36 @@ def _process_remove_bg(
     return _encode_png(result, out_alpha)
 
 
+def _process_upscale(
+    settings: Settings, engine: UpscaleEngine, image_value: str, scale: int
+) -> bytes:
+    """The blocking half of /v1/upscale; runs in a worker thread."""
+    image_bytes = _decode_base64(image_value, settings)
+    image = _open_image(image_bytes, "image", settings)
+    # The result-size refusal happens here, from the header alone:
+    # a 4x of a large photo is refused before a single pixel is
+    # decoded, let alone upscaled.
+    result_w, result_h = image.size[0] * scale, image.size[1] * scale
+    if max(result_w, result_h) > settings.max_result_dimension:
+        raise _RequestError(
+            413,
+            f"upscaled image would be {result_w}x{result_h}, over the "
+            f"{settings.max_result_dimension} px result limit",
+        )
+    rgb, alpha = _decode_rgb_and_alpha(image)
+    try:
+        result = engine.upscale(rgb, scale)
+    except EngineError as exc:
+        raise _RequestError(503, str(exc)) from exc
+    if alpha is not None:
+        alpha = np.asarray(
+            Image.fromarray(alpha, mode="L").resize(
+                (result.shape[1], result.shape[0]), Image.LANCZOS
+            )
+        )
+    return _encode_png(result, alpha)
+
+
 def _process_inpaint(
     settings: Settings, engine: LamaEngine, image_value: str, mask_value: str
 ) -> bytes:
@@ -258,11 +289,14 @@ async def _read_body(request: Request, limit: int) -> bytes | None:
 _REAPER_INTERVAL_SECONDS = 20.0
 
 
-def _known_models(engine: LamaEngine, removebg: RemoveBgEngine):
+def _known_models(
+    engine: LamaEngine, removebg: RemoveBgEngine, upscale: UpscaleEngine
+):
     """Every model this service knows, as (id, weights, engine) triples."""
     return [
         ("lama", weights_mod.LAMA, engine),
         ("u2net", weights_mod.U2NET, removebg),
+        ("realesr", weights_mod.REALESR, upscale),
     ]
 
 
@@ -270,10 +304,12 @@ def create_app(
     settings: Settings | None = None,
     engine: LamaEngine | None = None,
     removebg_engine: RemoveBgEngine | None = None,
+    upscale_engine: UpscaleEngine | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     engine = engine or build_engine(settings)
     removebg_engine = removebg_engine or build_removebg_engine(settings)
+    upscale_engine = upscale_engine or build_upscale_engine(settings)
     gate = InferenceGate(settings.max_waiting)
 
     @asynccontextmanager
@@ -291,6 +327,7 @@ def create_app(
     app.state.settings = settings
     app.state.engine = engine
     app.state.removebg_engine = removebg_engine
+    app.state.upscale_engine = upscale_engine
     app.state.inference_gate = gate
 
     @app.get("/health")
@@ -310,7 +347,9 @@ def create_app(
                     "weights_present": True,
                     "loaded": model_engine.loaded,
                 }
-                for model_id, weights, model_engine in _known_models(engine, removebg_engine)
+                for model_id, weights, model_engine in _known_models(
+                    engine, removebg_engine, upscale_engine
+                )
                 if weights_mod.weights_present(settings, weights)
             },
         }
@@ -341,6 +380,20 @@ def create_app(
                     "license_class": u2net.license_class,
                     "device": "cpu",
                     "loaded": removebg_engine.loaded,
+                    "weights": "present",
+                }
+            )
+        realesr = weights_mod.REALESR
+        if weights_mod.weights_present(settings, realesr):
+            entries.append(
+                {
+                    "id": "realesr",
+                    "name": "Real-ESRGAN (realesr-general-x4v3)",
+                    "op": "upscale",
+                    "license": realesr.license,
+                    "license_class": realesr.license_class,
+                    "device": "cpu",
+                    "loaded": upscale_engine.loaded,
                     "weights": "present",
                 }
             )
@@ -405,6 +458,38 @@ def create_app(
             return _error(exc.status, exc.message)
         return Response(content=png, media_type="image/png")
 
+    @app.post("/v1/upscale")
+    async def upscale(request: Request):
+        body = await _read_body(request, settings.request_body_limit)
+        if body is None:
+            return _error(413, "request body exceeds the size limit")
+        try:
+            payload = json.loads(body)
+        except Exception:
+            return _error(400, "request body must be a JSON object with 'image'")
+        if not isinstance(payload, dict):
+            return _error(400, "request body must be a JSON object with 'image'")
+        image_value = payload.get("image")
+        if not isinstance(image_value, str):
+            return _error(400, "'image' is a required base64 string")
+        scale = payload.get("scale", 4)
+        if isinstance(scale, bool) or not isinstance(scale, int) or scale not in (2, 4):
+            return _error(400, "'scale' must be 2 or 4")
+        try:
+            async with gate.acquire():
+                png = await run_in_threadpool(
+                    _process_upscale, settings, upscale_engine, image_value, scale
+                )
+        except _ServiceBusyError:
+            return _error(
+                503,
+                "image-edit service is busy: too many upscale requests "
+                "are already waiting; try again shortly",
+            )
+        except _RequestError as exc:
+            return _error(exc.status, exc.message)
+        return Response(content=png, media_type="image/png")
+
     return app
 
 
@@ -415,7 +500,7 @@ async def _unload_reaper(app: FastAPI) -> None:
     only the clock that asks. Inference holds its own session
     reference, so unloading never disturbs a request in flight.
     """
-    engines = (app.state.engine, app.state.removebg_engine)
+    engines = (app.state.engine, app.state.removebg_engine, app.state.upscale_engine)
     while True:
         await asyncio.sleep(_REAPER_INTERVAL_SECONDS)
         for engine in engines:

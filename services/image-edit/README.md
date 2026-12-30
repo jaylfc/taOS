@@ -13,7 +13,9 @@ It is built in parts:
 - **Part 3 (first PR):** the background-removal endpoint (U2-Net), and
   idle unload: a model loaded on first use is dropped again after a
   quiet period, so a small host does not hold every model's memory at
-  once. Upscale follows in the second part-3 PR.
+  once.
+- **Part 3 (second PR):** the upscale endpoint (Real-ESRGAN), with
+  result-size limits refused before decoding.
 - Part 4: GPU support.
 
 ## API
@@ -24,6 +26,7 @@ A clean taOS shape — not IOPaint's internals:
 |---|---|
 | `POST /v1/inpaint` | Erase the masked region. JSON body `{"image": <base64>, "mask": <base64>}` (a data-URI prefix is accepted); returns the result as PNG bytes at the input's dimensions. |
 | `POST /v1/remove-bg` | Remove the background. JSON body `{"image": <base64>}`; returns the picture as RGBA PNG bytes at the input's dimensions, the subject kept and the background transparent. Listed in `/v1/models` only when the U2-Net weights are on disk. |
+| `POST /v1/upscale` | Upscale 2x or 4x. JSON body `{"image": <base64>, "scale": 2|4}` (scale defaults to 4); returns PNG bytes at scale times the input's dimensions, alpha preserved. A result over `TAOS_IMAGE_EDIT_MAX_RESULT_DIMENSION` is refused (413) from the header, before any pixel is decoded. |
 | `GET /health` | Liveness, plus device, thread count, and whether the weights are present / the model is loaded. |
 | `GET /v1/models` | The models this service can run: id, op, licence, licence class, device, loaded state. |
 
@@ -87,6 +90,24 @@ left by a stopped process is recovered, and the hash is verified
 before the first load, so a truncated or substituted file is never
 loaded.
 
+## Upscale engine
+
+Real-ESRGAN (realesr-general-x4v3, the SRVGGNetCompact network) on
+ONNX Runtime, CPU execution provider only. The network is a fixed 4x
+with dynamic input dimensions; a 2x result is the 4x output halved
+with a Lanczos downscale. Inputs over 384 px run in 256 px tiles with
+a 16 px context margin, only each tile's core kept, so a large
+photo's output is never materialised more than a tile at a time. The
+input's alpha channel is resized alongside and preserved.
+
+The weights are bundled with the service (4.9 MB): they were exported
+from the official Real-ESRGAN release weights (BSD-3-Clause) by the
+pinned build step in `tools/export_realesr_onnx.py` — torch is needed
+for that step only, never in the service — and are pinned by sha256
+in `image_edit/weights.py` like the downloaded weights; the service
+verifies the hash before loading them, and lists the model in
+`/v1/models` whenever the bundle is present.
+
 ## Configuration
 
 All settings come from the environment:
@@ -97,6 +118,7 @@ All settings come from the environment:
 | `TAOS_IMAGE_EDIT_THREADS` | half the logical CPUs, minimum 1 | ONNX Runtime `intra_op_num_threads`. On a one-CPU host the default is that single CPU. This caps the inference thread pool; it does not reserve CPU for other processes. |
 | `TAOS_IMAGE_EDIT_MAX_UPLOAD_MB` | 20 | Per-payload decoded byte limit for image and mask. |
 | `TAOS_IMAGE_EDIT_MAX_DIMENSION` | 8192 | Largest allowed image width/height in pixels. |
+| `TAOS_IMAGE_EDIT_MAX_RESULT_DIMENSION` | 8192 | Largest allowed width/height of an upscale result; refused from the header before decoding. |
 | `TAOS_IMAGE_EDIT_MAX_WAITING` | 1 | Requests allowed to wait while one inference runs; further requests get a 503. |
 | `TAOS_IMAGE_EDIT_UNLOAD_AFTER_SECONDS` | 300 | Quiet period after which a loaded model is unloaded, giving its memory back. `0` keeps models loaded. |
 | `TAOS_IMAGE_EDIT_HOST` | `127.0.0.1` | Bind host for `python -m image_edit`. Loopback only: any non-loopback address is refused, because the service has no login — unless the flag below says this bind is the service's own container. |
