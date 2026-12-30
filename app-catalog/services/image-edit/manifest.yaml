@@ -3,14 +3,17 @@ name: Image Edit
 type: service
 category: image-gen
 version: 0.1.0
-description: "taOS image editing — erase objects with LaMa on ONNX Runtime. The maintained successor to IOPaint; runs on CPU including ARM."
+description: "taOS image editing — erase objects with LaMa and remove backgrounds with U2-Net, on ONNX Runtime. The maintained successor to IOPaint; runs on CPU including ARM."
 homepage: https://github.com/jaylfc/taOS
 license: Apache-2.0
 weights_license: Apache-2.0
 license_class: permissive
 
 requires:
-  ram_mb: 2048
+  # One loaded model peaks near 1 GB; two loaded at once (an erase
+  # right after a background removal, before the idle unload) peak
+  # near 2.1 GB, so the ask covers both.
+  ram_mb: 3072
   disk_mb: 2000
   # The service's own port, inside the 30000-32767 range set for it in
   # part 1 of #4491 (the port allocator's hash slot for "image-edit" is
