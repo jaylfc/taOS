@@ -103,6 +103,8 @@ def _stub_detect(monkeypatch, gpus):
     """Make _detect_gpus return *gpus* (list[GpuInfo]) so detect_hardware's
     gpu= selection is what we exercise, without touching the host."""
     monkeypatch.setattr(hw, "_detect_gpus", lambda: list(gpus))
+    monkeypatch.setattr(hw, "_detect_cpu", lambda: hw.CpuInfo(arch="x86_64", model="test", cores=8))
+    monkeypatch.setattr(hw, "_detect_npu", lambda: hw.NpuInfo())
 
 
 def test_detect_hardware_gpu_is_the_compute_card(monkeypatch):
@@ -214,3 +216,27 @@ def test_a_half_filled_list_keeps_the_card_the_worker_named(gpus):
     tier = worker_tier_id({**hw, "gpus": []})
     assert normalize_primary_gpu(hw)["gpu"] == card
     assert worker_tier_id(hw) == tier
+
+
+@pytest.mark.parametrize("entry", [
+    {},
+    {"type": "none", "vram_mb": 24576},
+    {"type": "nvidia", "cuda": True, "vram_mb": "24576"},
+    {"type": "nvidia", "cuda": True, "vram_mb": -1},
+    {"type": "nvidia", "cuda": True, "vram_mb": True},
+    {"type": "nvidia", "cuda": True, "vram_mb": 24576.5},
+])
+def test_an_entry_that_is_no_sound_card_never_replaces_the_reported_one(entry):
+    from tinyagentos.cluster.gpu_normalise import normalize_primary_gpu
+    sent = {"type": "intel", "vulkan": True, "vram_mb": 0, "model": "Iris"}
+    hardware = {"cpu": {"arch": "x86_64"}, "ram_mb": 65536, "gpu": dict(sent), "gpus": [entry]}
+    before = worker_tier_id(hardware)
+    assert normalize_primary_gpu(hardware)["gpu"] == sent
+    assert worker_tier_id(hardware) == before
+
+
+def test_a_sound_card_next_to_a_broken_entry_is_still_found():
+    from tinyagentos.cluster.gpu_normalise import normalize_primary_gpu
+    good = {"type": "nvidia", "cuda": True, "vram_mb": 12288}
+    hardware = {"gpu": {"type": "intel", "vram_mb": 0}, "gpus": [{"type": "nvidia", "cuda": True, "vram_mb": "9"}, good]}
+    assert normalize_primary_gpu(hardware)["gpu"] == good

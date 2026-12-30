@@ -44,6 +44,18 @@ def _strength(card: dict) -> tuple[bool, float]:
     return (compute, vram if isinstance(vram, (int, float)) else 0)
 
 
+def _is_card(entry) -> bool:
+    """A worker sent *entry*: does it name a card, with a memory size to count with?
+
+    The route checks ``hardware.gpu`` only, so a list entry with ``vram_mb`` as
+    text would reach the tier arithmetic and break the whole cluster list.
+    """
+    if not isinstance(entry, dict) or (entry.get("type") or "none") == "none":
+        return False
+    vram = entry.get("vram_mb")
+    return vram is None or (isinstance(vram, int) and not isinstance(vram, bool) and vram >= 0)
+
+
 def primary_gpu_info(gpus):
     """``primary_gpu`` over GpuInfo objects (tsk-m3lqio), for detect_hardware.
 
@@ -71,8 +83,8 @@ def normalize_primary_gpu(hardware):
     """
     if isinstance(hardware, dict):
         gpus = hardware.get("gpus")
-        # A worker sent this: skip what is not a card instead of failing its heartbeat.
-        cards = [g for g in gpus if isinstance(g, dict)] if isinstance(gpus, list) else []
+        # Skip what is not a card instead of failing the worker's heartbeat.
+        cards = [g for g in gpus if _is_card(g)] if isinstance(gpus, list) else []
         if cards:
             best, sent = primary_gpu(cards), hardware.get("gpu")
             # A half-filled list must not take away what the worker said about its card.
