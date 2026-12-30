@@ -4958,6 +4958,8 @@ there cannot run.
   (400). `PUT` also changes `agent_name` and answers 404 for an unknown id.
   Changing the schedule, time zone, or the on switch recomputes the next run
   in the same write.
+- `PUT /api/tasks/{id}` changes only the fields it is sent. `"agent_name": null`
+  (or empty) takes the agent out; leaving the field away keeps the agent.
 - `POST /api/tasks/{id}/run` runs the routine now, once, also when it is
   disabled; the schedule does not move and the result is recorded. A routine
   that cannot run is refused (400) and never marked as run. A routine has one
@@ -4975,7 +4977,8 @@ there cannot run.
   default UTC), and the next due instant is computed in that zone, so a
   routine stays right across both changes of the clock.
 - Presets (`GET /api/tasks/presets`, `POST /api/tasks/presets/{id}/apply`)
-  offer only commands that can run. Applying one twice for one agent changes
+  offer only commands that can run. The apply body takes `agent_name` and an
+  optional `timezone` its times count in (default UTC). Applying one twice for one agent changes
   nothing the second time and says so (`already_applied`); applying one skips
   tasks that cannot run and says so (`skipped_cannot_run`). On an existing
   install a default preset is replaced only while the stored tasks are
