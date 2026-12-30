@@ -448,6 +448,7 @@ def sweep_work_dirs(root: Path, is_registered: Callable[[str, Path], bool] | Non
 def unpack_members(zf: zipfile.ZipFile, staged: Path) -> None:
     """Write every file of *zf* below *staged*; refuse a path that leaves it."""
     base = staged.resolve()
+    written: set[Path] = set()
     for member in zf.namelist():
         if member.endswith("/"):
             continue
@@ -456,5 +457,9 @@ def unpack_members(zf: zipfile.ZipFile, staged: Path) -> None:
         # members that resolve to base itself (e.g. "." -> IsADirectoryError)
         if dest == base or not dest.is_relative_to(base):
             raise ArchiveError(f"unsafe path in package: {member}")
+        # "a" and "./a" are one file: the second would replace what was checked.
+        if dest in written:
+            raise ArchiveError(f"two files with one name in package: {member}")
+        written.add(dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(zf.read(member))

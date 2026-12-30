@@ -1,6 +1,9 @@
 """Unit tests for userspace boot-seeding of first-party bundled apps."""
 from __future__ import annotations
 
+import asyncio
+import shutil
+import threading
 from pathlib import Path
 
 import pytest
@@ -199,3 +202,75 @@ async def test_the_files_from_before_come_back_when_the_update_is_not_registered
         assert [p.name for p in apps_root.iterdir()] == ["my-app"]
     finally:
         await store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fresh", [True, False])
+async def test_a_cancelled_start_leaves_record_and_folder_the_same(tmp_path, fresh):
+    """Cancelled while the record is written: the write goes through all the same."""
+    seed_dir, apps_root = tmp_path / "seed", tmp_path / "apps"
+    store = await _store(tmp_path)
+    try:
+        if not fresh:
+            _write_seed_app(seed_dir, "my-app", version="1.0.0")
+            await seed_bundled_apps(store, apps_root, seed_dir)
+        _write_seed_app(seed_dir, "my-app", version="2.0.0")
+        commit, waiting = store._db.commit, asyncio.Event()
+
+        async def slow_commit():
+            waiting.set()
+            await asyncio.sleep(0.05)
+            await commit()
+
+        store._db.commit = slow_commit
+        task = asyncio.create_task(seed_bundled_apps(store, apps_root, seed_dir))
+        await waiting.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        store._db.commit = commit
+        assert (await store.get("my-app"))["version"] == "2.0.0"
+        assert "version: 2.0.0" in (apps_root / "my-app" / "manifest.yaml").read_text()
+        assert [p.name for p in apps_root.iterdir()] == ["my-app"]
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("folder", ["gone", "older"])
+async def test_a_folder_that_is_not_the_version_on_record_is_seeded_again(tmp_path, folder):
+    seed_dir, apps_root = tmp_path / "seed", tmp_path / "apps"
+    _write_seed_app(seed_dir, "my-app", version="2.0.0")
+    store = await _store(tmp_path)
+    try:
+        await seed_bundled_apps(store, apps_root, seed_dir)
+        manifest = apps_root / "my-app" / "manifest.yaml"
+        if folder == "gone":
+            shutil.rmtree(apps_root / "my-app")
+        else:
+            manifest.write_text(manifest.read_text().replace("2.0.0", "1.0.0"))
+        await seed_bundled_apps(store, apps_root, seed_dir)
+        assert "version: 2.0.0" in manifest.read_text()
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_seeding_writes_to_the_disk_outside_the_loop(tmp_path, monkeypatch):
+    from tinyagentos import safe_archive
+
+    seed_dir = tmp_path / "seed"
+    _write_seed_app(seed_dir, "my-app")
+    loop_thread, seen = threading.get_ident(), []
+    sync, sweep = safe_archive._sync_tree, safe_archive.sweep_work_dirs
+    monkeypatch.setattr(safe_archive, "_sync_tree", lambda p: (seen.append(threading.get_ident()), sync(p))[1])
+    monkeypatch.setattr(
+        "tinyagentos.userspace.seed.sweep_work_dirs",
+        lambda *a: (seen.append(threading.get_ident()), sweep(*a))[1],
+    )
+    store = await _store(tmp_path)
+    try:
+        await seed_bundled_apps(store, tmp_path / "apps", seed_dir)
+    finally:
+        await store.close()
+    assert len(seen) == 2 and loop_thread not in seen
