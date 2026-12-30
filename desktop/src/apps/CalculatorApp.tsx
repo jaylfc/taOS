@@ -20,6 +20,11 @@ export function CalculatorApp({ windowId: _windowId }: { windowId: string }) {
     if (!compact) setHistoryOpen(false);
   }, [compact]);
 
+  // a removed row or the pressed "Clear history" takes the focus with it: typing must go on working
+  useEffect(() => {
+    if (document.activeElement === document.body) root.current?.focus();
+  }, [calc.history]);
+
   const key = (k: string) => setCalc((s) => press(s, k));
   const pasteText = (text: string) => setCalc((s) => paste(s, text));
   const copy = (text: string) => void copyText(text);

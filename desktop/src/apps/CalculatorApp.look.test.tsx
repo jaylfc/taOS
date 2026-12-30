@@ -136,6 +136,43 @@ describe("Calculator: history", () => {
   });
 });
 
+describe("Calculator: second reading", () => {
+  it("never writes more than 200 characters, also not with a minus sign", () => {
+    render(<CalculatorApp windowId="w" />);
+    pasteInto("1".repeat(199));
+    click("*-");
+    expect(text("Expression")).toHaveLength(200);
+  });
+
+  it.each([
+    ["10000000000000002-10000000000000000", "2"],
+    ["100000002*100000002-100000004*100000000", "4"],
+    ["0.1+0.2-0.3", "0"],
+    ["10/3*3-10", "0"],
+  ])("works out %s = %s", (sum, result) => {
+    render(<CalculatorApp windowId="w" />);
+    pasteInto(sum);
+    click("=");
+    expect(text("Result")).toBe(result);
+  });
+
+  it("goes on taking keys after the history was cleared or a row removed", () => {
+    render(<CalculatorApp windowId="w" />);
+    click("3+4=");
+    const clear = screen.getByRole("button", { name: "Clear history" });
+    clear.focus();
+    fireEvent.click(clear);
+    expect(document.activeElement).toBe(app());
+    type("C", "8", "+", "1", "Enter");
+    expect(text("Result")).toBe("9");
+    const row = screen.getByRole("button", { name: "8+1 equals 9" });
+    row.focus();
+    fireEvent.contextMenu(row);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove from history" }));
+    expect(document.activeElement).toBe(app());
+  });
+});
+
 describe("Calculator: screen reader and server", () => {
   it("names every key and says a result once", () => {
     render(<CalculatorApp windowId="w" />);

@@ -44,7 +44,7 @@ interface Props extends Actions {
 export function History({ sums, onClear, onClose, ...actions }: Props) {
   const close = onClose ? { actionIcon: X, actionLabel: "Close history", onAction: onClose } : {};
   return (
-    <SideList title="History" {...close} className="max-md:w-full">
+    <SideList title="History" {...close} className={onClose && "w-full"}>
       {sums.length === 0 ? (
         <div className="flex flex-col items-center gap-2 px-4 pt-8 text-center">
           <span className="flex size-14 items-center justify-center rounded-full bg-shell-surface-active">

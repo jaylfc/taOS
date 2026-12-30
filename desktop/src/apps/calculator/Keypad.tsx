@@ -30,7 +30,7 @@ const FILL: Record<Kind, string> = {
 
 export function Keypad({ onPress }: { onPress: (key: string) => void }) {
   return (
-    <div role="group" aria-label="Keypad" className="grid h-[min(68%,calc(100%-11rem))] max-h-[672px] min-h-[272px] shrink-0 grid-cols-4 grid-rows-5 gap-2">
+    <div role="group" aria-label="Keypad" className="grid h-[min(68%,calc(100%-11rem))] max-h-[672px] min-h-[212px] max-md:min-h-[272px] shrink-0 grid-cols-4 grid-rows-5 gap-2">
       {KEYS.map(([key, face, name, kind]) => (
         <button
           key={key}
@@ -38,7 +38,7 @@ export function Keypad({ onPress }: { onPress: (key: string) => void }) {
           data-key={key}
           aria-label={name}
           onClick={() => onPress(key)}
-          className={cn("min-h-12 rounded-3xl text-2xl font-medium", FILL[kind], FOCUS, MOTION, PRESS)}
+          className={cn("min-h-9 max-md:min-h-12 rounded-3xl text-2xl font-medium", FILL[kind], FOCUS, MOTION, PRESS)}
         >
           {face}
         </button>

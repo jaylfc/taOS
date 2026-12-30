@@ -31,12 +31,14 @@ export function evaluate(expression: string): Value {
   let pending = ADD; // the sign of the term being built
   let factorOp = ""; // × or ÷ waiting for its right side
   let zeroDivide = false;
+  let whole = true; // whole numbers only and no ÷: a small difference is a result
   let start = 0;
   for (let i = 0; i <= expression.length; i++) {
     if (i < expression.length && !isOperator(expression.charAt(i))) continue;
     const text = expression.slice(start, i);
     if (!WHOLE.test(text)) return { status: "unfinished" };
     const n = Number(text);
+    whole = whole && factorOp !== DIV && Number.isInteger(n);
     start = i + 1;
     if (factorOp === MUL) term *= n;
     else if (factorOp === DIV) {
@@ -52,7 +54,7 @@ export function evaluate(expression: string): Value {
     const right = pending === SUB ? -term : term;
     const next = sum + right;
     // what is left of two numbers that cancel is rounding, not a result: 0.1 + 0.2 - 0.3 is 0
-    sum = Math.abs(next) < Math.max(Math.abs(sum), Math.abs(right)) * 4e-16 ? 0 : next;
+    sum = !whole && Math.abs(next) < Math.max(Math.abs(sum), Math.abs(right)) * 4e-16 ? 0 : next;
     pending = op;
   }
   if (zeroDivide) return { status: "divide-by-zero" };

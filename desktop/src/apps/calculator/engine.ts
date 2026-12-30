@@ -58,7 +58,7 @@ function operator(s: CalcState, o: string): CalcState {
     // after × or ÷ a minus is the sign of the next number
     const last = e.slice(-1);
     if (o === SUB && (last === "-" || last === MUL || last === DIV)) {
-      return { ...base, expression: last === "-" ? e : `${e}-` };
+      return { ...base, expression: last === "-" || e.length >= MAX_LENGTH ? e : `${e}-` };
     }
     if (n === "-") e = e.slice(0, -1);
     if (isOperator(e.slice(-1))) e = e.slice(0, -1);

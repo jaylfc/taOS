@@ -36,7 +36,7 @@ export function Display({ calc, onCopy, onPaste }: Props) {
         aria-label="Display"
         tabIndex={0}
         {...menu.bind}
-        className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto rounded-[20px] px-2 py-2 text-right", FOCUS_INSET)}
+        className={cn("flex min-h-12 flex-1 flex-col overflow-y-auto rounded-[20px] px-2 py-2 text-right", FOCUS_INSET)}
       >
         <div className="mt-auto flex flex-col gap-1 break-all leading-tight">
           <div
