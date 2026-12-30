@@ -11,9 +11,26 @@ hardware_tiers:
 homepage: https://github.com/danny-avila/LibreChat
 id: librechat
 install:
+  companions:
+  - env: {}
+    healthcheck:
+      interval: 5s
+      retries: 5
+      start_period: 10s
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      timeout: 5s
+    image: mongo:8.0.20
+    name: mongodb
+    volumes:
+    - mongodata:/data/db
   env:
+    CREDS_IV: '{secret_key:creds-iv:32}'
+    CREDS_KEY: '{secret_key:creds-key:64}'
     HOST: 0.0.0.0
-  image: ghcr.io/danny-avila/librechat:0.7.6
+    JWT_REFRESH_SECRET: '{secret_key:jwt-refresh:64}'
+    JWT_SECRET: '{secret_key:jwt:64}'
+    MONGO_URI: mongodb://mongodb:27017/LibreChat
+  image: ghcr.io/danny-avila/librechat:v0.7.6
   method: docker
   ports:
   - 3080

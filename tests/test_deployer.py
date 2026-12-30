@@ -780,7 +780,7 @@ class TestDeployAgent:
                 return (0, "10.0.0.99")
             if "cat" in cmd_str and "AGENTS.md" in cmd_str:
                 # Simulate no existing file
-                return (1, "")
+                return (0, "")
             return (0, "ok")
 
         fake_rules = "Follow the taosmd librarian protocol.\nAgent: <your-agent-name>"
@@ -831,7 +831,7 @@ class TestDeployAgent:
             if "hostname -I" in cmd_str:
                 return (0, "10.0.0.98")
             if "cat" in cmd_str and "AGENTS.md" in cmd_str:
-                return (1, "")
+                return (0, "")
             return (0, "ok")
 
         fake_rules = "Hermes agent protocol.\nAgent: <your-agent-name>"

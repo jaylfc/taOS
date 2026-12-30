@@ -189,6 +189,9 @@ async def reconcile_agents(*, agents: Iterable[dict], main_port: int, agent_port
             if agent.get("remote"):
                 skip(name, "remote agent: no proxy device")
                 continue
+            if agent.get("link") == "network":  # no proxy device to move
+                report["unchanged"].append({"agent": name, "connect": "network"})
+                continue
             container = _container_name(agent)
             if projects is None:
                 skip(name, "incus unavailable: container project unknown")

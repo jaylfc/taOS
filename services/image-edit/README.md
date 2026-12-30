@@ -73,6 +73,7 @@ All settings come from the environment:
 | `TAOS_IMAGE_EDIT_HOST` | `127.0.0.1` | Bind host for `python -m image_edit`. Loopback only: any non-loopback address is refused, because the service has no login — unless the flag below says this bind is the service's own container. |
 | `TAOS_IMAGE_EDIT_ALLOW_NON_LOOPBACK` | unset | Set to `1` only by the service's container (its Dockerfile), where the service binds `0.0.0.0` so the published port can reach it and the installer publishes that port on the host's loopback only. Never set it for a direct run. |
 | `TAOS_IMAGE_EDIT_PORT` | `30910` | Bind port for `python -m image_edit` (taOS range 30000-32767). |
+| `ORT_DISABLE_TELEMETRY` | `1` (set by the service) | onnxruntime turns its maker telemetry ON by default since 1.29 (the version taOS pins is 1.32.0) and phones home over HTTPS once a model loads. The service sets this to `1` at import, before onnxruntime loads; a value you set stays (set `0` to keep the telemetry). See the upstream Privacy.md. |
 
 ## Run it
 

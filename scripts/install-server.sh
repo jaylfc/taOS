@@ -3338,6 +3338,12 @@ else
         Linux)  install_linux_systemd ;;
         Darwin) install_macos_launchd ;;
     esac
+    # Agents reach the controller over the Incus bridge: open its two ports there
+    # if a firewall is already on (it never turns one on).
+    if [[ "$os_name" == "Linux" ]]; then
+        bash "$INSTALL_DIR/scripts/agent-link-firewall.sh" "$INSTALL_DIR" \
+            || warn "the firewall step for agents failed (see above)"
+    fi
 fi
 
 # --- wait for controller to come up -------------------------------------

@@ -1877,6 +1877,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         _create_supervised_task(run_startup_reconcile(app.state), app.state._background_tasks)
         from tinyagentos.agent_controller_listener import run_startup_reconcile as _agent_ctl_reconcile
         _create_supervised_task(_agent_ctl_reconcile(app.state), app.state._background_tasks)
+        from tinyagentos.agent_link.link import start_agent_link, stop_agent_link
+        start_agent_link(app)  # tied sockets on the agents' bridge
 
         from tinyagentos.qmd_service import run_qmd_service_check
         _create_supervised_task(run_qmd_service_check(app.state), app.state._background_tasks)
@@ -1905,6 +1907,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         app.state.render_resume = asyncio.create_task(resume_renders(app))  # renders a restart cut off
 
         yield
+        await stop_agent_link()
         if _sso is not None:
             await _sso.stop()
         # NOTE: controller restart/shutdown does NOT touch agent containers --

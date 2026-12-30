@@ -37,6 +37,7 @@ from tinyagentos.app import resolve_data_dir
 from tinyagentos.cli.taosctl.client import ApiError, TaosClient
 from tinyagentos.cluster.convert_to_lxc import (
     drain_and_delete_agents,
+    why_agents_cannot_return,
     list_flat_mode_agents,
     redeploy_agents,
 )
@@ -147,6 +148,11 @@ async def _convert_to_lxc(args) -> int:
         print(f"Found {len(agents)} flat-mode agents:")
         for a in agents:
             print(f"  {a['name']} ({a['state']})")
+        problem = await why_agents_cannot_return(agents)
+        if problem:
+            print(f"ERROR: {problem}, so these agents could not be created again. "
+                  "Nothing was deleted.", file=sys.stderr)
+            return 1
         if not args.yes:
             try:
                 resp = input("Delete these and continue? [y/N] ")

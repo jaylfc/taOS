@@ -227,6 +227,52 @@ One status for all tiers: test results for frameworks are not recorded per hardw
 | `n8n` | ⏳ catalog entry only |
 | `activepieces` | (Pack 12) not in catalog |
 
+## Container services: image resolution
+
+Every image in `app-catalog/services/` is checked daily against its registry by
+`scripts/check_catalog_images.py` (Catalog Image Check workflow). A tag that a
+registry reports missing fails the check; 429 / 5xx / network errors are
+"not checked" and never fail it.
+
+On 30 Dec 2026, 13 of the 28 container images pointed at a tag no registry
+served (Install failed with `docker pull failed`). All are resolved:
+
+| App | Old | New | Note |
+|---|---|---|---|
+| filebrowser | 2.27.0 | v2.63.23 | only missed a `v`; 2.27 was old, took current |
+| librechat | 0.7.6 | v0.7.6 | only missed a `v` |
+| linkwarden | 2.13.0 | v2.13.0 | only missed a `v` |
+| libretranslate | 1.6.0 | v1.6.0 | only missed a `v` |
+| excalidraw | 0.17.0 | latest | project publishes no numbered tags |
+| uptime-kuma | 1.23 | 1.23.15 | 1.23.x exist |
+| anything-llm | 1.7.0 | 1.21.0 | |
+| whisper | 20241115 | v1.9.1 | image and `start_cmd` |
+| piper-tts | 1.7.0 | 2.5.7 | |
+| stable-diffusion-webui | 1.10.0 | v2-cuda-12.1.1-base-22.04-v1.10.1 | ai-dock tag scheme |
+| farfalle | 1.0.0 | main | only tag published |
+| perplexica | 1.9.0 | itzcrazykns1337/perplexica:v1.11.2 | image moved repos |
+| jan | 0.5.14 | removed | upstream dropped Docker (janhq/jan#3778); image gone; existing installs unaffected |
+
+On 30 Dec 2026 (round 2), the images above were started for real. Six declared
+a container port the image does not listen on, so the Store published the wrong
+port and the app never answered; three more started but failed to serve. The
+new `--ports` mode of `check_catalog_images.py` compares each manifest port
+with the image config `ExposedPorts` (a declared port the image does not expose
+is a finding; an image that exposes nothing is "not checked"), which catches
+the port class without a container:
+
+| App | Old port | New port | Note |
+|---|---|---|---|
+| filebrowser | 8080 | 80 | image `EXPOSE 80`; `health_check` follows; also mounts `database:/database` |
+| excalidraw | 3000 | 80 | image `EXPOSE 80`; `health_check` follows |
+| farfalle | 3002 | 3000 | browser reaches the Next.js page (3000); backend 8000, searxng 8080 |
+| perplexica | 3001 | 3000 | image listens on 3000 |
+| open-webui | 3000 | 8080 | found by the port check, not a manual start |
+| whisper | 9000, 9001 | 9000 | 9001 not exposed by the image |
+| piper-tts | (env) | `WYOMING_PIPER_ARGS` | image requires `--voice`; `PIPER_VOICE` was never read |
+| librechat | (no db) | + MongoDB component | own volume + `mongosh` healthcheck; `MONGO_URI` |
+| libretranslate | (all langs) | `LT_LOAD_ONLY` | default loads every language; now four |
+
 ## Updating this doc
 
 - Adding a row: include in the same PR that lands the manifest / installer.

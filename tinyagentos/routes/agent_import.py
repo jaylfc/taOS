@@ -383,6 +383,7 @@ async def import_hermes_agent(
                 if agent is not None:
                     agent["host"] = result.get("ip", "")
                     agent["llm_key"] = result.get("llm_key")
+                    agent.update(result.get("record") or {})
                     await save_config_locked(config, config.config_path)
 
                 # Post-provision: push the bundle and run `hermes profile import`.

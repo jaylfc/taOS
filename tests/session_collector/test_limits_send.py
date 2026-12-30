@@ -128,7 +128,7 @@ async def test_on_sets_up_sends_and_off_takes_away(rig, client, home):
     assert [b["full"] for b in rig.sent if "limits" in b] == [False, False]
     await _switch(client, False)
     await _until(lambda: json.loads(settings.read_text()) == {}, rig)
-    assert readings(home) == []
+    await _until(lambda: readings(home) == [], rig)  # removed right after the settings
 
 
 async def test_a_full_list_carries_the_readings(rig, client, home):

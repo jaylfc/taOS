@@ -656,13 +656,13 @@ class TestRealManifestsAreNotPermanentUpdates:
         assert _real_manifest("code-server").version == "4.96.0"
         assert _real_manifest("code-server").install["image"].endswith(":4.135.0")
         assert _real_manifest("uptime-kuma").version == "1.0.0"
-        assert _real_manifest("uptime-kuma").install["image"].endswith(":1.23")
+        assert _real_manifest("uptime-kuma").install["image"].endswith(":1.23.15")
 
     @pytest.mark.asyncio
     async def test_upstream_equal_to_pin_is_not_an_update(self, client):
         """Real manifests, registries whose newest release IS the pin.
 
-        code-server pins 4.135.0 and uptime-kuma 1.23; with the newest
+        code-server pins 4.135.0 and uptime-kuma 1.23.15; with the newest
         matching upstream release equal to the pin there is nothing to
         update, so the Store must not list them under Updates.
         """
@@ -684,7 +684,7 @@ class TestRealManifestsAreNotPermanentUpdates:
                     "4.135.0", "4.134.2", "latest", "4.134.2-web",
                 ],
                 "hub.docker.com/v2/repositories/louislam/uptime-kuma/tags": [
-                    "1.23", "1.22.15", "latest", "beta",
+                    "1.23.15", "1.22.15", "latest", "beta",
                 ],
             },
         )
@@ -692,21 +692,21 @@ class TestRealManifestsAreNotPermanentUpdates:
         res = await client.get("/api/store/catalog")
         entries = {e["id"]: e for e in res.json()}
         assert entries["code-server"]["upstream_version"] == "4.135.0"
-        assert entries["uptime-kuma"]["upstream_version"] == "1.23"
+        assert entries["uptime-kuma"]["upstream_version"] == "1.23.15"
         assert entries["code-server"]["update_available"] is False
         assert entries["uptime-kuma"]["update_available"] is False
         assert entries["code-server"]["upstream_update_available"] is False
         assert entries["uptime-kuma"]["upstream_update_available"] is False
         # The badge shows the pin the comparison was made against.
         assert entries["code-server"]["upstream_pinned_version"] == "4.135.0"
-        assert entries["uptime-kuma"]["upstream_pinned_version"] == "1.23"
+        assert entries["uptime-kuma"]["upstream_pinned_version"] == "1.23.15"
 
     @pytest.mark.asyncio
     async def test_newer_prerelease_is_not_an_update(self, client):
         """A newer pre-release must not flag a GA pin as updatable.
 
         4.136.0-rc1 and 1.24-rc1 exist upstream; neither is a release,
-        so the pinned 4.135.0 / 1.23 are still current.
+        so the pinned 4.135.0 / 1.23.15 are still current.
         """
         app = client._transport.app
         code_server = _real_manifest("code-server")
@@ -726,7 +726,7 @@ class TestRealManifestsAreNotPermanentUpdates:
                     "4.136.0-rc1", "4.135.0", "latest",
                 ],
                 "hub.docker.com/v2/repositories/louislam/uptime-kuma/tags": [
-                    "1.24-rc1", "1.23", "latest",
+                    "1.24-rc1", "1.23.15", "latest",
                 ],
             },
         )
@@ -735,7 +735,7 @@ class TestRealManifestsAreNotPermanentUpdates:
         entries = {e["id"]: e for e in res.json()}
         # The pre-release is skipped, so the newest release is the pin.
         assert entries["code-server"]["upstream_version"] == "4.135.0"
-        assert entries["uptime-kuma"]["upstream_version"] == "1.23"
+        assert entries["uptime-kuma"]["upstream_version"] == "1.23.15"
         assert entries["code-server"]["update_available"] is False
         assert entries["uptime-kuma"]["update_available"] is False
         assert entries["code-server"]["upstream_update_available"] is False

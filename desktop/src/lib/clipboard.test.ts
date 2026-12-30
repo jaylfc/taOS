@@ -41,6 +41,16 @@ describe("copyText", () => {
     expect(execCommand).toHaveBeenCalledWith("copy");
   });
 
+  it("gives the focus back to where it was after the fallback", async () => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true, writable: true });
+    Object.defineProperty(document, "execCommand", { value: () => true, configurable: true, writable: true });
+    const button = document.body.appendChild(document.createElement("button"));
+    button.focus();
+    await copyText("hello");
+    expect(document.activeElement).toBe(button);
+    button.remove();
+  });
+
   it("returns false when execCommand throws, without rejecting", async () => {
     Object.defineProperty(navigator, "clipboard", {
       value: undefined,

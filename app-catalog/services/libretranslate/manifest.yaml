@@ -1,6 +1,6 @@
 category: productivity
-description: "Self-hosted translation API \u2014 30+ languages, no cloud, agents can\
-  \ translate content"
+description: "Self-hosted translation API \u2014 English, Spanish, French and German,\
+  \ no cloud, agents can translate content"
 hardware_tiers:
   arm-cpu-8gb: degraded
   arm-npu-16gb: full
@@ -9,7 +9,9 @@ hardware_tiers:
 homepage: https://github.com/LibreTranslate/LibreTranslate
 id: libretranslate
 install:
-  image: libretranslate/libretranslate:1.6.0
+  env:
+    LT_LOAD_ONLY: en,es,fr,de
+  image: libretranslate/libretranslate:v1.6.0
   method: docker
   ports:
   - 5000
