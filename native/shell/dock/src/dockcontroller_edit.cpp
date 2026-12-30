@@ -12,6 +12,7 @@
 void DockController::applyPlan() {
     const DockConfig &c = m_settings.config();
     m_model.setZones(c.zones);
+    m_model.setMinimiseIntoIcon(c.minimiseIntoIcon);
     m_model.setSections(m_editing || DockSections::ordered(c) ? DockSections::order(c) : QStringList());
 }
 

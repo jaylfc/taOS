@@ -45,6 +45,7 @@ class DockSettings : public QObject {
     Q_PROPERTY(QString position READ position NOTIFY changed)
     Q_PROPERTY(bool attached READ attached NOTIFY changed)
     Q_PROPERTY(bool autohide READ autohide NOTIFY changed)
+    Q_PROPERTY(bool minimiseIntoIcon READ minimiseIntoIcon NOTIFY changed)
     Q_PROPERTY(int size READ size NOTIFY changed)          // pixels, 20..64
     Q_PROPERTY(int magnify READ magnify NOTIFY changed)    // 0 (off) .. 100
     Q_PROPERTY(bool hideInTiling READ hideInTiling NOTIFY changed)
@@ -59,6 +60,7 @@ public:
     QString position() const;
     bool attached() const;
     bool autohide() const;
+    bool minimiseIntoIcon() const;
     int size() const;
     int magnify() const;
     bool hideInTiling() const;

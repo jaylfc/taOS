@@ -18,6 +18,7 @@ DockModel::DockModel(QObject *parent) : QAbstractListModel(parent) {}
 
 void DockModel::setIndex(const DesktopIndex *idx) { m_idx = idx; rebuild(); }
 void DockModel::setPinned(const QStringList &ids) { m_pinned = ids; rebuild(); }
+void DockModel::setMinimiseIntoIcon(bool on) { if (m_minimiseIntoIcon == on) return; m_minimiseIntoIcon = on; rebuild(); }
 
 void DockModel::setLaunching(const QString &key, bool on) {
     if (m_editing) return;
@@ -28,6 +29,18 @@ void DockModel::setLaunching(const QString &key, bool on) {
 
 void DockModel::setWindows(const QVector<WindowInfo> &w) {
     if (m_editing) { m_pending = w; m_hasPending = true; return; }
+    // Track the order windows are minimised in, so the one minimised last can come back first.
+    QVector<int> keptOrder;
+    for (int id : std::as_const(m_minOrder)) {
+        for (const WindowInfo &x : w) if (x.id == id && x.minimised) { keptOrder << id; break; }
+    }
+    m_minOrder = keptOrder;
+    for (const WindowInfo &x : w) {
+        if (!x.minimised) continue;
+        const WindowInfo *old = nullptr;
+        for (const WindowInfo &o : std::as_const(m_windows)) if (o.id == x.id) { old = &o; break; }
+        if (!old || !old->minimised) if (!m_minOrder.contains(x.id)) m_minOrder << x.id;
+    }
     m_windows = w;
     // Focus order: drop vanished windows, put the focused one first, remember new ones (newest first).
     QVector<int> kept;
@@ -149,6 +162,7 @@ void DockModel::rebuild() {
     for (const WindowInfo &w : std::as_const(m_windows)) {
         if (!w.minimised) continue;
         const DesktopEntry *e = m_idx ? m_idx->matchWindowWithSandbox(w.appId, w.location) : nullptr;
+        if (m_minimiseIntoIcon && e) continue;   // folded into the app's icon
         DockItem it;
         it.kind = DockItem::Minimised;
         it.key = QStringLiteral("win:%1").arg(w.id);
@@ -328,6 +342,24 @@ DockAction DockModel::primaryAction(int row) const {
     if (it.windows.isEmpty()) {
         if (!it.desktopId.isEmpty() && !it.launching) a.type = DockAction::Launch;
         return a;
+    }
+    bool allMin = true;
+    for (int id : it.windows) { const WindowInfo *w = window(id); if (w && !w->minimised) { allMin = false; break; } }
+    if (m_minimiseIntoIcon && allMin) {
+        int target = -1;
+        for (int i = m_minOrder.size() - 1; i >= 0; --i) if (it.windows.contains(m_minOrder[i])) { target = m_minOrder[i]; break; }
+        // Fall back to the most recent window in the focus history when no minimisation order is tracked
+        // (for example a freshly started dock): it is the window a click would otherwise focus.
+        if (target < 0 && !it.windows.isEmpty()) target = mruOf(it).first();   // mruOf() always contains every window of this item
+        if (target >= 0) { a.type = DockAction::Restore; a.windowId = target; return a; }
+    }
+    // With the option on and a mix of visible and minimised windows, clicking an unfocused app focuses a
+    // visible window instead of restoring the (more recent) minimised one.
+    if (m_minimiseIntoIcon && !allMin && !it.focused) {
+        for (int id : mruOf(it)) {
+            const WindowInfo *w = window(id);
+            if (w && !w->minimised) { a.windowId = id; a.type = DockAction::Focus; return a; }
+        }
     }
     auto toward = [&](int id) {
         const WindowInfo *w = window(id);

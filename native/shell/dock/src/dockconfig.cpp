@@ -53,6 +53,7 @@ bool read(const QString &path, DockConfig *out, QString *error) {
     if (validPosition(pos)) out->position = pos;
     out->attached = o.value(QStringLiteral("attached")).toBool(false);
     out->autohide = o.value(QStringLiteral("autohide")).toBool(false);
+    out->minimiseIntoIcon = o.value(QStringLiteral("minimiseIntoIcon")).toBool(false);
     out->size = DockValues::sizeToken(o.value(QStringLiteral("size")));
     out->magnify = DockValues::magnifyToken(o.value(QStringLiteral("magnify")));
     out->hideInTiling = o.value(QStringLiteral("hideInTiling")).toBool(true);
@@ -129,6 +130,7 @@ bool write(const QString &path, const DockConfig &c, QString *error) {
     o[QStringLiteral("position")] = c.position;
     o[QStringLiteral("attached")] = c.attached;
     o[QStringLiteral("autohide")] = c.autohide;
+    o[QStringLiteral("minimiseIntoIcon")] = c.minimiseIntoIcon;
     o[QStringLiteral("size")] = DockValues::sizeJson(c.size);
     o[QStringLiteral("magnify")] = DockValues::magnifyJson(c.magnify);
     o[QStringLiteral("hideInTiling")] = c.hideInTiling;
@@ -177,10 +179,11 @@ bool setKey(DockConfig *c, const QString &key, const QString &value, QString *er
             if (!parseBool(value, &b)) return fail(QStringLiteral("magnify must be true, false or 0 to 100"));
             c->magnify = b ? QStringLiteral("true") : QStringLiteral("false");
         }
-    } else if (key == QLatin1String("attached") || key == QLatin1String("autohide") || key == QLatin1String("hideInTiling")) {
+    } else if (key == QLatin1String("attached") || key == QLatin1String("autohide") || key == QLatin1String("minimiseIntoIcon") || key == QLatin1String("hideInTiling")) {
         if (!parseBool(value, &b)) return fail(key + QStringLiteral(" must be true or false"));
         if (key == QLatin1String("attached")) c->attached = b;
         else if (key == QLatin1String("autohide")) c->autohide = b;
+        else if (key == QLatin1String("minimiseIntoIcon")) c->minimiseIntoIcon = b;
         else c->hideInTiling = b;
     } else if (key == QLatin1String("previews")) {
         if (!parseBool(value, &b)) return fail(QStringLiteral("previews must be true or false"));
@@ -239,6 +242,7 @@ QString getKey(const DockConfig &c, const QString &key, bool *ok) {
     if (key == QLatin1String("outputs")) return c.outputs;
     if (key == QLatin1String("attached")) return c.attached ? QStringLiteral("true") : QStringLiteral("false");
     if (key == QLatin1String("autohide")) return c.autohide ? QStringLiteral("true") : QStringLiteral("false");
+    if (key == QLatin1String("minimiseIntoIcon")) return c.minimiseIntoIcon ? QStringLiteral("true") : QStringLiteral("false");
     if (key == QLatin1String("hideInTiling")) return c.hideInTiling ? QStringLiteral("true") : QStringLiteral("false");
     if (key == QLatin1String("magnify")) return c.magnify;
     if (key == QLatin1String("previews")) return c.previews ? QStringLiteral("true") : QStringLiteral("false");

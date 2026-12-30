@@ -21,6 +21,7 @@ struct DockConfig {
     QString position = QStringLiteral("bottom");
     bool attached = false;
     bool autohide = false;
+    bool minimiseIntoIcon = false;
     QString size = QStringLiteral("small");
     QString magnify = QStringLiteral("false");
     bool hideInTiling = true;   // a tiling workspace auto-hides the dock (desktop.json decides which are tiling)
@@ -41,7 +42,7 @@ struct DockConfig {
     QString zoneStyle = QStringLiteral("theme");      // theme | pills | dividers | gaps
     QString limitsStyle = QStringLiteral("rings");    // the AI limits island on a bottom dock: rings | numbers | names
     bool operator==(const DockConfig &o) const {
-        return position == o.position && attached == o.attached && autohide == o.autohide && size == o.size
+        return position == o.position && attached == o.attached && autohide == o.autohide && minimiseIntoIcon == o.minimiseIntoIcon && size == o.size
             && magnify == o.magnify && hideInTiling == o.hideInTiling && pinned == o.pinned && pinnedSet == o.pinnedSet && outputs == o.outputs
             && gap == o.gap && zones == o.zones && zonesSet == o.zonesSet && hiddenMetrics == o.hiddenMetrics && sections == o.sections && zoneStyle == o.zoneStyle && limitsStyle == o.limitsStyle
             && previews == o.previews && previewPictures == o.previewPictures && previewDelay == o.previewDelay;
@@ -72,6 +73,7 @@ class DockSettings : public QObject {
     Q_PROPERTY(QString position READ position NOTIFY changed)
     Q_PROPERTY(bool attached READ attached NOTIFY changed)
     Q_PROPERTY(bool autohide READ autohide NOTIFY changed)
+    Q_PROPERTY(bool minimiseIntoIcon READ minimiseIntoIcon NOTIFY changed)
     Q_PROPERTY(QString size READ size NOTIFY changed)
     Q_PROPERTY(bool magnify READ magnify NOTIFY changed)
     Q_PROPERTY(int sizePx READ sizePx NOTIFY changed)
@@ -92,6 +94,7 @@ public:
     QString position() const { return m_c.position; }
     bool attached() const { return m_c.attached; }
     bool autohide() const { return m_c.autohide; }
+    bool minimiseIntoIcon() const { return m_c.minimiseIntoIcon; }
     QString size() const { return m_c.size; }
     bool magnify() const { return magnifyLevel() > 0; }
     // What the dock shows: the file's value, or the one being dragged.
