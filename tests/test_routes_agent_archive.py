@@ -642,10 +642,7 @@ class TestRestoreRollbackOnSaveFailure:
         monkeypatch.setattr("tinyagentos.containers.rename_container", ok)
         monkeypatch.setattr("tinyagentos.containers.start_container", ok)
         monkeypatch.setattr("tinyagentos.containers.set_env", ok)
-        async def exec_ok(*args, **kwargs):
-            return 0, ""
-
-        monkeypatch.setattr("tinyagentos.containers.exec_in_container", exec_ok)
+        monkeypatch.setattr("tinyagentos.containers.exec_in_container", AsyncMock(return_value=(0, "")))
 
         # First restore fails on save
         async def failing_save(*args, **kwargs):
