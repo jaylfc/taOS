@@ -2,6 +2,7 @@
 // taos-session, the command line face of the desktop's shared sign-in, run as a real process against the
 // fake controller: login writes the owner-only session file, status reads it, a second login-less app can use
 // it, logout revokes it at the controller and removes it, and a refused or missing session is "signed out".
+#include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -18,6 +19,31 @@
 
 using namespace Qt::StringLiterals;
 using namespace Taos;
+
+// `sso --wait` (a phone): the session can be up before the sign-in service, so it waits instead of ending.
+struct Waiting
+{
+    QTemporaryDir rt, sd;
+    QProcess svc;
+    QString sock = sd.filePath(u"run/s.sock"_s), mode = sd.filePath(u"mode"_s), file = rt.filePath(u"taos/session"_s);
+    bool start(const QUrl &url, int longestPauseMs)
+    {
+        QFile::setPermissions(rt.path(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        QProcessEnvironment env;
+        env.insert(u"XDG_RUNTIME_DIR"_s, rt.path());
+        env.insert(u"TAOS_URL"_s, url.toString());
+        env.insert(u"TAOS_DESKTOP_SSO_SOCKET"_s, sock);
+        env.insert(u"TAOS_SSO_RETRY_MS"_s, QString::number(longestPauseMs));
+        env.insert(u"QT_QPA_PLATFORM"_s, u"offscreen"_s);
+        svc.setProcessEnvironment(env);
+        svc.setProcessChannelMode(QProcess::MergedChannels);
+        svc.start(QStringLiteral(TAOS_SESSION_BIN), {u"sso"_s, u"--wait"_s});
+        return svc.waitForStarted();
+    }
+    void answer(const QByteArray &m) { QFile f(mode); if (f.open(QIODevice::WriteOnly)) f.write(m); }
+    int asked() { QFile f(mode + u".asked"_s); return f.open(QIODevice::ReadOnly) ? int(f.readAll().count('\n')) : 0; }
+    bool endsBy(int seconds) { return svc.state() == QProcess::NotRunning || svc.waitForFinished(seconds * 1000); }
+};
 
 class TstSessionCli : public QObject
 {
@@ -295,6 +321,88 @@ private Q_SLOTS:
         QCOMPARE(svc.exitStatus(), QProcess::CrashExit); // ended by the signal, so it is started again
         QVERIFY(QFileInfo::exists(file)); // restarting the shell pieces never signs anyone out
         m_sock.clear();
+    }
+
+    void aWaitingServiceSignsInAsSoonAsTheSocketAppears()
+    {
+        Waiting w;
+        QVERIFY(w.start(fake.url(), 1800000)); // the first pause is a minute: only the watch can be in time
+        QTest::qWait(1500);
+        QCOMPARE(w.svc.state(), QProcess::Running);
+        QVERIFY(QDir(w.sd.path()).mkdir(u"run"_s)); // its folder is new too
+        QTest::qWait(300);
+        w.answer("node");
+        std::unique_ptr<QProcess> sso(startSso(w.sock, false, u"@"_s + w.mode));
+        QVERIFY(sso);
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(w.file), 2000);
+        // one stop signal ends it at once, by that signal, and is no sign-out
+        w.svc.terminate();
+        QVERIFY(w.endsBy(2));
+        QCOMPARE(w.svc.exitStatus(), QProcess::CrashExit);
+        QVERIFY(QFileInfo::exists(w.file));
+        QFile f(w.file);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray token = QJsonDocument::fromJson(f.readAll()).object().value(u"session"_s).toString().toUtf8();
+        QVERIFY(!token.isEmpty());
+        QVERIFY(!w.svc.readAll().contains(token)); // never in a log
+    }
+
+    void aWaitingServiceGoesFromUnpairedToPairedAndBack()
+    {
+        Waiting w;
+        QVERIFY(QDir(w.sd.path()).mkdir(u"run"_s));
+        w.answer("unpaired");
+        std::unique_ptr<QProcess> sso(startSso(w.sock, false, u"@"_s + w.mode));
+        QVERIFY(sso);
+        QVERIFY(w.start(fake.url(), 1200)); // pauses 40, 100, 200, 600, then 1200 ms
+        QTRY_VERIFY_WITH_TIMEOUT(w.asked() >= 5, 5000);
+        const int before = w.asked();
+        QTest::qWait(3000);
+        QVERIFY2(w.asked() - before <= 3, qPrintable(QString::number(w.asked() - before))); // the pauses stay long
+        QVERIFY(!QFileInfo::exists(w.file));
+        w.answer("node");
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(w.file), 3000);
+        // removed at the hub: an app deletes the dead session, the service asks again and hears "unpaired"
+        w.answer("unpaired");
+        QVERIFY(QFile::remove(w.file));
+        const int signedIn = w.asked();
+        QTRY_VERIFY_WITH_TIMEOUT(w.asked() > signedIn + 1, 8000);
+        QVERIFY(!QFileInfo::exists(w.file));
+        w.answer("node");
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(w.file), 3000);
+    }
+
+    void aWaitingServiceEndsWhenTheAccountMayNeverSignIn_data()
+    {
+        QTest::addColumn<QByteArray>("answer");
+        QTest::newRow("not linked") << QByteArray("unlinked");
+        QTest::newRow("refused") << QByteArray("denied");
+    }
+    void aWaitingServiceEndsWhenTheAccountMayNeverSignIn()
+    {
+        QFETCH(QByteArray, answer);
+        Waiting w;
+        QVERIFY(QDir(w.sd.path()).mkdir(u"run"_s));
+        w.answer("unpaired");
+        std::unique_ptr<QProcess> sso(startSso(w.sock, false, u"@"_s + w.mode));
+        QVERIFY(sso);
+        QVERIFY(w.start(fake.url(), 1200));
+        QTRY_VERIFY_WITH_TIMEOUT(w.asked() >= 2, 5000);
+        w.answer(answer);
+        QVERIFY(w.endsBy(5));
+        QCOMPARE(w.svc.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(w.svc.exitCode(), 0);
+    }
+
+    void aStopWhileItWaitsEndsItByThatSignal()
+    {
+        Waiting w;
+        QVERIFY(w.start(fake.url(), 60000));
+        QTest::qWait(700);
+        QCOMPARE(w.svc.state(), QProcess::Running);
+        w.svc.terminate();
+        QVERIFY(w.endsBy(2));
+        QCOMPARE(w.svc.exitStatus(), QProcess::CrashExit);
     }
 
     void anUnreachableControllerIsNotSignedOut()

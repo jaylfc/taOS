@@ -8,11 +8,13 @@ Answers {"op":"session"} with a real session of the fake controller (it logs in 
 {"error":"unlinked"}; {"op":"release"} with {"ok":true} and logs out that session. Prints READY.
 The node modes fake the worker node's sign-in service (tinyagentos/worker/node_signin.py): "node"
 adds base_url (the hub the session belongs to), "pending" answers pending_approval, "unpaired"
-answers unpaired, "denied" answers approval_denied."""
+answers unpaired, "denied" answers approval_denied. "@FILE" reads the mode from FILE at every request
+and writes one line to FILE.asked for each."""
 import asyncio, json, os, sys, urllib.request
 
 sock, base = sys.argv[1], sys.argv[2]
 mode = sys.argv[3] if len(sys.argv) > 3 else ""
+mode_file = mode[1:] if mode.startswith("@") else ""
 unlinked = mode == "unlinked"
 UA = "taOS-desktop-session/1"
 issued = []
@@ -32,7 +34,14 @@ def login():
 
 
 async def handle(reader, writer):
+    global mode, unlinked
     req = json.loads((await reader.readline()) or b"{}")
+    if mode_file:
+        with open(mode_file) as f:
+            mode = f.read().strip()
+        unlinked = mode == "unlinked"
+        with open(mode_file + ".asked", "a") as f:
+            f.write("x\n")
     if req.get("op") == "session":
         out = {"error": "unlinked"}
         if mode == "pending":

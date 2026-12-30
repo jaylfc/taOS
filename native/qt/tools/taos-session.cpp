@@ -14,12 +14,16 @@
 // printed, never taken from argv or the environment, and never logged.
 #include <QCoreApplication>
 #include <QFile>
+#include <QSocketNotifier>
 #include <QTextStream>
 #include <QTimer>
 
 #include <atomic>
 #include <csignal>
 #include <cstdio>
+
+#include <fcntl.h>
+#include <unistd.h>
 
 #include "taosqt/desktopsession.h"
 #include "taosqt/desktopsso.h"
@@ -36,7 +40,12 @@ QTextStream &out()
 }
 constexpr int kTimeoutMs = 15000;
 std::atomic<int> g_stop{0};          // the signal that asked us to stop
-void onSignal(int sig) { g_stop = sig; }
+int g_wake[2] = {-1, -1};            // a signal wakes the event loop through this pipe
+void onSignal(int sig)
+{
+    g_stop = sig;
+    [[maybe_unused]] const auto written = ::write(g_wake[1], "", 1);
+}
 // exit() before the event loop runs does nothing, and the token source may answer inside start().
 void finish(int code) { QMetaObject::invokeMethod(QCoreApplication::instance(), [code] { QCoreApplication::exit(code); }, Qt::QueuedConnection); }
 } // namespace
@@ -47,7 +56,7 @@ int main(int argc, char **argv)
     const QStringList args = app.arguments().mid(1);
     if (args.isEmpty() || (args.first() != u"status"_s && args.first() != u"login"_s && args.first() != u"logout"_s
                               && args.first() != u"acquire"_s && args.first() != u"sso"_s)) {
-        QTextStream(stderr) << "usage: taos-session status | login [--user NAME] (password on stdin) | logout | acquire | sso\n";
+        QTextStream(stderr) << "usage: taos-session status | login [--user NAME] (password on stdin) | logout | acquire | sso [--wait]\n";
         return 3;
     }
     const QString cmd = args.first();
@@ -89,23 +98,31 @@ int main(int argc, char **argv)
         }
         // The service: a new login starts signed in (the sign-out mark belongs to the login before it).
         source->clearSignedOut();
+        const bool wait = args.contains(u"--wait"_s);
+        sso.setWait(wait);
+        if (::pipe2(g_wake, O_NONBLOCK | O_CLOEXEC) != 0) {
+            QTextStream(stderr) << "taos-session: no pipe for the stop signal\n";
+            return 2;
+        }
         std::signal(SIGTERM, onSignal);
         std::signal(SIGINT, onSignal);
         bool first = true;
         int code = 0;
         QObject::connect(&sso, &DesktopSso::finished, &app, [&](DesktopSso::Result r) {
-            if (first && (r == DesktopSso::NoSocket || r == DesktopSso::Unlinked || r == DesktopSso::Unpaired
-                          || r == DesktopSso::Refused)) {
+            const bool never = r == DesktopSso::Unlinked || r == DesktopSso::Refused;
+            const bool notYet = r == DesktopSso::NoSocket || r == DesktopSso::Unpaired;
+            if (wait ? never : first && (never || notYet)) {
                 // Nothing to serve here (remote controller, or this account is not linked): exit 0, not restarted.
                 code = 0;
                 finish(0);
             }
             first = false;
         });
-        QTimer watch;
-        QObject::connect(&watch, &QTimer::timeout, &app, [&] { if (g_stop) finish(0); });
-        watch.start(500);
+        QSocketNotifier stopped(g_wake[0], QSocketNotifier::Read);
+        QObject::connect(&stopped, &QSocketNotifier::activated, &app, [&] { stopped.setEnabled(false); finish(0); });
         sso.run();
+        if (g_stop)
+            finish(0); // the first request has an event loop of its own, which took the wake-up
         const int rc = app.exec();
         sso.stop();
         if (const int sig = g_stop) {
