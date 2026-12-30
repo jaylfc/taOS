@@ -137,7 +137,7 @@ class TestPin:
         async with _at(app, "http://test") as c:
             r = await _answer(c, card, headers={
                 "Authorization": f"Bearer {phone['scoped_token']}"})
-        assert r.status_code == 409, r.text
+        assert r.status_code == 403, r.text  # only a signed-in screen answers it
         assert (await app.state.decision_store.get(card["id"]))["status"] == "pending"
         assert await app.state.device_pair_requests.set_decision(
             pid, "accepted", device_id="d", decided_by="x") is None

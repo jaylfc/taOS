@@ -154,6 +154,6 @@ describe("a model on the computer you sit at", () => {
       }
       return undefined;
     });
-    await waitFor(() => expect(screen.getByText("GPU Workstation, this computer")).toBeDefined());
+    await waitFor(() => expect(screen.getByText("on GPU Workstation, this computer")).toBeDefined());
   });
 });

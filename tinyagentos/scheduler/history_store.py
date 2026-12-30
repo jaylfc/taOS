@@ -17,6 +17,7 @@ from typing import Optional
 
 import aiosqlite
 
+from tinyagentos.data_permissions import create_private
 from tinyagentos.db_migrations import apply_wal_pragmas_async
 from tinyagentos.scheduler.types import TaskRecord, TaskStatus
 
@@ -63,6 +64,7 @@ class HistoryStore:
 
     async def init(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        create_private(self.path)
         self._db = await aiosqlite.connect(str(self.path))
         self._db.row_factory = aiosqlite.Row
         await apply_wal_pragmas_async(self._db)

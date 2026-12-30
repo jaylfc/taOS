@@ -9,10 +9,10 @@ import { HostBadge } from "./HostBadge";
 afterEach(() => cleanup());
 
 describe("HostBadge", () => {
-  it("shows the machine name with a screen-reader label for a worker host", () => {
+  it("says which machine it is on, with a screen-reader label for a worker host", () => {
     render(<HostBadge host="gpu-box" hostKind="worker" />);
     const badge = screen.getByRole("img", { name: "Hosted on gpu-box" });
-    expect(badge.textContent).toBe("gpu-box");
+    expect(badge.textContent).toBe("on gpu-box");
   });
 
   it("renders nothing for the controller", () => {

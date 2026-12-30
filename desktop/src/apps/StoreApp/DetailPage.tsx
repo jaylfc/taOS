@@ -1,7 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { RoundButton } from "@/components/look";
-import { HostBadge } from "@/components/HostBadge";
 import { TargetOptions } from "./DevicePillBar";
 import { AppIcon, StoreCover } from "./AppIcon";
 import { GetButton } from "./GetButton";
@@ -43,7 +42,7 @@ export function DetailPage({ app, target, onBack }: { app: CatalogApp; target: s
   const variants = app.variants ?? [];
   const licence = app.weights_license || app.license;
   const facts: Array<[string, ReactNode]> = [
-    ["Runs on", hostName ? <HostBadge host={hostName} /> : app.installed ? "" : picked?.friendly_name ?? picked?.label ?? ""],
+    ["Runs on", hostName ?? (app.installed ? "" : picked?.friendly_name ?? picked?.label ?? "")],
     ["Version", app.version],
     ["Licence", licence],
     ["Stars", app.stars ? app.stars.toLocaleString("en-GB") : ""],

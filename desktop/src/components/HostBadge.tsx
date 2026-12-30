@@ -9,12 +9,13 @@
  * Activity Loaded Models chip).
  *
  * Rules:
- * - Always the machine's NAME, never its URL, and never "local".
+ * - Always the machine's NAME, never its URL, and never "local": "on taoscw1".
+ *   A cloud provider is not a machine: its name stands alone.
  * - On the controller: no badge when the person sits at it, or when its name
- *   is not known (an older controller); otherwise "<name>, Controller".
- * - The computer the person sits at reads "<name>, this computer".
+ *   is not known (an older controller); otherwise "on <name>, Controller".
+ * - The computer the person sits at reads "on <name>, this computer".
  * - Theme colours only (accent tokens, which adapt to light/dark themes).
- * - The visible text is the host name; screen readers get the full
+ * - The visible text is "on <name>"; screen readers get the full
  *   "Hosted on <name>" label via role="img" + aria-label.
  */
 import { isControllerRow, isHere, machineLabel, useComputers, type MachineRow } from "@/lib/machines";
@@ -60,7 +61,7 @@ export function HostBadge({ host, hostKind = "worker", row, className = "" }: Ho
       data-host-kind={hostKind}
       className={`inline-flex items-center shrink-0 whitespace-nowrap rounded-full border border-accent-line bg-accent-soft px-1.5 py-0.5 text-[9px] font-semibold text-accent-strong ${className}`}
     >
-      {name}
+      {hostKind === "cloud" ? name : `on ${name}`}
     </span>
   );
 }

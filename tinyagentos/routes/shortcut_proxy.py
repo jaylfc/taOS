@@ -15,7 +15,6 @@ import secrets
 import shlex
 import shutil
 import time
-from http.cookies import SimpleCookie
 from typing import Any, Optional
 
 import httpx
@@ -24,8 +23,10 @@ from fastapi.responses import RedirectResponse, StreamingResponse
 
 from tinyagentos.cluster.worker_registry import get_local_worker
 from tinyagentos.routes._pty_lifetime import await_to_completion, spawn_or_close
-from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES
+from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES, strip_taos_cookies
+from tinyagentos.proxy_http_client import HOP_BY_HOP_HEADERS, as_received, new_proxy_client
 from tinyagentos.shortcuts.tickets import _GLOBAL_JTI_TRACKER, validate_ticket
+from tinyagentos.ws_session import opened_by_other_page
 
 logger = logging.getLogger(__name__)
 
@@ -80,17 +81,7 @@ def _scope_to_path(scope: str, agent_id: str, shortcut_idx: int) -> str:
 # Proxy helpers — Task 17: basic HTTP forward
 # ---------------------------------------------------------------------------
 
-# Hop-by-hop headers that must not be forwarded (RFC 2616 §13.5.1).
-_HOP_BY_HOP_PROXY = frozenset({
-    "connection",
-    "keep-alive",
-    "proxy-authorization",
-    "te",
-    "trailer",
-    "transfer-encoding",
-    "upgrade",
-    "host",
-})
+_HOP_BY_HOP_PROXY = HOP_BY_HOP_HEADERS  # never forwarded (RFC 2616 13.5.1)
 
 # Controller cookies that must not leak to upstream containers. Imported from
 # the one shared set rather than restated here: this list named two of the five
@@ -106,15 +97,7 @@ def _filter_proxy_headers(headers: dict[str, str]) -> dict[str, str]:
         if kl in _HOP_BY_HOP_PROXY:
             continue
         if kl == "cookie":
-            jar = SimpleCookie()
-            try:
-                jar.load(v)
-            except Exception:
-                filtered[k] = v
-                continue
-            for name in _STRIPPED_PROXY_COOKIES:
-                jar.pop(name, None)
-            stripped = "; ".join(f"{ck}={m.value}" for ck, m in jar.items())
+            stripped = strip_taos_cookies(v)
             if stripped:
                 filtered[k] = stripped
             # If all cookies were controller-owned, drop the header entirely.
@@ -193,7 +176,7 @@ def _get_shortcut_from_cookie(
 
 
 # Module-level async HTTP client — reused across requests.
-_proxy_client = httpx.AsyncClient(timeout=60.0)
+_proxy_client = new_proxy_client(timeout=60.0)
 
 
 async def _build_auth_header(
@@ -273,7 +256,7 @@ async def proxy_dashboard(
         req = _proxy_client.build_request(
             method=request.method,
             url=upstream_url,
-            headers=fwd_headers,
+            headers=as_received(fwd_headers),
             content=_stream_body(),
         )
         upstream_resp = await _proxy_client.send(req, stream=True, follow_redirects=False)
@@ -525,6 +508,9 @@ async def shortcut_terminal_ws(
     via the active ContainerBackend, then pipes data in both directions until
     either end closes.
     """
+    if opened_by_other_page(websocket):
+        await websocket.close(code=1008, reason="opened by another page")
+        return
     shortcuts = _get_shortcuts_for_agent(websocket, agent_name)
     try:
         shortcut = _get_shortcut_from_cookie(websocket, agent_name, idx, shortcuts, expected_scope="terminal")
@@ -658,6 +644,9 @@ async def shortcut_dashboard_ws(
     Validates the taos_shortcut cookie, then upgrades and pipes both
     directions to the container's dashboard WebSocket endpoint.
     """
+    if opened_by_other_page(websocket):
+        await websocket.close(code=1008, reason="opened by another page")
+        return
     shortcuts = _get_shortcuts_for_agent(websocket, agent_name)
     try:
         shortcut = _get_shortcut_from_cookie(websocket, agent_name, idx, shortcuts, expected_scope="dashboard")
