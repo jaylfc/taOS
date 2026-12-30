@@ -1,6 +1,6 @@
 import { Bot, CalendarClock, History, Pencil } from "lucide-react";
 import { PillButton, Toggle, GroupCard } from "@/components/look";
-import { describeSchedule } from "./TasksApp.schedule";
+import { describeSchedule, otherZone } from "./TasksApp.schedule";
 import type { Task } from "./TasksApp.types";
 
 type Props = {
@@ -38,6 +38,7 @@ export function RoutineDetail({ task, loading, idle, showName, actionError, onTo
     ? (task.last_result.ok ? " ok" : ` failed: ${task.last_result.reason}`)
     : "";
   const scheduleText = describeSchedule(task.schedule);
+  const zone = otherZone(task.schedule, task.timezone);
   const stateText = task.enabled ? "On" : "Switched off";
 
   return (
@@ -80,6 +81,7 @@ export function RoutineDetail({ task, loading, idle, showName, actionError, onTo
               <p className="text-sm font-medium">Schedule</p>
               <p className="text-xs text-shell-text/70">{scheduleText ?? task.schedule}</p>
               {scheduleText && <p className="text-xs text-shell-text/70 font-mono break-all">{task.schedule}</p>}
+              {zone && <p className="text-xs text-shell-text/70">Times are in {zone}.</p>}
             </div>
           </div>
           <div className="flex w-full items-center gap-3">
@@ -115,7 +117,7 @@ export function RoutineDetail({ task, loading, idle, showName, actionError, onTo
       </div>
 
       {task.cannot_run && (
-        <div className="mt-3 text-xs text-shell-text-secondary">This schedule cannot be run.</div>
+        <div className="mt-3 text-xs text-shell-text-secondary">This routine cannot run: its command is not supported.</div>
       )}
 
       <div className="mt-4">

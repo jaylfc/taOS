@@ -5,6 +5,8 @@ export interface Task {
   name: string;
   agent_name: string | null;
   schedule: string;
+  /** IANA name; empty means UTC. */
+  timezone: string;
   command: string;
   description: string;
   enabled: boolean;

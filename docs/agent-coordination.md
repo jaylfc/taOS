@@ -4947,7 +4947,8 @@ there cannot run.
   default UTC), and the next due instant is computed in that zone, so a
   routine stays right across both changes of the clock.
 - Presets (`GET /api/tasks/presets`, `POST /api/tasks/presets/{id}/apply`)
-  offer only commands that can run. Applying one twice for one agent changes
+  offer only commands that can run. The apply body takes `agent_name` and an
+  optional `timezone` its times count in (default UTC). Applying one twice for one agent changes
   nothing the second time and says so (`already_applied`); applying one skips
   tasks that cannot run and says so (`skipped_cannot_run`). On an existing
   install a default preset is replaced only while the stored tasks are

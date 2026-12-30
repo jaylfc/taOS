@@ -21,14 +21,17 @@ type Props = {
   agents: string[];
   agentsFailed: boolean;
   fieldClass: string;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
   onApply: (preset: Preset, agentName: string) => Promise<string | null>;
   onBack: () => void;
 };
 
 /** Second step of "New routine": what the preset adds, and for which agent. */
-export function PresetStep({ preset, agents, agentsFailed, fieldClass, onApply, onBack }: Props) {
-  const [agent, setAgent] = useState(agents[0] ?? "");
-  const [busy, setBusy] = useState(false);
+export function PresetStep({ preset, agents, agentsFailed, fieldClass, busy, setBusy, onApply, onBack }: Props) {
+  const [picked, setPicked] = useState("");
+  // the list may arrive after this step has opened
+  const agent = agents.includes(picked) ? picked : agents[0] ?? "";
   const [problem, setProblem] = useState<string | null>(null);
 
   async function apply() {
@@ -55,7 +58,7 @@ export function PresetStep({ preset, agents, agentsFailed, fieldClass, onApply, 
       )}
       <div className="space-y-1.5">
         <Label htmlFor="preset-agent">Agent</Label>
-        <select id="preset-agent" value={agent} disabled={busy} onChange={(e) => setAgent(e.target.value)} className={fieldClass}>
+        <select id="preset-agent" value={agent} disabled={busy} onChange={(e) => setPicked(e.target.value)} className={fieldClass}>
           {agents.length === 0 && <option value="">No agent</option>}
           {agents.map((a) => <option key={a} value={a}>{a}</option>)}
         </select>

@@ -21,6 +21,20 @@ function parseTime(min: string, hour: string): string | null {
   return `${pad2(h)}:${pad2(m)}`;
 }
 
+/** The time zone of this browser, by its IANA name. */
+export function localZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}
+
+const plainZone = (zone: string) => (!zone || zone === "Etc/UTC" ? "UTC" : zone);
+
+/** The zone a schedule counts in when it is not the one of this browser. Steps such as "every 5 minutes" need none. */
+export function otherZone(schedule: string, timezone: string): string | null {
+  const zone = plainZone(timezone);
+  if (zone === plainZone(localZone())) return null;
+  return /^Every (minute|hour|\d)/.test(describeSchedule(schedule) ?? "") ? null : zone;
+}
+
 export function describeSchedule(schedule: string): string | null {
   const parts = schedule.trim().split(/\s+/);
   if (parts.length !== 5) return null;
@@ -30,14 +44,14 @@ export function describeSchedule(schedule: string): string | null {
   // Every N minutes: */N * * * *
   if (hour === "*" && dom === "*" && dow === "*" && /^\*\/\d+$/.test(min)) {
     const n = Number(min.slice(2));
-    if (n < 1) return null;
+    if (n < 1 || n >= 60 || 60 % n !== 0) return null; // 45 means minutes 0 and 45, not every 45
     return n === 1 ? "Every minute" : `Every ${n} minutes`;
   }
 
   // Every N hours at minute 0: 0 */N * * *
   if (dom === "*" && dow === "*" && /^\*\/\d+$/.test(hour) && min === "0") {
     const n = Number(hour.slice(2));
-    if (n < 1) return null;
+    if (n < 1 || n >= 24 || 24 % n !== 0) return null;
     return n === 1 ? "Every hour" : `Every ${n} hours`;
   }
 

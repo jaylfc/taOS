@@ -24,6 +24,7 @@ export function useTasksData() {
                 name: String(t.name ?? ""),
                 agent_name: (t.agent_name as string | null) ?? null,
                 schedule: String(t.schedule ?? ""),
+                timezone: String(t.timezone ?? ""),
                 command: String(t.command ?? ""),
                 description: String(t.description ?? ""),
                 enabled: Boolean(t.enabled),
@@ -56,29 +57,31 @@ export function useTasksData() {
     } catch { /* keep */ }
   }, []);
 
+  const fetchAgents = useCallback(async () => {
+    try {
+      const res = await fetch("/api/agents", { headers: { Accept: "application/json" } });
+      if (res.ok) {
+        const ct = res.headers.get("content-type") ?? "";
+        if (ct.includes("application/json")) {
+          const data = await res.json();
+          if (Array.isArray(data)) {
+            setAgents(data.map((a: Record<string, unknown>) => String(a.name ?? "unknown")));
+            setAgentsFailed(false);
+            return;
+          }
+        }
+      }
+    } catch { /* use fallback */ }
+    setAgentsFailed(true);
+  }, []);
+
   useEffect(() => {
     fetchTasks();
     fetchPresets();
-    (async () => {
-      try {
-        const res = await fetch("/api/agents", { headers: { Accept: "application/json" } });
-        if (res.ok) {
-          const ct = res.headers.get("content-type") ?? "";
-          if (ct.includes("application/json")) {
-            const data = await res.json();
-            if (Array.isArray(data)) {
-              setAgents(data.map((a: Record<string, unknown>) => String(a.name ?? "unknown")));
-              setAgentsFailed(false);
-              return;
-            }
-          }
-        }
-      } catch { /* use fallback */ }
-      setAgentsFailed(true);
-    })();
-  }, [fetchTasks, fetchPresets]);
+    fetchAgents();
+  }, [fetchTasks, fetchPresets, fetchAgents]);
 
   useRefreshOnFocus(fetchTasks);
 
-  return { tasks, setTasks, presets, setPresets, agents, setAgents, loading, setLoading, error, setError, agentsFailed, fetchTasks, fetchPresets };
+  return { tasks, setTasks, presets, setPresets, agents, setAgents, loading, setLoading, error, setError, agentsFailed, fetchTasks, fetchPresets, fetchAgents };
 }

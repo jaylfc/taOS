@@ -7,10 +7,11 @@ import { RoutineDialog } from "./TasksApp.dialog";
 import { TasksAppList } from "./TasksApp.list";
 import { useTasksData } from "./TasksApp.data";
 import { presetResult } from "./TasksApp.preset";
+import { localZone } from "./TasksApp.schedule";
 import type { Task, Preset } from "./TasksApp.types";
 
 export function TasksApp({ windowId: _windowId }: { windowId: string }) {
-  const { tasks, presets, agents, loading, error, setLoading, fetchTasks, agentsFailed } = useTasksData();
+  const { tasks, presets, agents, loading, error, setLoading, fetchTasks, fetchAgents, agentsFailed } = useTasksData();
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [query, setQuery] = useState("");
 
@@ -54,6 +55,7 @@ export function TasksApp({ windowId: _windowId }: { windowId: string }) {
     setFormDesc(task.description);
     setEditingId(task.id);
     setFormError(null);
+    void fetchAgents();
     setShowDialog(true);
     setActionError(null);
   }
@@ -64,7 +66,7 @@ export function TasksApp({ windowId: _windowId }: { windowId: string }) {
       const res = await fetch(`/api/tasks/presets/${preset.id}/apply`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ agent_name: agentName }),
+        body: JSON.stringify({ agent_name: agentName, timezone: localZone() }),
       });
       const answer = await res.json().catch(() => null);
       if (!res.ok) return answer?.error ? String(answer.error) : `Apply failed (${res.status})`;
@@ -98,7 +100,8 @@ export function TasksApp({ windowId: _windowId }: { windowId: string }) {
         : await fetch("/api/tasks", {
             method: "POST",
             headers: { "Content-Type": "application/json", Accept: "application/json" },
-            body: JSON.stringify(body),
+            // the time typed is the one on this person's clock
+            body: JSON.stringify({ ...body, timezone: localZone() }),
           });
       if (!res.ok) {
         let msg = `Save failed (${res.status})`;
@@ -194,7 +197,7 @@ export function TasksApp({ windowId: _windowId }: { windowId: string }) {
       onToggle={toggleEnabled}
       onEdit={openEdit}
       onDelete={(id) => { setActionError(null); setDeleteId(id); }}
-      onAdd={() => { setActionNotice(null); resetForm(); setShowDialog(true); }}
+      onAdd={() => { setActionNotice(null); resetForm(); void fetchAgents(); setShowDialog(true); }}
     />
   );
 
@@ -241,6 +244,7 @@ export function TasksApp({ windowId: _windowId }: { windowId: string }) {
         formName={formName}
         formAgent={formAgent}
         formSchedule={formSchedule}
+        timezone={editingId != null ? tasks.find((t) => t.id === editingId)?.timezone ?? "" : localZone()}
         formCommand={formCommand}
         formDesc={formDesc}
         agents={agents}

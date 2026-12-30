@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { TasksApp } from "./TasksApp";
 import { presetResult } from "./TasksApp.preset";
+import { localZone } from "./TasksApp.schedule";
 
 const phone = vi.hoisted(() => ({ on: false }));
 vi.mock("@/hooks/use-is-mobile", () => ({ useIsMobile: () => phone.on }));
@@ -54,7 +55,7 @@ describe("Routines: presets", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Add preset" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Nightly care: 1 routine added.");
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(calls).toHaveBeenCalledWith("POST /api/tasks/presets/7/apply", JSON.stringify({ agent_name: "tom" }));
+    expect(calls).toHaveBeenCalledWith("POST /api/tasks/presets/7/apply", JSON.stringify({ agent_name: "tom", timezone: localZone() }));
   });
 
   it("keeps the dialog and says the server's reason when it fails", async () => {

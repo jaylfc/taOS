@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Dialog, PillButton } from "@/components/look";
 import { Input, Label } from "@/components/ui";
-import { describeSchedule } from "./TasksApp.schedule";
+import { describeSchedule, otherZone } from "./TasksApp.schedule";
 import { PresetStep } from "./TasksApp.preset";
 import type { Preset } from "./TasksApp.types";
 
@@ -11,6 +11,8 @@ type Props = {
   formName: string;
   formAgent: string;
   formSchedule: string;
+  /** The zone the schedule counts in. */
+  timezone: string;
   formCommand: string;
   formDesc: string;
   agents: string[];
@@ -33,17 +35,18 @@ export function RoutineDialog(props: Props) {
 }
 
 function OpenDialog({
-  editingId, formName, formAgent, formSchedule, formCommand, formDesc,
+  editingId, formName, formAgent, formSchedule, timezone, formCommand, formDesc,
   agents, agentsFailed, presets, formError, submitting,
   onChange, onSave, onClose, onApplyPreset,
 }: Props) {
   const [preset, setPreset] = useState<Preset | null>(null);
+  const [adding, setAdding] = useState(false);
   if (preset) {
     return (
-      <Dialog title={preset.name} onClose={onClose}>
+      <Dialog title={preset.name} onClose={onClose} busy={adding}>
         <PresetStep
           preset={preset} agents={agents} agentsFailed={agentsFailed} fieldClass={fieldClass}
-          onApply={onApplyPreset} onBack={() => setPreset(null)}
+          busy={adding} setBusy={setAdding} onApply={onApplyPreset} onBack={() => setPreset(null)}
         />
       </Dialog>
     );
@@ -52,6 +55,7 @@ function OpenDialog({
   const choices = formAgent && !agents.includes(formAgent) ? [formAgent, ...agents] : agents;
   const title = editingId != null ? "Edit routine" : "New routine";
   const scheduleHint = describeSchedule(formSchedule);
+  const zone = otherZone(formSchedule, timezone);
   return (
     <Dialog title={title} onClose={onClose} busy={submitting} label={title}>
       <div className="space-y-3">
@@ -90,6 +94,7 @@ function OpenDialog({
           <Label htmlFor="task-schedule">Schedule (cron)</Label>
           <Input id="task-schedule" type="text" value={formSchedule} onChange={(e) => onChange("schedule", e.target.value)} placeholder="0 9 * * *" className={`${fieldClass} font-mono`} />
           {scheduleHint && <p className="text-xs text-shell-text/70">{scheduleHint}</p>}
+          {zone && <p className="text-xs text-shell-text/70">Times are in {zone}.</p>}
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="task-command">Command</Label>

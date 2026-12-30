@@ -1,7 +1,7 @@
 import { CalendarClock } from "lucide-react";
 import { useMenu } from "@/components/look";
 import type { MenuItem } from "@/components/ContextMenu";
-import { describeSchedule } from "./TasksApp.schedule";
+import { describeSchedule, otherZone } from "./TasksApp.schedule";
 import type { Task } from "./TasksApp.types";
 
 type Props = {
@@ -32,6 +32,7 @@ export function RoutineRow({ task, selected, compact, onSelect, onToggle, onEdit
     ? (task.last_result.ok ? " ok" : ` failed: ${task.last_result.reason}`)
     : "";
   const scheduleText = describeSchedule(task.schedule) ?? task.schedule;
+  const zone = otherZone(task.schedule, task.timezone);
   const stateText = task.enabled ? "On" : "Switched off";
 
   return (
@@ -54,7 +55,7 @@ export function RoutineRow({ task, selected, compact, onSelect, onToggle, onEdit
           <span className="flex min-w-0 flex-1 flex-col">
             <span className={`truncate text-sm font-semibold max-md:text-[15px] ${task.enabled ? "" : "text-shell-text/80"}`}>{task.name}</span>
             <span id={`routine-${task.id}-what`} className="truncate text-[13px] text-shell-text/70">
-              {stateText} · {task.agent_name || "No agent"} · {scheduleText}
+              {stateText} · {task.agent_name || "No agent"} · {scheduleText}{zone && ` (${zone})`}
             </span>
             <span id={`routine-${task.id}-last`} className="truncate text-[13px] text-shell-text/70">
               Last: {lastText}{resultText}

@@ -195,7 +195,7 @@ class TaskScheduler(TaskRunsMixin, BaseStore):
             })
         return out
 
-    async def apply_preset(self, preset_id: int, agent_name: str) -> dict:
+    async def apply_preset(self, preset_id: int, agent_name: str, timezone: str = "") -> dict:
         """Apply a preset to one agent, skipping tasks that cannot run. The
         body lives in task_presets.py (the skip and old-default rules)."""
-        return await _apply_preset(self, preset_id, agent_name)
+        return await _apply_preset(self, preset_id, agent_name, timezone)

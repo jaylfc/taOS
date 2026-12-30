@@ -6,5 +6,6 @@
 
 ### Fixed
 
+- A new routine, and one from a preset, runs at the time on your own clock; before, 08:00 meant 08:00 UTC. A routine that counts in another time zone says so.
 - Taking the agent out of a routine is saved now; before, the old agent came back.
 - An app that shows a list and a page no longer breaks when a phone is turned or a window is made narrow or wide while it is open.

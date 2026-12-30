@@ -79,6 +79,7 @@ class TaskUpdate(BaseModel):
 
 class PresetApply(BaseModel):
     agent_name: str
+    timezone: str = ""
 
 
 @router.get("/api/tasks")
@@ -132,7 +133,12 @@ async def apply_preset(request: Request, preset_id: int, body: PresetApply):
     scheduler = request.app.state.scheduler
     if not body.agent_name:
         return JSONResponse({"error": "agent_name is required"}, status_code=400)
-    result = await scheduler.apply_preset(preset_id, body.agent_name)
+    if body.timezone:
+        try:
+            check_zone(body.timezone)
+        except ValueError:
+            return _bad_timezone(body.timezone)
+    result = await scheduler.apply_preset(preset_id, body.agent_name, body.timezone)
     if not result["preset_found"]:
         return JSONResponse({"error": "Preset not found or has no tasks"}, status_code=404)
     return {

@@ -106,6 +106,16 @@ class TestTasksPage:
         assert resp.status_code == 200
         assert resp.json()["tasks_created"] > 0
 
+    async def test_a_preset_counts_in_the_zone_of_the_person(self, client):
+        preset_id = (await client.get("/api/tasks/presets")).json()[0]["id"]
+        url = f"/api/tasks/presets/{preset_id}/apply"
+        bad = await client.post(url, json={"agent_name": "mira", "timezone": "Mars/Base"})
+        assert bad.status_code == 400
+        assert (await client.get("/api/tasks")).json() == []
+        await client.post(url, json={"agent_name": "mira", "timezone": "Europe/London"})
+        zones = {t["timezone"] for t in (await client.get("/api/tasks")).json()}
+        assert zones == {"Europe/London"}
+
     async def test_apply_preset_missing_agent(self, client):
         resp = await client.get("/api/tasks/presets")
         presets = resp.json()
