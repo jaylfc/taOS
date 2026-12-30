@@ -118,7 +118,7 @@ Old installs keep their old ports automatically. Users never need to change port
 
 ## Chat: forking a conversation
 
-- Any message's overflow menu has **Fork conversation**: it copies the thread up to that message into a new, independent conversation (copy semantics). The fork starts as a copy; later messages in either conversation never touch the other.
+- Any message's overflow menu has **Fork conversation**: it copies the thread up to that message into a new, independent conversation. Later messages in one never touch the other.
 - Forks keep a `forked_from` link.
 
 ## Chat: compare and actions
