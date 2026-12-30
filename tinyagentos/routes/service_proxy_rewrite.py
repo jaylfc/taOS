@@ -13,6 +13,7 @@ Every rewrite is idempotent: an app that already honours
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
 
 from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES
 from tinyagentos.routes.service_proxy_html import rewrite_page
@@ -103,6 +104,19 @@ def rewrite_body(body: bytes, content_type: str, charset: str, prefix: str) -> b
     return text.encode(charset, errors="surrogateescape")
 
 
+_ORIGIN_RE = re.compile(r"[a-z][a-z0-9+.-]*://[^/?#]*", re.IGNORECASE)
+_PATH_RE = re.compile(r"[^?#]*")
+
+
+def _origin(url: str) -> tuple | None:
+    """Scheme, host and port as a browser compares them; None for what is no address."""
+    try:
+        parts = urlsplit(url)
+        return parts.scheme, parts.hostname, parts.port or {"http": 80, "https": 443}.get(parts.scheme)
+    except ValueError:
+        return None
+
+
 def rewrite_location(location: str, upstream_base: str, ui_path: str, prefix: str) -> str:
     """Keep a redirect inside the app.
 
@@ -110,18 +124,23 @@ def rewrite_location(location: str, upstream_base: str, ui_path: str, prefix: st
     app and root-relative paths are moved under *prefix* (dropping the app's
     ``ui_path`` mount); scheme-relative, relative and foreign URLs pass through.
     """
-    if location.startswith(upstream_base + "/") or location == upstream_base:
-        location = location[len(upstream_base):] or "/"
+    absolute = _ORIGIN_RE.match(location)
+    if absolute:
+        if _origin(absolute.group()) != _origin(upstream_base):
+            return location
+        location = location[absolute.end():]
+        if not location.startswith("/"):    # "http://host:port?x=1" has no path
+            location = "/" + location
     elif not location.startswith("/") or location.startswith("//"):
         return location
-    if location == prefix or location.startswith(prefix + "/"):
+    # The mount is a part of the path; a query or fragment only follows it.
+    path = _PATH_RE.match(location).group()
+    rest = location[len(path):]
+    if path == prefix or path.startswith(prefix + "/"):
         return location
-    if ui_path and ui_path != "/":
-        if location.startswith(ui_path + "/"):
-            location = location[len(ui_path):]
-        elif location == ui_path:
-            location = "/"
-    return prefix_path(location, prefix)
+    if ui_path and ui_path != "/" and (path == ui_path or path.startswith(ui_path + "/")):
+        path = path[len(ui_path):] or "/"
+    return prefix_path(path, prefix) + rest
 
 
 _COOKIE_PATH_RE = re.compile(r"(;[ \t]*path[ \t]*=[ \t]*)([^;]*)", re.IGNORECASE)

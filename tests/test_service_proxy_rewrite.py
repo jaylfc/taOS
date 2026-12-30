@@ -7,7 +7,11 @@ import time
 
 import pytest
 
-from tinyagentos.routes.service_proxy_rewrite import rewrite_css, rewrite_html
+from tinyagentos.routes.service_proxy_rewrite import (
+    rewrite_css,
+    rewrite_html,
+    rewrite_location,
+)
 
 P = "/apps/svc"
 
@@ -82,3 +86,31 @@ def test_broken_markup_takes_time_by_its_size_only(rewrite, piece):
     began = time.process_time()
     rewrite(page, P)
     assert time.process_time() - began < 10
+
+
+@pytest.mark.parametrize("sent, seen", [
+    ("http://127.0.0.1:8123", "/apps/svc/"),
+    ("http://127.0.0.1:8123?x=1", "/apps/svc/?x=1"),
+    ("http://127.0.0.1:8123#top", "/apps/svc/#top"),
+    ("HTTP://127.0.0.1:8123/a", "/apps/svc/a"),
+    ("http://127.0.0.1:8123/ui?x=1", "/apps/svc/?x=1"),
+    ("http://127.0.0.1:8123/ui/a?next=/ui", "/apps/svc/a?next=/ui"),
+    ("/ui?x=1", "/apps/svc/?x=1"),
+    ("/ui#top", "/apps/svc/#top"),
+    ("/uid?x=1", "/apps/svc/uid?x=1"),
+    ("/apps/svc?x=1", "/apps/svc?x=1"),
+    ("/apps/svc/a#b", "/apps/svc/a#b"),
+    ("/login?next=http://127.0.0.1:8123/ui", "/apps/svc/login?next=http://127.0.0.1:8123/ui"),
+    ("http://127.0.0.1:81234/a", "http://127.0.0.1:81234/a"),
+    ("http://127.0.0.1:8123@other.example/a", "http://127.0.0.1:8123@other.example/a"),
+    ("https://127.0.0.1:8123/a", "https://127.0.0.1:8123/a"),
+    ("http://127.0.0.1:port/a", "http://127.0.0.1:port/a"),
+    ("//other.example/a", "//other.example/a"),
+    ("next?x=/ui", "next?x=/ui"),
+])
+def test_redirects_stay_in_the_app(sent, seen):
+    assert rewrite_location(sent, "http://127.0.0.1:8123", "/ui", P) == seen
+
+
+def test_a_redirect_without_the_usual_port_is_the_same_app():
+    assert rewrite_location("http://127.0.0.1/a?b", "http://127.0.0.1:80", "", P) == "/apps/svc/a?b"
