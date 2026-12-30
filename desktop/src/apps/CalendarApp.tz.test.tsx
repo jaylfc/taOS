@@ -43,10 +43,11 @@ describe("CalendarApp timezone handling", () => {
     const todayButton = screen.getByRole("button", { name: /june 15, 2025/i });
     fireEvent.click(todayButton);
 
-    // The day panel must show "June 15, 2025", not "June 14, 2025"
+    // While today is chosen the side list is tomorrow, as in the native app: it must be
+    // June 16, not June 15 (which a day key read as UTC would give)
     const panel = screen.getByRole("tabpanel", { name: /agenda for/i });
-    expect(panel.textContent).toContain("June 15, 2025");
-    expect(panel.textContent).not.toContain("June 14, 2025");
+    expect(panel.textContent).toContain("June 16, 2025");
+    expect(panel.textContent).not.toContain("June 15, 2025");
   });
 
   it("parses selectedKey as local date in positive-offset timezone (Pacific/Kiritimati)", () => {
@@ -58,8 +59,8 @@ describe("CalendarApp timezone handling", () => {
     fireEvent.click(todayButton);
 
     const panel = screen.getByRole("tabpanel", { name: /agenda for/i });
-    expect(panel.textContent).toContain("June 15, 2025");
-    expect(panel.textContent).not.toContain("June 16, 2025");
+    expect(panel.textContent).toContain("June 16, 2025");
+    expect(panel.textContent).not.toContain("June 17, 2025");
   });
 
   it("round-trips other-month day keys correctly in negative-offset timezone", () => {

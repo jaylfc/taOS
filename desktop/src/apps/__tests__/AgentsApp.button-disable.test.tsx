@@ -101,7 +101,7 @@ describe("AgentsApp — button disable for non-running agents (PR #469)", () => 
   beforeEach(() => {
     mockAddNotification.mockReset();
     vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => {
-      if (url === "/api/agents") {
+      if (url === "/api/agents?include_guests=1") {
         return Promise.resolve({
           ok: true,
           headers: { get: () => "application/json" },
@@ -148,7 +148,7 @@ describe("AgentsApp — button disable for non-running agents (PR #469)", () => 
 describe("AgentsApp — buttons enabled for running agents", () => {
   beforeEach(() => {
     vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => {
-      if (url === "/api/agents") {
+      if (url === "/api/agents?include_guests=1") {
         return Promise.resolve({
           ok: true,
           headers: { get: () => "application/json" },

@@ -1035,6 +1035,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # bypassed archive (a cleaned-up failed deploy, a hard-delete of a
         # never-used config row).  Idempotent -- safe on every startup.
         try:
+            from tinyagentos.chat.guest_agents import guest_slugs
             from tinyagentos.chat.orphan_reconcile import (
                 reconcile_orphan_dm_channels,
             )
@@ -1046,7 +1047,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             except Exception:  # noqa: BLE001
                 _registry_ids = []
             reconciled = await reconcile_orphan_dm_channels(
-                config, chat_channels, registry_ids=_registry_ids
+                config, chat_channels, registry_ids=_registry_ids,
+                guest_slugs=await guest_slugs(app.state),
             )
             if reconciled:
                 logger.info(

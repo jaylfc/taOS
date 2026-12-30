@@ -99,7 +99,7 @@ let agentsCalls = 0;
 function makeFetch() {
   return vi.fn().mockImplementation((url: string, init?: RequestInit) => {
     const method = (init?.method ?? "GET").toUpperCase();
-    if (method === "GET" && url === "/api/agents") {
+    if (method === "GET" && url === "/api/agents?include_guests=1") {
       agentsCalls += 1;
       return Promise.resolve({
         ok: true,
