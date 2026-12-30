@@ -21,14 +21,20 @@ export function ProjectsApp({
   projectId,
   tab,
   filePath,
+  taskId,
 }: {
   windowId: string;
   projectId?: string;
   tab?: string;
   filePath?: string;
+  taskId?: string;
 }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(projectId ?? null);
+  // A notification opens its task once. The props of earlier launches stay on the
+  // window, so the task counts only for the board and for its own project.
+  const [launchTask, setLaunchTask] = useState(tab === "board" ? taskId : undefined);
+  const select = (id: string | null) => { setLaunchTask(undefined); setSelectedId(id); };
   const openWindow = useProcessStore((s) => s.openWindow);
 
   const openInNewWindow = (id: string) => {
@@ -81,7 +87,7 @@ export function ProjectsApp({
     <ProjectList
       projects={projects}
       selectedId={selectedId}
-      onSelect={setSelectedId}
+      onSelect={select}
       onCreated={refresh}
       waiting={waiting}
       loading={loading}
@@ -94,7 +100,7 @@ export function ProjectsApp({
     <ProjectList
       projects={projects}
       selectedId={selectedId}
-      onSelect={setSelectedId}
+      onSelect={select}
       onCreated={refresh}
       waiting={waiting}
       loading={loading}
@@ -118,6 +124,7 @@ export function ProjectsApp({
           onChanged={refresh}
           initialTab={tab}
           filePath={filePath}
+          taskId={selected.id === projectId ? launchTask : undefined}
           decisions={decisions.items?.filter((d) => d.project_id === selected.id) ?? null}
         />
       ) : (
@@ -132,7 +139,7 @@ export function ProjectsApp({
         list={listPane}
         detail={detailPane}
         selectedId={selectedId}
-        onBack={() => setSelectedId(null)}
+        onBack={() => select(null)}
         listTitle="Projects"
       />
     );
