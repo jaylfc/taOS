@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { PillButton, Toggle } from "@/components/look";
 import { RestartProgressModal } from "@/apps/SettingsApp/_shared";
@@ -6,6 +7,8 @@ import { OptionalAppRow } from "./OptionalAppRow";
 import { Group, Loading, Nothing, Problem, Row, Spot } from "./parts";
 import { ReleaseChannel, SwitchChannelDialog } from "./ReleaseChannel";
 import { useUpdates } from "./use-updates";
+import { useUpdatePlan } from "./use-update-plan";
+import { EverythingCard } from "./EverythingCard";
 
 function buildDate(iso: string | null | undefined): string | null {
   if (!iso) return null;
@@ -21,11 +24,24 @@ export function UpdatesPanel() {
     setShowRestartModal, showSwitchConfirm, systemCardRef, savePrefs, checkUpdates, applyUpdate, rebuildFrontend,
     triggerRestart, scrollToSystem, hasPendingRestart, installedOptional,
   } = updates;
+  const plan = useUpdatePlan();
+  const [looking, setLooking] = useState(false);
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
+  useEffect(() => {
+    // Not known = shown: the controller refuses by itself what a person may not do.
+    fetch("/auth/me", { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { setIsAdmin(d?.user?.is_admin !== false); })
+      .catch(() => setIsAdmin(true));
+  }, []);
+
   const news = info?.has_updates ? info : null;
   const sameVersion = !!(news?.new_version && info?.current_version === news.new_version);
   const curBuildDate = buildDate(info?.current_build?.date);
   const newBuildDate = buildDate(news?.new_build?.date);
   const showBuilds = sameVersion && !!(curBuildDate && newBuildDate);
+
+  const showCard = plan.phase !== "unavailable" && plan.phase !== "loading" && !!(plan.data?.plan || plan.data?.preview);
 
   return (
     <section aria-label="System updates">
@@ -39,54 +55,93 @@ export function UpdatesPanel() {
       )}
 
       <div ref={systemCardRef}>
-        {failed.info && !error && <Problem role="status" onRetry={() => void load("info")}>Could not read the installed version.</Problem>}
+        {failed.info && !error && !showCard && <Problem role="status" onRetry={() => void load("info")}>Could not read the installed version.</Problem>}
         {error && <Problem>{error}</Problem>}
-        <Group label="taOS">
-          <Row
-            title={news ? "Update available" : "Installed version"}
-            setting="updates.version"
-            hint={(
-              <>
-                {info ? (
-                  showBuilds ? (
-                    <>
-                      <span className="block">Installed: build of {curBuildDate}</span>
-                      <span className="block">
-                        New: build of {newBuildDate}
-                        {typeof news?.new_build?.changes === "number" ? `, ${news.new_build.changes} ${news.new_build.changes === 1 ? "change" : "changes"}` : ""}
-                      </span>
-                      <span className="block text-xs text-shell-text/70">
-                        {info.current_version}
-                        {info.current_build?.commit ? ` · ${info.current_build.commit}` : ""}
-                        {news?.new_build?.commit ? ` → ${news.new_build.commit}` : ""}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      {news && "Installed "}<span className="tabular-nums">{info.current_version}</span>
-                      {news?.new_version && <>, new <span className="font-semibold tabular-nums text-shell-text">{news.new_version}</span></>}
-                      {info.current_commit && (
-                        <span className="block font-mono text-xs">{info.current_commit}{news?.new_commit ? ` → ${news.new_commit}` : ""}</span>
-                      )}
-                    </>
-                  )
-                ) : failed.info ? "Not known" : "Reading..."}
-                {/* also when the version is not known: a rebuild has its own answer */}
+
+        {showCard ? (
+          <EverythingCard
+            plan={plan.data?.plan ?? null}
+            preview={plan.data?.preview ?? null}
+            restarting={plan.phase === "restarting"}
+            lost={plan.phase === "lost"}
+            busy={plan.busy}
+            actionError={plan.actionError}
+            isAdmin={isAdmin}
+            checking={looking}
+            onCheck={() => { setLooking(true); void plan.load().finally(() => setLooking(false)); }}
+            onStart={() => void plan.askStart()}
+            onRetry={(device) => void plan.retry(device)}
+            onLeave={(device) => void plan.leaveOut(device)}
+            onStop={() => void plan.stop()}
+            confirmOld={plan.confirmOld}
+            onConfirmOld={() => void plan.confirmStart()}
+            onCancelOld={() => plan.setConfirmOld(false)}
+            oldMessage={plan.oldMessage}
+          />
+        ) : (
+          <Group label="taOS">
+            <Row
+              title={news ? "Update available" : "Installed version"}
+              setting="updates.version"
+              hint={(
+                <>
+                  {info ? (
+                    showBuilds ? (
+                      <>
+                        <span className="block">Installed: build of {curBuildDate}</span>
+                        <span className="block">
+                          New: build of {newBuildDate}
+                          {typeof news?.new_build?.changes === "number" ? `, ${news.new_build.changes} ${news.new_build.changes === 1 ? "change" : "changes"}` : ""}
+                        </span>
+                        <span className="block text-xs text-shell-text/70">
+                          {info.current_version}
+                          {info.current_build?.commit ? ` · ${info.current_build.commit}` : ""}
+                          {news?.new_build?.commit ? ` → ${news.new_build.commit}` : ""}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        {news && "Installed "}<span className="tabular-nums">{info.current_version}</span>
+                        {news?.new_version && <>, new <span className="font-semibold tabular-nums text-shell-text">{news.new_version}</span></>}
+                        {info.current_commit && (
+                          <span className="block font-mono text-xs">{info.current_commit}{news?.new_commit ? ` → ${news.new_commit}` : ""}</span>
+                        )}
+                      </>
+                    )
+                  ) : failed.info ? "Not known" : "Reading..."}
+                  {status && <span role="status" className="mt-1 block text-shell-text">{status}</span>}
+                </>
+              )}
+            >
+              <PillButton icon={RefreshCw} onClick={() => void checkUpdates()} disabled={checking}>{checking ? "Checking..." : "Check Now"}</PillButton>
+              {news && (
+                <PillButton variant="primary" onClick={() => void applyUpdate()} disabled={applying}>{applying ? "Installing..." : "Install Update"}</PillButton>
+              )}
+            </Row>
+            <Row title="Rebuild the desktop" setting="updates.rebuild" hint="When it still looks old after an update.">
+              <PillButton onClick={() => void rebuildFrontend()} disabled={rebuilding} accessibleName="Force rebuild of the desktop frontend bundle">
+                {rebuilding ? "Rebuilding..." : "Rebuild"}
+              </PillButton>
+            </Row>
+          </Group>
+        )}
+
+        {showCard && (
+          <Group label="Desktop">
+            <Row
+              title="Rebuild the desktop"
+              setting="updates.rebuild"
+              hint={<>
+                When it still looks old after an update.
                 {status && <span role="status" className="mt-1 block text-shell-text">{status}</span>}
-              </>
-            )}
-          >
-            <PillButton icon={RefreshCw} onClick={() => void checkUpdates()} disabled={checking}>{checking ? "Checking..." : "Check Now"}</PillButton>
-            {news && (
-              <PillButton variant="primary" onClick={() => void applyUpdate()} disabled={applying}>{applying ? "Installing..." : "Install Update"}</PillButton>
-            )}
-          </Row>
-          <Row title="Rebuild the desktop" setting="updates.rebuild" hint="When it still looks old after an update.">
-            <PillButton onClick={() => void rebuildFrontend()} disabled={rebuilding} accessibleName="Force rebuild of the desktop frontend bundle">
-              {rebuilding ? "Rebuilding..." : "Rebuild"}
-            </PillButton>
-          </Row>
-        </Group>
+              </>}
+            >
+              <PillButton onClick={() => void rebuildFrontend()} disabled={rebuilding} accessibleName="Force rebuild of the desktop frontend bundle">
+                {rebuilding ? "Rebuilding..." : "Rebuild"}
+              </PillButton>
+            </Row>
+          </Group>
+        )}
       </div>
 
       {failed.prefs && <Problem role="status" onRetry={() => void load("prefs")}>Could not read the update settings.</Problem>}
@@ -130,5 +185,4 @@ export function UpdatesPanel() {
   );
 }
 
-// The name the frame imports
 export { UpdatesPanel as UpdatesSection };
