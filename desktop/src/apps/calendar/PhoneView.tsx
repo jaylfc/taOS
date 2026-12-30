@@ -48,7 +48,7 @@ export function PhoneView({ data, actions, stuck, onCalendars }: Props) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-3 pt-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="m-0 min-w-0 flex-1 truncate text-[22px] font-bold">
+        <h2 className="m-0 min-w-0 flex-1 truncate text-[22px] font-bold max-[379px]:text-[18px]">
           {monthName(data.anchor)} {data.anchor.slice(0, 4)}
         </h2>
         <RoundButton icon={CalendarDays} label="Calendars" onClick={onCalendars} />
