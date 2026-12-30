@@ -38,19 +38,17 @@ from __future__ import annotations
 
 import json as _json
 import logging
-import os
 import socket
 from pathlib import Path
 
 from tinyagentos import containers
 from tinyagentos.containers import remote_generate_token
 from tinyagentos.worker.pairing import (
-    key_path,
     load_signing_key,
     run_manual_pairing,
     sign_request_headers,
 )
-from tinyagentos.worker.key_probe import probe_existing_key
+from tinyagentos.worker.key_probe import mark_key_accepted, probe_existing_key
 
 logger = logging.getLogger(__name__)
 
@@ -90,13 +88,7 @@ async def pair_join_controller(
             return {"status": "paired", "signing_key": existing}
         probe = await probe_existing_key(client, controller_url, name, existing)
         if probe["status"] == "accepted":
-            try:
-                # The running sign-in service may hold this key as refused: the
-                # new time on the file makes it ask the hub again.
-                os.utime(key_path(Path(state_dir)))
-            except OSError as exc:
-                print_fn(f"The key file could not be marked as accepted ({exc}). "
-                         "Restart taos-node-signin if apps still ask you to sign in.")
+            mark_key_accepted(state_dir, print_fn)
             return {"status": "paired", "signing_key": existing}
         if probe["status"] == "refused":
             print_fn("This device is no longer known by the hub. Starting pairing again.")

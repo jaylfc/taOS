@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import json as _json
+import os
 import secrets
+from pathlib import Path
 
 from tinyagentos.worker.node_signin import REFUSAL_CODES, RELEASE_PATH
-from tinyagentos.worker.pairing import sign_request_headers
+from tinyagentos.worker.pairing import key_path, sign_request_headers
 
 
 async def probe_existing_key(
@@ -45,3 +47,16 @@ async def probe_existing_key(
     if 200 <= resp.status_code < 300:
         return {"status": "accepted"}
     return {"status": "unreachable", "error": f"hub returned HTTP {resp.status_code}"}
+
+
+def mark_key_accepted(state_dir: Path, print_fn=print) -> None:
+    """Tell the running sign-in service that the hub accepts the key after all.
+
+    It may hold this key as refused; the new time on the file makes it ask the
+    hub again.
+    """
+    try:
+        os.utime(key_path(Path(state_dir)))
+    except OSError as exc:
+        print_fn(f"The key file could not be marked as accepted ({exc}). "
+                 "Restart taos-node-signin if apps still ask you to sign in.")
