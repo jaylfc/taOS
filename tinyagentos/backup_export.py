@@ -1,7 +1,7 @@
 """Structured backup/export bundle builder (#620, slice 1: export only).
 
-``POST /api/backup`` already ships a raw tarball of data-dir files --
-``config.yaml`` included verbatim, secrets and all. This module builds the
+``POST /api/backup`` ships a raw tarball of data-dir files, secrets in its
+``config.yaml`` redacted (``backup_redaction``). This module builds the
 other thing issue #620 asks for: a JSON bundle of the install's
 configuration and data that is safe to keep, share and (in a later slice)
 import, because secret values never appear in it.
@@ -13,28 +13,20 @@ Secret handling, in order of strength:
    ``SecretsStore.list()``, which never selects the value column -- so a
    future import can prompt for re-entry. The values themselves are fetched
    only to scrub the rest of the bundle (rule 3), never written to it.
-2. **Secret-bearing keys are replaced wholesale.** Any mapping key whose
-   words match the sensitive-key list in ``tinyagentos.log_redaction``
-   (the codebase's canonical list: ``api_key``, ``token``, ``secret``,
-   ``password``, ...) has its value replaced with the same module's
-   ``[REDACTED]`` placeholder, at any depth. Matching is whole-word, like
-   log_redaction, so ``monkey`` does not trip ``key``.
+2. **Secret-bearing keys are replaced wholesale**, at any depth. Which
+   names count is decided in ``tinyagentos.secret_names``, shared with the
+   backup download: whole words (``monkey`` does not trip ``key``), in the
+   singular and the plural.
 3. **String values are scrubbed.** A string containing a literal
    secrets-store value (length >= 6, log_redaction's floor) is replaced
-   wholesale; otherwise credential shapes are masked in place -- PEM
-   blocks, connection-string passwords, and bare provider-key/JWT shapes
-   (log_redaction's patterns). Log redaction's LAN-IP and invite-URL rules
-   are deliberately NOT applied: an export that masks backend addresses
-   cannot be restored from.
-
-4. **Webhook URLs are credentials.** A ``url`` under a ``webhooks``
-   section is replaced wholesale, whatever its shape, and Discord/Slack
-   webhook URLs are masked wherever they appear in a string (the host
-   stays readable; the credential path does not). The export key list
-   also extends log_redaction's with the whole words ``key``, ``pin``,
-   ``hash`` and ``salt`` -- a file that leaves the box is matched more
-   strictly than log output; whole-word tokenisation keeps
-   ``keyboard_layout`` and ``monkey_name`` safe.
+   wholesale; otherwise ``tinyagentos.secret_scrub`` masks it in place:
+   sign-in part and query values of addresses, ``--token X`` and
+   ``-e NAME=X`` in commands, ``name: value`` text, and known key shapes.
+   Log redaction's LAN-IP and invite-URL rules are deliberately NOT
+   applied: an export that masks backend addresses cannot be restored from.
+4. **Webhook addresses are credentials** and are replaced wholesale
+   wherever a key names a webhook; Discord/Slack ones are masked in any
+   string.
 5. **Absolute paths do not leave the box.** Values under ``taosmd_dir``
    and ``workspace`` keys are rewritten relative to the data dir when
    they live under it, and reduced to their final component otherwise.
@@ -48,15 +40,9 @@ Secret handling, in order of strength:
    the secret references' own free-text fields pass through the string
    scrub before they are stored.
 
-7. **Env sections are allow-listed.** Inside an ``env`` mapping, a
-   variable with an innocent name can still hold a credential, so only
-   known-safe presentation names survive: locale (``LANG``, ``LC_*``),
-   timezone (``TZ``) and terminal (``TERM``) variables, whose values
-   name a locale, a zone or a terminal type and can carry neither a
-   credential nor host layout. Every other variable's value is replaced
-   wholesale and recorded. (The codebase already treats env values as
-   credential-suspect as a class: ``mcp.marketplace.redact_config_env``
-   redacts them all in read payloads.)
+7. **Env and header sections are allow-listed.** An innocent name can
+   still hold a credential, so only locale, timezone and terminal variables
+   and a few standard headers keep their value.
 
 8. **Sanitised keys never silently drop an entry.** Two distinct
    source keys can sanitise to the same output key (two secret-bearing
@@ -85,66 +71,18 @@ from pathlib import Path
 from typing import Any
 
 from tinyagentos import __version__
-from tinyagentos.log_redaction import (
-    _CONN_STR_RE,
-    _PEM_RE,
-    _SENSITIVE_KEYS,
-    _TOKEN_SHAPE_RE,
-    PLACEHOLDER,
-)
+from tinyagentos.log_redaction import PLACEHOLDER
+from tinyagentos.secret_names import places_in_mapping
+from tinyagentos.secret_scrub import mask_at, mask_text, places_in_list
 
 FORMAT = "taos-backup-export"
 FORMAT_VERSION = 1
-
-_SENSITIVE_SET = frozenset(k.lower() for k in _SENSITIVE_KEYS)
-
-# Export is stricter than log redaction: the file leaves the box, so the
-# whole words ``key``, ``pin``, ``hash`` and ``salt`` are sensitive here
-# too (FOO_KEY, MY_PIN, pin_hash, *_salt -- env-style SCREAMING_SNAKE
-# names tokenise exactly like snake_case ones). log_redaction's own list
-# is deliberately NOT widened: it drives log masking repo-wide. Matching
-# stays whole-word (see _key_tokens), so substring lookalikes such as
-# ``keyboard_layout``, ``monkey_name`` and ``pinned_view`` are untouched.
-_EXTRA_SENSITIVE_WORDS = frozenset({"key", "pin", "hash", "salt"})
-_EFFECTIVE_SENSITIVE_SET = _SENSITIVE_SET | _EXTRA_SENSITIVE_WORDS
-
-# Discord/Slack webhook URLs embed their credential in the path; mask
-# the path and keep the host, the same readability trade as
-# connection-string passwords. The structural half of the webhook rule
-# (any ``url`` under a ``webhooks`` section, whatever the host) lives in
-# sanitize_for_export.
-_WEBHOOK_URL_RE = re.compile(
-    r"(?P<pre>https://(?:discord\.com|discordapp\.com)/api/webhooks/"
-    r"|https://hooks\.slack\.com/services/)(?P<secret>\S+)"
-)
 
 # Keys whose values are host filesystem paths. Absolute values leak the
 # host layout (usernames, mount points) into a file meant to be kept and
 # shared, so they are rewritten relative to the data dir or stripped.
 _PATH_KEYS = frozenset({"taosmd_dir", "workspace"})
 _DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
-
-# Inside an ``env`` mapping the denylist is not enough: a variable with
-# an innocent name can hold a credential, and env blocks are exactly
-# where credentials get stashed (the MCP marketplace redacts env values
-# wholesale in read payloads for the same reason). Env sections are
-# therefore allow-listed instead (rule 7): only presentation variables
-# survive -- locale, timezone and terminal names, whose values are the
-# NAME of a locale, a zone or a terminal type and can carry neither a
-# credential nor host layout. Everything else is replaced wholesale and
-# recorded, so an import can prompt for the value. Names match exactly:
-# env names are case-sensitive and conventionally uppercase.
-_ENV_ALLOWLIST = frozenset({"LANG", "LANGUAGE", "TZ", "TERM"})
-
-
-def _env_allowlisted(name: str) -> bool:
-    if name in _ENV_ALLOWLIST:
-        return True
-    # The whole LC_* locale family (LC_PAPER, LC_MEASUREMENT, ...), not
-    # an enumerated subset: the names are POSIX locale categories and
-    # their values name a locale. Case-sensitive, like env names
-    # themselves -- a lowercase lookalike is not the locale variable.
-    return name.startswith("LC_") and name.isupper()
 
 # The bundle is assembled in memory; cap the serialized size so a
 # pathological install fails with a clear error instead of an unbounded
@@ -160,9 +98,6 @@ class ExportTooLargeError(ValueError):
 # common substring to mask on.
 _MIN_KNOWN_VALUE_LEN = 6
 
-_CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
-_NON_WORD_RE = re.compile(r"[^A-Za-z0-9]+")
-
 # Agent-registry fields safe to export: identity and shape, never key
 # material (the registry table holds none, and this whitelist keeps it
 # that way if columns are added).
@@ -170,25 +105,6 @@ _REGISTRY_FIELDS = (
     "canonical_id", "display_name", "handle", "framework", "origin",
     "role", "status", "user_id", "capabilities", "created_ts", "revoked_at",
 )
-
-
-def _key_tokens(key: str) -> list[str]:
-    tokens: list[str] = []
-    for part in _NON_WORD_RE.split(key):
-        tokens.extend(t.lower() for t in _CAMEL_RE.split(part) if t)
-    return tokens
-
-
-def _is_secret_key(key: str) -> bool:
-    if key.lower() in _EFFECTIVE_SENSITIVE_SET:
-        return True
-    tokens = _key_tokens(key)
-    if any(t in _EFFECTIVE_SENSITIVE_SET for t in tokens):
-        return True
-    return any(
-        f"{a}_{b}" in _EFFECTIVE_SENSITIVE_SET
-        for a, b in zip(tokens, tokens[1:])
-    )
 
 
 def _sanitize_key(
@@ -205,17 +121,7 @@ def _sanitize_key(
     for val in known_values:
         if len(val) >= _MIN_KNOWN_VALUE_LEN and val in key:
             return PLACEHOLDER
-    cleaned = _PEM_RE.sub(
-        lambda m: m.group("begin") + PLACEHOLDER + m.group("end"), key
-    )
-    cleaned = _CONN_STR_RE.sub(
-        lambda m: m.group("pre") + PLACEHOLDER + m.group("post"), cleaned
-    )
-    cleaned = _WEBHOOK_URL_RE.sub(
-        lambda m: m.group("pre") + PLACEHOLDER, cleaned
-    )
-    cleaned = _TOKEN_SHAPE_RE.sub(PLACEHOLDER, cleaned)
-    return cleaned
+    return mask_text(key)
 
 
 def _sanitize_string(
@@ -223,6 +129,7 @@ def _sanitize_string(
     path: str,
     redactions: list[dict],
     known_values: list[str],
+    place: str = "",
 ) -> str:
     for val in known_values:
         if len(val) >= _MIN_KNOWN_VALUE_LEN and val in text:
@@ -231,16 +138,7 @@ def _sanitize_string(
                 "reason": "string contains a value held in the secrets store",
             })
             return PLACEHOLDER
-    cleaned = _PEM_RE.sub(
-        lambda m: m.group("begin") + PLACEHOLDER + m.group("end"), text
-    )
-    cleaned = _CONN_STR_RE.sub(
-        lambda m: m.group("pre") + PLACEHOLDER + m.group("post"), cleaned
-    )
-    cleaned = _WEBHOOK_URL_RE.sub(
-        lambda m: m.group("pre") + PLACEHOLDER, cleaned
-    )
-    cleaned = _TOKEN_SHAPE_RE.sub(PLACEHOLDER, cleaned)
+    cleaned = mask_at(place, text)
     if cleaned != text:
         redactions.append({
             "path": path,
@@ -316,8 +214,7 @@ def sanitize_for_export(
     *,
     known_values: list[str] | tuple[str, ...] = (),
     data_dir: str | None = None,
-    _in_webhooks: bool = False,
-    _in_env: bool = False,
+    _place: str = "",
 ) -> Any:
     """Return a copy of *value* with every secret removed.
 
@@ -329,7 +226,7 @@ def sanitize_for_export(
     """
     if isinstance(value, dict):
         out: dict = {}
-        for k, v in value.items():
+        for (k, v), place in zip(value.items(), places_in_mapping(_place, value).values()):
             safe_k = (
                 _sanitize_key(k, known_values) if isinstance(k, str) else k
             )
@@ -373,41 +270,12 @@ def sanitize_for_export(
                               "entry kept under a suffixed key so no "
                               "value is silently dropped",
                 })
-            if _in_env and isinstance(k, str) and not _env_allowlisted(k):
-                # Env sections are allow-listed (rule 7): an innocent
-                # name proves nothing about the value.
+            if place == "secret" and not isinstance(v, bool):
                 if v not in (None, "", [], {}):
                     redactions.append({
                         "path": child,
-                        "reason": "env variable not on the export "
-                                  "allow-list; value replaced with the "
-                                  "redaction marker",
-                    })
-                    out[final_k] = PLACEHOLDER
-                else:
-                    out[final_k] = v
-                continue
-            if isinstance(k, str) and _is_secret_key(k):
-                if v not in (None, "", [], {}):
-                    redactions.append({
-                        "path": child,
-                        "reason": "secret-bearing key; value replaced "
-                                  "with the redaction marker",
-                    })
-                    out[final_k] = PLACEHOLDER
-                else:
-                    out[final_k] = v
-                continue
-            if _in_webhooks and isinstance(k, str) and k.lower() == "url":
-                # A webhook URL is itself a credential (Discord/Slack
-                # tokens live in the path; generic endpoints embed
-                # theirs unpredictably), so it is replaced wholesale
-                # whatever its shape.
-                if v not in (None, "", [], {}):
-                    redactions.append({
-                        "path": child,
-                        "reason": "webhook URL; webhook URLs are "
-                                  "credentials and are never exported",
+                        "reason": "secret by its name or place (key, env value, header, "
+                                  "webhook address); value replaced with the redaction marker",
                     })
                     out[final_k] = PLACEHOLDER
                 else:
@@ -430,21 +298,22 @@ def sanitize_for_export(
             out[final_k] = sanitize_for_export(
                 v, child, redactions, known_values=known_values,
                 data_dir=data_dir,
-                _in_webhooks=_in_webhooks
-                or (isinstance(k, str) and k.lower() == "webhooks"),
-                _in_env=isinstance(k, str) and k.lower() == "env",
+                _place=place,
             )
         return out
     if isinstance(value, (list, tuple)):
         return [
             sanitize_for_export(
                 v, f"{path}[{i}]", redactions, known_values=known_values,
-                data_dir=data_dir, _in_webhooks=_in_webhooks,
+                data_dir=data_dir, _place=place,
             )
-            for i, v in enumerate(value)
+            for i, (v, place) in enumerate(zip(value, places_in_list(_place, value)))
         ]
     if isinstance(value, str):
-        return _sanitize_string(value, path, redactions, list(known_values))
+        return _sanitize_string(value, path, redactions, list(known_values), _place)
+    if _place == "secret" and value is not None and not isinstance(value, bool):
+        redactions.append({"path": path, "reason": "number under a secret name"})
+        return PLACEHOLDER
     return value
 
 

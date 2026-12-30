@@ -111,7 +111,8 @@ export function BackupSection() {
       const res = await fetch("/api/restore", { method: "POST", body: formData });
       const data = await res.json();
       if (res.ok) {
-        setRestoreStatus({ ok: true, text: data.status ?? "Restore completed." });
+        // Names the entries whose key has to be entered again, and why.
+        setRestoreStatus({ ok: !data.secrets_to_reenter?.length, text: data.message ?? data.status ?? "Restore completed." });
       } else {
         setRestoreStatus({ ok: false, text: data.error ?? `Restore failed (${res.status}).` });
       }
@@ -135,8 +136,9 @@ export function BackupSection() {
                 containers need their own backup.
               </details>
               <span className="mt-1 block text-warning-text">
-                The configuration file is stored as it is, so it can contain provider API keys and other private
-                keys. Keep the download somewhere safe.
+                Keys and passwords are left out: provider keys, tokens, passwords, webhook addresses, environment
+                values, and keys inside addresses or commands. Keep your own copy of them. When in doubt taOS leaves
+                a value out.
               </span>
               <Outcome status={backupStatus} />
             </>
@@ -149,8 +151,8 @@ export function BackupSection() {
         <Row title="Export configuration bundle" setting="backup.export"
           hint={(
             <>
-              A JSON file of configuration, agents, projects and preferences. Secret values are never in it: they
-              are marked as redacted and listed in its manifest.
+              A JSON file of configuration, agents, projects and preferences. Keys and passwords are left out, as in a
+              backup, and every value left out is listed in its manifest.
               <span className="mt-1 block text-warning-text">
                 Warning: this bundle contains every user&rsquo;s data on this install, not just yours. Treat it
                 like a full backup and store it somewhere private.
@@ -166,7 +168,7 @@ export function BackupSection() {
       </Group>
       <Group label="Restore">
         <Row title="Restore from backup" setting="backup.restore"
-          hint={<>From a backup archive you made before (.tar.gz).<Outcome status={restoreStatus} /></>}>
+          hint={<>From a backup archive you made before (.tar.gz). A key saved on this machine is kept only for an entry whose name and address are unchanged; taOS tells you which keys to enter again.<Outcome status={restoreStatus} /></>}>
           <PillButton icon={Upload} disabled={restoring} onClick={() => fileInput.current?.click()}>{restoring ? "Restoring..." : "Choose a file"}</PillButton>
           <input
             ref={fileInput}

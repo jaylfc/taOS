@@ -90,6 +90,34 @@ class SharedFolderManager(BaseStore):
         async with self._db.execute("SELECT id, name, description, owner_type, owner_name FROM shared_folders ORDER BY name") as cursor:
             return [{"id": r[0], "name": r[1], "description": r[2], "owner_type": r[3], "owner_name": r[4]} for r in await cursor.fetchall()]
 
+    async def _one_folder(self, where: str, value) -> dict | None:
+        async with self._db.execute(
+            f"SELECT id, name, description, owner_type, owner_name FROM shared_folders WHERE {where} = ?",
+            (value,)) as cursor:
+            r = await cursor.fetchone()
+        return None if r is None else {
+            "id": r[0], "name": r[1], "description": r[2], "owner_type": r[3], "owner_name": r[4]}
+
+    async def get_folder(self, folder_id: int) -> dict | None:
+        return await self._one_folder("id", folder_id)
+
+    async def get_folder_by_name(self, name: str) -> dict | None:
+        return await self._one_folder("name", name)
+
+    async def access_by_folder(self) -> dict[int, dict[str, str]]:
+        """``{folder id: {agent name: permission}}`` for every grant."""
+        out: dict[int, dict[str, str]] = {}
+        async with self._db.execute("SELECT folder_id, agent_name, permission FROM folder_access") as cursor:
+            for folder_id, agent, permission in await cursor.fetchall():
+                out.setdefault(folder_id, {})[agent] = permission
+        return out
+
+    async def set_owner(self, folder_id: int, user_id: str) -> None:
+        await self._db.execute(
+            "UPDATE shared_folders SET owner_type = 'user', owner_name = ? WHERE id = ?",
+            (user_id, folder_id))
+        await self._db.commit()
+
     async def delete_folder(self, folder_id: int) -> bool:
         async with self._db.execute("SELECT name FROM shared_folders WHERE id = ?", (folder_id,)) as cursor:
             row = await cursor.fetchone()

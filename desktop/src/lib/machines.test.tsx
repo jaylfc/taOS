@@ -57,7 +57,7 @@ describe("HostBadge", () => {
   it("names the controller on another computer", async () => {
     serve({ ...desk, controller });
     render(<HostBadge host="controller" hostKind="controller" />);
-    expect(await screen.findByLabelText("Hosted on hearth, Controller")).toHaveTextContent("hearth, Controller");
+    expect(await screen.findByLabelText("Hosted on hearth, Controller")).toHaveTextContent(/^on hearth, Controller$/);
   });
 
   it("adds no badge for the controller when the person sits at it", async () => {

@@ -24,6 +24,7 @@ from typing import Optional
 
 import aiosqlite
 
+from tinyagentos.data_permissions import create_private
 from tinyagentos.db_migrations import apply_wal_pragmas_async
 
 # How long a queued manual run stays valid. Past this the request is
@@ -72,6 +73,7 @@ class BenchmarkStore:
 
     async def init(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        create_private(self.path)
         self._db = await aiosqlite.connect(str(self.path))
         self._db.row_factory = aiosqlite.Row
         await apply_wal_pragmas_async(self._db)

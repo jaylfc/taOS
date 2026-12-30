@@ -14,9 +14,11 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from tinyagentos.auth_context import require_admin
+from tinyagentos.person_guards import require_human_admin
 from tinyagentos.code_analyzer import analyze_app_source, has_critical
 from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES
+from tinyagentos.issued_cookies import strip_taos_cookies as _strip_taos_session_cookie
+from tinyagentos.proxy_http_client import HOP_BY_HOP_HEADERS, as_received, new_proxy_client
 from tinyagentos.keyed_lock import finish_first
 from tinyagentos.middleware.upload_body_limit import register_upload_cap
 from tinyagentos.safe_archive import remove_folder, staging_dir
@@ -126,7 +128,7 @@ async def _remove_app(store, apps_root: Path, app_id: str) -> bool:
         return removed
 
 
-@router.post("/api/userspace-apps/install", dependencies=[Depends(require_admin)])
+@router.post("/api/userspace-apps/install", dependencies=[Depends(require_human_admin)])
 async def install_app(
     request: Request,
     package: UploadFile | None = File(default=None),
@@ -339,7 +341,7 @@ async def analyze_app(request: Request):
     }
 
 
-@router.post("/api/userspace-apps/{app_id}/permissions", dependencies=[Depends(require_admin)])
+@router.post("/api/userspace-apps/{app_id}/permissions", dependencies=[Depends(require_human_admin)])
 async def set_permissions(request: Request, app_id: str):
     store = request.app.state.userspace_apps
     app = await store.get(app_id)
@@ -372,7 +374,7 @@ def _load_container_spec(app_dir: Path) -> dict | None:
     return manifest.get("container")
 
 
-@router.post("/api/userspace-apps/{app_id}/enable", dependencies=[Depends(require_admin)])
+@router.post("/api/userspace-apps/{app_id}/enable", dependencies=[Depends(require_human_admin)])
 async def enable_app(request: Request, app_id: str):
     store = request.app.state.userspace_apps
     app = await store.get(app_id)
@@ -397,7 +399,7 @@ async def enable_app(request: Request, app_id: str):
     return {"status": "ok"}
 
 
-@router.post("/api/userspace-apps/{app_id}/disable", dependencies=[Depends(require_admin)])
+@router.post("/api/userspace-apps/{app_id}/disable", dependencies=[Depends(require_human_admin)])
 async def disable_app(request: Request, app_id: str):
     store = request.app.state.userspace_apps
     app = await store.get(app_id)
@@ -410,7 +412,7 @@ async def disable_app(request: Request, app_id: str):
     return {"status": "ok"}
 
 
-@router.delete("/api/userspace-apps/{app_id}", dependencies=[Depends(require_admin)])
+@router.delete("/api/userspace-apps/{app_id}", dependencies=[Depends(require_human_admin)])
 async def uninstall_app(request: Request, app_id: str):
     removed = await finish_first(
         _remove_app(request.app.state.userspace_apps, _apps_root(request).resolve(), app_id)
@@ -445,34 +447,13 @@ async def serve_bundle(request: Request, app_id: str, path: str):
 # cookie this origin issues is scrubbed out of Cookie -- an untrusted
 # container-app backend must never see the controller session credential, nor
 # the CSRF token that proves same-origin for this host.
-_PROXY_HOP_BY_HOP = frozenset({
-    "connection", "keep-alive", "proxy-authorization", "te",
-    "trailer", "transfer-encoding", "upgrade", "host",
-})
+_PROXY_HOP_BY_HOP = HOP_BY_HOP_HEADERS
 _PROXY_SENSITIVE_HEADERS = frozenset({"authorization"})
 _PROXY_STRIPPED_COOKIES = TAOS_ISSUED_COOKIES
 
 # Module-level HTTP client for the container-app proxy -- avoids per-request
 # connection churn, mirrors service_proxy.py's pattern.
-_container_proxy_client = httpx.AsyncClient(timeout=60.0)
-
-
-def _strip_taos_session_cookie(cookie_header: str) -> str:
-    # Textual scrub that does not depend on SimpleCookie's grammar: a
-    # malformed Cookie header must still have taos_session removed, never
-    # forwarded whole (SimpleCookie.load could raise and leak the credential).
-    if not cookie_header:
-        return ""
-    kept = []
-    for part in cookie_header.split(";"):
-        stripped = part.strip()
-        if not stripped:
-            continue
-        name = stripped.split("=", 1)[0].strip()
-        if name in _PROXY_STRIPPED_COOKIES:
-            continue
-        kept.append(stripped)
-    return "; ".join(kept)
+_container_proxy_client = new_proxy_client(timeout=60.0)
 
 
 def _filter_proxy_headers(headers: dict) -> dict:
@@ -533,7 +514,7 @@ async def proxy_container_app(request: Request, app_id: str, path: str):
 
     try:
         req = _container_proxy_client.build_request(
-            method=request.method, url=upstream, headers=fwd_headers, content=_stream_body(),
+            method=request.method, url=upstream, headers=as_received(fwd_headers), content=_stream_body(),
         )
         upstream_resp = await _container_proxy_client.send(req, stream=True, follow_redirects=False)
     except httpx.ConnectError:
