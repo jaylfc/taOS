@@ -281,6 +281,25 @@ describe("BackupSection restore", () => {
     return screen.getByLabelText("Upload backup file");
   }
 
+  it("says which keys have to be entered again", async () => {
+    const message = "Backup restored. Enter them again for: backends / cloud.";
+    mockAuthAndRestore(true, {
+      status: 200,
+      body: { status: "restored", message, secrets_to_reenter: ["backends[0].api_key"] },
+    });
+    render(<SettingsApp windowId="w1" section="backup" />);
+    const input = await screen.findByLabelText("Upload backup file");
+    fireEvent.change(input, { target: { files: [new File(["x"], "b.tar.gz")] } });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Restore" }));
+    const status = await screen.findByText(message);
+    expect(status).toHaveAttribute("role", "alert");
+  });
+
+  it("says that a backup leaves keys and passwords out", async () => {
+    await renderBackupSection();
+    expect(screen.getByText(/Keys and passwords are left out: provider keys/)).toBeInTheDocument();
+  });
+
   it("uploads backup file on change, shows success message, and resets input", async () => {
     const input = await renderBackupSection();
 

@@ -24,6 +24,11 @@ class _FakeClient:
         self.last_body = body
         return {"id": "2", "name": (body or {}).get("name", "x")}
 
+    def put(self, path, body=None):
+        self.calls.append(("PUT", path))
+        self.last_body = body
+        return {"status": "updated"}
+
     def delete(self, path):
         self.calls.append(("DELETE", path))
         return {"id": "1", "status": "deleted"}
@@ -92,3 +97,18 @@ def test_shared_folders_grant_hits_correct_endpoint(monkeypatch):
     assert rc == 0
     assert ("POST", "/api/shared-folders/1/access") in fake.calls
     assert fake.last_body == {"agent_name": "alpha", "permission": "readwrite"}
+
+
+def test_shared_folders_revoke_hits_correct_endpoint(monkeypatch):
+    fake = _FakeClient()
+    rc = _run(monkeypatch, ["shared_folders", "revoke", "1", "alpha"], fake)
+    assert rc == 0
+    assert ("DELETE", "/api/shared-folders/1/access/alpha") in fake.calls
+
+
+def test_shared_folders_set_owner_hits_correct_endpoint(monkeypatch):
+    fake = _FakeClient()
+    rc = _run(monkeypatch, ["shared_folders", "set-owner", "1", "bob"], fake)
+    assert rc == 0
+    assert ("PUT", "/api/shared-folders/1/owner") in fake.calls
+    assert fake.last_body == {"username": "bob"}

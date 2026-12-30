@@ -8,6 +8,7 @@
 
 - Body: `{resource_type, resource_id, to_username, permission}`
 - Shares a resource with another user by username (resolved via AuthManager); self-share is `400`
+- Only the resource's owner or an administrator may share it, not an agent token (`403`); kinds: `agent`, `project` (`400` otherwise)
 - Duplicate shares (same owner, resource, target, permission) are idempotent
 
 ### GET /api/shares?direction=out|in
@@ -16,7 +17,7 @@
 
 ### POST /api/shares/{id}/accept
 
-- Accept a pending share (target user only); afterwards `user_can_access()` returns True for that resource
+- Accept a pending share (target user only); afterwards `user_can_access()` returns True for that resource while the sender still owns it or is an administrator; `403` when the sender may not share it
 
 ### POST /api/shares/{id}/deny
 

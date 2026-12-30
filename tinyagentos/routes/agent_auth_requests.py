@@ -57,6 +57,7 @@ from tinyagentos.agent_request_lifecycle import (
 )
 from tinyagentos.agent_token_auth import check_agent_identity, check_agent_identity_claims
 from tinyagentos.auth_context import CurrentUser, current_user, require_owner_or_admin
+from tinyagentos.person_guards import refuse_agent_token, require_project_owner_or_admin
 from tinyagentos.base_store import PendingCapExceeded
 from tinyagentos.config import slugify_agent_name
 from tinyagentos.notification_labels import admin_user_ids, project_label
@@ -2893,7 +2894,7 @@ async def get_scope_request(request: Request, canonical_id: str, req_id: str):
     return _public_scope_request(req)
 
 
-@router.post("/api/agents/registry/{canonical_id}/scope-requests/{req_id}/approve")
+@router.post("/api/agents/registry/{canonical_id}/scope-requests/{req_id}/approve", dependencies=[Depends(refuse_agent_token)])
 async def approve_scope_request(
     request: Request,
     canonical_id: str,
@@ -2968,6 +2969,9 @@ async def approve_scope_request(
             body.project_id if (body.project_id and body.project_id.strip()) else None
         )
 
+        if validated_project is not None:
+            await require_project_owner_or_admin(request, user, validated_project)
+
         # project_tasks and the canvas scopes bind the grant to a specific project
         # and add a membership row, so they require an explicit validated project.
         needs_project = bool(granted & _SCOPE_PROJECT_SCOPES)
@@ -3025,7 +3029,7 @@ async def approve_scope_request(
     }
 
 
-@router.post("/api/agents/registry/{canonical_id}/scope-requests/{req_id}/deny")
+@router.post("/api/agents/registry/{canonical_id}/scope-requests/{req_id}/deny", dependencies=[Depends(refuse_agent_token)])
 async def deny_scope_request(
     request: Request,
     canonical_id: str,

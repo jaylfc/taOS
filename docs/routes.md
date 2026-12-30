@@ -15,7 +15,7 @@ Granting `project_tasks` also makes the agent a project member.
 - `POST /api/projects/{pid}/tasks/{id}/claim` — claim a task (LEAD-only)
 - `POST /api/projects/{pid}/tasks/{id}/release` — releaser_id + strike?
 - `POST /api/projects/{pid}/tasks/{id}/close` — close a task
-- `POST /api/projects/{pid}/tasks/{id}/reopen` — reopen a closed task
+- `POST /api/projects/{pid}/tasks/{id}/reopen` -- reopen a closed task (same rule as close: holder, author of an unclaimed card, project lead, owner or administrator)
 - `POST /api/projects/{pid}/tasks/{id}/(status-line|to-check|send-back)`: card steps
 - `GET /api/projects/tasks/{id}/context` — get task context
 
@@ -199,11 +199,9 @@ See docs/project-invite-api.md (link + PIN redeem, auth-exempt endpoints).
 - Optional `?validate_only=true` to check without saving
 - Answers `400` with `details` when validation fails
 
-### POST /api/restore
+### POST /api/backup, POST /api/restore
 
-- Multipart `file`, restores a backup tarball into the data dir
-- **The path is `/api/restore`, NOT `/api/settings/restore`**, even though the handler sits in `routes/settings.py` beside the `/api/settings/*` routes
-- Upload capped at 64 MB, refused with `413` while the body is still arriving (`tinyagentos/middleware/upload_body_limit.py`, since FastAPI spools a multipart file before the handler runs); the tarball goes through `tinyagentos/safe_archive.py`, so over the shared bomb caps (256 MB declared uncompressed, 64 MB per member, 10000 members) or carrying a member the path-safe tar filter rejects, the restore answers `400` and writes nothing
+- See `docs/routes.d/backup-restore.md`; the path is `/api/restore`, NOT `/api/settings/restore`
 
 ## Important: both write paths REBUILD `AppConfig` field by field
 
@@ -308,6 +306,7 @@ Read-only `incus list <remote>: --all-projects` on an enrolled worker (admin or 
 
 - Body: `{resource_type, resource_id, to_username, permission}`
 - Shares a resource with another user by username (resolved via AuthManager); self-share is `400`
+- Only the resource's owner or an administrator may share it, not an agent token (`403`); kinds: `agent`, `project` (`400` otherwise)
 - Duplicate shares (same owner, resource, target, permission) are idempotent
 
 ### GET /api/shares?direction=out|in
@@ -316,7 +315,7 @@ Read-only `incus list <remote>: --all-projects` on an enrolled worker (admin or 
 
 ### POST /api/shares/{id}/accept
 
-- Accept a pending share (target user only); afterwards `user_can_access()` returns True for that resource
+- Accept a pending share (target user only); afterwards `user_can_access()` returns True for that resource while the sender still owns it or is an administrator; `403` when the sender may not share it
 
 ### POST /api/shares/{id}/deny
 
@@ -437,7 +436,9 @@ are bearer-authenticated. Public routes: `POST /api/devices/pair-requests`,
 
 **Scope:** `agents:read` (device bearer).
 
-Returns the owner-filtered agent list plus server version, time, and demo flag.
+Returns the agents of the person the device is paired to (by registry owner),
+plus server version, time, and demo flag. Agents nobody owns are listed only on
+an administrator's device. Events and avatars follow the same rule.
 String fields are capped: `name` 48, `status` 120, `last_recap` 180,
 `question` 280, each `option` 40.
 

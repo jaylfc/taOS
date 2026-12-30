@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 
 from tinyagentos.keyed_lock import KeyedLock
 from tinyagentos.safe_archive import off_loop, prepare_replacement, swapped_in
-from tinyagentos.userspace.package import APP_FILES_DIR
+from tinyagentos.userspace.package import APP_FILES_DIR, PackageError, check_new_app_id
 
 # Installing, updating and removing one app take turns.
 app_lock = KeyedLock().hold
@@ -38,6 +38,11 @@ async def put_app(store, staged: Path, apps_root: Path, manifest: dict, provenan
         if (refusal := await first_party_refusal(store, app_id)) is not None:
             return refusal
         existing = await store.get(app_id)
+        if not existing:
+            try:
+                check_new_app_id(app_id)
+            except PackageError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=400)
         new_perms = [
             p for p in manifest["permissions"]
             if existing and p not in existing["permissions_granted"]
