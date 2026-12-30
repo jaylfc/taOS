@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
@@ -8,6 +10,15 @@ from tinyagentos.mcp.registry import MCPServerStore
 from tinyagentos.mcp.supervisor import MCPSupervisor
 from tinyagentos.routes.mcp import router as mcp_router
 from tinyagentos.secrets import SecretsStore
+
+
+class _Catalog:
+    """The one method the real AppRegistry and MCPRegistry share."""
+
+    def get(self, app_id):
+        if app_id != "mcp-fetch":
+            return None
+        return SimpleNamespace(name="Fetch", description="Reads web pages", capabilities=["fetch_url"])
 
 
 @pytest_asyncio.fixture
@@ -84,6 +95,23 @@ class TestMCPGetServers:
         assert "pid" in server
         assert server["running"] is False
 
+    async def test_list_servers_carries_the_catalog_name(self, app_client):
+        client, app = app_client
+        await app.state.mcp_store.register_server("mcp-fetch", "1.0.0", "stdio")
+        await app.state.mcp_store.register_server("by-hand", "1.0.0", "stdio")
+        app.state.registry = _Catalog()
+
+        servers = {s["id"]: s for s in (await client.get("/api/mcp/servers")).json()["servers"]}
+        assert (servers["mcp-fetch"]["name"], servers["mcp-fetch"]["description"]) == ("Fetch", "Reads web pages")
+        assert (servers["by-hand"]["name"], servers["by-hand"]["description"]) == ("by-hand", "")
+
+    async def test_list_servers_names_a_marketplace_server(self, app_client):
+        client, app = app_client
+        await app.state.mcp_store.register_server("mcp-fetch", "1.0.0", "stdio")
+        app.state.mcp_marketplace = SimpleNamespace(registry=_Catalog())
+
+        assert (await client.get("/api/mcp/servers")).json()["servers"][0]["name"] == "Fetch"
+
 
 @pytest.mark.asyncio
 class TestMCPGetCapabilities:
@@ -98,6 +126,14 @@ class TestMCPGetCapabilities:
         assert data["server_id"] == "mcp-fetch"
         assert "capabilities" in data
         assert isinstance(data["capabilities"], list)
+
+    async def test_capabilities_come_from_the_catalog(self, app_client):
+        client, app = app_client
+        await app.state.mcp_store.register_server("mcp-fetch", "1.0.0", "stdio")
+        app.state.registry = _Catalog()
+
+        resp = await client.get("/api/mcp/servers/mcp-fetch/capabilities")
+        assert resp.json()["capabilities"] == ["fetch_url"]
 
     async def test_capabilities_unknown_server_returns_404(self, app_client):
         client, app = app_client
@@ -193,6 +229,21 @@ class TestMCPGetConfig:
         data = get_resp.json()
         assert data["config"]["timeout"] == 60
         assert data["config"]["max_retries"] == 3
+
+    async def test_saving_what_was_read_keeps_the_hidden_env_values(self, app_client):
+        client, app = app_client
+        store = app.state.mcp_store
+        await store.register_server(
+            "mcp-fetch", "1.0.0", "stdio", config={"cmd": ["x"], "env": {"A": "one", "B": "two", "C": "three"}}
+        )
+        config = (await client.get("/api/mcp/servers/mcp-fetch/config")).json()["config"]
+        assert config["env"]["A"] != "one"
+        config["env"]["B"] = "changed"
+        del config["env"]["C"]
+        config["env"]["D"] = "new"
+
+        assert (await client.put("/api/mcp/servers/mcp-fetch/config", json={"config": config})).status_code == 200
+        assert (await store.get_config("mcp-fetch"))["env"] == {"A": "one", "B": "changed", "D": "new"}
 
 
 @pytest.mark.asyncio
