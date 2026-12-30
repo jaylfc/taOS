@@ -69,14 +69,8 @@ async def test_dead_worker_lease_lapses_loop_stops_extending():
 
     arb = _arbiter_with_manager(mgr)
 
-    future_done = asyncio.Event()
     task = asyncio.Task(asyncio.sleep(30))
-
-    def _on_done(_t):
-        future_done.set()
-
     arbiter_future = asyncio.get_event_loop().create_future()
-    arbiter_future.add_done_callback(_on_done)
 
     stop = asyncio.Event()
     loop_task = asyncio.create_task(
@@ -103,6 +97,7 @@ async def test_dead_worker_lease_lapses_loop_stops_extending():
     assert await lease_liveness.lease_expired(mgr, lease.lease_id), "the lease must lapse while the worker stays offline"
     # The task was cancelled and the submitter's future resolved (no hang).
     assert task.cancelled(), "the running task must be cancelled on lease loss"
+    assert arbiter_future.cancelled(), "the submitter must not wait for ever"
 
 
 async def test_brief_offline_gap_lease_survives():
@@ -120,6 +115,7 @@ async def test_brief_offline_gap_lease_survives():
     assert lease is not None
 
     arb = _arbiter_with_manager(mgr)
+    arb._OFFLINE_POLL_S = 0.05
     task = asyncio.Task(asyncio.sleep(30))
     arbiter_future = asyncio.get_event_loop().create_future()
 
@@ -135,11 +131,17 @@ async def test_brief_offline_gap_lease_survives():
     mgr._workers["gpu-node"].last_heartbeat = time.time() - HEARTBEAT_TIMEOUT - 5
     mgr._workers["gpu-node"].status = "offline"
     await asyncio.sleep(0.5)
+    while_offline = lease.expires_at
     mgr._workers["gpu-node"].last_heartbeat = time.time()
     mgr._workers["gpu-node"].status = "online"
 
-    # Give the loop a couple of renew cycles while the worker is online again.
-    await asyncio.sleep(0.6)
+    # The loop must see it and renew: the expiry moves on.
+    for _ in range(100):
+        if mgr._leases[lease.lease_id].expires_at > while_offline:
+            break
+        await asyncio.sleep(0.05)
+    else:
+        pytest.fail("the lease was not renewed after the worker came back")
 
     # The lease is still held and the task is still running (no cancel on a blip).
     assert lease.lease_id in mgr._leases, "a brief blip must not lapse the lease"

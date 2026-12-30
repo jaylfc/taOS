@@ -19,6 +19,7 @@ import time
 
 import pytest
 
+from tinyagentos.cluster import lease_liveness
 from tinyagentos.cluster.manager import ClusterManager
 from tinyagentos.cluster.worker_protocol import WorkerInfo
 from tinyagentos.scheduler.gpu_arbiter import GpuArbiter
@@ -71,7 +72,6 @@ async def test_worker_returning_in_the_last_window_is_not_missed():
         arb._renew_lease_loop(lease.lease_id, stop, task, future, epoch=getattr(lease, "epoch", None)),
     )
 
-    start = time.monotonic()
     # Return the worker at 1.6 s: inside the final poll window, before expiry.
     await asyncio.sleep(1.6)
     mgr._workers["gpu-node"].status = "online"
@@ -93,3 +93,23 @@ async def test_worker_returning_in_the_last_window_is_not_missed():
         except asyncio.CancelledError:
             pass
         task.cancel()
+
+
+async def test_the_last_moment_before_the_expiry_is_slept_not_spun(monkeypatch):
+    """Inside the margin the wait must not become 0: that is a busy loop."""
+    mgr = ClusterManager()
+    mgr._workers["gpu-node"] = _worker("gpu-node")
+    lease = await _claim(mgr, ttl=1.0)
+    mgr._workers["gpu-node"].status = "offline"
+    looks = 0
+    real = lease_liveness.lease_worker_live
+
+    async def counted(*args):
+        nonlocal looks
+        looks += 1
+        return await real(*args)
+
+    monkeypatch.setattr(lease_liveness, "lease_worker_live", counted)
+    # A poll of 4 s has a margin of 0.4 s: one look at 0.6 s, one at the expiry.
+    assert await lease_liveness.lease_outage_wait(mgr, lease.lease_id, 4.0, asyncio.Event()) == "lapsed"
+    assert looks <= 4

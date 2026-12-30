@@ -22,11 +22,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from tinyagentos.cluster.manager import ClusterManager
 
-# Round 4: the outage wait's LAST look lands a small margin before the lease's
-# expiry, not at it, so the renewal that follows still finds the lease live.
-# The margin is a small fraction of the poll interval, so it scales with the
-# scaled-down tests (0.05 s poll) and stays tiny against the 10 s production
-# poll and the 300 s lease TTL.
+# The outage wait looks once more this part of a poll interval before the
+# expiry (1 s with the 10 s poll), so a renewal still finds the lease live.
 _FINAL_LOOK_FRACTION = 0.1
 
 
@@ -90,19 +87,10 @@ async def lease_outage_wait(mgr: "ClusterManager", lease_id: str, poll_s: float,
       job right after the expiry.
     - ``"stop"``   the loop was stopped: exit.
 
-    Each wait is clamped to the lease's remaining life so the last check lands
-    at (or just after) the expiry: a job ends within a poll interval of the
-    lapse, not at the next full-interval look.
-
-    Round 4: clamping the LAST wait to the full remaining life lands it AT the
-    expiry, where the renewal that follows is refused (``renew_lease`` rejects a
-    lapsed lease), so a worker that returns during that final wait is missed and
-    its job is cancelled even though it came back with the lease effectively
-    still live. The wait is therefore clamped to the remaining life minus a
-    small margin (``_FINAL_LOOK_FRACTION`` of the poll interval), so the look
-    that follows lands while the lease is still live: a worker back in the last
-    window is renewed, not missed. The lapse check itself is unchanged -- the job
-    still ends only once the lease has genuinely expired.
+    The wait before the expiry ends a small margin early: a renewal at the
+    expiry itself is refused, so that look is the last one that can still save
+    the job. After it there is one more wait, to the expiry, and the job ends
+    right after the lapse, not at the next full-interval look.
     """
     while not stop_event.is_set():
         async with mgr._lease_lock:
@@ -110,12 +98,10 @@ async def lease_outage_wait(mgr: "ClusterManager", lease_id: str, poll_s: float,
             remaining = None if lease is None else lease.expires_at - time.time()
         if remaining is None:
             return "lapsed"
-        # Round 4: hold a small margin back from the expiry so the look that
-        # follows still finds the lease live and can renew a worker that just
-        # came back. The margin is a fraction of the poll interval, so it scales
-        # with the scaled-down tests.
         margin = poll_s * _FINAL_LOOK_FRACTION
-        delay = max(0.0, min(poll_s, remaining - margin))
+        # Inside the margin: sleep to the expiry. A wait of 0 would spin.
+        until = remaining - margin if remaining > margin else remaining
+        delay = max(0.0, min(poll_s, until))
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=delay)
         except asyncio.TimeoutError:
