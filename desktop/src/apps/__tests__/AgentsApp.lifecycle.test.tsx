@@ -76,7 +76,7 @@ function mockFetch(
 ) {
   const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
     if (init?.method === "POST") return postResponse();
-    if (url === "/api/agents") return json(stored);
+    if (url === "/api/agents?include_guests=1") return json(stored);
     if (url === "/api/agents/containers") {
       return json(
         Object.entries(live).map(([n, status]) => ({
@@ -190,7 +190,7 @@ describe("AgentsApp lifecycle controls", () => {
     const refreshGate = new Promise<void>((r) => { releaseRefresh = r; });
     const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
       if (init?.method === "POST") return json({ status: "paused" });
-      if (url === "/api/agents") {
+      if (url === "/api/agents?include_guests=1") {
         getCount += 1;
         // The first load answers at once; the post-action refresh waits.
         if (getCount === 1) return json([agent("alpha", "running")]);
@@ -229,7 +229,7 @@ describe("AgentsApp lifecycle controls", () => {
     });
     // The list is re-fetched after the action.
     await waitFor(() =>
-      expect(fetchMock.mock.calls.filter(([u]) => u === "/api/agents").length).toBeGreaterThan(1),
+      expect(fetchMock.mock.calls.filter(([u]) => u === "/api/agents?include_guests=1").length).toBeGreaterThan(1),
     );
   });
 });

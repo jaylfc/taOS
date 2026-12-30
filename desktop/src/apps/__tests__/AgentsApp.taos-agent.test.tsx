@@ -72,7 +72,7 @@ import { AgentsApp } from "../AgentsApp";
 // Helper: build a minimal fetch mock that includes taos-agent/config
 function makeFetch(agents: unknown[], taosConfig?: object) {
   return vi.fn().mockImplementation((url: string) => {
-    if (url === "/api/agents") {
+    if (url === "/api/agents?include_guests=1") {
       return Promise.resolve({
         ok: true,
         headers: { get: () => "application/json" },

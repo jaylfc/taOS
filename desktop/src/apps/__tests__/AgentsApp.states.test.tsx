@@ -92,7 +92,7 @@ describe("what an agent's page offers in each state", () => {
     const usual = mock.getMockImplementation()!;
     mock.mockImplementation((url: string, init?: RequestInit) => {
       if (init?.method === "POST") status = "stopped";
-      if (url === "/api/agents") return json([agent("ada", { status })]);
+      if (url === "/api/agents?include_guests=1") return json([agent("ada", { status })]);
       return usual(url, init);
     });
     await open();
