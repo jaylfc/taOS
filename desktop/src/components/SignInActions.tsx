@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ExternalLink, KeyRound } from "lucide-react";
 import { withCsrf } from "@/lib/csrf";
+import { PillButton } from "@/components/look";
 
 /**
  * Sign-in card actions for the sign-in broker (tsk-diqs7d).
@@ -93,21 +94,19 @@ export function SignInActions({
 
   return (
     <div className="mt-2 space-y-2">
-      <p className="text-[11px] text-shell-text-secondary">
+      <p className="text-xs text-shell-text-secondary">
         <span className="font-medium text-shell-text">{agent}</span> needs you to sign in at{" "}
         <span className="font-medium text-shell-text">{host}</span>, then paste the code it shows.
       </p>
-      <button
-        type="button"
+      <PillButton
+        icon={ExternalLink}
         onClick={() => window.open(url, "_blank", "noopener,noreferrer")}
-        className="flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-accent/20 text-accent hover:bg-accent/30 transition-colors"
         aria-label={`Open ${host} sign-in for ${agent}`}
       >
-        <ExternalLink size={12} />
         Open
-      </button>
+      </PillButton>
       <form
-        className="flex items-center gap-1.5"
+        className="flex flex-wrap items-center gap-2"
         onSubmit={(e) => {
           e.preventDefault();
           void sendCode();
@@ -121,20 +120,20 @@ export function SignInActions({
           spellCheck={false}
           placeholder="Paste code"
           aria-label={`Sign-in code for ${agent}`}
-          className="flex-1 min-w-0 px-2 py-1 rounded-md text-xs bg-white/5 border border-white/10 text-shell-text placeholder:text-shell-text-tertiary"
+          className="min-h-11 min-w-0 flex-1 rounded-xl border border-shell-border bg-shell-surface px-3 py-2 text-sm text-shell-text outline-none focus-visible:ring-2 focus-visible:ring-accent placeholder:text-shell-text-secondary"
         />
-        <button
+        <PillButton
+          variant="primary"
+          icon={KeyRound}
           type="submit"
           disabled={busy || !code.trim()}
-          className="flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 transition-colors disabled:opacity-50"
           aria-label={`Send code to ${agent}`}
         >
-          <KeyRound size={12} />
           Send code
-        </button>
+        </PillButton>
       </form>
       {error && (
-        <p role="alert" className="text-[11px] text-red-400">
+        <p role="alert" className="text-xs text-shell-danger">
           {error}
         </p>
       )}
