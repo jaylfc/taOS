@@ -189,11 +189,7 @@ def read_all_nvidia_gpus() -> list[dict] | None:
         try:
             idx = int(parts[0])
             name = parts[1]
-            util = float(parts[2]) if parts[2] else 0.0
-            freq = int(parts[3]) if parts[3] else 0
-            mem_used = int(parts[4]) if parts[4] else 0
-            mem_total = int(parts[5]) if parts[5] else 0
-            temp, power = (float(p) if re.fullmatch(r"\d+(\.\d+)?", p) else None for p in parts[6:8])   # "[N/A]"
+            util, freq, mem_used, mem_total, temp, power = (_figure(p) for p in parts[2:8])
             pci_bus_id = parts[8]
         except ValueError:
             continue
@@ -208,9 +204,9 @@ def read_all_nvidia_gpus() -> list[dict] | None:
             "index": idx,
             "name": name,
             "util_percent": util,
-            "freq_hz": freq * 1_000_000,
-            "mem_used_mb": mem_used,
-            "mem_total_mb": mem_total,
+            "freq_hz": None if freq is None else int(freq * 1_000_000),
+            "mem_used_mb": None if mem_used is None else int(mem_used),
+            "mem_total_mb": None if mem_total is None else int(mem_total),
             "temp_c": temp,
             "power_w": power,
             "pci_bus_id": pci_bus_id,
@@ -220,11 +216,17 @@ def read_all_nvidia_gpus() -> list[dict] | None:
     return gpus if gpus else None
 
 
+def _figure(text: object) -> float | None:
+    """One figure of a graphics tool; ``None`` for "[N/A]", "" and everything else that is no number."""
+    text = str(text if text is not None else "").strip()
+    return float(text) if re.fullmatch(r"\d+(\.\d+)?", text) else None
+
+
 def read_all_amd_gpus() -> list[dict] | None:
     """Return list of dicts with stats for all AMD GPUs via rocm-smi.
 
     Each dict has: index, name, util_percent, freq_hz, mem_used_mb, mem_total_mb.
-    Returns None if rocm-smi is unavailable.
+    A figure the tool does not report is None. Returns None if rocm-smi is unavailable.
     """
     if not shutil.which("rocm-smi"):
         return None
@@ -251,21 +253,15 @@ def read_all_amd_gpus() -> list[dict] | None:
     for idx, (card_key, card) in enumerate(sorted(data.items())):
         if not isinstance(card, dict):
             continue
-        try:
-            total_b = int(card.get("VRAM Total Memory (B)", 0))
-            used_b = int(card.get("VRAM Total Used Memory (B)", 0))
-            util = float(card.get("GPU use (%)", 0)) if card.get("GPU use (%)") else 0.0
-            # Frequency not easily available from rocm-smi JSON
-            freq_hz = 0
-        except (KeyError, ValueError):
-            continue
+        total_b = _figure(card.get("VRAM Total Memory (B)"))
+        used_b = _figure(card.get("VRAM Total Used Memory (B)"))
         gpus.append({
             "index": idx,
             "name": card.get("Card series", f"AMD GPU {idx}"),
-            "util_percent": util,
-            "freq_hz": freq_hz,
-            "mem_used_mb": used_b // (1024 * 1024) if used_b else 0,
-            "mem_total_mb": total_b // (1024 * 1024) if total_b else 0,
+            "util_percent": _figure(card.get("GPU use (%)")),
+            "freq_hz": None,   # this call of rocm-smi does not report it
+            "mem_used_mb": None if used_b is None else int(used_b) // (1024 * 1024),
+            "mem_total_mb": None if total_b is None else int(total_b) // (1024 * 1024),
         })
     return gpus if gpus else None
 
@@ -605,6 +601,7 @@ def get_all_gpu_loads(gpus: list[dict]) -> list[dict]:
                 total = rocm_stat.get("mem_total_mb")
             if used is None and sysfs_stat is not None:
                 used = sysfs_stat.get("mem_used_mb")
+            if total is None and sysfs_stat is not None:
                 total = sysfs_stat.get("mem_total_mb")
             if total is not None and total > 0 and used is not None:
                 entry["vram_percent"] = round(used / total * 100.0, 1)

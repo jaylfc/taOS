@@ -103,6 +103,7 @@ def test_device_stats_disk_filters_dev_proc_sys_run_snap_bootefi_and_dedupes():
 
 def _empty_cache(monkeypatch):
     monkeypatch.setattr(ds, "_CACHE", dict.fromkeys(ds._CACHE, None) | {"expires": 0.0})
+    monkeypatch.setattr(ds, "_INFLIGHT", {})
 
 
 def test_device_stats_timeout_returns_none_and_keeps_no_fake_sample(monkeypatch):

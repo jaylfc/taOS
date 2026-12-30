@@ -28,9 +28,9 @@ _CACHE: dict[str, object] = {
     "key": None,
     "value": None,
     "expires": 0.0,
-    "inflight": None,
     "sampled_at": None,
 }
+_INFLIGHT: dict[str, _Attempt] = {}   # the running measurement of each kind of hardware
 _CACHE_TTL = 2.0
 _MEASURE_TIMEOUT = 4.0   # longer than one GPU tool may take (system_stats.GPU_TOOL_TIMEOUT)
 _BLOCKS = ("cpu", "memory", "npu", "gpus", "thermal", "disk", "network")
@@ -290,15 +290,15 @@ class _Attempt:
             logger.exception("device_stats measurement failed")
             value = None
         with _CACHE_LOCK:
-            if _CACHE["inflight"] is self:
-                _CACHE["inflight"] = None
+            if _INFLIGHT.get(self.key) is self:
+                del _INFLIGHT[self.key]
             if isinstance(value, dict) and time.monotonic() - self.started <= _MEASURE_TIMEOUT:   # late = old
                 self.keep(value)
 
     def keep(self, value: dict) -> None:
         """Under the lock: these are the figures of this attempt."""
-        self.value, self.sampled_at = value, time.monotonic()
-        _CACHE.update(key=self.key, value=value, sampled_at=self.sampled_at, expires=self.sampled_at + _CACHE_TTL)
+        self.value, self.sampled_at = value, self.started   # as old as the first figure in it
+        _CACHE.update(key=self.key, value=value, sampled_at=self.sampled_at, expires=time.monotonic() + _CACHE_TTL)
 
 
 def device_sample(hardware: object = None) -> tuple[dict | None, float | None]:
@@ -313,9 +313,9 @@ def device_sample(hardware: object = None) -> tuple[dict | None, float | None]:
     with _CACHE_LOCK:
         if _CACHE["key"] == key and _CACHE["value"] is not None and time.monotonic() < _CACHE["expires"]:
             return _CACHE["value"], _CACHE["sampled_at"]
-        attempt = _CACHE["inflight"]
-        if not isinstance(attempt, _Attempt) or attempt.key != key or not attempt.thread.is_alive():
-            attempt = _CACHE["inflight"] = _Attempt(hw, key)
+        attempt = _INFLIGHT.get(key)
+        if attempt is None or not attempt.thread.is_alive():
+            attempt = _INFLIGHT[key] = _Attempt(hw, key)
             attempt.thread.start()
         elif attempt.value is not None:   # a reader still hangs: its answer was given, with its real age
             return attempt.value, attempt.sampled_at
