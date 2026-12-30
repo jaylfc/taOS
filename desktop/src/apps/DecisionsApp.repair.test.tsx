@@ -1,0 +1,236 @@
+import { render, screen, fireEvent, act, waitFor, within } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+let compactValue = false;
+vi.mock("@/components/look", async () => {
+  const actual = await vi.importActual<typeof import("@/components/look")>("@/components/look");
+  return { ...actual, useCompact: () => compactValue };
+});
+
+import { DecisionsApp } from "./DecisionsApp";
+
+type MockResponse = { ok: boolean; status?: number; body: unknown };
+
+function mockFetch(responses: Record<string, MockResponse>) {
+  const withDefaults: Record<string, MockResponse> = {
+    "GET /api/agents/scope-vocabulary": {
+      ok: true,
+      body: { valid_scopes: ["a2a_send", "memory_read", "decisions_read", "decisions_write"], project_scopes: [] },
+    },
+    ...responses,
+  };
+  return vi.fn().mockImplementation((input: string, init?: RequestInit) => {
+    const method = (init?.method ?? "GET").toUpperCase();
+    const key = `${method} ${input}`;
+    const hit = withDefaults[key] ?? withDefaults[input] ?? withDefaults["*"];
+    if (!hit) throw new Error(`Unmocked fetch: ${key}`);
+    return Promise.resolve({
+      ok: hit.ok,
+      status: hit.status ?? (hit.ok ? 200 : 422),
+      json: () => Promise.resolve(hit.body),
+    });
+  });
+}
+
+async function flush() {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
+}
+
+function makeDecision(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "dec-1",
+    from_agent: "@taOS-dev",
+    project_id: "prj-abc",
+    question: "Which canvas engine should replace tldraw?",
+    type: "single_select",
+    options: [
+      { label: "Excalidraw", value: "excalidraw", recommended: true, rationale: "MIT licensed" },
+      { label: "Konva", value: "konva" },
+    ],
+    context: "tldraw is buggy and license-incompatible.",
+    priority: "normal",
+    status: "pending",
+    created_at: Date.now() / 1000,
+    ...overrides,
+  };
+}
+
+const empty = {
+  "GET /api/decisions?status=pending": { ok: true, body: [] },
+  "GET /api/decisions?status=answered": { ok: true, body: [] },
+  "GET /api/decisions?status=withdrawn": { ok: true, body: [] },
+  "GET /api/agents/auth-requests?status=pending": { ok: true, body: { requests: [] } },
+  "GET /api/agents/scope-requests?status=pending": { ok: true, body: { requests: [] } },
+};
+
+describe("DecisionsApp repairs", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.stubGlobal(
+      "EventSource",
+      vi.fn().mockImplementation(function (this: any) {
+        this.close = vi.fn();
+        this.onmessage = null;
+        this.onopen = null;
+        this.onerror = null;
+        this.readyState = 0;
+      }),
+    );
+  });
+  afterEach(() => {
+    compactValue = false;
+    vi.unstubAllGlobals();
+  });
+
+  it("compact: access request is visible in the list and opens to allow", async () => {
+    compactValue = true;
+    const fetchMock = mockFetch({
+      ...empty,
+      "GET /api/agents/auth-requests?status=pending": {
+        ok: true,
+        body: { requests: [{ id: "req-1", identity_claim: "owl@lab", framework: "smolagents", requested_scopes: ["memory_read"] }] },
+      },
+      "POST /api/agents/auth-requests/req-1/approve": { ok: true, body: { status: "accepted" } },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DecisionsApp windowId="w1" />);
+    await flush();
+
+    // row is there in the list (compact shows list first)
+    expect(await screen.findByRole("button", { name: /owl@lab/i })).toBeTruthy();
+    // no "No decisions waiting on you" blocking view when there is a request
+    expect(screen.queryByText(/no decisions waiting on you/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /owl@lab/i }));
+    // detail opens with back button
+    expect(await screen.findByRole("button", { name: /back to decisions/i })).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("button", { name: /allow/i })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole("button", { name: /allow/i }));
+    await flush();
+
+    const post = fetchMock.mock.calls.find((c) => (c[1] as RequestInit)?.method === "POST");
+    expect(post?.[0]).toBe("/api/agents/auth-requests/req-1/approve");
+  });
+
+  it("compact: scope request is visible in the list and opens", async () => {
+    compactValue = true;
+    const fetchMock = mockFetch({
+      ...empty,
+      "GET /api/agents/scope-requests?status=pending": {
+        ok: true,
+        body: { requests: [{ id: "sr-1", canonical_id: "agent-x", agent_display_name: "Agent X", requested_scopes: ["decisions_read"], project_id: null, reason: "need it", created_ts: new Date().toISOString() }] },
+      },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DecisionsApp windowId="w1" />);
+    await flush();
+
+    expect(await screen.findByRole("button", { name: /agent x/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /agent x/i }));
+    expect(await screen.findByRole("button", { name: /back to decisions/i })).toBeTruthy();
+    expect(screen.getByText(/scope request/i)).toBeTruthy();
+  });
+
+  it("compact: after answering goes back to list", async () => {
+    compactValue = true;
+    const fetchMock = mockFetch({
+      ...empty,
+      "GET /api/decisions?status=pending": { ok: true, body: [makeDecision()] },
+      "POST /api/decisions/dec-1/answer": { ok: true, body: { ...makeDecision(), status: "answered" } },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DecisionsApp windowId="w1" />);
+    await flush();
+    fireEvent.click(await screen.findByRole("button", { name: /which canvas engine/i }));
+    await screen.findByRole("button", { name: /back to decisions/i });
+    fireEvent.click(screen.getByText("Excalidraw"));
+    fireEvent.click(screen.getByRole("button", { name: /submit/i }));
+    await flush();
+    // back on list
+    await waitFor(() => expect(screen.getByRole("searchbox", { name: /search decisions/i })).toBeTruthy());
+  });
+
+  it("wide: after answering selects nothing and shows Answer saved", async () => {
+    compactValue = false;
+    const d1 = makeDecision({ id: "dec-1", question: "First question?" });
+    const d2 = makeDecision({ id: "dec-2", question: "Second question?" });
+    const fetchMock = mockFetch({
+      ...empty,
+      "GET /api/decisions?status=pending": { ok: true, body: [d1, d2] },
+      "POST /api/decisions/dec-1/answer": { ok: true, body: { ...d1, status: "answered" } },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DecisionsApp windowId="w1" />);
+    await flush();
+    await waitFor(() => expect(screen.getAllByText(/first question/i).length).toBeGreaterThan(0));
+    // select first and answer
+    fireEvent.click(screen.getAllByText(/first question/i)[0]);
+    fireEvent.click(await screen.findByText("Excalidraw"));
+    fireEvent.click(screen.getByRole("button", { name: /submit/i }));
+    await flush();
+    expect(screen.getByText(/answer saved/i)).toBeTruthy();
+    // second question should NOT be auto-selected into detail form
+    expect(screen.queryByRole("button", { name: /^submit$/i })).toBeNull();
+  });
+
+  it("multi_select: Other off does not send other_value; Other on + empty disables submit", async () => {
+    const multi = makeDecision({ id: "dec-m", type: "multi_select", question: "Pick many" });
+    const fetchMock = mockFetch({
+      ...empty,
+      "GET /api/decisions?status=pending": { ok: true, body: [multi] },
+      "POST /api/decisions/dec-m/answer": { ok: true, body: { ...multi, status: "answered" } },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DecisionsApp windowId="w1" />);
+    await flush();
+    await waitFor(() => expect(screen.getByText("Excalidraw")).toBeTruthy());
+
+    // select Other, type text, then switch Other off
+    fireEvent.click(screen.getByText("Other"));
+    fireEvent.change(screen.getByLabelText(/other answer/i), { target: { value: "secret" } });
+    fireEvent.click(screen.getByText("Other")); // toggle off
+    // pick a real option and submit
+    fireEvent.click(screen.getByText("Excalidraw"));
+    const submit = screen.getByRole("button", { name: /submit/i });
+    expect(submit).not.toBeDisabled();
+    fireEvent.click(submit);
+    await flush();
+    const post = fetchMock.mock.calls.find((c) => (c[1] as RequestInit)?.method === "POST");
+    const sent = JSON.parse((post![1] as RequestInit).body as string);
+    expect(sent.value).toEqual(["excalidraw"]);
+    expect(sent.other_value).toBeUndefined();
+  });
+
+  it("multi_select: Other on but empty disables submit", async () => {
+    const multi = makeDecision({ id: "dec-m", type: "multi_select", question: "Pick many" });
+    vi.stubGlobal("fetch", mockFetch({ ...empty, "GET /api/decisions?status=pending": { ok: true, body: [multi] } }));
+    render(<DecisionsApp windowId="w1" />);
+    await flush();
+    await waitFor(() => expect(screen.getByText("Excalidraw")).toBeTruthy());
+    fireEvent.click(screen.getByText("Other"));
+    const submit = screen.getByRole("button", { name: /submit/i });
+    expect(submit).toBeDisabled();
+  });
+
+  it("shows withdrawn_by_name/from_agent_name when present", async () => {
+    const withdrawn = makeDecision({
+      id: "dec-w",
+      status: "withdrawn",
+      question: "Old question",
+      from_agent: "agent-id-1",
+      from_agent_name: "Alice Agent",
+      withdrawn_by: "agent-id-2",
+      withdrawn_by_name: "Bob Agent",
+      withdraw_reason: "no longer needed",
+    });
+    vi.stubGlobal("fetch", mockFetch({ ...empty, "GET /api/decisions?status=withdrawn": { ok: true, body: [withdrawn] } }));
+    render(<DecisionsApp windowId="w1" />);
+    await flush();
+    fireEvent.click(screen.getByRole("tab", { name: /withdrawn/i }));
+    await waitFor(() => expect(screen.getAllByText(/old question/i).length).toBeGreaterThan(0));
+    expect(screen.getAllByText(/Alice Agent/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Withdrawn by Bob Agent/)).toBeTruthy();
+  });
+});

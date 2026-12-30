@@ -34,6 +34,7 @@ export interface DecisionNote {
 export interface Decision {
   id: string;
   from_agent: string;
+  from_agent_name?: string | null;
   project_id: string | null;
   question: string;
   type: DecisionType;
@@ -49,6 +50,7 @@ export interface Decision {
   withdraw_reason?: string | null;
   withdrawn_at?: number | null;
   withdrawn_by?: string | null;
+  withdrawn_by_name?: string | null;
   metadata?: Record<string, unknown> | null;
 }
 

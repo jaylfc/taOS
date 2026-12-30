@@ -5,7 +5,7 @@ import { GroupCard } from "@/components/look";
 import { answerProvenance } from "@/lib/decision-answer-provenance";
 import { GateGrantDetails } from "@/components/GateGrantDetails";
 import type { Decision, DecisionType } from "./types";
-import { answerLabel, relativeTime } from "./format";
+import { agentDisplay, answerLabel, relativeTime, withdrawnByDisplay } from "./format";
 import { DecisionAnswerForm } from "./DecisionAnswerForm";
 import { DecisionHistory } from "./DecisionHistory";
 
@@ -15,11 +15,6 @@ const TYPE_LABEL: Record<DecisionType, string> = {
   approve_deny: "Approve or deny",
   free_text: "Free text",
 };
-
-function handle(agent: string) {
-  return agent.startsWith("@") ? agent : `@${agent}`;
-}
-
 
 export function DecisionDetail({
   decision,
@@ -67,14 +62,13 @@ export function DecisionDetail({
     }
   }
 
-
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
       <GroupCard label="Decision">
         <div className="flex min-w-0 flex-1 flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2 text-xs text-shell-text/70">
-            <span className="rounded-full bg-accent/10 px-2 py-0.5 font-medium text-accent">{handle(decision.from_agent)}</span>
-            {decision.priority === "blocking" && <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-medium text-amber-400">Blocking</span>}
+            <span className="rounded-full bg-accent/10 px-2 py-0.5 font-medium text-accent">{agentDisplay(decision)}</span>
+            {decision.priority === "blocking" && <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-medium text-warning-text">Blocking</span>}
             {decision.project_id && <span className="truncate rounded-full bg-shell-surface-active px-2 py-0.5">{decision.project_id}</span>}
             <span className="ml-auto inline-flex items-center gap-1"><Clock size={11} aria-hidden="true" />{relativeTime(decision.created_at)}</span>
           </div>
@@ -89,7 +83,7 @@ export function DecisionDetail({
         <div className="flex items-start gap-2 rounded-xl bg-shell-surface px-4 py-3 text-sm">
           <X size={15} className="mt-0.5 shrink-0 text-shell-text/70" aria-hidden="true" />
           <span className="text-shell-text/70 [overflow-wrap:anywhere]">
-            Withdrawn by {decision.withdrawn_by || decision.from_agent}
+            Withdrawn by {withdrawnByDisplay(decision)}
             {decision.withdraw_reason ? `: ${decision.withdraw_reason}` : ""}
           </span>
         </div>
@@ -108,7 +102,7 @@ export function DecisionDetail({
       )}
 
       {decision.status === "pending" && (
-        <DecisionAnswerForm key={decision.id} decision={decision} submitting={submitting} onSubmit={(v,o,n,dr) => void submit(v,o,n,dr)} />
+        <DecisionAnswerForm key={decision.id} decision={decision} submitting={submitting} onSubmit={(v, o, n, dr) => void submit(v, o, n, dr)} />
       )}
 
       {error && (
@@ -118,40 +112,41 @@ export function DecisionDetail({
         </div>
       )}
 
-      {notes.length > 0 && (
+      {(notes.length > 0 || decision.status === "pending") && (
         <div className="flex flex-col gap-2">
           <p className="m-0 text-xs font-semibold uppercase tracking-wide text-shell-text/70">Notes</p>
-          <div className="flex flex-col gap-2">
-            {notes.map((n) => (
-              <div key={n.id} className="rounded-xl bg-shell-surface px-3 py-2 text-sm">
-                <p className="m-0 text-shell-text [overflow-wrap:anywhere]">{n.text}</p>
-                <p className="m-0 mt-1 text-xs text-shell-text/70">{n.author} · {relativeTime(n.created_at)}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {decision.status === "pending" && (
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <label className="min-w-0 flex-1">
-            <span className="sr-only">Note text</span>
-            <input
-              type="text"
-              value={noteText}
-              onChange={(e) => setNoteText(e.target.value)}
-              placeholder="Add a note..."
-              maxLength={500}
-              aria-label="Note text"
-              className="min-h-11 w-full rounded-md border border-shell-border bg-shell-surface px-3 py-2 text-sm text-shell-text placeholder:text-shell-text-tertiary"
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void submitNote();
-              }}
-            />
-          </label>
-          <Button type="button" disabled={noteSubmitting || !noteText.trim()} onClick={() => void submitNote()} className="min-h-11">
-            {noteSubmitting ? "Adding..." : "Add note"}
-          </Button>
+          {notes.length > 0 && (
+            <div className="flex flex-col gap-2">
+              {notes.map((n) => (
+                <div key={n.id} className="rounded-xl bg-shell-surface px-3 py-2 text-sm">
+                  <p className="m-0 text-shell-text [overflow-wrap:anywhere]">{n.text}</p>
+                  <p className="m-0 mt-1 text-xs text-shell-text/70">{n.author} · {relativeTime(n.created_at)}</p>
+                </div>
+              ))}
+            </div>
+          )}
+          {decision.status === "pending" && (
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <label className="min-w-0 flex-1">
+                <span className="sr-only">Note text</span>
+                <input
+                  type="text"
+                  value={noteText}
+                  onChange={(e) => setNoteText(e.target.value)}
+                  placeholder="Add a note..."
+                  maxLength={500}
+                  aria-label="Note text"
+                  className="min-h-11 w-full rounded-md border border-shell-border bg-shell-surface px-3 py-2 text-sm text-shell-text placeholder:text-shell-text-tertiary"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void submitNote();
+                  }}
+                />
+              </label>
+              <Button type="button" disabled={noteSubmitting || !noteText.trim()} onClick={() => void submitNote()} className="min-h-11 shrink-0 self-end sm:self-auto">
+                {noteSubmitting ? "Adding..." : "Add note"}
+              </Button>
+            </div>
+          )}
         </div>
       )}
 

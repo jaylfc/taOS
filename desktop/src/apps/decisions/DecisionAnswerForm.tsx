@@ -62,6 +62,9 @@ export function DecisionAnswerForm({
   }
 
   if (decision.type === "single_select") {
+    const otherTextTrimmed = otherText.trim();
+    const canSubmit =
+      singleSelected !== null && !(singleSelected === "__other__" && otherTextTrimmed.length === 0);
     return (
       <div className="flex flex-col gap-2">
         {isPairing && <PairingRights chosen={deviceRights} onChange={setDeviceRights} disabled={submitting} />}
@@ -70,10 +73,21 @@ export function DecisionAnswerForm({
         ))}
         <OptionRow option={{ label: "Other", value: "__other__" }} selected={singleSelected === "__other__"} disabled={submitting} onClick={() => setSingleSelected("__other__")} />
         {singleSelected === "__other__" && <Textarea value={otherText} onChange={(e) => setOtherText(e.target.value)} placeholder="Type your answer..." rows={2} maxLength={20000} aria-label="Other answer" className="resize-none bg-shell-surface border-shell-border text-shell-text placeholder:text-shell-text-tertiary" />}
-        <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a note (optional)" maxLength={500} aria-label="Answer note" className="min-h-11 rounded-md border border-shell-border bg-shell-surface px-3 py-2 text-sm text-shell-text placeholder:text-shell-text-tertiary" />
+        <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note with your answer (optional)" maxLength={500} aria-label="Answer note (optional)" className="min-h-11 rounded-md border border-shell-border bg-shell-surface px-3 py-2 text-sm text-shell-text placeholder:text-shell-text-tertiary" />
         {singleSelected && (
           <div className="flex justify-end">
-            <PillButton variant="primary" disabled={submitting || (singleSelected === "__other__" && otherText.trim().length === 0)} onClick={() => onSubmit(singleSelected === "__other__" ? "" : singleSelected, otherText.trim() || undefined, note.trim() || undefined, isPairing && singleSelected === "approve" ? deviceRights : undefined)}>
+            <PillButton
+              variant="primary"
+              disabled={submitting || !canSubmit}
+              onClick={() =>
+                onSubmit(
+                  singleSelected === "__other__" ? "" : singleSelected,
+                  singleSelected === "__other__" ? otherTextTrimmed : undefined,
+                  note.trim() || undefined,
+                  isPairing && singleSelected === "approve" ? deviceRights : undefined,
+                )
+              }
+            >
               {submitting ? "Saving..." : "Submit"}
             </PillButton>
           </div>
@@ -83,6 +97,8 @@ export function DecisionAnswerForm({
   }
 
   if (decision.type === "multi_select") {
+    const otherTextTrimmed = otherText.trim();
+    const canSubmit = multi.length > 0 || (otherSelected && otherTextTrimmed.length > 0);
     return (
       <div className="flex flex-col gap-2">
         {decision.options.map((opt) => (
@@ -90,9 +106,13 @@ export function DecisionAnswerForm({
         ))}
         <OptionRow option={{ label: "Other", value: "__other__" }} selected={otherSelected} disabled={submitting} onClick={() => toggleMulti("__other__")} />
         {otherSelected && <Textarea value={otherText} onChange={(e) => setOtherText(e.target.value)} placeholder="Type your other answer..." rows={2} maxLength={20000} aria-label="Other answer" className="resize-none bg-shell-surface border-shell-border text-shell-text placeholder:text-shell-text-tertiary" />}
-        <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a note (optional)" maxLength={500} aria-label="Answer note" className="min-h-11 rounded-md border border-shell-border bg-shell-surface px-3 py-2 text-sm text-shell-text placeholder:text-shell-text-tertiary" />
+        <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note with your answer (optional)" maxLength={500} aria-label="Answer note (optional)" className="min-h-11 rounded-md border border-shell-border bg-shell-surface px-3 py-2 text-sm text-shell-text placeholder:text-shell-text-tertiary" />
         <div className="flex justify-end">
-          <PillButton variant="primary" disabled={submitting || (multi.length === 0 && !otherSelected)} onClick={() => onSubmit(multi, otherText.trim() || undefined, note.trim() || undefined)}>
+          <PillButton
+            variant="primary"
+            disabled={submitting || !canSubmit}
+            onClick={() => onSubmit(multi, otherSelected ? otherTextTrimmed : undefined, note.trim() || undefined)}
+          >
             {submitting ? "Saving..." : "Submit"}
           </PillButton>
         </div>

@@ -210,6 +210,7 @@ describe("DecisionsApp server errors and held handles", () => {
     render(<DecisionsApp windowId="w1" />);
     await flush();
 
+    fireEvent.click(await screen.findByRole("button", { name: /@taOS-dev/i }));
     await waitFor(() => expect(screen.getByText(explanation)).toBeTruthy());
     expect(screen.queryByRole("button", { name: /allow/i })).toBeNull();
     // The full grant terms are legible before Add: scopes, duration, project
@@ -285,6 +286,7 @@ describe("DecisionsApp server errors and held handles", () => {
     render(<DecisionsApp windowId="w1" />);
     await flush();
 
+    fireEvent.click(await screen.findByRole("button", { name: /@taOS-dev/i }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("project db down");
     const add = screen.getByRole("button", { name: /add taos-dev to the project/i });
@@ -337,6 +339,7 @@ describe("DecisionsApp server errors and held handles", () => {
     render(<DecisionsApp windowId="w1" />);
     await flush();
 
+    fireEvent.click(await screen.findByRole("button", { name: /@taOS-dev/i }));
     await waitFor(() =>
       expect(screen.getByText(/Requested project prj-missing was not found/i)).toBeTruthy(),
     );

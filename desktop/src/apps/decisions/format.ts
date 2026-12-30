@@ -39,3 +39,15 @@ export function answerLabel(decision: Decision): string {
   }
   return text;
 }
+
+export function agentDisplay(decision: Decision): string {
+  const name = decision.from_agent_name?.trim();
+  if (name) return name;
+  return decision.from_agent.startsWith("@") ? decision.from_agent : `@${decision.from_agent}`;
+}
+
+export function withdrawnByDisplay(decision: Decision): string {
+  const name = decision.withdrawn_by_name?.trim() || decision.withdrawn_by?.trim();
+  if (name) return name;
+  return agentDisplay(decision);
+}
