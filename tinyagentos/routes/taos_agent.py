@@ -50,6 +50,7 @@ from tinyagentos.claude_code_runtime import ClaudeCodeBinaryNotFoundError, Claud
 from tinyagentos.hermes_runtime import hermes_api_url
 from tinyagentos.kilo_runtime import KiloBinaryNotFoundError, KiloKeyMissingError
 from tinyagentos.opencode_runtime import OpenCodeBinaryNotFoundError
+from tinyagentos.person_guards import require_human_admin
 from tinyagentos.picoclaw_runtime import PicoClawBinaryNotFoundError
 from tinyagentos.taos_agent_cli_harnesses import (
     grok_build_adapter,
@@ -139,9 +140,8 @@ def _load_manual() -> str:
 
 SYSTEM_PROMPT: str = _load_manual()
 
-# The phone chapter lives in a subdirectory so the desktop manual build (which
-# globs docs/agent-manual/[0-9]*.md) never includes it; the chat route appends
-# it only when the effective device class is "mobile".
+# In a subdirectory so the desktop manual build (docs/agent-manual/[0-9]*.md)
+# never includes it; the chat route appends it only for the "mobile" device class.
 _MOBILE_CHAPTER_PATH = _MANUAL_PATH.parent / "agent-manual" / "mobile" / "15-mobile.md"
 
 
@@ -227,7 +227,7 @@ class AttachmentMeta(BaseModel):
     data_b64: str
 
 
-@router.post("/api/taos-agent/attachments/upload")
+@router.post("/api/taos-agent/attachments/upload", dependencies=[Depends(require_human_admin)])
 async def upload_attachment(request: Request, file: UploadFile = File(...)):
     """Accept a file upload, store it, and return a record the frontend can
     embed inline when sending the chat prompt.
@@ -519,13 +519,13 @@ class ShellRuleUpdate(BaseModel):
     effect: str
 
 
-@router.get("/api/taos-agent/shell-profile")
+@router.get("/api/taos-agent/shell-profile", dependencies=[Depends(require_human_admin)])
 async def get_shell_profile(request: Request, user: CurrentUser = Depends(current_user)):
     """The caller's shell profile for the Claude Code harness."""
     return JSONResponse(await shell_profile.load_profile(request.app.state.desktop_settings, user.user_id))
 
 
-@router.put("/api/taos-agent/shell-profile/{program}")
+@router.put("/api/taos-agent/shell-profile/{program}", dependencies=[Depends(require_human_admin)])
 async def put_shell_rule(request: Request, program: str, body: ShellRuleUpdate,
                          user: CurrentUser = Depends(current_user)):
     """Allow or deny one program for the caller's taOS Agent shell."""
@@ -537,7 +537,7 @@ async def put_shell_rule(request: Request, program: str, body: ShellRuleUpdate,
     return JSONResponse(profile)
 
 
-@router.delete("/api/taos-agent/shell-profile/{program}")
+@router.delete("/api/taos-agent/shell-profile/{program}", dependencies=[Depends(require_human_admin)])
 async def delete_shell_rule(request: Request, program: str, user: CurrentUser = Depends(current_user)):
     """Revoke the caller's rule for one program; the agent's next use asks again."""
     profile = await shell_profile.revoke(request.app.state.desktop_settings, user.user_id, program)
@@ -546,7 +546,7 @@ async def delete_shell_rule(request: Request, program: str, user: CurrentUser = 
     return JSONResponse(profile)
 
 
-@router.post("/api/taos-agent/chat")
+@router.post("/api/taos-agent/chat", dependencies=[Depends(require_human_admin)])
 async def chat(request: Request, body: ChatRequest):
     """Stream a chat turn through the harness that runs the taOS Agent: a host
     opencode server, or one PicoClaw turn (a taOSmobile handset), or one

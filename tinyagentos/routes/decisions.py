@@ -32,6 +32,7 @@ from tinyagentos.agent_request_locks import approve_lock
 from tinyagentos.device_auth import current_user_or_device
 from tinyagentos.device_pairing_qr import pairing_approval_refusal, publish as publish_pairing
 from tinyagentos.device_decisions import REFUSAL as EMBEDDED_REFUSAL, embedded_may_answer, PairIdForSignedInOnly
+from tinyagentos.person_guards import refuse_agent_token
 from tinyagentos.events.bus import SystemEvent
 from tinyagentos.notification_labels import actor_label, with_asker_names
 from tinyagentos.device_scopes import default_scopes
@@ -66,12 +67,11 @@ _ANSWER_THREAD = "decisions"
 # surface, not an approval channel), and the agent mirror path must refuse them
 # so an agent cannot self-approve a gate it created.  Keeping the list in one
 # place prevents drift between the two call sites and the applier functions.
-#: Kinds answered only from a signed-in owner or admin session, never a token
-#: and never a paired device key.
-SESSION_ONLY_KINDS = ("memory_store_convert", "node_signin_link", "collector_request")
+#: Kinds answered only from a signed-in owner or admin session: no token, no paired device key.
+SESSION_ONLY_KINDS = ("memory_store_convert", "node_signin_link", "collector_request", "device_pairing")
 #: Kinds that only their addressee may answer: another admin gets "not found".
 OWNER_ONLY_KINDS = ("node_signin_link", "collector_request")
-GATE_DECISION_KINDS = ("execution_gate", "delegation_gate", "app_grant", "collab_delegation_gate", "shell_command", "memory_store_convert", "node_signin_link", "collector_request")
+GATE_DECISION_KINDS = ("execution_gate", "delegation_gate", "app_grant", "collab_delegation_gate", "shell_command", "memory_store_convert", "node_signin_link", "collector_request", "device_pairing")
 
 # Server-stamped provenance marker for gate decisions (tsk-mul5pa).  The
 # public create path strips this key so an API caller can never self-stamp a
@@ -971,7 +971,7 @@ async def apply_device_link_decision_answer(
         _CURRENT_REQUEST.reset(token)
 
 
-@router.post("/api/decisions/{decision_id}/answer")
+@router.post("/api/decisions/{decision_id}/answer", dependencies=[Depends(refuse_agent_token)])
 async def answer_decision(
     decision_id: str, body: AnswerIn, request: Request, user: CurrentUser = Depends(current_user_or_device)
 ):
@@ -984,7 +984,7 @@ async def answer_decision(
     store = request.app.state.decision_store
     existing = await store.get(decision_id)
     # Authorization check: humans can answer decisions they own or admins (OWNER_ONLY_KINDS only their addressee);
-    # agents are covered by the _AGENT_TOKEN_PATHS allowlist so they never reach this route.
+    # agent tokens are refused above, registry JWTs by the middleware allowlist.
     if existing is None or ((not user.is_admin or (existing.get("metadata") or {}).get("kind") in OWNER_ONLY_KINDS) and existing["user_id"] != user.user_id):
         return JSONResponse({"error": "not found"}, status_code=404)
 

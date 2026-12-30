@@ -40,6 +40,16 @@ def register(subparsers) -> None:
     ap.add_argument("--permission", default="readwrite", help="Permission level")
     ap.set_defaults(func=_grant)
 
+    rp = verbs.add_parser("revoke", help="Take an agent's access to a shared folder away")
+    rp.add_argument("folder_id", help="Folder id")
+    rp.add_argument("agent_name", help="Agent name")
+    rp.set_defaults(func=_revoke)
+
+    op = verbs.add_parser("set-owner", help="Record who owns a shared folder (administrators)")
+    op.add_argument("folder_id", help="Folder id")
+    op.add_argument("username", help="User name of the owner")
+    op.set_defaults(func=_set_owner)
+
 
 def _list(args, client):
     params = {}
@@ -70,6 +80,16 @@ def _delete(args, client):
 
 def _files(args, client):
     return client.get(f"/api/shared-folders/{quote(args.name, safe='')}/files")
+
+
+def _revoke(args, client):
+    return client.delete(
+        f"/api/shared-folders/{quote(args.folder_id, safe='')}/access/{quote(args.agent_name, safe='')}")
+
+
+def _set_owner(args, client):
+    return client.put(f"/api/shared-folders/{quote(args.folder_id, safe='')}/owner",
+                      body={"username": args.username})
 
 
 def _grant(args, client):
