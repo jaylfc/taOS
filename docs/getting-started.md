@@ -281,14 +281,6 @@ Here's a quick map of the apps available from the desktop dock and launchpad.
 | **Image Viewer** | Zoom and rotate for images. |
 | **Terminal** | Real PTY terminal with xterm.js. Pick **Local Shell** for a shell on the host (admin accounts only: a member session is refused), or **SSH Connection** to connect to any remote host with host/port/user/password or key auth. Recent hosts are remembered. |
 
-### Games
-
-| App | What it's for |
-|-----|--------------|
-| **Chess** | Plays against your real agents via the LLM backend. |
-| **Wordle** | Daily word game. |
-| **Crosswords** | Classic crossword puzzles. |
-
 ---
 
 ## 5a. Mobile Install (iOS / Android)

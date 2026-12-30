@@ -30,14 +30,14 @@ vi.mock("@/registry/app-registry", () => ({
     { id: "messages", name: "Messages", icon: "message-circle", category: "platform", defaultSize: { w: 900, h: 600 } },
     { id: "mail", name: "Mail", icon: "mail", category: "platform", defaultSize: { w: 1200, h: 800 } },
     { id: "weather", name: "Weather", icon: "cloud", category: "os", defaultSize: { w: 800, h: 600 } },
-    { id: "chess", name: "Chess", icon: "crown", category: "game", defaultSize: { w: 700, h: 700 } },
+    { id: "snake", name: "Snake", icon: "crown", category: "game", defaultSize: { w: 700, h: 700 } },
   ].filter((a) => !a.id.startsWith("service:") && !a.id.startsWith("userspace:") && (a.id !== "reddit" || installedOptional.has("reddit"))),
   getApp: (id: string) => {
     const apps: Record<string, { id: string; name: string; defaultSize: { w: number; h: number } }> = {
       messages: { id: "messages", name: "Messages", defaultSize: { w: 900, h: 600 } },
       mail: { id: "mail", name: "Mail", defaultSize: { w: 1200, h: 800 } },
       weather: { id: "weather", name: "Weather", defaultSize: { w: 800, h: 600 } },
-      chess: { id: "chess", name: "Chess", defaultSize: { w: 700, h: 700 } },
+      snake: { id: "snake", name: "Snake", defaultSize: { w: 700, h: 700 } },
     };
     return apps[id];
   },
@@ -85,14 +85,14 @@ describe("Launchpad", () => {
     expect(screen.getByText("Messages")).toBeInTheDocument();
     expect(screen.getByText("Mail")).toBeInTheDocument();
     expect(screen.getByText("Weather")).toBeInTheDocument();
-    expect(screen.getByText("Chess")).toBeInTheDocument();
+    expect(screen.getByText("Snake")).toBeInTheDocument();
   });
 
   it("filters apps by search query", () => {
     render(<Launchpad open={true} onClose={onClose} onOpenApp={onOpenApp} />);
     const input = screen.getByPlaceholderText("Search apps...");
-    fireEvent.change(input, { target: { value: "chess" } });
-    expect(screen.getByText("Chess")).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "snake" } });
+    expect(screen.getByText("Snake")).toBeInTheDocument();
     expect(screen.queryByText("Messages")).not.toBeInTheDocument();
     expect(screen.queryByText("Mail")).not.toBeInTheDocument();
   });
@@ -100,7 +100,7 @@ describe("Launchpad", () => {
   it("shows clear button when query is non-empty and clears on click", () => {
     render(<Launchpad open={true} onClose={onClose} onOpenApp={onOpenApp} />);
     const input = screen.getByPlaceholderText("Search apps...");
-    fireEvent.change(input, { target: { value: "chess" } });
+    fireEvent.change(input, { target: { value: "snake" } });
     const clearBtn = screen.getByRole("button", { name: /clear search/i });
     expect(clearBtn).toBeInTheDocument();
     fireEvent.click(clearBtn);
