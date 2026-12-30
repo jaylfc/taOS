@@ -10,11 +10,6 @@ Item {
     property string outputName: ""
     property int insetTop: 0
     property int insetBottom: 0
-    property int safeAreaLeft: 0
-    property int safeAreaTop: 0
-    property int safeAreaRight: 0
-    property bool phoneProfile: false
-    readonly property bool hasSafeArea: safeAreaLeft !== 0 || safeAreaTop !== 0 || safeAreaRight !== 0
     readonly property int labelSize: Math.max(9, Theme.fontSize - 2)
     readonly property real tracking: Theme.titleTracking * labelSize
     readonly property int pad: Math.round((14) * Theme.spacingFactor)
@@ -34,11 +29,11 @@ Item {
     Row {
         id: left
         anchors.left: parent.left
-        anchors.leftMargin: Math.max(strip.safeAreaLeft, strip.pad)
+        anchors.leftMargin: strip.pad
         anchors.top: parent.top
-        anchors.topMargin: strip.hasSafeArea ? 10 : strip.insetTop
+        anchors.topMargin: strip.insetTop
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: strip.hasSafeArea ? (strip.height - 58) : strip.insetBottom
+        anchors.bottomMargin: strip.insetBottom
         spacing: Math.round((18) * Theme.spacingFactor)
         BarItem {
             id: mark
@@ -93,11 +88,11 @@ Item {
     Row {
         id: right
         anchors.right: parent.right
-        anchors.rightMargin: Math.max(strip.safeAreaRight, strip.pad)
+        anchors.rightMargin: strip.pad
         anchors.top: parent.top
-        anchors.topMargin: strip.hasSafeArea ? 10 : strip.insetTop
+        anchors.topMargin: strip.insetTop
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: strip.hasSafeArea ? (strip.height - 58) : strip.insetBottom
+        anchors.bottomMargin: strip.insetBottom
         spacing: Math.round((10) * Theme.spacingFactor)
         BarItem {
             id: displayItem

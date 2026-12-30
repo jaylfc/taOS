@@ -29,6 +29,12 @@ class TestBarSafeArea : public QObject {
     QQmlEngine engine;
     Theme theme;
     std::unique_ptr<ThemeManager> themes;
+    QJSValue menuHost;
+
+    static QVariantMap trayIcon(const QString &id) {
+        return {{"id", id}, {"name", id}, {"description", QString()}, {"icon", QString()}, {"symbolic", false},
+                {"attention", false}, {"hasMenu", false}, {"itemIsMenu", false}};
+    }
 
     void registerSingletons() {
         ThemeManager::Options opts;
@@ -61,20 +67,22 @@ class TestBarSafeArea : public QObject {
                                  jsObj({{"description", QString("Audio")}, {"level", 50}, {"hasOutput", true},
                                         {"muted", false}, {"percent", 50}}));
         qmlRegisterSingletonType("Taos.Bar", 1, 0, "Battery",
-                                 jsObj({{"present", true}, {"description", QString("Battery")}, {"percent", 80},
+                                 jsObj({{"present", true}, {"description", QString("Battery")}, {"percent", 100},
                                         {"charging", false}}));
         qmlRegisterSingletonType("Taos.Bar", 1, 0, "Clock",
                                  jsObj({{"date", QString("Mon 1 Jan")}, {"time", QString("12:00")}}));
         qmlRegisterSingletonType("Taos.Bar", 1, 0, "Display",
-                                 jsObj({{"outputs", QVariantList()}}));
+                                 jsObj({{"outputs", QVariantList{QVariantMap{{"name", "DSI-1"}}}}}));
         qmlRegisterSingletonType("Taos.Bar", 1, 0, "StatusIcons",
-                                 jsObj({{"items", QVariantList()}}));
+                                 jsObj({{"items", QVariantList{trayIcon("one"), trayIcon("two")}}}));
         qmlRegisterSingletonType("Taos.Bar", 1, 0, "Workspaces",
                                  jsObj({{"list", QVariantList()}}));
         qmlRegisterSingletonType("Taos.Bar", 1, 0, "SystemMenu",
                                  jsObj({{"canOpenHomePanel", false}}));
-        qmlRegisterSingletonType("Taos.Bar", 1, 0, "MenuHost",
-                                 jsObj({}));
+        qmlRegisterSingletonType("Taos.Bar", 1, 0, "MenuHost", [this](QQmlEngine *, QJSEngine *js) {
+            menuHost = js->evaluate(QStringLiteral("({opened: 0, openSystem() { this.opened++ }})"));
+            return menuHost;
+        });
     }
 
     QQuickView *load(const QVariantMap &props) {
@@ -128,8 +136,30 @@ private slots:
         QVERIFY(!find(root, QStringLiteral("desktopViewItem"), true));
         QVERIFY(!find(root, QStringLiteral("launcherButton"), true));
 
-        auto *statusArea = find(root, QStringLiteral("statusArea"), true);
-        QVERIFY(statusArea);
+        delete view;
+    }
+
+    // The phone at its fullest: battery at 100 %, a display, a long app name and two tray icons.
+    void nothingLiesOnTheHomeButton() {
+        auto *view = load({{"barHeight", 40}, {"outputName", QString()}, {"safeAreaLeft", 94}, {"safeAreaRight", 54},
+                           {"phoneProfile", true}, {"focusedAppName", QStringLiteral("A program with a very long name")}});
+        QVERIFY(view);
+        auto *root = view->rootObject();
+        QList<QRectF> places;
+        for (const char *name : {"taosButton", "networkItem", "audioItem", "batteryItem", "clockButton"}) {
+            auto *item = find(root, QString::fromLatin1(name), true);
+            QVERIFY2(item, name);
+            // the row places its items just before the first picture
+            QTRY_VERIFY2_WITH_TIMEOUT(rectInRoot(item, root).left() >= 94 && rectInRoot(item, root).right() <= root->width() - 54,
+                                      qPrintable(QStringLiteral("%1 at %2, width %3, bar %4").arg(QLatin1String(name)).arg(rectInRoot(item, root).left()).arg(item->width()).arg(root->width())), 3000);
+            const QRectF r = rectInRoot(item, root);
+            for (const QRectF &other : std::as_const(places)) QVERIFY2(!other.intersects(r), name);
+            places << r;
+        }
+        for (const char *name : {"displayItem", "windowSlot", "statusArea"})
+            QVERIFY2(!find(root, QString::fromLatin1(name), true), name);
+        QTest::mouseClick(view, Qt::LeftButton, Qt::NoModifier, places.first().center().toPoint());
+        QCOMPARE(menuHost.property("opened").toInt(), 1);
         delete view;
     }
 

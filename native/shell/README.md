@@ -48,7 +48,7 @@ Data classes (C++, exposed to QML as singletons in module `Taos.Bar`):
 | `Clock` | system time, locale aware, `HH:mm` and `ddd d MMM` | on the minute boundary (per second with `--seconds`) |
 | `Network` | `/sys/class/net` operstate, `wireless` dir or `/proc/net/wireless`; virtual links ignored; wired wins over Wi-Fi | every 5 s |
 | `Audio` | PipeWire through libpulse (`pipewire-pulse`), subscribed to server events; output picker lists live sinks and filters unplugged card ports/profiles | on events only, never on a timer |
-| `Battery` | `/sys/class/power_supply/BAT*`; hidden when none | every 30 s |
+| `Battery` | `/sys/class/power_supply`: `BAT*`, else the entry of type Battery (a phone); not the battery of a mouse; hidden when none | every 30 s |
 | `Theme` | `<themes dir>/<id>/theme.json`, see below | once |
 | `Launcher` | the command of the taOS button (on the phone `taos-home`, with `taos-launcher daemon --home` as the home screen under the apps) | on click |
 
