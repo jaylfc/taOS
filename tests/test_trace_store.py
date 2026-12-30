@@ -7,8 +7,7 @@ import os
 import stat
 import time
 import uuid
-from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -20,11 +19,8 @@ from tinyagentos.trace_store import (
     _bucket_db_path,
     _bucket_jsonl_path,
     _bucket_late_jsonl_path,
-    VALID_KINDS,
     SCHEMA_VERSION,
-    SEAL_AGE_SECONDS,
     TRACE_SCHEMA,
-    ENVELOPE_V1_SCHEMA,
 )
 
 
@@ -132,7 +128,7 @@ async def test_jsonl_fallback_on_sqlite_failure(tmp_path):
     ts = _ts(hour=12)
 
     with patch("aiosqlite.connect", side_effect=Exception("disk full")):
-        env = await store.record(
+        await store.record(
             "error",
             created_at=ts,
             payload={"stage": "test", "message": "boom"},
@@ -440,7 +436,7 @@ async def test_late_event_writes_late_jsonl_not_db(tmp_path):
 
     # Now write another event with the same old bucket timestamp.
     store2 = AgentTraceStore(tmp_path, "agent-seal-c")
-    env = await store2.record("lifecycle", created_at=LATE_TS, payload={"event": "late"})
+    await store2.record("lifecycle", created_at=LATE_TS, payload={"event": "late"})
     await store2.close()
 
     assert late_path.exists(), f".late.jsonl should have been created at {late_path}"
@@ -467,12 +463,12 @@ async def test_list_merges_db_jsonl_late_jsonl(tmp_path):
     bucket = _bucket_key(bucket_ts)
 
     # Write one event to DB.
-    env_db = await store.record(
+    await store.record(
         "lifecycle", created_at=bucket_ts, payload={"event": "db"}
     )
     await store.close()
 
-    trace_dir = _agent_trace_dir(tmp_path, "agent-merge-all")
+    _agent_trace_dir(tmp_path, "agent-merge-all")
 
     # Manually add a JSONL fallback entry.
     jl_path = _bucket_jsonl_path(tmp_path, "agent-merge-all", bucket)
@@ -527,7 +523,7 @@ async def test_list_dedup_by_id_primary_wins(tmp_path):
     bucket = _bucket_key(bucket_ts)
     shared_id = "shared-event-id-xyz"
 
-    env_db = await store.record(
+    await store.record(
         "lifecycle",
         id=shared_id,
         created_at=bucket_ts,
@@ -582,23 +578,20 @@ async def test_list_does_not_leak_connections_or_threads(tmp_path):
         conn.commit()
         conn.close()
 
-    before_threads = threading.active_count()
+    before_threads = set(threading.enumerate())
     before_conns = len(store._connections)
 
     await store.list()
-    after_first_threads = threading.active_count()
-    after_first_conns = len(store._connections)
 
     await store.list()
-    after_second_threads = threading.active_count()
+    # asyncio's own worker pool may grow at any time and is no leak of the store.
+    left = [t for t in threading.enumerate() if t not in before_threads and not t.name.startswith("asyncio_")]
     after_second_conns = len(store._connections)
 
     assert after_second_conns == before_conns, (
         f"open connections leaked: {after_second_conns} (before {before_conns})"
     )
-    assert after_second_threads <= before_threads + 1, (
-        f"threads leaked: {after_second_threads} (before {before_threads})"
-    )
+    assert len(left) <= 1, f"threads leaked: {left}"
 
     await store.close()
 
@@ -908,7 +901,7 @@ async def test_import_envelopes_sealed_bucket_new_envelope_raises_valueerror(tmp
 
     # Also create a current bucket with some data
     current_ts = now
-    current_bucket = _bucket_key(current_ts)
+    _bucket_key(current_ts)
     current_envelopes = [
         _envelope(id=f"curr-{i}", created_at=current_ts + i, kind="tool_result",
                   payload={"tool": "shell", "result": f"curr-{i}"})
@@ -981,7 +974,7 @@ async def test_import_envelopes_sealed_bucket_works_near_hour_boundary(tmp_path,
     try:
         # Current bucket (also hour-anchored)
         current_ts = _hour_anchor(now)
-        current_bucket = _bucket_key(current_ts)
+        _bucket_key(current_ts)
         current_envelopes = [
             _envelope(id=f"curr-{i}", created_at=current_ts + i, kind="tool_result",
                       payload={"tool": "shell", "result": f"curr-{i}"})
