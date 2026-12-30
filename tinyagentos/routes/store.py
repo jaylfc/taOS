@@ -20,6 +20,7 @@ from tinyagentos.catalog.resolver import (
 from tinyagentos.installers.base import get_installer
 from tinyagentos.installers.packaged import installer_kwargs, installer_kwargs_for_uninstall, register_store_plugin_with_rollback, uninstall_method
 from tinyagentos.routes.store_install import forget_install_location, get_device_capability
+from tinyagentos.store_rows import retired_rows, slim_variants
 from tinyagentos.store_popularity import (
     parse_repo,
     popularity_for_homepage_cached,
@@ -242,36 +243,6 @@ async def list_catalog(request: Request, type: str | None = None):
     registry = request.app.state.registry
     installation = getattr(request.app.state, "installation_state", None)
     apps = registry.list_available(type_filter=type)
-    def _slim_variants(manifest_app) -> list[dict]:
-        """Return id/name/size/backend for each variant. Models with
-        multiple variants need this so the Store can render a chooser
-        instead of forcing the resolver's auto-pick. ``backend`` is the
-        list of backend ids the variant declares under
-        ``requires.backends`` — the Store's BackendPillBar uses it to
-        derive which backend filters apply to which model."""
-        if manifest_app.type != "model":
-            return []
-        out: list[dict] = []
-        for v in (manifest_app.variants or []):
-            if not isinstance(v, dict):
-                continue
-            vid = v.get("id")
-            if not vid:
-                continue
-            backend_ids: list[str] = []
-            for b in (v.get("requires", {}) or {}).get("backends", []) or []:
-                if isinstance(b, dict) and b.get("id"):
-                    backend_ids.append(b["id"])
-                elif isinstance(b, str):
-                    backend_ids.append(b)
-            out.append({
-                "id": vid,
-                "name": v.get("name") or vid,
-                "size_mb": v.get("size_mb") or 0,
-                "backend": backend_ids,
-            })
-        return out
-
     def _installed_flag(app_id: str) -> bool:
         # Match _build_app_items semantics: stale entries should NOT
         # count as installed for the user-facing flag, otherwise the
@@ -296,7 +267,7 @@ async def list_catalog(request: Request, type: str | None = None):
             "install_method": (a.install.get("method") or a.install.get("backend") or "") if isinstance(a.install, dict) else "",
             "installed": installed,
             "state": (installation.state(a.id) if installation else ("installed" if registry.is_installed(a.id) else "not_installed")),
-            "variants": _slim_variants(a),
+            "variants": slim_variants(a),
             # Popularity (telemetry-ready). repo + stars are flattened for the
             # existing Store frontend; popularity carries the full shape so #15
             # can fill installs without a breaking change.
@@ -310,7 +281,7 @@ async def list_catalog(request: Request, type: str | None = None):
             **_update_fields(a, installed, installed_versions.get(a.id)),
         }
 
-    return [_entry(a) for a in apps]
+    return [_entry(a) for a in apps] + retired_rows(request, type)
 
 
 @router.get("/api/store/popularity")
@@ -566,7 +537,10 @@ async def uninstall_app(request: Request, body: UninstallRequest):
     except ValueError:
         pass  # best effort uninstall
     else:
-        await installer.uninstall(body.app_id)
+        removed = await installer.uninstall(body.app_id)
+        if isinstance(removed, dict) and removed.get("still_running"):
+            # Its folder and row stay, so removing it can be tried again.
+            return JSONResponse({"error": removed["error"]}, status_code=502)
         # Script-installed services (e.g. llama-cpp) can declare an uninstall
         # script in manifest.install.uninstall. Run it to tear down the service
         # (systemd unit / OpenRC init script / launchd plist) instead of only

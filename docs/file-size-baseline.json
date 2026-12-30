@@ -387,7 +387,7 @@
   "tinyagentos/routes/settings.py": 2170,
   "tinyagentos/routes/shortcut_proxy.py": 744,
   "tinyagentos/routes/skill_exec.py": 833,
-  "tinyagentos/routes/store.py": 646,
+  "tinyagentos/routes/store.py": 620,
   "tinyagentos/routes/store_install.py": 1326,
   "tinyagentos/routes/system.py": 600,
   "tinyagentos/routes/system_logs.py": 502,

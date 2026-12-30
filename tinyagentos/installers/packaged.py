@@ -111,7 +111,9 @@ async def register_store_plugin_with_rollback(request, manifest, result, install
     if not reg_err:
         return None
     try:
-        await installer.uninstall(manifest.id)
+        undone = await installer.uninstall(manifest.id)
+        if isinstance(undone, dict) and undone.get("success") is False:
+            logger.warning("rollback failed for %s: %s", manifest.id, undone.get("error"))
     except Exception:  # noqa: BLE001
         logger.warning("rollback failed for %s", manifest.id, exc_info=True)
     return JSONResponse({"error": reg_err}, status_code=500)

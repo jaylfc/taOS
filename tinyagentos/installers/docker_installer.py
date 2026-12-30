@@ -462,34 +462,34 @@ class DockerInstaller(AppInstaller):
             result["host_port"] = host_port
         return result
 
+    async def _compose(self, app_id: str, *args: str) -> tuple[int, str]:
+        path = self._compose_path(app_id)
+        try:
+            return await run_cmd(["docker", "compose", "-f", str(path), *args], cwd=str(path.parent))
+        except OSError as exc:  # no docker on this machine
+            return -1, str(exc)
+
     async def uninstall(self, app_id: str) -> dict:
-        compose_path = self._compose_path(app_id)
-        if compose_path.exists():
-            await run_cmd(
-                ["docker", "compose", "-f", str(compose_path), "down", "-v"],
-                cwd=str(compose_path.parent),
-            )
+        if self._compose_path(app_id).exists():
+            code, output = await self._compose(app_id, "down", "-v")
+            if code != 0:
+                # The compose file is what stops it, so the folder stays.
+                logger.warning("could not stop %s: %s", app_id, output)
+                error = f"{app_id} could not be stopped, so it was not removed. Try again."
+                return {"success": False, "still_running": True, "error": error}
         app_dir = self.apps_dir / app_id
         if app_dir.exists():
             shutil.rmtree(app_dir)
         return {"success": True}
 
     async def start(self, app_id: str) -> dict:
-        compose_path = self._compose_path(app_id)
-        if not compose_path.exists():
-            return {"success": False, "error": "docker-compose.yaml not found"}
-        code, output = await run_cmd(
-            ["docker", "compose", "-f", str(compose_path), "up", "-d"],
-            cwd=str(compose_path.parent),
-        )
-        return {"success": code == 0, "output": output}
+        return await self._switch(app_id, "up", "-d")
 
     async def stop(self, app_id: str) -> dict:
-        compose_path = self._compose_path(app_id)
-        if not compose_path.exists():
+        return await self._switch(app_id, "down")
+
+    async def _switch(self, app_id: str, *args: str) -> dict:
+        if not self._compose_path(app_id).exists():
             return {"success": False, "error": "docker-compose.yaml not found"}
-        code, output = await run_cmd(
-            ["docker", "compose", "-f", str(compose_path), "down"],
-            cwd=str(compose_path.parent),
-        )
+        code, output = await self._compose(app_id, *args)
         return {"success": code == 0, "output": output}
