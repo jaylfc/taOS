@@ -6,6 +6,8 @@ import { issueId, issueUrl, repoId, repoUrl, type SaveState, type SidebarSection
 
 type NotifFilter = "all" | "issues" | "prs";
 
+export const SEARCH_LIMIT = "Search looks only in the loaded repos. Clear it to load more.";
+
 export function SourceNav({ active, unread, onPick }: { active: SidebarSection; unread: number; onPick: (s: SidebarSection) => void }) {
   return (
     <nav aria-label="Sources" className="flex flex-col gap-0.5">
@@ -26,11 +28,11 @@ export function NotifFilters({ filter, onFilter }: { filter: NotifFilter; onFilt
   );
 }
 
-export function AuthNote({ onOpenSecrets }: { onOpenSecrets: () => void }) {
+export function AuthNote({ onOpenSecrets, onCheckAgain }: { onOpenSecrets: () => void; onCheckAgain: () => void }) {
   return (
     <div className="rounded-[16px] bg-shell-bg-deep p-3 text-[13px] text-shell-text-secondary" role="status">
       <p className="m-0">Connect GitHub for starred repos and notifications.</p>
-      <div className="mt-2"><PillButton onClick={onOpenSecrets}>Open Secrets</PillButton></div>
+      <div className="mt-2 flex flex-wrap gap-2"><PillButton onClick={onOpenSecrets}>Open Secrets</PillButton><PillButton onClick={onCheckAgain}>Check again</PillButton></div>
     </div>
   );
 }
@@ -102,7 +104,7 @@ export function ListPane(props: {
       <SourceNav active={section} unread={unread} onPick={onSection} />
       {section === "notifications" && <NotifFilters filter={notifFilter} onFilter={onNotifFilter} />}
       {authError && <div className="mt-auto flex flex-col items-start gap-2 rounded-[16px] bg-shell-bg-deep p-3 text-[13px] text-shell-text" role="alert"><p className="m-0">{authError}</p><PillButton onClick={onRetryAuth}>Try again</PillButton></div>}
-      {authKnown && !authenticated && !authError && <div className="mt-auto"><AuthNote onOpenSecrets={onOpenSecrets} /></div>}
+      {authKnown && !authenticated && !authError && <div className="mt-auto"><AuthNote onOpenSecrets={onOpenSecrets} onCheckAgain={onRetryAuth} /></div>}
     </SideList>
   );
 }
@@ -113,18 +115,19 @@ export function MobileListPane(props: {
   notifFilter: NotifFilter; onNotifFilter: (v: NotifFilter) => void; hasMore: boolean;
   list: React.ReactNode;
 }) {
-  const { search, onSearch, section, unread, onSection, authenticated, authKnown, authError, onRetryAuth, onOpenSecrets, notifFilter, onNotifFilter, list } = props;
+  const { search, onSearch, section, unread, onSection, authenticated, authKnown, authError, onRetryAuth, onOpenSecrets, notifFilter, onNotifFilter, hasMore, list } = props;
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-shell-bg">
       <div className="flex items-center gap-2 px-4 py-3"><Github size={16} className="text-accent" aria-hidden="true" /><h1 className="m-0 text-sm font-semibold text-shell-text">GitHub</h1></div>
       <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">
         {authError && <div className="mb-3 flex flex-col items-start gap-2 rounded-[16px] bg-shell-bg-deep p-3 text-[13px] text-shell-text" role="alert"><p className="m-0">{authError}</p><PillButton onClick={onRetryAuth}>Try again</PillButton></div>}
-        {authKnown && !authenticated && !authError && <div className="mb-3"><AuthNote onOpenSecrets={onOpenSecrets} /></div>}
+        {authKnown && !authenticated && !authError && <div className="mb-3"><AuthNote onOpenSecrets={onOpenSecrets} onCheckAgain={onRetryAuth} /></div>}
         <div className="mb-3"><SearchField value={search} onChange={onSearch} label="Search GitHub content" placeholder="Search" /></div>
         <p className="m-0 mb-1 px-1 text-[13px] font-medium text-shell-text/70">Sources</p>
         <div className="mb-3"><SourceNav active={section} unread={unread} onPick={onSection} /></div>
         {section === "notifications" && <NotifFilters filter={notifFilter} onFilter={onNotifFilter} />}
         <p className="m-0 mb-1 mt-3 px-1 text-[13px] font-medium text-shell-text/70">{SECTION_TITLE[section]}</p>
+        {section === "starred" && hasMore && <p className="m-0 mb-1 px-1 text-[12px] text-shell-text-secondary">{SEARCH_LIMIT}</p>}
         {list}
       </div>
     </div>

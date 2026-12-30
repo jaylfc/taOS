@@ -166,7 +166,9 @@ describe("GitHubApp", () => {
     expect(await screen.findByRole("heading", { name: /hello-world/ })).toBeInTheDocument();
 
     fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Open octocat/hello-world" })).toBeInTheDocument());
+    // The row stays on screen beside the page, so only the page itself proves it closed.
+    expect(await screen.findByText("Select an item to view details")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /hello-world/ })).not.toBeInTheDocument();
   });
 
   it("activates a repo row with Enter on a real button", async () => {
@@ -283,16 +285,64 @@ describe("GitHubApp", () => {
     expect(screen.getByRole("button", { name: "Pull requests" })).toBeInTheDocument();
   });
 
+  it("leaves releases and checks out of the Issues choice", async () => {
+    const release = { ...ISSUE, number: 0, title: "Version 2 is out", id: "9" };
+    gh.fetchNotifications.mockResolvedValue({ notifications: [ISSUE, release], unread_count: 2 });
+    render(<GitHubApp windowId="w1" />);
+    fireEvent.click(await screen.findByRole("button", { name: /Notifications/ }));
+    expect(await screen.findByText("Version 2 is out")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Issues" }));
+    await waitFor(() => expect(screen.queryByText("Version 2 is out")).not.toBeInTheDocument());
+    expect(screen.getByText(ISSUE.title)).toBeInTheDocument();
+  });
+
+  it("asks GitHub again when a source is picked", async () => {
+    render(<GitHubApp windowId="w1" />);
+    await screen.findByText("hello-world");
+    gh.fetchNotifications.mockResolvedValue({ notifications: [{ ...ISSUE, title: "Just came in" }], unread_count: 1 });
+    fireEvent.click(screen.getByRole("button", { name: /Notifications/ }));
+    expect(await screen.findByText("Just came in")).toBeInTheDocument();
+  });
+
+  it("finds a connection made in Secrets with Check again", async () => {
+    gh.readAuthStatus.mockResolvedValueOnce({ authenticated: false });
+    render(<GitHubApp windowId="w1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Check again" }));
+    expect(await screen.findByText("hello-world")).toBeInTheDocument();
+  });
+
+  it("never calls an issue empty while it loads or after a failure", async () => {
+    gh.fetchNotifications.mockResolvedValue({ notifications: [{ ...ISSUE, body: "", comments: [] }], unread_count: 1 });
+    let fail!: (e: Error) => void;
+    gh.fetchIssue.mockReturnValue(new Promise((_r, reject) => { fail = reject; }));
+    render(<GitHubApp windowId="w1" />);
+    fireEvent.click(await screen.findByRole("button", { name: /Notifications/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Open issue: Fix the thing/ }));
+    expect(await screen.findByText("Loading…")).toBeInTheDocument();
+    expect(screen.queryByText("No description or comments.")).not.toBeInTheDocument();
+    fail(new Error("offline"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load issue details.");
+    expect(screen.queryByText("No description or comments.")).not.toBeInTheDocument();
+  });
+
+  it("says on a phone that search covers only the loaded repos", async () => {
+    setMobile();
+    gh.fetchStarred.mockResolvedValue({ repos: [REPO], total: 1, page: 1, has_more: true });
+    render(<GitHubApp windowId="w1" />);
+    expect(await screen.findByText(/Search looks only in the loaded repos/)).toBeInTheDocument();
+  });
+
   it("ignores a late repo detail answer after opening another repo", async () => {
     const other = { ...REPO, name: "other-repo", description: "Other" };
     gh.fetchStarred.mockResolvedValue({ repos: [REPO, other], total: 2 });
     let resolveFirst!: (v: typeof REPO) => void;
+    let resolveReleases!: (v: typeof RELEASE[]) => void;
     gh.fetchRepo.mockImplementation((_owner: string, name: string) => {
       if (name === "hello-world") return new Promise((r) => { resolveFirst = r; });
       return Promise.resolve({ ...other, readme_content: "# Other" });
     });
     gh.fetchReleases.mockImplementation((_owner: string, name: string) => {
-      if (name === "hello-world") return new Promise(() => {});
+      if (name === "hello-world") return new Promise((r) => { resolveReleases = r; });
       return Promise.resolve([]);
     });
     render(<GitHubApp windowId="w1" />);
@@ -301,10 +351,11 @@ describe("GitHubApp", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Open octocat/other-repo" }));
     expect(await screen.findByRole("heading", { name: /other-repo/ })).toBeInTheDocument();
 
+    resolveReleases([RELEASE]);
     resolveFirst({ ...REPO, readme_content: "# Late hello" });
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.getByRole("heading", { name: /other-repo/ })).toBeInTheDocument();
-    expect(screen.queryByText("Late hello")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Late hello/)).not.toBeInTheDocument();
   });
 
   it("ignores a late issue detail answer after opening another issue", async () => {

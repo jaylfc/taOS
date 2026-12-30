@@ -91,7 +91,7 @@ export function RepoDetail({
   );
 }
 
-export function IssueDetail({ issue, loading, onBack, onSave, saving, saved, showBack }: { issue: GitHubIssue; loading: boolean; onBack: () => void; onSave: () => void; saving: boolean; saved: boolean; showBack: boolean; }) {
+export function IssueDetail({ issue, loading, failed, onBack, onSave, saving, saved, showBack }: { issue: GitHubIssue; loading: boolean; failed: boolean; onBack: () => void; onSave: () => void; saving: boolean; saved: boolean; showBack: boolean; }) {
   const [tab, setTab] = useState("discussion");
   const url = issueUrl(issue);
   const icon = issue.is_pull_request ? <GitPullRequest size={16} aria-hidden="true" className="text-accent" /> : <CircleDot size={16} aria-hidden="true" className="text-accent" />;
@@ -116,7 +116,7 @@ export function IssueDetail({ issue, loading, onBack, onSave, saving, saved, sho
                   <p className="m-0 text-[13px] font-medium text-shell-text/70">{issue.comments.length} comment{issue.comments.length !== 1 ? "s" : ""}</p>
                   {issue.comments.map((c, i) => <CommentNode key={c.id != null ? String(c.id) : `${c.author}-${c.created_at}-${i}`} author={c.author} body={c.body} createdAt={c.created_at} reactions={c.reactions} depth={0} />)}
                 </div>
-              ) : !issue.body ? <p className="m-0 text-sm text-shell-text-secondary">No description or comments.</p> : null}
+              ) : !issue.body && !failed ? <p className="m-0 text-sm text-shell-text-secondary">{loading ? "Loading…" : "No description or comments."}</p> : null}
             </div>
           )}
           {tab === "metadata" && (

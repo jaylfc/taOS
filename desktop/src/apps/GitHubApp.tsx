@@ -5,7 +5,7 @@ import { PillButton, RoundButton, useCompact } from "@/components/look";
 import * as gh from "@/lib/github";
 import type { GitHubAuthStatus, GitHubIssue, GitHubRelease, GitHubRepo } from "@/lib/github";
 import { IssueDetail, ReleaseDetail, RepoDetail } from "./github/GitHubDetail";
-import { ItemsList, ListPane, MobileListPane } from "./github/GitHubList";
+import { ItemsList, ListPane, MobileListPane, SEARCH_LIMIT } from "./github/GitHubList";
 import { SECTION_TITLE, useEscapeBack } from "./github/GitHubRows";
 import { issueId, issueUrl, repoId, repoUrl, type DetailTarget, type SaveState, type SidebarSection } from "./github/shared";
 
@@ -122,6 +122,13 @@ export function GitHubApp({ windowId: _windowId }: { windowId: string }) {
   }, [authStatus?.authenticated, loadNotifications, loadStarred]);
   useEffect(() => { setDetail(null); setSearch(""); setDetailError(null); }, [activeSection]);
 
+  // Picking a source, also the open one, asks GitHub again; the list on screen stays until the answer.
+  const pickSection = useCallback((section: SidebarSection) => {
+    setActiveSection(section);
+    if (authStatus?.authenticated !== true) return;
+    void (section === "notifications" ? loadNotifications() : loadStarred());
+  }, [authStatus?.authenticated, loadNotifications, loadStarred]);
+
   const goBack = useCallback(() => {
     detailReq.current += 1;
     setDetail((current) => {
@@ -189,7 +196,8 @@ export function GitHubApp({ windowId: _windowId }: { windowId: string }) {
     if (activeSection === "notifications") {
       return notifications.filter((n) => {
         if (notifFilter === "prs" && !n.is_pull_request) return false;
-        if (notifFilter === "issues" && n.is_pull_request) return false;
+        // A release, a discussion or a check has no number: it is not an issue.
+        if (notifFilter === "issues" && (n.is_pull_request || n.number <= 0)) return false;
         if (!q) return true;
         return n.title.toLowerCase().includes(q) || n.repo.toLowerCase().includes(q);
       });
@@ -211,7 +219,7 @@ export function GitHubApp({ windowId: _windowId }: { windowId: string }) {
   const detailSaveId = detail?.type === "repo" && detail.repo ? repoId(detail.repo) : detail?.type === "issue" && detail.issue ? issueId(detail.issue) : detail?.type === "release" && detail.release ? releaseId(detail.release as GitHubRelease & { repo?: string }) : null;
   const detailSave = detailSaveId && saveState?.id === detailSaveId ? saveState : null;
   const detailTitle = detail?.type === "repo" && detail.repo ? `${detail.repo.owner}/${detail.repo.name}` : detail?.type === "issue" && detail.issue ? detail.issue.title : detail?.type === "release" && detail.release ? detail.release.tag : "";
-  const loading = activeSection === "notifications" ? loadingNotifications : loadingStarred;
+  const loading = activeSection === "notifications" ? loadingNotifications && notifications.length === 0 : loadingStarred && starredRepos.length === 0;
   const loadError = activeSection === "notifications" ? notificationsError : starredError;
   const retry = activeSection === "notifications" ? loadNotifications : loadStarred;
   const notConnected = authStatus !== null && authStatus.authenticated !== true;
@@ -226,7 +234,7 @@ export function GitHubApp({ windowId: _windowId }: { windowId: string }) {
   );
 
   const listPane = (
-    <ListPane search={search} onSearch={setSearch} section={activeSection} unread={unreadCount} onSection={setActiveSection}
+    <ListPane search={search} onSearch={setSearch} section={activeSection} unread={unreadCount} onSection={pickSection}
       authenticated={authStatus?.authenticated === true} authKnown={authKnown} authError={authError} onRetryAuth={() => void loadAuth()} onOpenSecrets={openSecrets}
       notifFilter={notifFilter} onNotifFilter={setNotifFilter} hasMore={starredHasMore} />
   );
@@ -237,7 +245,7 @@ export function GitHubApp({ windowId: _windowId }: { windowId: string }) {
         <h2 className="m-0 min-w-0 flex-1 truncate text-lg font-bold text-shell-text">{SECTION_TITLE[activeSection]}</h2>
         <span className="shrink-0 text-[13px] text-shell-text-secondary">{(activeItems as unknown[]).length}</span>
       </div>
-      {activeSection === "starred" && starredHasMore && <p className="m-0 px-4 pt-1 text-[12px] text-shell-text-secondary max-md:px-3">Search looks only in the loaded repos.</p>}
+      {activeSection === "starred" && starredHasMore && <p className="m-0 px-4 pt-1 text-[12px] text-shell-text-secondary max-md:px-3">{SEARCH_LIMIT}</p>}
       {listBody}
     </main>
   );
@@ -246,11 +254,11 @@ export function GitHubApp({ windowId: _windowId }: { windowId: string }) {
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
       {detailError && <div className="mx-4 mt-3 flex flex-col items-start gap-2 rounded-[16px] bg-shell-bg-deep p-3 text-sm text-shell-text max-md:mx-3" role="alert"><p className="m-0">{detailError}</p>{detail.type === "repo" && detail.repo && <PillButton onClick={() => void openRepoDetail(detail.repo!)}>Try again</PillButton>}{detail.type === "issue" && detail.issue && <PillButton onClick={() => void openIssueDetail(detail.issue!)}>Try again</PillButton>}</div>}
       {detailSave?.status === "error" && <div className="mx-4 mt-3 rounded-[16px] bg-shell-bg-deep p-3 text-sm text-shell-text max-md:mx-3" role="alert">Could not save to Library. Try again.</div>}
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {detail.type === "repo" && detail.repo ? (
           <RepoDetail key={repoId(detail.repo)} repo={detail.repo} releases={detailReleases} loading={detailLoading} onBack={goBack} onSave={() => void handleSaveToLibrary(repoUrl(detail.repo!), repoId(detail.repo!), detailTitle)} saving={detailSave?.status === "saving"} saved={detailSave?.status === "saved"} showBack={!compact} onOpenRelease={(r) => openReleaseDetail(r, detail.repo!)} />
         ) : detail.type === "issue" && detail.issue ? (
-          <IssueDetail key={issueId(detail.issue)} issue={detail.issue} loading={detailLoading} onBack={goBack} onSave={() => void handleSaveToLibrary(issueUrl(detail.issue!), issueId(detail.issue!), detailTitle)} saving={detailSave?.status === "saving"} saved={detailSave?.status === "saved"} showBack={!compact} />
+          <IssueDetail key={issueId(detail.issue)} issue={detail.issue} loading={detailLoading} failed={detailError !== null} onBack={goBack} onSave={() => void handleSaveToLibrary(issueUrl(detail.issue!), issueId(detail.issue!), detailTitle)} saving={detailSave?.status === "saving"} saved={detailSave?.status === "saved"} showBack={!compact} />
         ) : detail.type === "release" && detail.release ? (
           <ReleaseDetail release={detail.release as GitHubRelease & { repo?: string }} onBack={goBack} onSave={() => void handleSaveToLibrary(releaseUrl(detail.release as GitHubRelease & { repo?: string }), releaseId(detail.release as GitHubRelease & { repo?: string }), detailTitle)} saving={detailSave?.status === "saving"} saved={detailSave?.status === "saved"} showBack={!compact} />
         ) : null}
@@ -259,7 +267,7 @@ export function GitHubApp({ windowId: _windowId }: { windowId: string }) {
   ) : (!compact ? <div className="flex flex-1 items-center justify-center p-6 text-sm text-shell-text-secondary">Select an item to view details</div> : null);
 
   const mobileList = (
-    <MobileListPane search={search} onSearch={setSearch} section={activeSection} unread={unreadCount} onSection={setActiveSection}
+    <MobileListPane search={search} onSearch={setSearch} section={activeSection} unread={unreadCount} onSection={pickSection}
       authenticated={authStatus?.authenticated === true} authKnown={authKnown} authError={authError} onRetryAuth={() => void loadAuth()} onOpenSecrets={openSecrets}
       notifFilter={notifFilter} onNotifFilter={setNotifFilter} hasMore={starredHasMore} list={listBody} />
   );
@@ -273,12 +281,12 @@ export function GitHubApp({ windowId: _windowId }: { windowId: string }) {
               <RoundButton icon={ChevronLeft} label="Back to GitHub" onClick={goBack} />
               <p className="m-0 min-w-0 flex-1 truncate text-sm font-semibold text-shell-text">{detailTitle || "GitHub"}</p>
             </div>
-            <div className="min-h-0 flex-1 overflow-hidden">{detailPane}</div>
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{detailPane}</div>
           </div>
         ) : mobileList
       ) : (
         <MobileSplitView selectedId={selectedId} onBack={goBack} listTitle="GitHub" detailTitle={detailTitle} listWidth={560}
-          list={<div className="flex h-full min-h-0 overflow-hidden">{listPane}<div className="min-h-0 min-w-0 flex-1 overflow-hidden border-l border-shell-border">{mainList}</div></div>}
+          list={<div className="flex h-full min-h-0 overflow-hidden">{listPane}<div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-l border-shell-border">{mainList}</div></div>}
           detail={detailPane}
         />
       )}
