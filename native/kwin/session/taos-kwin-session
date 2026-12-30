@@ -219,7 +219,13 @@ XDG_SESSION_DESKTOP=taos-kwin
 XDG_SESSION_TYPE=wayland
 MOZ_ENABLE_WAYLAND=1
 QT_QPA_PLATFORM=wayland
-XDG_DATA_DIRS=$PREFIX/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
+XDG_DATA_DIRS=${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
+# Apps from Flathub put their icons and launcher entries here, the person's own first. Named even while the folders do
+# not exist: the first app may be installed while this session runs.
+for dir in /var/lib/flatpak/exports/share "${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/exports/share"; do
+    case ":$XDG_DATA_DIRS:" in *":$dir:"*) ;; *) XDG_DATA_DIRS=$dir:$XDG_DATA_DIRS ;; esac
+done
+XDG_DATA_DIRS=$PREFIX/share:$XDG_DATA_DIRS
 # menus/applications.menu: without it the KDE service cache lists no apps, so KWin cannot see that
 # Spectacle may take screenshots (X-KDE-DBUS-Restricted-Interfaces) and refuses the Print key.
 XDG_CONFIG_DIRS=$PREFIX/etc/xdg:${XDG_CONFIG_DIRS:-/etc/xdg}
