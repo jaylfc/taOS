@@ -15,7 +15,7 @@ Access the kanban board for a project. Granting `project_tasks` also makes the a
 - `POST /api/projects/{pid}/tasks/{id}/claim` — claim a task (LEAD-only)
 - `POST /api/projects/{pid}/tasks/{id}/release` — release a claimed task
 - `POST /api/projects/{pid}/tasks/{id}/close` — close a task
-- `POST /api/projects/{pid}/tasks/{id}/reopen` — reopen a closed task
+- `POST /api/projects/{pid}/tasks/{id}/reopen` -- reopen a closed task (same rights as close)
 - `GET /api/projects/tasks/{id}/context` — get task context
 
 ### PATCH body semantics
@@ -143,9 +143,9 @@ The following override values are **NOT advertised over HTTP** (omitted with a w
 - Public hostnames (e.g. `controller.example.com`, `api.mycompany.com`)
 - Any hostname not matching the trusted suffixes above
 
-When the override is a full URL (e.g. `http://192.168.1.5:6969`), the scheme and port are used as-is, and the LAN IP enumeration deduplicates against the parsed hostname to avoid advertising the same address twice.
+A full URL (e.g. `http://192.168.1.5:6969`) keeps its scheme and port and is advertised once.
 
-**Relay endpoint** (`TAOS_CONTROLLER_RELAY_URL`): Must be `https://` only. HTTP relay URLs are omitted with a warning, even for private addresses.
+**Relay endpoint** (`TAOS_CONTROLLER_RELAY_URL`): `https://` only; anything else is omitted with a warning.
 
 ---
 
@@ -241,19 +241,21 @@ When the override is a full URL (e.g. `http://192.168.1.5:6969`), the scheme and
 - Optional `?validate_only=true` to check without saving
 - Answers `400` with `details` when validation fails
 
+### POST /api/backup
+
+- Downloads a tar.gz of the settings (secrets as `[REDACTED]`), installed apps, hardware and app catalogue
+
 ### POST /api/restore
 
 - Multipart `file`, restores a backup tarball into the data dir
-- **The path is `/api/restore`, NOT `/api/settings/restore`**, even though the handler sits in `routes/settings.py` beside the `/api/settings/*` routes
-- Upload capped at 64 MB, refused with `413` while the body is still arriving (`tinyagentos/middleware/upload_body_limit.py`, since FastAPI spools a multipart file before the handler runs); the tarball goes through `tinyagentos/safe_archive.py`, so over the shared bomb caps (256 MB declared uncompressed, 64 MB per member, 10000 members) or carrying a member the path-safe tar filter rejects, the restore answers `400` and writes nothing
+- `[REDACTED]` is filled from this machine only when the entry's name and address are unchanged; the rest is in `secrets_to_reenter`, `entries_to_check` and `message`
+- **NOT `/api/settings/restore`**
+- Over 64 MB: `413`. Over 256 MB unpacked, 64 MB per member or 10000 members, or an unsafe path: `400`, nothing written (`tinyagentos/safe_archive.py`)
 
 ## Important: both write paths REBUILD `AppConfig` field by field
 
-- A field missing from either rebuild is silently dropped on the next save, wiping whatever the user had set
-- Has happened twice already: `archive`, `archived_agents` and `github_app_id` (#2375) and `lora_ingest_proxy_url` (#2374)
-- Adding a field to `AppConfig` means adding it at BOTH sites in this module
-- `test_save_config_preserves_all_to_dict_keys` compares the whole `to_dict()` key set against what survives a round trip and fails if one is forgotten
-- Never fix such a leak by removing the field from `to_dict()`: `save_config()` serialises from there, so that makes the setting unpersistable
+- A field missing from either rebuild is dropped on the next save, and the user's setting is gone (#2375, #2374): add a new `AppConfig` field at BOTH sites in this module
+- Never fix such a leak by removing the field from `to_dict()`: `save_config()` writes from there. `test_save_config_preserves_all_to_dict_keys` guards it
 
 ---
 
@@ -344,6 +346,7 @@ When the override is a full URL (e.g. `http://192.168.1.5:6969`), the scheme and
 
 - Body: `{resource_type, resource_id, to_username, permission}`
 - Shares a resource with another user by username (resolved via AuthManager); self-share is `400`
+- `agent` or `project` only; by its owner or an administrator, never an agent token (`403`)
 - Duplicate shares (same owner, resource, target, permission) are idempotent
 
 ### GET /api/shares?direction=out|in
@@ -352,7 +355,7 @@ When the override is a full URL (e.g. `http://192.168.1.5:6969`), the scheme and
 
 ### POST /api/shares/{id}/accept
 
-- Accept a pending share (target user only); afterwards `user_can_access()` returns True for that resource
+- Accept a pending share (target user only); it holds while the sender still owns the resource or is an administrator, else `403`
 
 ### POST /api/shares/{id}/deny
 
@@ -451,3 +454,15 @@ Publishes a `decision.note` event on the owner's `user:<id>` channel so open sur
 - Rate limit: 10 posts per 10 minutes per canonical_id. Exceeding returns 429 `{"error": "rate_limited", "retry_after": N}`.
 - Delivery through `store.add`: SSE and web-push fire.
 - Human path unchanged: `_require_admin` gate, any valid level, source from body.
+
+---
+
+## Shared folders
+
+A folder belongs to the person who made it. No rights on it answers `404`.
+
+- `GET /api/shared-folders?agent_name=` and `GET /api/shared-folders/{name}/files` -- with access
+- `POST /api/shared-folders/{name}/upload` -- with `readwrite` access
+- `POST /api/shared-folders` (`{name, description?, agents?}`), `POST /api/shared-folders/{id}/access` (`{agent_name, permission}`) -- needs control of the folder and each agent
+- `DELETE /api/shared-folders/{id}[/access/{agent_name}]` -- owner or administrator
+- `PUT /api/shared-folders/{id}/owner` (`{username}`) -- administrators, for folders without an owner

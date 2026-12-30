@@ -74,8 +74,8 @@ class TestDockerComposeMultiPort:
             {"image": "example/image:latest", "requires": {"ports": [8080, 9090, 7070]}},
         )
         mappings = compose["services"]["multi-port-compose-app"]["ports"]
-        host_side = [int(m.split(":")[0]) for m in mappings]
-        container_side = [int(m.split(":")[1]) for m in mappings]
+        host_side = [int(m.split(":")[-2]) for m in mappings]
+        container_side = [int(m.split(":")[-1]) for m in mappings]
 
         assert container_side == [8080, 9090, 7070]
         assert len(set(host_side)) == 3
@@ -99,7 +99,7 @@ class TestDockerComposeMultiPort:
                 {"image": "example/image:latest", "requires": {"ports": [8080, 9090]}},
             )
             host_side = [
-                int(m.split(":")[0])
+                int(m.split(":")[-2])
                 for m in compose["services"][app_id]["ports"]
             ]
         assert first + 1 not in host_side
@@ -118,7 +118,7 @@ class TestDockerComposeMultiPort:
             },
         )
         mappings = compose["services"]["canonical-wins-app"]["ports"]
-        container_side = [int(m.split(":")[1]) for m in mappings]
+        container_side = [int(m.split(":")[-1]) for m in mappings]
         assert container_side == [8080, 9090]  # canonical value used
 
     def test_legacy_ports_alone_still_yields_mappings(self, tmp_path):
@@ -130,7 +130,7 @@ class TestDockerComposeMultiPort:
             {"image": "example/image:latest", "requires": {"ports": [8080, 9090]}},
         )
         mappings = compose["services"]["legacy-only-app"]["ports"]
-        container_side = [int(m.split(":")[1]) for m in mappings]
+        container_side = [int(m.split(":")[-1]) for m in mappings]
         assert container_side == [8080, 9090]
 
 

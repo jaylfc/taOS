@@ -82,8 +82,11 @@ class BaseStore:
 
     async def _init_sqlite(self) -> None:
         import aiosqlite
+
+        from tinyagentos.data_permissions import create_private
         from tinyagentos.db_migrations import apply_wal_pragmas_async, run_migrations_async
 
+        create_private(self.db_path)
         connect_kwargs = {"isolation_level": None} if self.AUTOCOMMIT else {}
         self._db = await aiosqlite.connect(str(self.db_path), **connect_kwargs)
         await apply_wal_pragmas_async(self._db)

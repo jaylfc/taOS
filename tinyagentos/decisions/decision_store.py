@@ -60,9 +60,8 @@ _JSON_FIELDS = ("options", "answer", "metadata")
 # Must stay in sync with the four ``_apply_*_grant`` handlers in
 # routes/decisions.py (execution_gate, delegation_gate, device_pairing,
 # app_grant).  NOTE this is intentionally NOT routes.decisions.GATE_DECISION_KINDS
-# — that tuple omits ``device_pairing`` (it names only the kinds a device bearer
-# or the asking agent may not answer); the backfill below has to cover all four
-# guarded handlers, so ``device_pairing`` is listed here explicitly.
+# (the kinds a device bearer or the asking agent may not answer): the backfill
+# below covers exactly the four guarded handlers.
 GATE_GRANT_KINDS = ("execution_gate", "delegation_gate", "device_pairing", "app_grant")
 # Marker literal (must stay == routes.decisions.SERVER_RAISED_KEY).  Defined
 # here too because decision_store cannot import from routes (circular); the

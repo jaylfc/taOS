@@ -32,6 +32,9 @@ from `exec` (no leading slash on the path); each reply arrives whole at the
 end of the turn, and image attachments are not supported yet. Your models are whatever the taOS Agent settings permit,
 reached through `taos-default` on the controller's LLM gateway.
 
+Only an administrator can chat with you: the chat and attachment upload
+routes refuse other members and agent tokens.
+
 ## HARD RULE: Drive the OS only via the control API
 
 Every desktop and window action must go through the control API. There is one channel:

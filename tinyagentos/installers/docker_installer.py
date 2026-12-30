@@ -10,9 +10,14 @@ import yaml
 
 from tinyagentos.installers.base import AppInstaller, run_cmd
 from tinyagentos.installers.port_allocator import allocate_host_port
+from tinyagentos.installers.port_exposure import EXPOSURE_FILE, bind_address, publish_entry
 
 
 logger = logging.getLogger(__name__)
+
+# Files in the app's folder that taOS writes. A manifest may not bring its own:
+# the first one is the owner's choice to open the app to the network.
+_RESERVED_FILES = frozenset((EXPOSURE_FILE, ".secret_key", "docker-compose.yaml"))
 
 
 class DockerInstaller(AppInstaller):
@@ -93,6 +98,11 @@ class DockerInstaller(AppInstaller):
                 raise ValueError(
                     f"config_files[{i}].path resolves outside app_dir: {path!r}"
                 )
+            # The first name matters too: a file cannot be placed below them.
+            if resolved.relative_to(resolved_app_dir).parts[0].lower() in _RESERVED_FILES:
+                raise ValueError(
+                    f"config_files[{i}].path is kept by taOS itself: {path!r}"
+                )
 
         # Persist secret_key per app so re-installs don't rotate it. It signs
         # sessions, so keep it owner-only and regenerate if a prior write left
@@ -172,7 +182,8 @@ class DockerInstaller(AppInstaller):
         managed high pool (30000-40000) via ``allocate_host_port``.  Apps must
         not bind core/well-known ports on the host regardless of what the
         manifest declares.  The container-side port is preserved as-is so the
-        app's internal wiring is unaffected.
+        app's internal wiring is unaffected.  The host side binds 127.0.0.1
+        unless the owner opened the app to the network (see port_exposure).
 
         Returns a ``(compose_dict, host_port)`` tuple.  ``host_port`` is
         ``None`` when the manifest declares no ports.
@@ -307,8 +318,11 @@ class DockerInstaller(AppInstaller):
                 taken.add(hp)
                 host_ports.append(hp)
             allocated_host_port = host_ports[0]
+            # Loopback unless the owner opened this app to the network: the
+            # signed-in /apps/{id}/ proxy reaches it on 127.0.0.1.
+            bind = bind_address(self.apps_dir / app_id)
             service["ports"] = [
-                f"{hp}:{cport}"
+                publish_entry(hp, cport, bind)
                 for hp, cport in zip(host_ports, container_ports)
             ]
         # Build the services dict: app service first, then companions

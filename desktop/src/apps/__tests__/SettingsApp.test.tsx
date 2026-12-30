@@ -23,6 +23,7 @@ function mockAuthStatus(isAdmin: boolean) {
     return Promise.resolve(new Response(null, { status: 404 }));
   });
 }
+import { BackupSection } from "@/apps/SettingsApp/BackupPanel";
 
 describe("SettingsApp admin-only sections", () => {
   afterEach(() => {
@@ -131,5 +132,12 @@ describe("DesktopDockSection wallpaper entry", () => {
     expect(
       screen.getByRole("group", { name: "Dock position" }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("BackupSection", () => {
+  it("says that a backup leaves keys and passwords out", () => {
+    render(<BackupSection />);
+    expect(screen.getByText(/Keys and passwords are left out: provider keys/)).toBeInTheDocument();
   });
 });

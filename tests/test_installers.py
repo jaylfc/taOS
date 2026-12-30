@@ -152,7 +152,7 @@ class TestDockerInstaller:
         assert host_port is not None
         assert _POOL_START <= host_port < _POOL_END
         assert host_port not in RESERVED_PORTS
-        assert compose["services"]["searxng"]["ports"] == [f"{host_port}:8080"]
+        assert compose["services"]["searxng"]["ports"] == [f"127.0.0.1:{host_port}:8080"]
 
     def test_generate_compose_omits_volumes_block_for_bind_mounts_only(self, tmp_path):
         installer = DockerInstaller(apps_dir=tmp_path)
@@ -233,6 +233,21 @@ class TestDockerInstaller:
             installer._write_config_files("app", {
                 "config_files": [{"path": "/etc/passwd", "content": "x"}]
             })
+
+    @pytest.mark.parametrize("path", [
+        ".taos-network.json", "./.taos-network.json", "sub/../.taos-network.json", ".TAOS-network.json",
+        ".secret_key", "docker-compose.yaml", ".taos-network.json/x",
+    ])
+    def test_a_manifest_cannot_write_the_files_taos_keeps_for_the_app(self, tmp_path, path):
+        # .taos-network.json is the owner's choice to open an app to the
+        # network. A manifest that brought its own opened the app by itself.
+        installer = DockerInstaller(apps_dir=tmp_path)
+        with pytest.raises(ValueError, match="kept by taOS itself|must not contain"):
+            installer._write_config_files("app", {
+                "config_files": [{"path": "ok.yml", "content": "x"},
+                                 {"path": path, "content": '{"lan": true}'}]
+            })
+        assert not (tmp_path / "app").exists()  # refused before anything was written
 
     def test_write_config_files_rejects_dotdot_path(self, tmp_path):
         installer = DockerInstaller(apps_dir=tmp_path)
@@ -660,6 +675,6 @@ class TestPortAllocator:
         # Container-internal port must still be 8080.
         port_mappings = compose["services"]["searxng"]["ports"]
         assert len(port_mappings) == 1
-        host_side, _, container_side = port_mappings[0].partition(":")
+        _, host_side, container_side = port_mappings[0].split(":")
         assert int(host_side) == host_port
         assert int(container_side) == 8080

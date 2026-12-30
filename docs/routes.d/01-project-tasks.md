@@ -16,7 +16,7 @@ Access the kanban board for a project. Granting `project_tasks` also makes the a
 - `POST /api/projects/{pid}/tasks/{id}/claim` — claim a task (LEAD-only)
 - `POST /api/projects/{pid}/tasks/{id}/release` — release a claimed task
 - `POST /api/projects/{pid}/tasks/{id}/close` — close a task
-- `POST /api/projects/{pid}/tasks/{id}/reopen` — reopen a closed task
+- `POST /api/projects/{pid}/tasks/{id}/reopen` -- reopen a closed task (same rights as close)
 - `GET /api/projects/tasks/{id}/context` — get task context
 
 ### PATCH body semantics

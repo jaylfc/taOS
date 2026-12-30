@@ -37,6 +37,19 @@ _APP_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 # (app.files.*). Survives an update.
 APP_FILES_DIR = "files"
 
+# A NEW public install takes lower case only, so two ids never share a folder on
+# a case-blind filesystem. Apps installed earlier keep their id.
+_NEW_APP_ID_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+
+
+def check_new_app_id(app_id: str) -> None:
+    """Raise PackageError for an id a new public install may not use."""
+    if ".." in app_id or not _NEW_APP_ID_RE.fullmatch(app_id):
+        raise PackageError(
+            f"invalid app id {app_id!r}: use up to 64 of a-z, 0-9, '.', '_' and '-', "
+            "starting with a letter or digit"
+        )
+
 # Zip-bomb defenses live in tinyagentos/safe_archive.py, shared with the theme
 # package and backup-restore extractors.
 
