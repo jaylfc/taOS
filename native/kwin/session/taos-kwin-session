@@ -138,7 +138,7 @@ inner)
     echo $$ >"$STATE/inner.pid"
     if [ "$TEST" != 1 ]; then
         # The portals and other D-Bus activated services start with this environment.
-        dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP \
+        dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP XDG_DATA_DIRS \
             || log "could not hand the session environment to D-Bus"
         # Portals left over from an earlier (sway) session hold that session's environment: let them start again on demand.
         systemctl --user stop xdg-desktop-portal.service xdg-desktop-portal-gtk.service xdg-desktop-portal-kde.service 2>/dev/null

@@ -167,6 +167,18 @@ private slots:
         QVERIFY(DockConfigFile::read(path, &back));
         QCOMPARE(DockConfigFile::getKey(back, QStringLiteral("limitsStyle")), QStringLiteral("rings"));
     }
+    void minimiseIntoIconBrokenValueDefaultsFalse() {
+        QTemporaryDir d;
+        const QString p = d.path() + QStringLiteral("/dock.json");
+        QFile f(p);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(R"({"minimiseIntoIcon":"yes","autohide":true})");
+        f.close();
+        DockConfig r;
+        QVERIFY(DockConfigFile::read(p, &r));
+        QVERIFY(!r.minimiseIntoIcon);
+        QVERIFY(r.autohide);
+    }
 };
 QTEST_MAIN(DockConfigTest)
 #include "test_dockconfig.moc"

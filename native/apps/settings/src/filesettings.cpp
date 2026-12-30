@@ -176,6 +176,7 @@ QString DockSettings::position() const
 int DockSettings::size() const { return DockValues::sizePx(DockValues::sizeToken(m_file.object().value(u"size"_s))); }
 bool DockSettings::attached() const { return boolKey(m_file.object(), u"attached"_s, false); }
 bool DockSettings::autohide() const { return boolKey(m_file.object(), u"autohide"_s, false); }
+bool DockSettings::minimiseIntoIcon() const { return boolKey(m_file.object(), u"minimiseIntoIcon"_s, false); }
 int DockSettings::magnify() const { return DockValues::magnifyLevel(DockValues::magnifyToken(m_file.object().value(u"magnify"_s))); }
 bool DockSettings::hideInTiling() const { return boolKey(m_file.object(), u"hideInTiling"_s, true); }
 bool DockSettings::previews() const { return boolKey(m_file.object(), u"previews"_s, true); }
@@ -206,7 +207,7 @@ bool DockSettings::set(const QString &key, const QVariant &value)
         tellDock(u"preview end"_s);   // after the write: the dock reads the file, then drops what it was showing
         return ok;
     }
-    if (key == u"attached" || key == u"autohide" || key == u"hideInTiling" || key == u"previews" || key == u"previewPictures")
+    if (key == u"attached" || key == u"autohide" || key == u"minimiseIntoIcon" || key == u"hideInTiling" || key == u"previews" || key == u"previewPictures")
         return m_file.merge({{key, value.toBool()}});
     if (key == u"previewDelay") {
         bool number = false;

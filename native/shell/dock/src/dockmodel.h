@@ -97,6 +97,7 @@ public:
     void setIndex(const DesktopIndex *idx);
     void setPinned(const QStringList &ids);
     void setWindows(const QVector<WindowInfo> &w);
+    void setMinimiseIntoIcon(bool on);
     void setLaunching(const QString &key, bool on);
     // The spaces the engine reports (for "Move to space"); the window's own space is ticked.
     void setSpaces(const QVector<SpaceInfo> &spaces) { m_spaces = spaces; }
@@ -147,6 +148,8 @@ private:
     QStringList m_pinned;
     const DesktopIndex *m_idx = nullptr;
     QVector<WindowInfo> m_windows;
+    bool m_minimiseIntoIcon = false;
+    QVector<int> m_minOrder;   // window ids in order of minimising, most recent last
     QVector<DockItem> m_items;
     int m_lastPinned = -1;
     QVector<int> m_mru;                         // window ids, most recent first (cosmetic memory only)

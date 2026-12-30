@@ -48,7 +48,7 @@ Data classes (C++, exposed to QML as singletons in module `Taos.Bar`):
 | `Clock` | system time, locale aware, `HH:mm` and `ddd d MMM` | on the minute boundary (per second with `--seconds`) |
 | `Network` | `/sys/class/net` operstate, `wireless` dir or `/proc/net/wireless`; virtual links ignored; wired wins over Wi-Fi | every 5 s |
 | `Audio` | PipeWire through libpulse (`pipewire-pulse`), subscribed to server events; output picker lists live sinks and filters unplugged card ports/profiles | on events only, never on a timer |
-| `Battery` | `/sys/class/power_supply/BAT*`; hidden when none | every 30 s |
+| `Battery` | `/sys/class/power_supply`: `BAT*`, else the entry of type Battery (a phone); not the battery of a mouse; hidden when none | every 30 s |
 | `Theme` | `<themes dir>/<id>/theme.json`, see below | once |
 | `Launcher` | the command of the taOS button (on the phone `taos-home`, with `taos-launcher daemon --home` as the home screen under the apps) | on click |
 
@@ -106,7 +106,7 @@ Every taOS app gets File, Edit, View, Window and Help from the shared window (`T
 an app adds its own through `TaosWindow.appMenus` and `menuTriggered(id)`. While the bar shows them the window
 draws nothing for them; when the bar does not draw them (no bar, the setting off, a window it cannot match) a "..."
 button in the title bar opens the same menus, by itself. The phone session has neither the bar's menus nor this
-button. A window with `titleBar: false` has no button. In a taOS app F10 or a tapped Alt goes to the first menu (Alt combinations are untouched);
+button. A window with the desktop's own frame (KWin) shows the button in a row above its page, a phone shows none. In a taOS app F10 or a tapped Alt goes to the first menu (Alt combinations are untouched);
 Meta+F10 does it from any program.
 
 In an open menu: Left and Right change menus (or open and close a submenu), Up and Down move, Enter runs a row,
@@ -159,11 +159,12 @@ cross-fade over 150 ms, not under `--reduce-motion`.
 ```
 taos-bar [--height N] [--variant dark|light] [--launcher-cmd "<cmd>"]
          [--output <name>] [--theme <id>] [--reduce-motion] [--seconds] [--12h]
-         [--version] [--help]
+         [--safe-area "left,top,right"] [--version] [--help]
 ```
 
 Environment: `TAOS_THEME_VARIANT` (dark, light or auto; default: appearance.json), `TAOS_REDUCE_MOTION=1`,
-`TAOS_THEME_DIR`. One line is logged to stderr at start (version, outputs,
+`TAOS_THEME_DIR`, `TAOS_BAR_SAFE_AREA="left,top,right"` (room for a camera hole and round corners, in logical px, each 0 to 400;
+the bar is then at least 64 high). One line is logged to stderr at start (version, outputs,
 theme, height); later lines say when a bar is added to or removed from an
 output. SIGTERM and SIGINT exit with status 0. The bar sets
 `QT_QPA_PLATFORM=wayland` and `QT_WAYLAND_SHELL_INTEGRATION=layer-shell` itself
@@ -957,7 +958,7 @@ runs it at start (`taos-kwin-session`), so a reboot heals the groups without a p
 
 The application dock: a layer-shell strip with pinned apps, running apps and minimised windows. Settings
 live in `~/.config/taos/dock.json` (`position` bottom|left|right, `attached`, `autohide`, `size`
-small|medium|large or 20 to 64, `magnify` true|false or 0 to 100, `hideInTiling` (default true), `previews` (default true), `previewPictures` (default true), `previewDelay`
+small|medium|large or 20 to 64, `magnify` true|false or 0 to 100, `hideInTiling` (default true), `minimiseIntoIcon` (default false), `previews` (default true), `previewPictures` (default true), `previewDelay`
 (0 to 2000 ms, default 450), `pinned`, `outputs` primary|all, `gap`, `zones`,
 `zoneStyle`) and a running dock follows the file live.
 `taos-dock get|set <key> <value>|pin <id>|unpin <id>|list` edits it. Apps come from `.desktop` files; a window

@@ -18,6 +18,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
+#include <algorithm>
 #include <cstdio>
 
 BarManager::BarManager(const Options &o, QObject *parent) : QObject(parent), m_o(o) {}
@@ -38,7 +39,22 @@ BarManager::~BarManager() {
 }
 
 int BarManager::barHeight() const {
-    return (!m_o.theme || m_o.heightPinned) ? m_o.height : m_o.theme->barHeight();
+    int h = (!m_o.theme || m_o.heightPinned) ? m_o.height : m_o.theme->barHeight();
+    if (!m_o.safeArea.isNull()) h = std::max(h, 64);
+    return h;
+}
+
+bool BarManager::parseSafeArea(const QString &text, QMargins *area) {
+    const QStringList parts = text.split(QLatin1Char(','));
+    if (parts.size() != 3) return false;
+    int v[3];
+    for (int i = 0; i < 3; ++i) {
+        bool ok = false;
+        v[i] = parts.at(i).trimmed().toInt(&ok);
+        if (!ok || v[i] < 0 || v[i] > 400) return false;
+    }
+    *area = QMargins(v[0], v[1], v[2], 0);
+    return true;
 }
 
 static bool bottomEdge(const Theme *t) { return t && t->barEdge() == QLatin1String("bottom"); }
@@ -338,7 +354,11 @@ void BarManager::addScreen(QScreen *s) {
     v->setTitle(QStringLiteral("taos-bar"));
     v->setInitialProperties({{QStringLiteral("barHeight"), barH},
                              {QStringLiteral("barEdge"), atBottom ? QStringLiteral("bottom") : QStringLiteral("top")},
-                             {QStringLiteral("outputName"), s->name()}});
+                             {QStringLiteral("outputName"), s->name()},
+                             {QStringLiteral("safeAreaLeft"), m_o.safeArea.left()},
+                             {QStringLiteral("safeAreaTop"), m_o.safeArea.top()},
+                             {QStringLiteral("safeAreaRight"), m_o.safeArea.right()},
+                             {QStringLiteral("phoneProfile"), GlassRegion::isPhoneProfile()}});
     v->setSource(QUrl(m_o.qmlUrl));
     if (v->status() != QQuickView::Ready) {
         for (const auto &e : v->errors()) fprintf(stderr, "taos-bar: qml: %s\n", qPrintable(e.toString()));

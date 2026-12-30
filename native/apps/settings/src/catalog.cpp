@@ -231,6 +231,7 @@ Catalog *Catalog::withBuiltins(QObject *parent)
     set(u"dock.position", u"dock", tr("Position on screen"), tr("Bottom, left or right edge."), {tr("edge"), tr("side"), tr("bottom")});
     set(u"dock.attached", u"dock", tr("Attached to the edge"), tr("Off: the dock floats a little away from the edge."), {tr("floating"), tr("margin")});
     set(u"dock.autohide", u"dock", tr("Hide automatically"), tr("The dock slides away until you move to the edge."), {tr("auto-hide"), tr("autohide"), tr("hidden")});
+    set(u"dock.minimiseIntoIcon", u"dock", tr("Minimise windows into app icon"), tr("Minimised windows share their app's icon instead of a separate item."), {tr("minimise"), tr("minimize"), tr("hide"), tr("app icon"), tr("windows")});
     set(u"dock.size", u"dock", tr("Icon size"), tr("The size of the dock and everything in it."), {tr("big"), tr("small"), tr("large")});
     set(u"dock.magnify", u"dock", tr("Magnification"), tr("Icons grow as the pointer moves over them."), {tr("zoom"), tr("hover")});
     set(u"dock.previews", u"dock", tr("Window previews"), tr("Resting on an app shows its windows."), {tr("thumbnails"), tr("hover")});

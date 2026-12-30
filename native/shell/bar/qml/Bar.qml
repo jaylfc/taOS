@@ -10,6 +10,15 @@ Item {
     property int barHeight: 34
     property string barEdge: "top"          // top | bottom (layout.barEdge)
     property string outputName: ""
+    // Room for a camera hole and round corners, in logical px (TAOS_BAR_SAFE_AREA).
+    property int safeAreaLeft: 0
+    property int safeAreaTop: 0
+    property int safeAreaRight: 0
+    // The phone's bar holds the taOS button, network, sound, battery and clock, and always in this form: between the
+    // camera hole and the round corner there is no room for more. The display is in Settings.
+    property bool phoneProfile: false
+    readonly property bool strip: Theme.barStyle === "strip" && !phoneProfile
+    readonly property string clockPlace: phoneProfile ? "right" : Theme.clockPlace
     // Network, sound and battery move into the dock's status island only while the floating dock is shown on this screen.
     readonly property bool statusInDock: root.outputName.length > 0 && typeof DockPresence !== "undefined" && DockPresence !== null && DockPresence.activeOutputs.indexOf(root.outputName) >= 0
     readonly property int sidePadding: Math.round((12) * Theme.spacingFactor)
@@ -20,8 +29,9 @@ Item {
     property string focusedGroup: ""
 
     implicitWidth: 1920
-    implicitHeight: barHeight
-    height: barHeight
+    readonly property bool hasSafeArea: safeAreaLeft !== 0 || safeAreaTop !== 0 || safeAreaRight !== 0
+    implicitHeight: hasSafeArea ? Math.max(barHeight, 64) : barHeight
+    height: implicitHeight
 
     readonly property string fontFamily: Theme.fontStack
     Accessible.role: Accessible.ToolBar
@@ -31,7 +41,7 @@ Item {
     Scanlines { anchors.fill: parent }
     StripBar {
         anchors.fill: parent
-        visible: Theme.barStyle === "strip"
+        visible: root.strip
         outputName: root.outputName
         insetTop: surf.insetTop
         insetBottom: surf.insetBottom
@@ -40,13 +50,13 @@ Item {
     // Left: taOS button, then the reserved slot (fixed width so nothing jumps when it fills).
     Row {
         id: leftRow
-        visible: Theme.barStyle !== "strip"
+        visible: !root.strip
         anchors.left: parent.left
-        anchors.leftMargin: root.sidePadding - 4  // the mark sits 16 px in, as approved
+        anchors.leftMargin: Math.max(root.safeAreaLeft, root.sidePadding - 4)  // the mark sits 16 px in, as approved
         anchors.top: parent.top
-        anchors.topMargin: surf.insetTop
+        anchors.topMargin: root.hasSafeArea ? 10 : surf.insetTop
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: surf.insetBottom
+        anchors.bottomMargin: root.hasSafeArea ? (root.height - 58) : surf.insetBottom
         spacing: root.itemSpacing
 
         BarItem {
@@ -68,7 +78,7 @@ Item {
         BarItem {
             id: launcherButton
             objectName: "launcherButton"
-            visible: !root.statusInDock  // the dock has its own; this one is for a screen without a dock
+            visible: !root.statusInDock && !root.phoneProfile  // the dock has its own; this one is for a screen without a dock
             interactive: true
             accessibleName: qsTr("Apps")
             accessibleHint: qsTr("Opens the app launcher")
@@ -78,30 +88,33 @@ Item {
         BarMenus {
             objectName: "windowSlot"
             id: windowSlot
+            visible: !root.phoneProfile
             height: parent.height
             appName: root.focusedAppName
             outputName: root.outputName
-            available: Math.max(120, (Theme.clockPlace === "center" ? root.width / 2 - 100 : rightRow.x - 16)
-                                     - leftRow.x - x - (Theme.clockPlace === "left" ? 180 : 0))
+            available: Math.max(120, (root.clockPlace === "center" ? root.width / 2 - 100 : rightRow.x - 16)
+                                     - leftRow.x - x - (root.clockPlace === "left" ? 180 : 0))
         }
-        Loader { active: Theme.clockPlace === "left"; height: parent.height; sourceComponent: clockItem }
+        Loader { active: root.clockPlace === "left"; height: parent.height; sourceComponent: clockItem }
     }
 
     // Right: status items, then clock and date.
     Row {
         id: rightRow
-        visible: Theme.barStyle !== "strip"
+        visible: !root.strip
         anchors.right: parent.right
-        anchors.rightMargin: root.sidePadding
+        anchors.rightMargin: Math.max(root.safeAreaRight, root.sidePadding)
         anchors.top: parent.top
-        anchors.topMargin: surf.insetTop
+        anchors.topMargin: root.hasSafeArea ? 10 : surf.insetTop
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: surf.insetBottom
+        anchors.bottomMargin: root.hasSafeArea ? (root.height - 58) : surf.insetBottom
         spacing: root.itemSpacing
 
         BarItem {
             id: desktopViewItem
+            objectName: "desktopViewItem"
             // Icons or the overview board on the desktop (~/.config/taos/desktop.json, key "mode").
+            visible: !root.phoneProfile
             interactive: true
             accessibleName: DesktopView.overview ? qsTr("Desktop view: overview") : qsTr("Desktop view: icons")
             accessibleHint: qsTr("Switches the desktop between icons and the overview board. Shortcut: Meta+Alt+O")
@@ -110,8 +123,9 @@ Item {
         }
         BarItem {
             id: displayItem
+            objectName: "displayItem"
             // Only where there is a compositor to ask: the menu is its front end.
-            visible: Display.outputs.length > 0
+            visible: Display.outputs.length > 0 && !root.phoneProfile
             interactive: true
             accessibleName: qsTr("Display and appearance")
             accessibleHint: qsTr("Opens the display menu: scale, refresh rate, dark or light, and the colour theme")
@@ -120,6 +134,7 @@ Item {
         }
         BarItem {
             id: networkItem
+            objectName: "networkItem"
             visible: !root.statusInDock
             interactive: true
             accessibleName: Network.description
@@ -129,6 +144,7 @@ Item {
         }
         BarItem {
             id: audioItem
+            objectName: "audioItem"
             visible: !root.statusInDock
             // Always there, like the network icon: with no sound server it shows the "none" glyph and the menu says why.
             interactive: true
@@ -138,7 +154,7 @@ Item {
             VolumeWheel {}
             VolumeIcon { level: Audio.level; anchors.verticalCenter: parent.verticalCenter }
             Text {
-                visible: Audio.hasOutput
+                visible: Audio.hasOutput && !root.phoneProfile
                 text: Audio.muted ? qsTr("Muted") : Audio.percent + "%"
                 color: Theme.textSecondary
                 font.family: root.fontFamily
@@ -150,6 +166,8 @@ Item {
             }
         }
         BarItem {
+            id: batteryItem
+            objectName: "batteryItem"
             visible: Battery.present && !root.statusInDock
             accessibleName: Battery.description
             BatteryIcon { percent: Battery.percent; charging: Battery.charging; anchors.verticalCenter: parent.verticalCenter }
@@ -166,10 +184,11 @@ Item {
         }
         StatusArea {
             objectName: "statusArea"
+            visible: !root.phoneProfile
             height: parent.height
             outputName: root.outputName
         }
-        Loader { active: Theme.clockPlace === "right"; height: parent.height; sourceComponent: clockItem }
+        Loader { active: root.clockPlace === "right"; height: parent.height; sourceComponent: clockItem }
     }
 
     // The clock and date: in the right group (default), at the left after the window name, or centred.
@@ -183,6 +202,7 @@ Item {
             onActivated: SystemMenu.openHomePanel(root.outputName)
             spacing: 8
             Text {
+                visible: !root.phoneProfile
                 text: Clock.date
                 color: Theme.textSecondary
                 font.family: root.fontFamily
@@ -204,12 +224,12 @@ Item {
         }
     }
     Loader {
-        active: Theme.clockPlace === "center" && Theme.barStyle !== "strip"
+        active: root.clockPlace === "center" && !root.strip
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
-        anchors.topMargin: surf.insetTop
+        anchors.topMargin: root.hasSafeArea ? 10 : surf.insetTop
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: surf.insetBottom
+        anchors.bottomMargin: root.hasSafeArea ? (root.height - 58) : surf.insetBottom
         sourceComponent: clockItem
     }
 }

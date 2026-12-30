@@ -41,6 +41,10 @@ PageFrame {
             TaosSwitch { label: qsTr("Hide automatically"); checked: page.dock.autohide; onFlipped: (on) => page.dock.set("autohide", on) }
         }
         SettingRow {
+            settingId: "dock.minimiseIntoIcon"
+            TaosSwitch { label: qsTr("Minimise windows into app icon"); checked: page.dock.minimiseIntoIcon; onFlipped: (on) => page.dock.set("minimiseIntoIcon", on) }
+        }
+        SettingRow {
             settingId: "dock.hideInTiling"
             TaosSwitch { label: qsTr("Hide in tiling mode"); checked: page.dock.hideInTiling; onFlipped: (on) => page.dock.set("hideInTiling", on) }
         }

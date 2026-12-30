@@ -13,11 +13,18 @@ static QString readFirstLine(const QString &path) {
 Battery::Reading Battery::read(const QString &root) {
     Reading r;
     const QDir dir(root + QStringLiteral("/sys/class/power_supply"));
-    const QStringList names = dir.entryList({QStringLiteral("BAT*")}, QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    // A laptop's battery is BAT0; a phone's has the name of its driver (qcom-battmgr-bat) and is known by its type.
+    QStringList names = dir.entryList({QStringLiteral("BAT*")}, QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    const QStringList all = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QString &n : all)
+        if (!names.contains(n) && readFirstLine(dir.filePath(n) + QStringLiteral("/type")).compare(QLatin1String("Battery"), Qt::CaseInsensitive) == 0)
+            names << n;
     for (const QString &n : names) {
         const QString base = dir.filePath(n);
         const QString type = readFirstLine(base + QStringLiteral("/type"));
         if (!type.isEmpty() && type.compare(QLatin1String("Battery"), Qt::CaseInsensitive) != 0) continue;
+        // "Device": the battery of a mouse or a headset, not of this computer.
+        if (readFirstLine(base + QStringLiteral("/scope")).compare(QLatin1String("Device"), Qt::CaseInsensitive) == 0) continue;
         bool ok = false;
         int cap = readFirstLine(base + QStringLiteral("/capacity")).toInt(&ok);
         if (!ok) continue;

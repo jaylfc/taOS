@@ -17,7 +17,7 @@ Row {
             id: icon
             required property var modelData
             objectName: "statusIcon_" + modelData.id
-            width: 28
+            width: area.height >= 48 ? 48 : 28
             height: area.height
             activeFocusOnTab: true
             Accessible.role: Accessible.Button

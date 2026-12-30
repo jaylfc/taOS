@@ -88,6 +88,18 @@ Column {
             }
         }
     }
+    Pick {
+        label: qsTr("Minimise windows into app icon"); name: "minimise"; key: "minimiseIntoIcon"
+        options: [{value: "false", text: qsTr("Off")}, {value: "true", text: qsTr("On")}]
+    }
+    Text {
+        width: parent.width
+        wrapMode: Text.WordWrap
+        text: qsTr("Minimised windows share their app's icon instead of a separate item.")
+        color: Theme.textSecondary
+        font.family: Theme.fontStack
+        font.pixelSize: 12
+    }
     Row_ {
         label: qsTr("Apps shown")
         DockSegments {

@@ -42,6 +42,30 @@ private slots:
         QVERIFY(r.present && r.charging);
         QCOMPARE(r.percent, 100);
     }
+    // The four entries of a Qualcomm phone: the battery is known by its type, not by its name.
+    void aPhonesBattery() {
+        QTemporaryDir d;
+        const QString root = d.path() + "/sys/class/power_supply/";
+        put(root + "qcom-battmgr-usb/type", "USB");
+        put(root + "qcom-battmgr-wls/type", "Wireless");
+        put(root + "ucsi-source-psy-c42d000.i2c:ucsi1/type", "USB");
+        QVERIFY(!Battery::read(d.path()).present);
+        put(root + "qcom-battmgr-bat/type", "Battery");
+        put(root + "qcom-battmgr-bat/capacity", "98");
+        put(root + "qcom-battmgr-bat/status", "Discharging");
+        QCOMPARE(Battery::read(d.path()).percent, 98);
+    }
+    void aMousesBatteryIsNotTheComputers() {
+        QTemporaryDir d;
+        const QString root = d.path() + "/sys/class/power_supply/";
+        put(root + "hidpp_battery_0/type", "Battery");
+        put(root + "hidpp_battery_0/scope", "Device");
+        put(root + "hidpp_battery_0/capacity", "20");
+        QVERIFY(!Battery::read(d.path()).present);
+        put(root + "BAT0/type", "Battery");
+        put(root + "BAT0/capacity", "63");
+        QCOMPARE(Battery::read(d.path()).percent, 63);
+    }
     void garbageCapacityIgnored() {
         QTemporaryDir d;
         const QString b = d.path() + "/sys/class/power_supply/BAT0/";

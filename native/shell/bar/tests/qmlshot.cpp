@@ -113,7 +113,7 @@ int main(int argc, char **argv) {
     }
     QGuiApplication app(argc, argv);
     const QStringList a = app.arguments();
-    if (a.size() < 3) { fprintf(stderr, "usage: qmlshot net|audio|display|bar|osd out.png [--light] [--size WxH] [--reduce-motion]\n"); return 2; }
+    if (a.size() < 3) { fprintf(stderr, "usage: qmlshot net|audio|display|bar|osd out.png [--light] [--size WxH] [--safe-area L,T,R] [--reduce-motion]\n"); return 2; }
     const QString what = a.at(1), out = a.at(2);
     const bool light = a.contains("--light"), reduce = a.contains("--reduce-motion");
     QString fixture = QStringLiteral("owner.json");
@@ -262,10 +262,14 @@ int main(int argc, char **argv) {
     v.setResizeMode(QQuickView::SizeRootObjectToView);
     const QString file = what == "net" || what == "bt" ? "NetMenu.qml" : what == "audio" ? "AudioMenu.qml" : what == "display" ? "DisplayMenu.qml" : what == "system" ? "SystemMenu.qml" : what == "osd" ? "Osd.qml" : "Bar.qml";
     if (what == "osd") size = QSize(260, 84);
-    if (what == "bar") size.setHeight(34);
+    // --safe-area left,top,right: the phone's bar, with room for the camera hole and the round corners.
+    const QStringList safe = a.indexOf("--safe-area") > 0 ? a.value(a.indexOf("--safe-area") + 1).split(',') : QStringList();
+    if (what == "bar") size.setHeight(safe.size() == 3 ? 64 : 34);
     v.resize(size);
     if (what == "net" || what == "bt" || what == "audio" || what == "display") v.setInitialProperties({{"barHeight", 34}, {"anchorRight", size.width() - 80.0}});
     else if (what == "system") v.setInitialProperties({{"barHeight", 34}, {"anchorLeft", true}, {"anchorX", 12.0}});
+    else if (what == "bar" && safe.size() == 3)
+        v.setInitialProperties({{"barHeight", 64}, {"outputName", "FAKE-1"}, {"phoneProfile", true}, {"safeAreaLeft", safe[0].toInt()}, {"safeAreaTop", safe[1].toInt()}, {"safeAreaRight", safe[2].toInt()}});
     else if (what == "bar") v.setInitialProperties({{"barHeight", 34}, {"outputName", "FAKE-1"}});
     v.setSource(QUrl::fromLocalFile(qmlDir + "/" + file));
     if (v.status() != QQuickView::Ready) {

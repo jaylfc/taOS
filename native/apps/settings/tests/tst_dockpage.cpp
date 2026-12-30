@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Settings > Dock: the one button that hands over to the dock's own Customise screen.
+#include <QJsonDocument>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QtTest>
@@ -36,6 +37,20 @@ private slots:
         QStringList ids;
         for (const QVariant &v : c->search("sections")) ids << v.toMap()["id"].toString();
         QVERIFY(ids.contains("dock.sections"));
+    }
+    void minimiseIntoIconIsWrittenForTheDock() {
+        Rig r;
+        DockSettings *d = r.ctx->dock();
+        QCOMPARE(d->minimiseIntoIcon(), false);
+        QVERIFY(d->set("minimiseIntoIcon", true));
+        QCOMPARE(d->minimiseIntoIcon(), true);
+        QFile f(r.path("config/taos/dock.json"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(QJsonDocument::fromJson(f.readAll()).object().value("minimiseIntoIcon"), QJsonValue(true));
+        std::unique_ptr<Catalog> c(Catalog::withBuiltins());
+        QStringList ids;
+        for (const QVariant &v : c->search("minimise")) ids << v.toMap()["id"].toString();
+        QVERIFY(ids.contains("dock.minimiseIntoIcon"));
     }
     void dockPreviewPicturesIsListed() {
         std::unique_ptr<Catalog> c(Catalog::withBuiltins());

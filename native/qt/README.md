@@ -76,6 +76,13 @@ focus`, by process id) to bring it forward, because KWin does not let a window r
 itself without an activation token. Decisions takes `--tab=pending|archive|withdrawn`,
 `--item=<decision id>` and `--kind=<metadata kind>` (for example `device_pairing`),
 on a first launch and on a second one.
+In the taOS desktop session (`XDG_SESSION_DESKTOP=taos-kwin`, a Wayland window) a `TaosWindow` has the desktop's
+own window frame, like every other program, in the look the person chose; it draws no title bar and no resize strips.
+Its menus and shortcuts stay; when the top bar does not show the menus, a row with their button opens above the
+app's page. Everywhere else the app draws its title bar itself, so no window is ever without buttons. The decision
+(`Taos::desktopDrawsFrame`) must stand before the window is made, so it is not a switch to flip after loading.
+Test in the real KWin: `native/kwin/tests/window-fit/check_app_frame_kwin.py`.
+
 On a phone (`TAOS_PHONE_CHROME=1`, exactly `1`, set in `/etc/taos/shell.env`),
 `runQmlApp` (and Settings' own `main()`) calls `Taos::applyPhoneChrome` after loading: a
 `TaosWindow` loses its taOS title bar and stays frameless, so neither it nor the compositor

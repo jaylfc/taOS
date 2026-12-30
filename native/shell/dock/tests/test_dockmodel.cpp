@@ -415,6 +415,169 @@ private slots:
         solo.setWindows({win(9, "mystery", "x")});
         QVERIFY(solo.items()[0].key == QStringLiteral("app:mystery"));
     }
+    void minimiseIntoIconFoldsKnownApps() {
+        mp->setWindows({win(3, "browser", "min", false, true)});
+        QVERIFY(keys().contains(QStringLiteral("win:3")));
+        mp->setMinimiseIntoIcon(true);
+        QVERIFY(!keys().contains(QStringLiteral("win:3")));
+        mp->setWindows({win(9, "mystery", "x", false, true)});
+        QVERIFY(keys().contains(QStringLiteral("win:9")));
+        mp->setMinimiseIntoIcon(false);
+        QVERIFY(keys().contains(QStringLiteral("win:9")));
+    }
+    void minimiseIntoIconPinnedAppOnlyWindow() {
+        mp->setMinimiseIntoIcon(true);
+        mp->setWindows({win(5, "foot", "sh", false, true)});
+        QVERIFY(!keys().contains(QStringLiteral("win:5")));
+        QVERIFY(keys().contains(QStringLiteral("foot")));
+        const int row = mp->rowForKey(QStringLiteral("foot"));
+        QVERIFY(row >= 0);
+        QCOMPARE(mp->items()[row].running, true);
+        QCOMPARE(mp->items()[row].minimisedCount, 1);
+    }
+    void minimiseIntoIconUnpinnedAppOnlyWindow() {
+        mp->setMinimiseIntoIcon(true);
+        mp->setWindows({win(5, "browser", "sh", false, true)});
+        QVERIFY(!keys().contains(QStringLiteral("win:5")));
+        QVERIFY(keys().contains(QStringLiteral("browser")));
+        const int row = mp->rowForKey(QStringLiteral("browser"));
+        QVERIFY(row >= 0);
+        QCOMPARE(mp->items()[row].running, true);
+        QCOMPARE(mp->items()[row].minimisedCount, 1);
+    }
+    void minimiseIntoIconMixedFocusesVisible() {
+        mp->setMinimiseIntoIcon(true);
+        mp->setWindows({win(5, "foot", "a", true), win(6, "foot", "b")});
+        mp->setWindows({win(5, "foot", "a", false, true), win(6, "foot", "b")});
+        const int row = mp->rowForKey(QStringLiteral("foot"));
+        const DockAction a = mp->primaryAction(row);
+        QCOMPARE(a.type, DockAction::Focus);
+        QCOMPARE(a.windowId, 6);
+    }
+    void minimiseIntoIconRestoresLifo() {
+        mp->setMinimiseIntoIcon(true);
+        mp->setWindows({win(5, "foot", "a", false, true), win(3, "foot", "b"), win(9, "foot", "c")});
+        mp->setWindows({win(5, "foot", "a", false, true), win(3, "foot", "b", false, true), win(9, "foot", "c")});
+        mp->setWindows({win(5, "foot", "a", false, true), win(3, "foot", "b", false, true), win(9, "foot", "c", false, true)});
+        const int row = mp->rowForKey(QStringLiteral("foot"));
+        DockAction a = mp->primaryAction(row);
+        QCOMPARE(a.type, DockAction::Restore);
+        QCOMPARE(a.windowId, 9);
+        mp->setWindows({win(5, "foot", "a", false, true), win(3, "foot", "b", false, true), win(9, "foot", "c", true)});
+        a = mp->primaryAction(row);
+        QCOMPARE(a.type, DockAction::Restore);
+        QCOMPARE(a.windowId, 3);
+        mp->setWindows({win(5, "foot", "a", false, true), win(3, "foot", "b", true), win(9, "foot", "c", true)});
+        a = mp->primaryAction(row);
+        QCOMPARE(a.type, DockAction::Restore);
+        QCOMPARE(a.windowId, 5);
+    }
+    void minimiseIntoIconReminimiseCountsLast() {
+        mp->setMinimiseIntoIcon(true);
+        mp->setWindows({win(5, "foot", "a", false, true), win(6, "foot", "b")});
+        mp->setWindows({win(5, "foot", "a", false, true), win(6, "foot", "b", false, true)});
+        mp->setWindows({win(5, "foot", "a", false, true), win(6, "foot", "b", true)});
+        mp->setWindows({win(5, "foot", "a", false, true), win(6, "foot", "b", false, true)});
+        const int row = mp->rowForKey(QStringLiteral("foot"));
+        const DockAction a = mp->primaryAction(row);
+        QCOMPARE(a.type, DockAction::Restore);
+        QCOMPARE(a.windowId, 6);
+    }
+    void minimiseIntoIconUnknownKeepsItem() {
+        mp->setMinimiseIntoIcon(true);
+        mp->setWindows({win(9, "mystery", "x", false, true)});
+        QVERIFY(keys().contains(QStringLiteral("win:9")));
+    }
+    void minimiseIntoIconOffToday() {
+        mp->setWindows({win(4, "browser", "docs"), win(2, "foot", "sh", true), win(9, "mystery", "x"), win(3, "browser", "min", false, true), win(7, "foot", "min2", false, true)});
+        QCOMPARE(keys(), (QStringList{QStringLiteral("files"), QStringLiteral("foot"), QStringLiteral("act"),
+                                      QStringLiteral("browser"), QStringLiteral("app:mystery"),
+                                      QStringLiteral("win:3"), QStringLiteral("win:7")}));
+    }
+    void liveSwitchSignals() {
+        mp->setWindows({win(3, "browser", "min", false, true), win(5, "foot", "a", false, true)});
+        QSignalSpy resetSpy(mp.get(), &QAbstractItemModel::modelReset);
+        QSignalSpy removedSpy(mp.get(), &QAbstractItemModel::rowsRemoved);
+        QSignalSpy insertedSpy(mp.get(), &QAbstractItemModel::rowsInserted);
+        mp->setMinimiseIntoIcon(true);
+        QCOMPARE(resetSpy.count(), 0);
+        QVERIFY(removedSpy.count() >= 1);
+        QCOMPARE(insertedSpy.count(), 0);
+        // keys match a fresh model
+        DockModel fresh;
+        fresh.setZones(appZones());
+        fresh.setIndex(&idx);
+        fresh.setPinned({QStringLiteral("files"), QStringLiteral("foot"), QStringLiteral("act"), QStringLiteral("gone")});
+        fresh.setMinimiseIntoIcon(true);
+        fresh.setWindows({win(3, "browser", "min", false, true), win(5, "foot", "a", false, true)});
+        QStringList fk;
+        for (const DockItem &i : fresh.items()) fk << i.key;
+        QCOMPARE(keys(), fk);
+        // switch back
+        QSignalSpy resetSpy2(mp.get(), &QAbstractItemModel::modelReset);
+        QSignalSpy removedSpy2(mp.get(), &QAbstractItemModel::rowsRemoved);
+        QSignalSpy insertedSpy2(mp.get(), &QAbstractItemModel::rowsInserted);
+        mp->setMinimiseIntoIcon(false);
+        QCOMPARE(resetSpy2.count(), 0);
+        QVERIFY(insertedSpy2.count() >= 1);
+        QCOMPARE(removedSpy2.count(), 0);
+    }
+    void liveSwitchThreeMinimised() {
+        mp->setWindows({win(5, "foot", "a", false, true), win(3, "foot", "b", false, true), win(9, "foot", "c", false, true)});
+        mp->setMinimiseIntoIcon(true);
+        QSignalSpy resetSpy(mp.get(), &QAbstractItemModel::modelReset);
+        QSignalSpy removedSpy(mp.get(), &QAbstractItemModel::rowsRemoved);
+        QSignalSpy insertedSpy(mp.get(), &QAbstractItemModel::rowsInserted);
+        mp->setMinimiseIntoIcon(false);
+        QCOMPARE(resetSpy.count(), 0);
+        QVERIFY(insertedSpy.count() >= 1);
+        DockModel fresh;
+        fresh.setZones(appZones());
+        fresh.setIndex(&idx);
+        fresh.setPinned({QStringLiteral("files"), QStringLiteral("foot"), QStringLiteral("act"), QStringLiteral("gone")});
+        fresh.setMinimiseIntoIcon(false);
+        fresh.setWindows({win(5, "foot", "a", false, true), win(3, "foot", "b", false, true), win(9, "foot", "c", false, true)});
+        QStringList fk;
+        for (const DockItem &i : fresh.items()) fk << i.key;
+        QCOMPARE(keys(), fk);
+    }
+    void liveSwitchCustomSections() {
+        mp->setSections({QStringLiteral("cpu"), QStringLiteral("apps")});
+        mp->setWindows({win(3, "browser", "min", false, true), win(5, "foot", "a", false, true)});
+        mp->setMinimiseIntoIcon(true);
+        QSignalSpy resetSpy(mp.get(), &QAbstractItemModel::modelReset);
+        mp->setMinimiseIntoIcon(false);
+        QCOMPARE(resetSpy.count(), 0);
+        DockModel fresh;
+        fresh.setSections({QStringLiteral("cpu"), QStringLiteral("apps")});
+        fresh.setZones(appZones());
+        fresh.setIndex(&idx);
+        fresh.setPinned({QStringLiteral("files"), QStringLiteral("foot"), QStringLiteral("act"), QStringLiteral("gone")});
+        fresh.setMinimiseIntoIcon(false);
+        fresh.setWindows({win(3, "browser", "min", false, true), win(5, "foot", "a", false, true)});
+        QStringList fk;
+        for (const DockItem &i : fresh.items()) fk << i.key;
+        QCOMPARE(keys(), fk);
+    }
+    void ordinaryMinimiseRestoreMovePath() {
+        mp->setMinimiseIntoIcon(false);
+        mp->setWindows({win(5, "foot", "a", true)});
+        const QStringList before = keys();
+        const int pinnedBefore = mp->pinnedCount();
+        mp->setWindows({win(5, "foot", "a", false, true)});
+        mp->setWindows({win(5, "foot", "a", true)});
+        QCOMPARE(keys(), before);
+        QCOMPARE(mp->pinnedCount(), pinnedBefore);
+        DockModel fresh;
+        fresh.setZones(appZones());
+        fresh.setIndex(&idx);
+        fresh.setPinned({QStringLiteral("files"), QStringLiteral("foot"), QStringLiteral("act"), QStringLiteral("gone")});
+        fresh.setMinimiseIntoIcon(false);
+        fresh.setWindows({win(5, "foot", "a", true)});
+        QStringList fk;
+        for (const DockItem &i : fresh.items()) fk << i.key;
+        QCOMPARE(keys(), fk);
+    }
 };
 QTEST_MAIN(DockModelTest)
 #include "test_dockmodel.moc"

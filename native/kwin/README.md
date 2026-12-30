@@ -331,7 +331,8 @@ the lock screen; every other shell file falls back to `org.kde.plasma.mobileshel
 While a remote attach (Pocket Commander, later taos-stream/taos-cast) holds a KWin virtual output that replaces a physical output, the holder writes $XDG_RUNTIME_DIR/taos/display-attached: one JSON object with the holder pid, the virtual output name and the physical output it replaces, removed on exit. Until the outputs engine has its own attached state, `session/taos-display-attached` reports whether that file exists, parses and names a live pid (exit 0 when attached, exit 1 otherwise; with -v it prints the replaced output, no side effects), and `session/taos-display-wake` skips powering the outputs off and on and logs one line to the journal when attached. A file whose pid is not alive, or whose JSON is unreadable, means not attached: a crashed holder never blocks sleep or wake. The host sleep stopgap and the outputs engine adopt the same file once the engine carries attached state (see native/specs/unified-kwin-platform-20261206.md).
 
 The session names the folders of Flathub apps in `XDG_DATA_DIRS` (the person's own, then the machine's), so their icons
-and launcher entries are found, also those of the first app installed while the session runs.
+and launcher entries are found, also those of the first app installed while the session runs. D-Bus and systemd get the
+same list: the service that opens a link for a sandboxed app looks for the browser there.
 
 ## Tests
 

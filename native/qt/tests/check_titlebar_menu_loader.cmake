@@ -1,0 +1,15 @@
+# The title bar's menu loader must not run when the title bar is hidden, or it duplicates the window's
+# server-frame menu exporter (two MenuExport / TaosAppMenu instances for one window).
+file(READ "${FILE}" txt)
+string(REGEX MATCH "id: appMenuLoader[^}]*active:[^\n]*" block "${txt}")
+if(NOT block)
+  message(FATAL_ERROR "${FILE}: could not find appMenuLoader active binding")
+endif()
+string(FIND "${block}" "bar.visible" p_visible)
+string(FIND "${block}" "TaosStyle.onPhone" p_phone)
+if(p_phone EQUAL -1)
+  message(FATAL_ERROR "${FILE}: appMenuLoader must stay off on the phone")
+endif()
+if(p_visible EQUAL -1)
+  message(FATAL_ERROR "${FILE}: appMenuLoader must be off when the title bar is hidden (server frame uses its own menu loader)")
+endif()
