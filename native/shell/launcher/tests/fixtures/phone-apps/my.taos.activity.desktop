@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Activity
+Icon=my.taos.activity
+Exec=taos-activity %U
+Categories=System;Monitor;
+X-taOS-AppId=my.taos.activity

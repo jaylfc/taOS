@@ -71,6 +71,13 @@ qt_add_resources(taos-launcher-shots shots_resources
 target_link_libraries(taos-launcher-shots PRIVATE taos_launcher_ui taos_search_core taos_common Qt6::Quick Qt6::Qml Qt6::Gui)
 target_compile_definitions(taos-launcher-shots PRIVATE TAOS_LAUNCHER_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" TAOS_APP_ICONS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../apps/icons")
 
+qt_add_executable(launcher_test_phone_shots tests/launcher_test_phone_shots.cpp)
+target_link_libraries(launcher_test_phone_shots PRIVATE Qt6::Test Qt6::Gui)
+target_compile_definitions(launcher_test_phone_shots PRIVATE TAOS_LAUNCHER_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" TAOS_LAUNCHER_SHOTS_BIN="$<TARGET_FILE:taos-launcher-shots>")
+add_dependencies(launcher_test_phone_shots taos-launcher-shots)
+add_test(NAME launcher_test_phone_shots COMMAND launcher_test_phone_shots)
+set_tests_properties(launcher_test_phone_shots PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 180)
+
 # Unit tests.
 function(taos_launcher_test name)
     qt_add_executable(${name} tests/${name}.cpp)

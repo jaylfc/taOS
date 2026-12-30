@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Foot Client
+Icon=foot
+Exec=footclient
+Categories=System;TerminalEmulator;

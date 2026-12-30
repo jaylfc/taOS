@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Notifications
+Icon=my.taos.notifications
+Exec=taos-notifications %U
+Categories=Utility;
+X-taOS-AppId=my.taos.notifications

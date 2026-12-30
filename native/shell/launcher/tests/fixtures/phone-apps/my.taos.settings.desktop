@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Icon=my.taos.settings
+Exec=taos-settings %U
+Categories=Settings;
+X-taOS-AppId=my.taos.settings

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Camera
+Icon=my.taos.camera
+Exec=taos-camera %U
+Categories=Graphics;Photography;
+X-taOS-AppId=my.taos.camera

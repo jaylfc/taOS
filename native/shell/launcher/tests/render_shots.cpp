@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Offscreen renders of the launcher for review:
-//   taos-launcher-shots <out-dir> [theme] [dark|light] [style] [WIDTHxHEIGHT]
+//   taos-launcher-shots <out-dir> [theme] [dark|light] [style] [WIDTHxHEIGHT] [--home] [--apps <dir>]
 // `style` forces a launcher style (centered anchored ring text phone); empty = the theme's own. Set TAOS_THEME_DIR to the
 // shell's themes folder to render the shipped Workbench and Parallax themes. Not a test: it needs no compositor, only the
 // offscreen Qt platform. Fixture apps (every kind: host, taOS, app group, web) and icons come from tests/fixtures.
@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QImage>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
@@ -21,6 +22,7 @@
 #include "controller.h"
 #include "glass.h"
 #include "iconprovider.h"
+#include "phone_overlay.h"
 #include "providers_more.h"
 #include "theme.h"
 #include "thememanager.h"
@@ -37,14 +39,20 @@ int main(int argc, char **argv) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
     const QStringList a = app.arguments();
-    if (a.size() < 2) { fprintf(stderr, "usage: taos-launcher-shots <out-dir> [theme] [dark|light]\n"); return 2; }
+    if (a.size() < 2) { fprintf(stderr, "usage: taos-launcher-shots <out-dir> [theme] [dark|light] [style] [WIDTHxHEIGHT] [--home] [--apps <dir>]\n"); return 2; }
     const QString outDir = a[1];
     const QString theme = a.value(2, QStringLiteral("graphite"));
     const QString variant = a.value(3, QStringLiteral("dark"));
     const QString styleArg = a.value(4);
     QSize size(1280, 800);
-    if (a.size() > 5) { const QStringList wh = a[5].split(QLatin1Char('x')); if (wh.size() == 2) size = QSize(wh[0].toInt(), wh[1].toInt()); }
-    const QString tag = QStringLiteral("%1-%2-%3").arg(styleArg.isEmpty() ? theme : styleArg, variant, a.size() > 5 ? a[5] : QStringLiteral("desktop"));
+    if (a.size() > 5 && a[5].contains(QLatin1Char('x'))) { const QStringList wh = a[5].split(QLatin1Char('x')); if (wh.size() == 2) size = QSize(wh[0].toInt(), wh[1].toInt()); }
+    bool home = false;
+    QString appsDir;
+    for (int i = 2; i < a.size(); ++i) {
+        if (a[i] == QLatin1String("--home")) home = true;
+        else if (a[i] == QLatin1String("--apps") && i + 1 < a.size()) appsDir = a[++i];
+    }
+    const QString tag = QStringLiteral("%1-%2-%3").arg(styleArg.isEmpty() ? theme : styleArg, variant, a.size() > 5 && a[5].contains(QLatin1Char('x')) ? a[5] : QStringLiteral("desktop"));
     QDir().mkpath(outDir);
     QIcon::setThemeName(QStringLiteral("Adwaita"));
     QIcon::setThemeSearchPaths(QIcon::themeSearchPaths() << QStringLiteral(TAOS_LAUNCHER_FIXTURES) + QStringLiteral("/menu-theme") << QStringLiteral(TAOS_APP_ICONS_DIR));
@@ -65,21 +73,25 @@ int main(int argc, char **argv) {
     const QString work = outDir + QStringLiteral("/.work-") + tag;
     QDir(work).removeRecursively();
     QDir().mkpath(work + QStringLiteral("/apps"));
-    for (const QString &f : QDir(fixtures + QStringLiteral("/menu-apps")).entryList({ QStringLiteral("*.desktop") })) {
-        QFile in(fixtures + QStringLiteral("/menu-apps/") + f);
-        in.open(QIODevice::ReadOnly);
-        QByteArray t = in.readAll();
-        t.replace("/ICONDIR", (fixtures + QStringLiteral("/menu-icons")).toUtf8());
+    const QString sourceApps = appsDir.isEmpty() ? (fixtures + QStringLiteral("/menu-apps")) : appsDir;
+    for (const QString &f : QDir(sourceApps).entryList({ QStringLiteral("*.desktop") })) {
+        QFile in(sourceApps + QStringLiteral("/") + f);
+        if (!in.open(QIODevice::ReadOnly)) continue;
+        QByteArray data = in.readAll();
+        data.replace("/ICONDIR", (fixtures + QStringLiteral("/menu-icons")).toUtf8());
         QFile out(work + QStringLiteral("/apps/") + f);
-        out.open(QIODevice::WriteOnly);
-        out.write(t);
+        if (out.open(QIODevice::WriteOnly)) out.write(data);
     }
     auto frec = std::make_shared<search::Frecency>(work + QStringLiteral("/frecency.json"));
     for (const char *id : { "vlc", "vlc", "vlc", "libreoffice-writer", "libreoffice-writer", "zeal", "audacity", "steam" }) frec->record(QStringLiteral("app:") + QString::fromLatin1(id) + QStringLiteral(".desktop"));
     {
         QFile pf(work + QStringLiteral("/startmenu.json"));
-        pf.open(QIODevice::WriteOnly);
-        pf.write(R"({"pinned":["firefox.desktop","foot.desktop","my.taos.messages.desktop","my.taos.agents.desktop","my.taos.store.desktop","code.desktop","gimp.desktop","taos-appgroups-blender.desktop","taos-webapp-gh1.desktop","my.taos.dashboard.desktop","my.taos.settings.desktop","org.gnome.Nautilus.desktop"]})");
+        if (pf.open(QIODevice::WriteOnly)) {
+            if (home)
+                pf.write(R"({"pinned":["my.taos.messages.desktop","my.taos.decisions.desktop","my.taos.notifications.desktop","my.taos.activity.desktop","my.taos.taostask.desktop","my.taos.agents.desktop","my.taos.projects.desktop","my.taos.store.desktop","my.taos.settings.desktop","my.taos.phone.desktop","my.taos.sms.desktop","my.taos.camera.desktop"]})");
+            else
+                pf.write(R"({"pinned":["firefox.desktop","foot.desktop","my.taos.messages.desktop","my.taos.agents.desktop","my.taos.store.desktop","code.desktop","gimp.desktop","taos-appgroups-blender.desktop","taos-webapp-gh1.desktop","my.taos.dashboard.desktop","my.taos.settings.desktop","org.gnome.Nautilus.desktop"]})");
+        }
     }
     auto apps = std::make_shared<search::AppsProvider>(frec, QStringList{ work + QStringLiteral("/apps") }, QStringLiteral("C"), QStringList{});
     search::SearchEngine engine;
@@ -94,6 +106,7 @@ int main(int argc, char **argv) {
     c.setSender(std::make_shared<search::FakeSender>());
     c.setLaunchDelay(0);
     c.setStyleOverride(styleArg);
+    c.setHome(home);
     c.setMenu(std::make_shared<search::AppMenu>(apps, frec, search::AppMenu::Paths{ work + QStringLiteral("/startmenu.json"), QString() }, false),
               std::make_shared<search::ActionMenu>([](const QString &) { return true; }));
     qmlRegisterSingletonInstance("Taos.Launcher", 1, 0, "Style", &style);
@@ -111,18 +124,28 @@ int main(int argc, char **argv) {
     }
     view.show();
     QQuickItem *root = view.rootObject();
+    int failed = 0;
+    const auto saveImage = [&](const QString &name, const QImage &img) {
+        const QString f = outDir + QStringLiteral("/%1-%2.png").arg(name, tag);
+        const bool good = phoneshots::isDrawn(img) && (home ? phoneshots::withPhoneGlass(img) : img).save(f);
+        if (!good) { ++failed; fprintf(stderr, "no picture: %s\n", qPrintable(f)); }
+        else printf("%s\n", qPrintable(f));
+    };
     const auto shot = [&](const QString &name, const QString &q, const std::function<void()> &after = {}) {
         QMetaObject::invokeMethod(root, "setSearchText", Q_ARG(QVariant, q));
         settle(450);
         if (after) { after(); settle(450); }
-        const QString f = outDir + QStringLiteral("/%1-%2.png").arg(name, tag);
-        view.grabWindow().save(f);
-        printf("%s\n", qPrintable(f));
+        saveImage(name, view.grabWindow());
     };
     settle(150);
     c.show();
     settle(600);
     auto *m = c.menuController();
+    if (home) {
+        // the phone home screen: no selection moved, no keyboard focus (home mode)
+        saveImage(QStringLiteral("phone-home"), view.grabWindow());
+        return failed ? 1 : 0;
+    }
     shot(QStringLiteral("menu-home"), QString(), [&] { m->move(0, 1); m->move(1, 0); });
     shot(QStringLiteral("menu-allapps-az"), QString(), [&] { m->setSort(QStringLiteral("az")); });
     m->setSort(QStringLiteral("category"));
@@ -135,5 +158,5 @@ int main(int argc, char **argv) {
     shot(QStringLiteral("menu-search"), QStringLiteral("fire"));
     shot(QStringLiteral("menu-search-calc"), QStringLiteral("12 * (3 + 4) / 2"));
     shot(QStringLiteral("menu-power"), QString(), [&] { m->openPower(); m->runPower(3); });
-    return 0;
+    return failed ? 1 : 0;
 }

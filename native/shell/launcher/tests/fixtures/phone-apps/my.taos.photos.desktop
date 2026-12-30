@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Photos
+Icon=my.taos.photos
+Exec=taos-photos %U
+Categories=Graphics;Viewer;
+X-taOS-AppId=my.taos.photos

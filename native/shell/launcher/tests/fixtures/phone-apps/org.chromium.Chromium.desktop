@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Chromium
+Icon=org.chromium.Chromium
+Exec=chromium %U
+Categories=Network;WebBrowser;

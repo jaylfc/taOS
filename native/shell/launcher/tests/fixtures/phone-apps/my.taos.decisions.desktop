@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Decisions
+Icon=my.taos.decisions
+Exec=taos-decisions %U
+Categories=Office;
+X-taOS-AppId=my.taos.decisions

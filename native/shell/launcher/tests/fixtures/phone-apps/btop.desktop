@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=btop++
+Icon=btop
+Exec=foot btop
+Categories=System;Monitor;

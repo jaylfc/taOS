@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=SMS
+Icon=my.taos.sms
+Exec=taos-sms %U
+Categories=Network;InstantMessaging;
+X-taOS-AppId=my.taos.sms

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Clock
+Icon=my.taos.clock
+Exec=taos-clock %U
+Categories=Utility;Clock;
+X-taOS-AppId=my.taos.clock

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=taOStask
+Icon=my.taos.taostask
+Exec=taos-taostask %U
+Categories=Utility;
+X-taOS-AppId=my.taos.taostask

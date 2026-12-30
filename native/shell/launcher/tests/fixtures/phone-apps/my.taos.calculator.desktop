@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+Icon=my.taos.calculator
+Exec=taos-calculator %U
+Categories=Utility;Calculator;
+X-taOS-AppId=my.taos.calculator
