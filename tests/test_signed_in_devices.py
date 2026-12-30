@@ -132,15 +132,7 @@ async def test_remove_phone_signs_out_unpairs_next_issue_refused(pi):
     assert pi.app.state.auth.validate_session(token, user_agent="taOS-node-sso/1") is None
 
     # next node-issue refused (pairing key revoked)
-    import json as _json
-    import secrets as _secrets
-    from tinyagentos.worker.pairing import sign_request_headers
-    body_bytes = _json.dumps({"local_uid": 1000, "local_user": "user1000", "kind": "desktop", "nonce": _secrets.token_hex(16)}).encode()
-    headers = sign_request_headers(key, "phone", "POST", "/api/cluster/sso/node-issue", body_bytes)
-    headers["Content-Type"] = "application/json"
-    async with AsyncClient(transport=ASGITransport(app=pi.asgi), base_url="http://pi") as c:
-        resp = await c.post("/api/cluster/sso/node-issue", content=body_bytes, headers=headers)
-    assert resp.status_code == 401
+    assert (await _issue(pi, key, "phone")).status_code == 401
 
 
 @pytest.mark.asyncio
