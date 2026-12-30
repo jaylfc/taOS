@@ -1,8 +1,10 @@
 """The new token and key of a restored agent reach the files its services read."""
 from __future__ import annotations
 
+import asyncio
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -141,3 +143,59 @@ def test_without_a_new_value_nothing_is_wiped(tmp_path):
     before = unit.read_text()
     assert _run(root, tmp_path, TAOS_LOCAL_TOKEN="", LITELLM_API_KEY="a/b;c") == (0, "")
     assert unit.read_text() == before
+
+
+@pytest.mark.parametrize("tool", ["cp", "sed", "mv"])
+def test_a_file_that_cannot_be_written_is_a_failure(tmp_path, tool):
+    """Otherwise the agent is listed as running with its old credentials."""
+    root = tmp_path / "root"
+    unit = _unit(root, "agent.service", "Environment=TAOS_LOCAL_TOKEN=old\n")
+    broken = tmp_path / "bin" / tool
+    broken.parent.mkdir()
+    real = shutil.which(tool)
+    # Only the call that writes: "sed -n" reads the units.
+    broken.write_text(f'#!/bin/sh\n[ "$1" = -nE ] && exec {real} "$@"\nexit 1\n')
+    broken.chmod(0o755)
+    assert _run(root, tmp_path)[0] != 0
+    assert "old" in unit.read_text()
+    broken.unlink()
+    code, log = _run(root, tmp_path)
+    assert code == 0 and "new-token_2" in unit.read_text() and "restart agent.service" in log
+
+
+def test_a_shared_file_is_noted_before_it_is_replaced(tmp_path):
+    """Cut off right after the replacement: both services restart all the same."""
+    root = tmp_path / "root"
+    env = root / "root/.nanobot/taos.env"
+    env.parent.mkdir(parents=True)
+    env.write_text("TAOS_LOCAL_TOKEN=old\n")
+    for name in ("a.service", "b.service"):
+        _unit(root, name, "EnvironmentFile=/root/.nanobot/taos.env\n")
+    cut = tmp_path / "bin" / "mv"
+    cut.parent.mkdir()
+    cut.write_text(f'#!/bin/sh\n{shutil.which("mv")} "$@"\nkill -9 $PPID\n')
+    cut.chmod(0o755)
+    assert _run(root, tmp_path)[0] != 0
+    assert "new-token_2" in env.read_text()
+    cut.unlink()
+    code, log = _run(root, tmp_path)
+    assert code == 0 and "restart a.service" in log and "restart b.service" in log
+
+
+@pytest.mark.asyncio
+async def test_two_refreshes_of_one_container_take_turns(monkeypatch):
+    from tinyagentos import agent_credentials
+
+    inside, calls = 0, 0
+
+    async def refresh(container):
+        nonlocal inside, calls
+        inside, calls = inside + 1, calls + 1
+        assert inside == 1
+        await asyncio.sleep(0.01)
+        inside -= 1
+
+    monkeypatch.setattr(agent_credentials, "refresh_credentials", refresh)
+    agent = {"name": "a", "status": "stopped"}
+    assert await asyncio.gather(*[agent_credentials.bring_up(agent, "taos-agent-a") for _ in range(2)]) == [None, None]
+    assert calls == 1 and agent["status"] == "running"

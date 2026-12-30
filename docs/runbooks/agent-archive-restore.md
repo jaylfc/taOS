@@ -203,7 +203,11 @@ Expected response on success:
    settings of Hermes and Nanobot, restarts those services and lists the agent
    as `running`. An agent that was `failed` when it was removed comes back as
    `failed` and is not started.
-7. Re-imports the chat export if there is one, and unflags the DM channel.
+   If the container does not start or its services do not get the credentials,
+   the agent stays `stopped` and the answer has a `warning`; Start tries again.
+7. Re-imports the chat export if there is one, and unflags the DM channel. If
+   the chat store fails, `restore_unfinished` stays and the next start of taOS
+   does this step again.
 
 Any failure before the entry has left the archive keeps the entry, puts the
 container name back and revokes the new credentials, so Restore can be run

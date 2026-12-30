@@ -1305,6 +1305,9 @@ async def bulk_start_agents(request: Request):
     from tinyagentos.containers import start_container
     config = request.app.state.config
     results = await _bulk_container_op(config, start_container)
+    for name, result in results.items():
+        if not result["success"] and await runs_unfinished(config, name):
+            results[name] = {"success": True}
     for name, warning in (await after_start(config, [n for n, r in results.items() if r["success"]])).items():
         results[name]["warning"] = warning
     return {"action": "start", "results": results}

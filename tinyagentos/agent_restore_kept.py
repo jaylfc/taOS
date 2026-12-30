@@ -116,10 +116,11 @@ async def finish_restore(state, config, agent: dict, container: str) -> str | No
     repeated. Returns what could not be done, for the answer.
     """
     record = agent[RESTORE_UNFINISHED]
-    marks_left = no_credentials = None
+    marks_left = not_started = no_credentials = no_chat = None
     if cut_off_kept(agent):
         try:
             await kept.unmark_kept(container, autostart_before=record.get("autostart_before"))
+            record["kept_container"] = False  # nothing of the archive is on it now
         except Exception as exc:  # noqa: BLE001 - reported to the caller
             logger.error("restore: could not remove the archive marks of %s: %s", container, exc)
             marks_left = (
@@ -127,20 +128,26 @@ async def finish_restore(state, config, agent: dict, container: str) -> str | No
                 "and may stay off after a restart of the machine. taOS tries again "
                 f"at its next start: {exc}"
             )
-    # Half made agents come back as they were. "started" is only there when the
-    # marks stayed on: by the next start the owner may have switched it off.
-    if agent.get("status") != "failed" and not record.get("started") and await _start(container):
-        no_credentials = await bring_up(agent, container)
-    await _bring_chat_back(state, agent, record)
-    if marks_left is None:
+    # Half made agents come back as they were. "started" is only there when
+    # another step is left: by the next start the owner may have switched it off.
+    if agent.get("status") != "failed" and not record.get("started"):
+        if await _start(container):
+            record["started"] = True
+            no_credentials = await bring_up(agent, container)
+        else:
+            not_started = (
+                "The agent is restored, but could not be started. Start it, or "
+                "taOS tries again at its next start."
+            )
+    if not await _bring_chat_back(state, agent, record):
+        no_chat = "Its chat could not be brought back yet. taOS tries again at its next start."
+    if not (marks_left or not_started or no_chat):
         del agent[RESTORE_UNFINISHED]
-    else:
-        record["started"] = True
     try:
         await save_config_locked(config, config.config_path)
     except Exception as exc:  # noqa: BLE001 - done again at the next start, without harm
         logger.warning("restore: could not save that %s is finished: %s", container, exc)
-    return " ".join(filter(None, (marks_left, no_credentials))) or None
+    return " ".join(filter(None, (marks_left, not_started, no_credentials, no_chat))) or None
 
 
 async def _start(container: str) -> bool:
@@ -153,11 +160,18 @@ async def _start(container: str) -> bool:
         logger.warning("restore: start_container failed for %s: %s", container, result.get("output", ""))
     except Exception as exc:  # noqa: BLE001
         logger.warning("restore: start_container failed for %s: %s", container, exc)
-    return False
+    # "Already running" is an error to incus, not to us.
+    found = await kept.lookup([container])
+    return isinstance(found, kept.Found) and found.status == "Running"
 
 
-async def _bring_chat_back(state, agent: dict, record: dict) -> None:
-    """Import the messages the archive holds and take its channels out of it."""
+async def _bring_chat_back(state, agent: dict, record: dict) -> bool:
+    """Import the messages the archive holds and take its channels out of it.
+
+    ``False`` when a store or the disk failed, so that it is tried again. A line
+    of the export that is no message is passed by: it never becomes one.
+    """
+    done = True
     try:
         base = _safe_archive_base(
             state.data_dir, {"id": record.get("archive_id"), "archive_dir": record.get("archive_dir")},
@@ -170,11 +184,12 @@ async def _bring_chat_back(state, agent: dict, record: dict) -> None:
                     try:
                         await state.chat_messages.ensure_message(json.loads(line))
                         imported += 1
-                    except Exception as exc:  # noqa: BLE001
+                    except (ValueError, KeyError, TypeError, AttributeError) as exc:
                         logger.warning("restore: bad export line, skipping: %s", exc)
             logger.info("restore: re-imported %d messages from chat-export", imported)
     except Exception as exc:  # noqa: BLE001
-        logger.warning("restore: chat-export read failed for %s: %s", agent.get("name"), exc)
+        done = False
+        logger.warning("restore: chat import failed for %s: %s", agent.get("name"), exc)
     try:
         channels = state.chat_channels
         if agent.get("chat_channel_id"):
@@ -183,7 +198,9 @@ async def _bring_chat_back(state, agent: dict, record: dict) -> None:
             if (channel.get("settings") or {}).get("archived_agent_id") == record.get("archive_id"):
                 await channels.set_settings(channel["id"], {"archived": False})
     except Exception as exc:  # noqa: BLE001
+        done = False
         logger.warning("restore: channel unflag failed: %s", exc)
+    return done
 
 
 async def finish_interrupted_restores(state, config) -> list[str]:
