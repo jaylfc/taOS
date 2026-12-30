@@ -6,9 +6,13 @@ whichever way it was changed.
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import Request
 
 from tinyagentos.decision_events import reopen_asked_list_items
+
+logger = logging.getLogger(__name__)
 
 
 async def question_owned_by_agent(request: Request, question_id: str, canonical: str) -> bool:
@@ -44,9 +48,19 @@ async def reopen_if_not_waiting(request: Request, item: dict) -> dict:
 
     Call this AFTER the write. An answer is recorded before its own reopen runs,
     so one that lands meanwhile is seen here or finds the written item there.
+    The change is saved by then, so a failure here is logged and the saved item
+    returned: an error would make the caller repeat a change that went through.
     """
     if item["state"] != "asks" or not item.get("question_id"):
         return item
+    try:
+        return await _reopened(request, item)
+    except Exception:  # noqa: BLE001 - the change itself is saved
+        logger.warning("list item %s: could not check its question", item["id"], exc_info=True)
+        return item
+
+
+async def _reopened(request: Request, item: dict) -> dict:
     if not await question_owned_by_agent(request, item["question_id"], item["agent_id"]):
         return item
     dstore = getattr(request.app.state, "decision_store", None)
