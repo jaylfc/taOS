@@ -274,6 +274,13 @@ to keep it read-only: listing, download and `GET /api/photos/trash` work, while
 `DELETE /api/photos/files/{path}` and `POST /api/photos/trash/{id}/restore`
 answer `403`.
 
+**Removing an agent can be restored.** `DELETE /api/agents/{name}` stops and
+archives the container, by snapshot or, where the install refuses snapshots, by
+keeping the stopped container. `503` means incus did not answer and nothing
+changed. An agent left as `failed` with "Removing did not finish" is removed by
+calling the same route again. The internal name of a removed agent stays taken
+until it is purged. Details: `docs/runbooks/agent-archive-restore.md`.
+
 **Agent reads are owner-only and never carry `llm_key`.** `GET /api/agents/{name}`,
 `/export`, `/logs`, `/budget` and `/deploy-status` (`tinyagentos/routes/agents.py`)
 require the agent's owner or an admin, with a per-agent local token fenced to its
