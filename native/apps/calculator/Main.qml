@@ -64,6 +64,11 @@ TaosWindow {
         // whatever has the focus, typing works: a key on screen takes Space, Enter is always equals
         Keys.onPressed: (event) => {
             event.accepted = true
+            if (win.historyPage) {
+                if (event.key === Qt.Key_Escape)
+                    win.showHistory(false)
+                return
+            }
             if (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier)) {
                 if (event.matches(StandardKey.Copy))
                     calc.copy()

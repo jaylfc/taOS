@@ -55,7 +55,7 @@ private:
     void percent();
     void equals();
     void clear();
-    void insert(const QString &text);
+    bool insert(const QString &text);
     void fail(const QString &words);
 
     QString m_expression = QStringLiteral("0");

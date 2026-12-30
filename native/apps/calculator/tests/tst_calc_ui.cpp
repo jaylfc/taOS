@@ -146,6 +146,18 @@ private Q_SLOTS:
         QCOMPARE(h.text(u"expressionText"_s), u"6\u00d77"_s);
     }
 
+    void typing_while_history_is_open_does_not_change_the_calculator()
+    {
+        QVERIFY(h.open(412, 915));
+        h.type(u"3+4="_s);
+        QVERIFY(h.click(u"historyButton"_s));
+        QTest::keyClick(h.win, '9');
+        QTest::keyClick(h.win, Qt::Key_Escape);
+        QVERIFY(waitFor([&] { return h.item(u"keypad"_s) != nullptr; }));
+        QCOMPARE(h.text(u"resultText"_s), u"7"_s);
+        QCOMPARE(h.text(u"expressionText"_s), u"3+4"_s);
+    }
+
     void start_arguments_drive_the_window()
     {
         QVERIFY(h.open(412, 915));

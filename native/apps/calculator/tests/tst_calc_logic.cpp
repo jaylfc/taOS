@@ -85,6 +85,17 @@ private Q_SLOTS:
         QCOMPARE(e.expression().size(), 200);
     }
 
+    void aValidPasteAtTheLimitIsNotSilent()
+    {
+        CalcEngine e;
+        e.run(QString(199, u'9'));
+        e.run(u"+"_s);
+        QCOMPARE(e.expression().size(), 200);
+        e.paste(u"12"_s);
+        QCOMPARE(e.expression(), QString(199, u'9') + u"+"_s);
+        QCOMPARE(e.notice(), u"Cannot paste that"_s);
+    }
+
     void copyTakesTheResultElseTheCalculation()
     {
         CalcEngine e;

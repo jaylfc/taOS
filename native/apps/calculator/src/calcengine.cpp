@@ -208,13 +208,23 @@ void CalcEngine::equals()
 }
 
 /// Puts a whole number or calculation where the number being typed is.
-void CalcEngine::insert(const QString &text)
+bool CalcEngine::insert(const QString &text)
 {
-    if (m_done)
-        clear();
-    const QString next = m_expression.left(m_expression.size() - Calc::lastNumber(m_expression).size()) + text;
-    if (next.size() <= Calc::MaxLength)
-        m_expression = next;
+    QString base = m_expression;
+    QString last = Calc::lastNumber(m_expression);
+    if (m_done) {
+        base = u"0"_s;
+        last = u"0"_s;
+    }
+    const QString next = base.left(base.size() - last.size()) + text;
+    if (next.size() > Calc::MaxLength)
+        return false;
+    if (m_done) {
+        m_result.clear();
+        m_done = m_failed = false;
+    }
+    m_expression = next;
+    return true;
 }
 
 void CalcEngine::paste(const QString &text)
@@ -224,8 +234,9 @@ void CalcEngine::paste(const QString &text)
     if (read.isEmpty()) {
         m_notice = QCoreApplication::translate("Calculator", "Cannot paste that");
         Q_EMIT announce(m_notice);
-    } else {
-        insert(read);
+    } else if (!insert(read)) {
+        m_notice = QCoreApplication::translate("Calculator", "Cannot paste that");
+        Q_EMIT announce(m_notice);
     }
     Q_EMIT changed();
 }
@@ -249,7 +260,10 @@ void CalcEngine::useHistory(int index)
     if (index < 0 || index >= m_history.size())
         return;
     m_notice.clear();
-    insert(m_history.at(index).toMap().value(u"result"_s).toString());
+    if (!insert(m_history.at(index).toMap().value(u"result"_s).toString())) {
+        m_notice = QCoreApplication::translate("Calculator", "Cannot paste that");
+        Q_EMIT announce(m_notice);
+    }
     Q_EMIT changed();
 }
 
