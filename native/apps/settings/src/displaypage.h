@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
+#include <QTimer>
 #include <QObject>
 #include <memory>
 
@@ -32,6 +33,7 @@ private:
     SwayRunner *m_sway;
     DisplayController m_ctl;
     std::unique_ptr<OutputWatcher> m_watcher;
+    QTimer m_screens;
     QString m_state = QStringLiteral("loading"), m_message;
 };
 

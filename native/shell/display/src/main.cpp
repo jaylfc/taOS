@@ -15,6 +15,7 @@
 
 #include "brightness.h"
 #include "displaycontroller.h"
+#include "kscreenrunner.h"
 #include "outputwatcher.h"
 
 static int usage() {
@@ -56,8 +57,8 @@ int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     const QStringList a = app.arguments();
     if (a.size() < 2) return usage();
-    SwayMsg sway;
-    DisplayController dc(&sway, DisplayConfigFile());
+    auto sway = makeOutputsRunner();
+    DisplayController dc(sway.get(), DisplayConfigFile());
     const QString cmd = a.at(1);
     if (cmd == QLatin1String("brightness") && a.size() <= 3) return brightness(app, a.value(2));
     if (cmd == QLatin1String("apply")) {

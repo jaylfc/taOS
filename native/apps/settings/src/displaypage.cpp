@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "displaypage.h"
 
+#include <QGuiApplication>
+#include <QScreen>
+
 namespace TaosSettings {
 
 DisplayPage::DisplayPage(SwayRunner *sway, const DisplayConfigFile &cfg, const QString &drmRoot, std::function<qint64()> nowMs,
@@ -8,7 +11,14 @@ DisplayPage::DisplayPage(SwayRunner *sway, const DisplayConfigFile &cfg, const Q
     : QObject(parent), m_sway(sway), m_ctl(sway, cfg, drmRoot, std::move(nowMs))
 {
     connect(&m_ctl, &DisplayController::outputsChanged, this, [this] { update(true); });
-    if (watch) {
+    if (watch && qEnvironmentVariableIsEmpty("SWAYSOCK")) {
+        // Not under Sway: swaymsg could never answer and would be started again every two seconds.
+        m_screens.setSingleShot(true);
+        m_screens.setInterval(400);
+        connect(&m_screens, &QTimer::timeout, this, [this] { if (!m_ctl.trialActive()) reload(); });
+        connect(qGuiApp, &QGuiApplication::screenAdded, &m_screens, qOverload<>(&QTimer::start));
+        connect(qGuiApp, &QGuiApplication::screenRemoved, &m_screens, qOverload<>(&QTimer::start));
+    } else if (watch) {
         m_watcher = std::make_unique<OutputWatcher>();
         connect(m_watcher.get(), &OutputWatcher::outputsChanged, this, [this] { if (!m_ctl.trialActive()) reload(); });
         m_watcher->start();

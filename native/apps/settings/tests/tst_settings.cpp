@@ -17,6 +17,7 @@
 #include "taosqt/qmlregister.h"
 #include "taosqt/session.h"
 #include "instance.h"
+#include "kscreenrunner.h"
 #include "rig.h"
 #include "storeengine.h"
 
@@ -372,6 +373,33 @@ private slots:
         // scale applies at once and is saved
         QVERIFY(c->setScale(out["name"].toString(), 1.5));
         QCOMPARE(c->outputs().first().toMap()["scalePercent"].toInt(), 150);
+    }
+    // The desktop and the phone run KWin: the page reads KScreen's answer and never starts swaymsg.
+    void displayReadsTheScreensOnKWin() {
+        Rig r;
+        const auto script = [&](const QString &name, const QByteArray &body) {
+            writeText(r.path(name), "#!/bin/sh\n" + body);
+            QFile::setPermissions(r.path(name), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        };
+        script(QStringLiteral("kscreen"), R"(cat <<'J'
+{"outputs":[{"connected":true,"currentModeId":"10","enabled":true,"id":1,"name":"HDMI-A-1","pos":{"x":0,"y":0},
+"preferredModes":["1"],"rotation":1,"scale":1,"size":{"height":1200,"width":3840},"sizeMM":{"height":329,"width":1053},"type":6,
+"modes":[{"id":"1","refreshRate":59.999000549316406,"size":{"height":1200,"width":3840}},
+{"id":"10","refreshRate":119.99800109863281,"size":{"height":1200,"width":3840}}]}]}
+J
+)");
+        script(QStringLiteral("swaymsg"), "touch \"" + r.path("swaymsg-ran").toUtf8() + "\"\n");
+        qputenv("TAOS_SWAYMSG", r.path("swaymsg").toUtf8());
+        const auto tidy = qScopeGuard([] { qunsetenv("TAOS_SWAYMSG"); });
+        KScreenRunner kwin(r.path("kscreen"));
+        DisplayPage p(&kwin, DisplayConfigFile(r.path("kwin.conf")), r.path("no-drm"), {}, true);
+        QCOMPARE(p.state(), QStringLiteral("ready"));
+        const QVariantMap screen = p.controller()->outputs().first().toMap();
+        QCOMPARE(screen["label"].toString(), QStringLiteral("HDMI-A-1"));
+        QCOMPARE(screen["nativeText"].toString(), QStringLiteral("3840 x 1200"));
+        QCOMPARE(screen["rates"].toList().size(), 2);
+        QTest::qWait(300);
+        QVERIFY(!QFileInfo::exists(r.path("swaymsg-ran")));
     }
     void displayWithoutACompositorSaysSo() {
         Rig r;

@@ -24,9 +24,9 @@ enable_testing()
 # NetworkManager and BlueZ models. (There is no standalone models library for them yet; see the PARITY notes.)
 set(ENGINE_SOURCES
   ${TAOS_SHELL_DIR}/display/src/displaymodel.cpp ${TAOS_SHELL_DIR}/display/src/displayconfig.cpp
-  ${TAOS_SHELL_DIR}/display/src/swayrunner.cpp ${TAOS_SHELL_DIR}/display/src/displaycontroller.cpp
+  ${TAOS_SHELL_DIR}/display/src/swayrunner.cpp ${TAOS_SHELL_DIR}/display/src/kscreenrunner.cpp ${TAOS_SHELL_DIR}/display/src/displaycontroller.cpp
   ${TAOS_SHELL_DIR}/display/src/outputwatcher.cpp ${TAOS_SHELL_DIR}/display/src/displaycontroller.h
-  ${TAOS_SHELL_DIR}/display/src/outputwatcher.h ${TAOS_SHELL_DIR}/display/src/swayrunner.h
+  ${TAOS_SHELL_DIR}/display/src/outputwatcher.h ${TAOS_SHELL_DIR}/display/src/swayrunner.h ${TAOS_SHELL_DIR}/display/src/kscreenrunner.h
   ${TAOS_SHELL_DIR}/bar/src/dbusutil.cpp ${TAOS_SHELL_DIR}/bar/src/network.cpp ${TAOS_SHELL_DIR}/bar/src/network.h
   ${TAOS_SHELL_DIR}/bar/src/nmclient.cpp ${TAOS_SHELL_DIR}/bar/src/external.cpp ${TAOS_SHELL_DIR}/bar/src/bluezclient.cpp
   ${TAOS_SHELL_DIR}/bar/src/wifimodel.cpp ${TAOS_SHELL_DIR}/bar/src/btmodel.cpp

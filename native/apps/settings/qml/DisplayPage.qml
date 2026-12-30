@@ -69,7 +69,8 @@ PageFrame {
             }
             SettingRow {
                 settingId: "display.refresh"; linkable: screen.index === 0
-                unavailable: modelData.rates.length < 2 || page.ctl.trialActive
+                visible: modelData.rates.length >= 2
+                unavailable: page.ctl.trialActive
                 Picker {
                     label: qsTr("Refresh rate")
                     model: modelData.rates

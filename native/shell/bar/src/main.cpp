@@ -30,6 +30,7 @@
 #include "pulsebackend.h"
 #include "clock.h"
 #include "displaycontroller.h"
+#include "kscreenrunner.h"
 #include "outputwatcher.h"
 #include "bluezclient.h"
 #include "pluginfaces.h"
@@ -187,7 +188,8 @@ int main(int argc, char **argv) {
 
     // Display: native mode and scale per output. Only meaningful under sway (SWAYSOCK); elsewhere the item hides itself.
     SwayMsg swayMsg;
-    DisplayController display(&swayMsg, DisplayConfigFile());
+    auto displayRunner = makeOutputsRunner();
+    DisplayController display(displayRunner.get(), DisplayConfigFile());
     display.setSettleMs(400);
     OutputWatcher outputWatcher;
     const bool haveSway = !qEnvironmentVariableIsEmpty("SWAYSOCK");
