@@ -1715,7 +1715,7 @@ async def _import_agent_json(request: Request, body: AgentImport):
     # JSON import never suffixes: it reuses the slugified name verbatim
     # and refuses to overwrite an existing or in-flight agent.
     slug = slugify_agent_name(name)
-    if find_agent(config, slug) is not None:
+    if find_agent(config, slug) is not None or slug in agent_archive.names_held_by_archive(config):
         return JSONResponse({"error": f"Agent '{name}' already exists"}, status_code=409)
     async with _reserved_slugs_lock:
         if slug in _reserved_agent_slugs:

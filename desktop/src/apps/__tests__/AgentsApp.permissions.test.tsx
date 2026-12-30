@@ -126,9 +126,8 @@ describe("AgentsApp: declared permissions tab (tsk-yfoaf3)", () => {
 
   async function openPermissionsTab() {
     render(<AgentsApp windowId="test" />);
-    const logsBtn = await screen.findByRole("button", { name: /view logs for agent-alpha/i });
-    fireEvent.click(logsBtn);
-    const permTab = await screen.findByRole("button", { name: /^permissions$/i });
+    fireEvent.click(await screen.findByRole("button", { name: "Agent Alpha" }));
+    const permTab = await screen.findByRole("tab", { name: /^permissions$/i });
     fireEvent.click(permTab);
   }
 
