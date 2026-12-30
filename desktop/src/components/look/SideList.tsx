@@ -19,6 +19,7 @@ export type SideListProps = Action & Filter & {
   onQueryChange?: (query: string) => void;
   searchLabel?: string;
   searchPlaceholder?: string;
+  searchClearButtonClassName?: string;
   children?: ReactNode;
   className?: string;
 };
@@ -26,7 +27,7 @@ export type SideListProps = Action & Filter & {
 /** The side column of an app: title, one round button, search, then the list.
  *  336 px wide; all of a phone. */
 export function SideList({
-  title, actionIcon, actionLabel, onAction, query = "", onQueryChange, searchLabel, searchPlaceholder,
+  title, actionIcon, actionLabel, onAction, query = "", onQueryChange, searchLabel, searchPlaceholder, searchClearButtonClassName,
   filterIcon, filterLabel, onFilter, filterActive, children, className,
 }: SideListProps) {
   const titleId = useId();
@@ -44,7 +45,7 @@ export function SideList({
       {onQueryChange && (
         <div className="flex items-center gap-2">
           <SearchField className="flex-1" value={query} onChange={onQueryChange}
-            label={searchLabel ?? `Search ${title}`} placeholder={searchPlaceholder} />
+            label={searchLabel ?? `Search ${title}`} placeholder={searchPlaceholder} clearButtonClassName={searchClearButtonClassName} />
           {filterIcon && (
             <RoundButton icon={filterIcon} label={filterLabel} onClick={onFilter}
               primary={filterActive} aria-pressed={!!filterActive} className="size-[38px]" />
