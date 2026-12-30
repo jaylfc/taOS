@@ -2,9 +2,15 @@
 
 A clean taOS shape (decided for #4491 -- not IOPaint's internals):
 
-- POST /v1/inpaint  JSON {"image": base64, "mask": base64} -> PNG bytes
+- POST /v1/inpaint    JSON {"image": base64, "mask": base64} -> PNG bytes
+- POST /v1/remove-bg  JSON {"image": base64} -> PNG bytes (RGBA)
 - GET  /health       liveness plus weights/device state
 - GET  /v1/models    the models this service can run, with licences
+
+A model beyond the erase model is listed (in /v1/models and in
+/health's model detail) only when its weights are really on disk:
+the controller routes an operation to this service from that
+listing, so it must never advertise one it cannot serve.
 
 The base64 payloads may carry a data-URI prefix. Errors are JSON
 {"error": "..."}: 400 for an undecodable image or a mask that does
@@ -26,6 +32,7 @@ import base64
 import binascii
 import io
 import json
+import logging
 from contextlib import asynccontextmanager
 
 import numpy as np
@@ -38,6 +45,9 @@ from . import __version__
 from . import weights as weights_mod
 from .config import Settings
 from .engine import EngineError, LamaEngine, build_engine
+from .removebg import RemoveBgEngine, build_removebg_engine
+
+logger = logging.getLogger(__name__)
 
 
 def _error(status: int, message: str) -> JSONResponse:
@@ -187,6 +197,20 @@ def _encode_png(result: np.ndarray, alpha: np.ndarray | None) -> bytes:
     return buffer.getvalue()
 
 
+def _process_remove_bg(
+    settings: Settings, engine: RemoveBgEngine, image_value: str
+) -> bytes:
+    """The blocking half of /v1/remove-bg; runs in a worker thread."""
+    image_bytes = _decode_base64(image_value, settings)
+    image = _open_image(image_bytes, "image", settings)
+    rgb, alpha = _decode_rgb_and_alpha(image)
+    try:
+        result, out_alpha = engine.remove_background(rgb, alpha)
+    except EngineError as exc:
+        raise _RequestError(503, str(exc)) from exc
+    return _encode_png(result, out_alpha)
+
+
 def _process_inpaint(
     settings: Settings, engine: LamaEngine, image_value: str, mask_value: str
 ) -> bytes:
@@ -229,13 +253,44 @@ async def _read_body(request: Request, limit: int) -> bytes | None:
     return b"".join(chunks)
 
 
-def create_app(settings: Settings | None = None, engine: LamaEngine | None = None) -> FastAPI:
+# How often the idle reaper looks for sessions to unload. The unload
+# decision itself is each engine's, from the configured quiet period.
+_REAPER_INTERVAL_SECONDS = 20.0
+
+
+def _known_models(engine: LamaEngine, removebg: RemoveBgEngine):
+    """Every model this service knows, as (id, weights, engine) triples."""
+    return [
+        ("lama", weights_mod.LAMA, engine),
+        ("u2net", weights_mod.U2NET, removebg),
+    ]
+
+
+def create_app(
+    settings: Settings | None = None,
+    engine: LamaEngine | None = None,
+    removebg_engine: RemoveBgEngine | None = None,
+) -> FastAPI:
     settings = settings or Settings.from_env()
     engine = engine or build_engine(settings)
+    removebg_engine = removebg_engine or build_removebg_engine(settings)
     gate = InferenceGate(settings.max_waiting)
-    app = FastAPI(title="taOS image-edit service", version=__version__)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        reaper = None
+        if settings.unload_after_seconds > 0:
+            reaper = asyncio.create_task(_unload_reaper(app))
+        try:
+            yield
+        finally:
+            if reaper is not None:
+                reaper.cancel()
+
+    app = FastAPI(title="taOS image-edit service", version=__version__, lifespan=lifespan)
     app.state.settings = settings
     app.state.engine = engine
+    app.state.removebg_engine = removebg_engine
     app.state.inference_gate = gate
 
     @app.get("/health")
@@ -248,25 +303,48 @@ def create_app(settings: Settings | None = None, engine: LamaEngine | None = Non
             "threads": settings.threads,
             "weights_present": weights_mod.weights_present(settings),
             "model_loaded": engine.loaded,
+            # Per-model detail, listing a model only when its weights
+            # are really on disk (the module docstring has the why).
+            "models": {
+                model_id: {
+                    "weights_present": True,
+                    "loaded": model_engine.loaded,
+                }
+                for model_id, weights, model_engine in _known_models(engine, removebg_engine)
+                if weights_mod.weights_present(settings, weights)
+            },
         }
 
     @app.get("/v1/models")
     def models() -> dict:
         lama = weights_mod.LAMA
-        return {
-            "models": [
+        entries = [
+            {
+                "id": "lama",
+                "name": "LaMa (big-lama)",
+                "op": "inpaint",
+                "license": lama.license,
+                "license_class": lama.license_class,
+                "device": "cpu",
+                "loaded": engine.loaded,
+                "weights": "present" if weights_mod.weights_present(settings) else "missing",
+            }
+        ]
+        u2net = weights_mod.U2NET
+        if weights_mod.weights_present(settings, u2net):
+            entries.append(
                 {
-                    "id": "lama",
-                    "name": "LaMa (big-lama)",
-                    "op": "inpaint",
-                    "license": lama.license,
-                    "license_class": lama.license_class,
+                    "id": "u2net",
+                    "name": "U2-Net",
+                    "op": "remove-bg",
+                    "license": u2net.license,
+                    "license_class": u2net.license_class,
                     "device": "cpu",
-                    "loaded": engine.loaded,
-                    "weights": "present" if weights_mod.weights_present(settings) else "missing",
+                    "loaded": removebg_engine.loaded,
+                    "weights": "present",
                 }
-            ]
-        }
+            )
+        return {"models": entries}
 
     @app.post("/v1/inpaint")
     async def inpaint(request: Request):
@@ -298,4 +376,50 @@ def create_app(settings: Settings | None = None, engine: LamaEngine | None = Non
             return _error(exc.status, exc.message)
         return Response(content=png, media_type="image/png")
 
+    @app.post("/v1/remove-bg")
+    async def remove_bg(request: Request):
+        body = await _read_body(request, settings.request_body_limit)
+        if body is None:
+            return _error(413, "request body exceeds the size limit")
+        try:
+            payload = json.loads(body)
+        except Exception:
+            return _error(400, "request body must be a JSON object with 'image'")
+        if not isinstance(payload, dict):
+            return _error(400, "request body must be a JSON object with 'image'")
+        image_value = payload.get("image")
+        if not isinstance(image_value, str):
+            return _error(400, "'image' is a required base64 string")
+        try:
+            async with gate.acquire():
+                png = await run_in_threadpool(
+                    _process_remove_bg, settings, removebg_engine, image_value
+                )
+        except _ServiceBusyError:
+            return _error(
+                503,
+                "image-edit service is busy: too many background removal "
+                "requests are already waiting; try again shortly",
+            )
+        except _RequestError as exc:
+            return _error(exc.status, exc.message)
+        return Response(content=png, media_type="image/png")
+
     return app
+
+
+async def _unload_reaper(app: FastAPI) -> None:
+    """Periodically ask every engine to give back an idle session.
+
+    The engines decide from the configured quiet period; this loop is
+    only the clock that asks. Inference holds its own session
+    reference, so unloading never disturbs a request in flight.
+    """
+    engines = (app.state.engine, app.state.removebg_engine)
+    while True:
+        await asyncio.sleep(_REAPER_INTERVAL_SECONDS)
+        for engine in engines:
+            try:
+                engine.unload_if_idle()
+            except Exception:
+                logger.exception("idle unload failed")

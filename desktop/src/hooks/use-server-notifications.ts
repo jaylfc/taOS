@@ -29,7 +29,7 @@ export function useServerNotifications(enabled: boolean = true) {
     let cancelled = false;
     const sync = async () => {
       const items = await fetchServerNotifications();
-      if (!cancelled) useNotificationStore.getState().mergeServerNotifications(items);
+      if (items && !cancelled) useNotificationStore.getState().mergeServerNotifications(items);
     };
 
     void sync();
@@ -69,7 +69,7 @@ export function useServerNotifications(enabled: boolean = true) {
     if (typeof window === "undefined" || !enabled || !centreOpen) return;
     let cancelled = false;
     void fetchServerNotifications().then((items) => {
-      if (!cancelled) useNotificationStore.getState().mergeServerNotifications(items);
+      if (items && !cancelled) useNotificationStore.getState().mergeServerNotifications(items);
     });
     return () => {
       cancelled = true;

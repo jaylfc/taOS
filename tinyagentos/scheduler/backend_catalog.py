@@ -56,8 +56,12 @@ BACKEND_CAPABILITIES: dict[str, set[str]] = {
     "comfyui": {"image-generation"},
     # IOPaint (lama-cleaner successor): LaMa erase/inpaint + rembg + RealESRGAN.
     "iopaint": {"image-editing", "background-removal", "upscale"},
-    # The taOS image-edit service (#4491): erase only until part 3 adds the
-    # remove-bg and upscale endpoints; not advertised before it can serve them.
+    # The taOS image-edit service (#4491): this static map is the
+    # baseline (erase). Since part 3 the adapter's probe of /v1/models
+    # also reports the capabilities the running service can actually
+    # serve, and an entry probed that way carries those instead --
+    # background-removal / upscale are named only for a service whose
+    # listing (weights on disk) proves it has them.
     "image-edit": {"image-editing"},
     # FLUX.1-Fill served via an inpaint/outpaint endpoint — the quality tier.
     "flux-fill": {"image-editing"},
@@ -405,6 +409,27 @@ class BackendCatalog:
     def _capabilities_for_type(self, backend_type: str) -> set[str]:
         return set(BACKEND_CAPABILITIES.get(backend_type, set()))
 
+    def _capabilities_for_probe(
+        self, backend_type: str, result: dict, existing=None
+    ) -> set[str]:
+        """Capabilities for a freshly probed entry.
+
+        An adapter that reports what the running service can actually
+        serve (the image-edit adapter, from its /v1/models listing)
+        wins over the static per-type map; every other backend keeps
+        the map. An absent or empty report is no evidence: when this
+        backend already has an entry, its known capabilities stand
+        (a round where the health probe answered but the model-list
+        probe failed must not strip abilities until the next report);
+        on first discovery the static map is the fallback.
+        """
+        probed = result.get("capabilities")
+        if probed:
+            return set(probed)
+        if existing is not None:
+            return set(existing.capabilities)
+        return self._capabilities_for_type(backend_type)
+
     async def _poll_loop(self) -> None:
         try:
             while True:
@@ -457,7 +482,9 @@ class BackendCatalog:
                     type=backend["type"],
                     url=backend["url"],
                     status="ok",
-                    capabilities=self._capabilities_for_type(backend["type"]),
+                    capabilities=self._capabilities_for_probe(
+                        backend["type"], result, self._entries.get(name)
+                    ),
                     models=result.get("models", []),
                     priority=backend.get("priority", 99),
                     last_healthy=now,
@@ -485,7 +512,14 @@ class BackendCatalog:
             type=backend["type"],
             url=backend["url"],
             status=status,
-            capabilities=self._capabilities_for_type(backend["type"]),
+            # Keep the last-known capabilities through the stale grace
+            # period, like the models below: a probe failure is not
+            # evidence the service lost an ability it had.
+            capabilities=(
+                set(existing.capabilities)
+                if existing is not None
+                else self._capabilities_for_type(backend["type"])
+            ),
             models=existing.models if existing else [],
             priority=backend.get("priority", 99),
             last_healthy=last_healthy,

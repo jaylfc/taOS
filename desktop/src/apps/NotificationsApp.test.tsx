@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within, act } from "@testing-library/react";
 import { NotificationsApp } from "./NotificationsApp";
 import { useNotificationStore, type Notification } from "@/stores/notification-store";
 
@@ -28,7 +28,13 @@ vi.mock("@/lib/notifications-push", () => ({
 }));
 
 vi.mock("@/components/SetupChecklist", () => ({ SetupChecklist: () => null }));
-vi.mock("@/components/ConsentActions", () => ({ ConsentActions: () => null }));
+vi.mock("@/components/ConsentActions", () => ({ ConsentActions: () => null, consentPayload: () => null }));
+
+const osEvents = vi.hoisted(() => ({ stale: false }));
+vi.mock("@/hooks/use-os-events", () => ({
+  useOsEvents: () => ({ stale: osEvents.stale }),
+}));
+
 
 function notif(over: Partial<Notification>): Notification {
   return {
@@ -56,6 +62,7 @@ describe("NotificationsApp", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    osEvents.stale = false;
     useNotificationStore.setState({ notifications: [], centreOpen: false });
     vi.stubGlobal("EventSource", MockEventSourceCtor);
     MockEventSourceCtor.mockClear();
@@ -100,6 +107,17 @@ describe("NotificationsApp", () => {
     expect(openWindow).not.toHaveBeenCalled();
   });
 
+  it("Mark read menu action only marks read and does not open the target", () => {
+    useNotificationStore.setState({
+      notifications: [notif({ id: "srv-1", title: "Action note", action: "chat", meta: { conversation: "c1" }, read: false })],
+    });
+    render(<NotificationsApp windowId="w1" />);
+    fireEvent.contextMenu(screen.getByText("Action note"));
+    fireEvent.click(screen.getByRole("menuitem", { name: /mark read/i }));
+    expect(useNotificationStore.getState().notifications[0].read).toBe(true);
+    expect(openWindow).not.toHaveBeenCalled();
+  });
+
   it("calls markAllRead when the mark-all-read button is clicked", () => {
     useNotificationStore.setState({
       notifications: [notif({ id: "srv-1", title: "Note" })],
@@ -115,6 +133,8 @@ describe("NotificationsApp", () => {
     });
     render(<NotificationsApp windowId="w1" />);
     fireEvent.click(screen.getByTitle("Clear all"));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /clear all/i }));
     expect(useNotificationStore.getState().notifications.every((n) => n.archived)).toBe(true);
   });
 
@@ -134,6 +154,96 @@ describe("NotificationsApp", () => {
     for (let i = 0; i < 15; i++) {
       expect(screen.getByText(`Note ${i}`)).toBeInTheDocument();
     }
+  });
+
+  it("clears a stale server notification when the opening fetch returns empty", async () => {
+    const { fetchServerNotifications } = await import("@/lib/server-notifications");
+    (fetchServerNotifications as ReturnType<typeof vi.fn>).mockResolvedValueOnce([]);
+    useNotificationStore.setState({
+      notifications: [notif({ id: "srv-stale", title: "Stale server note" })],
+    });
+    render(<NotificationsApp windowId="w1" />);
+    expect(await screen.findByText("No notifications")).toBeInTheDocument();
+    expect(screen.queryByText("Stale server note")).not.toBeInTheDocument();
+  });
+
+  it("keeps the list when the controller cannot be reached", async () => {
+    const { fetchServerNotifications } = await import("@/lib/server-notifications");
+    (fetchServerNotifications as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null);
+    useNotificationStore.setState({ notifications: [notif({ id: "srv-1", title: "Still here" })] });
+    render(<NotificationsApp windowId="w1" />);
+    await act(async () => {});
+    expect(screen.getByText("Still here")).toBeInTheDocument();
+  });
+
+  it("disables Mark all read when every active notification is already read", () => {
+    useNotificationStore.setState({
+      notifications: [notif({ id: "srv-1", title: "Read note", read: true })],
+    });
+    render(<NotificationsApp windowId="w1" />);
+    expect(screen.getByLabelText("Mark all read")).toBeDisabled();
+  });
+
+  it("keeps Mark all read enabled when some active notifications are unread", () => {
+    useNotificationStore.setState({
+      notifications: [
+        notif({ id: "srv-1", title: "Read note", read: true }),
+        notif({ id: "srv-2", title: "Unread note", read: false }),
+      ],
+    });
+    render(<NotificationsApp windowId="w1" />);
+    expect(screen.getByLabelText("Mark all read")).not.toBeDisabled();
+  });
+
+  it("says that live updates are paused", () => {
+    osEvents.stale = true;
+    render(<NotificationsApp windowId="w1" />);
+    expect(screen.getByRole("status")).toHaveTextContent("Live updates paused");
+  });
+
+  it("keeps a request that waits for an answer in a group of its own, above the days", () => {
+    const noon = new Date();
+    noon.setHours(12, 0, 0, 0);
+    const day = 86_400_000;
+    useNotificationStore.getState().mergeServerNotifications([
+      notif({ id: "srv-a", title: "Asks for access", timestamp: noon.getTime() - day, source: "auth_requests" }),
+      notif({ id: "srv-b", title: "Yesterday note", timestamp: noon.getTime() - day }),
+      notif({ id: "srv-c", title: "Today note", timestamp: noon.getTime() }),
+    ]);
+    render(<NotificationsApp windowId="w1" />);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Needs your answer", "Today", "Yesterday"]);
+    expect(within(screen.getByRole("list", { name: "Needs your answer" })).getByText("Asks for access")).toBeInTheDocument();
+  });
+
+  it("keeps a waiting request on top when something newer comes in, and any source name is shown", () => {
+    useNotificationStore.setState({
+      notifications: [
+        notif({ id: "new", title: "Just in", source: "__proto__" }),
+        notif({ id: "ask", title: "Asks for access", source: "agent_scope_requests", meta: { request_id: "r1" } }),
+      ],
+    } as never);
+    render(<NotificationsApp windowId="w1" />);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Needs your answer", "Today"]);
+    expect(screen.getByText("Just in")).toBeInTheDocument();
+  });
+
+  it("offers Clear all only when there is something it can clear", () => {
+    useNotificationStore.setState({ notifications: [notif({ id: "srv-a", title: "Asks", source: "auth_requests" })] });
+    render(<NotificationsApp windowId="w1" />);
+    expect(screen.getByLabelText("Clear all")).toBeDisabled();
+  });
+
+  it("does not list a row that was only a toast", () => {
+    useNotificationStore.setState({ notifications: [notif({ id: "srv-t", title: "Only a toast", transient: true })] });
+    render(<NotificationsApp windowId="w1" />);
+    expect(screen.queryByText("Only a toast")).toBeNull();
+    expect(screen.getByText("No notifications")).toBeInTheDocument();
+  });
+
+  it("names the source in words", () => {
+    useNotificationStore.setState({ notifications: [notif({ id: "srv-1", source: "disk_quota" })] });
+    render(<NotificationsApp windowId="w1" />);
+    expect(screen.getByText("Disk quota")).toBeInTheDocument();
   });
 });
 
@@ -158,6 +268,7 @@ describe("Notification History tab: compact preview (tsk-cq63gg HYBRID)", () => 
 
   beforeEach(() => {
     vi.clearAllMocks();
+    osEvents.stale = false;
     useNotificationStore.setState({ notifications: [], centreOpen: false });
     vi.stubGlobal("EventSource", MockEventSourceCtor);
     MockEventSourceCtor.mockClear();

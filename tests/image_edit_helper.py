@@ -70,6 +70,42 @@ def make_client(tmp_path: Path, **overrides) -> TestClient:
     return TestClient(create_app(settings=settings, engine=engine))
 
 
+class FakeU2netSession:
+    """Stands in for the U2-Net ONNX session.
+
+    The real model takes a standardised (1, 3, 320, 320) tensor and
+    returns seven maps, the first of which is the saliency map the
+    engine reads. The fake derives its map from the standardised red
+    channel: positive (brighter than the ImageNet mean) is subject,
+    negative is background, so a red-on-black test image separates
+    cleanly. The six side outputs are zeros, as the engine ignores
+    them.
+    """
+
+    input_names = ("input.1",)
+
+    def run(self, feeds):
+        feed = feeds[self.input_names[0]]
+        mask = (feed[0, 0] > 0).astype(np.float32)[None, None]
+        return [mask] + [np.zeros_like(mask) for _ in range(6)]
+
+
+def make_removebg_client(tmp_path: Path, **overrides) -> TestClient:
+    from image_edit.removebg import RemoveBgEngine
+
+    settings = make_settings(tmp_path, **overrides)
+    engine = LamaEngine(session_factory=lambda: FakeSession())
+    removebg = RemoveBgEngine(session_factory=lambda: FakeU2netSession())
+    return TestClient(create_app(settings=settings, engine=engine, removebg_engine=removebg))
+
+
+def subject_image(width=64, height=48):
+    """Left half pure red (the subject), right half black (background)."""
+    pixels = np.zeros((height, width, 3), dtype=np.uint8)
+    pixels[:, : width // 2] = (255, 0, 0)
+    return pixels
+
+
 def image_and_mask(width=200, height=160):
     """A deterministic test image and a mask over its centre quarter."""
     rng = np.random.default_rng(4491)
