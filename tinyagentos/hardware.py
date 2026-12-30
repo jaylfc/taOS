@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from tinyagentos.cluster.gpu_normalise import primary_gpu, primary_gpu_info  # noqa: F401  # tsk-m3lqio: selection lives there; re-exported for ``from tinyagentos.hardware import primary_gpu``
 
 
 @dataclass
@@ -1269,12 +1270,12 @@ def detect_hardware() -> HardwareProfile:
         )
     device_class = _detect_device_class()
     all_gpus = _detect_gpus()
-    first_gpu = all_gpus[0] if all_gpus else GpuInfo()
+    gpu = primary_gpu_info(all_gpus)  # tsk-m3lqio: compute card, not the iGPU that sorts first by PCI
     return HardwareProfile(
         cpu=_detect_cpu(),
         ram_mb=ram_mb,
         npu=_detect_npu(),
-        gpu=first_gpu,
+        gpu=gpu,
         gpus=all_gpus,
         disk=_detect_disk(),
         os=_detect_os(),
