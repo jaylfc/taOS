@@ -272,7 +272,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
             setSelected(null);
             setAnswerSaved(false);
           }}
-          className="w-full [&_[role=tab]]:px-1.5 [&_[role=tab]]:text-[12px] [&_[role=tablist]]:justify-between [&_[role=tablist]]:gap-0"
+          className="w-full [&_[role=tab]]:min-w-0 [&_[role=tab]]:flex-1 [&_[role=tab]]:shrink [&_[role=tab]]:px-1 [&_[role=tab]]:text-[11px] sm:[&_[role=tab]]:text-[12px] [&_[role=tablist]]:w-full [&_[role=tablist]]:gap-0"
         />
       </div>
       {stale && <p className="m-0 px-2.5 pt-2 text-[11px] text-shell-text/70" aria-label="live updates paused">Live updates paused</p>}
@@ -363,8 +363,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
     <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-5 max-md:px-4">
       {selectedAuth ? (
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
-          <section className="flex flex-col gap-2" aria-label="Access requests">
-            <h2 className="m-0 text-xs font-semibold uppercase tracking-wide text-shell-text/70">Access requests</h2>
+          <section className="flex flex-col gap-2" aria-label="Access request">
             <ul className="m-0 flex list-none flex-col gap-2 p-0">
               <AuthRequestCard req={selectedAuth} onResolved={() => void load({ silent: true })} />
             </ul>
@@ -372,8 +371,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
         </div>
       ) : selectedScope ? (
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
-          <section className="flex flex-col gap-2" aria-label="Scope requests">
-            <h2 className="m-0 text-xs font-semibold uppercase tracking-wide text-shell-text/70">Scope requests</h2>
+          <section className="flex flex-col gap-2" aria-label="Scope request">
             <ul className="m-0 flex list-none flex-col gap-2 p-0">
               <ScopeRequestCard req={selectedScope} onResolved={() => void load({ silent: true })} />
             </ul>

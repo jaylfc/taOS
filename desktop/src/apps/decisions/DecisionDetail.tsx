@@ -133,7 +133,7 @@ export function DecisionDetail({
                   type="text"
                   value={noteText}
                   onChange={(e) => setNoteText(e.target.value)}
-                  placeholder="Add a note..."
+                  placeholder="Add a note"
                   maxLength={500}
                   aria-label="Note text"
                   className="min-h-11 w-full rounded-md border border-shell-border bg-shell-surface px-3 py-2 text-sm text-shell-text placeholder:text-shell-text-tertiary"

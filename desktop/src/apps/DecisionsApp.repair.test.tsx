@@ -130,7 +130,8 @@ describe("DecisionsApp repairs", () => {
     expect(await screen.findByRole("button", { name: /agent x/i })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /agent x/i }));
     expect(await screen.findByRole("button", { name: /back to decisions/i })).toBeTruthy();
-    expect(screen.getByText(/scope request/i)).toBeTruthy();
+    expect(screen.getByRole("region", { name: /scope request/i })).toBeTruthy();
+    expect(screen.getByText(/agent-x/)).toBeTruthy();
   });
 
   it("compact: after answering goes back to list", async () => {
@@ -214,6 +215,18 @@ describe("DecisionsApp repairs", () => {
     expect(submit).toBeDisabled();
   });
 
+  it("multi_select: Other on but empty disables submit even with another option selected", async () => {
+    const multi = makeDecision({ id: "dec-m", type: "multi_select", question: "Pick many" });
+    vi.stubGlobal("fetch", mockFetch({ ...empty, "GET /api/decisions?status=pending": { ok: true, body: [multi] } }));
+    render(<DecisionsApp windowId="w1" />);
+    await flush();
+    await waitFor(() => expect(screen.getByText("Excalidraw")).toBeTruthy());
+    fireEvent.click(screen.getByText("Excalidraw"));
+    fireEvent.click(screen.getByText("Other"));
+    const submit = screen.getByRole("button", { name: /submit/i });
+    expect(submit).toBeDisabled();
+  });
+
   it("shows withdrawn_by_name/from_agent_name when present", async () => {
     const withdrawn = makeDecision({
       id: "dec-w",
@@ -232,5 +245,15 @@ describe("DecisionsApp repairs", () => {
     await waitFor(() => expect(screen.getAllByText(/old question/i).length).toBeGreaterThan(0));
     expect(screen.getAllByText(/Alice Agent/).length).toBeGreaterThan(0);
     expect(screen.getByText(/Withdrawn by Bob Agent/)).toBeTruthy();
+  });
+
+  it("labels answer note and lower note distinctly", async () => {
+    vi.stubGlobal("fetch", mockFetch({ ...empty, "GET /api/decisions?status=pending": { ok: true, body: [makeDecision()] } }));
+    render(<DecisionsApp windowId="w1" />);
+    await flush();
+    const answerNote = await screen.findByLabelText(/answer note/i);
+    expect(answerNote).toHaveAttribute("placeholder", "Note with your answer (optional)");
+    expect(screen.getByText(/^notes$/i)).toBeTruthy();
+    expect(screen.getByLabelText(/^note text$/i)).toHaveAttribute("placeholder", "Add a note");
   });
 });

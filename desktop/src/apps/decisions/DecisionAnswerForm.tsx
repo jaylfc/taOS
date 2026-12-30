@@ -98,7 +98,8 @@ export function DecisionAnswerForm({
 
   if (decision.type === "multi_select") {
     const otherTextTrimmed = otherText.trim();
-    const canSubmit = multi.length > 0 || (otherSelected && otherTextTrimmed.length > 0);
+    const otherMissing = otherSelected && otherTextTrimmed.length === 0;
+    const canSubmit = (multi.length > 0 || otherSelected) && !otherMissing;
     return (
       <div className="flex flex-col gap-2">
         {decision.options.map((opt) => (
