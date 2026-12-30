@@ -812,6 +812,15 @@ expire, so the bus-side `[GPU RELEASE]` is the only thing that frees it. The
 endpoint reports a node it cannot measure as `vram_verified: false` rather than
 as free.
 
+A worker that misses one heartbeat window is marked offline, but its leases are
+kept until their own `expires_at` (the monitor sweep lapses them if the worker
+never returns) instead of being dropped at once, so a long job's reservation
+survives a brief blip and its next renewal succeeds. A fenced controller and a
+hard drain still release their leases at once. The cluster lease renew
+(`POST /api/cluster/leases/renew`, not the bus-side `/api/a2a/gpu/renew`) reports
+`worker_offline: true` in its response while the holder is not heartbeating, so
+the caller can tell its lease is kept but its worker is not answering.
+
 Rules that matter when you use it:
 
 - **CHECK before load, always.** It folds the channel's `[GPU CLAIM]`/`[GPU
