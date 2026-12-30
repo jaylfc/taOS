@@ -11,7 +11,7 @@ import type { Contact } from "./types";
 function keyIsForAnother(e: KeyboardEvent, form: HTMLElement | null, windowId: string) {
   if (form?.closest("[inert]")) return true; // minimised
   if (useProcessStore.getState().windows.some((w) => w.focused && w.id !== windowId)) return true;
-  const frame = form?.closest(".react-draggable");
+  const frame = form?.closest(".react-draggable, [data-app-window]");
   return !!frame && e.target !== document.body && !frame.contains(e.target as Node);
 }
 

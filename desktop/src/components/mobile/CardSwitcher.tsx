@@ -94,6 +94,7 @@ export function CardSwitcher({ open, onClose, onSelectApp, onLaunchpad }: Props)
   // removeWindow, not closeWindow: closeWindow only marks a window closing for
   // the desktop Window's close animation, which the phone layout never mounts.
   const removeWindow = useProcessStore((s) => s.removeWindow);
+  const restoreWindow = useProcessStore((s) => s.restoreWindow);
   const [dismissing, setDismissing] = useState<Record<string, number>>({});
   const touchStartY = useRef<Record<string, number>>({});
   const [shellWindows, setShellWindows] = useState<ShellWindow[]>([]);
@@ -297,6 +298,7 @@ export function CardSwitcher({ open, onClose, onSelectApp, onLaunchpad }: Props)
               IconComponent,
               app ? appRuntime(app) : "taos",
               () => {
+                restoreWindow(win.id); // it is the window in front now, also for the keyboard
                 onSelectApp(win.id);
                 onClose();
               },

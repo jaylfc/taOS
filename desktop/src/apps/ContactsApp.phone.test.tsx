@@ -43,9 +43,11 @@ describe("ContactsApp phone view", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Add contact" })[0]);
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Ada" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    fireEvent.click(screen.getAllByText("Ada")[0]);
-    expect(screen.getByRole("button", { name: "Back to Contacts" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Back to Contacts" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back to Contacts" }));
+    expect(screen.queryByTestId("split-detail")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Ada" }));
+    expect(screen.getByRole("heading", { name: "Ada" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back to Contacts" })).toHaveFocus();
   });
 
   it("returns focus to the opened contact after Back to Contacts", () => {
@@ -99,10 +101,10 @@ describe("ContactsApp beside other windows", () => {
   const frame = (id: string, focused: boolean) => ({ id, focused }) as never;
   afterEach(() => useProcessStore.setState({ windows: [] }));
 
-  function openForm() {
+  function openForm(kind = "desktop") {
     render(
       <>
-        <div className="react-draggable"><ContactsApp windowId="win-1" /></div>
+        <div {...(kind === "phone" ? { "data-app-window": "" } : { className: "react-draggable" })}><ContactsApp windowId="win-1" /></div>
         <input aria-label="Launcher search" />
       </>,
     );
@@ -120,23 +122,22 @@ describe("ContactsApp beside other windows", () => {
     expect(screen.getByText("Discard changes?")).toBeInTheDocument();
   });
 
-  it("leaves Escape to a field outside its window", () => {
-    openForm();
+  it.each(["desktop", "phone"])("leaves Escape to a field outside its window (%s)", (kind) => {
+    openForm(kind);
     expect(fireEvent.keyDown(screen.getByLabelText("Launcher search"), { key: "Escape" })).toBe(true);
     expect(screen.queryByText("Discard changes?")).toBeNull();
   });
 });
 
 describe("ContactsApp keyboard", () => {
-  it("selects a contact when moving with Tab and pressing Enter", () => {
+  it("a row is in the Tab order and Enter shows its contact", () => {
     render(<ContactsApp windowId="win-1" />);
-    fireEvent.click(screen.getAllByRole("button", { name: "Add contact" })[0]);
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Grace" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    add("Grace");
+    add("Ada");
+    expect(screen.getByTestId("split-detail")).toHaveTextContent("Ada");
     const row = screen.getByRole("button", { name: "Grace" });
-    expect(row.tabIndex).not.toBe(-1);
+    expect(row.tabIndex).toBe(0);
     row.focus();
-    fireEvent.keyDown(row, { key: "Tab" });
     fireEvent.keyDown(row, { key: "Enter" });
     expect(screen.getByTestId("split-detail")).toHaveTextContent("Grace");
   });

@@ -69,6 +69,10 @@ export function ContactsApp({ windowId }: { windowId: string }) {
 
   useEffect(() => {
     if (selectedId !== null) {
+      // on one page the list, and the row with the focus, is gone now
+      if (compact && lastSelected.current !== selectedId) {
+        root.current?.querySelector<HTMLElement>('[aria-label="Back to Contacts"]')?.focus();
+      }
       lastSelected.current = selectedId;
       return;
     }
