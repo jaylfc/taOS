@@ -1549,9 +1549,17 @@ never trusted as a grant target.
 Because its text names the requested project, that notification (and the one an
 invite redeem raises in manual mode) is added once per admin user, never as a
 broadcast row every user reads; only an admin can approve it. Task lifecycle
-notifications (`task.claimed`, `task.closed`, `task.reopened`,
-`task.unquarantined`) name the task and project the same way, so they go only to
-the project's owner and each admin.
+notifications name the task and project the same way, but only `task.claimed`
+and `task.closed` notify, and only when an agent did it: a hand actor (an owner
+acting by hand) gets the webhook but no bell row, because what the owner does by
+hand must never notify the owner. Several claims, or several closes, on one project
+within a minute collapse into one entry ("2 tasks closed in <project>"). A claim and a
+close on one project in the same minute make two entries. The rows go only
+to the project's audience -- the owner and each admin -- never a broadcast;
+every audience member who has not muted the event gets their own row (while it is
+muted, a row that is there already does not count up either), and the configured
+webhooks get one post per event for every actor, mute or not. The one exception is a GitHub sync: the
+tasks it closes or claims send neither rows nor webhooks.
 
 Notifications about one person's agent or permission carry that person's
 `user_id`, never a broadcast row. A rename, a failed deploy or import, a

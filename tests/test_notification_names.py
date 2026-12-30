@@ -35,24 +35,12 @@ async def _messages(client, source):
 
 
 @pytest.mark.asyncio
-async def test_task_closed_names_task_project_and_user(client):
+async def test_task_closed_names_task_project_and_agent(client, registry):
+    """A task close by an AGENT names the task, the project and the agent (the
+    card's example), never raw ids. The message is '{agent} closed '{title}' on
+    {project}' (tsk-76z7rt round 6 reshaped the old '"title" closed by ...' form)."""
     pid, task = await _project_and_task(client)
     uid = _admin_id(client)
-
-    resp = await client.post(
-        f"/api/projects/{pid}/tasks/{task['id']}/close",
-        json={"closed_by": uid, "reason": "done"},
-    )
-    assert resp.status_code == 200, resp.text
-
-    [msg] = await _messages(client, "task.closed")
-    assert msg == '"Fix login" closed by Test Admin on taOS'
-    assert task["id"] not in msg and uid not in msg and pid not in msg
-
-
-@pytest.mark.asyncio
-async def test_task_claimed_names_agent_by_handle(client, registry):
-    pid, task = await _project_and_task(client)
     agent = await registry.register(framework="claude-code", display_name="Dev", handle="@dev-lead")
 
     resp = await client.post(
@@ -60,39 +48,63 @@ async def test_task_claimed_names_agent_by_handle(client, registry):
         json={"claimer_id": agent["canonical_id"]},
     )
     assert resp.status_code == 200, resp.text
+    resp = await client.post(
+        f"/api/projects/{pid}/tasks/{task['id']}/close",
+        json={"closed_by": agent["canonical_id"], "reason": "done"},
+    )
+    assert resp.status_code == 200, resp.text
 
-    [msg] = await _messages(client, "task.claimed")
-    assert msg == '"Fix login" claimed by @dev-lead on taOS'
+    [msg] = await _messages(client, "task.closed")
+    assert msg == "@dev-lead closed 'Fix login' on taOS"
+    assert task["id"] not in msg and uid not in msg and pid not in msg
 
 
 @pytest.mark.asyncio
-async def test_task_reopened_names_task_and_user(client):
+async def test_task_claimed_names_agent_by_handle(client, registry):
+    """A task claim by an AGENT names the agent by its registered handle. The
+    store layer resolves the actor's name through the registry, so a session
+    caller claiming as an agent id is a hand actor (no row); to exercise the
+    naming we drive the store directly with a registered agent actor."""
+    pid, task = await _project_and_task(client)
+    agent = await registry.register(framework="claude-code", display_name="Dev", handle="@dev-lead")
+    store = client._transport.app.state.project_task_store
+
+    assert await store.claim_task(task["id"], agent["canonical_id"]) is True
+
+    [msg] = await _messages(client, "task.claimed")
+    assert msg == "@dev-lead claimed 'Fix login' on taOS"
+
+
+@pytest.mark.asyncio
+async def test_task_reopened_writes_no_notification(client, registry):
+    """17629: only claimed and closed notify. Reopening writes no row."""
     pid, task = await _project_and_task(client)
     uid = _admin_id(client)
-    await client.post(
-        f"/api/projects/{pid}/tasks/{task['id']}/close",
-        json={"closed_by": uid, "reason": "done"},
-    )
+    rec = await registry.register(framework="claude-code", display_name="Dev", handle="@dev-lead")
+    store = client._transport.app.state.project_task_store
+    assert await store.claim_task(task["id"], rec["canonical_id"]) is True
+    assert await store.close_task(task["id"], rec["canonical_id"], reason="done") is True
 
     resp = await client.post(
         f"/api/projects/{pid}/tasks/{task['id']}/reopen", json={"reopened_by": uid}
     )
     assert resp.status_code == 200, resp.text
 
-    [msg] = await _messages(client, "task.reopened")
-    assert msg == '"Fix login" reopened by Test Admin on taOS'
+    assert await _messages(client, "task.reopened") == []
 
 
 @pytest.mark.asyncio
-async def test_unknown_actor_falls_back_to_its_id(client):
+async def test_unknown_actor_writes_no_row(client):
+    """A ``claimer_id`` that is not a registered agent is a hand actor (17629
+    item 1): the webhook may fire, but no bell row is written."""
     pid, task = await _project_and_task(client)
 
-    await client.post(
+    resp = await client.post(
         f"/api/projects/{pid}/tasks/{task['id']}/claim", json={"claimer_id": "agent-1"}
     )
+    assert resp.status_code == 200, resp.text
 
-    [msg] = await _messages(client, "task.claimed")
-    assert msg == '"Fix login" claimed by agent-1 on taOS'
+    assert await _messages(client, "task.claimed") == []
 
 
 @pytest.mark.asyncio
@@ -196,18 +208,18 @@ async def test_invite_access_request_names_project_and_carries_its_id(client):
 
 
 @pytest.mark.asyncio
-async def test_session_reopen_without_reopened_by_names_the_session_user(client):
+async def test_session_reopen_without_reopened_by_writes_no_notification(client, registry):
+    """17629: reopening writes no row, with or without a reopened_by."""
     pid, task = await _project_and_task(client)
-    await client.post(
-        f"/api/projects/{pid}/tasks/{task['id']}/close",
-        json={"closed_by": _admin_id(client), "reason": "done"},
-    )
+    rec = await registry.register(framework="claude-code", display_name="Dev", handle="@dev-lead")
+    store = client._transport.app.state.project_task_store
+    assert await store.claim_task(task["id"], rec["canonical_id"]) is True
+    assert await store.close_task(task["id"], rec["canonical_id"], reason="done") is True
 
     resp = await client.post(f"/api/projects/{pid}/tasks/{task['id']}/reopen")
     assert resp.status_code == 200, resp.text
 
-    [msg] = await _messages(client, "task.reopened")
-    assert msg == '"Fix login" reopened by Test Admin on taOS'
+    assert await _messages(client, "task.reopened") == []
 
 
 # tsk-g7w4yu: a notification that names a project or task must reach only the
@@ -220,18 +232,19 @@ async def _visible_to(client, user_id, source):
 
 
 @pytest.mark.asyncio
-async def test_task_event_names_reach_only_the_project_audience(client):
+async def test_task_event_names_reach_only_the_project_audience(client, registry):
+    """An AGENT close reaches the project's audience (owner + admins), never a
+    broadcast. Here the only audience member is the session admin."""
     pid, task = await _project_and_task(client)
     uid = _admin_id(client)
+    agent = await registry.register(framework="claude-code", display_name="Dev", handle="@dev-lead")
+    store = client._transport.app.state.project_task_store
 
-    resp = await client.post(
-        f"/api/projects/{pid}/tasks/{task['id']}/close",
-        json={"closed_by": uid, "reason": "done"},
-    )
-    assert resp.status_code == 200, resp.text
+    assert await store.claim_task(task["id"], agent["canonical_id"]) is True
+    assert await store.close_task(task["id"], agent["canonical_id"], reason="done") is True
 
     assert await _visible_to(client, uid, "task.closed") == [
-        '"Fix login" closed by Test Admin on taOS'
+        "@dev-lead closed 'Fix login' on taOS"
     ]
     assert await _visible_to(client, "someone-else", "task.closed") == []
 
@@ -310,20 +323,21 @@ async def test_invite_access_request_project_name_reaches_only_admins(client):
 
 
 @pytest.mark.asyncio
-async def test_failed_task_notification_does_not_fail_the_committed_change(client, monkeypatch):
+async def test_failed_task_notification_does_not_fail_the_committed_change(client, registry, monkeypatch):
+    """Best-effort: a notification failure must never turn a committed task
+    mutation into an error (17641 item 2). The failure is injected into the
+    row-write path the store layer actually uses."""
     pid, task = await _project_and_task(client)
     store = client._transport.app.state.notifications
+    agent = await registry.register(framework="claude-code", display_name="Dev", handle="@dev-lead")
 
     async def _boom(*args, **kwargs):
         raise RuntimeError("notification db unavailable")
 
-    monkeypatch.setattr(store, "emit_event", _boom)
+    monkeypatch.setattr(store, "add", _boom)
 
-    resp = await client.post(
-        f"/api/projects/{pid}/tasks/{task['id']}/close",
-        json={"closed_by": _admin_id(client), "reason": "done"},
-    )
-    assert resp.status_code == 200, resp.text
+    task_store = client._transport.app.state.project_task_store
+    assert await task_store.claim_task(task["id"], agent["canonical_id"]) is True
 
 
 @pytest.mark.asyncio
