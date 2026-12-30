@@ -47,6 +47,7 @@ esac"
     # it does, as the real one ends with --exit-with-session. KWIN_STUB_QUIT=1: ends at once.
     stub "$D/bin/kwin_wayland" "echo \"kwin \$*\" >>'$D/events.log'
 echo \"config-dirs \$XDG_CONFIG_DIRS\" >>'$D/events.log'
+echo \"data-dirs \$XDG_DATA_DIRS\" >>'$D/events.log'
 [ -z \"\${KWIN_STUB_QUIT:-}\" ] || exit \"\${KWIN_STUB_RC:-0}\"
 while [ \$# -gt 1 ]; do [ \"\$1\" != --exit-with-session ] || inner=\$2; shift; done
 if [ -n \"\${KWIN_STUB_HANG:-}\" ]; then
@@ -334,6 +335,21 @@ shell_is_told_the_profile() {
     done
 }
 
+# Icons and launcher entries of apps from Flathub: taOS first, then the person's, then the machine's, each once.
+apps_from_flathub_have_their_icons() {
+    local u m=/var/lib/flatpak/exports/share given
+    for given in /usr/local/share:/usr/share "/var/lib/flatpak/exports/share:/usr/share"; do
+        setup; u=$D/home/.local/share/flatpak/exports/share
+        XDG_DATA_DIRS=$given run_until_shell desktop || return 1
+        stop_and_wait
+        case $given in
+        */flatpak/*) has "^data-dirs $D/prefix/share:$u:$m:/usr/share\$" || return 1 ;;
+        *) has "^data-dirs $D/prefix/share:$u:$m:/usr/local/share:/usr/share\$" || return 1 ;;
+        esac
+        clean
+    done
+}
+
 # All of them, or only those named on the command line.
 [ $# -gt 0 ] || set -- phone_starts_locked_with_its_own_defaults phone_leaves_config_and_display_alone guard_runs_before_the_shell \
     no_guard_means_no_session guard_lost_later_ends_the_session healthy_guard_keeps_the_session two_bad_checks_are_forgiven \
@@ -344,7 +360,8 @@ shell_is_told_the_profile() {
     hangup_before_kwin_brings_the_previous_shell_back stop_with_a_hangup_is_a_clean_end \
     phone_end_nobody_asked_for_is_a_failure phone_keeps_kwins_own_error_code unknown_profile_is_refused \
     launcher_is_the_home_screen keyboard_tool_is_not_started_as_the_sign_in lock_settings_cannot_be_overridden home_button_puts_the_apps_away_then_resets_home logout_brings_the_previous_shell_back \
-    desktop_is_unchanged desktop_end_with_status_0_stays_0 shell_is_told_the_profile
+    desktop_is_unchanged desktop_end_with_status_0_stays_0 shell_is_told_the_profile \
+    apps_from_flathub_have_their_icons
 for t; do
     check "$t" "$t"
 done
