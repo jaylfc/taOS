@@ -357,26 +357,47 @@ def test_lazy_session_get_never_returns_none_when_the_reaper_races():
     """LazySession.get() must return the session it acquired even if
     the idle reaper unloads it in the same instant: the reference and
     the last-used timestamp are taken under the lock (CodeRabbit
-    review on PR #5267)."""
+    review on PR #5267).
+
+    The interleaving is established with an explicit checkpoint, not
+    a bare join: the racing clock starts the reaper and waits until
+    the reaper has actually run (an event it sets on completion)
+    before get() may proceed. On the old implementation the reaper
+    completes inside that window and get() returned None; on the
+    fixed one the reaper cannot complete until get() releases the
+    lock, the checkpoint times out, and the reaper — joined after
+    get() returns — finds a fresh timestamp and unloads nothing.
+    """
     import threading
 
     from image_edit.engine import LazySession
 
     now = {"t": 1000.0}
     session_obj = object()
-    state = {"in_wrapper": False}
+    state = {"in_wrapper": False, "spawns": 0}
+    reapers = []
     holder = None
 
     def racing_clock():
-        if state["in_wrapper"]:
+        if state["in_wrapper"] or state["spawns"] >= 2:
             return now["t"]
         state["in_wrapper"] = True
+        state["spawns"] += 1
+        finished = threading.Event()
+
+        def reaper():
+            try:
+                holder.unload_if_idle()
+            finally:
+                finished.set()
+
         try:
-            # The reaper fires while get() is between acquiring the
-            # session and returning it.
-            reaper = threading.Thread(target=holder.unload_if_idle, daemon=True)
-            reaper.start()
-            reaper.join(timeout=2)
+            thread = threading.Thread(target=reaper, daemon=True)
+            reapers.append(thread)
+            thread.start()
+            # The checkpoint: proceed only once the reaper has run,
+            # or once it is clear it cannot run until get() lets go.
+            finished.wait(timeout=1)
         finally:
             state["in_wrapper"] = False
         return now["t"]
@@ -390,3 +411,6 @@ def test_lazy_session_get_never_returns_none_when_the_reaper_races():
     assert holder.get() is session_obj
     now["t"] += 100  # idle-expired: the reaper is entitled to unload
     assert holder.get() is session_obj
+    for thread in reapers:
+        thread.join(timeout=5)
+    assert holder.loaded
