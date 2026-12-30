@@ -26,13 +26,7 @@ def test_only_begin_marker_keeps_the_file_intact_and_appends_nothing():
         f"{BEGIN}\nhalf-written rules that were never finished\n"
     )
     result = _splice_taosmd_block(existing, "fresh rules")
-    # The person's own content must never be cut away.
-    assert "Hand-written notes the person keeps." in result
-    assert "# My Agent" in result
-    # The half-block must not be doubled into a second managed block.
-    assert result.count(BEGIN) <= 1, "an unpaired block must not gain a second begin marker"
-    # No fresh block is appended on top of a cut-short one.
-    assert "fresh rules" not in result, "must not append a new block over an unpaired marker"
+    assert result == existing
 
 
 def test_only_end_marker_keeps_the_file_intact_and_appends_nothing():
@@ -44,10 +38,7 @@ def test_only_end_marker_keeps_the_file_intact_and_appends_nothing():
         f"{END}\n"
     )
     result = _splice_taosmd_block(existing, "fresh rules")
-    assert "Notes the person keeps." in result
-    assert "# My Agent" in result
-    assert result.count(END) <= 1, "an unpaired block must not gain a second end marker"
-    assert "fresh rules" not in result, "must not append a new block over an unpaired marker"
+    assert result == existing
 
 
 def test_both_markers_still_replace_as_before():

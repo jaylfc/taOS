@@ -12,6 +12,7 @@ named notification is addressed to instead (tsk-g7w4yu).
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Optional
 
@@ -56,7 +57,8 @@ async def actor_label(app_state: Any, actor_id: Optional[str]) -> str:
     auth = getattr(app_state, "auth", None)
     if auth is not None:
         try:
-            user = auth.get_user_by_id(actor_id)
+            # Reads the account file, so not on the event loop.
+            user = await asyncio.to_thread(auth.get_user_by_id, actor_id)
         except Exception:
             user = None
         if user:
