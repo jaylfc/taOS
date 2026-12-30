@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { RefreshCw, AlertCircle, Clock } from "lucide-react";
-import { Button } from "@/components/ui";
+import { capital } from "./agent-state";
+import { PillButton, PillTabs, RoundButton } from "@/components/look";
 import { ConsentActions } from "@/components/ConsentActions";
 
 /* ------------------------------------------------------------------ */
@@ -87,38 +88,23 @@ export function RequestsPanel() {
   return (
     <section aria-label="Scope requests" className="flex flex-col h-full min-h-0">
       {/* Header with filter tabs */}
-      <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/5 select-none">
-        <div className="flex items-center gap-3" role="tablist" aria-label="Request filters">
-          {FILTER_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              role="tab"
-              aria-selected={filter === opt.value}
-              onClick={() => setFilter(opt.value)}
-              className={`text-xs font-medium px-2.5 py-1 rounded-md transition-colors ${
-                filter === opt.value
-                  ? "bg-white/10 text-shell-text"
-                  : "text-shell-text-secondary hover:text-shell-text hover:bg-white/5"
-              }`}
-            >
-              {opt.label}
-              {opt.value === "pending" && pendingCount > 0 && (
-                <span className="ml-1.5 inline-flex items-center justify-center rounded-full bg-amber-500/20 text-amber-300 text-[10px] px-1.5 py-0.5 min-w-[18px]">
-                  {pendingCount}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
+      <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-shell-border select-none">
+        <PillTabs
+          label="Request filters"
+          tabs={FILTER_OPTIONS.map((o) => ({
+            id: o.value,
+            label: o.value === "pending" && pendingCount > 0 ? `${o.label} ${pendingCount}` : o.label,
+          }))}
+          active={filter}
+          onSelect={(id) => setFilter(id as Filter)}
+        />
+        <RoundButton
+          icon={RefreshCw}
+          label="Refresh requests"
           onClick={load}
           disabled={loading}
-          className="text-shell-text-secondary hover:text-shell-text disabled:opacity-50"
-          aria-label="Refresh requests"
-        >
-          <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-        </button>
+          className={loading ? "[&_svg]:animate-spin" : ""}
+        />
       </div>
 
       {/* Content */}
@@ -126,22 +112,15 @@ export function RequestsPanel() {
         {err ? (
           <div className="p-4">
             <div
-              className="flex items-start gap-3 rounded-lg border border-red-500/30 bg-red-500/10 p-4"
+              className="flex items-start gap-3 rounded-lg border border-shell-danger/30 bg-shell-danger/10 p-4"
               role="alert"
             >
-              <AlertCircle size={18} className="text-red-400 shrink-0 mt-0.5" />
+              <AlertCircle size={18} className="text-[var(--color-shell-hue-red)] shrink-0 mt-0.5" />
               <div className="flex-1 min-w-0">
-                <p className="text-sm text-red-300 font-medium">Failed to load requests</p>
-                <p className="text-xs text-red-400 mt-1">{err}</p>
+                <p className="text-sm text-[var(--color-shell-hue-red)] font-medium">Failed to load requests</p>
+                <p className="text-xs text-[var(--color-shell-hue-red)] mt-1">{err}</p>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={load}
-                className="border-red-500/30 hover:bg-red-500/10 shrink-0"
-              >
-                Retry
-              </Button>
+              <PillButton onClick={load}>Retry</PillButton>
             </div>
           </div>
         ) : loading ? (
@@ -149,7 +128,7 @@ export function RequestsPanel() {
             {[0, 1, 2].map((i) => (
               <div
                 key={i}
-                className="h-16 rounded-lg border border-white/5 bg-white/3 taos-shimmer"
+                className="h-16 rounded-lg border border-shell-border bg-shell-surface taos-shimmer"
               />
             ))}
           </div>
@@ -169,14 +148,14 @@ export function RequestsPanel() {
           </div>
         ) : (
           <>
-            <ul className="divide-y divide-white/5" role="list" aria-label="Scope request list">
+            <ul className="m-0 flex list-none flex-col gap-2 p-3" role="list" aria-label="Scope request list">
             {requests.map((req) => {
               const isPending = req.status === "pending";
               const age = relativeTime(req.created_ts);
               return (
                 <li
                   key={req.id}
-                  className="px-4 py-3 hover:bg-white/3 transition-colors"
+                  className="rounded-[20px] bg-shell-surface px-4 py-3"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex-1 min-w-0">
@@ -185,15 +164,15 @@ export function RequestsPanel() {
                           {req.agent_display_name || req.canonical_id}
                         </span>
                         <span
-                          className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                          className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
                             isPending
-                              ? "bg-amber-500/20 text-amber-300"
+                              ? "bg-[var(--color-shell-hue-orange)]/20 text-[var(--color-shell-hue-orange)]"
                               : req.status === "accepted"
-                                ? "bg-emerald-500/20 text-emerald-300"
-                                : "bg-red-500/20 text-red-300"
+                                ? "bg-[var(--color-shell-hue-green)]/20 text-[var(--color-shell-hue-green)]"
+                                : "bg-shell-danger/20 text-[var(--color-shell-hue-red)]"
                           }`}
                         >
-                          {isPending ? "Pending" : req.status}
+                          {capital(req.status)}
                         </span>
                       </div>
                       {req.reason && (
@@ -209,14 +188,14 @@ export function RequestsPanel() {
                           {req.requested_scopes.map((scope) => (
                             <code
                               key={scope}
-                              className="text-[10px] font-mono bg-white/5 border border-white/10 rounded px-1.5 py-0.5 text-shell-text-secondary"
+                              className="text-xs font-mono bg-shell-surface-active border border-shell-border rounded px-1.5 py-0.5 text-shell-text-secondary"
                             >
                               {scope}
                             </code>
                           ))}
                         </div>
                       )}
-                      <div className="flex items-center gap-3 mt-1.5 text-[10px] text-shell-text-tertiary">
+                      <div className="flex items-center gap-3 mt-1.5 text-xs text-shell-text-tertiary">
                         <span>Requested {age}</span>
                         {!isPending && req.project_id && (
                           <span className="truncate">Project: {req.project_id}</span>

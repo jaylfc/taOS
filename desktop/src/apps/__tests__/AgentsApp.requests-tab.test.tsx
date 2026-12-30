@@ -98,7 +98,7 @@ describe("AgentsApp — requests tab gating", () => {
     await waitFor(() => {
       expect(screen.getByText(/taos agent/i)).toBeInTheDocument();
     });
-    const requestsTab = screen.queryByRole("tab", { name: /requests/i });
+    const requestsTab = screen.queryByRole("button", { name: /requests/i });
     expect(requestsTab).not.toBeInTheDocument();
   });
 
@@ -143,7 +143,7 @@ describe("AgentsApp — requests tab gating", () => {
     await waitFor(() => {
       expect(screen.getByText(/taos agent/i)).toBeInTheDocument();
     });
-    const requestsTab = screen.queryByRole("tab", { name: /requests/i });
+    const requestsTab = screen.queryByRole("button", { name: /requests/i });
     expect(requestsTab).not.toBeInTheDocument();
   });
 
@@ -188,7 +188,7 @@ describe("AgentsApp — requests tab gating", () => {
     await waitFor(() => {
       expect(screen.getByText(/taos agent/i)).toBeInTheDocument();
     });
-    const requestsTab = screen.queryByRole("tab", { name: /requests/i });
+    const requestsTab = screen.queryByRole("button", { name: /requests/i });
     expect(requestsTab).toBeInTheDocument();
   });
 
@@ -252,8 +252,8 @@ describe("AgentsApp — requests tab gating", () => {
     });
 
     render(<AgentsApp windowId="test" />);
-    const requestsTab = await screen.findByRole("tab", { name: /requests/i });
-    expect(requestsTab).toHaveAttribute("aria-selected", "false");
+    const requestsTab = await screen.findByRole("button", { name: /requests/i });
+    expect(requestsTab).not.toHaveAttribute("aria-current");
     await waitFor(() => {
       expect(requestsTab.textContent).toContain("3");
     });

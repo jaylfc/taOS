@@ -102,7 +102,7 @@ describe("RegistryPanel invite + assign wiring", () => {
     // The project select defaults to the "None" option.
     const projectSelect = await screen.findByRole("combobox", { name: /Project to invite into/i });
     expect((projectSelect as HTMLSelectElement).value).toBe("");
-    expect(screen.getByRole("option", { name: /None — available in chat/i })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /None, available in chat/i })).toBeInTheDocument();
 
     // Enter an alias.
     fireEvent.change(screen.getByRole("textbox", { name: /Agent name or alias/i }), {

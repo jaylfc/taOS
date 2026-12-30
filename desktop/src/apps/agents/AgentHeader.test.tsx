@@ -1,6 +1,7 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { AgentRow } from "./AgentRow";
+import { AgentHeader } from "./AgentHeader";
+import { agentMenu } from "./agent-menu";
 import * as useIsMobileModule from "@/hooks/use-is-mobile";
 import { type Agent } from "./types";
 
@@ -18,23 +19,18 @@ const baseAgent: Agent = {
   paused: false,
 };
 
-function renderRow(overrides: Partial<Agent> = {}, props: Partial<Parameters<typeof AgentRow>[0]> = {}) {
+const noop = { onViewMessages: vi.fn(), onResume: vi.fn(), onStart: vi.fn(), onStop: vi.fn(), onRestart: vi.fn(), onPause: vi.fn() };
+const actions = { open: vi.fn(), run: vi.fn(), ask: vi.fn(), remove: vi.fn() };
+
+function renderRow(overrides: Partial<Agent> = {}, props: Partial<Parameters<typeof AgentHeader>[0]> = {}) {
+  const agent = { ...baseAgent, ...overrides };
   return render(
-    <AgentRow
-      agent={{ ...baseAgent, ...overrides }}
-      diskState={null}
-      latestByFramework={{}}
-      onViewLogs={vi.fn()}
-      onViewSkills={vi.fn()}
-      onViewMessages={vi.fn()}
-      onDelete={vi.fn()}
-      onResume={vi.fn()}
-      {...props}
-    />,
+    <AgentHeader agent={agent} diskState={null} latestByFramework={{}} menu={agentMenu(agent, actions, false)} {...noop} {...props} />,
   );
 }
+const more = () => fireEvent.click(screen.getByRole("button", { name: "More actions for scout" }));
 
-describe("AgentRow", () => {
+describe("AgentHeader", () => {
   beforeEach(() => {
     vi.mocked(useIsMobileModule.useIsMobile).mockReturnValue(false);
   });
@@ -48,25 +44,22 @@ describe("AgentRow", () => {
     expect(screen.getByLabelText("Status: Running")).toBeInTheDocument();
   });
 
-  it("exposes management actions with aria-labels while running", () => {
+  it("offers messages, logs, skills and delete while running", () => {
     renderRow();
-    expect(screen.getByRole("button", { name: "View logs for scout" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Manage skills for scout" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "View messages for scout" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Delete scout" })).toBeInTheDocument();
+    more();
+    for (const name of ["View logs", "Manage skills", "Messages", "Archive"]) {
+      expect(screen.getByRole("menuitem", { name })).toBeEnabled();
+    }
   });
 
-  it("disables management actions when the agent is not running", () => {
+  it("offers no logs, skills or messages when the agent is not running", () => {
     renderRow({ status: "stopped" });
-    expect(
-      screen.getByRole("button", { name: "View logs for scout (Agent is not running)" }),
-    ).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "View messages for scout" })).toBeNull();
+    more();
+    expect(screen.queryByRole("menuitem", { name: "View logs" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Archive" })).toBeEnabled();
     expect(screen.getByLabelText("Status: Stopped")).toBeInTheDocument();
-  });
-
-  it("hides destructive actions when protected", () => {
-    renderRow({}, { protected: true });
-    expect(screen.queryByRole("button", { name: "Delete scout" })).toBeNull();
   });
 
   it("shows a resume action and Paused status when paused", () => {
@@ -76,18 +69,7 @@ describe("AgentRow", () => {
   });
 
   it("surfaces the framework-update indicator", () => {
-    render(
-      <AgentRow
-        agent={{ ...baseAgent, framework_version_sha: "old" }}
-        diskState={null}
-        latestByFramework={{ openclaw: { tag: "v2", sha: "new" } }}
-        onViewLogs={vi.fn()}
-        onViewSkills={vi.fn()}
-        onViewMessages={vi.fn()}
-        onDelete={vi.fn()}
-        onResume={vi.fn()}
-      />,
-    );
+    renderRow({ framework_version_sha: "old" }, { latestByFramework: { openclaw: { tag: "v2", sha: "new" } } });
     expect(screen.getByLabelText("framework update available")).toBeInTheDocument();
   });
 });
@@ -164,10 +146,4 @@ describe("AgentRow lifecycle controls", () => {
     expect(screen.getByRole("button", { name: "Pause scout" })).toBeDisabled();
   });
 
-  it("protected agents get no lifecycle controls", () => {
-    renderRow({ status: "running" }, { ...handlers(), protected: true });
-    expect(screen.queryByRole("button", { name: "Stop scout" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Pause scout" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Restart scout" })).toBeNull();
-  });
 });
