@@ -43,8 +43,9 @@ function Cell({ day, room, ...p }: Props & { day: string; room: number }) {
       <button
         type="button"
         aria-label={`${dayName(day)}, ${count}`}
-        onClick={(e) => { e.stopPropagation(); p.onOpenDay(day); }}
-        className={cn(
+          onClick={(e) => { e.stopPropagation(); p.onOpenDay(day); }}
+          onDoubleClick={(e) => e.stopPropagation()}
+          className={cn(
           "ml-1 mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full text-[12px] font-bold tabular-nums",
           day === p.today ? "bg-accent text-on-accent" : inMonth ? "text-shell-text" : "text-shell-text-secondary",
           FOCUS_INSET,

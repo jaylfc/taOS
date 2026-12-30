@@ -40,9 +40,9 @@ export function useEventMenu(key: string, actions: Actions, anchor?: () => HTMLE
   ]);
 }
 
-export function useDayMenu(day: string, actions: Actions, openDay?: (day: string) => void) {
+export function useDayMenu(day: string, actions: Actions, openDay?: (day: string) => void, canCreate = true) {
   return useMenu(() => [
-    { id: "new", label: "New event", icon: <CalendarPlus size={14} />, action: () => actions.create(day) },
+    ...(canCreate ? [{ id: "new", label: "New event", icon: <CalendarPlus size={14} />, action: () => actions.create(day) }] : []),
     ...(openDay ? [{ id: "day", label: "Open day", icon: <Eye size={14} />, action: () => openDay(day) }] : []),
   ]);
 }

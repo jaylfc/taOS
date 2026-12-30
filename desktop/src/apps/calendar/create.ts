@@ -12,6 +12,8 @@ export interface Draft {
   uid: string;
   /** Where the first attempt went. */
   calendarId?: string;
+  /** The day of the first attempt, so a later retry can find what was stored. */
+  date?: string;
 }
 
 export const newDraft = (): Draft => ({
@@ -42,6 +44,7 @@ async function firstCalendar(): Promise<string> {
 export async function create(f: FormValues, draft: Draft): Promise<{ event: CalEvent; undo: Undo }> {
   const wanted = body(f);
   const retry = draft.calendarId !== undefined;
+  draft.date ??= f.date;
   draft.calendarId ??= f.calendarId || (await firstCalendar());
   let event: CalEvent;
   try {
@@ -52,7 +55,8 @@ export async function create(f: FormValues, draft: Draft): Promise<{ event: CalE
   } catch (e) {
     if (!(e instanceof CalError && e.why === "duplicate" && retry)) throw e;
     // stored by the attempt whose answer was lost: find it, and save what is typed now onto it
-    const around = await api.events(isoDay(addDays(f.date, -400)), isoDay(addDays(f.date, 400)));
+    const baseDate = draft.date ?? f.date;
+    const around = await api.events(isoDay(addDays(baseDate, -400)), isoDay(addDays(baseDate, 400)));
     const stored = around.find((x) => x.ical_uid === draft.uid);
     if (!stored) throw e;
     const record = await api.event(stored.id);

@@ -11,7 +11,7 @@ import { addDays, dateOf, dayName, monthName, weekOf, WEEKDAYS } from "./time";
 import type { CalendarData } from "./use-calendar-data";
 
 function Tile({ day, data, actions }: { day: string; data: CalendarData; actions: Actions }) {
-  const menu = useDayMenu(day, actions);
+  const menu = useDayMenu(day, actions, undefined, data.status !== "refused");
   const chosen = day === data.selected;
   const d = dateOf(day);
   return (

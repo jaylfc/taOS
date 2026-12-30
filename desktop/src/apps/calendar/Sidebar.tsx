@@ -75,6 +75,7 @@ export function Sidebar({ data, actions }: { data: CalendarData; actions: Action
     <aside aria-label="Calendar side column" className="flex w-64 shrink-0 flex-col gap-4 overflow-y-auto border-r border-shell-border p-3">
       <MiniMonth
         anchor={data.anchor} selected={data.selected} today={data.today} actions={actions}
+        canCreate={data.status !== "refused"}
         onSelect={data.select} onStep={data.stepMonth} onOpenDay={data.openDay}
       />
       {data.calendars.length > 0 && (

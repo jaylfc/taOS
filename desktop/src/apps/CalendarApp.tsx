@@ -78,6 +78,7 @@ export function CalendarApp({ windowId: _windowId }: { windowId: string }) {
     nextWeek: writes.nextWeek,
     remove: writes.remove,
     create(day, at) {
+      if (data.status === "refused") return;
       setOpen(null);
       writes.begin(blank(day ?? data.selected, data.today, data.calendars, at), newDraft());
     },
@@ -99,7 +100,7 @@ export function CalendarApp({ windowId: _windowId }: { windowId: string }) {
     const key = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && key === "z") void writes.undo();
     else if (e.altKey || ((e.ctrlKey || e.metaKey) && key !== "n")) return;
-    else if (key === "n" || key === "c") actions.create();
+    else if (key === "n" || key === "c") { if (data.status !== "refused") actions.create(); }
     else if (VIEW_KEYS[key] && !compact) data.setView(VIEW_KEYS[key]!);
     else if (openEvent) return;
     else if (key === "t") data.goToday();

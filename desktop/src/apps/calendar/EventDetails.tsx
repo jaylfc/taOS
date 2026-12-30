@@ -71,10 +71,13 @@ export function EventDetails(p: Props) {
   }
 
   const close = useRef(p.onClose);
+  const covered = useRef(p.covered);
   close.current = p.covered ? () => {} : p.onClose;
+  covered.current = p.covered;
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key !== "Escape" || ev.isComposing || document.querySelector("[role='menu']")) return;
+      if (covered.current) return;
       ev.preventDefault();
       ev.stopPropagation();
       close.current();

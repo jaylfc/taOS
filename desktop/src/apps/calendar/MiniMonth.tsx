@@ -10,13 +10,14 @@ interface Props {
   selected: string;
   today: string;
   actions: Actions;
+  canCreate?: boolean;
   onSelect: (day: string) => void;
   onStep: (n: number) => void;
   onOpenDay: (day: string) => void;
 }
 
-function Day({ day, anchor, selected, today, actions, onSelect, onOpenDay }: Omit<Props, "onStep"> & { day: string }) {
-  const menu = useDayMenu(day, actions, onOpenDay);
+function Day({ day, anchor, selected, today, actions, canCreate, onSelect, onOpenDay }: Omit<Props, "onStep"> & { day: string }) {
+  const menu = useDayMenu(day, actions, onOpenDay, canCreate !== false);
   const current = day.slice(0, 7) === anchor.slice(0, 7);
   const isToday = day === today;
   const chosen = day === selected;
