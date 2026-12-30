@@ -1,644 +1,31 @@
-import { useState, useEffect, useCallback, useRef } from "react";
-import { answerProvenance } from "@/lib/decision-answer-provenance";
-import {
-  Inbox,
-  Sparkles,
-  Clock,
-  AlertTriangle,
-  Check,
-  X,
-  CheckCircle2,
-  AlertCircle,
-  History,
-  ShieldQuestion,
-  KeyRound,
-} from "lucide-react";
-import { Button, Textarea } from "@/components/ui";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronLeft, Inbox, RefreshCw } from "lucide-react";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
+import { useOsEvents } from "@/hooks/use-os-events";
+import { PillTabs, RoundButton, SideList, useCompact, useMenu } from "@/components/look";
+import { cn } from "@/lib/utils";
 import { serverErrorText } from "./decisions/serverError";
 import {
   AuthRequestCard,
   ScopeRequestCard,
-  relativeTime,
   type AuthRequest,
   type ScopeRequest,
 } from "./decisions/requestCards";
-import { useOsEvents } from "@/hooks/use-os-events";
-import { GateGrantDetails } from "@/components/GateGrantDetails";
-import { PairingRights } from "@/components/DeviceRights";
+import type { Decision, TabKey } from "./decisions/types";
+import { TAB_LABEL } from "./decisions/types";
+import { asDecisionList } from "./decisions/format";
+import { DecisionRow } from "./decisions/DecisionRow";
+import { DecisionDetail } from "./decisions/DecisionDetail";
 
-type DecisionType =
-  | "single_select"
-  | "multi_select"
-  | "approve_deny"
-  | "free_text";
-
-type DecisionStatus = "pending" | "answered" | "expired" | "superseded" | "withdrawn";
-
-interface DecisionOption {
-  label: string;
-  value: string;
-  recommended?: boolean;
-  rationale?: string;
-}
-
-interface DecisionAnswer {
-  value: string | string[];
-  answered_by?: string;
-  reported_by?: string;
-  answered_at?: number;
-  source?: string;
-  other_value?: string | null;
-  note?: string | null;
-}
-
-interface DecisionNote {
-  id: string;
-  text: string;
-  author: string;
-  source: string;
-  created_at: number | string;
-}
-
-interface Decision {
-  id: string;
-  from_agent: string;
-  project_id: string | null;
-  question: string;
-  type: DecisionType;
-  options: DecisionOption[];
-  context?: string | null;
-  priority: "normal" | "blocking";
-  status: DecisionStatus;
-  answer?: DecisionAnswer | null;
-  created_at: number | string;
-  deadline?: number | null;
-  // The decision this one supersedes (L1). Present on a revision; absent on an
-  // original. When set, the supersession lineage can be walked via the history
-  // endpoint.
-  parent_decision_id?: string | null;
-  notes?: DecisionNote[];
-  // Set when the asker withdrew the decision as moot before it was answered.
-  withdraw_reason?: string | null;
-  withdrawn_at?: number | null;
-  withdrawn_by?: string | null;
-  // Grant-bearing metadata for a server-raised gate decision (tsk-mul5pa).
-  metadata?: Record<string, unknown> | null;
-}
-
-const TYPE_LABEL: Record<DecisionType, string> = {
-  single_select: "Pick one",
-  multi_select: "Pick any",
-  approve_deny: "Approve / Deny",
-  free_text: "Free text",
-};
-
-function AgentBadge({ agent }: { agent: string }) {
-  const handle = agent.startsWith("@") ? agent : `@${agent}`;
-  return (
-    <span className="inline-flex items-center rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent">
-      {handle}
-    </span>
-  );
-}
-
-function PriorityBadge({ priority }: { priority: Decision["priority"] }) {
-  if (priority !== "blocking") return null;
-  return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-400">
-      <AlertTriangle size={11} className="shrink-0" />
-      Blocking
-    </span>
-  );
-}
-
-function RecommendedTag() {
-  return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-semibold text-accent">
-      <Sparkles size={10} className="shrink-0" />
-      Recommended
-    </span>
-  );
-}
-
-/** A single selectable option button shared by single/multi select. */
-function OptionRow({
-  option,
-  selected,
-  onClick,
-  disabled,
-}: {
-  option: DecisionOption;
-  selected: boolean;
-  onClick: () => void;
-  disabled: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      aria-pressed={selected}
-      className={[
-        "flex w-full flex-col gap-1 rounded-lg border px-3.5 py-2.5 text-left transition-colors",
-        "disabled:cursor-not-allowed disabled:opacity-60",
-        selected
-          ? "border-accent bg-accent/10 ring-1 ring-accent"
-          : option.recommended
-            ? "border-accent/40 bg-shell-surface hover:border-accent"
-            : "border-shell-border bg-shell-surface hover:border-shell-border-strong",
-      ].join(" ")}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="flex items-center gap-2 text-sm font-medium text-shell-text">
-          {selected && <Check size={14} className="shrink-0 text-accent" />}
-          {option.label}
-        </span>
-        {option.recommended && <RecommendedTag />}
-      </div>
-      {option.rationale && (
-        <span className="text-xs text-shell-text-tertiary">{option.rationale}</span>
-      )}
-    </button>
-  );
-}
-
-function DecisionCard({
-  decision,
-  onAnswer,
-  onAddNote,
-}: {
-  decision: Decision;
-  onAnswer: (
-    id: string,
-    value: string | string[],
-    otherValue?: string,
-    note?: string,
-    deviceRights?: string[],
-  ) => Promise<void>;
-  onAddNote?: (id: string, text: string) => Promise<void>;
-}) {
-  const [multi, setMulti] = useState<string[]>([]);
-  const [singleSelected, setSingleSelected] = useState<string | null>(null);
-  const [otherSelected, setOtherSelected] = useState(false);
-  const [text, setText] = useState("");
-  const [otherText, setOtherText] = useState("");
-  const [note, setNote] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [noteText, setNoteText] = useState("");
-  const [noteSubmitting, setNoteSubmitting] = useState(false);
-  const [deviceRights, setDeviceRights] = useState<string[]>([]);
-  const isPairing = decision.metadata?.kind === "device_pairing";
-
-  async function submit(value: string | string[]) {
-    setError(null);
-    setSubmitting(true);
-    try {
-      await onAnswer(
-        decision.id,
-        value,
-        otherText.trim() || undefined,
-        note.trim() || undefined,
-        isPairing && value === "approve" ? deviceRights : undefined,
-      );
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not record answer.");
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function submitNote() {
-    if (!onAddNote || !noteText.trim() || noteSubmitting) return;
-    setError(null);
-    setNoteSubmitting(true);
-    try {
-      await onAddNote(decision.id, noteText.trim());
-      setNoteText("");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not add note.");
-    } finally {
-      setNoteSubmitting(false);
-    }
-  }
-
-  function toggleMulti(value: string) {
-    if (value === "__other__") {
-      setOtherSelected((prev) => !prev);
-      return;
-    }
-    setMulti((prev) =>
-      prev.includes(value) ? prev.filter((v) => v !== value) : [...prev, value],
-    );
-  }
-
-  return (
-    <li className="flex flex-col gap-3 rounded-xl border border-shell-border bg-shell-bg-deep p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <AgentBadge agent={decision.from_agent} />
-        <PriorityBadge priority={decision.priority} />
-        {decision.project_id && (
-          <span className="truncate rounded-full bg-shell-surface px-2 py-0.5 text-xs text-shell-text-secondary">
-            {decision.project_id}
-          </span>
-        )}
-        <span className="ml-auto flex items-center gap-1 text-xs text-shell-text-tertiary">
-          <Clock size={11} className="shrink-0" />
-          {relativeTime(decision.created_at)}
-        </span>
-      </div>
-
-      <div className="flex flex-col gap-1">
-        <p className="text-sm font-semibold text-shell-text">{decision.question}</p>
-      <GateGrantDetails metadata={decision.metadata} />
-      {isPairing && decision.status === "pending" && (
-        <PairingRights chosen={deviceRights} onChange={setDeviceRights} disabled={submitting} />
-      )}
-      {decision.context && (
-        <p className="text-xs leading-relaxed text-shell-text-secondary">
-          {decision.context}
-        </p>
-      )}
-      {(decision.notes || []).length > 0 && (
-        <div className="flex flex-col gap-1 border-l border-shell-border pl-3">
-          {(decision.notes || []).map((n) => (
-            <div key={n.id} className="flex flex-col gap-0.5 text-xs">
-              <span className="text-shell-text-secondary">{n.text}</span>
-              <span className="text-shell-text-tertiary">
-                {n.author} · {relativeTime(n.created_at)}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-      <span className="mt-0.5 text-[11px] uppercase tracking-wide text-shell-text-tertiary">
-        {TYPE_LABEL[decision.type]}
-      </span>
-    </div>
-
-      {decision.type === "single_select" && (
-        <div className="flex flex-col gap-2">
-          {decision.options.map((opt) => (
-            <OptionRow
-              key={opt.value}
-              option={opt}
-              selected={singleSelected === opt.value}
-              disabled={submitting}
-              onClick={() => setSingleSelected(opt.value)}
-            />
-          ))}
-          <OptionRow
-            option={{label: "Other", value: "__other__"}}
-            selected={singleSelected === "__other__"}
-            disabled={submitting}
-            onClick={() => setSingleSelected("__other__")}
-          />
-          {singleSelected === "__other__" && (
-            <Textarea
-              value={otherText}
-              onChange={(e) => setOtherText(e.target.value)}
-              placeholder="Type your answer..."
-              rows={2}
-              maxLength={20000}
-              aria-label="Other answer"
-              className="resize-none bg-shell-surface border-shell-border text-shell-text placeholder:text-shell-text-tertiary"
-            />
-          )}
-          <input
-            type="text"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="Add a note (optional)"
-            maxLength={500}
-            aria-label="Answer note"
-            className="bg-shell-surface border-shell-border text-shell-text placeholder:text-shell-text-tertiary rounded-md px-3 py-2 text-sm"
-          />
-          {singleSelected && (
-            <div className="flex justify-end">
-              <Button
-                type="button"
-                disabled={submitting || (singleSelected === "__other__" && otherText.trim().length === 0)}
-                onClick={() => submit(singleSelected === "__other__" ? "" : singleSelected)}
-                className="min-w-[100px]"
-              >
-                {submitting ? "Saving..." : "Submit"}
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {decision.type === "multi_select" && (
-        <div className="flex flex-col gap-2">
-          {decision.options.map((opt) => (
-            <OptionRow
-              key={opt.value}
-              option={opt}
-              selected={multi.includes(opt.value)}
-              disabled={submitting}
-              onClick={() => toggleMulti(opt.value)}
-            />
-          ))}
-          <OptionRow
-            option={{label: "Other", value: "__other__"}}
-            selected={otherSelected}
-            disabled={submitting}
-            onClick={() => toggleMulti("__other__")}
-          />
-          {otherSelected && (
-            <Textarea
-              value={otherText}
-              onChange={(e) => setOtherText(e.target.value)}
-              placeholder="Type your other answer..."
-              rows={2}
-              maxLength={20000}
-              aria-label="Other answer"
-              className="resize-none bg-shell-surface border-shell-border text-shell-text placeholder:text-shell-text-tertiary"
-            />
-          )}
-          <input
-            type="text"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="Add a note (optional)"
-            maxLength={500}
-            aria-label="Answer note"
-            className="bg-shell-surface border-shell-border text-shell-text placeholder:text-shell-text-tertiary rounded-md px-3 py-2 text-sm"
-          />
-          <div className="flex justify-end">
-            <Button
-              type="button"
-              disabled={submitting || (multi.length === 0 && !otherSelected)}
-              onClick={() => submit(multi)}
-              className="min-w-[100px]"
-            >
-              {submitting ? "Saving..." : "Submit"}
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {decision.type === "approve_deny" && (
-        <div className="flex gap-2">
-          <Button
-            type="button"
-            disabled={submitting}
-            onClick={() => submit("approve")}
-            className="flex-1 gap-1.5"
-          >
-            <Check size={15} />
-            Approve
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={submitting}
-            onClick={() => submit("deny")}
-            className="flex-1 gap-1.5"
-          >
-            <X size={15} />
-            Deny
-          </Button>
-        </div>
-      )}
-
-      {decision.type === "free_text" && (
-        <div className="flex flex-col gap-2">
-          <Textarea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder="Type your answer..."
-            rows={3}
-            maxLength={20000}
-            aria-label="Answer"
-            className="resize-none bg-shell-surface border-shell-border text-shell-text placeholder:text-shell-text-tertiary"
-          />
-          <div className="flex justify-end">
-            <Button
-              type="button"
-              disabled={submitting || text.trim().length === 0}
-              onClick={() => submit(text.trim())}
-              className="min-w-[100px]"
-            >
-              {submitting ? "Saving..." : "Submit"}
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {error && (
-        <div
-          className="flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-400"
-          role="alert"
-        >
-          <AlertCircle size={14} className="shrink-0" />
-          {error}
-        </div>
-      )}
-      {onAddNote && (
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={noteText}
-            onChange={(e) => setNoteText(e.target.value)}
-            placeholder="Add a note..."
-            maxLength={500}
-            aria-label="Note text"
-            className="flex-1 bg-shell-surface border-shell-border text-shell-text placeholder:text-shell-text-tertiary rounded-md px-3 py-2 text-sm"
-            onKeyDown={(e) => {
-              if (e.key === "Enter") submitNote();
-            }}
-          />
-          <Button
-            type="button"
-            disabled={noteSubmitting || !noteText.trim()}
-            onClick={submitNote}
-          >
-            {noteSubmitting ? "Adding..." : "Add note"}
-          </Button>
-        </div>
-      )}
-    </li>
-  );
-}
-
-// The list endpoint returns { items: [...] }; tolerate a bare array too.
-function asDecisionList(data: unknown): Decision[] {
-  if (Array.isArray(data)) return data as Decision[];
-  if (data && Array.isArray((data as { items?: unknown }).items)) {
-    return (data as { items: Decision[] }).items;
-  }
-  return [];
-}
-
-function answerLabel(decision: Decision): string {
-  const value = decision.answer?.value;
-  if (value == null) return "—";
-  const values = Array.isArray(value) ? value : [value];
-  const labels = values.map((v) => {
-    const opt = decision.options.find((o) => o.value === v);
-    return opt ? opt.label : v;
-  });
-  let text = labels.join(", ");
-  if (decision.answer?.note) {
-    text = `${text} (${decision.answer.note})`;
-  }
-  return text;
-}
-
-/** Expandable supersession lineage for a revised decision. Fetches the chain
- * lazily on first expand so the archive list does not issue a request per card.
- * The endpoint returns the chain oldest first. */
-function HistoryTrail({ decisionId }: { decisionId: string }) {
-  const [open, setOpen] = useState(false);
-  const [chain, setChain] = useState<Decision[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // Guard against a state update after the card unmounts mid-fetch (an archive
-  // card can unmount on a tab switch or list refresh while /history is still in
-  // flight).
-  const aliveRef = useRef(true);
-  useEffect(() => {
-    aliveRef.current = true;
-    return () => {
-      aliveRef.current = false;
-    };
-  }, []);
-
-  async function toggle() {
-    if (open) {
-      setOpen(false);
-      return;
-    }
-    setOpen(true);
-    if (chain || loading) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/decisions/${decisionId}/history`);
-      if (!res.ok) throw new Error("Could not load history.");
-      const items = asDecisionList(await res.json());
-      if (aliveRef.current) setChain(items);
-    } catch (e) {
-      if (aliveRef.current) {
-        setError(e instanceof Error ? e.message : "Could not load history.");
-      }
-    } finally {
-      if (aliveRef.current) setLoading(false);
-    }
-  }
-
-  return (
-    <div className="flex flex-col gap-1.5">
-      <button
-        type="button"
-        onClick={toggle}
-        aria-expanded={open}
-        className="flex items-center gap-1 self-start text-xs font-medium text-shell-text-secondary transition-colors hover:text-shell-text"
-      >
-        <History size={12} className="shrink-0" />
-        {open ? "Hide history" : "View history"}
-      </button>
-      {open && (
-        <div className="flex flex-col gap-1.5 border-l border-shell-border pl-3">
-          {loading && (
-            <p className="text-xs text-shell-text-tertiary">Loading history...</p>
-          )}
-          {error && (
-            <p className="text-xs text-red-400" role="alert">
-              {error}
-            </p>
-          )}
-          {chain && chain.length > 0 && (
-            <ol className="flex flex-col gap-1.5" data-testid="decision-history">
-              {chain.map((d, i) => (
-                <li key={d.id} className="flex flex-col gap-0.5 text-xs">
-                  <span className="flex items-start gap-1.5 text-shell-text-secondary">
-                    <span className="shrink-0 text-shell-text-tertiary">{i + 1}.</span>
-                    {d.question}
-                  </span>
-                  <span className="pl-4 text-shell-text-tertiary">
-                    {d.status === "superseded"
-                      ? "superseded"
-                      : d.status === "withdrawn"
-                        ? "withdrawn"
-                        : answerLabel(d)}
-                    {" · "}
-                    {relativeTime(d.answer?.answered_at ?? d.created_at)}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          )}
-          {chain && chain.length === 0 && !loading && (
-            <p className="text-xs text-shell-text-tertiary">No earlier versions.</p>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function AnsweredCard({ decision }: { decision: Decision }) {
-  const notes = decision.notes || [];
-  return (
-    <li className="flex flex-col gap-2 rounded-xl border border-shell-border bg-shell-surface p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <AgentBadge agent={decision.from_agent} />
-        {decision.project_id && (
-          <span className="truncate rounded-full bg-shell-bg-deep px-2 py-0.5 text-xs text-shell-text-secondary">
-            {decision.project_id}
-          </span>
-        )}
-        <span className="ml-auto text-xs text-shell-text-tertiary">
-          {decision.answer?.answered_at
-            ? relativeTime(decision.answer.answered_at)
-            : decision.withdrawn_at
-              ? relativeTime(decision.withdrawn_at)
-              : relativeTime(decision.created_at)}
-        </span>
-      </div>
-      <p className="text-sm font-medium text-shell-text">{decision.question}</p>
-      {decision.status === "withdrawn" ? (
-        <div className="flex items-start gap-2 text-sm">
-          <X size={15} className="mt-0.5 shrink-0 text-shell-text-tertiary" aria-hidden="true" />
-          <span className="text-shell-text-secondary">
-            Withdrawn by {decision.withdrawn_by || decision.from_agent}
-            {decision.withdraw_reason ? `: ${decision.withdraw_reason}` : ""}
-          </span>
-        </div>
-      ) : (
-        <div className="flex items-center gap-2 text-sm">
-          <CheckCircle2 size={15} className="shrink-0 text-accent" />
-          <span className="text-shell-text-secondary">
-            {decision.status === "superseded" ? "Superseded" : answerLabel(decision)}
-          </span>
-          {decision.status === "answered" && decision.answer?.source === "mirrored_from_chat" && (
-            <span className="text-xs text-shell-text-tertiary">{answerProvenance(decision.answer)}</span>
-          )}
-        </div>
-      )}
-      {notes.length > 0 && (
-        <div className="flex flex-col gap-1.5 border-l border-shell-border pl-3">
-          {notes.map((n) => (
-            <div key={n.id} className="flex flex-col gap-0.5 text-xs">
-              <span className="text-shell-text-secondary">{n.text}</span>
-              <span className="text-shell-text-tertiary">
-                {n.author} · {relativeTime(n.created_at)}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-      {decision.parent_decision_id && <HistoryTrail decisionId={decision.id} />}
-    </li>
-  );
-}
-
-type TabKey = "pending" | "answered" | "withdrawn";
+const TABS: { id: TabKey; label: string }[] = [
+  { id: "pending", label: "Pending" },
+  { id: "answered", label: "Archive" },
+  { id: "withdrawn", label: "Withdrawn" },
+];
 
 export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
+  const root = useRef<HTMLDivElement>(null);
+  const compact = useCompact(root);
   const [tab, setTab] = useState<TabKey>("pending");
   const [pending, setPending] = useState<Decision[]>([]);
   const [answered, setAnswered] = useState<Decision[]>([]);
@@ -646,25 +33,24 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
   const [authRequests, setAuthRequests] = useState<AuthRequest[]>([]);
   const [scopeRequests, setScopeRequests] = useState<ScopeRequest[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const latestSeq = useRef(0);
 
   const load = useCallback(async (opts?: { silent?: boolean }) => {
     const seq = ++latestSeq.current;
-    if (!opts?.silent) setLoading(true);
-    // Pending agent scope requests (tsk-6ghcrv) load on their own task, started
-    // before the Promise.all below: a 403 (caller owns no agents) or a network
-    // error here must not blank the decisions inbox, and a failed decisions
-    // load must not stop this list from loading either.
+    if (!opts?.silent) {
+      setLoading(true);
+      setLoadError(null);
+    }
     void (async () => {
       try {
-        const sRes = await fetch("/api/agents/scope-requests?status=pending", {
-          credentials: "include",
-        });
+        const sRes = await fetch("/api/agents/scope-requests?status=pending", { credentials: "include" });
         if (sRes.ok) {
           const data = await sRes.json();
           const reqs = data?.requests;
-          if (seq === latestSeq.current)
-            setScopeRequests(Array.isArray(reqs) ? (reqs as ScopeRequest[]) : []);
+          if (seq === latestSeq.current) setScopeRequests(Array.isArray(reqs) ? (reqs as ScopeRequest[]) : []);
         }
       } catch {
         // Best-effort: keep the last scope-request list in place.
@@ -676,67 +62,65 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
         fetch("/api/decisions?status=answered", { credentials: "include" }),
         fetch("/api/agents/auth-requests?status=pending", { credentials: "include" }),
       ]);
-      // Only overwrite a list when its request actually succeeded; a transient
-      // failure must not blank out decisions the user can still act on.
-      // The seq re-check must sit AFTER each awaited json() parse — a newer
-      // load can start while a body is still streaming, and a check placed
-      // before the await would let the stale body land anyway.
+      let gotAny = false;
       if (pRes.ok) {
         const next = asDecisionList(await pRes.json());
-        if (seq === latestSeq.current) setPending(next);
+        if (seq === latestSeq.current) {
+          setPending(next);
+          gotAny = true;
+        }
       }
       if (aRes.ok) {
         const next = asDecisionList(await aRes.json());
-        if (seq === latestSeq.current) setAnswered(next);
+        if (seq === latestSeq.current) {
+          setAnswered(next);
+          gotAny = true;
+        }
       }
       if (rRes.ok) {
         const data = await rRes.json();
         const reqs = (data?.requests ?? data ?? []) as AuthRequest[];
-        if (seq === latestSeq.current) setAuthRequests(Array.isArray(reqs) ? reqs : []);
+        if (seq === latestSeq.current) {
+          setAuthRequests(Array.isArray(reqs) ? reqs : []);
+          gotAny = true;
+        }
       }
-      // Withdrawn decisions (tsk-5dulr5) load on their own, outside the
-      // Promise.all above, so a failure here never blanks the pending inbox.
       try {
         const wRes = await fetch("/api/decisions?status=withdrawn", { credentials: "include" });
         if (wRes.ok) {
           const next = asDecisionList(await wRes.json());
-          if (seq === latestSeq.current) setWithdrawn(next);
+          if (seq === latestSeq.current) {
+            setWithdrawn(next);
+            gotAny = true;
+          }
         }
       } catch {
         // Best-effort: keep the last withdrawn list in place.
       }
+      if (!gotAny && seq === latestSeq.current) {
+        setLoadError("Could not load decisions. Check your connection and try again.");
+      } else if (seq === latestSeq.current) {
+        setLoadError(null);
+      }
     } catch {
-      // Network error: keep whatever was last loaded in place.
+      if (seq === latestSeq.current) setLoadError("Could not load decisions. Check your connection and try again.");
     } finally {
-      // Deliberately NOT seq-guarded: loading tracks this non-silent call's
-      // own lifecycle. Only the mount load is non-silent; if a silent focus
-      // refresh outraces it, a guarded clear would leave "Loading..." stuck
-      // forever with data already on screen.
       if (!opts?.silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
-  // Silent: a background refresh must not swap the decisions the user is
-  // reading for the loading placeholder.
   const refreshSilently = useCallback(() => load({ silent: true }), [load]);
   useRefreshOnFocus(refreshSilently);
-
   const { stale } = useOsEvents(["decision.answered", "decision.note", "decision.withdrawn"], () => {
     void refreshSilently();
   });
 
   const answer = useCallback(
-    async (
-      id: string,
-      value: string | string[],
-      otherValue?: string,
-      note?: string,
-      deviceRights?: string[],
-    ) => {
+    async (id: string, value: string | string[], otherValue?: string, note?: string, deviceRights?: string[]) => {
       const body: Record<string, unknown> = { value };
       if (deviceRights?.length) body.device_rights = deviceRights;
       if (otherValue !== undefined) body.other_value = otherValue;
@@ -772,113 +156,141 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
   );
 
   const list = tab === "pending" ? pending : tab === "answered" ? answered : withdrawn;
+  const q = query.trim().toLowerCase();
+  const filtered = useMemo(() => {
+    if (!q) return list;
+    return list.filter((d) => {
+      const hay = `${d.question} ${d.from_agent} ${d.project_id ?? ""} ${d.context ?? ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [list, q]);
 
-  return (
-    <div className="flex h-full flex-col overflow-hidden bg-shell-bg">
-      {/* Header */}
-      <div className="flex items-center gap-2 border-b border-shell-border px-5 py-4">
-        <Inbox size={18} className="text-accent" />
-        <h1 className="text-base font-semibold text-shell-text">Decisions</h1>
-        {stale && (
-          <span className="text-[11px] text-shell-text-tertiary" aria-label="live updates paused">paused</span>
-        )}
-        {pending.length > 0 && (
-          <span className="ml-1 inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-accent px-1.5 text-xs font-semibold text-shell-bg">
-            {pending.length}
-          </span>
-        )}
+  useEffect(() => {
+    if (selectedId && !filtered.some((d) => d.id === selectedId)) {
+      setSelectedId(filtered[0]?.id ?? null);
+    }
+  }, [filtered, selectedId]);
+
+  useEffect(() => {
+    if (!compact && !selectedId && filtered.length > 0) setSelectedId(filtered[0].id);
+  }, [compact, selectedId, filtered]);
+
+  const selected = list.find((d) => d.id === selectedId) ?? null;
+  const pendingCount = pending.length + authRequests.length + scopeRequests.length;
+  const tabItems = TABS.map((t) => ({
+    ...t,
+    label: t.id === "pending" && pendingCount > 0 ? `Pending (${pendingCount})` : t.label,
+  }));
+
+  const side = (
+    <SideList
+      title="Decisions"
+      query={query}
+      onQueryChange={setQuery}
+      searchLabel="Search decisions"
+      searchPlaceholder="Search"
+    >
+      <div className="px-1">
+        <PillTabs id="decisions" label="Decision lists" tabs={tabItems} active={tab} onSelect={(id) => { setTab(id as TabKey); setSelectedId(null); }} className="w-full" />
       </div>
-
-      {/* Tabs */}
-      <div className="flex items-center gap-1 border-b border-shell-border px-5 py-2.5">
-        {(["pending", "answered", "withdrawn"] as const).map((t) => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => setTab(t)}
-            aria-pressed={tab === t}
-            className={[
-              "rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
-              tab === t
-                ? "bg-shell-surface text-shell-text shadow-sm"
-                : "text-shell-text-secondary hover:text-shell-text",
-            ].join(" ")}
-          >
-            {t === "pending"
-              ? `Pending${pending.length ? ` (${pending.length})` : ""}`
-              : t === "answered"
-                ? "Archive"
-                : "Withdrawn"}
+      {stale && <p className="m-0 px-2.5 text-[11px] text-shell-text/70" aria-label="live updates paused">Paused</p>}
+      {loading ? (
+        <p className="m-0 px-2.5 py-4 text-sm text-shell-text/70">Loading...</p>
+      ) : loadError && list.length === 0 ? (
+        <div role="alert" className="flex flex-col items-start gap-2 px-2.5 py-4">
+          <p className="m-0 text-sm text-red-400">{loadError}</p>
+          <button type="button" onClick={() => void load()} className="inline-flex min-h-11 items-center gap-2 rounded-full bg-shell-surface-active px-4 text-sm font-medium text-shell-text">
+            <RefreshCw size={14} aria-hidden="true" />
+            Try again
           </button>
-        ))}
-      </div>
-
-      {/* Body */}
-      <div className="flex-1 overflow-y-auto px-5 py-4">
-        {/* Pending external-agent access requests — an audit/manager surface
-            mirroring the bell + toast consent actions. Shown on the pending tab. */}
-        {tab === "pending" && authRequests.length > 0 && (
-          <section className="mb-4 flex flex-col gap-2" aria-label="Access requests">
-            <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-shell-text-tertiary">
-              <ShieldQuestion size={13} className="shrink-0 text-amber-400" />
-              Access requests ({authRequests.length})
-            </h2>
-            <ul className="flex flex-col gap-2">
-              {authRequests.map((req) => (
-                <AuthRequestCard
-                  key={req.id}
-                  req={req}
-                  onResolved={() => load({ silent: true })}
-                />
-              ))}
-            </ul>
-          </section>
-        )}
-        {/* Pending agent scope requests (tsk-6ghcrv): an existing agent asking
-            for more scopes on its own identity. Approve can grant a subset;
-            deny requires a reason. */}
-        {tab === "pending" && scopeRequests.length > 0 && (
-          <section className="mb-4 flex flex-col gap-2" aria-label="Scope requests">
-            <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-shell-text-tertiary">
-              <KeyRound size={13} className="shrink-0 text-amber-400" />
-              Scope requests ({scopeRequests.length})
-            </h2>
-            <ul className="flex flex-col gap-2">
-              {scopeRequests.map((req) => (
-                <ScopeRequestCard
-                  key={req.id}
-                  req={req}
-                  onResolved={() => load({ silent: true })}
-                />
-              ))}
-            </ul>
-          </section>
-        )}
-        {loading ? (
-          <p className="text-sm text-shell-text-tertiary">Loading...</p>
-        ) : list.length === 0 ? (
-          <div className="flex flex-col items-center gap-2 py-16 text-center">
-            <Inbox size={28} className="text-shell-text-tertiary" />
-            <p className="text-sm text-shell-text-secondary">
-              {tab === "pending"
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="flex flex-col items-center gap-2 px-2.5 py-10 text-center">
+          <Inbox size={24} className="text-shell-text/50" aria-hidden="true" />
+          <p className="m-0 text-sm text-shell-text/70">
+            {q
+              ? "No decision matches."
+              : tab === "pending"
                 ? "No decisions waiting on you."
                 : tab === "answered"
                   ? "No answered decisions yet."
                   : "No withdrawn decisions."}
-            </p>
+          </p>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-0.5" role="list" aria-label={`${TAB_LABEL[tab]} decisions`}>
+          {filtered.map((d) => (
+            <div role="listitem" key={d.id}>
+              <DecisionRow
+                decision={d}
+                selected={d.id === selectedId}
+                onOpen={() => setSelectedId(d.id)}
+                menu={() => [{ label: "Open", action: () => setSelectedId(d.id) }]}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+    </SideList>
+  );
+
+  const detail = (
+    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-5 max-md:px-4">
+      {tab === "pending" && (authRequests.length > 0 || scopeRequests.length > 0) && (
+        <div className="mx-auto mb-4 flex w-full max-w-3xl flex-col gap-4">
+          {authRequests.length > 0 && (
+            <section className="flex flex-col gap-2" aria-label="Access requests">
+              <h2 className="m-0 text-xs font-semibold uppercase tracking-wide text-shell-text/70">Access requests ({authRequests.length})</h2>
+              <ul className="m-0 flex list-none flex-col gap-2 p-0">
+                {authRequests.map((req) => (
+                  <AuthRequestCard key={req.id} req={req} onResolved={() => void load({ silent: true })} />
+                ))}
+              </ul>
+            </section>
+          )}
+          {scopeRequests.length > 0 && (
+            <section className="flex flex-col gap-2" aria-label="Scope requests">
+              <h2 className="m-0 text-xs font-semibold uppercase tracking-wide text-shell-text/70">Scope requests ({scopeRequests.length})</h2>
+              <ul className="m-0 flex list-none flex-col gap-2 p-0">
+                {scopeRequests.map((req) => (
+                  <ScopeRequestCard key={req.id} req={req} onResolved={() => void load({ silent: true })} />
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
+      )}
+      {selected ? (
+        <DecisionDetail key={selected.id} decision={selected} onAnswer={answer} onAddNote={addNote} />
+      ) : (
+        <div className="flex h-full flex-col items-center justify-center gap-2 py-16 text-center">
+          <Inbox size={28} className="text-shell-text/40" aria-hidden="true" />
+          <p className="m-0 text-sm text-shell-text/70">
+            {tab === "pending" ? "Pick a decision to answer it." : "Pick a decision to see its details."}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+
+  const paneOpen = Boolean(selected);
+
+  return (
+    <div ref={root} className="flex h-full min-h-0 overflow-hidden bg-shell-bg text-shell-text">
+      {(!compact || !paneOpen) && side}
+      {compact ? (
+        paneOpen && (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="flex shrink-0 items-center gap-2 px-3 pt-3">
+              <RoundButton icon={ChevronLeft} label="Back to decisions" onClick={() => setSelectedId(null)} />
+              <span className="min-w-0 flex-1 truncate text-sm font-semibold">{selected?.question}</span>
+            </div>
+            {detail}
           </div>
-        ) : (
-          <ul className="flex flex-col gap-3">
-            {list.map((d) =>
-              tab === "pending" ? (
-                <DecisionCard key={d.id} decision={d} onAnswer={answer} onAddNote={addNote} />
-              ) : (
-                <AnsweredCard key={d.id} decision={d} />
-              ),
-            )}
-          </ul>
-        )}
-      </div>
+        )
+      ) : (
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col">{detail}</main>
+      )}
     </div>
   );
 }

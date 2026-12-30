@@ -106,7 +106,7 @@ describe("DecisionsApp", () => {
     await flush();
 
     await waitFor(() =>
-      expect(screen.getByText(/which canvas engine/i)).toBeTruthy(),
+      expect(screen.getAllByText(/which canvas engine/i).length).toBeGreaterThan(0),
     );
     expect(screen.getByText("Excalidraw")).toBeTruthy();
     expect(screen.getByText(/recommended/i)).toBeTruthy();
@@ -268,9 +268,9 @@ describe("DecisionsApp", () => {
     );
     expect(screen.queryByText(/raise the scope on prj-x/i)).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Withdrawn" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Withdrawn" }));
     await waitFor(() =>
-      expect(screen.getByText(/raise the scope on prj-x/i)).toBeTruthy(),
+      expect(screen.getAllByText(/raise the scope on prj-x/i).length).toBeGreaterThan(0),
     );
     expect(screen.getByText(/raised on a misdiagnosis/i)).toBeTruthy();
   });
@@ -297,8 +297,8 @@ describe("DecisionsApp", () => {
     render(<DecisionsApp windowId="w1" />);
     await flush();
 
-    await waitFor(() => expect(screen.getByText(/merge pr #1331/i)).toBeTruthy());
-    expect(screen.getByText(/blocking/i)).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByText(/merge pr #1331/i).length).toBeGreaterThan(0));
+    expect(screen.getAllByText(/blocking/i).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: /approve/i }));
     await flush();
 
@@ -574,7 +574,7 @@ describe("DecisionsApp", () => {
     render(<DecisionsApp windowId="w1" />);
     await flush();
 
-    fireEvent.click(screen.getByRole("button", { name: /archive/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /archive/i }));
     await flush();
 
     await waitFor(() => expect(screen.getByText("Excalidraw")).toBeTruthy());
@@ -596,7 +596,7 @@ describe("DecisionsApp", () => {
     );
     render(<DecisionsApp windowId="w1" />);
     await flush();
-    fireEvent.click(screen.getByRole("button", { name: /archive/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /archive/i }));
     await flush();
 
     await waitFor(() => expect(screen.getByText("Excalidraw")).toBeTruthy());
@@ -630,7 +630,7 @@ describe("DecisionsApp", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<DecisionsApp windowId="w1" />);
     await flush();
-    fireEvent.click(screen.getByRole("button", { name: /archive/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /archive/i }));
     await flush();
 
     const historyBtn = await waitFor(() =>
@@ -685,7 +685,7 @@ describe("DecisionsApp", () => {
     );
     render(<DecisionsApp windowId="w1" />);
     await flush();
-    expect(screen.getByText(singleSelect.question)).toBeTruthy();
+    expect(screen.getAllByText(singleSelect.question).length).toBeGreaterThan(0);
 
     // Hold the refresh open so the in-flight state is observable rather than
     // racing past: a background refetch must not blank what the user is
@@ -713,7 +713,7 @@ describe("DecisionsApp", () => {
     });
 
     expect(screen.queryByText("Loading...")).toBeNull();
-    expect(screen.getByText(singleSelect.question)).toBeTruthy();
+    expect(screen.getAllByText(singleSelect.question).length).toBeGreaterThan(0);
 
     await act(async () => {
       held.forEach((release) => release());
@@ -878,7 +878,7 @@ describe("DecisionsApp", () => {
     await flush();
 
     // The pending decision is visible
-    await waitFor(() => expect(screen.getByText(/which canvas engine/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getAllByText(/which canvas engine/i).length).toBeGreaterThan(0));
 
     // Simulate an SSE decision.answered event via useOsEvents
     answeredElsewhere = true;
@@ -941,7 +941,7 @@ describe("DecisionsApp live updates", () => {
     await flush();
 
     await waitFor(() =>
-      expect(screen.getByText(/which canvas engine/i)).toBeTruthy(),
+      expect(screen.getAllByText(/which canvas engine/i).length).toBeGreaterThan(0),
     );
 
     const initialPendingCalls = fetchMock.mock.calls.filter(
@@ -976,11 +976,11 @@ describe("DecisionsApp live updates", () => {
     await flush();
 
     await waitFor(() =>
-      expect(screen.getByText(/which canvas engine/i)).toBeTruthy(),
+      expect(screen.getAllByText(/which canvas engine/i).length).toBeGreaterThan(0),
     );
 
     // Initial state is disconnected/stale until the EventSource opens
-    expect(screen.getByText("paused")).toBeTruthy();
+    expect(screen.getByLabelText("live updates paused")).toBeTruthy();
   });
 
   it("hides the stale indicator when connected and fresh", async () => {
@@ -995,17 +995,17 @@ describe("DecisionsApp live updates", () => {
     await flush();
 
     await waitFor(() =>
-      expect(screen.getByText(/which canvas engine/i)).toBeTruthy(),
+      expect(screen.getAllByText(/which canvas engine/i).length).toBeGreaterThan(0),
     );
 
     // Initially stale indicator is shown
-    expect(screen.getByText("paused")).toBeTruthy();
+    expect(screen.getByLabelText("live updates paused")).toBeTruthy();
 
     // Simulate a successful connection
     act(() => {
       lastEs?.onopen?.();
     });
 
-    await waitFor(() => expect(screen.queryByText("paused")).toBeNull());
+    await waitFor(() => expect(screen.queryByLabelText("live updates paused")).toBeNull());
   });
 });
