@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import errno
+import hashlib
 import json
 import logging
 import os
@@ -42,7 +43,7 @@ import httpx
 
 from tinyagentos.desktop_sso import DEFAULT_SOCKET, peer_uid
 from tinyagentos.device_link_policy import link_is_private
-from tinyagentos.worker.pairing import default_state_dir, load_signing_key, sign_request_headers
+from tinyagentos.worker.pairing import default_state_dir, key_path, load_signing_key, sign_request_headers
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,7 @@ _MAX_REQUEST = 4096
 #: Hub refusals passed through to the client as they are.
 _PASS_THROUGH = {"pending_approval", "approval_denied", "approver_mismatch", "not_opted_in", "unlinked"}
 _SAVER_ADDRESS = "/api/saver/v1/activity"
+REFUSAL_CODES = {"worker_not_paired", "bad_signature"}
 
 
 def login_account(uid: int) -> str | None:
@@ -92,6 +94,9 @@ class NodeSigninService:
         self._account = account_fn
         self._http = http_client
         self._server: asyncio.AbstractServer | None = None
+        # The key the hub turned away. In memory only: the unit may not write the
+        # state folder, and after a restart one more question to the hub is right.
+        self._refused: tuple[str, int, int] | None = None
 
     # ---- socket lifecycle -------------------------------------------------
     async def start(self) -> None:
@@ -118,9 +123,21 @@ class NodeSigninService:
                 pass
 
     # ---- hub calls ----------------------------------------------------------
+    def _key_mark(self, key: bytes) -> tuple[str, int, int] | None:
+        """What a refusal belongs to: this key in this very file. ``--pair-only``
+        writes a new time on the file when the hub accepts the key after all."""
+        try:
+            st = key_path(self.state_dir).stat()
+        except OSError:
+            return None
+        return hashlib.sha256(key).hexdigest(), st.st_ino, st.st_mtime_ns
+
     async def _post(self, path: str, payload: dict) -> tuple[int, dict]:
         key = load_signing_key(self.state_dir)
         if key is None:
+            return 401, {"error": "unpaired"}
+        mark = self._key_mark(key)
+        if mark is not None and mark == self._refused:
             return 401, {"error": "unpaired"}
         body = json.dumps({**payload, "nonce": secrets.token_hex(16)}).encode()
         headers = sign_request_headers(key, self.name, "POST", path, body)
@@ -135,7 +152,12 @@ class NodeSigninService:
             out = resp.json()
         except ValueError:
             out = {}
-        return resp.status_code, out if isinstance(out, dict) else {}
+        if not isinstance(out, dict):
+            out = {}
+        code = out.get("code") or out.get("error")
+        if resp.status_code == 401 and code in REFUSAL_CODES:
+            self._refused = mark
+        return resp.status_code, out
 
     async def _reply_for(self, uid: int, req: dict) -> dict:
         op = req.get("op")
@@ -150,10 +172,10 @@ class NodeSigninService:
         payload = {"local_uid": uid, "kind": kind}
         try:
             if op == "release":
-                status, _out = await self._post(RELEASE_PATH, payload)
+                status, out = await self._post(RELEASE_PATH, payload)
                 if status == 200:
                     return {"ok": True}
-                return {"error": "unpaired" if status == 401 else "remote_unavailable"}
+                return self._refusal(status, out)
             if op == "saver":
                 # A key that is asked for all day must not cross a network in the clear.
                 if not link_is_private(self.controller_url):
@@ -195,8 +217,11 @@ class NodeSigninService:
 
     def _refusal(self, status: int, out: dict) -> dict:
         if status == 401:
-            return {"error": "unpaired"}
-        code = out.get("error")
+            code = out.get("code") or out.get("error")
+            if code in REFUSAL_CODES or code == "unpaired":
+                return {"error": "unpaired"}
+            return {"error": "remote_unavailable"}
+        code = out.get("code") or out.get("error")
         return {"error": code if code in _PASS_THROUGH else "remote_unavailable"}
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:

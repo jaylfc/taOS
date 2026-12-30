@@ -301,13 +301,14 @@ class ClusterPairingStore(BaseStore):
             raise RuntimeError("ClusterPairingStore not initialised")
         await self._db.execute(
             """
-            INSERT INTO cluster_pairings (name, signing_key, created_ts, confirmed, paired_by)
-            VALUES (?, ?, ?, 0, ?)
+            INSERT INTO cluster_pairings (name, signing_key, created_ts, confirmed, paired_by, kind)
+            VALUES (?, ?, ?, 0, ?, 'worker')
             ON CONFLICT(name) DO UPDATE SET
                 signing_key = excluded.signing_key,
                 paired_by   = excluded.paired_by,
                 blocked     = 0,
-                revoked     = 0
+                revoked     = 0,
+                kind        = 'worker'
             """,
             (name, key, _now(), paired_by),
         )
