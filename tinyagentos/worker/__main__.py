@@ -72,9 +72,12 @@ def _run_pair_only(controller: str, name: str | None) -> None:
     from tinyagentos.worker.join_in_place import run_pair_only
 
     try:
-        asyncio.run(run_pair_only(controller, name))
+        asyncio.run(run_pair_only(controller, name, probe_existing=True))
     except KeyboardInterrupt:
         sys.exit(130)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)
 
 
 def main():

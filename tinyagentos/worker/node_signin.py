@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import errno
+import hashlib
 import json
 import logging
 import os
@@ -40,6 +41,7 @@ from typing import Callable
 
 import httpx
 
+from tinyagentos.atomic_io import atomic_write_bytes
 from tinyagentos.desktop_sso import DEFAULT_SOCKET, peer_uid
 from tinyagentos.device_link_policy import link_is_private
 from tinyagentos.worker.pairing import default_state_dir, load_signing_key, sign_request_headers
@@ -56,6 +58,9 @@ _MAX_REQUEST = 4096
 #: Hub refusals passed through to the client as they are.
 _PASS_THROUGH = {"pending_approval", "approval_denied", "approver_mismatch", "not_opted_in", "unlinked"}
 _SAVER_ADDRESS = "/api/saver/v1/activity"
+#: Holds the sha256 of a key the hub no longer knows, never the key.
+REFUSED_MARKER = "refused_key.sha256"
+REFUSAL_CODES = {"worker_not_paired", "bad_signature"}
 
 
 def login_account(uid: int) -> str | None:
@@ -92,6 +97,7 @@ class NodeSigninService:
         self._account = account_fn
         self._http = http_client
         self._server: asyncio.AbstractServer | None = None
+        self._refused_unsaved: str | None = None  # only when the mark could not be written
 
     # ---- socket lifecycle -------------------------------------------------
     async def start(self) -> None:
@@ -118,9 +124,31 @@ class NodeSigninService:
                 pass
 
     # ---- hub calls ----------------------------------------------------------
+    def _remember_refused_key(self, key: bytes) -> None:
+        digest = hashlib.sha256(key).hexdigest()
+        try:
+            self.state_dir.mkdir(parents=True, exist_ok=True)
+            atomic_write_bytes(self.state_dir / REFUSED_MARKER, (digest + "\n").encode(), mode=0o600)
+        except OSError:
+            self._refused_unsaved = digest
+            logger.debug("node sign-in: could not write the mark of the refused key")
+
+    def _is_refused_key(self, key: bytes) -> bool:
+        """The mark is read each time: ``--pair-only`` takes it away when the
+        hub accepts the key after all, while this service goes on running."""
+        digest = hashlib.sha256(key).hexdigest()
+        if self._refused_unsaved == digest:
+            return True
+        try:
+            return (self.state_dir / REFUSED_MARKER).read_text().strip() == digest
+        except (OSError, ValueError):
+            return False
+
     async def _post(self, path: str, payload: dict) -> tuple[int, dict]:
         key = load_signing_key(self.state_dir)
         if key is None:
+            return 401, {"error": "unpaired"}
+        if self._is_refused_key(key):
             return 401, {"error": "unpaired"}
         body = json.dumps({**payload, "nonce": secrets.token_hex(16)}).encode()
         headers = sign_request_headers(key, self.name, "POST", path, body)
@@ -135,7 +163,12 @@ class NodeSigninService:
             out = resp.json()
         except ValueError:
             out = {}
-        return resp.status_code, out if isinstance(out, dict) else {}
+        if not isinstance(out, dict):
+            out = {}
+        code = out.get("code") or out.get("error")
+        if resp.status_code == 401 and code in REFUSAL_CODES:
+            self._remember_refused_key(key)
+        return resp.status_code, out
 
     async def _reply_for(self, uid: int, req: dict) -> dict:
         op = req.get("op")
@@ -150,10 +183,10 @@ class NodeSigninService:
         payload = {"local_uid": uid, "kind": kind}
         try:
             if op == "release":
-                status, _out = await self._post(RELEASE_PATH, payload)
+                status, out = await self._post(RELEASE_PATH, payload)
                 if status == 200:
                     return {"ok": True}
-                return {"error": "unpaired" if status == 401 else "remote_unavailable"}
+                return self._refusal(status, out)
             if op == "saver":
                 # A key that is asked for all day must not cross a network in the clear.
                 if not link_is_private(self.controller_url):
@@ -195,8 +228,11 @@ class NodeSigninService:
 
     def _refusal(self, status: int, out: dict) -> dict:
         if status == 401:
-            return {"error": "unpaired"}
-        code = out.get("error")
+            code = out.get("code") or out.get("error")
+            if code in REFUSAL_CODES or code == "unpaired":
+                return {"error": "unpaired"}
+            return {"error": "remote_unavailable"}
+        code = out.get("code") or out.get("error")
         return {"error": code if code in _PASS_THROUGH else "remote_unavailable"}
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:

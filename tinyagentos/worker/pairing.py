@@ -281,6 +281,8 @@ async def run_manual_pairing(
     poll_interval: float = 3.0,
     timeout: float = 600.0,
     print_fn=print,
+    force_new: bool = False,
+    existing_key: bytes | None = None,
 ) -> bytes:
     """Drive the free-tier manual pairing flow and return the signing key.
 
@@ -291,9 +293,11 @@ async def run_manual_pairing(
 
     If a key already exists in state_dir, returns it immediately (idempotent).
     Raises TimeoutError if the admin does not authorise within timeout seconds.
+    When *force_new* is true, keep the existing key on disk until a new one is
+    claimed successfully (used for refused-key re-pairing).
     """
-    existing = load_signing_key(state_dir)
-    if existing is not None:
+    existing = existing_key or load_signing_key(state_dir)
+    if existing is not None and not force_new:
         return existing
 
     controller_url = controller_url.rstrip("/")
