@@ -43,6 +43,7 @@ f	644	profiles/desktop/kwinrc	share/defaults/kwinrc
 f	644	profiles/desktop/kscreenlockerrc	share/defaults/kscreenlockerrc
 f	644	profiles/desktop/kxkbrc	share/defaults/kxkbrc
 f	644	profiles/desktop/plasmarc	share/defaults/plasmarc
+f	644	profiles/desktop/auroraerc	share/defaults/auroraerc
 f	644	profiles/desktop/shell.env	shell.env
 f	644	profiles/mobile/kwinrc	share/profiles/mobile/kwinrc
 f	644	profiles/mobile/kscreenlockerrc	share/profiles/mobile/kscreenlockerrc

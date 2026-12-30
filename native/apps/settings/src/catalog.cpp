@@ -260,6 +260,10 @@ Catalog *Catalog::withBuiltins(QObject *parent)
         {tr("menu bar"), tr("global menu"), tr("qt")});
     set(u"desktop.statusIcons", u"desktop", tr("Status icons in the top bar"), tr("The small icons of running programs, before the clock."),
         {tr("tray"), tr("system tray"), tr("menu bar"), tr("top bar")});
+    set(u"desktop.frame", u"desktop", tr("Window frame"), tr("Islands: buttons and tools float as separate pills. Glass frame: the window is a pane of glass around its content."),
+        {tr("glass"), tr("islands"), tr("title bar"), tr("decoration"), tr("border"), tr("window buttons")});
+    set(u"desktop.hide", u"desktop", tr("Hide islands on inactive windows"), tr("The islands of a window you are not using fade out. They come back when you point at them."),
+        {tr("glass"), tr("islands"), tr("title bar"), tr("decoration"), tr("border"), tr("window buttons")});
     set(u"sound.output", u"sound", tr("Output"), tr("Where sound plays."), {tr("speaker"), tr("headphones"), tr("hdmi")});
     set(u"sound.volume", u"sound", tr("Volume"), tr("How loud the output is."), {tr("loud"), tr("quiet")});
     set(u"sound.mute", u"sound", tr("Mute"), tr("Silence the output."), {tr("silent")});
