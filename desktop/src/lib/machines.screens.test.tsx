@@ -2,7 +2,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ModelHostBadge } from "@/apps/ActivityApp.hostBadge";
-import { AgentRow } from "@/apps/agents/AgentRow";
+import { AgentHeader } from "@/apps/agents/AgentHeader";
 import { ClusterApp } from "@/apps/ClusterApp";
 import { ClusterResourcesPanel } from "@/apps/ClusterApp.resources";
 import { TargetOptions } from "@/apps/StoreApp/DevicePillBar";
@@ -65,12 +65,12 @@ describe("screens name machines", () => {
   });
 
   it("an agent row names the machine the agent runs on", async () => {
-    render(<AgentRow
+    render(<AgentHeader
       agent={{ name: "scout", display_name: "Scout", host: "container.local", color: "#000", status: "running",
         vectors: 1, paused: false, ...controller }}
-      diskState={null} latestByFramework={{}} onViewLogs={vi.fn()} onViewSkills={vi.fn()}
-      onViewMessages={vi.fn()} onDelete={vi.fn()} onResume={vi.fn()} />);
-    await waitFor(() => expect(screen.getAllByTitle("Host: hearth, Controller").length).toBeGreaterThan(0));
+      diskState={null} latestByFramework={{}} menu={[]} onViewMessages={vi.fn()} onResume={vi.fn()}
+      onStart={vi.fn()} onStop={vi.fn()} onRestart={vi.fn()} onPause={vi.fn()} />);
+    await screen.findByText("on hearth, Controller");
   });
 
   it("Activity badges the controller's model only from another computer", async () => {

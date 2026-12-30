@@ -351,6 +351,21 @@ describe("UpdatesPanel -- error announcements", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Frontend rebuild failed.");
   });
 
+  it("says that the look failed, never that all is up to date", async () => {
+    render(<UpdatesPanel />);
+    await screen.findByText("1.0.0-beta.2");
+    const before = global.fetch;
+    (global.fetch as any) = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/settings/update-check") {
+        return jResp({ has_updates: false, current_version: "1.0.0-beta.2", current_commit: null, fetch_error: "git fetch did not finish within 120 s" });
+      }
+      return before(url, init);
+    });
+    fireEvent.click(screen.getByRole("button", { name: /check now/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("did not finish within 120 s");
+    expect(screen.queryByText("You are up to date.")).not.toBeInTheDocument();
+  });
+
   it("does not render an alert on a successful update check (no success chatter)", async () => {
     render(<UpdatesPanel />);
     await screen.findByText("1.0.0-beta.2");

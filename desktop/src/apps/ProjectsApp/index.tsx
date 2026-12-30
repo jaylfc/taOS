@@ -6,7 +6,9 @@ import { useIsMobile } from "../../hooks/use-is-mobile";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { MobileSplitView } from "../../components/mobile/MobileSplitView";
 import { ProjectList } from "./ProjectList";
+import { PillButton } from "@/components/look";
 import { ProjectWorkspace } from "./ProjectWorkspace";
+import { usePendingDecisions } from "./shell/use-pending-decisions";
 
 // `projectId` is a per-window prop: each Projects window can be pinned to a
 // different project (opened via the project list's "open in new window"), so
@@ -35,7 +37,11 @@ export function ProjectsApp({
   };
   const [error, setError] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [loading, setLoading] = useState(true);
   const isMobile = useIsMobile();
+  const decisions = usePendingDecisions(loading ? null : projects.map((p) => p.id));
+  const waiting: Record<string, number> = {};
+  for (const d of decisions.items ?? []) if (d.project_id) waiting[d.project_id] = (waiting[d.project_id] ?? 0) + 1;
 
   const refresh = useCallback(async () => {
     try {
@@ -52,8 +58,10 @@ export function ProjectsApp({
       } else if (!stillExists) {
         setSelectedId(null);
       }
-    } catch (e) {
-      setError(String(e));
+    } catch {
+      setError("Could not load the projects.");
+    } finally {
+      setLoading(false);
     }
   }, [selectedId, isMobile]);
 
@@ -65,7 +73,7 @@ export function ProjectsApp({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useRefreshOnFocus(refresh);
+  useRefreshOnFocus(() => { void refresh(); void decisions.read(); });
 
   const selected = projects.find((p) => p.id === selectedId) ?? null;
 
@@ -75,6 +83,8 @@ export function ProjectsApp({
       selectedId={selectedId}
       onSelect={setSelectedId}
       onCreated={refresh}
+      waiting={waiting}
+      loading={loading}
     />
   );
 
@@ -86,6 +96,8 @@ export function ProjectsApp({
       selectedId={selectedId}
       onSelect={setSelectedId}
       onCreated={refresh}
+      waiting={waiting}
+      loading={loading}
       onOpenInNewWindow={openInNewWindow}
       collapsed={sidebarCollapsed}
       onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
@@ -94,11 +106,22 @@ export function ProjectsApp({
 
   const detailPane = (
     <>
-      {error && <div role="alert" className="p-3 text-red-400">{error}</div>}
+      {error && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 px-6 py-3 text-sm text-shell-danger">
+          {error}
+          <PillButton onClick={() => void refresh()}>Try again</PillButton>
+        </div>
+      )}
       {selected ? (
-        <ProjectWorkspace project={selected} onChanged={refresh} initialTab={tab} filePath={filePath} />
+        <ProjectWorkspace
+          project={selected}
+          onChanged={refresh}
+          initialTab={tab}
+          filePath={filePath}
+          decisions={decisions.items?.filter((d) => d.project_id === selected.id) ?? null}
+        />
       ) : (
-        <div className="p-6 text-shell-text-secondary">Select or create a project.</div>
+        <div className="p-8 text-sm text-shell-text/70">{loading ? "Loading projects..." : "Select or create a project."}</div>
       )}
     </>
   );
@@ -115,12 +138,11 @@ export function ProjectsApp({
     );
   }
 
-  // Desktop branch: project-list sidebar + main column. ProjectList renders
-  // its own <aside> (the 248px sidebar), so this row just lays them out.
+  // Desktop: the side column and the main column.
   return (
     <div className="flex h-full w-full bg-shell-bg text-shell-text">
       {desktopListPane}
-      <main className="flex-1 min-w-0 flex flex-col min-h-0">
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         {detailPane}
       </main>
     </div>

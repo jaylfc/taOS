@@ -60,7 +60,7 @@ import { AgentsApp } from "../AgentsApp";
 describe("AgentsApp — requests tab gating", () => {
   beforeEach(() => {
     vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => {
-      if (url === "/api/agents") {
+      if (url === "/api/agents?include_guests=1") {
         return Promise.resolve({
           ok: true,
           headers: { get: () => "application/json" },
@@ -98,13 +98,13 @@ describe("AgentsApp — requests tab gating", () => {
     await waitFor(() => {
       expect(screen.getByText(/taos agent/i)).toBeInTheDocument();
     });
-    const requestsTab = screen.queryByRole("tab", { name: /requests/i });
+    const requestsTab = screen.queryByRole("button", { name: /requests/i });
     expect(requestsTab).not.toBeInTheDocument();
   });
 
   it("non-admin who owns no agents does not see Requests tab when other users have agents", async () => {
     (global.fetch as any).mockImplementation((url: string) => {
-      if (url === "/api/agents") {
+      if (url === "/api/agents?include_guests=1") {
         return Promise.resolve({
           ok: true,
           headers: { get: () => "application/json" },
@@ -143,13 +143,13 @@ describe("AgentsApp — requests tab gating", () => {
     await waitFor(() => {
       expect(screen.getByText(/taos agent/i)).toBeInTheDocument();
     });
-    const requestsTab = screen.queryByRole("tab", { name: /requests/i });
+    const requestsTab = screen.queryByRole("button", { name: /requests/i });
     expect(requestsTab).not.toBeInTheDocument();
   });
 
   it("non-admin who owns an agent sees Requests tab", async () => {
     (global.fetch as any).mockImplementation((url: string) => {
-      if (url === "/api/agents") {
+      if (url === "/api/agents?include_guests=1") {
         return Promise.resolve({
           ok: true,
           headers: { get: () => "application/json" },
@@ -188,7 +188,7 @@ describe("AgentsApp — requests tab gating", () => {
     await waitFor(() => {
       expect(screen.getByText(/taos agent/i)).toBeInTheDocument();
     });
-    const requestsTab = screen.queryByRole("tab", { name: /requests/i });
+    const requestsTab = screen.queryByRole("button", { name: /requests/i });
     expect(requestsTab).toBeInTheDocument();
   });
 
@@ -199,7 +199,7 @@ describe("AgentsApp — requests tab gating", () => {
   // (which is not mounted until the tab is clicked).
   it("admin sees the pending scope-request count on the Requests tab from the default tab", async () => {
     (global.fetch as any).mockImplementation((url: string) => {
-      if (url === "/api/agents") {
+      if (url === "/api/agents?include_guests=1") {
         return Promise.resolve({
           ok: true,
           headers: { get: () => "application/json" },
@@ -252,8 +252,8 @@ describe("AgentsApp — requests tab gating", () => {
     });
 
     render(<AgentsApp windowId="test" />);
-    const requestsTab = await screen.findByRole("tab", { name: /requests/i });
-    expect(requestsTab).toHaveAttribute("aria-selected", "false");
+    const requestsTab = await screen.findByRole("button", { name: /requests/i });
+    expect(requestsTab).not.toHaveAttribute("aria-current");
     await waitFor(() => {
       expect(requestsTab.textContent).toContain("3");
     });

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import React from "react";
 
 // Stub heavy deps first
@@ -50,13 +50,6 @@ vi.mock("@/stores/process-store", () => ({
     sel({ openWindow: vi.fn() }),
 }));
 
-// Mock AgentShortcutRow so we can verify it's rendered with the right agentId
-vi.mock("@/components/AgentShortcutRow", () => ({
-  AgentShortcutRow: ({ agentId, onLaunch }: { agentId: string; onLaunch: unknown }) => (
-    <div data-testid={`shortcut-row-${agentId}`} data-has-launch={typeof onLaunch === "function" ? "true" : "false"} />
-  ),
-}));
-
 import { AgentsApp } from "../AgentsApp";
 
 const MOCK_AGENTS = [
@@ -82,74 +75,10 @@ const MOCK_AGENTS = [
   },
 ];
 
-describe("AgentsApp — AgentShortcutRow wiring (Task 27)", () => {
-  beforeEach(() => {
-    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => {
-      if (url === "/api/agents") {
-        return Promise.resolve({
-          ok: true,
-          headers: { get: () => "application/json" },
-          json: () => Promise.resolve(MOCK_AGENTS),
-        } as unknown as Response);
-      }
-      if (url === "/api/agents/archived") {
-        return Promise.resolve({
-          ok: true,
-          headers: { get: () => "application/json" },
-          json: () => Promise.resolve([]),
-        } as unknown as Response);
-      }
-      return Promise.resolve({
-        ok: false,
-        headers: { get: () => "application/json" },
-        json: () => Promise.resolve({}),
-      } as unknown as Response);
-    }));
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it("renders an AgentShortcutRow for each agent in the list", async () => {
-    render(<AgentsApp windowId="test" />);
-
-    const rowAlpha = await screen.findByTestId("shortcut-row-agent-alpha");
-    expect(rowAlpha).toBeInTheDocument();
-
-    const rowBeta = screen.getByTestId("shortcut-row-agent-beta");
-    expect(rowBeta).toBeInTheDocument();
-  });
-
-  it("passes an onLaunch function to each AgentShortcutRow", async () => {
-    render(<AgentsApp windowId="test" />);
-
-    const rowAlpha = await screen.findByTestId("shortcut-row-agent-alpha");
-    expect(rowAlpha.getAttribute("data-has-launch")).toBe("true");
-
-    const rowBeta = screen.getByTestId("shortcut-row-agent-beta");
-    expect(rowBeta.getAttribute("data-has-launch")).toBe("true");
-  });
-
-  it("renders a Back button and hides the agent list when a detail view is opened on desktop", async () => {
-    render(<AgentsApp windowId="test" />);
-
-    // Open the detail view via the logs button on the first agent
-    const logsBtn = await screen.findByRole("button", { name: /view logs for agent-alpha/i });
-    fireEvent.click(logsBtn);
-
-    // Back button must be visible in the full-window detail view
-    expect(screen.getByRole("button", { name: /back to agents/i })).toBeTruthy();
-
-    // The agent list toolbar heading must be gone (detail replaced the list)
-    expect(screen.queryByRole("heading", { name: /^agents$/i })).toBeNull();
-  });
-});
-
 describe("AgentsApp — framework label", () => {
   beforeEach(() => {
     vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => {
-      if (url === "/api/agents") {
+      if (url === "/api/agents?include_guests=1") {
         return Promise.resolve({
           ok: true, headers: { get: () => "application/json" },
           json: () => Promise.resolve(MOCK_AGENTS),
@@ -163,10 +92,10 @@ describe("AgentsApp — framework label", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("shows each agent's framework as a labelled pill", async () => {
+  it("shows each agent's framework as a label on its row", async () => {
     render(<AgentsApp windowId="test" />);
     // The row surfaces the framework name (not just the emoji) for clarity.
-    expect(await screen.findByLabelText(/Framework: openclaw/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/Framework: smolagents/i)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Agent Alpha" })).toHaveAccessibleDescription(/openclaw/);
+    expect(screen.getByRole("button", { name: "Agent Beta" })).toHaveAccessibleDescription(/smolagents/);
   });
 });

@@ -196,8 +196,8 @@ class TestInstallProgressById:
 class TestInstallV2:
     @pytest.mark.asyncio
     async def test_manifest_not_found_progress_marked_failed(self, client):
-        """When registry.get returns None, progress store is marked failed
-        before falling through to the legacy path."""
+        """When registry.get returns None, the legacy path's own result ends
+        the progress entry."""
         mock_progress = MagicMock()
         mock_progress.start = MagicMock(return_value=MagicMock(
             install_id="test-123", app_id="unknown-app",
@@ -225,7 +225,7 @@ class TestInstallV2:
                 "manifest_id": "unknown-app",
             })
         mock_progress.finish.assert_called_once_with(
-            "test-123", success=False, error="manifest not found in registry",
+            "test-123", success=False, error="no image",
         )
 
     @pytest.mark.asyncio
@@ -1998,8 +1998,11 @@ class TestInstallRegistryWrites:
 
     @pytest.mark.asyncio
     async def test_docker_install_records_local_even_when_remote_requested(self, client, tmp_path):
-        """Docker installs always run on the controller, so the row records
-        location_ref="local" even when a target_remote was requested."""
+        """tsk-rb2dxa: a docker install with a requested target_remote is now
+        REFUSED (409 target_not_supported) instead of running on the controller
+        and recording location_ref="local". The wrong-host install is the fault
+        this card fixes; the local-target control lives in
+        test_store_install_remote_target.py."""
         svc = _make_service_manifest("remote-docker", method="docker")
         reg = _make_registry(svc)
         client._transport.app.state.registry = reg
@@ -2020,22 +2023,20 @@ class TestInstallRegistryWrites:
                     "manifest_id": "remote-docker",
                     "target_remote": "worker-x",
                 })
-            assert resp.status_code == 200
-
+            assert resp.status_code == 409
+            assert resp.json()["reason"] == "target_not_supported"
+            # Nothing installed, so no install_registry row is written.
             rows = await ir.list(item_id="remote-docker")
-            assert len(rows) == 1
-            assert rows[0]["location_kind"] == "host"
-            assert rows[0]["location_ref"] == "local", (
-                "docker install must record location_ref='local' even with a "
-                "requested target_remote"
-            )
+            assert rows == []
         finally:
             await ir.close()
 
     @pytest.mark.asyncio
     async def test_pip_install_records_local_even_when_remote_requested(self, client, tmp_path):
-        """Pip installs always run on the controller, so the row records
-        location_ref="local" even when a target_remote was requested."""
+        """tsk-rb2dxa: a pip install with a requested target_remote is now
+        REFUSED (409 target_not_supported) instead of running on the controller
+        and recording location_ref="local". The local-target control lives in
+        test_store_install_remote_target.py."""
         svc = _make_service_manifest("remote-pip", method="pip")
         reg = _make_registry(svc)
         client._transport.app.state.registry = reg
@@ -2053,15 +2054,10 @@ class TestInstallRegistryWrites:
                     "manifest_id": "remote-pip",
                     "target_remote": "worker-x",
                 })
-            assert resp.status_code == 200
-
+            assert resp.status_code == 409
+            assert resp.json()["reason"] == "target_not_supported"
             rows = await ir.list(item_id="remote-pip")
-            assert len(rows) == 1
-            assert rows[0]["location_kind"] == "host"
-            assert rows[0]["location_ref"] == "local", (
-                "pip install must record location_ref='local' even with a "
-                "requested target_remote"
-            )
+            assert rows == []
         finally:
             await ir.close()
 

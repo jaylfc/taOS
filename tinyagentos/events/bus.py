@@ -21,6 +21,11 @@ class SystemEvent:
     level: str = "info"
     ts: float = field(default_factory=time.time)
     trace_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    # When True the event is delivered to its explicit targets' inboxes /
+    # channels only and must NOT reach the implicit broadcast channel. Used for
+    # per-agent notices (e.g. an alias change) so an agent with no owner still
+    # gets its inbox row without the event leaking to every subscriber.
+    private: bool = False
 
 
 # Sentinel channel that every subscriber can also listen on for all events.
@@ -144,10 +149,14 @@ class EventBus:
             except Exception:
                 logger.exception("EventBus: notifications.add failed for event %s", event.trace_id)
 
-        # d. Agent messages — deduplicate targets to avoid duplicate sends
+        # d. Agent messages: deduplicate targets to avoid duplicate sends.
+        #    A ``user:<id>`` target is a STREAM channel, not an agent: it is
+        #    published to that user's channel in step (e) and must NOT also get
+        #    an agent inbox row (tsk-mqkv4c). The bare ``user`` sentinel and the
+        #    broadcast channel are likewise not agents.
         _seen_targets: dict[str, None] = dict.fromkeys(event.targets)
         for target in _seen_targets:
-            if target in ("user", _BROADCAST_CHANNEL):
+            if target == "user" or target.startswith("user:") or target == _BROADCAST_CHANNEL:
                 continue
             try:
                 await agent_messages.send(
@@ -180,7 +189,11 @@ class EventBus:
                     continue
                 else:
                     await self._publish_to_channel(target, event)
-            if not has_user_channel and _BROADCAST_CHANNEL not in _seen_targets:
+            if (
+                not event.private
+                and not has_user_channel
+                and _BROADCAST_CHANNEL not in _seen_targets
+            ):
                 await self._publish_to_channel(_BROADCAST_CHANNEL, event)
 
 

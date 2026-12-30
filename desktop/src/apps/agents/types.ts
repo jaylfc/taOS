@@ -24,7 +24,8 @@ export interface Agent {
   color: string;
   emoji?: string;
   status: "running" | "stopped" | "error" | "deploying";
-  vectors: number;
+  /** Absent when the server has no count. */
+  vectors?: number;
   framework?: string;
   /** Current chat model, shown as an indicator line on the card when known. */
   model?: string;
@@ -47,6 +48,13 @@ export interface Agent {
   permissions?: AgentPermissions;
 }
 
+export interface GuestAgent {
+  name: string;
+  canonical_id?: string;
+  handle?: string;
+  guest: true;
+}
+
 export interface DiskState {
   used_gib: number;
   quota_gib: number;
@@ -61,6 +69,10 @@ export interface ArchivedAgent {
   archived_slug: string;
   archive_container: string;
   archive_dir: string;
+  archived_by?: string;
+  snapshot_name?: string | null;
+  kept_container?: boolean;
+  autostart_before?: string | null;
   original: {
     name?: string;
     display_name?: string;

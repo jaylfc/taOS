@@ -158,8 +158,9 @@ describe("theme-store", () => {
     expect(sections[1].id).toBe("builtin");
     expect(sections[1].label).toBe("Built-in");
     // All wallpapers minus the theme default (graphite). tsk-eklkjk added five
-    // (fjord, dune, flow, mesh, terrain), so 16 - 1 = 15.
-    expect(sections[1].items.length).toBe(15);
+    // (fjord, dune, flow, mesh, terrain) and tsk-jeg2my ten more (the taOS looks
+    // with and without the name), so 26 - 1 = 25.
+    expect(sections[1].items.length).toBe(25);
     const builtinIds = sections[1].items.map((w) => w.id);
     expect(builtinIds).not.toContain("graphite"); // deduplicated
 

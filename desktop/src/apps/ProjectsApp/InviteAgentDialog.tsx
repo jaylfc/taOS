@@ -1,67 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
 import { copyText } from "@/lib/clipboard";
 import {
   fetchProjectInvites,
-  formatCountdown,
   revokeProjectInvite,
-  statusChipClass,
-  statusChipLabel,
   type PendingInvite,
 } from "./PendingInvites";
-
-const SCOPE_PRESETS: { value: string; label: string; defaultOn: boolean; disabled?: boolean; hint?: string }[] = [
-  { value: "project_tasks", label: "See and work on tasks", defaultOn: true, disabled: true, hint: "required for project invites" },
-  { value: "project_tasks_create", label: "Add new tasks", defaultOn: false, hint: "author NEW cards. project_tasks alone is read, lifecycle and comments only" },
-  { value: "canvas_read", label: "See the canvas", defaultOn: true },
-  { value: "canvas_write", label: "Draw on the canvas", defaultOn: true },
-  { value: "files_read", label: "Read files", defaultOn: true, hint: "read the project's Files" },
-  { value: "files_write", label: "Add and change files", defaultOn: false, hint: "add or edit files in the project's Files" },
-];
-
-const scopeLabel = (scope: string) => SCOPE_PRESETS.find((s) => s.value === scope)?.label ?? scope;
-
-const INTERVAL_PRESETS: { label: string; secs: number }[] = [
-  { label: "5m", secs: 300 },
-  { label: "15m", secs: 900 },
-  { label: "30m", secs: 1800 },
-  { label: "1h", secs: 3600 },
-  { label: "6h", secs: 21600 },
-];
-
-interface MintResult {
-  invite_id: string;
-  pin: string;
-  expires_ts: number;
-  scopes: string[];
-  approval_mode: "auto" | "manual";
-  check_interval_secs: number;
-  invite_url?: string | null;
-}
-
-type AgentKind = "agent" | "cloud_agent";
-
-const CLOUD_AGENT_NOTE =
-  "This agent runs on another company's computers. Everything it may read here leaves your home.";
-const NOT_REACHABLE = "this taOS is not reachable from the internet";
-
-// The server's refusal for a cloud agent comes back as {"error": "..."}; show
-// that sentence alone. Anything else keeps the status and the raw answer.
-function mintErrorMessage(status: number, text: string): string {
-  try {
-    const parsed = JSON.parse(text) as { error?: unknown };
-    if (typeof parsed.error === "string" && parsed.error.startsWith(NOT_REACHABLE)) {
-      return parsed.error;
-    }
-  } catch {
-    // not JSON
-  }
-  return `${status}: ${text}`;
-}
-
-function inviteUrl(inviteId: string): string {
-  return `${window.location.origin}/i/${inviteId}`;
-}
+import { SCOPE_PRESETS, INTERVAL_PRESETS, MintResult, AgentKind, CLOUD_AGENT_NOTE, NOT_REACHABLE, mintErrorMessage, inviteUrl } from "./invite/presets";
+import { InviteResult } from "./invite/InviteResult";
+import { InvitePending } from "./invite/InvitePending";
+import { Dialog, PillButton } from "@/components/look";
+import { CHECK, FIELD, GROUP, LABEL } from "./shell/form";
 
 export function InviteAgentDialog({
   projectId,
@@ -175,82 +123,18 @@ export function InviteAgentDialog({
     return `Fetch ${link} and redeem with PIN ${result.pin}; follow the returned JSON instructions to join the taOS project.`;
   }, [result, link]);
 
-  return createPortal(
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Invite external agent"
-      className="fixed inset-0 z-[10001] bg-black/50 flex items-center justify-center p-4"
-    >
-      <form
-        onSubmit={onSubmit}
-        className="bg-zinc-900 text-zinc-100 p-4 rounded shadow w-full max-w-lg space-y-3 max-h-[90vh] overflow-y-auto"
-      >
-        <h3 className="text-lg font-semibold">Invite external agent</h3>
-
+  return (
+    <Dialog title="Invite external agent" onClose={onClose} busy={submitting || !!result} className="w-[32rem]">
+      <form onSubmit={onSubmit} className="flex flex-col gap-3 text-shell-text">
+        
         {result ? (
-          <section className="space-y-3" aria-label="Invite result">
-            <div className="space-y-1">
-              <div className="text-xs text-zinc-400">Invite URL</div>
-              <div className="flex items-center gap-2">
-                <code className="text-sm break-all bg-zinc-800 rounded px-2 py-1 flex-1">
-                  {link}
-                </code>
-                <button
-                  type="button"
-                  onClick={() => copy(link)}
-                  className="text-xs px-2 py-1 bg-zinc-800 rounded hover:bg-zinc-700"
-                  aria-label="Copy invite URL"
-                >
-                  Copy
-                </button>
-              </div>
-            </div>
-            <div className="space-y-1">
-              <div className="text-xs text-zinc-400">PIN (shown once)</div>
-              <div className="flex items-center gap-2">
-                <div className="text-4xl font-bold tracking-widest tabular-nums">{result.pin}</div>
-                <button
-                  type="button"
-                  onClick={() => copy(result.pin)}
-                  className="text-xs px-2 py-1 bg-zinc-800 rounded hover:bg-zinc-700"
-                  aria-label="Copy PIN"
-                >
-                  Copy
-                </button>
-              </div>
-            </div>
-            <div className="space-y-1">
-              <div className="text-xs text-zinc-400">Agent instruction</div>
-              <div className="flex items-start gap-2">
-                <code className="text-xs break-all bg-zinc-800 rounded px-2 py-1 flex-1">{instruction}</code>
-                <button
-                  type="button"
-                  onClick={() => copy(instruction)}
-                  className="text-xs px-2 py-1 bg-zinc-800 rounded hover:bg-zinc-700 whitespace-nowrap"
-                  aria-label="Copy instruction"
-                >
-                  Copy
-                </button>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setResult(null);
-                onClose();
-              }}
-              className="px-3 py-1 text-sm bg-zinc-800 rounded hover:bg-zinc-700"
-            >
-              Done
-            </button>
-          </section>
+          <InviteResult link={link} pin={result.pin} instruction={instruction} copy={copy} onDone={() => { setResult(null); onClose(); }} />
         ) : (
           <>
-            <fieldset className="border border-zinc-800 p-2 rounded">
-              <legend className="text-xs px-1">Where does the agent run?</legend>
+            <fieldset className={GROUP}>
+              <legend className={`${LABEL} float-left mb-1 w-full`}>Where does the agent run?</legend>
               <div className="flex flex-col gap-1 sm:flex-row sm:gap-4">
-                <label className="flex items-center gap-2 text-sm py-0.5">
+                <label className={CHECK}>
                   <input
                     type="radio"
                     name="invite-agent-kind"
@@ -260,7 +144,7 @@ export function InviteAgentDialog({
                   />
                   <span>Agent on my own network</span>
                 </label>
-                <label className="flex items-center gap-2 text-sm py-0.5">
+                <label className={CHECK}>
                   <input
                     type="radio"
                     name="invite-agent-kind"
@@ -271,13 +155,13 @@ export function InviteAgentDialog({
                   <span>Cloud agent</span>
                 </label>
               </div>
-              {cloud && <p className="text-xs text-amber-300 mt-1">{CLOUD_AGENT_NOTE}</p>}
+              {cloud && <p className="text-xs text-shell-text mt-1">{CLOUD_AGENT_NOTE}</p>}
             </fieldset>
 
-            <fieldset className="border border-zinc-800 p-2 rounded">
-              <legend className="text-xs px-1">What it may do</legend>
+            <fieldset className={GROUP}>
+              <legend className={`${LABEL} float-left mb-1 w-full`}>What it may do</legend>
               {SCOPE_PRESETS.map((s) => (
-                <label key={s.value} className="flex items-center gap-2 text-sm py-0.5">
+                <label key={s.value} className={CHECK}>
                   <input
                     type="checkbox"
                     checked={scopes[s.value]}
@@ -287,18 +171,18 @@ export function InviteAgentDialog({
                   />
                   <span>{s.label}</span>
                   {s.disabled && s.hint && (
-                    <span className="text-[10px] text-zinc-400">({s.hint})</span>
+                    <span className="text-[10px] text-shell-text/70">({s.hint})</span>
                   )}
                 </label>
               ))}
-              <p className="text-[11px] text-zinc-400 mt-1">
+              <p className="text-[11px] text-shell-text/70 mt-1">
                 Lead is assigned after the agent registers. Set it from the
                 project&apos;s members view.
               </p>
             </fieldset>
 
-            <fieldset className="border border-zinc-800 p-2 rounded">
-              <legend className="text-xs px-1">How often it checks in</legend>
+            <fieldset className={GROUP}>
+              <legend className={`${LABEL} float-left mb-1 w-full`}>How often it checks in</legend>
               <div className="flex flex-wrap gap-2 mb-2">
                 {INTERVAL_PRESETS.map((p) => (
                   <button
@@ -307,8 +191,8 @@ export function InviteAgentDialog({
                     onClick={() => setIntervalSecs(p.secs)}
                     className={
                       intervalSecs === p.secs
-                        ? "text-xs px-2 py-1 rounded bg-blue-600 text-zinc-100"
-                        : "text-xs px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700"
+                        ? "min-h-8 rounded-full bg-accent px-3 text-xs font-semibold text-on-accent max-md:min-h-11"
+                        : "min-h-8 rounded-full bg-shell-surface-active px-3 text-xs font-semibold max-md:min-h-11"
                     }
                     aria-label={`Set interval ${p.label}`}
                   >
@@ -316,20 +200,20 @@ export function InviteAgentDialog({
                   </button>
                 ))}
               </div>
-              <label className="block text-sm">
+              <label className={LABEL}>
                 Seconds
                 <input
                   type="number"
                   min={0}
                   value={intervalSecs}
                   onChange={(e) => setIntervalSecs(Number(e.target.value) || 0)}
-                  className="w-full mt-1 px-2 py-1 bg-zinc-800 rounded"
+                  className={FIELD}
                   aria-label="How often it checks in, in seconds"
                 />
               </label>
             </fieldset>
 
-            <label className="flex items-center gap-2 text-sm">
+            <label className={CHECK}>
               <input
                 type="checkbox"
                 checked={manualApproval}
@@ -341,75 +225,32 @@ export function InviteAgentDialog({
               <span>Require manual approval</span>
             </label>
             {cloud && (
-              <p id="invite-cloud-approval-why" className="text-xs text-zinc-400">
+              <p id="invite-cloud-approval-why" className="text-xs text-shell-text/70">
                 A cloud agent always waits until you approve it.
               </p>
             )}
 
-            {error && <div role="alert" className="text-red-400 text-xs">{error}</div>}
+            {error && <div role="alert" className="text-shell-danger text-xs">{error}</div>}
             <div className="flex justify-end gap-2">
-              <button
+              <PillButton
                 type="button"
                 onClick={onClose}
                 disabled={submitting}
-                className="px-3 py-1 text-sm disabled:opacity-50"
               >
                 Cancel
-              </button>
-              <button
+              </PillButton>
+              <PillButton
                 type="submit"
                 disabled={submitting}
-                className="px-3 py-1 bg-blue-600 rounded text-sm"
-              >
+               variant="primary">
                 {submitting ? "Creating…" : "Create invite"}
-              </button>
+              </PillButton>
             </div>
           </>
         )}
 
-        <section className="border-t border-zinc-800 pt-3" aria-label="Pending invites">
-          <h4 className="text-sm font-medium text-zinc-300 mb-2">Pending invites</h4>
-          {pending.length === 0 ? (
-            <p className="text-xs text-zinc-400">No pending invites.</p>
-          ) : (
-            <ul className="space-y-1">
-              {pending.map((inv) => {
-                const remaining = Math.floor(inv.expires_ts) - now;
-                return (
-                  <li
-                    key={inv.invite_id}
-                    className="flex flex-col gap-1 text-xs bg-zinc-900/60 border border-zinc-800 rounded px-2 py-2 md:flex-row md:items-center md:justify-between md:gap-2"
-                  >
-                    <div className="min-w-0">
-                      <span className="font-mono">{inv.invite_id}</span>
-                      <span className="text-zinc-400 ml-2">{inv.scopes.map(scopeLabel).join(", ")}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="tabular-nums text-zinc-400" title="Time until expiry">
-                        {formatCountdown(remaining)}
-                      </span>
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] uppercase tracking-wide ${statusChipClass(inv.status)}`}
-                      >
-                        {statusChipLabel(inv.status, inv.redeemed_by ?? null)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onRevoke(inv.invite_id)}
-                        className="text-xs text-red-400 hover:underline"
-                        aria-label={`Revoke ${inv.invite_id}`}
-                      >
-                        Revoke
-                      </button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
+        <InvitePending pending={pending} now={now} onRevoke={onRevoke} />
       </form>
-    </div>,
-    document.body,
+    </Dialog>
   );
 }

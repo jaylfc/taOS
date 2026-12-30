@@ -87,20 +87,21 @@ Old installs keep their old ports automatically. Users never need to change port
 ## The apps (one line each)
 
 - **Messages**: the main chat. Talk to one agent (DM), several (group), or topic channels.
-- **Agents**: deploy or import agents (e.g. Hermes), configure, start, stop. Pick framework, model, and base images.
+- **Agents**: deploy, import, start, stop; pick framework, model, images; Message outside ones. Choose one for its tabs.
 - **Projects**: boards/docs; request access via auth-request.
-- **Files**: browse agent workspaces, user workspace, shared folders. Upload and download.
+- **Files**: agent and user workspaces, shared folders; upload and download.
 - **Store**: one-click Get and Remove of community apps, each in a container on a safe port.
+- **Calendar**: day, week, month.
 - **Models**: see and pull local models; pin cloud models.
-- **Providers**: add cloud API keys (OpenAI, Anthropic, and compatible).
-- **Cluster**: pair other machines into the compute mesh with a six-digit code. Devices tab unpairs.
+- **Providers**: add cloud API keys (OpenAI, Anthropic, compatible).
+- **Cluster**: pair machines into the compute mesh with a six-digit code; Devices tab unpairs.
 - **Memory**: agent memory: sessions and settings.
 - **Settings**: look, dock, network, updates, accounts, backup; search finds any.
 - **Activity**: load of the controller, models in memory, jobs, devices, health.
 - **Decisions**: your inbox for agent approvals and questions.
 - **Observatory**: watch the agent fleet; pause or throttle work lanes.
 - **Render**: `taosctl gpu render` (`gpu_render`).
-- **Notifications**: the bell. Agents post to it with the `notifications_write` grant.
+- **Notifications**: the bell. Agents post with the `notifications_write` grant.
 - Others (Library, Channels, Secrets, Routines, Images, MCP, Guides...): guess from the name, point to Guides.
 
 ---
@@ -117,7 +118,7 @@ Old installs keep their old ports automatically. Users never need to change port
 
 ## Chat: forking a conversation
 
-- Any message's overflow menu has **Fork conversation**: it copies the thread up to that message into a new, independent conversation (copy semantics). The fork starts as a copy; later messages in either conversation never touch the other.
+- Any message's overflow menu has **Fork conversation**: it copies the thread up to that message into a new, independent conversation. Later messages in one never touch the other.
 - Forks keep a `forked_from` link.
 
 ## Chat: compare and actions

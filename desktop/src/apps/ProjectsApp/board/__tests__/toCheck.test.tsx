@@ -40,18 +40,19 @@ describe("To check", () => {
   it("a waiting card is counted once", async () => {
     cards(seed(), seed({ id: "t2", title: "New price list", to_check_at: null }));
     render(<ProjectBoard projectId="p1" currentUserId="u1" />);
-    fireEvent.click(await screen.findByRole("tab", { name: /Kanban/ }));
+    fireEvent.click(await screen.findByRole("tab", { name: /Columns/ }));
     await waitFor(() => expect(within(column(/To check/)).getByText("Shop front colours")).toBeInTheDocument());
-    expect(within(column(/Claimed/)).queryByText("Shop front colours")).toBeNull();
-    expect(within(column(/Claimed/)).getByText("New price list")).toBeInTheDocument();
+    expect(within(column(/Being worked on/)).queryByText("Shop front colours")).toBeNull();
+    expect(within(column(/Being worked on/)).getByText("New price list")).toBeInTheDocument();
     expect(screen.getAllByText("Shop front colours")).toHaveLength(1);
   });
 
   it("has its own lane cell and header count", async () => {
     cards(seed());
     render(<ProjectBoard projectId="p1" currentUserId="u1" />);
+    fireEvent.click(await screen.findByRole("tab", { name: "People" }));
     expect(await screen.findByText("To check · 1")).toBeInTheDocument();
-    expect(screen.getByText("Claimed · 0")).toBeInTheDocument();
+    expect(screen.getByText("Being worked on · 0")).toBeInTheDocument();
     expect(within(screen.getByTestId("lane-cell-check")).getByText("Shop front colours")).toBeInTheDocument();
   });
 
@@ -61,7 +62,7 @@ describe("To check", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
     render(<ProjectBoard projectId="p1" currentUserId="u1" />);
     expect(await screen.findByRole("tab", { name: "To check (1)" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Claimed (0)" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Being worked on (0)" })).toBeInTheDocument();
     await waitFor(() => expect(screen.getAllByText("Shop front colours")).toHaveLength(1));
     vi.unstubAllGlobals();
   });
@@ -72,7 +73,7 @@ describe("To check", () => {
     render(<ProjectBoard projectId="p1" currentUserId="u1" />);
     const card = await screen.findByRole("button", { name: "Shop front colours" });
     fireEvent.keyDown(card, { key: "m" });
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Move task" })).getByRole("button", { name: "To check" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move to To check" }));
     await waitFor(() => expect(mark).toHaveBeenCalledWith("p1", "t1"));
   });
 
@@ -174,10 +175,10 @@ describe("To check", () => {
   it("the grid has room for every column of the board", async () => {
     cards(seed());
     render(<ProjectBoard projectId="p1" currentUserId="u1" />);
-    fireEvent.click(await screen.findByRole("tab", { name: /Kanban/ }));
-    const columns = within(column(/To check/).parentElement!).getAllByRole("region").length;
+    fireEvent.click(await screen.findByRole("tab", { name: /Columns/ }));
     const css = readFileSync("src/apps/ProjectsApp/board/ProjectBoard.module.css", "utf8");
-    expect(css).toMatch(new RegExp(`\\.cols \\{[^}]*repeat\\(${columns}, minmax\\(\\d+px, 1fr\\)\\)[^}]*overflow-x: auto`));
+    // the number of columns varies: each gets its own track, and the row scrolls
+    expect(css).toMatch(/\.cols \{[^}]*grid-auto-flow: column[^}]*grid-auto-columns: minmax\(\d+px, 1fr\)[^}]*overflow-x: auto/);
   });
 
   it.each(["task.released", "task.claimed", "task.closed", "task.parked", "task.quarantined"])(

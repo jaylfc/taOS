@@ -1,5 +1,7 @@
+import { TickBox } from "./TickBox";
+import { FIELD, HEADING } from "./look";
 import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import { Dialog, PillButton } from "@/components/look";
 import { projectsApi, type Project } from "@/lib/projects";
 import { RegistryEntry } from "./RegistryPanel";
 
@@ -83,7 +85,8 @@ export function AssignAgentToProjectDialog({
       { credentials: "include" },
     )
       .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        if (r.status === 403) throw new Error("Only an administrator can see the scopes an agent holds");
+        if (!r.ok) throw new Error(`The controller answered ${r.status}`);
         return r.json();
       })
       .then((data: unknown) => {
@@ -152,7 +155,7 @@ export function AssignAgentToProjectDialog({
       });
       if (!r.ok) {
         const err = await r.json().catch(() => ({}));
-        throw new Error((err as { error?: string }).error ?? `HTTP ${r.status}`);
+        throw new Error((err as { error?: string }).error ?? `The agent could not be assigned: the controller answered ${r.status}.`);
       }
       const project = projects.find((p) => p.id === selectedProjectId);
       const label = project?.name || project?.slug || selectedProjectId;
@@ -165,45 +168,29 @@ export function AssignAgentToProjectDialog({
     }
   };
 
-  return createPortal(
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Assign agent to project"
-      className="fixed inset-0 z-[10001] bg-black/50 flex items-center justify-center p-4"
-    >
-      <form
-        onSubmit={onSubmit}
-        className="bg-zinc-900 p-4 rounded shadow w-full max-w-md space-y-3"
-      >
-        <h3 className="text-lg font-semibold">Assign {entry.handle} to project</h3>
-
+  return (
+    <Dialog title={`Assign ${entry.handle} to project`} label="Assign agent to project" onClose={onClose} busy={submitting}>
+      <form onSubmit={onSubmit} className="flex flex-col gap-3">
         {confirmation ? (
           <section className="space-y-3" aria-label="Assignment result">
-            <p className="text-sm text-emerald-300">{confirmation}</p>
+            <p className="text-sm text-[var(--color-shell-hue-green)]">{confirmation}</p>
             <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-3 py-1 bg-zinc-800 rounded hover:bg-zinc-700 text-sm"
-              >
-                Done
-              </button>
+              <PillButton variant="primary" onClick={onClose}>Done</PillButton>
             </div>
           </section>
         ) : (
           <>
             <label className="block text-sm">
-              <span className="text-zinc-400">Target project</span>
+              <span className="text-shell-text/70">Target project</span>
               {loadingProjects ? (
-                <div className="text-xs text-zinc-500 mt-1">Loading projects…</div>
+                <div className="text-xs text-shell-text/70 mt-1">Loading projects…</div>
               ) : projectErr ? (
-                <p role="alert" className="text-red-400 text-xs mt-1">{projectErr}</p>
+                <p role="alert" className="text-[var(--color-shell-hue-red)] text-xs mt-1">{projectErr}</p>
               ) : (
                 <select
                   value={selectedProjectId}
                   onChange={(e) => setSelectedProjectId(e.target.value)}
-                  className="w-full mt-1 px-2 py-1 bg-zinc-800 rounded"
+                  className={`${FIELD} mt-1`}
                   aria-label="Target project"
                 >
                   {projects.map((p) => (
@@ -215,12 +202,13 @@ export function AssignAgentToProjectDialog({
               )}
             </label>
 
-            <fieldset className="border border-zinc-800 p-2 rounded">
-              <legend className="text-xs px-1">Scopes</legend>
+            <fieldset className="m-0 rounded-[20px] border-0 bg-shell-surface px-4 py-2">
+              <legend className={`${HEADING} float-left w-full py-1`}>Scopes</legend>
+              <div className="clear-both" />
               {SCOPE_PRESETS.map((s) => (
-                <label key={s.value} className="flex items-center gap-2 text-sm py-0.5">
-                  <input
-                    type="checkbox"
+                <label key={s.value} className="flex min-h-11 items-center gap-2 text-sm">
+                  <TickBox
+                    className="size-5 shrink-0 accent-accent"
                     checked={scopes[s.value]}
                     disabled={s.disabled}
                     onChange={(e) => setScopes((prev) => ({ ...prev, [s.value]: e.target.checked }))}
@@ -228,13 +216,13 @@ export function AssignAgentToProjectDialog({
                   />
                   <span>{s.label}</span>
                   {s.disabled && s.hint && (
-                    <span className="text-[10px] text-zinc-500">({s.hint})</span>
+                    <span className="text-xs text-shell-text/70">({s.hint})</span>
                   )}
                 </label>
               ))}
-              <label className="flex items-center gap-2 text-sm py-0.5 mt-1">
-                <input
-                  type="checkbox"
+              <label className="mt-1 flex min-h-11 items-center gap-2 text-sm">
+                <TickBox
+                  className="size-5 shrink-0 accent-accent"
                   checked={isLead}
                   onChange={(e) => setIsLead(e.target.checked)}
                   aria-label="Make this agent the project lead"
@@ -242,54 +230,44 @@ export function AssignAgentToProjectDialog({
                 <span>Lead</span>
               </label>
               {heldLoading && (
-                <p className="text-[10px] text-zinc-500 mt-1">Loading current scopes…</p>
+                <p className="text-xs text-shell-text/70 mt-1">Loading current scopes…</p>
               )}
               {heldErr && (
-                <p className="text-red-400 text-[10px] mt-1">
+                <p className="text-[var(--color-shell-hue-red)] text-xs mt-1">
                   Could not load this agent&apos;s current scopes ({heldErr}); assigning is
                   disabled, because a scope it already holds and does not see here would be
                   revoked. Reopen the dialog to retry.
                 </p>
               )}
               {heldExtras.map((s) => (
-                <label key={s} className="flex items-center gap-2 text-sm py-0.5">
-                  <input
-                    type="checkbox"
+                <label key={s} className="flex min-h-11 items-center gap-2 text-sm">
+                  <TickBox
+                    className="size-5 shrink-0 accent-accent"
                     checked
                     readOnly
                     disabled
                     aria-label={`Scope ${s}`}
                   />
                   <span>{s}</span>
-                  <span className="text-[10px] text-zinc-500">(current grant — kept)</span>
+                  <span className="text-xs text-shell-text/70">(current grant, kept)</span>
                 </label>
               ))}
             </fieldset>
 
-            {error && <div role="alert" className="text-red-400 text-xs">{error}</div>}
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                disabled={submitting}
-                className="px-3 py-1 text-sm disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
+            {error && <div role="alert" className="text-[var(--color-shell-hue-red)] text-xs">{error}</div>}
+            <div className="flex flex-wrap justify-end gap-2">
+              <PillButton onClick={onClose} disabled={submitting}>Cancel</PillButton>
+              <PillButton
                 type="submit"
-                disabled={
-                  submitting || !selectedProjectId || loadingProjects || heldLoading || !!heldErr
-                }
-                className="px-3 py-1 bg-blue-600 rounded text-sm disabled:opacity-50"
+                variant="primary"
+                disabled={submitting || !selectedProjectId || loadingProjects || heldLoading || !!heldErr}
               >
                 {submitting ? "Assigning…" : "Assign to project"}
-              </button>
+              </PillButton>
             </div>
           </>
         )}
       </form>
-    </div>,
-    document.body,
+    </Dialog>
   );
 }

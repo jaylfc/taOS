@@ -1035,6 +1035,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # bypassed archive (a cleaned-up failed deploy, a hard-delete of a
         # never-used config row).  Idempotent -- safe on every startup.
         try:
+            from tinyagentos.chat.guest_agents import guest_slugs
             from tinyagentos.chat.orphan_reconcile import (
                 reconcile_orphan_dm_channels,
             )
@@ -1046,7 +1047,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
             except Exception:  # noqa: BLE001
                 _registry_ids = []
             reconciled = await reconcile_orphan_dm_channels(
-                config, chat_channels, registry_ids=_registry_ids
+                config, chat_channels, registry_ids=_registry_ids,
+                guest_slugs=await guest_slugs(app.state),
             )
             if reconciled:
                 logger.info(
@@ -1055,6 +1057,15 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 )
         except Exception:
             logger.exception("orphan DM channel reconcile failed")
+
+        # Finish restores that were cut off after the agent was saved as live.
+        try:
+            from tinyagentos.agent_restore_kept import finish_interrupted_restores
+            _finished = await finish_interrupted_restores(config)
+            if _finished:
+                logger.info("restore: finished at startup for %s", ", ".join(_finished))
+        except Exception:
+            logger.exception("finishing interrupted restores failed")
 
         # Report (do NOT auto-clean) taOS containers with no backing agent
         # record.  Cleaning destroys a live container, so startup only surfaces

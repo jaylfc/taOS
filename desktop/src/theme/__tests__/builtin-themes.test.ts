@@ -48,12 +48,12 @@ describe("tsk-eklkjk wallpaper themes", () => {
       expect(BUILTIN_THEMES.find((t) => t.theme_id === id)!.builtin, `${id} not builtin`).toBe(true);
   });
 
-  it("each new theme defaults to its own wallpaper", () => {
+  it("each new theme defaults to its own wallpaper, with the taOS name", () => {
     const expectDefault: Record<string, string> = {
-      "fjord": "fjord",
-      "fjord-light": "fjord",
-      "dune": "dune",
-      "dune-light": "dune",
+      "fjord": "fjord-taos",
+      "fjord-light": "fjord-taos",
+      "dune": "dune-taos",
+      "dune-light": "dune-taos",
     };
     for (const [themeId, wpId] of Object.entries(expectDefault)) {
       const t = BUILTIN_THEMES.find((x) => x.theme_id === themeId)!;
