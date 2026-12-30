@@ -6,7 +6,7 @@ import {
   fetchIssues,
   fetchIssue,
   fetchReleases,
-  getAuthStatus,
+  readAuthStatus,
   saveToLibrary,
   startDeviceFlow,
   pollDeviceFlow,
@@ -46,20 +46,18 @@ describe("fetchStarred", () => {
     expect((opts.headers?.get?.("Accept") ?? opts.headers?.Accept)).toBe("application/json");
   });
 
-  it("returns empty result on non-ok response", async () => {
+  it("rejects with the status on a non-ok response, so the app can say so", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: false,
       status: 500,
       headers: new Map(),
     });
-    const result = await fetchStarred();
-    expect(result).toEqual({ repos: [], total: 0 });
+    await expect(fetchStarred()).rejects.toMatchObject({ status: 500 });
   });
 
-  it("returns empty result on network error", async () => {
+  it("rejects on a network error", async () => {
     global.fetch = vi.fn().mockRejectedValue(new Error("network failure"));
-    const result = await fetchStarred();
-    expect(result).toEqual({ repos: [], total: 0 });
+    await expect(fetchStarred()).rejects.toThrow("network failure");
   });
 
   it("omits page param when not provided", async () => {
@@ -99,20 +97,18 @@ describe("fetchNotifications", () => {
     expect((opts.headers?.get?.("Accept") ?? opts.headers?.Accept)).toBe("application/json");
   });
 
-  it("returns empty result on non-ok response", async () => {
+  it("rejects with the status on a non-ok response, so the app can say so", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: false,
       status: 401,
       headers: new Map(),
     });
-    const result = await fetchNotifications();
-    expect(result).toEqual({ notifications: [], unread_count: 0 });
+    await expect(fetchNotifications()).rejects.toMatchObject({ status: 401 });
   });
 
-  it("returns empty result on network error", async () => {
+  it("rejects on a network error", async () => {
     global.fetch = vi.fn().mockRejectedValue(new Error("offline"));
-    const result = await fetchNotifications();
-    expect(result).toEqual({ notifications: [], unread_count: 0 });
+    await expect(fetchNotifications()).rejects.toThrow("offline");
   });
 });
 
@@ -245,18 +241,18 @@ describe("fetchIssue", () => {
     expect(url).toBe("/api/github/repo/octocat/hello-world/issues/42");
   });
 
-  it("returns null on non-ok response", async () => {
+  it("rejects with the status on a non-ok response, so the app can say so", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: false,
       status: 404,
       headers: new Map(),
     });
-    expect(await fetchIssue("octocat", "hello-world", 999)).toBeNull();
+    await expect(fetchIssue("octocat", "hello-world", 1)).rejects.toMatchObject({ status: 404 });
   });
 
-  it("returns null on network error", async () => {
+  it("rejects on a network error", async () => {
     global.fetch = vi.fn().mockRejectedValue(new Error("offline"));
-    expect(await fetchIssue("octocat", "hello-world", 1)).toBeNull();
+    await expect(fetchIssue("octocat", "hello-world", 1)).rejects.toThrow("offline");
   });
 });
 
@@ -281,24 +277,22 @@ describe("fetchReleases", () => {
     expect(url).toBe("/api/github/repo/octocat/hello-world/releases");
   });
 
-  it("returns empty array on non-ok response", async () => {
+  it("rejects with the status on a non-ok response, so the app can say so", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: false,
       status: 500,
       headers: new Map(),
     });
-    const result = await fetchReleases("octocat", "hello-world");
-    expect(result).toEqual([]);
+    await expect(fetchReleases("octocat", "hello-world")).rejects.toMatchObject({ status: 500 });
   });
 
-  it("returns empty array on network error", async () => {
+  it("rejects on a network error", async () => {
     global.fetch = vi.fn().mockRejectedValue(new Error("offline"));
-    const result = await fetchReleases("octocat", "hello-world");
-    expect(result).toEqual([]);
+    await expect(fetchReleases("octocat", "hello-world")).rejects.toThrow("offline");
   });
 });
 
-describe("getAuthStatus", () => {
+describe("readAuthStatus", () => {
   it("returns auth status on 200", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
@@ -307,7 +301,7 @@ describe("getAuthStatus", () => {
     });
     global.fetch = fetchMock;
 
-    const result = await getAuthStatus();
+    const result = await readAuthStatus();
     expect(result.authenticated).toBe(true);
     expect(result.username).toBe("octocat");
     expect(result.method).toBe("oauth");
@@ -316,20 +310,18 @@ describe("getAuthStatus", () => {
     expect(url).toBe("/api/github/auth/status");
   });
 
-  it("returns default on non-ok response", async () => {
+  it("rejects with the status on a non-ok response", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: false,
       status: 500,
       headers: new Map(),
     });
-    const result = await getAuthStatus();
-    expect(result).toEqual({ authenticated: false });
+    await expect(readAuthStatus()).rejects.toMatchObject({ status: 500 });
   });
 
-  it("returns default on network error", async () => {
+  it("rejects on a network error", async () => {
     global.fetch = vi.fn().mockRejectedValue(new Error("offline"));
-    const result = await getAuthStatus();
-    expect(result).toEqual({ authenticated: false });
+    await expect(readAuthStatus()).rejects.toThrow("offline");
   });
 });
 

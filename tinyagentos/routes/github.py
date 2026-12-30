@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -222,6 +223,25 @@ async def github_starred(request: Request, page: int = 1):
 # Notifications
 # ---------------------------------------------------------------------------
 
+_SUBJECT_NUMBER = re.compile(r"/(?:issues|pulls)/(\d+)$")
+
+
+def _notification_number(n: dict) -> int:
+    """The issue or pull request number; 0 for a release, a discussion, a check run ..."""
+    match = _SUBJECT_NUMBER.search(n.get("subject_url") or "")
+    return int(match.group(1)) if match else 0
+
+
+def _notification_page(n: dict) -> str:
+    """The web page to open for a notification; the repository itself when it has no number."""
+    repo_url = n.get("repo_url") or ""
+    number = _notification_number(n)
+    if not repo_url or not number:
+        return repo_url
+    kind = "pull" if n.get("subject_type") == "PullRequest" else "issues"
+    return f"{repo_url}/{kind}/{number}"
+
+
 @router.get("/api/github/notifications")
 async def github_notifications(request: Request):
     """Return unread notifications for the authenticated user."""
@@ -233,12 +253,14 @@ async def github_notifications(request: Request):
     try:
         raw_notifications = await fetch_notifications(token, http_client)
         # Map notification objects to GitHubIssue shape expected by the frontend.
-        # GitHub notifications don't include state/comments/labels, so we use safe defaults.
+        # GitHub sends no state, comments or labels here: the state stays empty (unknown).
         notifications = [
             {
-                "number": 0,
+                "id": n.get("id", ""),
+                "url": _notification_page(n),
+                "number": _notification_number(n),
                 "title": n.get("subject_title", ""),
-                "state": "open",
+                "state": "",
                 "author": "",
                 "body": "",
                 "labels": [],
