@@ -85,7 +85,8 @@ int main(int argc, char **argv) {
     QCommandLineOption optReduce(QStringLiteral("reduce-motion"), QStringLiteral("No animations (env TAOS_REDUCE_MOTION=1)."));
     QCommandLineOption optSeconds(QStringLiteral("seconds"), QStringLiteral("Show seconds in the clock."));
     QCommandLineOption opt12h(QStringLiteral("12h"), QStringLiteral("Use a 12 hour clock."));
-    p.addOptions({optVersion, optHeight, optVariant, optLauncher, optOutput, optTheme, optReduce, optSeconds, opt12h});
+    QCommandLineOption optSafeArea(QStringLiteral("safe-area"), QStringLiteral("Safe area \"left,top,right\" in logical px (env TAOS_BAR_SAFE_AREA)."), QStringLiteral("area"));
+    p.addOptions({optVersion, optHeight, optVariant, optLauncher, optOutput, optTheme, optReduce, optSeconds, opt12h, optSafeArea});
     if (!p.parse(args)) {
         fprintf(stderr, "taos-bar: %s\n", qPrintable(p.errorText()));
         return 2;
@@ -110,6 +111,11 @@ int main(int argc, char **argv) {
         return 2;
     }
     const bool reduce = p.isSet(optReduce) || qEnvironmentVariable("TAOS_REDUCE_MOTION") == QLatin1String("1");
+
+    const QString safeAreaArg = p.isSet(optSafeArea) ? p.value(optSafeArea) : qEnvironmentVariable("TAOS_BAR_SAFE_AREA");
+    QMargins safeArea;
+    if (!safeAreaArg.isEmpty() && !BarManager::parseSafeArea(safeAreaArg, &safeArea))
+        fprintf(stderr, "taos-bar: safe area must be \"left,top,right\" with three whole numbers from 0 to 400, got '%s'\n", qPrintable(safeAreaArg));
 
     // A bar is a layer surface on a Wayland compositor; nothing else is meaningful.
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "wayland");
@@ -230,6 +236,7 @@ int main(int argc, char **argv) {
     BarManager::Options o;
     o.height = height;
     o.heightPinned = p.isSet(optHeight);
+    o.safeArea = safeArea;
     o.theme = &theme;
     o.trayUrl = QStringLiteral("qrc:/taos/bar/qml/Tray.qml");
     o.onlyOutput = p.value(optOutput);

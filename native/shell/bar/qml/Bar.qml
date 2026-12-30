@@ -10,6 +10,11 @@ Item {
     property int barHeight: 34
     property string barEdge: "top"          // top | bottom (layout.barEdge)
     property string outputName: ""
+    // Room for a camera hole and round corners, in logical px (TAOS_BAR_SAFE_AREA).
+    property int safeAreaLeft: 0
+    property int safeAreaTop: 0
+    property int safeAreaRight: 0
+    property bool phoneProfile: false
     // Network, sound and battery move into the dock's status island only while the floating dock is shown on this screen.
     readonly property bool statusInDock: root.outputName.length > 0 && typeof DockPresence !== "undefined" && DockPresence !== null && DockPresence.activeOutputs.indexOf(root.outputName) >= 0
     readonly property int sidePadding: Math.round((12) * Theme.spacingFactor)
@@ -20,8 +25,9 @@ Item {
     property string focusedGroup: ""
 
     implicitWidth: 1920
-    implicitHeight: barHeight
-    height: barHeight
+    readonly property bool hasSafeArea: safeAreaLeft !== 0 || safeAreaTop !== 0 || safeAreaRight !== 0
+    implicitHeight: hasSafeArea ? Math.max(barHeight, 64) : barHeight
+    height: implicitHeight
 
     readonly property string fontFamily: Theme.fontStack
     Accessible.role: Accessible.ToolBar
@@ -35,6 +41,10 @@ Item {
         outputName: root.outputName
         insetTop: surf.insetTop
         insetBottom: surf.insetBottom
+        safeAreaLeft: root.safeAreaLeft
+        safeAreaTop: root.safeAreaTop
+        safeAreaRight: root.safeAreaRight
+        phoneProfile: root.phoneProfile
     }
 
     // Left: taOS button, then the reserved slot (fixed width so nothing jumps when it fills).
@@ -42,11 +52,11 @@ Item {
         id: leftRow
         visible: Theme.barStyle !== "strip"
         anchors.left: parent.left
-        anchors.leftMargin: root.sidePadding - 4  // the mark sits 16 px in, as approved
+        anchors.leftMargin: Math.max(root.safeAreaLeft, root.sidePadding - 4)  // the mark sits 16 px in, as approved
         anchors.top: parent.top
-        anchors.topMargin: surf.insetTop
+        anchors.topMargin: root.hasSafeArea ? 10 : surf.insetTop
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: surf.insetBottom
+        anchors.bottomMargin: root.hasSafeArea ? (root.height - 58) : surf.insetBottom
         spacing: root.itemSpacing
 
         BarItem {
@@ -68,7 +78,7 @@ Item {
         BarItem {
             id: launcherButton
             objectName: "launcherButton"
-            visible: !root.statusInDock  // the dock has its own; this one is for a screen without a dock
+            visible: !root.statusInDock && !root.phoneProfile  // the dock has its own; this one is for a screen without a dock
             interactive: true
             accessibleName: qsTr("Apps")
             accessibleHint: qsTr("Opens the app launcher")
@@ -92,16 +102,18 @@ Item {
         id: rightRow
         visible: Theme.barStyle !== "strip"
         anchors.right: parent.right
-        anchors.rightMargin: root.sidePadding
+        anchors.rightMargin: Math.max(root.safeAreaRight, root.sidePadding)
         anchors.top: parent.top
-        anchors.topMargin: surf.insetTop
+        anchors.topMargin: root.hasSafeArea ? 10 : surf.insetTop
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: surf.insetBottom
+        anchors.bottomMargin: root.hasSafeArea ? (root.height - 58) : surf.insetBottom
         spacing: root.itemSpacing
 
         BarItem {
             id: desktopViewItem
+            objectName: "desktopViewItem"
             // Icons or the overview board on the desktop (~/.config/taos/desktop.json, key "mode").
+            visible: !root.phoneProfile
             interactive: true
             accessibleName: DesktopView.overview ? qsTr("Desktop view: overview") : qsTr("Desktop view: icons")
             accessibleHint: qsTr("Switches the desktop between icons and the overview board. Shortcut: Meta+Alt+O")
@@ -110,6 +122,7 @@ Item {
         }
         BarItem {
             id: displayItem
+            objectName: "displayItem"
             // Only where there is a compositor to ask: the menu is its front end.
             visible: Display.outputs.length > 0
             interactive: true
@@ -120,6 +133,7 @@ Item {
         }
         BarItem {
             id: networkItem
+            objectName: "networkItem"
             visible: !root.statusInDock
             interactive: true
             accessibleName: Network.description
@@ -129,6 +143,7 @@ Item {
         }
         BarItem {
             id: audioItem
+            objectName: "audioItem"
             visible: !root.statusInDock
             // Always there, like the network icon: with no sound server it shows the "none" glyph and the menu says why.
             interactive: true
@@ -150,6 +165,8 @@ Item {
             }
         }
         BarItem {
+            id: batteryItem
+            objectName: "batteryItem"
             visible: Battery.present && !root.statusInDock
             accessibleName: Battery.description
             BatteryIcon { percent: Battery.percent; charging: Battery.charging; anchors.verticalCenter: parent.verticalCenter }
@@ -207,9 +224,9 @@ Item {
         active: Theme.clockPlace === "center" && Theme.barStyle !== "strip"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
-        anchors.topMargin: surf.insetTop
+        anchors.topMargin: root.hasSafeArea ? 10 : surf.insetTop
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: surf.insetBottom
+        anchors.bottomMargin: root.hasSafeArea ? (root.height - 58) : surf.insetBottom
         sourceComponent: clockItem
     }
 }
