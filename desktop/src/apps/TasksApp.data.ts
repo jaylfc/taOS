@@ -10,13 +10,16 @@ export function useTasksData() {
   const [error, setError] = useState<string | null>(null);
   const [agentsFailed, setAgentsFailed] = useState(false);
 
+  const tasksAsked = useRef(0);
   const fetchTasks = useCallback(async () => {
+    const mine = ++tasksAsked.current; // a late answer must not replace a newer one
     try {
       const res = await fetch("/api/tasks", { headers: { Accept: "application/json" } });
       if (res.ok) {
         const ct = res.headers.get("content-type") ?? "";
         if (ct.includes("application/json")) {
           const data = await res.json();
+          if (mine !== tasksAsked.current) return;
           if (Array.isArray(data)) {
             setTasks(
               data.map((t: Record<string, unknown>) => ({
@@ -40,6 +43,7 @@ export function useTasksData() {
         }
       }
     } catch { /* fall through */ }
+    if (mine !== tasksAsked.current) return;
     setError("The routine list could not be read.");
     setLoading(false);
   }, []);
