@@ -114,3 +114,13 @@ class TestTasksPage:
             "agent_name": "",
         })
         assert resp.status_code == 400
+
+    async def test_the_agent_of_a_routine_can_be_taken_out(self, client):
+        made = (await client.post("/api/tasks", json={
+            "name": "Job", "schedule": "0 * * * *", "command": "create_backup", "agent_name": "mira",
+        })).json()["id"]
+        await client.put(f"/api/tasks/{made}", json={"name": "Renamed"})
+        assert (await client.get(f"/api/tasks/{made}")).json()["agent_name"] == "mira"
+        assert (await client.put(f"/api/tasks/{made}", json={"agent_name": None})).status_code == 200
+        task = (await client.get(f"/api/tasks/{made}")).json()
+        assert task["agent_name"] is None and task["name"] == "Renamed"

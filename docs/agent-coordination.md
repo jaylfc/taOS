@@ -4928,6 +4928,8 @@ there cannot run.
   (400). `PUT` also changes `agent_name` and answers 404 for an unknown id.
   Changing the schedule, time zone, or the on switch recomputes the next run
   in the same write.
+- `PUT /api/tasks/{id}` changes only the fields it is sent. `"agent_name": null`
+  (or empty) takes the agent out; leaving the field away keeps the agent.
 - `POST /api/tasks/{id}/run` runs the routine now, once, also when it is
   disabled; the schedule does not move and the result is recorded. A routine
   that cannot run is refused (400) and never marked as run. A routine has one

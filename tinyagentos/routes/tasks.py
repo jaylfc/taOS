@@ -160,6 +160,8 @@ async def update_task(request: Request, task_id: int, body: TaskUpdate):
     if task is None:
         return JSONResponse({"error": "Task not found"}, status_code=404)
     changes = body.model_dump(exclude_none=True)
+    if "agent_name" in body.model_fields_set:
+        changes["agent_name"] = body.agent_name or None  # null: no agent any more
     if not changes:
         return JSONResponse({"error": "No fields to update"}, status_code=400)
     if "schedule" in changes and not _schedule_ok(scheduler, changes["schedule"]):
