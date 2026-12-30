@@ -285,6 +285,42 @@ async def test_catalog_falls_back_to_the_type_map_without_a_report():
         await catalog.stop()
 
 
+@pytest.mark.asyncio
+async def test_catalog_keeps_probed_capabilities_when_a_later_probe_has_no_report():
+    """A round where /health answers but the /v1/models probe fails
+    carries no capability report at all (the adapter omits the key).
+    That must not strip capabilities an earlier round established —
+    only a fresh report may replace them (CodeRabbit review on PR
+    #5270)."""
+    from tinyagentos.scheduler.backend_catalog import BackendCatalog
+
+    rounds = [
+        {
+            "status": "ok",
+            "response_ms": 1,
+            "models": [{"name": "u2net", "size_mb": 0}],
+            "capabilities": ["background-removal", "image-editing"],
+        },
+        {"status": "ok", "response_ms": 1, "models": []},
+    ]
+
+    async def probe(backend: dict) -> dict:
+        return rounds.pop(0) if rounds else {"status": "ok", "response_ms": 1, "models": []}
+
+    backends = [{"name": "ie", "type": "image-edit", "url": "http://ie",
+                 "priority": 1, "enabled": True}]
+    catalog = BackendCatalog(backends=backends, probe_fn=probe, interval_seconds=3600)
+    await catalog.start()
+    await catalog.wait_initial_probe()
+    try:
+        assert [b.name for b in catalog.backends_with_capability("background-removal")] == ["ie"]
+        await catalog._probe_all()
+        assert [b.name for b in catalog.backends_with_capability("background-removal")] == ["ie"]
+        assert [b.name for b in catalog.backends_with_capability("image-editing")] == ["ie"]
+    finally:
+        await catalog.stop()
+
+
 # ------------------------------------------------------------------ the client
 
 def _png_b64(width=8, height=8, color=(20, 120, 200)) -> str:

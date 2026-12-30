@@ -409,18 +409,25 @@ class BackendCatalog:
     def _capabilities_for_type(self, backend_type: str) -> set[str]:
         return set(BACKEND_CAPABILITIES.get(backend_type, set()))
 
-    def _capabilities_for_probe(self, backend_type: str, result: dict) -> set[str]:
+    def _capabilities_for_probe(
+        self, backend_type: str, result: dict, existing=None
+    ) -> set[str]:
         """Capabilities for a freshly probed entry.
 
         An adapter that reports what the running service can actually
         serve (the image-edit adapter, from its /v1/models listing)
         wins over the static per-type map; every other backend keeps
-        the map. An absent or empty report is no evidence, so it
-        falls back to the map rather than stripping capabilities.
+        the map. An absent or empty report is no evidence: when this
+        backend already has an entry, its known capabilities stand
+        (a round where the health probe answered but the model-list
+        probe failed must not strip abilities until the next report);
+        on first discovery the static map is the fallback.
         """
         probed = result.get("capabilities")
         if probed:
             return set(probed)
+        if existing is not None:
+            return set(existing.capabilities)
         return self._capabilities_for_type(backend_type)
 
     async def _poll_loop(self) -> None:
@@ -475,7 +482,9 @@ class BackendCatalog:
                     type=backend["type"],
                     url=backend["url"],
                     status="ok",
-                    capabilities=self._capabilities_for_probe(backend["type"], result),
+                    capabilities=self._capabilities_for_probe(
+                        backend["type"], result, self._entries.get(name)
+                    ),
                     models=result.get("models", []),
                     priority=backend.get("priority", 99),
                     last_healthy=now,
