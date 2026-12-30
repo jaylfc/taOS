@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
 #include <QObject>
+#include <QPointer>
 #include <QQmlEngine>
 #include <QQuickView>
 
@@ -21,15 +22,21 @@ public:
     ~Host() override;
     bool load(const QUrl &qml, QString *error);
     QQuickView *view() const { return m_view; }
+    bool tracksScreen() const { return !m_screen.isNull(); }
+    void syncToScreen();
 private:
     void show();
     void hide();
+    void positionToScreen();
+    void handleSurfaceLost();
+    void stopScreenTracking();
     QQmlEngine *m_engine;
     Controller *m_c;
     Theme *m_theme = nullptr;
     QQuickView *m_view = nullptr;
     GlassRegion *m_blur = nullptr;
     GlassPanels::Tracker *m_tracker = nullptr;
+    QPointer<QScreen> m_screen;
 };
 
 }  // namespace taos::launcher

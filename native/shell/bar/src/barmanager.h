@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QObject>
 #include <QQmlEngine>
+#include <QSet>
 #include <QString>
 
 class QQuickView;
@@ -57,6 +58,9 @@ private:
     void addScreen(QScreen *s);
     void addTray(QScreen *s);
     void removeScreen(QScreen *s);
+    void resyncScreen(QScreen *s);
+    void handleSurfaceLost(QScreen *s);
+    void configureSurface(QQuickView *v, QScreen *s, int height, bool atBottom, bool reserve, const char *scope);
     void updateSurfaceBlur(QQuickView *v, const QString &surfaceKind, int radius = 0);
     void syncAllBlurs();
     Options m_o;
@@ -64,6 +68,7 @@ private:
     QHash<QScreen *, QQuickView *> m_views;
     QHash<QScreen *, QQuickView *> m_trays;   // taskbar layouts without a top bar: the tray, a surface of its own at the taskbar's end
     QHash<QQuickView *, GlassRegion *> m_blurs;
+    QSet<QScreen *> m_warnedOutputs;
     QQuickView *m_menu = nullptr;
     GlassRegion *m_menuBlur = nullptr;
     QString m_menuKind;

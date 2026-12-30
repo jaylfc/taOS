@@ -15,6 +15,7 @@
 #include <QQuickItem>
 #include <QQuickView>
 #include <QScreen>
+#include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
 #include <cstdio>
@@ -264,7 +265,6 @@ void BarManager::addTray(QScreen *s) {
     if (m_trays.contains(s) || m_o.trayUrl.isEmpty() || !m_o.theme) return;
     const int h = m_o.theme->taskbarHeight(), w = m_o.theme->trayWidth();
     auto *v = new QQuickView(&m_engine, nullptr);
-    v->setScreen(s);
     v->setColor(Qt::transparent);
     v->setFlag(Qt::FramelessWindowHint);
     v->setResizeMode(QQuickView::SizeRootObjectToView);
@@ -278,40 +278,60 @@ void BarManager::addTray(QScreen *s) {
         return;
     }
     v->create();
-    if (auto *lw = LayerShellQt::Window::get(v)) {
-        const bool bottom = m_o.theme->dockEdge() == QLatin1String("bottom");
-#ifdef TAOS_LSQ_NEW_WINDOW_API
-        lw->setScreen(s);
-#endif
-        lw->setLayer(LayerShellQt::Window::LayerTop);
-        lw->setScope(QStringLiteral("taos-tray"));
-        lw->setAnchors(LayerShellQt::Window::Anchors((bottom ? LayerShellQt::Window::AnchorBottom : LayerShellQt::Window::AnchorTop)
-                                                     | LayerShellQt::Window::AnchorRight));
-        lw->setExclusiveZone(-1);
-#ifdef TAOS_LSQ_NEW_WINDOW_API
-        lw->setDesiredSize(QSize(w, h));
-#endif
-        lw->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
-    }
+    const bool bottom = m_o.theme->dockEdge() == QLatin1String("bottom");
+    configureSurface(v, s, h, bottom, false, "taos-tray");
+    if (!LayerShellQt::Window::get(v) && !m_warnedOutputs.contains(s))
+        { m_warnedOutputs.insert(s); fprintf(stderr, "taos-bar: layer shell is not available on output %s (not a layer-shell compositor?)\n", qPrintable(s->name())); }
     v->show();
+    disconnect(s, &QScreen::geometryChanged, this, nullptr);
+    connect(s, &QScreen::geometryChanged, this, [this, s] { resyncScreen(s); });
+    connect(v, &QWindow::visibilityChanged, this, [this, s](QWindow::Visibility) { handleSurfaceLost(s); });
     m_blurs.insert(v, new GlassRegion(v, this));
     updateSurfaceBlur(v, m_o.theme->dockSurface(), 0);
     m_trays.insert(s, v);
     fprintf(stderr, "taos-bar: tray added on output %s\n", qPrintable(s->name()));
 }
 
+void BarManager::configureSurface(QQuickView *v, QScreen *s, int height, bool atBottom, bool reserve, const char *scope) {
+    if (!v || !s) return;
+    if (v->screen() != s) v->setScreen(s);
+    const bool fullWidth = qstrcmp(scope, "taos-bar") == 0;
+    const QSize want(fullWidth ? s->geometry().width() : v->width(), height);
+    if (v->size() != want) v->resize(want);
+    if (auto *w = LayerShellQt::Window::get(v)) {
+#ifdef TAOS_LSQ_NEW_WINDOW_API
+        w->setScreen(s);
+#endif
+        w->setLayer(LayerShellQt::Window::LayerTop);
+        w->setScope(QString::fromLatin1(scope));
+        if (fullWidth) {
+            w->setAnchors(LayerShellQt::Window::Anchors((atBottom ? LayerShellQt::Window::AnchorBottom : LayerShellQt::Window::AnchorTop)
+                                                        | LayerShellQt::Window::AnchorLeft
+                                                        | LayerShellQt::Window::AnchorRight));
+        } else {
+            w->setAnchors(LayerShellQt::Window::Anchors((atBottom ? LayerShellQt::Window::AnchorBottom : LayerShellQt::Window::AnchorTop)
+                                                        | LayerShellQt::Window::AnchorRight));
+        }
+        w->setExclusiveZone(reserve ? height : -1);
+#ifdef TAOS_LSQ_NEW_WINDOW_API
+        w->setDesiredSize(QSize(fullWidth ? 0 : want.width(), height));
+#endif
+        w->setKeyboardInteractivity(fullWidth ? LayerShellQt::Window::KeyboardInteractivityNone
+                                              : LayerShellQt::Window::KeyboardInteractivityOnDemand);
+    }
+}
+
 void BarManager::addScreen(QScreen *s) {
     if (m_views.contains(s)) return;
     if (!m_o.onlyOutput.isEmpty() && s->name() != m_o.onlyOutput) return;
     if (m_o.theme && !m_o.theme->topBar()) {   // no top bar in this layout: only the tray (when the dock is a taskbar)
-        if (m_o.theme->dockMode() == QLatin1String("taskbar")) addTray(s);
+        if (m_o.theme->dockMode() == QLatin1String("taskbar") && !m_trays.contains(s)) addTray(s);
         return;
     }
     const int barH = barHeight();
     const bool atBottom = bottomEdge(m_o.theme);
 
     auto *v = new QQuickView(&m_engine, nullptr);
-    v->setScreen(s);
     v->setColor(Qt::transparent);
     v->setFlag(Qt::FramelessWindowHint);
     v->setResizeMode(QQuickView::SizeRootObjectToView);
@@ -319,7 +339,6 @@ void BarManager::addScreen(QScreen *s) {
     v->setInitialProperties({{QStringLiteral("barHeight"), barH},
                              {QStringLiteral("barEdge"), atBottom ? QStringLiteral("bottom") : QStringLiteral("top")},
                              {QStringLiteral("outputName"), s->name()}});
-    v->resize(s->geometry().width(), barH);
     v->setSource(QUrl(m_o.qmlUrl));
     if (v->status() != QQuickView::Ready) {
         for (const auto &e : v->errors()) fprintf(stderr, "taos-bar: qml: %s\n", qPrintable(e.toString()));
@@ -327,25 +346,13 @@ void BarManager::addScreen(QScreen *s) {
         return;
     }
     v->create();  // platform window must exist before LayerShellQt can configure it
-    if (auto *w = LayerShellQt::Window::get(v)) {
-#ifdef TAOS_LSQ_NEW_WINDOW_API
-        w->setScreen(s);  // explicit: otherwise a hot-plugged output can end up with the surface on the first one
-#endif
-        w->setLayer(LayerShellQt::Window::LayerTop);
-        w->setScope(QStringLiteral("taos-bar"));
-        w->setAnchors(LayerShellQt::Window::Anchors((atBottom ? LayerShellQt::Window::AnchorBottom : LayerShellQt::Window::AnchorTop)
-                                                    | LayerShellQt::Window::AnchorLeft
-                                                    | LayerShellQt::Window::AnchorRight));
-        w->setExclusiveZone(barH);
-#ifdef TAOS_LSQ_NEW_WINDOW_API
-        w->setDesiredSize(QSize(0, barH));
-#endif
-        w->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
-    } else {
-        fprintf(stderr, "taos-bar: layer shell is not available on output %s (not a layer-shell compositor?)\n",
-                qPrintable(s->name()));
-    }
+    configureSurface(v, s, barH, atBottom, true, "taos-bar");
+    if (!LayerShellQt::Window::get(v) && !m_warnedOutputs.contains(s))
+        { m_warnedOutputs.insert(s); fprintf(stderr, "taos-bar: layer shell is not available on output %s (not a layer-shell compositor?)\n", qPrintable(s->name())); }
     v->show();
+    disconnect(s, &QScreen::geometryChanged, this, nullptr);
+    connect(s, &QScreen::geometryChanged, this, [this, s] { resyncScreen(s); });
+    connect(v, &QWindow::visibilityChanged, this, [this, s](QWindow::Visibility) { handleSurfaceLost(s); });
     m_blurs.insert(v, new GlassRegion(v, this));
     updateSurfaceBlur(v, m_o.theme ? m_o.theme->barSurface() : QStringLiteral("translucent"), 0);
     m_views.insert(s, v);
@@ -355,6 +362,7 @@ void BarManager::addScreen(QScreen *s) {
 
 void BarManager::removeScreen(QScreen *s) {
     if (s == m_menuScreen) closeMenu();
+    m_warnedOutputs.remove(s);
     if (QQuickView *t = m_trays.take(s)) { delete m_blurs.take(t); t->destroy(); delete t; }
     QQuickView *v = m_views.take(s);
     if (!v) return;
@@ -363,4 +371,34 @@ void BarManager::removeScreen(QScreen *s) {
     v->destroy();
     delete v;
     emit surfacesChanged();
+}
+
+void BarManager::resyncScreen(QScreen *s) {
+    if (!s) return;
+    if (QQuickView *v = m_views.value(s)) {
+        const int barH = barHeight();
+        configureSurface(v, s, barH, bottomEdge(m_o.theme), true, "taos-bar");
+        updateSurfaceBlur(v, m_o.theme ? m_o.theme->barSurface() : QStringLiteral("translucent"), 0);
+    }
+    if (QQuickView *t = m_trays.value(s)) {
+        const int h = m_o.theme ? m_o.theme->taskbarHeight() : t->height();
+        configureSurface(t, s, h, m_o.theme && m_o.theme->dockEdge() == QLatin1String("bottom"), false, "taos-tray");
+        updateSurfaceBlur(t, m_o.theme ? m_o.theme->dockSurface() : QStringLiteral("translucent"), 0);
+    }
+}
+
+void BarManager::handleSurfaceLost(QScreen *s) {
+    if (!s) return;
+    QQuickView *v = m_views.value(s);
+    QQuickView *t = m_trays.value(s);
+    if ((!v || v->isVisible()) && (!t || t->isVisible())) return;
+    // After a moment: at once, a screen that is off would keep a core busy.
+    QTimer::singleShot(250, this, [this, s] {
+        if (!QGuiApplication::screens().contains(s)) return;
+        QQuickView *v = m_views.value(s);
+        QQuickView *t = m_trays.value(s);
+        if (!v && !t) return;
+        if (v && !v->isVisible()) { configureSurface(v, s, barHeight(), bottomEdge(m_o.theme), true, "taos-bar"); v->show(); }
+        if (t && !t->isVisible()) { configureSurface(t, s, m_o.theme ? m_o.theme->taskbarHeight() : t->height(), m_o.theme && m_o.theme->dockEdge() == QLatin1String("bottom"), false, "taos-tray"); t->show(); }
+    });
 }
