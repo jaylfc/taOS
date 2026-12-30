@@ -19,7 +19,7 @@ async def _git(folder, *args: str) -> list[str]:
 
 async def build_info(folder, ref: str, since: str | None = None) -> dict | None:
     """{commit, date (UTC), changes} of *ref*; changes = commits it has that *since* has not."""
-    found = await _git(folder, "log", "-1", "--format=%H%n%cI", ref, "--")
+    found = await _git(folder, "log", "-1", "--no-show-signature", "--format=%H%n%cI", ref, "--")
     try:
         commit, made = found
         date = datetime.fromisoformat(made).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
