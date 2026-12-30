@@ -28,6 +28,7 @@
 #include "nmclient.h"
 #include "pluginfaces.h"
 #include "pluginregistry.h"
+#include "quickhost.h"
 #include "quicktools.h"
 #include "swayrunner.h"
 #include "theme.h"
@@ -171,7 +172,7 @@ struct World {
                                              [shot](const QString &p) { return shot || p != u"spectacle"_s; });
         notify = std::make_unique<ToastSettings>(tmp.path() + u"/notifications.json"_s);
 
-        for (const char *uri : {"Taos.Dock", "Taos.Bar"}) {
+        for (const char *uri : {"Taos.Dock", "Taos.Bar", "Taos.QuickSettings"}) {
             qmlRegisterSingletonInstance(uri, 1, 0, "Theme", &theme);
             qmlRegisterSingletonInstance(uri, 1, 0, "Themes", themes.get());
             qmlRegisterSingletonInstance(uri, 1, 0, "Network", network.get());
@@ -179,12 +180,17 @@ struct World {
             qmlRegisterSingletonInstance(uri, 1, 0, "Bluetooth", bluez.get());
             qmlRegisterSingletonInstance(uri, 1, 0, "Audio", audio.get());
             qmlRegisterSingletonInstance(uri, 1, 0, "Battery", battery.get());
+            qmlRegisterSingletonInstance(uri, 1, 0, "Brightness", brightness.get());
+            qmlRegisterSingletonInstance(uri, 1, 0, "Session", tools.get());
+            qmlRegisterSingletonInstance(uri, 1, 0, "Notify", notify.get());
         }
         qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Dock", dock.get());
         qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "DockSettings", dock->settings());
-        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Brightness", brightness.get());
-        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Session", tools.get());
-        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Notify", notify.get());
+        static QuickHost host;
+        host.setCloseMenu([this] { if (dock) dock->closeMenu(); });
+        host.setRunCommand([this](const QString &p, const QStringList &a) { if (dock) dock->runCommand(p, a); });
+        qmlRegisterSingletonInstance("Taos.QuickSettings", 1, 0, "Host", &host);
+        qmlRegisterSingletonInstance("Taos.Dock", 1, 0, "Host", &host);
         qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Display", display.get());
         qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Brightness", brightness.get());
         qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "MenuHost", menuHost.get());
@@ -197,7 +203,7 @@ struct World {
         view->setInitialProperties({{u"anchorX"_s, size.width() / 2}, {u"anchorY"_s, size.height() - 20},
                                     {u"edge"_s, u"bottom"_s}});
         view->resize(size);
-        view->setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_DOCK_QML_DIR "/QuickSettings.qml")));
+        view->setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_QUICKSETTINGS_QML_DIR "/QuickSettings.qml")));
         if (!view->errors().isEmpty()) { qWarning() << view->errors(); return false; }
         root = view->rootObject();
         view->show();

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
-import Taos.Dock
+import Taos.QuickSettings
 import "qrc:/taos/bar/qml" as BarQml
 
 // The bottom line: who is signed in, Settings, Lock and the power choices. Restart and Shut down ask with a
@@ -14,7 +14,7 @@ Column {
     readonly property bool locked: Session.locked   // nothing to change or power off at the lock screen
     onOpenChanged: armed = ""
     onLockedChanged: if (locked) open = false
-    function run(program, args) { Dock.closeMenu(); Dock.runCommand(program, args) }
+    function run(program, args) { Host.closeMenu(); Host.runCommand(program, args) }
     function power(verb) {
         if (verb !== "suspend" && foot.armed !== verb) { foot.armed = verb; disarm.restart(); return }
         run("systemctl", [verb])

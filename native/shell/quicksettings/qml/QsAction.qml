@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
-import Taos.Dock
+import Taos.QuickSettings
 
 // One button of the rows of four: an icon over a short label, lit while it is on.
 Item {
