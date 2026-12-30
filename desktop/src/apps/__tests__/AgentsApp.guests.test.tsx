@@ -40,14 +40,14 @@ const guest = {
 
 const dm = { id: "c1", type: "dm", members: ["user", "guest-ada"] };
 
-function serve(agents: unknown[], { channels = [dm] as unknown[], createOk = true } = {}) {
+function serve(agents: unknown[], { channels = [dm] as unknown[], createOk = true, admin = true } = {}) {
   const mock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
     if (url === "/api/chat/channels") {
       return init?.method === "POST" ? json({ id: "c2" }, createOk, createOk ? 200 : 500) : json({ channels });
     }
     if (url === "/api/agents?include_guests=1") return json(agents);
     if (url === "/api/agents/archived") return json([]);
-    if (url === "/auth/status") return json({ user: { id: "u1" } });
+    if (url === "/auth/status") return json({ user: { id: "u1", is_admin: admin } });
     if (url.startsWith("/api/agents/containers")) return json([]);
     return json({}, false, 404);
   });
@@ -104,6 +104,21 @@ describe("Agents app — outside agents", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Message guest-ada" }));
     await waitFor(() => expect(add).toHaveBeenCalledWith(expect.objectContaining({ title: "Chat not opened", level: "error" })));
     expect(openFirstChat).not.toHaveBeenCalled();
+  });
+
+  it("offers no Message to a person who may not open the chat", async () => {
+    serve([normal, guest], { admin: false });
+    render(<AgentsApp windowId="t" />);
+    expect(await screen.findByRole("button", { name: "guest-ada" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Message guest-ada" })).toBeNull();
+  });
+
+  it("makes a new chat when the old one is archived", async () => {
+    const asked = serve([normal, guest], { channels: [{ ...dm, settings: { archived: true } }] });
+    render(<AgentsApp windowId="t" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Message guest-ada" }));
+    await waitFor(() => expect(openFirstChat).toHaveBeenCalled());
+    expect(created(asked)).toHaveLength(1);
   });
 
   it("shows no Outside agents heading when there are no guests", async () => {

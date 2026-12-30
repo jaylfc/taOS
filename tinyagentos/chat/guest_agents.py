@@ -59,21 +59,31 @@ async def resolve_guest(state, slug) -> dict | None:
         return None
 
 
-async def list_guests(state) -> list[dict]:
-    """Return every active registry agent holding an unexpired chat_session grant."""
+async def _read_guests(state) -> list[dict]:
     registry, grants = _stores(state)
     if registry is None:
         return []
     out: list[dict] = []
+    for row in await registry.list_all(status="active"):
+        cid = row.get("canonical_id") or ""
+        slug = _CANONICAL_AGENT_ID_RE.sub("", cid)
+        if not slug or slug == cid:
+            continue
+        if await _has_chat_grant(grants, cid):
+            out.append(_guest(row, slug))
+    return out
+
+
+async def guest_slugs(state) -> set[str]:
+    """The names of the present guests. A failed read raises: a caller that
+    archives what is NOT in the answer must not take it for "no guests"."""
+    return {g["name"] for g in await _read_guests(state)}
+
+
+async def list_guests(state) -> list[dict]:
+    """Return every active registry agent holding an unexpired chat_session grant."""
     try:
-        for row in await registry.list_all(status="active"):
-            cid = row.get("canonical_id") or ""
-            slug = _CANONICAL_AGENT_ID_RE.sub("", cid)
-            if not slug or slug == cid:
-                continue
-            if await _has_chat_grant(grants, cid):
-                out.append(_guest(row, slug))
+        return await _read_guests(state)
     except Exception:  # noqa: BLE001
         logger.warning("guest listing failed", exc_info=True)
         return []
-    return out

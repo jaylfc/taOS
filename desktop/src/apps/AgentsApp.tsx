@@ -91,7 +91,7 @@ export function AgentsApp({ windowId: _windowId }: { windowId: string }) {
         onTaos={() => setView({ kind: "taos" })}
         actions={actions}
         busy={act.busyAgents}
-        onMessageGuest={(name) => void messageGuest(name)}
+        onMessageGuest={isAdmin ? (name) => void messageGuest(name) : undefined}
       />
       {compact && none && <NoAgents onDeploy={() => setWizardOpen(true)} />}
     </AgentSide>

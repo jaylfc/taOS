@@ -37,7 +37,8 @@ export function AgentRows({
   onTaos: () => void;
   actions: AgentActions;
   busy: Record<string, boolean>;
-  onMessageGuest: (name: string) => void;
+  /** Left out for a person who may not open these chats. */
+  onMessageGuest?: (name: string) => void;
 }) {
   const { agents, guests, diskStates, loading, failed, fetchAgents, taosModel } = data;
   const [open, setOpen] = useState(true);
@@ -112,7 +113,7 @@ export function AgentRows({
           <div role="list" aria-label="Outside agents" className={guestsOpen ? "flex shrink-0 flex-col gap-0.5" : "hidden"}>
             {shownGuests.map((guest) => (
               <div role="listitem" key={guest.name}>
-                <GuestListRow guest={guest} onMessage={() => onMessageGuest(guest.name)} />
+                <GuestListRow guest={guest} onMessage={onMessageGuest && (() => onMessageGuest(guest.name))} />
               </div>
             ))}
           </div>
@@ -125,7 +126,7 @@ export function AgentRows({
   );
 }
 
-function GuestListRow({ guest, onMessage }: { guest: GuestAgent; onMessage: () => void }) {
+function GuestListRow({ guest, onMessage }: { guest: GuestAgent; onMessage?: () => void }) {
   return (
     <div className="flex min-w-0 items-center gap-2">
       <PersonRow
@@ -136,11 +137,14 @@ function GuestListRow({ guest, onMessage }: { guest: GuestAgent; onMessage: () =
         icon={Bot}
         title={guest.name}
         onClick={onMessage}
+        disabled={!onMessage}
         className="flex-1"
       />
-      <PillButton icon={MessageSquare} accessibleName={`Message ${guest.name}`} onClick={onMessage}>
-        Message
-      </PillButton>
+      {onMessage && (
+        <PillButton icon={MessageSquare} accessibleName={`Message ${guest.name}`} onClick={onMessage}>
+          Message
+        </PillButton>
+      )}
     </div>
   );
 }

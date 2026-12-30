@@ -87,7 +87,7 @@ Old installs keep their old ports automatically. Users never need to change port
 ## The apps (one line each)
 
 - **Messages**: the main chat. Talk to one agent (DM), several (group), or topic channels.
-- **Agents**: deploy, import, start, stop; pick framework, model, base images. Choose one for its tabs.
+- **Agents**: deploy, import, start, stop; pick framework, model, base images. Agents that run outside taOS appear under Outside agents, where Message opens their chat. Choose one for its tabs.
 - **Projects**: boards/docs; request access via auth-request.
 - **Files**: browse agent workspaces, user workspace, shared folders. Upload and download.
 - **Store**: one-click Get and Remove of community apps, each in a container on a safe port.
