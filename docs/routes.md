@@ -143,9 +143,9 @@ The following override values are **NOT advertised over HTTP** (omitted with a w
 - Public hostnames (e.g. `controller.example.com`, `api.mycompany.com`)
 - Any hostname not matching the trusted suffixes above
 
-When the override is a full URL (e.g. `http://192.168.1.5:6969`), the scheme and port are used as-is, and the LAN IP enumeration deduplicates against the parsed hostname to avoid advertising the same address twice.
+A full URL (e.g. `http://192.168.1.5:6969`) keeps its scheme and port and is advertised once.
 
-**Relay endpoint** (`TAOS_CONTROLLER_RELAY_URL`): Must be `https://` only. HTTP relay URLs are omitted with a warning, even for private addresses.
+**Relay endpoint** (`TAOS_CONTROLLER_RELAY_URL`): `https://` only; anything else is omitted with a warning.
 
 ---
 
