@@ -235,3 +235,50 @@ def test_real_realesr_upscale(tmp_path):
     assert float(out4.std()) > 1.0
     out2 = engine.upscale(image, 2)
     assert out2.shape == (192, 256, 3)
+
+
+def test_upscale_tiling_seam_at_2x(tmp_path):
+    # The 2x path assembles its result tile by tile at 2x size (never
+    # a whole 4x intermediate); the seam must still land exactly on
+    # the boundary. Assertions sit 32 output px from the seam, clear
+    # of the Lanczos ringing a step edge produces.
+    settings = make_settings(tmp_path)
+    client, _session = make_upscale_client(settings)
+    img = Image.new("RGB", (512, 16), (0, 0, 0))
+    img.paste(Image.new("RGB", (256, 16), (255, 0, 0)), (0, 0))
+    resp = client.post("/v1/upscale", json={"image": png_b64(img), "scale": 2})
+    assert resp.status_code == 200, resp.text
+    out = Image.open(io.BytesIO(resp.content)).convert("RGB")
+    assert out.size == (1024, 32)
+    assert out.getpixel((480, 8)) == (255, 0, 0)
+    assert out.getpixel((544, 8)) == (0, 0, 0)
+
+
+@pytest.mark.skipif(
+    os.environ.get("TAOS_IMAGE_EDIT_REAL_MODEL") != "1",
+    reason="opt-in real-model smoke test (TAOS_IMAGE_EDIT_REAL_MODEL=1)",
+)
+def test_real_realesr_tiled_output_matches_full_frame(tmp_path):
+    """With the tile margin at the network's receptive-field radius,
+    a tiled run must agree with a full-frame run (CodeRabbit review
+    on PR #5270: at a 16 px margin the seam pixels lose support)."""
+    from image_edit.upscale import _OrtSession, _run_full, _run_tiled
+    from image_edit.weights import ensure_weights
+
+    settings = make_settings(tmp_path)
+    path = ensure_weights(settings, REALESR)
+    session = _OrtSession(path, 4)
+    rng = np.random.default_rng(3)
+    y, x = np.mgrid[0:400, 0:512]
+    photo = np.stack(
+        [
+            (x / 512 * 200 + rng.normal(0, 5, (400, 512))).clip(0, 255),
+            (y / 400 * 180 + rng.normal(0, 5, (400, 512))).clip(0, 255),
+            (((x + y) / 912) * 160 + rng.normal(0, 5, (400, 512))).clip(0, 255),
+        ],
+        axis=2,
+    ).astype(np.uint8)
+    diff = np.abs(
+        _run_full(session, photo).astype(int) - _run_tiled(session, photo).astype(int)
+    )
+    assert int(diff.max()) <= 1

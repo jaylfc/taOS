@@ -9,10 +9,14 @@ outscale produces from this model family.
 
 Large inputs run in tiles: the model is fully convolutional, so each
 tile is computed with a margin of context and only its core is kept.
-That bounds the memory of a big photo's 4x output; the service refuses
-results over the configured limit before this engine is ever called
-(app.py), so tiling here is about not materialising more than one
-tile's output at a time, not about accepting unbounded work.
+The margin is the network's receptive-field radius (34 stacked 3x3
+convolutions), so a tiled run sees everything a full-frame run sees
+and the two agree exactly. Tiling bounds the work to one tile at a
+time, and a 2x request is downscaled tile by tile into a 2x buffer —
+the full 4x intermediate is never assembled for it. The service
+refuses results over the configured limit before this engine is ever
+called (app.py), so tiling is about bounded memory, not about
+accepting unbounded work.
 
 onnxruntime is imported lazily inside the real session class, like
 the other engines, so tests can substitute a fake session.
@@ -32,7 +36,12 @@ from .config import Settings
 from .engine import EngineError, LazySession, Session
 
 _TILE_CORE = 256
-_TILE_CONTEXT = 16
+# The network stacks 34 3x3 convolutions, so an output pixel depends
+# on input pixels up to 34 px away. A smaller margin still measured
+# within one uint8 level of the full-frame result on photo-like
+# content, but the full radius costs little and makes tiled output
+# identical to full-frame output by construction.
+_TILE_CONTEXT = 34
 _TILE_THRESHOLD = 384
 
 
@@ -97,9 +106,10 @@ class UpscaleEngine:
         session = self._sessions.get()
         try:
             if max(image.shape[0], image.shape[1]) > _TILE_THRESHOLD:
-                result = _run_tiled(session, image)
-            else:
-                result = _run_full(session, image)
+                if scale == 2:
+                    return _run_tiled_half(session, image)
+                return _run_tiled(session, image)
+            result = _run_full(session, image)
         except EngineError:
             raise
         except Exception as exc:
@@ -119,6 +129,38 @@ def _run_full(session: Session, image: np.ndarray) -> np.ndarray:
     output = session.run({session.input_names[0]: feed})[0]
     result = np.clip(np.asarray(output, dtype=np.float32)[0].transpose(1, 2, 0), 0.0, 1.0)
     return np.rint(result * 255.0).astype(np.uint8)
+
+
+def _downscale_half(array: np.ndarray) -> np.ndarray:
+    height, width = array.shape[0] // 2, array.shape[1] // 2
+    return np.asarray(Image.fromarray(array).resize((width, height), Image.LANCZOS))
+
+
+def _run_tiled_half(session: Session, image: np.ndarray) -> np.ndarray:
+    """The 2x result, assembled tile by tile at 2x size.
+
+    Each tile's 4x output is downscaled before its core is copied
+    into the result, so a large photo's 4x intermediate never exists
+    whole. The tile carries the full context margin into the
+    downscale, so the Lanczos support across tile boundaries is the
+    same pixels a full-frame downscale would read.
+    """
+    height, width = image.shape[0], image.shape[1]
+    result = np.empty((height * 2, width * 2, 3), dtype=np.uint8)
+    for y0 in range(0, height, _TILE_CORE):
+        for x0 in range(0, width, _TILE_CORE):
+            cy0 = max(0, y0 - _TILE_CONTEXT)
+            cx0 = max(0, x0 - _TILE_CONTEXT)
+            cy1 = min(height, y0 + _TILE_CORE + _TILE_CONTEXT)
+            cx1 = min(width, x0 + _TILE_CORE + _TILE_CONTEXT)
+            tile = _downscale_half(_run_full(session, image[cy0:cy1, cx0:cx1]))
+            oy, ox = (y0 - cy0) * 2, (x0 - cx0) * 2
+            core_h = min(_TILE_CORE, height - y0) * 2
+            core_w = min(_TILE_CORE, width - x0) * 2
+            result[y0 * 2 : y0 * 2 + core_h, x0 * 2 : x0 * 2 + core_w] = tile[
+                oy : oy + core_h, ox : ox + core_w
+            ]
+    return result
 
 
 def _run_tiled(session: Session, image: np.ndarray) -> np.ndarray:

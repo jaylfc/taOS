@@ -26,7 +26,7 @@ A clean taOS shape — not IOPaint's internals:
 |---|---|
 | `POST /v1/inpaint` | Erase the masked region. JSON body `{"image": <base64>, "mask": <base64>}` (a data-URI prefix is accepted); returns the result as PNG bytes at the input's dimensions. |
 | `POST /v1/remove-bg` | Remove the background. JSON body `{"image": <base64>}`; returns the picture as RGBA PNG bytes at the input's dimensions, the subject kept and the background transparent. Listed in `/v1/models` only when the U2-Net weights are on disk. |
-| `POST /v1/upscale` | Upscale 2x or 4x. JSON body `{"image": <base64>, "scale": 2|4}` (scale defaults to 4); returns PNG bytes at scale times the input's dimensions, alpha preserved. A result over `TAOS_IMAGE_EDIT_MAX_RESULT_DIMENSION` is refused (413) from the header, before any pixel is decoded. |
+| `POST /v1/upscale` | Upscale 2x or 4x. JSON body `{"image": <base64>, "scale": 2\|4}` (scale defaults to 4); returns PNG bytes at scale times the input's dimensions, alpha preserved. A result over `TAOS_IMAGE_EDIT_MAX_RESULT_DIMENSION` is refused (413) from the header, before any pixel is decoded. |
 | `GET /health` | Liveness, plus device, thread count, and whether the weights are present / the model is loaded. |
 | `GET /v1/models` | The models this service can run: id, op, licence, licence class, device, loaded state. |
 
