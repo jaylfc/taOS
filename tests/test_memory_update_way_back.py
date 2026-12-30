@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from tests.test_memory_update import _clone, _git, _health_handler, _init_repo, _make_request, _write_exe
+from test_memory_update import _clone, _git, _health_handler, _init_repo, _make_request, _write_exe
 from tinyagentos import memory_update
 
 
