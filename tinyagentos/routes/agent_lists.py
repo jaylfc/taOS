@@ -183,8 +183,13 @@ async def change_item(agent_id: str, item_id: str, body: ChangeItemIn,
         return JSONResponse({"error": "not found"}, status_code=404)
 
     owner = owner_of(record)
-    await emit_change(request, owner_id=owner, canonical=canonical,
-                      item=updated, what="changed")
+    # tsk-viqom5: a PATCH that changes nothing is a no-op in the store (no SET
+    # clauses, no version bump, no history row) and must not wake the person's
+    # event stream or every open page. The store returns the item unchanged, so
+    # an unchanged version means nothing moved.
+    if updated["version"] != item["version"]:
+        await emit_change(request, owner_id=owner, canonical=canonical,
+                          item=updated, what="changed")
     return updated
 
 

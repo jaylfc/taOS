@@ -82,6 +82,9 @@ interface Decision {
   withdraw_reason?: string | null;
   withdrawn_at?: number | null;
   withdrawn_by?: string | null;
+  // tsk-viqom5: a name beside the withdrawer id (the server resolves it from
+  // the registry / user store), so "Withdrawn by" reads as a person, not an id.
+  withdrawn_by_name?: string | null;
   // Grant-bearing metadata for a server-raised gate decision (tsk-mul5pa).
   metadata?: Record<string, unknown> | null;
 }
@@ -604,7 +607,7 @@ function AnsweredCard({ decision }: { decision: Decision }) {
         <div className="flex items-start gap-2 text-sm">
           <X size={15} className="mt-0.5 shrink-0 text-shell-text-tertiary" aria-hidden="true" />
           <span className="text-shell-text-secondary">
-            Withdrawn by {decision.withdrawn_by || decision.from_agent}
+            Withdrawn by {decision.withdrawn_by_name || decision.withdrawn_by || decision.from_agent}
             {decision.withdraw_reason ? `: ${decision.withdraw_reason}` : ""}
           </span>
         </div>

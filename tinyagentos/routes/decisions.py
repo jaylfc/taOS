@@ -33,7 +33,7 @@ from tinyagentos.device_auth import current_user_or_device
 from tinyagentos.device_pairing_qr import pairing_approval_refusal, publish as publish_pairing
 from tinyagentos.device_decisions import REFUSAL as EMBEDDED_REFUSAL, embedded_may_answer, PairIdForSignedInOnly
 from tinyagentos.events.bus import SystemEvent
-from tinyagentos.notification_labels import actor_label
+from tinyagentos.notification_labels import actor_label, with_asker_names
 from tinyagentos.device_scopes import default_scopes
 from tinyagentos.routes.device_rights import pairing_extras
 from tinyagentos.routes.coding_collector_requests import apply_collector_answer
@@ -587,7 +587,8 @@ async def list_decisions(
     if project_id is not None:
         kwargs["project_id"] = project_id
     items = await store.list(**kwargs)
-    return {"items": items}
+    # tsk-viqom5: name the asker and the withdrawer beside their ids.
+    return {"items": [await with_asker_names(d, request.app.state) for d in items]}
 
 
 # Agent-decisions list (filtered by the asking agent). Must be registered
@@ -668,7 +669,8 @@ async def get_decision(decision_id: str, request: Request, user: CurrentUser = D
     d = await store.get(decision_id)
     if d is None or (not user.is_admin and d["user_id"] != user.user_id):
         return JSONResponse({"error": "not found"}, status_code=404)
-    return d
+    # tsk-viqom5: name the asker and the withdrawer beside their ids.
+    return await with_asker_names(d, request.app.state)
 
 
 @router.get("/api/decisions/{decision_id}/agent")
@@ -729,7 +731,8 @@ async def decision_history(decision_id: str, request: Request, user: CurrentUser
     if not chain:
         return JSONResponse({"error": "not found"}, status_code=404)
     chain.reverse()
-    return {"items": chain}
+    # tsk-viqom5: name the asker and the withdrawer beside their ids.
+    return {"items": [await with_asker_names(d, request.app.state) for d in chain]}
 
 
 def _validate_and_normalize_answer(
@@ -1264,7 +1267,8 @@ async def withdraw_decision(
     await _publish_withdraw_event(request, updated)
     await _close_decision_notification(request, updated)
     await _fanout_decision_state(request, updated, "dismissed")
-    return updated
+    # tsk-viqom5: name the asker and the withdrawer beside their ids.
+    return await with_asker_names(updated, request.app.state)
 
 
 async def _apply_execution_grant(request: Request, decision: dict, value) -> bool:

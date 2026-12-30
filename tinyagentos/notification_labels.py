@@ -66,6 +66,28 @@ async def actor_label(app_state: Any, actor_id: Optional[str]) -> str:
     return actor_id
 
 
+async def with_asker_names(decision: Optional[dict], app_state: Any) -> Optional[dict]:
+    """Return *decision* with a human-readable name beside every actor id.
+
+    A decision names its asker (``from_agent``) and, once withdrawn, its
+    withdrawer (``withdrawn_by``); both are stored as ids (an agent canonical id
+    or a user id). A reader knows people and agents by name, not by id, so each
+    id gets a ``<field>_name`` beside it, resolved like ``from_name``: the
+    agent's registered handle first, then the user's display name, falling back
+    to the id itself when no name exists (so rendering can never fail on a
+    lookup). A field that is empty gets no ``_name`` (an absent withdrawer is
+    not named). Returns the decision unchanged when *decision* is None.
+    """
+    if not decision:
+        return decision
+    out = dict(decision)
+    for field in ("from_agent", "withdrawn_by"):
+        actor_id = (out.get(field) or "").strip()
+        if actor_id:
+            out[f"{field}_name"] = await actor_label(app_state, actor_id)
+    return out
+
+
 def task_label(task: Optional[dict], task_id: str) -> str:
     """The task's title in quotes, or *task_id* when the task has no title."""
     title = (task or {}).get("title")

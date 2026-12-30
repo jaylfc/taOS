@@ -127,10 +127,13 @@ def _splice_taosmd_block(existing: str, new_rules: str) -> str:
     pre-commit, direnv and nvm that manage a section inside user-editable
     files without silently blowing away the rest.
 
-    Three cases:
-      1. Sentinels present  → replace only the content between them.
-      2. File empty/absent  → return only the sentinel-wrapped block.
-      3. File exists, no sentinels → append block with a blank separator.
+    Cases:
+      1. Both sentinels present  -> replace only the content between them.
+      2. File empty/absent       -> return only the sentinel-wrapped block.
+      3. Exactly one sentinel    -> the block was cut short by hand or a
+         stopped write: the file is user-owned, so leave it intact (never
+         append a second block, never cut content) and log a warning.
+      4. File exists, no sentinels -> append block with a blank separator.
     """
     block = f"{_TAOSMD_BEGIN}\n{new_rules.rstrip()}\n{_TAOSMD_END}"
     if _TAOSMD_BEGIN in existing and _TAOSMD_END in existing:
@@ -139,6 +142,15 @@ def _splice_taosmd_block(existing: str, new_rules: str) -> str:
         return f"{before}{block}{after}"
     if not existing.strip():
         return block + "\n"
+    if _TAOSMD_BEGIN in existing or _TAOSMD_END in existing:
+        # tsk-viqom5: a cut-short block leaves the file user-owned; appending a
+        # fresh block would duplicate the half-block and bury the person's own
+        # content. Leave the file as it is and say so.
+        logger.warning(
+            "AGENTS.md has a taosmd sentinel block with only one marker; "
+            "leaving the file untouched (re-deploy after repairing it by hand)"
+        )
+        return existing
     return existing.rstrip() + "\n\n" + block + "\n"
 
 
