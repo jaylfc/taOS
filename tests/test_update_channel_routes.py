@@ -100,6 +100,54 @@ class TestUpdateChannelRoute:
         assert len(switch_called) == 0
 
     @pytest.mark.asyncio
+    async def test_switch_failure_returns_4xx_not_500(self, client, app, monkeypatch, tmp_path):
+        """tsk-oqv3ue: a git failure during switch must surface a plain-English
+        4xx reason, never an opaque 500. Here the remote branch does not exist,
+        which switch_to_branch reports as a not-found failure."""
+        import tinyagentos.routes.settings as s
+
+        ds = app.state.desktop_settings
+        if ds._db is None:
+            await ds.init()
+
+        async def fake_lsremote(project_dir):
+            return ["master", "dev"]
+
+        async def fake_resolve(store, project_dir):
+            return "master"
+
+        def fake_snapshot(data_dir):
+            p = tmp_path / "snap"; p.mkdir(); return p
+
+        async def fake_switch(branch, project_dir, gpg_fingerprint=None, gpg_required=False):
+            # The real switch_to_branch returns ok=False with a plain reason and
+            # failure_kind="not_found" when the branch is not on the remote.
+            return UpdateResult(
+                previous_sha="aaa", new_sha="aaa", ok=False,
+                failure_kind="not_found",
+                message="Branch 'dev' was not found on the remote 'origin'.",
+            )
+
+        async def fake_pip_rebuild_restart(project_dir, target_sha):
+            return 0, "", None
+
+        monkeypatch.setattr(s, "_remote_branches", fake_lsremote, raising=False)
+        monkeypatch.setattr(s, "resolve_tracked_branch", fake_resolve, raising=False)
+        monkeypatch.setattr(s, "snapshot_data_dir", fake_snapshot, raising=False)
+        monkeypatch.setattr(s, "switch_to_branch", fake_switch, raising=False)
+        monkeypatch.setattr(s, "_pip_rebuild_restart", fake_pip_rebuild_restart, raising=False)
+
+        r = await client.post("/api/settings/update-channel", json={"branch": "dev"})
+        # A git failure is the user's branch/repo state, not a server fault:
+        # 4xx with a readable reason, never 500.
+        assert r.status_code == 404, f"expected 4xx for a failed switch, got {r.status_code}"
+        body = r.json()
+        assert "dev" in body["error"]
+        assert "500" not in str(r.status_code)
+
+        await ds.close()
+
+    @pytest.mark.asyncio
     async def test_switches_and_saves_pref(self, client, app, monkeypatch, tmp_path):
         import tinyagentos.routes.settings as s
 

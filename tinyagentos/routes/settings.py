@@ -1749,6 +1749,13 @@ class UpdateChannel(BaseModel):
     branch: str
 
 
+# Map a switch_to_branch failure kind to the HTTP status the route returns
+# (tsk-oqv3ue). A git failure is the user's branch/repo state, not a server
+# fault: branch-not-found is 404, a network failure is 502, anything else
+# (local changes, an unmapped reason) is a plain 400. Never a bare 500.
+_SWITCH_FAILURE_STATUS = {"not_found": 404, "network": 502, "local": 400}
+
+
 @router.post("/api/settings/update-channel")
 async def set_update_channel(request: Request, body: UpdateChannel):
     """Switch the install to a different branch: snapshot data/, git switch,
@@ -1783,9 +1790,12 @@ async def set_update_channel(request: Request, body: UpdateChannel):
     )
     # switch_to_branch sets ok=False (and performs no destructive change) on any
     # failed step — fetch, stash, checkout. Surface it rather than proceeding to
-    # rebuild/restart on a branch that never actually switched.
+    # rebuild/restart on a branch that never actually switched. A git failure
+    # here is the user's branch/repo state, not a server fault, so it answers
+    # with a plain-English 4xx (tsk-oqv3ue), never an opaque 500.
     if not result.ok:
-        return JSONResponse({"error": result.message}, status_code=500)
+        status = _SWITCH_FAILURE_STATUS.get(result.failure_kind, 400)
+        return JSONResponse({"error": result.message}, status_code=status)
 
     prefs = await store.get_preference("user", PREF_NAMESPACE) or {}
     prefs["tracked_branch"] = branch

@@ -36,6 +36,11 @@ class UpdateResult:
     branch_tag: Optional[str] = None
     message: str = ""
     ok: bool = True  # False when a step failed and no (or partial) switch happened
+    # Why a switch failed, so the route can return a plain-English 4xx instead
+    # of an opaque 500 (tsk-oqv3ue). One of: "", "not_found" (the branch is not
+    # on the remote), "network" (fetch could not reach origin), "local" (local
+    # changes blocked the switch). "" means success or an unmapped failure.
+    failure_kind: str = ""
 
 
 def record_rollback_target(project_dir, branch: str, sha: str, ts: int) -> bool:
@@ -176,12 +181,33 @@ async def switch_to_branch(
     ts = int(time.time())
 
     logger.info("update_runner: fetching origin/%s", branch)
-    # `--` forces `branch` to be read as a refspec, never an option.
-    rc, out = await git_fetch(project_dir, "origin", "--", branch)
+    # Fetch the target EXPLICITLY into its remote-tracking ref. A bare
+    # `git fetch origin <branch>` only writes refs/remotes/origin/<branch> when
+    # remote.origin.fetch covers it; on a narrow (single-branch) clone it does
+    # not, so the later `checkout -B <branch> origin/<branch>` would fail 128
+    # (tsk-oqv3ue). An explicit refspec works on every clone shape. `--` keeps
+    # the refspec from being read as an option.
+    refspec = f"+refs/heads/{branch}:refs/remotes/origin/{branch}"
+    rc, out = await git_fetch(project_dir, "origin", refspec)
     if rc != 0:
         logger.warning("update_runner: fetch returned non-zero: %s", out[:500])
+        low = out.lower()
+        # Distinguish "branch is not on the remote" from a network failure so
+        # the route can answer 404 vs 502 instead of a bare 500.
+        if "couldn't find remote ref" in low or "no such refspec" in low or "not found" in low:
+            kind = "not_found"
+            message = (
+                f"Branch '{branch}' was not found on the remote 'origin'. "
+                f"Check the branch exists and is pushed (git push origin {branch})."
+            )
+        else:
+            kind = "network"
+            message = (
+                f"Could not reach the remote 'origin' to fetch '{branch}' - "
+                f"no changes applied. ({out.strip()[:200]})"
+            )
         return UpdateResult(previous_sha="", new_sha="", ok=False,
-                            message=f"Fetch failed — no changes applied. ({out.strip()[:200]})")
+                            failure_kind=kind, message=message)
 
     # ── GPG signature verification (defence-in-depth) ──────────────────
     merge_target = f"origin/{branch}"
