@@ -53,7 +53,7 @@ describe("BoardToolbar", () => {
         onChangeFilters={() => {}}
       />,
     );
-    fireEvent.click(screen.getByRole("tab", { name: /Kanban/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Columns/ }));
     expect(fn).toHaveBeenCalledWith("kanban");
   });
 });

@@ -11,6 +11,7 @@ Object.assign(MockEventSourceCtor, { CONNECTING: 0, OPEN: 1, CLOSED: 2 });
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  localStorage.clear(); // the board remembers its view per project
   vi.spyOn(projectsApi.tasks, "list").mockResolvedValue([]);
   vi.spyOn(projectsApi.elements, "list").mockResolvedValue([]);
   const realSubscribe = projectsApi.subscribeEvents;
@@ -39,20 +40,25 @@ beforeEach(() => {
 });
 
 describe("ProjectBoard", () => {
-  it("renders three columns (Ready / Claimed / Closed) in Kanban mode", async () => {
+  it("renders three columns (Ready / Being worked on / Done) in Columns mode", async () => {
     render(<ProjectBoard projectId="p1" currentUserId="u1" />);
-    fireEvent.click(await screen.findByRole("tab", { name: /Kanban/ }));
+    fireEvent.click(await screen.findByRole("tab", { name: /Columns/ }));
     await waitFor(() => {
       expect(screen.getByRole("region", { name: /Ready/ })).toBeInTheDocument();
-      expect(screen.getByRole("region", { name: /Claimed/ })).toBeInTheDocument();
-      expect(screen.getByRole("region", { name: /Closed/ })).toBeInTheDocument();
+      expect(screen.getByRole("region", { name: /Being worked on/ })).toBeInTheDocument();
+      expect(screen.getByRole("region", { name: /Done/ })).toBeInTheDocument();
     });
   });
 
   it("toggles between Lanes and Kanban modes", async () => {
     render(<ProjectBoard projectId="p1" currentUserId="u1" />);
-    fireEvent.click(await screen.findByRole("tab", { name: /Kanban/ }));
-    expect(screen.getByRole("tab", { name: /Kanban/ })).toHaveAttribute("aria-selected", "true");
+    // Columns is the first view: go to People, then back
+    fireEvent.click(await screen.findByRole("tab", { name: /People/ }));
+    expect(screen.getByRole("tab", { name: /People/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("region", { name: /Ready/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /Columns/ }));
+    expect(screen.getByRole("tab", { name: /Columns/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("region", { name: /Ready/ })).toBeInTheDocument();
   });
 
   it("renders a Quarantined column with quarantined tasks in Kanban mode", async () => {
@@ -61,7 +67,7 @@ describe("ProjectBoard", () => {
       return Promise.resolve([]);
     });
     render(<ProjectBoard projectId="p1" currentUserId="u1" isLead />);
-    fireEvent.click(await screen.findByRole("tab", { name: /Kanban/ }));
+    fireEvent.click(await screen.findByRole("tab", { name: /Columns/ }));
     await waitFor(() => {
       expect(screen.getByRole("region", { name: /Quarantined/ })).toBeInTheDocument();
       expect(screen.getByText("Q task")).toBeInTheDocument();
@@ -74,12 +80,12 @@ describe("ProjectBoard", () => {
       return Promise.resolve([]);
     });
     render(<ProjectBoard projectId="p1" currentUserId="u1" isLead />);
-    fireEvent.click(await screen.findByRole("tab", { name: /Kanban/ }));
+    fireEvent.click(await screen.findByRole("tab", { name: /Columns/ }));
     const card = await screen.findByLabelText("Parked task");
     fireEvent.keyDown(card, { key: "m" });
     // Parked is terminal: the card must offer no move affordance at all, so
     // the dialog that would dispatch claim/release/close never opens.
-    expect(screen.queryByRole("dialog", { name: /Move task/ })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /Move to/ })).toBeNull();
   });
 
   it("shows unquarantine button on quarantined cards for leads", async () => {
@@ -88,7 +94,7 @@ describe("ProjectBoard", () => {
       return Promise.resolve([]);
     });
     render(<ProjectBoard projectId="p1" currentUserId="u1" isLead />);
-    fireEvent.click(await screen.findByRole("tab", { name: /Kanban/ }));
+    fireEvent.click(await screen.findByRole("tab", { name: /Columns/ }));
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /Unquarantine task tq1/i })).toBeInTheDocument();
     });
@@ -106,7 +112,7 @@ describe("ProjectBoard", () => {
         { id: "t1", title: "Original", status: "open", labels: [], priority: 0 } as any,
       ]);
       render(<ProjectBoard projectId="p1" currentUserId="u1" />);
-      fireEvent.click(await screen.findByRole("tab", { name: /Kanban/ }));
+      fireEvent.click(await screen.findByRole("tab", { name: /Columns/ }));
       await waitFor(() => expect(screen.getByText("Original")).toBeInTheDocument());
       expect(latestSource).not.toBeNull();
       act(() => {

@@ -1,0 +1,991 @@
+{
+  "v": 1,
+  "search_words": [
+    "screensaver",
+    "idle picture",
+    "live wallpaper",
+    "visualiser"
+  ],
+  "rows": [
+    {
+      "key": "preview",
+      "words": "Preview",
+      "line": "Preview",
+      "group": "Preview",
+      "kind": "actions",
+      "choices": [
+        {
+          "value": "preview",
+          "words": "Preview",
+          "note": "10 seconds, full screen"
+        },
+        {
+          "value": "start_now",
+          "words": "Start now"
+        },
+        {
+          "value": "lock_and_start",
+          "words": "Lock and start"
+        }
+      ],
+      "default": null,
+      "kept": null,
+      "note": "A live small picture, plus these buttons. Not a stored value."
+    },
+    {
+      "key": "screensaver",
+      "words": "Screensaver",
+      "line": "Screensaver",
+      "group": "When",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "on",
+          "words": "On"
+        },
+        {
+          "value": "off",
+          "words": "Off"
+        }
+      ],
+      "default": "on",
+      "kept": "L",
+      "note": "On for a new desktop. Off for an existing install, a phone and a server, until the person chooses."
+    },
+    {
+      "key": "start_after",
+      "words": "Start after",
+      "line": "Start after",
+      "group": "When",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": 1,
+          "words": "1 minute"
+        },
+        {
+          "value": 2,
+          "words": "2 minutes"
+        },
+        {
+          "value": 5,
+          "words": "5 minutes"
+        },
+        {
+          "value": 10,
+          "words": "10 minutes"
+        },
+        {
+          "value": 15,
+          "words": "15 minutes"
+        },
+        {
+          "value": 30,
+          "words": "30 minutes"
+        },
+        {
+          "value": 60,
+          "words": "1 hour"
+        }
+      ],
+      "default": 10,
+      "kept": "L"
+    },
+    {
+      "key": "require_password",
+      "words": "Require password",
+      "line": "Require password",
+      "group": "When",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "immediately",
+          "words": "Immediately"
+        },
+        {
+          "value": "1",
+          "words": "1 minute"
+        },
+        {
+          "value": "5",
+          "words": "5 minutes"
+        },
+        {
+          "value": "15",
+          "words": "15 minutes"
+        },
+        {
+          "value": "30",
+          "words": "30 minutes"
+        },
+        {
+          "value": "60",
+          "words": "1 hour"
+        },
+        {
+          "value": "never",
+          "words": "Never"
+        }
+      ],
+      "default": "15",
+      "kept": "L",
+      "note": "15 minutes once the screensaver is on. A delay the person already set stays."
+    },
+    {
+      "key": "display_off",
+      "words": "Turn display off",
+      "line": "Turn display off",
+      "group": "When",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "10",
+          "words": "10 minutes"
+        },
+        {
+          "value": "30",
+          "words": "30 minutes"
+        },
+        {
+          "value": "60",
+          "words": "1 hour"
+        },
+        {
+          "value": "180",
+          "words": "3 hours"
+        },
+        {
+          "value": "360",
+          "words": "6 hours"
+        },
+        {
+          "value": "never",
+          "words": "Never"
+        }
+      ],
+      "default": "180",
+      "kept": "L",
+      "note": "3 hours when a screensaver is used."
+    },
+    {
+      "key": "at_night",
+      "words": "At night",
+      "line": "At night",
+      "group": "When",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "same",
+          "words": "Same as day"
+        },
+        {
+          "value": "darker",
+          "words": "Darker"
+        },
+        {
+          "value": "display_off",
+          "words": "Display off"
+        }
+      ],
+      "default": "darker",
+      "kept": "D"
+    },
+    {
+      "key": "night_hours",
+      "words": "Night hours",
+      "line": "Night hours",
+      "group": "When",
+      "kind": "time_range",
+      "choices": {
+        "from": "HH:MM",
+        "to": "HH:MM"
+      },
+      "default": {
+        "from": "23:00",
+        "to": "07:00"
+      },
+      "kept": "D"
+    },
+    {
+      "key": "on_battery",
+      "words": "On battery",
+      "line": "On battery",
+      "group": "When",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "on",
+          "words": "On"
+        },
+        {
+          "value": "off",
+          "words": "Off"
+        }
+      ],
+      "default": "off",
+      "kept": "L"
+    },
+    {
+      "key": "scene",
+      "words": "Scene",
+      "line": "Scene",
+      "group": "Scene",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "neurons",
+          "words": "Neurons"
+        },
+        {
+          "value": "drift",
+          "words": "Drift"
+        }
+      ],
+      "default": "neurons",
+      "kept": "P",
+      "note": "Grid of scenes. Get more and Add from file are actions on the page, not values."
+    },
+    {
+      "key": "change_scene",
+      "words": "Change scene",
+      "line": "Change scene",
+      "group": "Scene",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "never",
+          "words": "Never"
+        },
+        {
+          "value": "every_hour",
+          "words": "Every hour"
+        },
+        {
+          "value": "every_day",
+          "words": "Every day"
+        },
+        {
+          "value": "each_start",
+          "words": "Each start"
+        }
+      ],
+      "default": "never",
+      "kept": "P"
+    },
+    {
+      "key": "style",
+      "words": "Style",
+      "line": "Style",
+      "group": "Scene",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "full_cyber",
+          "words": "Full cyber"
+        },
+        {
+          "value": "calm",
+          "words": "Calm"
+        },
+        {
+          "value": "minimal",
+          "words": "Minimal"
+        }
+      ],
+      "default": "full_cyber",
+      "kept": "P"
+    },
+    {
+      "key": "colours",
+      "words": "Colours",
+      "line": "Colours",
+      "group": "Scene",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "own",
+          "words": "Each agent its own"
+        },
+        {
+          "value": "theme_accent",
+          "words": "Theme accent"
+        },
+        {
+          "value": "ice",
+          "words": "Ice"
+        },
+        {
+          "value": "ember",
+          "words": "Ember"
+        },
+        {
+          "value": "green",
+          "words": "Green"
+        }
+      ],
+      "default": "own",
+      "kept": "P"
+    },
+    {
+      "key": "speed",
+      "words": "Speed",
+      "line": "Speed",
+      "group": "Scene",
+      "kind": "percent",
+      "choices": {
+        "min": 20,
+        "max": 200,
+        "step": 1,
+        "unit": "percent"
+      },
+      "default": 100,
+      "kept": "P"
+    },
+    {
+      "key": "brightness",
+      "words": "Brightness",
+      "line": "Brightness",
+      "group": "Scene",
+      "kind": "percent",
+      "choices": {
+        "min": 20,
+        "max": 100,
+        "step": 1,
+        "unit": "percent"
+      },
+      "default": 70,
+      "kept": "D"
+    },
+    {
+      "key": "glow",
+      "words": "Glow",
+      "line": "Glow, trails, dust",
+      "group": "Scene",
+      "kind": "percent",
+      "choices": {
+        "min": 0,
+        "max": 100,
+        "step": 1,
+        "unit": "percent"
+      },
+      "default": 70,
+      "kept": "P"
+    },
+    {
+      "key": "trails",
+      "words": "Trails",
+      "line": "Glow, trails, dust",
+      "group": "Scene",
+      "kind": "percent",
+      "choices": {
+        "min": 0,
+        "max": 100,
+        "step": 1,
+        "unit": "percent"
+      },
+      "default": 60,
+      "kept": "P"
+    },
+    {
+      "key": "dust",
+      "words": "Dust",
+      "line": "Glow, trails, dust",
+      "group": "Scene",
+      "kind": "percent",
+      "choices": {
+        "min": 0,
+        "max": 100,
+        "step": 1,
+        "unit": "percent"
+      },
+      "default": 50,
+      "kept": "P"
+    },
+    {
+      "key": "scene_options",
+      "words": "Options of the scene",
+      "line": "Options of the scene",
+      "group": "Scene",
+      "kind": "object",
+      "choices": [],
+      "default": {},
+      "kept": "P",
+      "note": "From the scene package. Empty means the scene's own defaults."
+    },
+    {
+      "key": "show_agents",
+      "words": "Agents",
+      "line": "Show",
+      "group": "Show",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "on",
+          "words": "On"
+        },
+        {
+          "value": "off",
+          "words": "Off"
+        }
+      ],
+      "default": "on",
+      "kept": "P"
+    },
+    {
+      "key": "show_sessions",
+      "words": "Sessions",
+      "line": "Show",
+      "group": "Show",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "on",
+          "words": "On"
+        },
+        {
+          "value": "off",
+          "words": "Off"
+        }
+      ],
+      "default": "on",
+      "kept": "P"
+    },
+    {
+      "key": "show_services",
+      "words": "Services",
+      "line": "Show",
+      "group": "Show",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "on",
+          "words": "On"
+        },
+        {
+          "value": "off",
+          "words": "Off"
+        }
+      ],
+      "default": "on",
+      "kept": "P"
+    },
+    {
+      "key": "show_models",
+      "words": "Models",
+      "line": "Show",
+      "group": "Show",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "on",
+          "words": "On"
+        },
+        {
+          "value": "off",
+          "words": "Off"
+        }
+      ],
+      "default": "on",
+      "kept": "P"
+    },
+    {
+      "key": "names",
+      "words": "Names",
+      "line": "Names",
+      "group": "Show",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "on",
+          "words": "On"
+        },
+        {
+          "value": "off",
+          "words": "Off"
+        }
+      ],
+      "default": "on",
+      "kept": "P"
+    },
+    {
+      "key": "news_cards",
+      "words": "News cards",
+      "line": "News cards",
+      "group": "Show",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "on",
+          "words": "On"
+        },
+        {
+          "value": "off",
+          "words": "Off"
+        }
+      ],
+      "default": "on",
+      "kept": "P"
+    },
+    {
+      "key": "card_text",
+      "words": "Text in news cards",
+      "line": "Text in news cards",
+      "group": "Show",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "on",
+          "words": "On"
+        },
+        {
+          "value": "off",
+          "words": "Off"
+        }
+      ],
+      "default": "off",
+      "kept": "P",
+      "note": "Shows what agents say or ask"
+    },
+    {
+      "key": "hour_ring",
+      "words": "Ring of the last hour",
+      "line": "Ring of the last hour",
+      "group": "Show",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "on",
+          "words": "On"
+        },
+        {
+          "value": "off",
+          "words": "Off"
+        }
+      ],
+      "default": "on",
+      "kept": "P"
+    },
+    {
+      "key": "clock",
+      "words": "Clock",
+      "line": "Clock",
+      "group": "Show",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "on",
+          "words": "On"
+        },
+        {
+          "value": "off",
+          "words": "Off"
+        }
+      ],
+      "default": "off",
+      "kept": "P"
+    },
+    {
+      "key": "private_view",
+      "words": "Private view",
+      "line": "Private view",
+      "group": "Privacy",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "on",
+          "words": "On"
+        },
+        {
+          "value": "off",
+          "words": "Off"
+        }
+      ],
+      "default": "off",
+      "kept": "D",
+      "note": "No names or news at any time."
+    },
+    {
+      "key": "while_locked",
+      "words": "While locked",
+      "line": "While locked",
+      "group": "Privacy",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "movement",
+          "words": "Movement without names"
+        },
+        {
+          "value": "decoration",
+          "words": "Decoration only"
+        },
+        {
+          "value": "dark",
+          "words": "Still dark lock screen"
+        }
+      ],
+      "default": "movement",
+      "kept": "D"
+    },
+    {
+      "key": "agents_shown",
+      "words": "Agents that may appear",
+      "line": "Agents that may appear",
+      "group": "Privacy",
+      "kind": "agent_list",
+      "choices": [],
+      "default": [],
+      "kept": "P",
+      "note": "None until switched on. The mark is activity_shown on each agent. An agent without that mark is not in the picture."
+    },
+    {
+      "key": "mouse",
+      "words": "Mouse",
+      "line": "Mouse",
+      "group": "Control",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "looks_around",
+          "words": "Looks around"
+        },
+        {
+          "value": "ends_it",
+          "words": "Ends it"
+        }
+      ],
+      "default": "looks_around",
+      "kept": "D"
+    },
+    {
+      "key": "hot_corner",
+      "words": "Hot corner",
+      "line": "Hot corner",
+      "group": "Control",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "none",
+          "words": "None"
+        },
+        {
+          "value": "top_left_start",
+          "words": "Top left, start now"
+        },
+        {
+          "value": "top_left_away",
+          "words": "Top left, keep away"
+        },
+        {
+          "value": "top_right_start",
+          "words": "Top right, start now"
+        },
+        {
+          "value": "top_right_away",
+          "words": "Top right, keep away"
+        },
+        {
+          "value": "bottom_left_start",
+          "words": "Bottom left, start now"
+        },
+        {
+          "value": "bottom_left_away",
+          "words": "Bottom left, keep away"
+        },
+        {
+          "value": "bottom_right_start",
+          "words": "Bottom right, start now"
+        },
+        {
+          "value": "bottom_right_away",
+          "words": "Bottom right, keep away"
+        }
+      ],
+      "default": "none",
+      "kept": "D"
+    },
+    {
+      "key": "keep_away_fullscreen",
+      "words": "Full screen",
+      "line": "Keep away during full screen, calls",
+      "group": "Control",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "on",
+          "words": "On"
+        },
+        {
+          "value": "off",
+          "words": "Off"
+        }
+      ],
+      "default": "on",
+      "kept": "D"
+    },
+    {
+      "key": "keep_away_calls",
+      "words": "Calls",
+      "line": "Keep away during full screen, calls",
+      "group": "Control",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "on",
+          "words": "On"
+        },
+        {
+          "value": "off",
+          "words": "Off"
+        }
+      ],
+      "default": "on",
+      "kept": "D"
+    },
+    {
+      "key": "play_on",
+      "words": "Play on",
+      "line": "Play on",
+      "group": "Monitors",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "all",
+          "words": "All"
+        },
+        {
+          "value": "main",
+          "words": "Main only"
+        },
+        {
+          "value": "choose",
+          "words": "Choose"
+        }
+      ],
+      "default": "all",
+      "kept": "D"
+    },
+    {
+      "key": "picture_per_monitor",
+      "words": "Picture per monitor",
+      "line": "Picture per monitor",
+      "group": "Monitors",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "across",
+          "words": "One across all"
+        },
+        {
+          "value": "each",
+          "words": "One on each"
+        }
+      ],
+      "default": "each",
+      "kept": "D"
+    },
+    {
+      "key": "scene_per_monitor",
+      "words": "Scene per monitor",
+      "line": "Scene per monitor",
+      "group": "Monitors",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "same",
+          "words": "Same"
+        },
+        {
+          "value": "choose",
+          "words": "Choose"
+        }
+      ],
+      "default": "same",
+      "kept": "D"
+    },
+    {
+      "key": "wallpaper",
+      "words": "Moving wallpaper",
+      "line": "Moving wallpaper",
+      "group": "Desktop",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "off",
+          "words": "Off"
+        },
+        {
+          "value": "same",
+          "words": "Same scene"
+        },
+        {
+          "value": "another",
+          "words": "Another scene"
+        }
+      ],
+      "default": "off",
+      "kept": "P"
+    },
+    {
+      "key": "wallpaper_activity",
+      "words": "Real activity in the wallpaper",
+      "line": "Real activity in the wallpaper",
+      "group": "Desktop",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "on",
+          "words": "On"
+        },
+        {
+          "value": "off",
+          "words": "Off"
+        }
+      ],
+      "default": "off",
+      "kept": "P"
+    },
+    {
+      "key": "stop_when_covered",
+      "words": "Stop when covered",
+      "line": "Stop when covered",
+      "group": "Desktop",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "on",
+          "words": "On"
+        },
+        {
+          "value": "off",
+          "words": "Off"
+        }
+      ],
+      "default": "on",
+      "kept": "D"
+    },
+    {
+      "key": "quality",
+      "words": "Quality",
+      "line": "Quality",
+      "group": "Advanced",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "automatic",
+          "words": "Automatic"
+        },
+        {
+          "value": "low",
+          "words": "Low"
+        },
+        {
+          "value": "medium",
+          "words": "Medium"
+        },
+        {
+          "value": "high",
+          "words": "High"
+        }
+      ],
+      "default": "automatic",
+      "kept": "D"
+    },
+    {
+      "key": "frames",
+      "words": "Frames per second",
+      "line": "Frames per second",
+      "group": "Advanced",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": 20,
+          "words": "20"
+        },
+        {
+          "value": 30,
+          "words": "30"
+        },
+        {
+          "value": 60,
+          "words": "60"
+        }
+      ],
+      "default": 30,
+      "kept": "D"
+    },
+    {
+      "key": "reduce_motion",
+      "words": "Reduce motion",
+      "line": "Reduce motion",
+      "group": "Advanced",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "follow_system",
+          "words": "Follow system"
+        },
+        {
+          "value": "always",
+          "words": "Always"
+        },
+        {
+          "value": "never",
+          "words": "Never"
+        }
+      ],
+      "default": "follow_system",
+      "kept": "D"
+    },
+    {
+      "key": "in_step",
+      "words": "In step with my other devices",
+      "line": "In step with my other devices",
+      "group": "Advanced",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "on",
+          "words": "On"
+        },
+        {
+          "value": "off",
+          "words": "Off"
+        }
+      ],
+      "default": "on",
+      "kept": "P"
+    },
+    {
+      "key": "same_look",
+      "words": "Same look on all my devices",
+      "line": "Same look on all my devices",
+      "group": "Advanced",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "on",
+          "words": "On"
+        },
+        {
+          "value": "off",
+          "words": "Off"
+        }
+      ],
+      "default": "on",
+      "kept": "D",
+      "note": "Off: rows kept for the person are kept on this device instead."
+    },
+    {
+      "key": "status",
+      "words": "Back to defaults",
+      "line": "Back to defaults",
+      "group": "Advanced",
+      "kind": "status",
+      "choices": [],
+      "default": null,
+      "kept": null,
+      "note": "A button returns the picture settings to the defaults in this list. Status and the last error are shown as text."
+    }
+  ]
+}

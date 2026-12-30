@@ -62,4 +62,4 @@ Design test 12: the same feed gives the same pieces as the fixture, within 0.001
 
 ## Not here
 
-The web view, the native drawer, and the live feed door are later packages. Until those land, this module changes nothing on a screen.
+The web view, the native drawer, and the live feed door are later packages. Until those land, this module changes nothing on a screen. The settings list and the per-person API are in `docs/screensaver-settings.md`.

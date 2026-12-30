@@ -8,6 +8,7 @@ import { useBrowserStore } from "@/stores/browser-store";
 import { loadWindows as loadBrowserWindows, saveWindows as saveBrowserWindows } from "@/lib/browser-windows-api";
 import type { BrowserWindowState } from "@/apps/BrowserApp/types";
 import { useAuthReadyStore } from "@/stores/auth-ready-store";
+import { useSchemeSync, useSchemeKnown } from "@/hooks/use-scheme-sync";
 
 interface SavedWindow {
   appId: string;
@@ -35,6 +36,7 @@ export function useSessionPersistence() {
   const browserWindows = useBrowserStore((s) => s.windows);
 
   const authReady = useAuthReadyStore((s) => s.ready);
+  useSchemeSync(authReady);
 
   // `restored` guards the whole restore effect below (fires once per
   // authenticated session). `dockRestored`/`wallpaperRestored` gate their own
@@ -125,12 +127,13 @@ export function useSessionPersistence() {
     // Restore wallpaper
     fetch("/api/desktop/settings")
       .then((r) => r.json())
-      .then((data: { wallpaper?: string }) => {
+      .then((data: { wallpaper?: string; wallpaperScheme?: "light" | "dark" }) => {
+        useSchemeKnown.setState({ stored: data.wallpaperScheme ?? null });
         if (data.wallpaper) {
           useThemeStore.getState().setWallpaper(data.wallpaper);
         }
       })
-      .catch(() => {})
+      .catch(() => useSchemeKnown.setState({ stored: null }))
       .finally(() => {
         wallpaperRestored.current = true;
       });

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { Project, ProjectElement } from "@/lib/projects";
 import { ProjectWorkspace } from "../ProjectWorkspace";
 
@@ -9,12 +9,12 @@ vi.mock("@/lib/projects", () => ({
   projectsApi: {
     elements: { list: () => Promise.resolve(h.current) },
     members: { list: vi.fn().mockResolvedValue([]) },
-    tasks: { create: vi.fn() },
+    tasks: { create: vi.fn(), list: () => Promise.resolve([]) },
+    subscribeEvents: () => () => {},
   },
 }));
 
 vi.mock("../../../hooks/use-is-mobile", () => ({ useIsMobile: () => false }));
-vi.mock("../ProjectWorkspacePane", () => ({ ProjectWorkspacePane: () => <div data-testid="workspace-pane" /> }));
 vi.mock("../board/ProjectBoard", () => ({
   ProjectBoard: (props: { elementId?: string | null }) => (
     <div data-testid="board" data-element={props.elementId ?? ""} />
@@ -86,19 +86,18 @@ describe("ProjectWorkspace element overview (slice 3)", () => {
     await act(async () => {
       render(<ProjectWorkspace project={fakeProject} onChanged={() => {}} />);
     });
-    expect(await screen.findByText("Elements")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Elements" })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: /Open element Designs/ })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: /Open element Website/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open project-level view" })).toBeInTheDocument();
-    expect(screen.queryByTestId("workspace-pane")).not.toBeInTheDocument();
   });
 
-  it("regresses to today's workspace pane when there are no elements", async () => {
+  it("shows the overview alone when there are no elements", async () => {
     h.current = [];
     await act(async () => {
       render(<ProjectWorkspace project={fakeProject} onChanged={() => {}} />);
     });
-    expect(await screen.findByTestId("workspace-pane")).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Being worked on" })).toBeInTheDocument();
     expect(screen.queryByText("Elements")).not.toBeInTheDocument();
   });
 
@@ -111,8 +110,8 @@ describe("ProjectWorkspace element overview (slice 3)", () => {
       fireEvent.click(card);
     });
     expect(screen.getByTestId("board").getAttribute("data-element")).toBe("e2");
-    expect(screen.getByRole("button", { name: "T-Shirt Business" })).toBeInTheDocument();
-    expect(screen.getByText("Website")).toBeInTheDocument();
+    expect(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole("button", { name: "T-Shirt Business" })).toBeInTheDocument();
+    expect(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByText("Website")).toBeInTheDocument();
   });
 
   it("returns to the grid via the breadcrumb project link", async () => {
@@ -127,7 +126,7 @@ describe("ProjectWorkspace element overview (slice 3)", () => {
     await act(async () => {
       fireEvent.click(crumb);
     });
-    expect(await screen.findByText("Elements")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Elements" })).toBeInTheDocument();
     expect(screen.queryByTestId("board")).not.toBeInTheDocument();
   });
 

@@ -112,6 +112,6 @@ describe("small pictures", () => {
     expect(screen.getByRole("button", { name: "Fjord wallpaper" }).style.backgroundImage).toMatch(/thumb-light/);
     render(<WallpaperPicker open onClose={() => {}} />);
     const tile = await waitFor(() => within(screen.getByRole("dialog")).getByRole("button", { name: "Dune" }));
-    expect(drawn(tile)[0]).toMatch(/dune\/thumb-light/);
+    expect(drawn(tile)[0]).toMatch(/dune-taos\/thumb-light/);
   });
 });

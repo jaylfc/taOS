@@ -113,7 +113,8 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
   const MARGIN = 8;
   const isMobile = useIsMobile();
   const BOTTOM_RESERVE = isMobile ? 96 : MARGIN; // dock + home-indicator on mobile; edge margin on desktop
-  const menuH = items.length * 36 + 12;
+  // Rows are 44px for a finger below the md width, as the classes below say.
+  const menuH = items.length * (isMobile ? 44 : 36) + 12;
   const maxX = window.innerWidth - MENU_W - MARGIN;
   const maxY = window.innerHeight - menuH - BOTTOM_RESERVE;
   const adjustedX = Math.max(MARGIN, Math.min(x, maxX));
@@ -133,10 +134,11 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
       aria-label="Context menu"
       aria-orientation="vertical"
       onKeyDown={handleKeyDown}
-      className="fixed z-[10001] min-w-[200px] py-1 rounded-lg border border-shell-border-strong overflow-hidden"
+      className="fixed z-[10001] min-w-[200px] py-1 rounded-lg border border-shell-border-strong overflow-hidden max-md:overflow-y-auto"
       style={{
         left: adjustedX,
         top: adjustedY,
+        maxHeight: window.innerHeight - MARGIN * 2,
         backgroundColor: "var(--color-dock-bg)",
         backdropFilter: "blur(20px)",
         boxShadow: "0 8px 32px rgba(0,0,0,0.5)",
@@ -168,7 +170,7 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
               }
             }}
             disabled={item.disabled}
-            className={`w-full flex items-center gap-2.5 px-3 py-1.5 text-left text-sm transition-colors focus:outline-none ${
+            className={`w-full flex items-center gap-2.5 px-3 py-1.5 max-md:min-h-11 text-left text-sm transition-colors focus:outline-none ${
               item.disabled
                 ? "text-shell-text-tertiary cursor-default"
                 : "text-shell-text hover:bg-white/8 focus:bg-white/8"

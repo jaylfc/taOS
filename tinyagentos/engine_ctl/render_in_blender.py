@@ -10,7 +10,10 @@ import argparse
 import os
 import sys
 
-import bpy
+try:
+    import bpy
+except ImportError:  # outside Blender: the updater loads every module once to check it
+    bpy = None
 
 REFUSED = "REFUSED:"
 
@@ -100,4 +103,5 @@ def main() -> None:
         os.replace(part, os.path.join(a.job, "out", f"frame_{number:04d}.{a.format}"))
 
 
-main()
+if __name__ == "__main__":  # Blender runs a --python file as __main__
+    main()

@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import { fetchFrameworkState, FrameworkState, startFrameworkUpdate, fetchPermittedModels, setPermittedModels } from "@/lib/framework-api";
+import { Dialog, PillButton } from "@/components/look";
+import { DANGER_TEXT, GOOD_TEXT, HEADING, QUIET_TEXT, WARN_TEXT } from "@/apps/agents/look";
+import { PermittedModels } from "./PermittedModels";
 import { ModelPickerModal } from "@/components/ModelPickerModal";
 import type { AgentModel } from "@/components/ModelPickerFlow";
 
@@ -13,7 +16,7 @@ export function FrameworkTab(
   const [elapsed, setElapsed] = useState(0);
 
   // Model change — swap the agent's primary model without a redeploy
-  // (POST /api/agents/{name}/model updates the LiteLLM route + resumes).
+  // (POST /api/agents/{name}/model updates the model route + resumes).
   const [currentModel, setCurrentModel] = useState<string | undefined>(agent.model);
   const [models, setModels] = useState<AgentModel[]>([]);
   const [modelsLoaded, setModelsLoaded] = useState(false);
@@ -30,7 +33,7 @@ export function FrameworkTab(
   const [draftPermitted, setDraftPermitted] = useState<string[]>([]);
   const [draftDirty, setDraftDirty] = useState(false);
 
-  // Routable models = LiteLLM /v1/models passthrough (single source of truth
+  // Routable models = the model gateway's list (single source of truth
   // for what an agent can use). Loaded when the picker is first opened.
   async function ensureModelsLoaded() {
     if (modelsLoaded) return;
@@ -159,91 +162,34 @@ export function FrameworkTab(
     finally { setSubmitting(false); setConfirming(false); }
   }
 
-  if (err) return <div className="p-4 text-sm text-red-400">Error: {err}</div>;
-  if (!state) return <div className="p-4 text-sm opacity-60">Loading…</div>;
-
+  if (err) return <div className={`p-4 text-sm ${DANGER_TEXT}`}>Error: {err}</div>;
+  if (!state) return <div className={`p-4 text-sm ${QUIET_TEXT}`}>Loading…</div>;
   return (
-    <div className="flex flex-col gap-4 p-4">
+    <div className="flex h-full flex-col gap-4 overflow-auto p-4">
       <div className="text-sm">This agent runs <b>{state.framework}</b></div>
 
-      {/* Model — change the agent's primary model without a redeploy. */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <span className="opacity-60 text-sm">Model</span>
-        <code className="text-sm">{currentModel || "(not set)"}</code>
-        <button
-          onClick={openPicker}
-          aria-label="Change model"
-          className="bg-white/10 hover:bg-white/15 px-2.5 py-1 rounded text-xs"
-        >
-          Change model
-        </button>
+      {/* Model: change the agent's primary model without a redeploy. */}
+      <div className="flex flex-wrap items-center gap-3">
+        <h3 className={HEADING}>Model</h3>
+        <code className="text-sm [overflow-wrap:anywhere]">{currentModel || "(not set)"}</code>
+        <PillButton onClick={openPicker} accessibleName="Change model">Change model</PillButton>
       </div>
-      {modelErr && <div className="text-xs text-red-400">{modelErr}</div>}
+      {modelErr && <div className={`text-sm ${DANGER_TEXT}`}>{modelErr}</div>}
 
-      {/* Permitted models — the set of models this agent is allowed to use. */}
       {permittedLoaded && (
-        <section aria-label="Permitted models">
-          <div className="flex items-center gap-2 mb-2">
-            <span className="opacity-60 text-sm">Permitted models</span>
-            <button
-              onClick={openAddPicker}
-              aria-label="Add permitted model"
-              className="bg-white/10 hover:bg-white/15 px-2.5 py-1 rounded text-xs"
-            >
-              + Add
-            </button>
-          </div>
-
-          {draftPermitted.length === 0 ? (
-            <p className="text-xs opacity-50">No models in the permitted set yet.</p>
-          ) : (
-            <ul className="flex flex-wrap gap-2" aria-label="Permitted model chips">
-              {draftPermitted.map((m) => {
-                const isCurrent = m === permittedCurrent;
-                return (
-                  <li
-                    key={m}
-                    className="flex items-center gap-1.5 bg-white/10 rounded px-2 py-0.5 text-xs"
-                  >
-                    <code>{m}</code>
-                    {isCurrent && (
-                      <span
-                        className="bg-blue-600/50 text-blue-200 px-1.5 py-0.5 rounded text-[10px] leading-none"
-                        aria-label="current primary model"
-                      >
-                        current
-                      </span>
-                    )}
-                    <button
-                      onClick={() => removeFromPermitted(m)}
-                      disabled={isCurrent}
-                      aria-label={isCurrent ? `Cannot remove current model ${m}` : `Remove ${m} from permitted models`}
-                      className="opacity-60 hover:opacity-100 disabled:opacity-20 disabled:cursor-not-allowed leading-none"
-                    >
-                      ×
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-
-          {permittedErr && (
-            <div className="text-xs text-red-400 mt-2">{permittedErr}</div>
-          )}
-
-          {draftDirty && (
-            <button
-              onClick={savePermitted}
-              disabled={permittedSaving}
-              aria-label="Save permitted models"
-              aria-busy={permittedSaving}
-              className="mt-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-3 py-1.5 rounded text-xs"
-            >
-              {permittedSaving ? "Saving…" : "Save"}
-            </button>
-          )}
-        </section>
+        <PermittedModels
+          models={draftPermitted}
+          current={permittedCurrent}
+          addLabel="Add permitted model"
+          removeLabel={(m) => `Remove ${m} from permitted models`}
+          saveLabel="Save permitted models"
+          dirty={draftDirty}
+          saving={permittedSaving}
+          error={permittedErr}
+          onAdd={openAddPicker}
+          onRemove={removeFromPermitted}
+          onSave={savePermitted}
+        />
       )}
 
       <dl className="grid grid-cols-[120px_1fr] gap-y-1 text-sm">
@@ -260,26 +206,25 @@ export function FrameworkTab(
 
       {state.update_available && state.update_status === "idle" && (
         <div className="flex items-center gap-2">
-          <span className="bg-yellow-700/30 text-yellow-200 px-2 py-0.5 rounded text-xs">Update available</span>
-          <button onClick={() => setConfirming(true)} disabled={submitting}
-                  className="bg-blue-600 px-3 py-1.5 rounded text-sm">
+          <span className={`text-sm font-semibold ${WARN_TEXT}`}>Update available</span>
+          <PillButton variant="primary" onClick={() => setConfirming(true)} disabled={submitting}>
             Update Framework
-          </button>
+          </PillButton>
         </div>
       )}
 
       {!state.update_available && state.update_status === "idle" && state.latest && (
-        <div className="text-sm text-green-400">✓ You're on the latest version</div>
+        <div className={`text-sm ${GOOD_TEXT}`}>✓ You're on the latest version</div>
       )}
 
       {state.update_status === "updating" && (
-        <div className="bg-white/5 border border-white/10 rounded px-3 py-2 text-sm">
+        <div className="rounded-[14px] bg-shell-surface px-3 py-2 text-sm">
           Updating {state.framework}… started {elapsed}s ago.
         </div>
       )}
 
       {state.update_status === "failed" && (
-        <div className="bg-red-950/40 border border-red-800 rounded px-3 py-2 text-sm">
+        <div className="rounded-[14px] bg-shell-danger/15 px-3 py-2 text-sm">
           <div>Update failed: {state.last_error}</div>
           {state.last_snapshot && (
             <div className="opacity-70 mt-1">Snapshot retained: <code>{state.last_snapshot}</code></div>
@@ -288,20 +233,24 @@ export function FrameworkTab(
       )}
 
       {confirming && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
-          <div className="bg-shell-bg border border-white/10 rounded p-4 max-w-sm">
-            <p className="text-sm mb-3">
-              Update {agent.name}'s {state.framework} to <code>{state.latest?.tag ?? "latest"}</code>?
-              The agent will go offline for up to 2 minutes. Messages will queue.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button onClick={() => setConfirming(false)} className="opacity-60 text-sm">Cancel</button>
-              <button onClick={doUpdate} disabled={submitting} className="bg-blue-600 px-3 py-1.5 rounded text-sm">
+        <Dialog
+          title="Update framework?"
+          onClose={() => setConfirming(false)}
+          busy={submitting}
+          actions={
+            <>
+              <PillButton onClick={() => setConfirming(false)} disabled={submitting}>Cancel</PillButton>
+              <PillButton variant="primary" onClick={doUpdate} disabled={submitting}>
                 {submitting ? "Starting…" : "Update"}
-              </button>
-            </div>
-          </div>
-        </div>
+              </PillButton>
+            </>
+          }
+        >
+          <p className="m-0 text-sm">
+            Update {agent.name}'s {state.framework} to <code>{state.latest?.tag ?? "latest"}</code>?
+            The agent will go offline for up to 2 minutes. Messages will queue.
+          </p>
+        </Dialog>
       )}
 
       <div className="mt-auto pt-4 text-xs opacity-50">Switch framework — coming soon</div>

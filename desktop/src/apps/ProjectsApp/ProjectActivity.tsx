@@ -33,7 +33,8 @@ function formatActor(actorId: string, byId: Map<string, AgentSummary>): string {
 }
 
 export function ProjectActivity({ projectId }: { projectId: string }) {
-  const [items, setItems] = useState<ProjectActivity[]>([]);
+  const [items, setItems] = useState<ProjectActivity[] | null>(null);
+  const [failed, setFailed] = useState(false);
   const [agents, setAgents] = useState<AgentSummary[]>([]);
 
   useEffect(() => {
@@ -44,7 +45,7 @@ export function ProjectActivity({ projectId }: { projectId: string }) {
         if (!cancelled) setItems(rows);
       })
       .catch(() => {
-        if (!cancelled) setItems([]);
+        if (!cancelled) setFailed(true);
       });
     return () => {
       cancelled = true;
@@ -72,25 +73,27 @@ export function ProjectActivity({ projectId }: { projectId: string }) {
   }, [agents]);
 
   return (
-    <ul className="space-y-1" aria-label="Activity">
-      {items.map((a) => (
+    <ul className="mx-auto m-0 w-full max-w-3xl list-none divide-y divide-shell-border rounded-[20px] bg-shell-surface px-[18px] py-0.5" aria-label="Activity">
+      {(items ?? []).map((a) => (
         <li
           key={a.id}
-          className="bg-zinc-900 px-3 py-2 rounded text-sm flex flex-col gap-1 md:flex-row-reverse md:items-baseline md:justify-end md:gap-2"
+          className="flex min-h-12 flex-col gap-1 py-2.5 text-sm [overflow-wrap:anywhere] md:flex-row-reverse md:items-baseline md:justify-end md:gap-2"
         >
           <div className="md:contents">
             <span className="font-medium">{a.kind}</span>
-            <span className="text-xs text-zinc-400 ml-2">{formatActor(a.actor_id, byId)}</span>
+            <span className="text-xs text-shell-text/70 ml-2">{formatActor(a.actor_id, byId)}</span>
             {a.payload && Object.keys(a.payload).length > 0 && (
-              <span className="ml-2 text-zinc-500 text-xs">{formatPayload(a.payload, byId)}</span>
+              <span className="ml-2 text-shell-text/70 text-xs">{formatPayload(a.payload, byId)}</span>
             )}
           </div>
-          <span className="text-zinc-500 text-xs md:text-sm md:tabular-nums">
+          <span className="text-shell-text/70 text-xs md:text-sm md:tabular-nums">
             {new Date(a.created_at * 1000).toLocaleString()}
           </span>
         </li>
       ))}
-      {items.length === 0 && <li className="text-sm text-zinc-500">No activity.</li>}
+      {failed && <li role="alert" className="py-3 text-sm text-shell-danger">The activity could not be loaded.</li>}
+      {!failed && items === null && <li className="py-3 text-sm text-shell-text/70">Loading activity...</li>}
+      {items?.length === 0 && <li className="py-3 text-sm text-shell-text/70">No activity.</li>}
     </ul>
   );
 }
