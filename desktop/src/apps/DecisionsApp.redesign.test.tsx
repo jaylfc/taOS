@@ -115,7 +115,7 @@ describe("DecisionsApp redesign", () => {
     const search = screen.getByRole("searchbox", { name: /search decisions/i });
     fireEvent.change(search, { target: { value: "onboarding" } });
     expect(screen.queryByText(/which canvas engine/i)).toBeNull();
-    expect(screen.getByText(/ship the new onboarding flow/i)).toBeTruthy();
+    expect(screen.getAllByText(/ship the new onboarding flow/i).length).toBeGreaterThan(0);
   });
 
   it("shows an error with a way to try again when loading fails", async () => {
@@ -158,5 +158,14 @@ describe("DecisionsApp redesign", () => {
     fireEvent.click(back);
     await waitFor(() => expect(screen.getByRole("searchbox", { name: /search decisions/i })).toBeTruthy());
     compactValue = false;
+  });
+
+  it("right click on a decision offers Open", async () => {
+    vi.stubGlobal("fetch", mockFetch(base));
+    render(<DecisionsApp windowId="w1" />);
+    await flush();
+    const row = await waitFor(() => screen.getByRole("button", { name: /which canvas engine should replace tldraw/i }));
+    fireEvent.contextMenu(row);
+    expect(await screen.findByRole("menuitem", { name: "Open" })).toBeTruthy();
   });
 });

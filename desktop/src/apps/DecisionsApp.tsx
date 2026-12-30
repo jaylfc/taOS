@@ -2,8 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, Inbox, RefreshCw } from "lucide-react";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { useOsEvents } from "@/hooks/use-os-events";
-import { PillTabs, RoundButton, SideList, useCompact, useMenu } from "@/components/look";
-import { cn } from "@/lib/utils";
+import { PillTabs, RoundButton, SideList, useCompact } from "@/components/look";
 import { serverErrorText } from "./decisions/serverError";
 import {
   AuthRequestCard,
@@ -172,7 +171,8 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
   }, [filtered, selectedId]);
 
   useEffect(() => {
-    if (!compact && !selectedId && filtered.length > 0) setSelectedId(filtered[0].id);
+    const first = filtered[0];
+    if (!compact && !selectedId && first) setSelectedId(first.id);
   }, [compact, selectedId, filtered]);
 
   const selected = list.find((d) => d.id === selectedId) ?? null;

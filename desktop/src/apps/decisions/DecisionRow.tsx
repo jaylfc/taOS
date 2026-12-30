@@ -1,5 +1,5 @@
 import { AlertTriangle } from "lucide-react";
-import { PersonRow } from "@/components/look";
+import { PersonRow, useMenu } from "@/components/look";
 import type { Decision } from "./types";
 import { relativeTime } from "./format";
 
@@ -18,6 +18,7 @@ export function DecisionRow({
   onOpen: () => void;
   menu: () => { label: string; action: () => void }[];
 }) {
+  const { bind, node } = useMenu(menu);
   const status =
     decision.status === "withdrawn"
       ? "Withdrawn"
@@ -29,16 +30,19 @@ export function DecisionRow({
             ? "Waiting · blocking"
             : "Waiting";
   return (
-    <PersonRow
-      id={decision.id}
-      name={decision.question}
-      status={`${agentName(decision.from_agent)} · ${status} · ${relativeTime(decision.created_at)}`}
-      icon={decision.priority === "blocking" ? AlertTriangle : undefined}
-      problem={decision.priority === "blocking" && decision.status === "pending"}
-      dot={decision.status === "pending"}
-      selected={selected}
-      onClick={onOpen}
-      menu={menu}
-    />
+    <>
+      <PersonRow
+        {...bind}
+        id={decision.id}
+        name={decision.question}
+        status={`${agentName(decision.from_agent)} · ${status} · ${relativeTime(decision.created_at)}`}
+        icon={decision.priority === "blocking" ? AlertTriangle : undefined}
+        problem={decision.priority === "blocking" && decision.status === "pending"}
+        dot={decision.status === "pending"}
+        selected={selected}
+        onClick={onOpen}
+      />
+      {node}
+    </>
   );
 }

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Check, X } from "lucide-react";
-import { Button, Textarea } from "@/components/ui";
+import { Textarea } from "@/components/ui";
 import { PillButton } from "@/components/look";
 import { PairingRights } from "@/components/DeviceRights";
 import type { Decision, DecisionOption } from "./types";
