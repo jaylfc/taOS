@@ -17,7 +17,14 @@ from tinyagentos.cluster.gpu_devices import (
     resolve_resource,
     vram_refusal,
 )
-from tinyagentos.cluster.lease_swap import make_room_for_lease
+from tinyagentos.cluster.lease_swap import (
+    ClaimLease,
+    give_back_claim,
+    make_room_for_lease,
+    renew_claim_hold,
+    store_granted_lease,
+    take_and_give_back,
+)
 from tinyagentos.cluster.worker_protocol import (
     RESOURCE_CLASS_RE,
     GpuLease,
@@ -83,6 +90,7 @@ class ClusterManager:
     ):
         self._workers: dict[str, WorkerInfo] = {}
         self._leases: dict[str, GpuLease] = {}
+        self._claim_leases: dict[str, ClaimLease] = {}  # engine holds, internal only (tsk-nu7htk)
         self.update_holds: set[str] = set()   # no new work, whatever they report (cluster_update)
         # Serializes all lease-table mutations (claim/release/renew/expiry
         # sweep) so a claim's find-existing -> check-VRAM -> store sequence
@@ -215,7 +223,7 @@ class ClusterManager:
                                 and parsed[0] == worker.name
                             ]
                             for lid in offline_lids:
-                                self._leases.pop(lid, None)
+                                take_and_give_back(self, lid)
                                 logger.debug("Lease %s released — worker %s fenced", lid, worker.name)
                         # Cancel any running GPU arbiter tasks for the
                         # released leases (taOS cross-cutting wiring).
@@ -263,7 +271,7 @@ class ClusterManager:
                                 and parsed[0] == worker.name
                             ]
                             for lid in offline_lids:
-                                self._leases.pop(lid, None)
+                                take_and_give_back(self, lid)
                                 logger.debug("Lease %s released — worker %s went offline", lid, worker.name)
                         # Cancel any running GPU arbiter tasks for the
                         # released leases (taOS #890 C2 — cross-cutting wiring).
@@ -320,7 +328,7 @@ class ClusterManager:
                                     and parsed[0] == worker.name
                                 ]
                                 for lid in update_lids:
-                                    self._leases.pop(lid, None)
+                                    take_and_give_back(self, lid)
                             # Cancel any running GPU arbiter tasks for the
                             # released leases (taOS cross-cutting wiring).
                             if update_lids and self._gpu_arbiter is not None:
@@ -782,7 +790,7 @@ class ClusterManager:
                 and parsed[0] == name
             ]
             for lid in lids:
-                self._leases.pop(lid, None)
+                take_and_give_back(self, lid)
                 logger.debug(
                     "Lease %s released — worker '%s' unregistered",
                     lid, name,
@@ -926,7 +934,7 @@ class ClusterManager:
         makes room by unloading an idle engine (``cluster/lease_swap.py``).
         """
         resource_id = self.resolve_resource_id(resource_id, required_vram_mb)
-        swap_engine, need_swap = None, False
+        record, card_lock, need_swap = None, None, False
         async with self._lease_lock:
             # Resolve the worker and re-check its status inside the lock: the
             # monitor loop marks workers offline and sweeps their leases under
@@ -954,37 +962,25 @@ class ClusterManager:
                 need_swap = True
 
         if need_swap:  # make room on the controller's own card (cluster/lease_swap.py)
-            swap_engine = await make_room_for_lease(self, worker, resource_id,
-                                                     required_vram_mb, self._active_worker_leases(worker.name))
-            if swap_engine is None:
+            record, card_lock = await make_room_for_lease(self, worker, resource_id,
+                                                          required_vram_mb, ttl_seconds)
+            if record is None:
                 logger.debug("claim_lease: %s refused: %s", caller, refusal)
                 return None
             device = self.gpu_device(resource_id)
 
         async with self._lease_lock:
-            if self.find_existing_lease(resource_id) is not None:  # re-check after the swap (limit 2)
+            # The final section (review point 4) repeats _worker_for_resource for
+            # BOTH paths; the swap grant is stored while the card lock is held
+            # (review point 3) and released after the store.
+            lease, _ = store_granted_lease(self, resource_id, record, ttl_seconds,
+                                           required_vram_mb, caller, claim_channel, device)
+            if card_lock is not None:
+                card_lock.release()
+            if lease is None:
+                if record is not None:  # refused after the unload was sent: give it back
+                    give_back_claim(self, record)
                 return None
-            now = time.time()
-            worker_lease_count = sum(
-                1 for lid, lease in self._leases.items()
-                if (parsed := self._parse_resource_id(lease.resource_id))
-                and parsed[0] == worker.name and lease.expires_at > now)
-            if worker_lease_count >= self._max_leases_per_worker:
-                logger.debug("claim_lease: worker %s has reached max leases (%d), rejecting new claim",
-                             worker.name, self._max_leases_per_worker)
-                return None
-            lease_id = f"l_{secrets.token_hex(16)}"
-            self._lease_seq += 1
-            epoch = f"{self._generation}.{self._lease_seq}"
-            lease = GpuLease(
-                lease_id=lease_id, resource_id=resource_id, caller=caller,
-                expires_at=time.time() + ttl_seconds, required_vram_mb=required_vram_mb,
-                granted_at=time.time(), claim_channel=claim_channel, epoch=epoch,
-                device=device, swap_engine=swap_engine,
-            )
-            self._leases[lease_id] = lease
-            logger.info("Lease claimed: %s on %s by %r (ttl=%.0fs, vram=%d MiB)",
-                        lease_id, resource_id, caller, ttl_seconds, required_vram_mb)
             return lease
 
     async def release_lease_result(self, lease_id: str, epoch: str | None = None) -> tuple[bool, str]:
@@ -1002,7 +998,7 @@ class ClusterManager:
                     return False, ""
                 if epoch is None:
                     logger.debug("lease %s: unfenced release accepted (epoch=None)", lease_id)
-                self._leases.pop(lease_id, None)
+                take_and_give_back(self, lease_id)  # record popped + engine given back (review point 2)
                 logger.info("Lease released: %s on %s", lease_id, lease.resource_id)
                 return True, lease.epoch
         return True, ""  # idempotent
@@ -1045,10 +1041,13 @@ class ClusterManager:
                 logger.debug("lease %s: unfenced renew accepted (epoch=None)", lease_id)
             now = time.time()
             if lease.expires_at <= now:
-                self._leases.pop(lease_id, None)
+                take_and_give_back(self, lease_id)  # an expiry gives the engine back (review point 2)
                 return None, None
             previous_expiry = lease.expires_at
             lease.expires_at = now + ttl_seconds
+            # Review point 1: the hold is renewed with the same holder, outside
+            # the lock (a bounded background task; its end of hold is the fallback).
+            renew_claim_hold(self, self._claim_leases.get(lease_id), ttl_seconds)
             return lease, previous_expiry
 
     async def restore_lease_expiry(
@@ -1093,6 +1092,7 @@ class ClusterManager:
         ]
         for lid in expired:
             lease = self._leases.pop(lid)
+            take_and_give_back(self, lid)  # record popped + engine given back (review point 2)
             logger.debug("Lease expired: %s on %s", lid, lease.resource_id)
 
     # ── taOS #890: graceful worker drain for auto-update ───────────────
@@ -1135,7 +1135,7 @@ class ClusterManager:
                     and parsed[0] == name
                 ]
                 for lid in lids:
-                    self._leases.pop(lid, None)
+                    take_and_give_back(self, lid)
                     released += 1
                 self._mark_worker_offline(worker)
             logger.info("Worker '%s' drain: force-released %d leases", name, released)

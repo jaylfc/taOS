@@ -811,14 +811,21 @@ memory is held by an IDLE resident engine taOS can unload (an `exclusive` or
 adapter's own unload under a claim-scoped holder, measures the card's free memory
 again, and only then grants the lease - so a holder never has to under-report VRAM
 to get one. The lease names the engine it unloaded in `swap_engine` and the card it
-resolved to in `device`. The claim never reloads the engine; its next user asks for
-it. An engine held by a job or anybody else is never touched (the claim is refused
-with the reason); a card held by another lease is refused; an unload that runs out
-of time refuses and leaves no lease behind. Only the controller's own card can have
-room made: a card on another machine keeps the plain VRAM refusal, because the
-controller cannot unload a remote engine or measure a remote card between
-heartbeats. The cluster lease this uses is `/api/cluster/leases/claim` (the
-`/api/a2a/gpu/claim` endpoint above takes the same path for a bus claim).
+resolved to in `device`. The hold the unload takes is sized to the lease (ttl plus
+a margin) and every renewal renews it under the same holder, so the engine cannot
+reload into a card a lease still holds; the holder and the adapter name are kept
+on the lease internally, never in a response. The claim that took the engine gives
+it back - after a release, an expiry or a forced release, and on any refusal that
+comes after the unload was sent - by loading it again under its own holder, and a
+give-back that fails falls back to the engine's own end of hold. An engine held by
+a job, or reported held with no holder name, is never touched (the claim is
+refused with the reason); a card held by another lease is refused; an unload that
+runs out of time refuses, leaves no lease behind and gives the engine back. Only
+the controller's own card can have room made: a card on another machine keeps the
+plain VRAM refusal, because the controller cannot unload a remote engine or measure
+a remote card between heartbeats. The cluster lease this uses is
+`/api/cluster/leases/claim` (the `/api/a2a/gpu/claim` endpoint above takes the
+same path for a bus claim).
 
 Rules that matter when you use it:
 
