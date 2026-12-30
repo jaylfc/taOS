@@ -60,7 +60,7 @@ export function TerminalPicker({ recent, query, onQuery, onLocal, onSsh, onRemov
         {recent.length > 0 && (
           <>
             <h3 className="m-0 mt-2 px-1 text-[13px] font-semibold text-shell-text/70">Recent SSH connections</h3>
-            {recent.length > 4 && <SearchField value={query} onChange={onQuery} label="Search recent connections" placeholder="Search" />}
+            {(recent.length > 4 || query !== "") && <SearchField value={query} onChange={onQuery} label="Search recent connections" placeholder="Search" />}
             {shown.length === 0
               ? <p className="m-0 px-1 text-sm text-shell-text/70">No recent connection matches.</p>
               : (

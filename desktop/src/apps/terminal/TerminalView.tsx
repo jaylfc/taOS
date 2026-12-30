@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Dialog, PillButton } from "@/components/look";
 import { hostLabel, type Target } from "./types";
 import { useTerminalSession, type TerminalStatus } from "./useTerminalSession";
@@ -15,6 +15,8 @@ export function TerminalView({ target, onClose, onAgain }: {
   const [asking, setAsking] = useState(false);
   const status = useTerminalSession(box, target);
   const over = status === "ended" || status === "refused";
+  // the question was about this connection, not about the next one
+  useEffect(() => { if (over) setAsking(false); }, [over]);
   const name = target.mode === "ssh" ? hostLabel(target) : target.mode === "local" ? "Local shell" : "Shortcut";
   const words = status === "connecting" && target.mode === "shortcut" ? "Connecting to shortcut..."
     : status !== "refused" ? WORDS[status]

@@ -92,6 +92,27 @@ describe("Terminal", () => {
     expect(JSON.parse(localStorage.getItem(KEY)!)).toHaveLength(4);
   });
 
+  it("keeps the search while it filters, also when few computers are left", () => {
+    localStorage.setItem(KEY, JSON.stringify(HOSTS));
+    render(<TerminalApp />);
+    type("Search recent connections", "two");
+    fireEvent.contextMenu(screen.getByRole("button", { name: /two.example/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove from recent" }));
+    expect(screen.queryByRole("button", { name: /one.example/ })).toBeNull();
+    type("Search recent connections", "");
+    expect(screen.getAllByRole("button", { name: /^Connect to/ })).toHaveLength(4);
+  });
+
+  it("does not ask about the old connection on a new one", () => {
+    const ws = local();
+    ws.open();
+    press("Disconnect");
+    ws.end();
+    press("Connect again");
+    latest().open();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("fills the form from a recent computer, and goes back", () => {
     localStorage.setItem(KEY, JSON.stringify(HOSTS.slice(1, 2)));
     render(<TerminalApp />);
