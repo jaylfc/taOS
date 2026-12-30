@@ -476,10 +476,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     task_router = TaskRouter(cluster_manager, http_client)
     cap_checker = CapabilityChecker(hardware_profile, cluster_manager)
     cluster_manager._capabilities = cap_checker  # wire after creation (circular dep)
-    # tsk-nu7htk r5: the claim makes room on the controller's own card. It needs
-    # the broker (adapters + the live card probe); built on first use, as the
-    # queue routes do. `app` is assigned later in this scope; the closure reads
-    # it at call time.
+    # A claim makes room on the controller's own card through the broker, built on
+    # first use as the queue routes do; the closure reads `app` at call time.
     from tinyagentos.gpu_broker.service import get_broker as _get_broker
     cluster_manager._broker_provider = lambda: _get_broker(app)
     # taOSusb Bluetooth pairing (S1) -- the controller side of
