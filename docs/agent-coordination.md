@@ -1553,8 +1553,9 @@ hand must never notify the owner. Several claims, or several closes, on one proj
 within a minute collapse into one entry ("2 tasks closed in <project>"). A claim and a
 close on one project in the same minute make two entries. The rows go only
 to the project's audience -- the owner and each admin -- never a broadcast;
-every audience member gets their own row, and the configured webhooks get one
-post per event for every actor, mute or not. The one exception is a GitHub sync: the
+every audience member who has not muted the event gets their own row (while it is
+muted, a row that is there already does not count up either), and the configured
+webhooks get one post per event for every actor, mute or not. The one exception is a GitHub sync: the
 tasks it closes or claims send neither rows nor webhooks.
 
 Notifications about one person's agent or permission carry that person's

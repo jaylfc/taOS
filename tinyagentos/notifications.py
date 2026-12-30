@@ -13,7 +13,7 @@ from tinyagentos.notification_delivery import (
     initial_delivery_decision,
     refresh_delivery_decision,
 )
-from tinyagentos.notification_updates import is_newer_here, take_newer_copy
+from tinyagentos.notification_updates import state_is_outdated, take_newer_copy
 from tinyagentos.webhook_notifier import post_webhook_once
 
 # Canonical notification level vocabulary — single source of truth.
@@ -930,7 +930,7 @@ class NotificationStore(BaseStore):
             if found is not None:
                 target_id = int(found[0])
 
-        if target_id is None or await is_newer_here(self, target_id, rev):
+        if target_id is None or await state_is_outdated(self, target_id, state, rev):
             return state, 0
 
         effective_state = state

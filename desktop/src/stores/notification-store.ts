@@ -75,7 +75,15 @@ export function isPinned(n: Notification): boolean {
 // write lands, GET /api/notifications no longer returns the row. This Set is an
 // optimistic guard covering the window between the POST and the next poll, so a
 // just-archived item is not briefly re-shown as active.
-const dismissedServerIds = new Set<string>();
+// It holds the version that was dismissed: a grouped row that counted up since
+// then is news and shows again.
+const dismissedServerIds = new Map<string, number>();
+
+/** The version of a grouped row, 0 for a row that never changes. */
+function revOf(n: Notification | undefined): number {
+  const rev = (n?.data as { rev?: unknown } | undefined)?.rev;
+  return typeof rev === "number" ? rev : 0;
+}
 
 // Pairing requests that are over: a fetch that left before one ended must not
 // bring its entry back.
@@ -109,17 +117,14 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
       for (const n of s.notifications) {
         if (n.id.startsWith("srv-")) {
           if (n.read) priorRead.set(n.id, true);
-          const rev = (n.data as { rev?: unknown } | undefined)?.rev;
-          if (typeof rev === "number") priorRev.set(n.id, rev);
+          priorRev.set(n.id, revOf(n));
         }
       }
       const merged = items
-        .filter((n) => !dismissedServerIds.has(n.id) && !finishedPairRefs.has(n.data?.pair_ref))
+        .filter((n) => revOf(n) > (dismissedServerIds.get(n.id) ?? -1) && !finishedPairRefs.has(n.data?.pair_ref))
         .map((n) => {
           if (!priorRead.get(n.id)) return n;
-          const prev = priorRev.get(n.id);
-          const next = (n.data as { rev?: unknown } | undefined)?.rev;
-          if (prev !== undefined && typeof next === "number" && next > prev) return n;
+          if (revOf(n) > (priorRev.get(n.id) ?? 0)) return n;
           // Same, older or unknown revision: preserve optimistic local read across stale polls.
           return { ...n, read: true };
         });
@@ -179,7 +184,7 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
             return { ...n, read: true };
           }
           if (n.id.startsWith("srv-") && !n.transient) {
-            dismissedServerIds.add(n.id);
+            dismissedServerIds.set(n.id, revOf(n));
             void archiveServerNotification(id);
           }
           return { ...n, archived: true };
@@ -195,7 +200,7 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
     // reads and archives it: it leaves the active Inbox and lands in History
     // rather than being marked read in place or silently removed (#62).
     if (id.startsWith("srv-")) {
-      dismissedServerIds.add(id);
+      dismissedServerIds.set(id, revOf(get().notifications.find((n) => n.id === id)));
       void archiveServerNotification(id);
     }
     set((s) => ({
@@ -214,7 +219,7 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
             return n;
           }
           if (!n.transient) {
-            dismissedServerIds.add(n.id);
+            dismissedServerIds.set(n.id, revOf(n));
             void archiveServerNotification(n.id);
           }
           return { ...n, archived: true };

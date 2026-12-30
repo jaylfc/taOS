@@ -295,6 +295,32 @@ async def test_only_a_newer_version_changes_a_mirrored_copy(wired):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("state", ["read", "dismissed"])
+async def test_read_before_the_words_of_that_version_arrive(wired, state):
+    _store, notif = wired
+
+    async def receive(rev):
+        return await notif.add_mirrored(
+            origin_did="peer-1", origin_id="7", title="Task claimed", message=f"{rev} tasks claimed",
+            source="task.claimed", data={"rev": rev}, user_id="user-owner",
+        )
+
+    copy = await receive(1)
+    await notif.apply_mirrored_state(
+        origin_did="peer-1", origin_id="7", state=state, rev=3, user_id="user-owner", local_did="me",
+    )
+    for rev in (2, 3):
+        await receive(rev)
+        row = await notif.get(copy)
+        assert (row["message"], row["read"]) == (f"{rev} tasks claimed", True)
+        shown = [r["id"] for r in await notif.list(user_id="user-owner")]
+        assert (copy in shown) is (state == "read")
+    await receive(4)  # not seen by anybody yet
+    assert (await notif.get(copy))["read"] is False
+    assert copy in [r["id"] for r in await notif.list(user_id="user-owner")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["read", "dismissed"])
 async def test_what_was_read_elsewhere_counts_only_for_that_version(wired, state):
     _store, notif = wired
     row_id = await notif.add(title="Task claimed", message="2 tasks", source="task.claimed", data={"rev": 2}, user_id="user-owner")

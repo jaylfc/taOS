@@ -72,6 +72,20 @@ describe("mergeServerNotifications", () => {
     expect(useNotificationStore.getState().notifications[0].read).toBe(true);
   });
 
+  it.each(["dismiss", "archiveRead", "clearAll"] as const)("shows a newer version of a row put away with %s", (way) => {
+    const store = useNotificationStore.getState();
+    const id = { dismiss: 9101, archiveRead: 9102, clearAll: 9103 }[way]; // put-away ids outlive a test
+    const row = (rev: number) => ({ ...srv(id, 100), data: { rev } });
+    const shown = () => useNotificationStore.getState().notifications.filter((n) => !n.archived);
+    store.mergeServerNotifications([row(1)]);
+    store[way](`srv-${id}`);
+    store.mergeServerNotifications([row(1)]);
+    expect(shown()).toEqual([]);
+    store.mergeServerNotifications([row(2)]);
+    expect(shown()).toEqual([expect.objectContaining({ id: `srv-${id}`, read: false })]);
+    expect(useNotificationStore.getState().notifications).toHaveLength(1);
+  });
+
   it("keeps local read when revision is unchanged", () => {
     const store = useNotificationStore.getState();
     store.mergeServerNotifications([{ ...srv(1, 100, false), data: { rev: 2 } }]);
