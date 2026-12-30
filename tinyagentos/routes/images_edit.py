@@ -8,9 +8,8 @@ capability, with a fast|quality tier preference over backend type.
 
 Backends:
   ``image-edit`` — the taOS image-edit service (services/image-edit, #4491):
-                  LaMa erase on ONNX Runtime. The fast/CPU tier's preferred
-                  backend since part 2; erase only until part 3 adds the
-                  remove-bg and upscale endpoints.
+                  LaMa erase and U2-Net background removal on ONNX Runtime;
+                  the fast/CPU tier's preferred backend since part 2.
   ``iopaint``   — LaMa erase/inpaint, rembg RemoveBG plugin, RealESRGAN upscale
                   (https://github.com/Sanster/IOPaint). The fast/CPU/NPU tier.
   ``flux-fill`` — FLUX.1-Fill inpaint/outpaint behind an A1111-style server.
@@ -51,17 +50,18 @@ router = APIRouter()
 # quality prefers the GPU diffusion tier (flux-fill), then the maintained
 # image-edit service, then iopaint; fast prefers image-edit (CPU, the LaMa
 # eraser), then iopaint, then flux-fill. An install with only iopaint resolves
-# exactly as it did before image-edit existed. Background-removal / upscale
-# are iopaint-only capabilities until part 3 of #4491, so both tiers resolve
-# to iopaint there.
+# exactly as it did before image-edit existed. Since part 3 of #4491,
+# background-removal prefers image-edit on both tiers (the catalog names
+# that capability only when the service's weights are on disk); upscale
+# stays iopaint-only until later in part 3.
 _TIER_PREFERENCE: dict[str, dict[str, list[str]]] = {
     "image-editing": {
         "quality": ["flux-fill", "image-edit", "iopaint"],
         "fast": ["image-edit", "iopaint", "flux-fill"],
     },
     "background-removal": {
-        "quality": ["iopaint"],
-        "fast": ["iopaint"],
+        "quality": ["image-edit", "iopaint"],
+        "fast": ["image-edit", "iopaint"],
     },
     "upscale": {
         "quality": ["iopaint"],
@@ -464,20 +464,22 @@ async def edit_image(request: Request, body: EditRequest):
 
 @router.post("/api/images/remove-bg")
 async def remove_background(request: Request, body: RemoveBgRequest):
-    """Remove the background of an image via the rembg (RemoveBG) plugin."""
+    """Remove an image's background via image-edit (U2-Net) or IOPaint."""
     source = _resolve_source(request, body.image_ref)
     if source is None:
         return JSONResponse({"error": f"Image '{body.image_ref}' not found"}, status_code=404)
 
     backend = _get_edit_backend(request, "background-removal", "fast")
     if backend is None:
-        return JSONResponse(_NO_BACKEND_IOPAINT, status_code=503)
+        return JSONResponse(_NO_BACKEND, status_code=503)
     url, _backend_type, _name = backend
 
     image_b64 = base64.b64encode(source.read_bytes()).decode()
-    client = IOPaintClient(url)
     try:
-        result_bytes = await client.run_plugin("RemoveBG", image_b64)
+        if _backend_type == "image-edit":
+            result_bytes = await ImageEditClient(url).remove_background(image_b64)
+        else:
+            result_bytes = await IOPaintClient(url).run_plugin("RemoveBG", image_b64)
         return _save_result(
             request, result_bytes, source_ref=body.image_ref, op="removebg",
             backend_type=_backend_type,
