@@ -210,6 +210,8 @@ def seconds_left(manager, lease_id: str, epoch: str | None = None) -> float:
 
 def renewal_refusal(manager, lease_id: str, epoch: str | None = None) -> dict | None:
     """What to tell a caller whose renewal was refused while the lease lives on, else None."""
+    if lease_id not in (getattr(manager, "_claim_leases", None) or {}):
+        return None   # no engine made room for this lease, so none can have refused
     left = seconds_left(manager, lease_id, epoch)
     if left <= 0:
         return None
