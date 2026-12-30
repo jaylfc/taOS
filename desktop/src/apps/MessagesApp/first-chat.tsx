@@ -39,12 +39,14 @@ interface ChannelLike {
   id: string;
   type: string;
   members?: string[];
+  settings?: { archived?: boolean };
 }
 
 export function findAgentDm<C extends ChannelLike>(channels: C[], agent: string): C | undefined {
   return channels.find(
     (c) =>
       c.type === "dm" &&
+      !c.settings?.archived && // read only
       (c.members ?? []).length === 2 &&
       (c.members ?? []).includes("user") &&
       (c.members ?? []).includes(agent),

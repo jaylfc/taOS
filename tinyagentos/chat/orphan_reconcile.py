@@ -141,7 +141,7 @@ async def archive_orphan_channel(chat_channels, channel: dict, agent_id: str) ->
 
 
 async def reconcile_orphan_dm_channels(
-    config, chat_channels, registry_ids=None
+    config, chat_channels, registry_ids=None, guest_slugs=()
 ) -> list[dict]:
     """Archive agent DM channels whose agent is in no list.
 
@@ -156,6 +156,9 @@ async def reconcile_orphan_dm_channels(
     the agent registry) used to recognise a former agent whose config row is
     gone but whose identity persists.
 
+    ``guest_slugs`` are the outside agents people may chat with now: they are in
+    no agent list, but their chat is in use and stays as it is.
+
     Returns a list of ``{"channel_id", "slug", "archived_agent_id"}`` for the
     channels archived on this pass (empty when nothing to do). Idempotent:
     once archived, a channel no longer appears in the non-archived listing, so
@@ -163,7 +166,7 @@ async def reconcile_orphan_dm_channels(
     """
     live = _live_agent_slugs(config)
     archived = _archived_agent_slugs(config)
-    backed = live | archived
+    backed = live | archived | set(guest_slugs)
     # Slugs known to be agents (so a plain-slug former agent like the live-Pi
     # orphans is classified as an agent DM, not a human DM). Registry slugs and
     # backed slugs together; canonical-id-shaped members are matched by regex.

@@ -79,7 +79,7 @@ describe("AgentsApp mobile layout (390px viewport)", () => {
     Object.defineProperty(window, "innerWidth", { writable: true, configurable: true, value: 390 });
 
     global.fetch = vi.fn().mockImplementation((url: string) => {
-      if (url === "/api/agents") {
+      if (url === "/api/agents?include_guests=1") {
         return Promise.resolve({
           ok: true,
           headers: { get: () => "application/json" },

@@ -22,7 +22,7 @@ export function serve(
 ) {
   const mock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
     if (init?.method && init.method !== "GET") return write();
-    if (url === "/api/agents") return json(agents);
+    if (url === "/api/agents?include_guests=1") return json(agents);
     if (url === "/api/agents/archived") return json(archived);
     if (url === "/auth/status") return json({ user: { is_admin: admin, id: "u1" } });
     if (url.startsWith("/api/agents/containers")) return json([]);
