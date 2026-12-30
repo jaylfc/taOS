@@ -60,6 +60,7 @@ Security release cut from beta.64.
 - No configuration change is needed. The controller restart done by the update is enough; Store apps move to their new address at that start.
 - Members who installed apps, or used the taOS Agent or the AI helpers in the studio apps, now need the administrator.
 - Consider replacing the taOS Agent's model key and any provider keys, especially on installs with more than one person.
+- The maintenance step that lets the memory service open its files no longer fails with "Operation not permitted" when that service runs under the installing person's account. It failed on fresh installs, was rolled back safely, and was tried again every time taOS asked for maintenance. Run the installer once more to get the repaired service file; a failed step is then repeated by itself.
 
 ### Known limitations
 
