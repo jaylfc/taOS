@@ -16,7 +16,7 @@ import pytest
 
 from helpers.gpu_queue_fakes import GPU0, World, install
 from helpers.gpu_placement_helpers import FAST, Posted, two_card_probe
-from tinyagentos.cluster.gpu_devices import apply_device_report, device_views, find_device
+from tinyagentos.cluster.gpu_devices import apply_device_report
 from tinyagentos.cluster.manager import ClusterManager
 from tinyagentos.cluster.worker_protocol import WorkerInfo
 from tinyagentos.gpu_broker.adapters import ComfyUIAdapter, StrataCtlAdapter

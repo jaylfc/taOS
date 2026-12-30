@@ -14,7 +14,6 @@ new module rather than growing a baselined file.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
 logger = logging.getLogger(__name__)

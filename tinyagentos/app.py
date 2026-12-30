@@ -1319,37 +1319,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         except Exception:
             logger.exception("framework model reconciler failed to start")
         await cluster_manager.start()
-        # Enroll this controller as the 'local' cluster worker so route-layer
-        # code (get_local_worker) picks up the in-memory signing key.
-        from dataclasses import asdict as _asdict
-
-        from tinyagentos.cluster.local_worker import enroll_local_worker
-        from tinyagentos.cluster.worker_registry import set_active_manager
-        _bind_port = controller_port
-        # Give the local worker the controller's own hardware + backends so the
-        # Cluster view shows the host's real CPU/RAM/NPU and loaded backends.
-        _local_hw = _asdict(hardware_profile) if hardware_profile is not None else {}
-        await enroll_local_worker(
-            cluster_manager,
-            bind_port=_bind_port,
-            hardware=_local_hw,
-            backends=list(config.backends or []),
-        )
-        set_active_manager(cluster_manager)
-        # Self-heartbeat the local worker so it stays online + refreshes its
-        # backends/loaded-models like a real worker (it never gets heartbeats
-        # from elsewhere — it IS the controller). Source backends from the LIVE
-        # catalog (which probes for loaded models), not config.backends (static,
-        # no model data). The lambda is evaluated each tick so it self-heals
-        # once the catalog has completed its first probe.
-        from tinyagentos.cluster.local_worker import local_heartbeat_loop
-        app.state.local_heartbeat_task = asyncio.create_task(
-            local_heartbeat_loop(
-                cluster_manager,
-                config,
-                backends_provider=lambda: [e.to_dict() for e in backend_catalog.backends()],
-            ),
-            name="local-heartbeat",
+        # Enroll this controller as the 'local' cluster worker and keep it online.
+        from tinyagentos.cluster.local_worker import start_local_worker
+        app.state.local_heartbeat_task = await start_local_worker(
+            cluster_manager, config, hardware_profile, backend_catalog, controller_port,
         )
         # After the first probe, mark auto-managed backends that are not
         # currently reachable as "stopped" so the scheduler knows to start
