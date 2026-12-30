@@ -3,7 +3,7 @@ import { fetchLatestFrameworks, LatestVersion } from "@/lib/framework-api";
 import { fetchTaosAgentConfig } from "@/lib/taos-agent-api";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
 import { useOsEvents } from "@/hooks/use-os-events";
-import { type Agent, type DiskState, type ArchivedAgent } from "./types";
+import { type Agent, type DiskState, type ArchivedAgent, type GuestAgent } from "./types";
 import { fetchLiveContainerStates, applyLiveState } from "./live-state";
 
 /**
@@ -23,6 +23,7 @@ const AGENT_EVENT_KINDS = [
 
 export function useAgentsData() {
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [guests, setGuests] = useState<GuestAgent[]>([]);
   const [archived, setArchived] = useState<ArchivedAgent[]>([]);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -38,45 +39,62 @@ export function useAgentsData() {
 
   const fetchAgents = useCallback(async () => {
     try {
-      const [res, live] = await Promise.all([
-        fetch("/api/agents"),
+      const read = async (url: string): Promise<unknown[] | null> => {
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        const ct = res.headers.get("content-type") ?? "";
+        if (!ct.includes("application/json")) return null;
+        const data = await res.json();
+        return Array.isArray(data) ? data : null;
+      };
+      const [withGuests, live] = await Promise.all([
+        read("/api/agents?include_guests=1"),
         fetchLiveContainerStates(),
       ]);
-      if (res.ok) {
-        const ct = res.headers.get("content-type") ?? "";
-        if (ct.includes("application/json")) {
-          const data = await res.json();
-          if (Array.isArray(data)) {
-            setAgents(
-              data.map((a: Record<string, unknown>) => ({
-                name: String(a.name ?? "unknown"),
-                display_name: a.display_name ? String(a.display_name) : undefined,
-                host: String(a.host ?? "localhost"),
-                device_id: a.device_id as string | null | undefined,
-                device_name: a.device_name as string | null | undefined,
-                is_controller: a.is_controller as boolean | null | undefined,
-                color: String(a.color ?? "#3b82f6"),
-                emoji: a.emoji ? String(a.emoji) : undefined,
-                status: String(a.status ?? "stopped") as Agent["status"],
-                vectors: typeof a.vectors === "number" ? a.vectors : undefined,
-                framework: a.framework ? String(a.framework) : undefined,
-                model: a.model ? String(a.model) : undefined,
-                paused: Boolean(a.paused),
-                on_worker_failure: (a.on_worker_failure as Agent["on_worker_failure"]) ?? "pause",
-                fallback_models: Array.isArray(a.fallback_models) ? (a.fallback_models as string[]) : [],
-                kv_cache_quant_k: a.kv_cache_quant_k ? String(a.kv_cache_quant_k) : (a.kv_cache_quant ? String(a.kv_cache_quant) : "fp16"),
-                kv_cache_quant_v: a.kv_cache_quant_v ? String(a.kv_cache_quant_v) : (a.kv_cache_quant ? String(a.kv_cache_quant) : "fp16"),
-                kv_cache_quant_boundary_layers: typeof a.kv_cache_quant_boundary_layers === "number" ? a.kv_cache_quant_boundary_layers : 0,
-                framework_version_sha: a.framework_version_sha != null ? String(a.framework_version_sha) : null,
-                migrated_to_v2_personas: Boolean(a.migrated_to_v2_personas),
-                permissions: (a.permissions as Agent["permissions"]) ?? undefined,
-              })).map((agent: Agent) => applyLiveState(agent, live[agent.name]))
-            );
-            setLoading(false);
-            setFailed(false);
-            return;
-          }
-        }
+      const data = withGuests ?? (await read("/api/agents"));
+      if (data) {
+        const rows = data as Record<string, unknown>[];
+        setGuests(
+          rows
+            .filter((a) => a.guest === true)
+            .map((g) => ({
+              name: String(g.name ?? "unknown"),
+              canonical_id: g.canonical_id ? String(g.canonical_id) : undefined,
+              handle: g.handle ? String(g.handle) : undefined,
+              guest: true as const,
+            }))
+        );
+        setAgents(
+          rows
+            .filter((a) => a.guest !== true)
+            .map((a) => ({
+              name: String(a.name ?? "unknown"),
+              display_name: a.display_name ? String(a.display_name) : undefined,
+              host: String(a.host ?? "localhost"),
+              device_id: a.device_id as string | null | undefined,
+              device_name: a.device_name as string | null | undefined,
+              is_controller: a.is_controller as boolean | null | undefined,
+              color: String(a.color ?? "#3b82f6"),
+              emoji: a.emoji ? String(a.emoji) : undefined,
+              status: String(a.status ?? "stopped") as Agent["status"],
+              vectors: typeof a.vectors === "number" ? a.vectors : undefined,
+              framework: a.framework ? String(a.framework) : undefined,
+              model: a.model ? String(a.model) : undefined,
+              paused: Boolean(a.paused),
+              on_worker_failure: (a.on_worker_failure as Agent["on_worker_failure"]) ?? "pause",
+              fallback_models: Array.isArray(a.fallback_models) ? (a.fallback_models as string[]) : [],
+              kv_cache_quant_k: a.kv_cache_quant_k ? String(a.kv_cache_quant_k) : (a.kv_cache_quant ? String(a.kv_cache_quant) : "fp16"),
+              kv_cache_quant_v: a.kv_cache_quant_v ? String(a.kv_cache_quant_v) : (a.kv_cache_quant ? String(a.kv_cache_quant) : "fp16"),
+              kv_cache_quant_boundary_layers: typeof a.kv_cache_quant_boundary_layers === "number" ? a.kv_cache_quant_boundary_layers : 0,
+              framework_version_sha: a.framework_version_sha != null ? String(a.framework_version_sha) : null,
+              migrated_to_v2_personas: Boolean(a.migrated_to_v2_personas),
+              permissions: (a.permissions as Agent["permissions"]) ?? undefined,
+            }))
+            .map((agent: Agent) => applyLiveState(agent, live[agent.name]))
+        );
+        setLoading(false);
+        setFailed(false);
+        return;
       }
     } catch { /* fall through */ }
     // Unknown is not empty: keep the list from before and say what happened.
@@ -253,7 +271,7 @@ export function useAgentsData() {
 
 
   return {
-    agents, archived, loading, failed, diskStates, latestByFramework, taosModel,
+    agents, guests, archived, loading, failed, diskStates, latestByFramework, taosModel,
     pendingRequestCount, isAdmin, ownsAgent,
     fetchAgents, fetchArchived, fetchDiskStates,
   };

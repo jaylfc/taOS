@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { Bot } from "lucide-react";
+import { Bot, MessageSquare } from "lucide-react";
 import { GroupHeader, PersonRow, PillButton, useMenu } from "@/components/look";
-import { type Agent } from "./types";
+import { type Agent, type GuestAgent } from "./types";
 import { agentName } from "./agent-state";
 import { agentMenu, type AgentActions } from "./agent-menu";
 import { AgentListRow } from "./AgentListRow";
@@ -28,6 +28,7 @@ export function AgentRows({
   onTaos,
   actions,
   busy,
+  onMessageGuest,
 }: {
   data: AgentsData;
   query: string;
@@ -36,12 +37,15 @@ export function AgentRows({
   onTaos: () => void;
   actions: AgentActions;
   busy: Record<string, boolean>;
+  onMessageGuest: (name: string) => void;
 }) {
-  const { agents, diskStates, loading, failed, fetchAgents, taosModel } = data;
+  const { agents, guests, diskStates, loading, failed, fetchAgents, taosModel } = data;
   const [open, setOpen] = useState(true);
+  const [guestsOpen, setGuestsOpen] = useState(true);
   const q = query.trim().toLowerCase();
   const has = (s: string) => !q || s.toLowerCase().includes(q);
   const shown = agents.filter((a) => has(agentName(a)) || has(a.name));
+  const shownGuests = guests.filter((g) => has(g.name));
   const taos = useMenu(() => [{ label: "Open", action: onTaos }]);
   return (
     <>
@@ -102,9 +106,41 @@ export function AgentRows({
           </>
         )
       )}
-      {!loading && q && shown.length === 0 && !has("taOS Agent") && (
+      {!loading && shownGuests.length > 0 && (
+        <>
+          <GroupHeader title="Outside agents" open={guestsOpen} onOpenChange={setGuestsOpen} className="pt-2" />
+          <div role="list" aria-label="Outside agents" className={guestsOpen ? "flex shrink-0 flex-col gap-0.5" : "hidden"}>
+            {shownGuests.map((guest) => (
+              <div role="listitem" key={guest.name}>
+                <GuestListRow guest={guest} onMessage={() => onMessageGuest(guest.name)} />
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      {!loading && q && shown.length === 0 && shownGuests.length === 0 && !has("taOS Agent") && (
         <p className={`m-0 px-2.5 py-3 text-sm ${QUIET_TEXT}`}>No agent has that name.</p>
       )}
     </>
+  );
+}
+
+function GuestListRow({ guest, onMessage }: { guest: GuestAgent; onMessage: () => void }) {
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <PersonRow
+        id={guest.name}
+        name={guest.name}
+        status="Runs outside taOS"
+        color="#64748b"
+        icon={Bot}
+        title={guest.name}
+        onClick={onMessage}
+        className="flex-1"
+      />
+      <PillButton icon={MessageSquare} accessibleName={`Message ${guest.name}`} onClick={onMessage}>
+        Message
+      </PillButton>
+    </div>
   );
 }
