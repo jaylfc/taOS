@@ -188,6 +188,29 @@ private Q_SLOTS:
         QVERIFY2(b.contains(l) && v.adjusted(-0.5, -0.5, 0.5, 0.5).contains(l), qPrintable(said));
         TOUCH_SHEET_PAGE(m_win, "messages", u"switcher-"_s + QString::fromLatin1(QTest::currentDataTag()));
     }
+    // New message offers an agent nobody has written to, and choosing it starts the conversation
+    void new_message_starts_a_chat_with_an_agent()
+    {
+        open({{u"seed"_s, true}, {u"lonely_agent"_s, u"gamma"_s}});
+        QTRY_VERIFY(!m_engine->searchPeople(u"gamma"_s).isEmpty());
+        QMetaObject::invokeMethod(named(u"sideAction"_s), "clicked");
+        QQuickItem *field = nullptr;
+        QTRY_VERIFY((field = named(u"switcherField"_s)));
+        field->setProperty("text", u"gamma"_s);
+        TOUCH_SHEET_PAGE(m_win, "messages", u"new-message-agent"_s);
+        QMetaObject::invokeMethod(named(u"switcher"_s), "pick");
+        QTRY_COMPARE(m_engine->selectedName(), u"Gamma"_s);
+        QTRY_VERIFY(named(u"composerInput"_s));
+    }
+    void an_agent_that_cannot_chat_is_said_on_screen()
+    {
+        open();
+        m_engine->openAgent(u"nobody"_s);
+        QQuickItem *said = nullptr;
+        QTRY_VERIFY((said = named(u"openError"_s)));
+        QCOMPARE(said->property("text").toString(), u"nobody cannot chat in taOS yet."_s);
+        TOUCH_PAGE(m_win, "messages", u"agent-cannot-chat"_s);
+    }
     void empty()
     {
         open({{u"empty"_s, true}});

@@ -109,7 +109,7 @@ Transport facts the engine is built on:
 | Attachments: upload `POST /api/chat/upload`, from path `POST /api/chat/attachments/from-path`, send with `attachments[]`, max 10 | later | `lib/chat-attachments-api.ts:22,40`, `chat.py:385-407`, `index.tsx:1818-1850` |
 | Attachment display (gallery, lightbox) | later | `AttachmentGallery.tsx`, `AttachmentLightbox.tsx` |
 | Suggested prompts (first chat) | later | `first-chat.tsx:111-126` |
-| First-chat flow: wait for the new agent DM to appear (`GET /api/agents/{a}/deploy-status`), open it once | later (`--agent <name>` opens an existing DM in the first cut) | `first-chat.tsx:25-110`, `index.tsx:1041` |
+| First-chat flow: wait for the new agent DM to appear (`GET /api/agents/{a}/deploy-status`), open it once | done for `--agent <name>` and New message: opens the agent's DM or starts the first one; waiting on `deploy-status` is later | `first-chat.tsx:25-110`, `index.tsx:1041` |
 | Prefill from admin prompt (`taos:open-messages` event with `prefillPromptName`) | later | `index.tsx:1551-1580`, `GET /api/admin-prompts/{name}` |
 | Cross-app open: `taos:open-messages {channelId}` | first cut (`--channel <id>`, `--agent <name>`, second launch switches) | `index.tsx:1551-1592` |
 | Browser notifications for background channels | n/a (the shell owns desktop notifications; the controller's notification rows already exist) | `chat/useChatNotifications.ts` |

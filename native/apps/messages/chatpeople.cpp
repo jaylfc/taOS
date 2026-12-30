@@ -96,8 +96,11 @@ QString ChatEngine::agentDm(const QString &agent) const
         const QJsonObject c = v.toObject();
         if (c.value(u"type"_s).toString() != u"dm"_s)
             continue;
-        if (c.value(u"settings"_s).toObject().value(u"kind"_s).toString() == u"a2a"_s)
+        const QJsonObject settings = c.value(u"settings"_s).toObject();
+        if (settings.value(u"kind"_s).toString() == u"a2a"_s)
             continue;
+        if (settings.value(u"archived"_s).toBool())
+            continue; // read only and not in the list: a new one is started
         QStringList members;
         for (const QJsonValue &m : c.value(u"members"_s).toArray())
             members << m.toString();
@@ -106,6 +109,13 @@ QString ChatEngine::agentDm(const QString &agent) const
             return c.value(u"id"_s).toString();
     }
     return QString();
+}
+
+void ChatEngine::startFailed(const QString &why)
+{
+    setSendError(why);
+    if (m_selected.isEmpty()) // no conversation is open whose composer could say it
+        openFailed(why);
 }
 
 void ChatEngine::startDm(const QString &agent)
@@ -131,14 +141,14 @@ void ChatEngine::startDm(const QString &agent)
         ->then(this, [this](const Taos::Result &r) {
             m_dmBusy = false;
             if (!r.ok()) {
-                setSendError(r.error.userMessage());
+                startFailed(r.error.userMessage());
                 return;
             }
             const QJsonObject row = r.value.toObject();
             const QString id = row.value(u"id"_s).toString();
             if (id.isEmpty()) {
                 const QString why = row.value(u"detail"_s).toString(row.value(u"error"_s).toString());
-                setSendError(why.isEmpty() ? u"The conversation could not be started."_s : why);
+                startFailed(why.isEmpty() ? u"The conversation could not be started."_s : why);
                 return;
             }
             // The answer is the whole conversation: it counts from now on, also when the

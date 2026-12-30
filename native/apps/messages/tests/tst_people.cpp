@@ -353,6 +353,59 @@ private Q_SLOTS:
         QCOMPARE(channelPosts(), before);
     }
 
+    // the agents island starts "--agent <name>" for agents nobody has written to yet
+    void open_agent_starts_the_first_conversation()
+    {
+        control({{u"lonely_agent"_s, u"gamma"_s}});
+        ChatEngine e;
+        const int before = channelPosts();
+        e.applyArguments({u"--agent"_s, u"gamma"_s}); // before anything is loaded
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return e.selectedName() == u"Gamma"_s; }));
+        QCOMPARE(channelPosts(), before + 1);
+        QVERIFY(e.messagesError().isEmpty());
+        e.openAgent(u"gamma"_s); // pressed again: the same one
+        QTest::qWait(200);
+        QCOMPARE(channelPosts(), before + 1);
+    }
+
+    void open_agent_that_is_not_there_makes_nothing_and_says_so()
+    {
+        ChatEngine e;
+        e.setRunning(true);
+        const int before = channelPosts();
+        e.openAgent(u"nobody"_s);
+        QVERIFY(waitFor([&] { return !e.messagesError().isEmpty(); }));
+        QCOMPARE(e.messagesError(), u"nobody cannot chat in taOS yet."_s);
+        QCOMPARE(e.selectedId(), QString());
+        QCOMPARE(channelPosts(), before);
+    }
+
+    void open_agent_when_the_agents_cannot_be_read_says_so()
+    {
+        m_fake->config({{u"fail"_s, QJsonObject{{u"path"_s, u"/api/agents"_s}, {u"status"_s, 500},
+                                          {u"times"_s, 100}, {u"message"_s, u"busy"_s}}}});
+        ChatEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return e.channelsLoaded(); }));
+        QTest::qWait(200); // the agents have been refused before the wish comes
+        e.openAgent(u"gamma"_s);
+        QVERIFY(waitFor([&] { return e.messagesError().contains(u"busy"_s); }));
+        QCOMPARE(e.selectedId(), QString());
+    }
+
+    void open_agent_does_not_open_an_archived_conversation()
+    {
+        control({{u"archive_channel"_s, u"ch-alpha"_s}});
+        ChatEngine e;
+        const int before = channelPosts();
+        e.applyArguments({u"--agent"_s, u"alpha"_s});
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return !e.selectedId().isEmpty(); }));
+        QVERIFY(e.selectedId() != u"ch-alpha"_s);
+        QCOMPARE(channelPosts(), before + 1);
+    }
+
     void a_refused_start_says_so()
     {
         ChatEngine e;
@@ -363,6 +416,7 @@ private Q_SLOTS:
         e.startDm(u"gamma"_s);
         QVERIFY(waitFor([&] { return !e.sendError().isEmpty(); }));
         QCOMPARE(e.sendError(), u"The controller had a problem: database is locked"_s);
+        QCOMPARE(e.messagesError(), e.sendError()); // no composer is on screen: the list says it
         QCOMPARE(e.selectedId(), QString());
     }
 
