@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 
 from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES
+from tinyagentos.routes.service_proxy_html import rewrite_page
 
 # Bodies up to this size are rewritten; larger ones stream through untouched.
 MAX_REWRITE_BYTES = 8 * 1024 * 1024
@@ -23,24 +24,12 @@ REWRITE_TYPES = ("text/html", "text/css")
 # what lets the controller route an app's leftover root requests back to it.
 APP_REFERRER_POLICY = "same-origin"
 
-_URL_ATTRS = r"href|src|action|formaction|poster|data|background|ping|manifest"
-# name="/path" or name='/path' (not //host) after whitespace, so a JavaScript
-# property assignment such as el.href="/x" is not mistaken for markup.
-_QUOTED_ATTR_RE = re.compile(
-    r"""(?P<lead>[\s"'](?:""" + _URL_ATTRS + r""")[ \t\r\n]*=[ \t\r\n]*)(?P<q>["'])(?P<url>/(?!/)[^"']*)(?P=q)""",
-    re.IGNORECASE,
-)
-_BARE_ATTR_RE = re.compile(
-    r"""(?P<lead>\s(?:""" + _URL_ATTRS + r""")[ \t\r\n]*=[ \t\r\n]*)(?P<url>/(?!/)[^\s"'>]*)""",
-    re.IGNORECASE,
-)
-_SRCSET_RE = re.compile(r"""(?P<lead>\s(?:srcset|imagesrcset)[ \t\r\n]*=[ \t\r\n]*)(?P<q>["'])(?P<val>[^"']*)(?P=q)""",
-                        re.IGNORECASE)
-_META_TAG_RE = re.compile(r"<meta\b[^>]*>", re.IGNORECASE)
-_CONTENT_RE = re.compile(r"""(\bcontent[ \t\r\n]*=[ \t\r\n]*)(["'])([^"']*)\2""", re.IGNORECASE)
+_URL_ATTRS = frozenset(("href", "src", "action", "formaction", "poster", "data", "background", "ping", "manifest"))
 _REFRESH_URL_RE = re.compile(r"(url[ \t]*=[ \t]*['\"]?)(/(?!/)[^'\";]*)", re.IGNORECASE)
-_CSS_URL_RE = re.compile(r"""(url\([ \t\r\n]*)(["']?)(/(?!/)[^"')\s]*)(\2[ \t\r\n]*\))""", re.IGNORECASE)
-_CSS_IMPORT_RE = re.compile(r"""(@import[ \t\r\n]+)(["'])(/(?!/)[^"']*)(\2)""", re.IGNORECASE)
+# Neither pattern looks for a closing quote or bracket: without one, every
+# "url(" of a broken stylesheet would read the rest of the file again.
+_CSS_URL_RE = re.compile(r"""(url\([ \t\r\n]*["']?)(/(?!/)[^"'()\s]*)""", re.IGNORECASE)
+_CSS_IMPORT_RE = re.compile(r"""(@import[ \t\r\n]+["'])(/(?!/)[^"']*)""", re.IGNORECASE)
 
 
 def app_prefix(app_id: str) -> str:
@@ -57,8 +46,8 @@ def prefix_path(url: str, prefix: str) -> str:
 
 
 def rewrite_css(text: str, prefix: str) -> str:
-    text = _CSS_URL_RE.sub(lambda m: m.group(1) + m.group(2) + prefix_path(m.group(3), prefix) + m.group(4), text)
-    return _CSS_IMPORT_RE.sub(lambda m: m.group(1) + m.group(2) + prefix_path(m.group(3), prefix) + m.group(4), text)
+    text = _CSS_URL_RE.sub(lambda m: m.group(1) + prefix_path(m.group(2), prefix), text)
+    return _CSS_IMPORT_RE.sub(lambda m: m.group(1) + prefix_path(m.group(2), prefix), text)
 
 
 def _rewrite_srcset(value: str, prefix: str) -> str:
@@ -71,28 +60,28 @@ def _rewrite_srcset(value: str, prefix: str) -> str:
     return ",".join(parts)
 
 
-def _rewrite_meta(tag: str, prefix: str) -> str:
-    lower = tag.lower()
-    if "referrer" in lower and re.search(r"\bname[ \t]*=[ \t]*[\"']?referrer", lower):
-        return _CONTENT_RE.sub(lambda m: m.group(1) + m.group(2) + APP_REFERRER_POLICY + m.group(2), tag)
-    if "refresh" in lower:
-        return _CONTENT_RE.sub(
-            lambda m: m.group(1) + m.group(2)
-            + _REFRESH_URL_RE.sub(lambda r: r.group(1) + prefix_path(r.group(2), prefix), m.group(3))
-            + m.group(2),
-            tag,
-        )
-    return tag
+def _rewrite_value(attributes: dict[str, str], name: str, value: str, prefix: str) -> str:
+    if name in _URL_ATTRS:
+        return prefix_path(value, prefix)
+    if name in ("srcset", "imagesrcset"):
+        return _rewrite_srcset(value, prefix)
+    if name == "style":
+        return rewrite_css(value, prefix)
+    if name == "content":
+        # Only <meta> has these two: the page's referrer policy and a refresh.
+        if attributes.get("name", "").strip().lower() == "referrer":
+            return APP_REFERRER_POLICY
+        if attributes.get("http-equiv", "").strip().lower() == "refresh":
+            return _REFRESH_URL_RE.sub(lambda m: m.group(1) + prefix_path(m.group(2), prefix), value)
+    return value
 
 
 def rewrite_html(text: str, prefix: str) -> str:
-    text = _META_TAG_RE.sub(lambda m: _rewrite_meta(m.group(0), prefix), text)
-    text = _QUOTED_ATTR_RE.sub(
-        lambda m: m.group("lead") + m.group("q") + prefix_path(m.group("url"), prefix) + m.group("q"), text)
-    text = _BARE_ATTR_RE.sub(lambda m: m.group("lead") + prefix_path(m.group("url"), prefix), text)
-    text = _SRCSET_RE.sub(
-        lambda m: m.group("lead") + m.group("q") + _rewrite_srcset(m.group("val"), prefix) + m.group("q"), text)
-    return rewrite_css(text, prefix)
+    return rewrite_page(
+        text,
+        lambda attributes, name, value: _rewrite_value(attributes, name, value, prefix),
+        lambda css: rewrite_css(css, prefix),
+    )
 
 
 def rewrite_body(body: bytes, content_type: str, charset: str, prefix: str) -> bytes:

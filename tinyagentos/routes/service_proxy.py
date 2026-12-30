@@ -14,6 +14,7 @@ fit an app's own forms, so unsafe methods must come from this origin instead.
 """
 from __future__ import annotations
 
+import asyncio
 import codecs
 import logging
 import re
@@ -223,7 +224,8 @@ async def _rewritten_response(upstream_resp, charset: str, prefix: str):
             return StreamingResponse(_rest(), status_code=upstream_resp.status_code,
                                      background=BackgroundTask(upstream_resp.aclose))
     await upstream_resp.aclose()
-    body = rewrite_body(b"".join(chunks), content_type, charset, prefix)
+    # In a thread: a page of several MB must not hold up other requests.
+    body = await asyncio.to_thread(rewrite_body, b"".join(chunks), content_type, charset, prefix)
     return Response(body, status_code=upstream_resp.status_code)
 
 

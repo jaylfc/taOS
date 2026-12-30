@@ -10,10 +10,14 @@ import yaml
 
 from tinyagentos.installers.base import AppInstaller, run_cmd
 from tinyagentos.installers.port_allocator import allocate_host_port
-from tinyagentos.installers.port_exposure import bind_address, publish_entry
+from tinyagentos.installers.port_exposure import EXPOSURE_FILE, bind_address, publish_entry
 
 
 logger = logging.getLogger(__name__)
+
+# Files in the app's folder that taOS writes. A manifest may not bring its own:
+# the first one is the owner's choice to open the app to the network.
+_RESERVED_FILES = frozenset((EXPOSURE_FILE, ".secret_key", "docker-compose.yaml"))
 
 
 class DockerInstaller(AppInstaller):
@@ -93,6 +97,11 @@ class DockerInstaller(AppInstaller):
             if not str(resolved).startswith(str(resolved_app_dir) + "/"):
                 raise ValueError(
                     f"config_files[{i}].path resolves outside app_dir: {path!r}"
+                )
+            # The first name matters too: a file cannot be placed below them.
+            if resolved.relative_to(resolved_app_dir).parts[0].lower() in _RESERVED_FILES:
+                raise ValueError(
+                    f"config_files[{i}].path is kept by taOS itself: {path!r}"
                 )
 
         # Persist secret_key per app so re-installs don't rotate it. It signs

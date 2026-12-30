@@ -1682,7 +1682,8 @@ Route module `tinyagentos/routes/app_network.py` (mounted through
 ## Store app proxy (`/apps/{id}/`, signed-in)
 
 Route modules `tinyagentos/routes/service_proxy.py` (HTTP),
-`service_proxy_ws.py` (WebSocket) and `service_proxy_rewrite.py`; middleware
+`service_proxy_ws.py` (WebSocket), `service_proxy_rewrite.py` (what is changed)
+and `service_proxy_html.py` (reads the page once, start to end); middleware
 `tinyagentos/middleware/app_referer_route.py`.
 
 - Apps are written for the root of their own origin. The proxy tells the app
