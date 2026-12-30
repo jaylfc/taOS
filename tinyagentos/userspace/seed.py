@@ -8,13 +8,12 @@ from __future__ import annotations
 
 import io
 import logging
-import shutil
 import zipfile
 from pathlib import Path
 
 from tinyagentos.safe_archive import sweep_work_dirs
 from tinyagentos.themes.package import is_registered_theme
-from tinyagentos.userspace.package import PackageError, extract_package, parse_manifest
+from tinyagentos.userspace.package import APP_FILES_DIR, PackageError, package_in_place, parse_manifest
 
 logger = logging.getLogger(__name__)
 
@@ -82,24 +81,23 @@ async def seed_bundled_apps(store, apps_root: Path, seed_dir: Path | None = None
                 continue
 
             # Re-seed (new app, version bump, or a non-first-party row claiming
-            # this id). Extracting replaces the old program files and keeps what
-            # the app saved. Files of another app that claimed this id are not ours
-            # to keep: remove that folder first.
-            if existing is None or existing.get("trust") != "first-party":
-                shutil.rmtree(apps_root / app_id, ignore_errors=True)
+            # this id). The new files replace the old ones and keep what the app
+            # saved; what another app with this id saved goes. The folder from
+            # before stays until the app is registered and comes back if it is not.
+            ours = existing is not None and existing.get("trust") == "first-party"
             zip_bytes = _build_zip_from_dir(app_dir)
-            extract_package(zip_bytes, apps_root)
-            await store.install(
-                app_id=app_id,
-                name=manifest["name"],
-                version=version,
-                app_type=manifest["app_type"],
-                entry=manifest.get("entry", "index.html"),
-                icon=manifest.get("icon", ""),
-                permissions_requested=manifest.get("permissions", []),
-                trust="first-party",
-                provenance="first-party",
-            )
+            with package_in_place(zip_bytes, apps_root, keep=APP_FILES_DIR if ours else None):
+                await store.install(
+                    app_id=app_id,
+                    name=manifest["name"],
+                    version=version,
+                    app_type=manifest["app_type"],
+                    entry=manifest["entry"],
+                    icon=manifest["icon"],
+                    permissions_requested=manifest["permissions"],
+                    trust="first-party",
+                    provenance="first-party",
+                )
             logger.info("seeded bundled app %s v%s", app_id, version)
         except Exception:
             logger.warning("failed to seed bundled app in %s", app_dir, exc_info=True)

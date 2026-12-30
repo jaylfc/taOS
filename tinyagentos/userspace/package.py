@@ -3,6 +3,8 @@ from __future__ import annotations
 import io
 import re
 import zipfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import yaml
@@ -101,8 +103,11 @@ def parse_manifest(text: str) -> dict:
         ):
             raise PackageError("tui app 'env' must be a map of string to string")
         data["env"] = env
-    data.setdefault("entry", "index.html")
-    data.setdefault("icon", "")
+    for key, default in (("entry", "index.html"), ("icon", "")):
+        value = data.get(key)  # `icon:` with nothing behind it is the same as no line
+        if isinstance(value, (dict, list)):
+            raise PackageError(f"manifest '{key}' must be text")
+        data[key] = default if value is None else str(value)
     data.setdefault("permissions", [])
     if not isinstance(data["permissions"], list):
         raise PackageError("manifest 'permissions' must be a list")
@@ -171,8 +176,10 @@ def unpack_package(zf: zipfile.ZipFile, staged: Path) -> None:
         raise PackageError(str(exc)) from exc
 
 
-def extract_package(data: bytes, apps_root: Path) -> dict:
-    """Validate a .taosapp zip and install its files as apps_root/{id}/.
+@contextmanager
+def package_in_place(data: bytes, apps_root: Path, *, keep: str | None = APP_FILES_DIR) -> Iterator[dict]:
+    """Install the files of a .taosapp zip as apps_root/{id}/ and register the
+    app in the body: when that fails, the folder from before comes back.
 
     Only for packages that are trusted already (the bundled apps). The public
     install endpoint runs its checks between unpacking and putting in place.
@@ -181,6 +188,11 @@ def extract_package(data: bytes, apps_root: Path) -> dict:
     apps_root = Path(apps_root).resolve()
     with staging_dir(apps_root) as staged:
         unpack_package(zf, staged)
-        with put_in_place(staged, apps_root / manifest["id"], keep=APP_FILES_DIR):
-            pass
-    return manifest
+        with put_in_place(staged, apps_root / manifest["id"], keep=keep):
+            yield manifest
+
+
+def extract_package(data: bytes, apps_root: Path) -> dict:
+    """package_in_place without anything to register."""
+    with package_in_place(data, apps_root) as manifest:
+        return manifest

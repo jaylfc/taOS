@@ -162,3 +162,40 @@ async def test_seed_at_boot_seeds_and_never_stops_the_start(tmp_path, monkeypatc
         assert "bundled app seeding failed" in caplog.text
     finally:
         await store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trust", ["first-party", "community"])
+async def test_the_files_from_before_come_back_when_the_update_is_not_registered(tmp_path, monkeypatch, trust):
+    seed_dir, apps_root = tmp_path / "seed", tmp_path / "apps"
+    _write_seed_app(seed_dir, "my-app", version="1.0.0")
+    store = await _store(tmp_path)
+    try:
+        await seed_bundled_apps(store, apps_root, seed_dir)
+        row = await store.get("my-app")
+        if trust == "community":
+            await store.install(app_id="my-app", name=row["name"], version="1.0.0", app_type="web",
+                                entry="index.html", icon="old.png", permissions_requested=[], trust=trust)
+        (apps_root / "my-app" / "old.png").write_bytes(b"icon")
+        (apps_root / "my-app" / "files").mkdir()
+        (apps_root / "my-app" / "files" / "note.txt").write_text("mine")
+        _write_seed_app(seed_dir, "my-app", version="2.0.0")
+
+        async def full(*_args, **_kwargs):
+            raise OSError("disk full")
+
+        with monkeypatch.context() as broken:
+            broken.setattr(store, "install", full)
+            await seed_bundled_apps(store, apps_root, seed_dir)
+        assert (await store.get("my-app"))["version"] == "1.0.0"
+        assert (apps_root / "my-app" / "old.png").read_bytes() == b"icon"
+        assert "version: 1.0.0" in (apps_root / "my-app" / "manifest.yaml").read_text()
+
+        await seed_bundled_apps(store, apps_root, seed_dir)
+        assert (await store.get("my-app"))["version"] == "2.0.0"
+        assert not (apps_root / "my-app" / "old.png").exists()
+        # what the app itself saved stays; what another app under this id saved does not
+        assert (apps_root / "my-app" / "files" / "note.txt").exists() == (trust == "first-party")
+        assert [p.name for p in apps_root.iterdir()] == ["my-app"]
+    finally:
+        await store.close()
