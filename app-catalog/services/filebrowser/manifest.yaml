@@ -10,7 +10,7 @@ hardware_tiers:
 homepage: https://filebrowser.org
 id: filebrowser
 install:
-  image: filebrowser/filebrowser:2.27.0
+  image: filebrowser/filebrowser:v2.63.23
   method: docker
   ports:
   - 8080
@@ -25,4 +25,4 @@ requires:
   disk_mb: 100
   ram_mb: 64
 type: service
-version: 2.27.0
+version: 2.63.23

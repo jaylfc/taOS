@@ -12,7 +12,7 @@ id: perplexica
 install:
   env:
     SEARXNG_URL: http://host.docker.internal:8888
-  image: itzcrazykns/perplexica:1.9.0
+  image: itzcrazykns1337/perplexica:v1.11.2
   method: docker
   ports:
   - 3001
@@ -24,4 +24,4 @@ requires:
   disk_mb: 1000
   ram_mb: 512
 type: service
-version: 1.9.0
+version: 1.11.2

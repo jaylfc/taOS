@@ -12,7 +12,7 @@ id: piper-tts
 install:
   env:
     PIPER_VOICE: en_US-lessac-medium
-  image: rhasspy/wyoming-piper:1.7.0
+  image: rhasspy/wyoming-piper:2.5.7
   method: docker
   ports:
   - 10200
@@ -26,4 +26,4 @@ requires:
   disk_mb: 500
   ram_mb: 256
 type: service
-version: 1.7.0
+version: 2.5.7

@@ -624,7 +624,7 @@ apps:
   - id: perplexica
     type: service
     category: ai-app
-    version: 1.9.0
+    version: 1.11.2
     name: Perplexica
     description: "Self-hosted AI search engine — open source Perplexity alternative"
   - id: searxng
@@ -647,7 +647,7 @@ apps:
     description: "Simple AI image generation — Midjourney-like UX, just works"
   - id: stable-diffusion-webui
     type: image-gen
-    version: 1.10.0
+    version: 1.10.1
     name: Stable Diffusion Web UI
     description: "AUTOMATIC1111's popular image generation interface"
   - id: stable-diffusion-cpp
@@ -673,7 +673,7 @@ apps:
     description: "Home automation platform — agents can control smart home devices and automations"
   - id: uptime-kuma
     type: monitoring
-    version: 1.0.0
+    version: 1.23.15
     name: Uptime Kuma
     description: "Self-hosted uptime monitoring — track agent and service availability with alerts"
 
@@ -681,7 +681,7 @@ apps:
   - id: filebrowser
     type: service
     category: productivity
-    version: 2.27.0
+    version: 2.63.23
     name: File Browser
     description: "Web file manager — browse and manage agent workspaces through a clean browser UI"
 
@@ -689,7 +689,7 @@ apps:
   - id: excalidraw
     type: service
     category: productivity
-    version: 0.17.0
+    version: latest
     name: Excalidraw
     description: "Collaborative whiteboard — agents can generate and share diagrams and sketches"
   - id: memos
@@ -708,11 +708,11 @@ apps:
   # Voice / Speech
   - id: whisper
     type: voice
-    version: 2024.11.15
+    version: 1.9.1
     name: Whisper ASR
     description: "Speech-to-text via OpenAI Whisper — agents can transcribe audio files and streams"
   - id: piper-tts
     type: voice
-    version: 1.7.0
+    version: 2.5.7
     name: Piper TTS
     description: "Fast local text-to-speech via Wyoming Piper — agents can generate natural voice audio"

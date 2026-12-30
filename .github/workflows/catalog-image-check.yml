@@ -1,0 +1,38 @@
+name: Catalog Image Check
+
+on:
+  # Daily sweep so a tag that a registry drops is caught within a day even
+  # without a catalog change (off-peak, non-:00 to dodge scheduler congestion).
+  schedule:
+    - cron: '23 5 * * *'
+  # Any pull request that touches the catalog re-checks every image it can.
+  pull_request:
+    paths:
+      - 'app-catalog/**'
+      - 'scripts/check_catalog_images.py'
+
+jobs:
+  check-catalog-images:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Check catalog images resolve
+        # Exit 1 only for images a registry really reports missing (404).
+        # 429 / 5xx / network errors are "not checked" and do not fail the
+        # build, so a flaky registry or a rate limit never goes red.
+        run: uv run scripts/check_catalog_images.py --root .
