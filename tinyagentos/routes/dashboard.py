@@ -12,6 +12,7 @@ import tinyagentos
 from tinyagentos.auth_context import is_cross_site_post, require_admin
 from tinyagentos.backend_adapters import check_backend_health
 from tinyagentos.first_boot import mark_setup_complete
+from tinyagentos.routes.notifications import _notif_user_id
 
 router = APIRouter()
 
@@ -270,7 +271,8 @@ async def api_backends(request: Request):
 async def dashboard_activity(request: Request, limit: int = 15):
     """Recent platform activity as JSON."""
     notif_store = request.app.state.notifications
-    return {"events": await notif_store.list(limit=limit)}
+    # The caller's own and broadcast rows, as GET /api/notifications gives them.
+    return {"events": await notif_store.list(limit=limit, user_id=_notif_user_id(request))}
 
 
 @router.get("/api/metrics/{name}")

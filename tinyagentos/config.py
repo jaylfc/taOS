@@ -457,7 +457,7 @@ def save_config(config: AppConfig, path: Path) -> None:
     # NUL-filled one; its randomised temp name also keeps a second writer
     # (save_config is reachable outside save_config_locked's per-process
     # asyncio.Lock) from sharing one temp inode.
-    atomic_write_text(path, config_yaml(config))
+    atomic_write_text(path, config_yaml(config), mode=0o600)  # agent entries and backends carry keys
 
 async def save_config_locked(config: AppConfig, path: Path) -> None:
     async with _config_lock:

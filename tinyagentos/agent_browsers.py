@@ -16,6 +16,8 @@ from pathlib import Path
 
 import aiosqlite
 
+from tinyagentos.data_permissions import create_private
+
 logger = logging.getLogger(__name__)
 
 # Minimal 1x1 white PNG (67 bytes) returned by mock screenshots.
@@ -74,6 +76,7 @@ class AgentBrowsersManager:
 
     async def init(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        create_private(self.db_path)
         self._db = await aiosqlite.connect(str(self.db_path))
         await self._db.executescript(AGENT_BROWSERS_SCHEMA)
         await self._db.commit()

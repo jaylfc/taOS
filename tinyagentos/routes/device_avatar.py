@@ -19,6 +19,7 @@ from tinyagentos.atomic_io import atomic_write_bytes
 from tinyagentos.device_agents import name_is_anothers, owned_registry_agents
 from tinyagentos.device_auth import device_scope
 from tinyagentos.device_scopes import AGENTS_READ
+from tinyagentos.device_visibility import device_may_see_agent
 from tinyagentos.routes.device_state import _CAP_NAME, _cap
 
 router = APIRouter()
@@ -203,13 +204,12 @@ async def device_agent_avatar(
         raise HTTPException(status_code=401, detail="device token required")
 
     # Verify agent belongs to this device's owner. Unknown or another owner's
-    # name -> 404 (never 403, no name leak). A config entry with no owner is
-    # shared.
+    # name -> 404 (never 403, no name leak); the same rule as the state list.
     config_agents = getattr(getattr(request.app.state, "config", None), "agents", None)
 
     configured = [
         a.get("name") or "" for a in config_agents or []
-        if a.get("user_id") in (None, "", owner_id)
+        if await device_may_see_agent(request, a, owner_id)
     ]
     found = name if name in configured else None
     if found is None:
@@ -222,8 +222,8 @@ async def device_agent_avatar(
             cut = {full for full in [*configured, *outside] if _cap(full, _CAP_NAME) == name}
             found = cut.pop() if len(cut) == 1 else None
     if found is not None:
-        # A shared entry (no owner) is meant for everyone, unless the person
-        # also has that name as their own.
+        # An entry nobody owns got here only on an administrator's device; its
+        # registry row may be under whoever set it up.
         shared = found in configured and not any(
             a.get("name") == found and a.get("user_id") == owner_id for a in config_agents or [])
         if await name_is_anothers(

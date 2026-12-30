@@ -5,9 +5,6 @@ must FAIL with 404. The FAIL block is captured in RED-PROOF.md.
 """
 from __future__ import annotations
 
-import hashlib
-import json
-import os
 import tempfile
 from pathlib import Path
 
@@ -203,6 +200,7 @@ async def test_settings_demo_switch_takes_state_down(vapp, monkeypatch):
     monkeypatch.setenv("TAOS_LOCK_DEMO_AGENTS", "DemoB:openclaw:Drafting")
     monkeypatch.setenv("TAOS_LOCK_DEMO_DECISION", "Ship it?")
     monkeypatch.setenv("TAOS_LOCK_DEMO_DECISION_AGENT", "DemoB")
+    app.state.config.agents = []  # the lock screen lists everybody's, a device its person's
     write_demo_mode(app.state.data_dir, True)
 
     tok = await _device(app, user_id="u1", scopes=("agents:read",))
@@ -271,16 +269,16 @@ async def test_state_avatar_hash(vapp, monkeypatch):
         assert h2 != h1
 
 
-# (k) a shared agent (no user_id) must not leak another owner's pending decision.
+# (k) an agent must not carry another person's pending decision.
 @pytest.mark.asyncio
 async def test_state_does_not_leak_other_owners_decision(vapp):
     app = vapp
     app.state.config.agents = [
-        {"name": "shared-agent", "framework": "openclaw", "user_id": ""},
+        {"name": "my-agent", "framework": "openclaw", "user_id": "u1"},
     ]
 
     await app.state.decision_store.create(
-        from_agent="shared-agent",
+        from_agent="my-agent",
         question="u2's secret decision",
         type="approve_deny",
         user_id="u2",
@@ -294,7 +292,7 @@ async def test_state_does_not_leak_other_owners_decision(vapp):
 
     assert r.status_code == 200, r.text
     data = r.json()
-    agent = next(a for a in data["agents"] if a["name"] == "shared-agent")
+    agent = next(a for a in data["agents"] if a["name"] == "my-agent")
     assert agent.get("decision") is None
     assert "u2's secret decision" not in r.text
 
@@ -340,11 +338,11 @@ async def test_non_admin_owner_does_not_see_unowned_decision(vapp):
     bob_id = bob_user["id"]
 
     app.state.config.agents = [
-        {"name": "shared-agent", "framework": "openclaw", "user_id": ""},
+        {"name": "bobs-agent", "framework": "openclaw", "user_id": bob_id},
     ]
 
     await app.state.decision_store.create(
-        from_agent="shared-agent",
+        from_agent="bobs-agent",
         question="unowned decision for non-admin",
         type="approve_deny",
         user_id="",
@@ -358,5 +356,5 @@ async def test_non_admin_owner_does_not_see_unowned_decision(vapp):
 
     assert r.status_code == 200, r.text
     data = r.json()
-    agent = next(a for a in data["agents"] if a["name"] == "shared-agent")
+    agent = next(a for a in data["agents"] if a["name"] == "bobs-agent")
     assert agent.get("decision") is None

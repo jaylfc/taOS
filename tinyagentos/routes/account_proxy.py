@@ -23,7 +23,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 
 from tinyagentos.auth_context import require_admin
-from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES
+from tinyagentos.issued_cookies import strip_taos_cookies
 from tinyagentos.peer import resolve_local_identity_id
 from tinyagentos.taosnet import mesh, mesh_credentials
 
@@ -142,30 +142,14 @@ def _rewrite_set_cookie(value: str, secure_ok: bool) -> str:
 # session tokens -- and, until this was fixed, the CSRF token that satisfies
 # verify_csrf() for this origin. Only the cookies that belong upstream are
 # forwarded. See tinyagentos/issued_cookies.py for why this is a deny-list.
-_LOCAL_COOKIES = TAOS_ISSUED_COOKIES
-
-
 def _strip_local_session_cookie(cookie_header: str) -> str | None:
     """Return ``cookie_header`` with every taOS-issued cookie removed.
 
-    Parses the incoming Cookie header and drops every cookie this origin issues,
-    preserving the rest (the upstream taos.my session cookie, etc.). Returns
-    ``None`` when no cookies remain, so the relayed request sends no Cookie
-    header at all. A malformed Cookie header is returned untouched rather than
-    dropping unrelated cookies.
+    Keeps the rest (the upstream taos.my session cookie, etc.). Returns ``None``
+    when no cookies remain, so the relayed request sends no Cookie
+    header at all.
     """
-    kept: list[str] = []
-    for part in cookie_header.split(";"):
-        p = part.strip()
-        if not p:
-            continue
-        name = p.split("=", 1)[0].strip().lower()
-        if name in _LOCAL_COOKIES:
-            continue
-        kept.append(p)
-    if not kept:
-        return None
-    return "; ".join(kept)
+    return strip_taos_cookies(cookie_header) or None
 
 
 async def _forward_to(
