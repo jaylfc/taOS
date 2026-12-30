@@ -142,6 +142,18 @@ class IOPaintAdapter(BackendAdapter):
         return {"status": "ok", "response_ms": elapsed_ms, "models": models}
 
 
+# What each image-edit service operation proves the service can do
+# (#4491 part 3). /v1/models lists a model only when its weights are
+# really on disk (the erase model is the part-1 exception: it is
+# always listed, its weights downloading on first use), so an op in
+# the listing is evidence the capability can be served right now.
+_IMAGE_EDIT_OP_CAPABILITIES = {
+    "inpaint": "image-editing",
+    "remove-bg": "background-removal",
+    "upscale": "upscale",
+}
+
+
 class ImageEditAdapter(BackendAdapter):
     """Adapter for the taOS image-edit service (services/image-edit, #4491),
     the maintained successor to IOPaint as the fast image-editing backend.
@@ -149,6 +161,14 @@ class ImageEditAdapter(BackendAdapter):
     ``GET /health`` answers once the service is up; ``GET /v1/models`` is
     the adapter contract from part 1: the models it can run, with op,
     licence and licence class. Models are surfaced by their stable id.
+
+    The result also carries ``capabilities`` derived from the probed
+    models' ops when the models probe succeeded: the catalog names
+    background-removal / upscale for an image-edit backend only when
+    the service it probed actually lists the model, so an older
+    service (erase only) is never advertised for work it cannot do.
+    When the models probe fails there is no ``capabilities`` key and
+    the catalog falls back to its static per-type map.
     """
 
     async def health(self, client: httpx.AsyncClient, url: str) -> dict:
@@ -168,6 +188,7 @@ class ImageEditAdapter(BackendAdapter):
             }
 
         models = []
+        capabilities = None
         try:
             mr = await client.get(f"{base}/v1/models", timeout=10)
             if mr.status_code == 200:
@@ -179,10 +200,22 @@ class ImageEditAdapter(BackendAdapter):
                         for m in entries
                         if isinstance(m, dict) and (m.get("id") or m.get("name"))
                     ]
+                    if entries:
+                        capabilities = sorted(
+                            {
+                                _IMAGE_EDIT_OP_CAPABILITIES[m["op"]]
+                                for m in entries
+                                if isinstance(m, dict)
+                                and m.get("op") in _IMAGE_EDIT_OP_CAPABILITIES
+                            }
+                        )
         except Exception:
             pass
 
-        return {"status": "ok", "response_ms": elapsed_ms, "models": models}
+        result = {"status": "ok", "response_ms": elapsed_ms, "models": models}
+        if capabilities is not None:
+            result["capabilities"] = capabilities
+        return result
 
 
 class OpenAICompatAdapter(BackendAdapter):

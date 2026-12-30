@@ -76,6 +76,7 @@ class Settings:
     port: int = 30910
     max_waiting: int = 1
     allow_non_loopback: bool = False
+    unload_after_seconds: int = 300
 
     def __post_init__(self) -> None:
         _validate_host(self.host, allow_non_loopback=self.allow_non_loopback)
@@ -91,6 +92,8 @@ class Settings:
             raise ValueError("TAOS_IMAGE_EDIT_MAX_UPLOAD_MB must be >= 1")
         if self.max_dimension < 1:
             raise ValueError("TAOS_IMAGE_EDIT_MAX_DIMENSION must be >= 1")
+        if self.unload_after_seconds < 0:
+            raise ValueError("TAOS_IMAGE_EDIT_UNLOAD_AFTER_SECONDS must be >= 0")
 
     @property
     def request_body_limit(self) -> int:
@@ -120,4 +123,7 @@ class Settings:
         )
         values["port"] = _env_int(env, "TAOS_IMAGE_EDIT_PORT", 30910)
         values["max_waiting"] = _env_int(env, "TAOS_IMAGE_EDIT_MAX_WAITING", 1)
+        values["unload_after_seconds"] = _env_int(
+            env, "TAOS_IMAGE_EDIT_UNLOAD_AFTER_SECONDS", 300
+        )
         return cls(**values)
