@@ -194,6 +194,240 @@ async def test_a_service_that_answers_but_is_not_known_is_said(tmp_path):
     assert len(req.app.state.notifications.items) == 1
 
 
+@pytest.mark.asyncio
+async def test_failed_pull_that_moved_head_rolls_back(tmp_path, monkeypatch):
+    """A pull that exits nonzero but advanced HEAD must be rolled back."""
+    origin = tmp_path / "origin"
+    old = _init_repo(origin)
+    checkout = _clone(origin, tmp_path / "checkout")
+    (origin / "x.txt").write_text("new\n")
+    _git(origin, "add", "x.txt")
+    _git(origin, "commit", "-q", "-m", "new")
+
+    req = _make_request(memory_url="http://127.0.0.1:7900", taosmd_dir=str(checkout),
+                        taosmd_restart_cmd="echo restart", handler=_health_handler(old))
+    found = memory_update.Found(folder=checkout, python=None, restart_argv=["echo", "restart"])
+
+    moved = []
+
+    async def failing_pull(cmd, *, cwd=None, helpers_too=False, timeout=None, env=None):
+        if cmd[:2] == ["git", "pull"]:
+            # simulate fast-forward applied but command then failed (e.g. hook timeout)
+            _git(cwd, "pull", "-q", "--ff-only")
+            moved.append(_git(cwd, "rev-parse", "HEAD"))
+            return 1, "hook failed"
+        return 0, ""
+
+    monkeypatch.setattr(memory_update, "_run_capture", failing_pull)
+    monkeypatch.setattr(memory_health, "_VERIFY_DELAY", 0)
+    monkeypatch.setattr(memory_health, "_VERIFY_TIMEOUT", 0.05)
+    with patch.object(memory_update, "find_local", AsyncMock(return_value=found)):
+        report = await memory_update.update_local_taosmd(req)
+    assert moved and moved[0] != old
+    assert "git pull failed" in report["error"]
+    assert _git(checkout, "rev-parse", "HEAD") == old
+    assert report.get("restored") is True
+
+
+@pytest.mark.asyncio
+async def test_announce_failure_is_reported(tmp_path, monkeypatch):
+    """Announcement result must be returned, not hardcoded True."""
+    origin = tmp_path / "origin"
+    _init_repo(origin)
+    checkout = _clone(origin, tmp_path / "checkout")
+    (origin / "x.txt").write_text("new\n")
+    _git(origin, "add", "x.txt")
+    _git(origin, "commit", "-q", "-m", "new")
+    new = _git(origin, "rev-parse", "HEAD")
+
+    bin_dir = tmp_path / "bin"; bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    restart = _write_exe(bin_dir / "restart.sh", f"#!/bin/sh\necho restart >> {log}\nexit 0\n")
+    req = _make_request(memory_url="http://127.0.0.1:7900", taosmd_dir=str(checkout),
+                        taosmd_restart_cmd=str(restart), handler=_health_handler(new))
+    found = memory_update.Found(folder=checkout, python=None, restart_argv=[str(restart)])
+    monkeypatch.setattr(memory_update, "_announce_restart", AsyncMock(return_value=False))
+    monkeypatch.setattr(memory_health, "_VERIFY_DELAY", 0)
+    monkeypatch.setattr(memory_health, "_VERIFY_TIMEOUT", 1)
+    with patch.object(memory_update, "find_local", AsyncMock(return_value=found)):
+        report = await memory_update.update_local_taosmd(req)
+    assert report.get("updated") is True
+    assert report.get("announced") is False
+
+
+@pytest.mark.asyncio
+async def test_freeze_failure_prevents_false_restored_claim(tmp_path, monkeypatch):
+    """If pre-install freeze fails, rollback must not claim restored."""
+    origin = tmp_path / "origin"
+    old = _init_repo(origin)
+    checkout = _clone(origin, tmp_path / "checkout")
+    (origin / "x.txt").write_text("new\n")
+    _git(origin, "add", "x.txt")
+    _git(origin, "commit", "-q", "-m", "new")
+    _git(origin, "rev-parse", "HEAD")
+
+    bin_dir = tmp_path / "bin"; bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    py = _write_exe(bin_dir / "python3", f"""#!/bin/sh
+echo "$@" >> {log}
+case "$@" in
+  *"pip freeze"*) exit 1;;
+  *"pip install"*) exit 0;;
+  *"pip check"*) exit 0;;
+esac
+exit 0
+""")
+    restart = _write_exe(bin_dir / "restart.sh", f"#!/bin/sh\necho restart >> {log}\nexit 0\n")
+    # The new version never comes up, the old one does: only the packages are in doubt.
+    req = _make_request(memory_url="http://127.0.0.1:7900", taosmd_dir=str(checkout),
+                        taosmd_restart_cmd=str(restart), handler=_health_handler(old))
+    found = memory_update.Found(folder=checkout, python=str(py), restart_argv=[str(restart)])
+    monkeypatch.setattr(memory_health, "_VERIFY_DELAY", 0)
+    monkeypatch.setattr(memory_health, "_VERIFY_TIMEOUT", 0.05)
+    with patch.object(memory_update, "find_local", AsyncMock(return_value=found)):
+        report = await memory_update.update_local_taosmd(req)
+    assert report.get("restored") is False
+    assert report["error"].count("could not be recorded, so they could not be put back.") == 1
+    assert ".." not in report["error"]
+
+
+@pytest.mark.asyncio
+async def test_restart_failure_during_rollback_not_reported_as_restored(tmp_path, monkeypatch):
+    """Failed rollback restart must not report restored."""
+    # Forward update gets past restart, then verification fails -> rollback restarts.
+    origin = tmp_path / "origin"
+    _init_repo(origin)
+    checkout = _clone(origin, tmp_path / "checkout")
+    (origin / "x.txt").write_text("new\n")
+    _git(origin, "add", "x.txt")
+    _git(origin, "commit", "-q", "-m", "new")
+    _git(origin, "rev-parse", "HEAD")
+
+    bin_dir = tmp_path / "bin"; bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    py = _write_exe(bin_dir / "python3", f"""#!/bin/sh
+echo "$@" >> {log}
+case "$@" in *install*) exit 0;; *freeze*) echo "pkg==1.0"; exit 0;; *check*) exit 0;; esac
+exit 0
+""")
+    # restart succeeds on forward, fails on rollback
+    restart = _write_exe(bin_dir / "restart.sh", f"""#!/bin/sh
+echo restart >> {log}
+if [ -e {bin_dir}/restarted_once ]; then exit 7; fi
+touch {bin_dir}/restarted_once
+exit 0
+""")
+    # health reports a commit that is neither old nor new, so forward verify fails and rollback must restart
+    req = _make_request(memory_url="http://127.0.0.1:7900", taosmd_dir=str(checkout),
+                        taosmd_restart_cmd=str(restart), handler=_health_handler("b" * 40))
+    found = memory_update.Found(folder=checkout, python=str(py), restart_argv=[str(restart)])
+    monkeypatch.setattr(memory_health, "_VERIFY_DELAY", 0)
+    monkeypatch.setattr(memory_health, "_VERIFY_TIMEOUT", 0.05)
+    with patch.object(memory_update, "find_local", AsyncMock(return_value=found)):
+        report = await memory_update.update_local_taosmd(req)
+    assert report.get("restored") is False
+    assert "restart failed" in report["error"] or "does not run again" in report["error"]
+
+
+@pytest.mark.asyncio
+async def test_rollback_restarts_when_service_already_runs_new_code(tmp_path, monkeypatch):
+    """If new code is already running, rollback must restart to old and verify."""
+    origin = tmp_path / "origin"
+    old = _init_repo(origin)
+    checkout = _clone(origin, tmp_path / "checkout")
+    (origin / "x.txt").write_text("new\n")
+    _git(origin, "add", "x.txt")
+    _git(origin, "commit", "-q", "-m", "new")
+    new = _git(origin, "rev-parse", "HEAD")
+
+    bin_dir = tmp_path / "bin"; bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    # pip check fails after install to force give_up path, but packages were "started"
+    py = _write_exe(bin_dir / "python3", f"""#!/bin/sh
+echo "$@" >> {log}
+case "$@" in *install*) echo boom; exit 1;; *freeze*) echo "pkg==1.0"; exit 0;; *check*) exit 0;; esac
+exit 0
+""")
+    restart = _write_exe(bin_dir / "restart.sh", f"#!/bin/sh\necho restart >> {log}\nexit 0\n")
+    # health always reports NEW commit (simulating service auto-restarted on new files)
+    req = _make_request(memory_url="http://127.0.0.1:7900", taosmd_dir=str(checkout),
+                        taosmd_restart_cmd=str(restart), handler=_health_handler(new))
+    found = memory_update.Found(folder=checkout, python=str(py), restart_argv=[str(restart)])
+    monkeypatch.setattr(memory_health, "_VERIFY_DELAY", 0)
+    monkeypatch.setattr(memory_health, "_VERIFY_TIMEOUT", 0.05)
+    with patch.object(memory_update, "find_local", AsyncMock(return_value=found)):
+        report = await memory_update.update_local_taosmd(req)
+    # Should NOT claim restored; it restarted but health still shows new commit
+    assert report.get("restored") is False
+    assert log.read_text().splitlines().count("restart") == 1  # at once, without waiting for the old version first
+    assert _git(checkout, "rev-parse", "HEAD") == old
+
+
+@pytest.mark.asyncio
+async def test_rollback_restores_dependency_versions(tmp_path, monkeypatch):
+    """Rollback must restore dependency versions captured before install."""
+    origin = tmp_path / "origin"
+    old = _init_repo(origin)
+    checkout = _clone(origin, tmp_path / "checkout")
+    (origin / "x.txt").write_text("new\n")
+    _git(origin, "add", "x.txt")
+    _git(origin, "commit", "-q", "-m", "new")
+    _git(origin, "rev-parse", "HEAD")
+
+    bin_dir = tmp_path / "bin"; bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    restart = _write_exe(bin_dir / "restart.sh", f"#!/bin/sh\necho restart >> {log}\nexit 0\n")
+    # The check after the install fails once, so the update goes back.
+    py2 = _write_exe(bin_dir / "python3b", f"""#!/bin/sh
+echo "$@" >> {log}
+case "$@" in
+  *freeze*)
+    if [ -e {bin_dir}/installed ]; then echo "dep==2.0"; else echo "dep==1.0"; fi
+    exit 0;;
+  *install*)
+    if echo "$@" | grep -q "dep==1.0"; then rm -f {bin_dir}/installed; echo "$@" >> {log}; exit 0; fi
+    touch {bin_dir}/installed; echo "$@" >> {log}; exit 0;;
+  *check*)
+    if [ -e {bin_dir}/installed ] && [ ! -e {bin_dir}/checked ]; then touch {bin_dir}/checked; echo "dep 2.0 needs old"; exit 1; fi
+    exit 0;;
+esac
+exit 0
+""")
+    req = _make_request(memory_url="http://127.0.0.1:7900", taosmd_dir=str(checkout),
+                        taosmd_restart_cmd=str(restart), handler=_health_handler(old))
+    found = memory_update.Found(folder=checkout, python=str(py2), restart_argv=[str(restart)])
+    monkeypatch.setattr(memory_health, "_VERIFY_DELAY", 0)
+    monkeypatch.setattr(memory_health, "_VERIFY_TIMEOUT", 0.1)
+    with patch.object(memory_update, "find_local", AsyncMock(return_value=found)):
+        await memory_update.update_local_taosmd(req)
+    calls = log.read_text()
+    assert "dep==1.0" in calls
+    # dep was restored (marker removed) => rollback reinstalled pinned dep
+    assert not (bin_dir / "installed").exists()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_pip_install_stops_process_group(tmp_path):
+    """Cancelled package install must stop the pip process group before rollback."""
+    from tinyagentos.run_command import run_capture
+
+    child_pid = tmp_path / "child.pid"
+    script = _write_exe(tmp_path / "long.sh", "#!/bin/sh\nsleep 30 &\necho $! > " + str(child_pid) + "\nwait\n")
+    task = asyncio.create_task(run_capture([str(script)], helpers_too=True, timeout=60.0))
+    await asyncio.sleep(0.2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0.2)
+    pid = int(child_pid.read_text().strip())
+    alive = True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        alive = False
+    assert not alive, "child process was left running after cancellation"
+
+
 def _reads(statuses, commit):
     """/health always reports *commit*; the message reads answer *statuses* in turn, the last one for good."""
     left = list(statuses)
@@ -239,3 +473,27 @@ async def test_a_package_conflict_from_before_is_not_the_fault_of_the_update(tmp
         report = await memory_update.update_local_taosmd(req)
     assert report.get("updated", False) is works, report
     assert works or ("b needs c" in report["error"] and "a needs b" not in report["error"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("silence, then, works", [
+    (30, "right", True),    # one missed question in a long first read
+    (0, "right", False),    # silent for too long
+    (30, "other", False),   # another version answers: over at once
+])
+async def test_a_missed_question_does_not_undo_a_good_update(monkeypatch, silence, then, works):
+    monkeypatch.setattr(memory_health, "_VERIFY_DELAY", 0)
+    monkeypatch.setattr(memory_health, "_VERIFY_TIMEOUT", 0)   # the first period is over at once
+    monkeypatch.setattr(memory_health, "_SILENCE", silence)
+    asked = []
+
+    def handler(url):
+        if "/a2a/messages" in url:
+            return httpx.Response(503 if len(asked) < 4 else 200, json={})
+        asked.append(url)
+        if len(asked) == 3:
+            raise httpx.ReadTimeout("busy")
+        return _health_handler("b" * 40 if then == "other" and len(asked) > 3 else "a" * 40)(url)
+
+    req = _make_request(memory_url="http://127.0.0.1:7900", handler=handler)
+    assert (await memory_health._verify_running(req, "a" * 40) is None) is works

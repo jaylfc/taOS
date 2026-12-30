@@ -80,7 +80,10 @@ async def preview(updates) -> dict:
         if row["running"]:
             needed = await updates.compare(row["running"], plan["target"], plan["branch"]) == git.OLDER
         if row["kind"] == "controller" and not needed:
-            needed = await updates.memory_is_behind(plan["taosmd_target"])
+            try:
+                needed = await updates.memory_is_behind(plan["taosmd_target"])
+            except Exception:  # noqa: BLE001 - only a look: not known is said as not known
+                needed = None
         devices.append({"device": row["device_id"], "name": row["name"], "kind": row["kind"],
                         "running": row["running"], "needed": needed})
     return {"target": {"commit": plan["target"], "branch": plan["branch"], "taosmd_commit": plan["taosmd_target"]},

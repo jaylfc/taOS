@@ -13,6 +13,7 @@ _VERIFY_RETRIES = 30
 _VERIFY_DELAY = 2.0
 _VERIFY_TIMEOUT = 60.0
 _READ_TIMEOUT = 300.0
+_SILENCE = 30.0
 _PIP_TIMEOUT = 900.0
 
 
@@ -88,6 +89,7 @@ async def _verify_running(request, expected_commit: str, reads: tuple[int, ...] 
 
     The right version must report within _VERIFY_TIMEOUT. The first read may take longer (the word index
     is built again, that grows with the messages): up to _READ_TIMEOUT while the service keeps reporting.
+    A busy service may miss a question: only _SILENCE without any answer ends the wait for it.
     """
     memory_url = request.app.state.config.memory_url
     client = getattr(request.app.state, "http_client", None)
@@ -95,13 +97,17 @@ async def _verify_running(request, expected_commit: str, reads: tuple[int, ...] 
         return "the memory service could not be asked"
     delay, timeout = _verify_timing()
     up_by = time.monotonic() + timeout
-    read_by = None
+    read_by = seen = None
     while True:
         ok, commit, reason = await _health_commit(client, memory_url)
-        if ok and commit is not None and not _commits_equal(commit, expected_commit):
-            ok, reason = False, f"health reported a different commit ({commit[:12]})"
         limit = up_by
-        if ok:
+        if ok and commit is not None and not _commits_equal(commit, expected_commit):
+            reason = f"health reported a different commit ({commit[:12]})"
+        elif not ok and seen is not None:
+            limit = max(up_by, seen + _SILENCE)
+            limit = min(limit, read_by) if read_by else limit
+        elif ok:
+            seen = time.monotonic()
             status = await _read_status(client, memory_url)
             if status in reads:
                 return None
@@ -142,23 +148,69 @@ async def verify_taosmd_running(request) -> str | None:
     return f"taOSmd /health is missing capability identifiers: {sorted(missing)}" if missing else None
 
 
+def _freeze_lines(text: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or line.startswith("-"):
+            continue
+        if "==" in line:
+            name, ver = line.split("==", 1)
+            out[name.strip().lower()] = line
+    return out
+
+
+async def _restore_frozen(python: str, folder, frozen: dict[str, str]) -> tuple[bool, str]:
+    rc, out = await _run_capture([python, "-m", "pip", "freeze"], cwd=str(folder), timeout=120.0)
+    if rc != 0:
+        return False, "the installed packages could not be read back"
+    now = _freeze_lines(out)
+    changed = [spec for name, spec in frozen.items() if now.get(name) != spec]
+    if not changed:
+        return True, ""
+    rc, out = await _run_capture(
+        [python, "-m", "pip", "install", "-q", "--no-cache-dir", *changed],
+        cwd=str(folder), helpers_too=True, timeout=_PIP_TIMEOUT,
+    )
+    if rc != 0:
+        return False, f"the earlier package versions could not be put back: {out.strip()[-400:]}"
+    return True, ""
+
+
 async def _go_back(request, folder, old: str, *, restart_argv, python=None, packages_started=False,
-                   restarted=False, reads=(200,)) -> tuple[bool, str]:
+                   restarted=False, reads=(200,), freeze_before: dict[str, str] | None = None,
+                   freeze_ok: bool = True, bad: str | None = None) -> tuple[bool, str]:
     """Put *old* back: folder, packages, service. True only when all that was touched is really back."""
     rc, _ = await git.run(folder, "reset", "--keep", old)
     put_back = rc == 0
+    dep_note = ""
     if packages_started and python:
         rc, _ = await _run_capture(
             [python, "-m", "pip", "install", "-q", "--no-cache-dir", "-e", f"{folder}[onnx,registry]"],
-            cwd=str(folder), timeout=_PIP_TIMEOUT,
+            cwd=str(folder), helpers_too=True, timeout=_PIP_TIMEOUT,
         )
         put_back = put_back and rc == 0
-    if not restarted:
-        return put_back, ("The old version still runs." if put_back else
-                          "The old version still runs, but its files or packages could not be put back.")
-    await _run_capture(list(restart_argv), cwd=str(folder), timeout=120.0)
-    reason = await _verify_running(request, old, reads)
-    if reason is not None:
-        return False, f"The old version does not run again: {reason}"
-    return put_back, ("The old version runs again." if put_back else
-                      "The service runs, but its files or packages could not be put back.")
+        if not freeze_ok:
+            put_back = False
+            dep_note = "the package versions before the update could not be recorded, so they could not be put back."
+        elif freeze_before:
+            ok, dep_note = await _restore_frozen(python, folder, freeze_before)
+            put_back = put_back and ok
+    must_restart = restarted
+    if bad and not restarted:
+        # The service may have started again by itself on the new files, so only its own word counts.
+        client = getattr(request.app.state, "http_client", None)
+        ok, running, _ = await _health_commit(client, request.app.state.config.memory_url) if client else (False, None, None)
+        must_restart = not (ok and _commits_equal(running, old))
+    if must_restart:
+        rc, out = await _run_capture(list(restart_argv), cwd=str(folder), timeout=120.0)
+        reason = (f"the restart failed (rc {rc}): {out.strip()[-300:]}" if rc != 0
+                  else await _verify_running(request, old, reads))
+        if reason is not None:
+            return False, f"The old version does not run again: {reason}"
+    if dep_note:
+        return False, f"The service runs the old version, but {dep_note}"
+    if put_back:
+        return True, "The old version runs again." if must_restart else "The old version still runs."
+    return False, ("The service runs" if must_restart else "The old version still runs") + \
+        ", but its files or packages could not be put back."

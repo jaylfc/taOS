@@ -48,6 +48,16 @@ def _clean_pin_throttle():
     auth_routes._pin_limiter = type(auth_routes._pin_limiter)()
 
 
+@pytest.fixture(autouse=True)
+def _unlocked_console(monkeypatch):
+    """taOS starts with the console locked, and a locked console has no session.
+    These tests are about a signed-in one; without this they only passed after
+    a test that had unlocked it in the same process."""
+    from tinyagentos.routes import auth as auth_routes
+
+    monkeypatch.setattr(auth_routes, "_CONSOLE_LOCKED", False)
+
+
 @pytest.fixture()
 def configured_app(tmp_path, monkeypatch):
     """An app with one existing account that has both a password and a PIN."""
@@ -204,7 +214,6 @@ class TestStaleCookieDoesNotBlockSignIn:
             "final taos_session cookie is empty or missing: "
             f"effective jar={jar!r}, Set-Cookie headers={set_cookie_headers!r}"
         )
-        from tinyagentos.auth import AuthManager
         mgr = unconfigured_app.state.auth
         assert mgr.validate_session(session_value, user_agent=UA) is not None, (
             "fresh taos_session cookie does not resolve to a live session"

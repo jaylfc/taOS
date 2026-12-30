@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import re
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,7 @@ from tinyagentos.memory_health import (
     _verify_running,
     _commits_equal,
     reads_expected,
+    _freeze_lines,
     _go_back,
 )
 from tinyagentos.run_command import run_capture as _run_capture
@@ -38,6 +40,10 @@ class Skip:
     notify: bool = False
     error: bool = False
     none_found: bool = False
+
+
+class DiscoveryError(RuntimeError):
+    pass
 
 def _is_local_url(url: str) -> bool:
     parsed = urlparse(url)
@@ -78,6 +84,9 @@ def _module_folder(argv: list[str], text: str) -> Path | None:
     """
     if "taosmd" not in [then for flag, then in zip(argv, argv[1:]) if flag == "-m"]:
         return None
+    # Python's own -I and -P, also joined as in -sI, keep the working folder off the import path (-E does not).
+    if any(re.fullmatch(r"-[bBdEiIOPqRsSuvx]+", a) and set("IP") & set(a) for a in argv[1:argv.index("-m")]):
+        return None
     said = [line.split("=", 1)[1].lstrip("!-") for line in text.splitlines() if line.startswith("WorkingDirectory=")]
     folder = Path(said[0]) if said and said[0].startswith("/") else None
     return folder if folder and _valid_source_dir(folder) and (folder / "taosmd" / "__init__.py").is_file() else None
@@ -113,6 +122,17 @@ async def _service_python_dir(python: str) -> Path | None:
 def _valid_source_dir(folder: Path) -> bool:
     return (folder / ".git").exists() and _pyproject_name(folder) == "taosmd"
 
+def _read_configured_restart(configured_cmd: str) -> list[str] | Skip:
+    try:
+        restart_argv = shlex.split(configured_cmd)
+    except ValueError as exc:
+        return Skip(f"taosmd_restart_cmd is not parseable shell syntax: {exc}", notify=True, error=True)
+    if not restart_argv:
+        return Skip("taosmd_restart_cmd is set but empty; refusing a pull the running service would never load",
+                    notify=True, error=True)
+    return restart_argv
+
+
 async def find_local(config) -> Found | Skip:
     memory_url = (getattr(config, "memory_url", "") or "").strip()
     if not _is_local_url(memory_url):
@@ -122,16 +142,19 @@ async def find_local(config) -> Found | Skip:
     if configured_dir:
         folder = Path(configured_dir)
         if not (folder / ".git").exists():
-            return Skip(f"taosmd_dir {str(folder)!r} is not a git checkout", notify=False, error=True)
-        try:
-            restart_argv = shlex.split(configured_cmd)
-        except ValueError as exc:
-            return Skip(f"taosmd_restart_cmd is not parseable shell syntax: {exc}", notify=False, error=True)
-        if not restart_argv:
-            return Skip("taosmd_dir is set but taosmd_restart_cmd is not; refusing a pull the running service would never load", notify=False, error=True)
+            return Skip(f"taosmd_dir {str(folder)!r} is not a git checkout", notify=True, error=True)
+        restart_argv = _read_configured_restart(configured_cmd)
+        if isinstance(restart_argv, Skip):
+            return restart_argv
         return Found(folder=folder, python=None, restart_argv=restart_argv)
+    configured_restart = _read_configured_restart(configured_cmd) if configured_cmd else None
+    if isinstance(configured_restart, Skip):
+        return configured_restart
     service = await _service()
     if service is None:
+        if configured_restart is not None:
+            return Skip("taosmd_restart_cmd is set but the memory service folder could not be found (taosmd_dir not configured).",
+                        notify=True, error=True)
         return Skip("There is no memory service on this machine. (taosmd_dir not configured)", none_found=True)
     user, out = service
     argv = _parse_execstart(out)
@@ -140,6 +163,8 @@ async def find_local(config) -> Found | Skip:
     folder = _module_folder(argv, out) or await _service_python_dir(argv[0])
     if folder is None or not _valid_source_dir(folder):
         return Skip("The memory service was not installed from its source folder.", notify=True)
+    if configured_restart is not None:
+        return Found(folder=folder, python=argv[0], restart_argv=configured_restart)
     if not user and not await _sudo_restart_allowed():
         return Skip("The memory service could not be restarted by taOS.", notify=True)
     restart = _systemctl(user) if user else ["sudo", "-n", "systemctl"]
@@ -221,9 +246,14 @@ async def update_local_taosmd(request, commit: str | None = None) -> dict:
         restarted = False
         packages_started = False
 
+        freeze_before: dict[str, str] = {}
+        freeze_ok = True
+        bad = None   # the new commit, once the folder has left the old one
+
         async def back() -> tuple[bool, str]:
             return await _go_back(request, folder, old, restart_argv=found.restart_argv, python=found.python,
-                                  packages_started=packages_started, restarted=restarted, reads=reads)
+                                  packages_started=packages_started, restarted=restarted, reads=reads,
+                                  freeze_before=freeze_before, freeze_ok=freeze_ok, bad=bad)
 
         async def give_up(msg: str) -> dict:
             try:
@@ -242,14 +272,19 @@ async def update_local_taosmd(request, commit: str | None = None) -> dict:
                 pull = ["git", "merge", "--ff-only", commit]
             rc, out = await _run_capture(pull, cwd=str(folder), helpers_too=True, timeout=300.0)
             if rc != 0:
-                msg = f"taOSmd git pull failed: {out.strip()[-1500:]}"
-                await _notify(request, msg)
-                return {"error": msg}
+                failed = f"taOSmd git pull failed: {out.strip()[-1500:]}"
+                new_rc, new_out = await git.run(folder, "rev-parse", "HEAD")
+                new_head = new_out.strip()
+                if new_rc == 0 and git.COMMIT.match(new_head) and new_head != old:
+                    bad = new_head
+                return await give_up(failed)
             pulled = out.strip()[-1500:]
             new_rc, new_out = await git.run(folder, "rev-parse", "HEAD")
             new = new_out.strip()
             if new_rc != 0 or not git.COMMIT.match(new):
                 raise RuntimeError("the new version cannot be read")
+            if new != old:
+                bad = new
             if new == old:
                 if client is None:
                     msg = "the memory service could not be asked"
@@ -262,15 +297,20 @@ async def update_local_taosmd(request, commit: str | None = None) -> dict:
                     return {"updated": False, "current": True, "commit": new, "restarted": False}
             if found.python:
                 _, before = await _run_capture([found.python, "-m", "pip", "check"], cwd=str(folder), timeout=120.0)
+                rc, frozen = await _run_capture([found.python, "-m", "pip", "freeze"], cwd=str(folder), timeout=120.0)
+                if rc == 0:
+                    freeze_before = _freeze_lines(frozen)
+                else:
+                    freeze_ok = False
                 packages_started = True   # from here on a failure may leave a mix of old and new packages
-                rc, out = await _run_capture([found.python, "-m", "pip", "install", "-q", "--no-cache-dir", "-e", f"{folder}[onnx,registry]"], cwd=str(folder), timeout=_PIP_TIMEOUT)
+                rc, out = await _run_capture([found.python, "-m", "pip", "install", "-q", "--no-cache-dir", "-e", f"{folder}[onnx,registry]"], cwd=str(folder), helpers_too=True, timeout=_PIP_TIMEOUT)
                 if rc != 0:
                     return await give_up(f"The memory service packages could not be installed: {out.strip()[-800:]}")
                 rc, out = await _run_capture([found.python, "-m", "pip", "check"], cwd=str(folder), timeout=120.0)
                 wrong = [line for line in out.splitlines() if line.strip() and line not in before.splitlines()]
                 if rc != 0 and (wrong or not out.strip()):   # what did not match before the update is not its fault
                     return await give_up(f"The memory service packages do not match: {chr(10).join(wrong)[-800:]}")
-            await _announce_restart()
+            announced = await _announce_restart()
             restarted = True   # before the command: cut off in the middle, the service may be down or new
             rc, out = await _restart(found.restart_argv, folder)
             if rc != 0:
@@ -279,7 +319,7 @@ async def update_local_taosmd(request, commit: str | None = None) -> dict:
             if reason is not None:
                 return await give_up(f"taOSmd update verification FAILED: {reason}")
             await _clear_notice(request)
-            return {"updated": True, "commit": new, "restarted": True, "announced": True, "output": pulled,
+            return {"updated": True, "commit": new, "restarted": True, "announced": announced, "output": pulled,
                     **({} if found.python else {"note": "Its packages were not updated, because taosmd_dir is set by hand."})}
         except asyncio.CancelledError:
             with contextlib.suppress(Exception):

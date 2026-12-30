@@ -12,7 +12,7 @@ async def run_capture(
     cmd: list[str],
     *,
     cwd: str | Path | None = None,
-    timeout: float | None = 120.0,
+    timeout: float | None = 600.0,
     env: dict[str, str] | None = None,
     helpers_too: bool = False,
 ) -> tuple[int, str]:

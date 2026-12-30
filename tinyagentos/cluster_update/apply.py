@@ -21,12 +21,15 @@ async def controller(app, commit: str, taosmd_commit: str | None) -> dict:
     return {"error": f"{said.get('error', 'unknown error')} {detail}".strip()}
 
 
-async def _memory_dir(config) -> Path | None:
+async def _memory_dir(config, *, planned: bool = False) -> Path | None:
+    """The folder of the memory service. *planned*: a version was chosen for it, so not finding it is an error."""
     from tinyagentos import memory_update
 
     found = await memory_update.find_local(config)
     if isinstance(found, memory_update.Found):
         return found.folder
+    if planned:
+        raise memory_update.DiscoveryError(found.reason)
     return None
 
 
@@ -47,7 +50,7 @@ async def memory_target(config) -> str | None:
 async def memory_is_behind(config, target: str | None) -> bool:
     folder = None
     if target:
-        folder = await _memory_dir(config)
+        folder = await _memory_dir(config, planned=True)
     if folder is None:
         return False
     own = await git.head(folder)
@@ -67,6 +70,10 @@ async def controller_health(app, taosmd_target: str | None) -> str | None:
         wrong = await _verify_taosmd_running(SimpleNamespace(app=app))
         if wrong:
             return f"taOSmd does not answer: {wrong}"
-        if await memory_is_behind(app.state.config, taosmd_target):
+        try:
+            behind = await memory_is_behind(app.state.config, taosmd_target)
+        except Exception as exc:  # noqa: BLE001
+            return f"taOSmd cannot be checked: {exc}"
+        if behind:
             return "taOSmd is still on its earlier version."
     return None

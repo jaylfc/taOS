@@ -33,7 +33,12 @@ async def begin(updates, plan: dict, step: dict) -> None:
         await updates.ask(plan, step, "This computer runs a version of its own that the update does not follow. "
                                       "Nothing was changed.")
         return
-    if how in (git.SAME, git.NEWER) and not await updates.memory_is_behind(plan["taosmd_target"]):
+    try:
+        behind = await updates.memory_is_behind(plan["taosmd_target"])
+    except Exception as exc:  # noqa: BLE001
+        await updates.ask(plan, step, f"The memory service cannot be checked, so it was not updated. {exc}")
+        return
+    if how in (git.SAME, git.NEWER) and not behind:
         if step["detail"].get("again"):   # the check failed before: the version alone proves nothing
             await updates.start_step(step, state=CHECKING, running=running, since=now)
         else:

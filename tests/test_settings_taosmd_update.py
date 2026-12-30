@@ -136,9 +136,26 @@ class TestUpdateLocalTaosmd:
         assert "not local" in report["skipped"]
 
     @pytest.mark.asyncio
+    async def test_configured_local_service_errors_notify(self, tmp_path):
+        """Local config errors (missing checkout / bad restart cmd) must notify owner."""
+        notes = []
+        class Notes:
+            async def archive_by_source_ref(self, *a, **k): return 0
+            async def add(self, **kw): notes.append(kw)
+        req = _fake_request(taosmd_dir=str(tmp_path / "nope"), taosmd_restart_cmd="echo restart")
+        req.app.state.notifications = Notes()
+        report = await _update_local_taosmd(req)
+        assert "error" in report
+        assert notes and notes[0]["source"] == "system.memory-update"
+
+    @pytest.mark.asyncio
     async def test_skips_when_dir_not_configured(self):
         req = _fake_request()
-        report = await _update_local_taosmd(req)
+        with patch.object(memory_update_mod, "find_local",
+                          new=AsyncMock(return_value=memory_update_mod.Skip(
+                              "There is no memory service on this machine. (taosmd_dir not configured)",
+                              none_found=True))):
+            report = await _update_local_taosmd(req)
         assert report["skipped"] == "There is no memory service on this machine. (taosmd_dir not configured)"
 
     @pytest.mark.asyncio
@@ -354,6 +371,11 @@ class TestApplyUpdateTaosmdContract:
         with contextlib.ExitStack() as stack:
             for p in _update_route_patches():
                 stack.enter_context(p)
+            stack.enter_context(patch.object(
+                memory_update_mod, "find_local",
+                new=AsyncMock(return_value=memory_update_mod.Skip(
+                    "There is no memory service on this machine. (taosmd_dir not configured)",
+                    none_found=True))))
             resp = await client.post("/api/settings/update")
 
         assert resp.status_code == 200

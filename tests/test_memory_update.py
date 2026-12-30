@@ -38,7 +38,6 @@ def _clone(origin: Path, dest: Path) -> Path:
     return dest
 
 
-
 def _client(handler):
     return httpx.AsyncClient(transport=httpx.MockTransport(lambda req: handler(str(req.url))))
 
@@ -167,6 +166,47 @@ exit 1
 
 
 @pytest.mark.asyncio
+async def test_find_local_honors_restart_cmd_without_sudo_permission(tmp_path, monkeypatch):
+    """Configured restart command must be used and must not require sudo -n -l."""
+    origin = tmp_path / "origin"
+    _init_repo(origin)
+    checkout = tmp_path / "checkout"
+    _clone(origin, checkout)
+    py = tmp_path / "bin" / "python3"
+    py.parent.mkdir()
+    _write_exe(py, f"#!/bin/sh\nif [ \"$1\" = -I ]; then echo '{checkout}'; exit 0; fi\nexec {os.sys.executable} \"$@\"\n")
+    bin_dir = tmp_path / "sbin"
+    bin_dir.mkdir()
+    _write_exe(bin_dir / "systemctl", f"#!/bin/sh\nif [ \"$1\" = show ]; then echo 'LoadState=loaded'; echo \"ExecStart={{ path={py} ; argv[]={py} -m taosmd ; }}\"; exit 0; fi\nexit 1\n")
+    # sudo would fail if asked
+    _write_exe(bin_dir / "sudo", "#!/bin/sh\nexit 1\n")
+    monkeypatch.setenv("PATH", f"{bin_dir}:{py.parent}:" + os.environ.get("PATH", ""))
+    cfg = SimpleNamespace(memory_url="http://127.0.0.1:7900", taosmd_dir="", taosmd_restart_cmd="echo restart")
+    res = await memory_update.find_local(cfg)
+    assert isinstance(res, memory_update.Found)
+    assert res.restart_argv == ["echo", "restart"]
+
+
+@pytest.mark.asyncio
+async def test_find_local_workdir_module_respects_python_I_and_P_flags(tmp_path, monkeypatch):
+    """-I/-P (including combined) must not select WorkingDirectory; -E may."""
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    (checkout / ".git").mkdir()
+    (checkout / "pyproject.toml").write_text('[project]\nname = "taosmd"\n')
+    (checkout / "taosmd").mkdir()
+    (checkout / "taosmd" / "__init__.py").write_text("")
+    svc = f"LoadState=loaded\nExecStart={{ argv[]=/usr/bin/python3 FLAGS -m taosmd ; }}\nWorkingDirectory={checkout}\n"
+    # -I / -P / combined must reject
+    for flags in ("-I", "-P", "-IP", "-PI", "-sI"):
+        argv = ["/usr/bin/python3", flags, "-m", "taosmd"]
+        assert memory_update._module_folder(argv, svc.replace("FLAGS", flags)) is None
+    # -E keeps cwd on sys.path, so working folder is acceptable
+    argv = ["/usr/bin/python3", "-E", "-m", "taosmd"]
+    assert memory_update._module_folder(argv, svc.replace("FLAGS", "-E")) == checkout
+
+
+@pytest.mark.asyncio
 async def test_find_local_execstart_space_and_semicolon_no_shell(tmp_path, monkeypatch):
     # Craft ExecStart with space and semicolon; ensure we don't execute shell.
     # Use a python path that does not exist -> Skip, but must not create file.
@@ -263,7 +303,7 @@ async def test_pip_failure_rolls_back_no_restart(tmp_path, monkeypatch):
     py = _write_exe(bin_dir / "python3", f"#!/bin/sh\necho \"$@\" >> {log}\nif echo \"$@\" | grep -q install && [ ! -e {bin_dir}/failed ]; then touch {bin_dir}/failed; exit 1; fi\nexit 0\n")
     restart = _write_exe(bin_dir / "restart.sh", f"#!/bin/sh\necho restart >> {log}\nexit 0\n")
     req = _make_request(memory_url="http://127.0.0.1:7900", taosmd_dir=str(checkout), taosmd_restart_cmd=str(restart),
-                        handler=_health_handler("whatever"))
+                        handler=_health_handler(old))
     monkeypatch.setattr("tinyagentos.memory_health._VERIFY_DELAY", 0)
     found = memory_update.Found(folder=checkout, python=str(py), restart_argv=[str(restart)])
     with patch.object(memory_update, "find_local", AsyncMock(return_value=found)):
@@ -355,6 +395,40 @@ async def test_no_restart_right_notifies_and_changes_nothing(tmp_path, monkeypat
 
 
 @pytest.mark.asyncio
+async def test_bad_configured_restart_cmd_errors_notifies(tmp_path, monkeypatch):
+    """Configured restart cmd parse error is reported and notified."""
+    origin = tmp_path / "origin"
+    _init_repo(origin)
+    checkout = _clone(origin, tmp_path / "checkout")
+    req = _make_request(memory_url="http://127.0.0.1:7900", taosmd_dir=str(checkout),
+                        taosmd_restart_cmd="systemctl restart 'oops")
+    report = await memory_update.update_local_taosmd(req)
+    assert "error" in report
+    assert "not parseable" in report["error"]
+    assert req.app.state.notifications.items  # notified
+
+
+@pytest.mark.asyncio
+async def test_missing_dir_with_configured_cmd_errors_notifies(tmp_path):
+    """Missing configured dir is an owner-action error and notified."""
+    req = _make_request(memory_url="http://127.0.0.1:7900", taosmd_dir=str(tmp_path / "nope"),
+                        taosmd_restart_cmd="echo restart")
+    report = await memory_update.update_local_taosmd(req)
+    assert "error" in report
+    assert "not a git checkout" in report["error"]
+    assert req.app.state.notifications.items
+
+
+@pytest.mark.asyncio
+async def test_run_capture_default_timeout_is_600():
+    """Default timeout preserved at 600s."""
+    import inspect
+    from tinyagentos.run_command import run_capture
+    sig = inspect.signature(run_capture)
+    assert sig.parameters["timeout"].default == 600.0
+
+
+@pytest.mark.asyncio
 async def test_already_newest_no_restart(tmp_path, monkeypatch):
     origin = tmp_path / "origin"
     old = _init_repo(origin)
@@ -431,3 +505,47 @@ async def test_dirty_worktree_errors_without_changes(tmp_path, monkeypatch):
         report = await memory_update.update_local_taosmd(req)
     assert "error" in report
     assert "changed" in report["error"].lower() or "local" in report["error"].lower()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("why", ["no folder", "no right to restart"])
+async def test_a_plan_goes_on_without_the_memory_service_but_never_calls_it_current(tmp_path, monkeypatch, why):
+    from tinyagentos.cluster_update import apply
+    cfg = SimpleNamespace(memory_url="http://127.0.0.1:7900", taosmd_dir=str(tmp_path / "nope"), taosmd_restart_cmd="echo x")
+    if why == "no right to restart":
+        found = memory_update.Skip("The memory service could not be restarted by taOS.", notify=True)
+        monkeypatch.setattr(memory_update, "find_local", AsyncMock(return_value=found))
+    assert await apply.memory_target(cfg) is None
+    assert await apply.memory_is_behind(cfg, None) is False
+    with pytest.raises(memory_update.DiscoveryError):   # a version was planned for it
+        await apply.memory_is_behind(cfg, "a" * 40)
+
+
+@pytest.mark.asyncio
+async def test_no_right_to_restart_is_told_and_does_not_fail_the_update(tmp_path, monkeypatch):
+    origin = tmp_path / "origin"
+    _init_repo(origin)
+    checkout = _clone(origin, tmp_path / "checkout")
+    (checkout / "taosmd").mkdir(exist_ok=True)
+    (checkout / "taosmd" / "__init__.py").write_text("")
+    said = f"LoadState=loaded\nExecStart={{ path={os.sys.executable} ; argv[]={os.sys.executable} -m taosmd ; }}\nWorkingDirectory={checkout}\n"
+    monkeypatch.setattr(memory_update, "_service", AsyncMock(return_value=(False, said)))
+    monkeypatch.setattr(memory_update, "_sudo_restart_allowed", AsyncMock(return_value=False))
+    req = _make_request(memory_url="http://127.0.0.1:7900", taosmd_dir="", taosmd_restart_cmd="")
+    report = await memory_update.update_local_taosmd(req)
+    assert report == {"skipped": "The memory service could not be restarted by taOS."}
+    assert req.app.state.notifications.items
+
+
+@pytest.mark.parametrize("argv,uses_folder", [
+    (["py", "-m", "taosmd", "serve", "-P", "7900"], True),      # the service's own option
+    (["py", "-Wignore::ImportWarning", "-m", "taosmd"], True),
+    (["py", "-sP", "-m", "taosmd"], False),
+])
+def test_only_pythons_own_flags_count(tmp_path, argv, uses_folder):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "taosmd"\n')
+    (tmp_path / "taosmd").mkdir()
+    (tmp_path / "taosmd" / "__init__.py").write_text("")
+    folder = memory_update._module_folder(argv, f"WorkingDirectory={tmp_path}\n")
+    assert folder == (tmp_path if uses_folder else None)
