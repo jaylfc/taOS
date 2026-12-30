@@ -1782,13 +1782,13 @@ async def reconcile_orphan_channels(request: Request):
     """Archive agent DM channels whose agent is in no list (active, failed,
     or archived). Idempotent; never hard-deletes. Returns the channels
     archived on this pass."""
+    from tinyagentos.chat.guest_agents import guest_slugs
     from tinyagentos.chat.orphan_reconcile import reconcile_orphan_dm_channels
-
     config = request.app.state.config
     chat_channels = request.app.state.chat_channels
     registry_ids = await _registry_canonical_ids(request.app.state)
     archived = await reconcile_orphan_dm_channels(
-        config, chat_channels, registry_ids=registry_ids
+        config, chat_channels, registry_ids=registry_ids, guest_slugs=await guest_slugs(request.app.state)
     )
     return {"status": "ok", "archived": archived, "count": len(archived)}
 

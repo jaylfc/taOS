@@ -48,6 +48,13 @@ export interface Agent {
   permissions?: AgentPermissions;
 }
 
+export interface GuestAgent {
+  name: string;
+  canonical_id?: string;
+  handle?: string;
+  guest: true;
+}
+
 export interface DiskState {
   used_gib: number;
   quota_gib: number;

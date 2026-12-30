@@ -105,7 +105,7 @@ describe("Agents, the new look", () => {
   it("says so when the list cannot be read, and tries again", async () => {
     let fail = true;
     vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => {
-      if (url === "/api/agents") return fail ? Promise.reject(new Error("offline")) : json([agent("ada")]);
+      if (url === "/api/agents?include_guests=1") return fail ? Promise.reject(new Error("offline")) : json([agent("ada")]);
       return json([]);
     }));
     render(<AgentsApp windowId="t" />);

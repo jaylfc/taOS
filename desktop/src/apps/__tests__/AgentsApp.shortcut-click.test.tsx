@@ -90,7 +90,7 @@ const MOCK_AGENT = {
 
 function setupFetch(launchResponse: { redirect_url: string; expires_in: number }) {
   vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string, opts?: RequestInit) => {
-    if (url === "/api/agents" && !opts?.method) {
+    if (url === "/api/agents?include_guests=1" && !opts?.method) {
       return Promise.resolve({
         ok: true,
         headers: { get: () => "application/json" },
@@ -206,7 +206,7 @@ describe("AgentsApp — handleShortcutLaunch routing (Task 28)", () => {
 
   it("surfaces an error notification when the launch request fails (no silent no-op)", async () => {
     vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string, opts?: RequestInit) => {
-      if (url === "/api/agents" && !opts?.method) {
+      if (url === "/api/agents?include_guests=1" && !opts?.method) {
         return Promise.resolve({ ok: true, headers: { get: () => "application/json" }, json: () => Promise.resolve([MOCK_AGENT]) } as unknown as Response);
       }
       if (url === "/api/agents/archived") {
