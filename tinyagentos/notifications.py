@@ -13,6 +13,8 @@ from tinyagentos.notification_delivery import (
     initial_delivery_decision,
     refresh_delivery_decision,
 )
+from tinyagentos.notification_updates import state_is_outdated, take_newer_copy
+from tinyagentos.webhook_notifier import post_webhook_once
 
 # Canonical notification level vocabulary — single source of truth.
 # The notify_user tool schema, the POST /api/notifications route, and the
@@ -141,6 +143,9 @@ class NotificationStore(BaseStore):
     def set_webhook_notifier(self, notifier) -> None:
         """Attach a WebhookNotifier to fire on every notification."""
         self._webhook_notifier = notifier
+
+    async def post_webhook(self, title: str, message: str, level: str = "info") -> None:
+        await post_webhook_once(self._webhook_notifier, title, message, level)
 
     def set_event_emitter(self, emitter) -> None:
         """Attach an async callable called with each new notification row dict.
@@ -363,9 +368,7 @@ class NotificationStore(BaseStore):
                 subscribed device (genuinely system-wide notices). When set to a
                 user id, web-push delivery fans out only to that user's
                 subscriptions.
-            webhook: Also post to the configured webhooks (default). A caller
-                writing one event as several per-user rows passes False on all
-                but one row, so a webhook sees the event once.
+            webhook: Also post to the webhooks (default); False writes a row without firing one (tsk-76z7rt).
             timestamp: Row time (epoch seconds); defaults to now. A buffered
                 OS notification that reaches the controller late keeps the time
                 the person actually saw it raised.
@@ -400,12 +403,8 @@ class NotificationStore(BaseStore):
                 (user_id or "", os_client_id, row_id, os_digest),
             )
         await self._db.commit()
-        # Fire webhook notifications in the background
-        if webhook and self._webhook_notifier:
-            try:
-                await self._webhook_notifier.notify(title, message, level)
-            except Exception as e:
-                logger.warning(f"Webhook notification error: {e}")
+        if webhook:
+            await self.post_webhook(title, message, level)
         # Re-read DND after the awaited webhook, before the fan-out (#206).
         deliver = await refresh_delivery_decision(self, pref, user_id, deliver_initial)
         row = {
@@ -854,20 +853,13 @@ class NotificationStore(BaseStore):
     ) -> int | None:
         """Store a notification mirrored from another controller of the same owner.
 
-        Deduped atomically by (origin_did, origin_id, user_id). Stored under
-        ``mirror:<origin_did>`` with webhooks disabled and never re-mirrored.
+        Deduped atomically by (origin_did, origin_id, user_id); only a newer version
+        changes the copy (notification_updates). Stored under ``mirror:<origin_did>``
+        with webhooks disabled and never re-mirrored.
         """
         uid = user_id or ""
         oid = str(origin_id)
         async with self._mirror_lock:
-            async with self._db.execute(
-                "SELECT local_id FROM notification_mirrors WHERE origin_did = ? AND origin_id = ? AND user_id = ?",
-                (origin_did, oid, uid),
-            ) as cur:
-                existing = await cur.fetchone()
-            if existing is not None:
-                return int(existing[0])
-
             ts = int(time.time()) if timestamp is None else int(timestamp)
             merged_data = dict(data) if isinstance(data, dict) else {}
             merged_data["mirror"] = {
@@ -876,6 +868,14 @@ class NotificationStore(BaseStore):
                 "original_source": source,
             }
             mirror_source = f"mirror:{origin_did}"
+            async with self._db.execute(
+                "SELECT local_id FROM notification_mirrors WHERE origin_did = ? AND origin_id = ? AND user_id = ?",
+                (origin_did, oid, uid),
+            ) as cur:
+                existing = await cur.fetchone()
+            if existing is not None:
+                await take_newer_copy(self, int(existing[0]), message, merged_data, ts)
+                return int(existing[0])
             cursor = await self._db.execute(
                 "INSERT INTO notifications (timestamp, level, title, message, source, data, user_id, show_centre) VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
                 (ts, level, title, message, mirror_source, json.dumps(merged_data), user_id),
@@ -907,7 +907,7 @@ class NotificationStore(BaseStore):
         *,
         origin_did: str,
         origin_id: str,
-        state: str,
+        state: str, rev: int | None = None,
         user_id: str | None,
         local_did: str,
         auth_requests=None,
@@ -930,7 +930,7 @@ class NotificationStore(BaseStore):
             if found is not None:
                 target_id = int(found[0])
 
-        if target_id is None:
+        if target_id is None or await state_is_outdated(self, target_id, state, rev):
             return state, 0
 
         effective_state = state
