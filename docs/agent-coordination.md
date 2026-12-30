@@ -4702,7 +4702,7 @@ The Images Studio's edit tools are served by whichever healthy backend the catal
 | --- | --- | --- | --- |
 | POST | `/api/images/edit` | signed-in user | Erase / inpaint / outpaint a region: body `{image_ref, op, mask, prompt?, tier?}`; outpaint never resolves to image-edit (it cannot grow the canvas) |
 | POST | `/api/images/remove-bg` | signed-in user | Remove the background: body `{image_ref}`; image-edit (U2-Net) when it has the capability, else IOPaint's RemoveBG plugin |
-| POST | `/api/images/upscale` | signed-in user | Upscale: body `{image_ref, scale: 2\|4}`; IOPaint's RealESRGAN plugin until the image-edit upscale endpoint lands later in #4491 part 3 |
+| POST | `/api/images/upscale` | signed-in user | Upscale: body `{image_ref, scale: 2\|4}`; the image-edit service's Real-ESRGAN endpoint when the catalog names `upscale` for it, else IOPaint's RealESRGAN plugin |
 | GET | `/api/images/edit/capabilities` | signed-in user | Which edit capabilities currently have a healthy backend, with per-tier health for image-editing |
 
 Results are saved into the user's generated-images dir and returned as `{status: "edited", image_ref, url, backend, degraded}`; `degraded` marks a quality-tier request served by a non-primary backend. A turned (EXIF) phone photo is uprighted by the route's client before it is sent to image-edit, for erase and remove-bg alike.
