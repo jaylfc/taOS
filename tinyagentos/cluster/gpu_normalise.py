@@ -89,5 +89,6 @@ def normalize_primary_gpu(hardware):
             best, sent = primary_gpu(cards), hardware.get("gpu")
             # A half-filled list must not take away what the worker said about its card.
             if not (isinstance(sent, dict) and _strength(sent) > _strength(best)):
-                hardware["gpu"] = best
+                # Unknown memory counts as none: readers do arithmetic with it.
+                hardware["gpu"] = best if best.get("vram_mb") is not None else {**best, "vram_mb": 0}
     return hardware

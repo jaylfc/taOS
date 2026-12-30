@@ -240,3 +240,25 @@ def test_a_sound_card_next_to_a_broken_entry_is_still_found():
     good = {"type": "nvidia", "cuda": True, "vram_mb": 12288}
     hardware = {"gpu": {"type": "intel", "vram_mb": 0}, "gpus": [{"type": "nvidia", "cuda": True, "vram_mb": "9"}, good]}
     assert normalize_primary_gpu(hardware)["gpu"] == good
+
+
+@pytest.mark.parametrize("way", ["register", "heartbeat", "stored"])
+def test_a_card_of_unknown_memory_does_not_break_the_resources(way):
+    """The list entry wins over the Intel card and has no memory size."""
+    from tinyagentos.capabilities import CapabilityChecker
+
+    sent = {"gpu": {"type": "intel", "vram_mb": 0}, "gpus": [{"type": "nvidia", "cuda": True, "vram_mb": None}]}
+    worker = WorkerInfo(name="w1", url="http://w1:9000", hardware={})
+
+    async def run():
+        mgr = ClusterManager()
+        if way == "register":
+            worker.hardware = dict(sent)
+        await mgr.register_worker(worker)
+        if way == "heartbeat":
+            mgr.heartbeat("w1", hardware=dict(sent))
+        if way == "stored":  # kept by a version that did not fill it in
+            mgr._workers["w1"].hardware = {"gpu": sent["gpus"][0]}
+        checker = CapabilityChecker(hw.HardwareProfile(), mgr)
+        assert checker._get_total_resources()["vram_mb"] == 0
+    asyncio.run(run())
