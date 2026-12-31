@@ -14,6 +14,7 @@ SideList {
 
     property var waitingRows: []
     property var answeredRows: []
+    property var withdrawnRows: []
     property string selectedKey: ""
     property string searchQuery: root.query
     readonly property int waitingCount: waitingRows.length
@@ -40,8 +41,15 @@ SideList {
     }
     readonly property var visibleAnswered: {
         const out = []
+        if (!root.hasSearch) {
+            const n = Math.min(5, answeredRows.length)
+            for (let i = 0; i < n; i++) out.push(answeredRows[i])
+            return out
+        }
         for (let i = 0; i < answeredRows.length; i++)
             if (matches(answeredRows[i])) out.push(answeredRows[i])
+        for (let j = 0; j < withdrawnRows.length; j++)
+            if (matches(withdrawnRows[j])) out.push(withdrawnRows[j])
         return out
     }
 
@@ -189,7 +197,7 @@ SideList {
                 visible: root.visibleAnswered.length > 0
                 title: qsTr("Answered")
                 groupColor: Look.textSecondary
-                count: root.answeredRows.length
+                count: root.hasSearch ? root.visibleAnswered.length : root.answeredRows.length
             }
 
             Repeater {
@@ -210,6 +218,35 @@ SideList {
                     personKey: modelData.personKey || ""
                     selected: root.selectedKey === rowKey
                     onClicked: root.rowChosen(rowKey)
+                }
+            }
+
+            C.AbstractButton {
+                id: showAllBtn
+                objectName: "showAllAnswered"
+                width: sideCol.width
+                visible: !root.hasSearch && answeredHeader.open && root.answeredRows.length > 5
+                implicitHeight: visible ? (Look.phoneRoom(Window.width) ? Look.minHit : 34) : 0
+                focusPolicy: Qt.StrongFocus
+                hoverEnabled: true
+                text: qsTr("Show all (%1)").arg(root.answeredRows.length)
+                Accessible.role: Accessible.Button
+                Accessible.name: qsTr("Show all %1 answered decisions").arg(root.answeredRows.length)
+                onClicked: root.earlierRequested()
+                background: Rectangle {
+                    radius: Look.radiusRow
+                    color: showAllBtn.hovered ? Look.hover : "transparent"
+                    border.width: showAllBtn.visualFocus ? 2 : 0
+                    border.color: Look.focusRing
+                }
+                contentItem: TaosText {
+                    leftPadding: 12
+                    rightPadding: 12
+                    verticalAlignment: Text.AlignVCenter
+                    text: showAllBtn.text
+                    font.pixelSize: Look.small
+                    font.weight: Font.Medium
+                    color: Look.accent
                 }
             }
 

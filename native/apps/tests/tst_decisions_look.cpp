@@ -586,6 +586,137 @@ DecisionCard {
         // req-2 stood second; the row now at that place is the scope request
         QVERIFY(waitFor([&] { return m_win->property("selectedKey").toString() == u"scope:sreq-1"_s; }));
     }
+
+    // tsk-5denph (1): 12 answered -> count says 12, newest 5 shown, "Show all (12)" opens full list
+    void answered_section_counts_all_and_offers_show_all()
+    {
+        m_fake->reseed();
+        QJsonArray extra;
+        const double base = 1700000000.0;
+        for (int i = 1; i <= 11; ++i) {
+            extra.append(QJsonObject{
+                {u"id"_s, u"ans-%1"_s.arg(i)},
+                {u"from_agent"_s, u"agent-alpha"_s},
+                {u"question"_s, u"Answered question %1"_s.arg(i)},
+                {u"type"_s, u"free_text"_s},
+                {u"options"_s, QJsonArray{}},
+                {u"priority"_s, u"normal"_s},
+                {u"status"_s, u"answered"_s},
+                {u"created_at"_s, base + i * 10},
+                {u"answered_at"_s, base + i * 10 + 5},
+                {u"answer"_s, QJsonObject{{u"value"_s, u"ok"_s}, {u"answered_by"_s, u"alex"_s}, {u"answered_at"_s, base + i * 10 + 5}}},
+                {u"notes"_s, QJsonArray{}},
+                {u"metadata"_s, QJsonObject{}},
+            });
+        }
+        m_fake->config({{u"add_decisions"_s, extra}});
+        m_win = m_host->load(u"qrc:/my.taos.decisions/Main.qml"_s);
+        QVERIFY(m_win);
+        QQuickItem *hdr = nullptr;
+        QVERIFY(waitFor([&] { return (hdr = byObjectName(m_win, u"answeredHeader"_s)) != nullptr && hdr->isVisible(); }));
+        QCOMPARE(hdr->property("count").toInt(), 12);
+        QQuickItem *showAll = byObjectName(m_win, u"showAllAnswered"_s);
+        QVERIFY2(showAll && showAll->isVisible(), "Show all (12) row missing");
+        QCOMPARE(showAll->property("text").toString(), u"Show all (12)"_s);
+        click(showAll);
+        QVERIFY(waitFor([&] { return m_win->property("tab").toInt() == 1; }));
+        QQuickItem *list = byObjectName(m_win, u"answeredList"_s);
+        QVERIFY(list && list->isVisible());
+        QCOMPARE(list->property("count").toInt(), 12);
+    }
+
+    // tsk-5denph (2): search looks through all loaded answered and withdrawn decisions
+    void search_finds_the_oldest_answered_and_withdrawn()
+    {
+        m_fake->reseed();
+        QJsonArray extra;
+        const double base = 1700000000.0;
+        for (int i = 1; i <= 11; ++i) {
+            extra.append(QJsonObject{
+                {u"id"_s, u"ans-%1"_s.arg(i)},
+                {u"from_agent"_s, u"agent-alpha"_s},
+                {u"question"_s, i == 1 ? u"Very oldest needle question"_s : u"Recent answered %1"_s.arg(i)},
+                {u"type"_s, u"free_text"_s},
+                {u"options"_s, QJsonArray{}},
+                {u"priority"_s, u"normal"_s},
+                {u"status"_s, u"answered"_s},
+                {u"created_at"_s, base + i * 10},
+                {u"answered_at"_s, base + i * 10 + 5},
+                {u"answer"_s, QJsonObject{{u"value"_s, u"ok"_s}, {u"answered_by"_s, u"alex"_s}, {u"answered_at"_s, base + i * 10 + 5}}},
+                {u"notes"_s, QJsonArray{}},
+                {u"metadata"_s, QJsonObject{}},
+            });
+        }
+        m_fake->config({{u"add_decisions"_s, extra}});
+        m_win = m_host->load(u"qrc:/my.taos.decisions/Main.qml"_s);
+        QVERIFY(m_win);
+        QQuickItem *side = nullptr;
+        QVERIFY(waitFor([&] { return (side = byObjectName(m_win, u"decisionSide"_s)) != nullptr && m_win->property("pendingLoaded").toBool(); }));
+        side->setProperty("query", u"oldest needle"_s);
+        QVERIFY2(waitFor([&] {
+            QQuickItem *r = byObjectName(m_win, u"row_answered:ans-1"_s);
+            return r && r->isVisible();
+        }), "search did not find the oldest answered decision");
+        side->setProperty("query", u"Withdrawn question"_s);
+        QVERIFY2(waitFor([&] {
+            QQuickItem *r = byObjectName(m_win, u"row_withdrawn:d-6"_s);
+            return r && r->isVisible();
+        }), "search did not find the withdrawn decision");
+    }
+
+    // tsk-5denph (3): answered on another device appears in Answered at once via decision.answered SSE
+    void answer_on_another_device_appears_in_answered_at_once()
+    {
+        openApp(u"decisions"_s);
+        QVERIFY(waitFor([&] { return m_win->property("pendingLoaded").toBool(); }));
+        QVERIFY(!byObjectName(m_win, u"row_answered:d-1"_s));
+        m_fake->config({{u"answer_elsewhere"_s, QJsonObject{{u"id"_s, u"d-1"_s}, {u"value"_s, u"pg"_s}}}});
+        QVERIFY2(waitFor([&] {
+            QQuickItem *r = byObjectName(m_win, u"row_answered:d-1"_s);
+            return r && r->isVisible();
+        }, 5000), "decision answered on another device did not appear in Answered via SSE");
+    }
+
+    // tsk-5denph (4): more than 200 answered -> scrolling loads further pages so #201 is reached
+    void more_than_200_answered_loads_further_pages_on_scroll()
+    {
+        m_fake->reseed();
+        QJsonArray extra;
+        const double base = 1700000000.0;
+        for (int i = 1; i <= 200; ++i) {
+            extra.append(QJsonObject{
+                {u"id"_s, u"bulk-%1"_s.arg(i)},
+                {u"from_agent"_s, u"agent-alpha"_s},
+                {u"question"_s, i == 1 ? u"Oldest 201st decision"_s : u"Bulk answered %1"_s.arg(i)},
+                {u"type"_s, u"free_text"_s},
+                {u"options"_s, QJsonArray{}},
+                {u"priority"_s, u"normal"_s},
+                {u"status"_s, u"answered"_s},
+                {u"created_at"_s, base + i * 10},
+                {u"answered_at"_s, base + i * 10 + 5},
+                {u"answer"_s, QJsonObject{{u"value"_s, u"ok"_s}, {u"answered_by"_s, u"alex"_s}, {u"answered_at"_s, base + i * 10 + 5}}},
+                {u"notes"_s, QJsonArray{}},
+                {u"metadata"_s, QJsonObject{}},
+            });
+        }
+        m_fake->config({{u"add_decisions"_s, extra}});
+        m_win = m_host->load(u"qrc:/my.taos.decisions/Main.qml"_s);
+        QVERIFY(m_win);
+        QVERIFY(waitFor([&] { return m_win->property("pendingLoaded").toBool(); }));
+        m_win->setProperty("tab", 1);
+        QQuickItem *list = nullptr;
+        QVERIFY(waitFor([&] {
+            list = byObjectName(m_win, u"answeredList"_s);
+            return list && list->isVisible() && list->property("count").toInt() == 200
+                && list->property("contentHeight").toReal() > list->height()
+                && m_win->property("answeredHasMore").toBool();
+        }));
+        // Scroll to the bottom of answeredList -> triggers loading the next page past 200
+        const qreal bottomY = list->property("contentHeight").toReal() - list->height();
+        list->setProperty("contentY", bottomY);
+        QVERIFY2(waitFor([&] { return list->property("count").toInt() == 201; }, 5000),
+                 qPrintable(QStringLiteral("expected 201 answered after scroll, got %1").arg(list->property("count").toInt())));
+    }
 };
 
 QTEST_MAIN(TstDecisionsLook)

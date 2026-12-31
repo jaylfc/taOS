@@ -177,8 +177,10 @@ class H(fc.H):
             return self.send_json(dict(requests=[r for r in st.get("scope_requests", []) if r["status"] == "pending"]))
         if path == "/api/decisions":
             status = q.get("status")
+            limit = max(1, int(q.get("limit", "200")))
             rows = [d for d in st["decisions"] if not status or d["status"] == status]
-            return self.send_json(dict(items=rows))
+            rows.sort(key=lambda d: d.get("answered_at") or (d.get("answer") or {}).get("answered_at") or d.get("created_at") or 0, reverse=True)
+            return self.send_json(dict(items=rows[:limit]))
         parts = path.strip("/").split("/")
         if parts[:2] == ["api", "decisions"] and len(parts) == 4 and parts[3] == "history":
             return self.send_json(dict(items=[dict(id="d-0", from_agent="agent-alpha", question="First draft",
@@ -303,6 +305,23 @@ def control(self, verb, path):
         with fc.lock:
             fc.state["decisions"].insert(0, body["add_decision"])
         self.push({"kind": "decision.answered", "id": body["add_decision"].get("id")})
+        self.send_json({"ok": True})
+        return
+    if "add_decisions" in body:
+        with fc.lock:
+            fc.state["decisions"] = list(body["add_decisions"]) + fc.state["decisions"]
+        self.send_json({"ok": True})
+        return
+    if "answer_elsewhere" in body:
+        m = body["answer_elsewhere"]
+        with fc.lock:
+            for d in fc.state["decisions"]:
+                if d["id"] == m.get("id"):
+                    d["status"] = "answered"
+                    d["answered_at"] = now()
+                    d["answer"] = dict(value=m.get("value", "pg"), answered_by="alex", answered_at=d["answered_at"],
+                                       source="web", other_value=None, note=None)
+        self.push({"kind": "decision.answered", "id": m.get("id")})
         self.send_json({"ok": True})
         return
     return _orig_control(self, verb, path)

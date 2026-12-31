@@ -43,6 +43,12 @@ TaosWindow {
     property bool userSelected: false
     readonly property bool showEarlier: tab !== 0
     property int rev: 0
+    property int answeredLimit: 200
+    property bool answeredHasMore: false
+    property int withdrawnLimit: 200
+    property bool withdrawnHasMore: false
+    onAnsweredLimitChanged: if (signedIn) Qt.callLater(() => answeredQ.refresh())
+    onWithdrawnLimitChanged: if (signedIn && (tab === 2 || side.hasSearch)) Qt.callLater(() => withdrawnQ.refresh())
     connectionText: Taos.client.connectionState === Client.Reconnecting ? qsTr("Can't reach the controller. Retrying.") : ""
 
     readonly property var decisionRoles: ["id", "from_agent", "project_id", "question", "type", "options", "context", "priority",
@@ -132,8 +138,7 @@ TaosWindow {
             return tb - ta
         })
         const out = []
-        const n = Math.min(5, items.length)
-        for (let j = 0; j < n; j++) {
+        for (let j = 0; j < items.length; j++) {
             const m = items[j]
             out.push({ key: "answered:" + m.id, kind: "answered", id: m.id,
                        name: agentNameFrom(m.from_agent), status: m.question || "",
@@ -143,8 +148,33 @@ TaosWindow {
         return out
     }
 
+    function withdrawnRows() {
+        const stamp = win.rev
+        const items = []
+        if (stamp < 0) return []
+        for (let i = 0; i < withdrawnQ.model.count; i++) {
+            const m = withdrawnQ.model.get(i)
+            items.push(m)
+        }
+        items.sort(function (a, b) {
+            const ta = a.withdrawn_at || a.created_at || 0
+            const tb = b.withdrawn_at || b.created_at || 0
+            return tb - ta
+        })
+        const out = []
+        for (let j = 0; j < items.length; j++) {
+            const m = items[j]
+            out.push({ key: "withdrawn:" + m.id, kind: "withdrawn", id: m.id,
+                       name: agentNameFrom(m.from_agent), status: m.question || "",
+                       time: shortTime(m.withdrawn_at || m.created_at),
+                       glyph: "bot", person: false, personKey: m.from_agent || "" })
+        }
+        return out
+    }
+
     readonly property var waiting: waitingRows()
     readonly property var answered: answeredRows()
+    readonly property var withdrawn: withdrawnRows()
 
     function waitingIndex(key) {
         for (let i = 0; i < waiting.length; i++)
@@ -220,7 +250,7 @@ TaosWindow {
             && (win.accessLoaded || accessQ.errorText !== "")
             && (win.scopeLoaded || scopeQ.errorText !== "")
         if (!loaded) return
-        if (selectedKey.indexOf("answered:") === 0) return
+        if (selectedKey.indexOf("answered:") === 0 || selectedKey.indexOf("withdrawn:") === 0) return
         const rows = waiting
         if (rows.length === 0) {
             if (tab === 0 && selectedKey !== "") selectedKey = ""
@@ -247,7 +277,7 @@ TaosWindow {
 
     function openRow(key) {
         if (key === "") return
-        if (key.indexOf("answered:") === 0) {
+        if (key.indexOf("answered:") === 0 || key.indexOf("withdrawn:") === 0) {
             selectedKey = key
             userSelected = true
             tab = 0
@@ -268,8 +298,7 @@ TaosWindow {
     }
 
     function refreshAll() {
-        pendingQ.refresh(); accessQ.refresh(); scopeQ.refresh(); answeredQ.refresh()
-        if (tab === 2) withdrawnQ.refresh()
+        pendingQ.refresh(); accessQ.refresh(); scopeQ.refresh(); answeredQ.refresh(); withdrawnQ.refresh()
     }
     onActiveChanged: if (active && signedIn) refreshAll()      // silent refresh on window focus
     onTabChanged: {
@@ -292,20 +321,29 @@ TaosWindow {
         id: answeredQ
         objectName: "answeredQuery"
         op: "decisions.list"
-        args: ({ status: "answered" })
+        args: ({ status: "answered", limit: win.answeredLimit })
         eventKinds: win.decisionKinds
         roles: win.decisionRoles
         running: win.signedIn
-        onLoaded: win.rev++
+        onLoaded: {
+            win.answeredHasMore = answeredQ.model.count >= win.answeredLimit
+            win.rev++
+            Qt.callLater(answeredFlick.maybeLoadMore)
+        }
     }
     LiveQuery {
         id: withdrawnQ
         objectName: "withdrawnQuery"
         op: "decisions.list"
-        args: ({ status: "withdrawn" })
+        args: ({ status: "withdrawn", limit: win.withdrawnLimit })
         eventKinds: win.decisionKinds
         roles: win.decisionRoles
-        running: win.signedIn && win.tab === 2
+        running: win.signedIn && (win.tab === 2 || side.hasSearch)
+        onLoaded: {
+            win.withdrawnHasMore = withdrawnQ.model.count >= win.withdrawnLimit
+            win.rev++
+            Qt.callLater(withdrawnFlick.maybeLoadMore)
+        }
     }
     // GET /api/agents/auth-requests?status=pending -> {requests: [...]}   (admin; a 403 leaves the list empty)
     LiveQuery {
@@ -417,6 +455,7 @@ TaosWindow {
             visible: !win.narrow || (win.selectedKey === "" && !win.showEarlier)
             waitingRows: win.waiting
             answeredRows: win.answered
+            withdrawnRows: win.withdrawn
             selectedKey: win.selectedKey
             onRowChosen: (key) => win.openRow(key)
             onRowMoved: (key) => win.selectedKey = key
@@ -446,7 +485,7 @@ TaosWindow {
                     Layout.leftMargin: 12
                     Layout.rightMargin: 12
                     Layout.topMargin: 10
-                    visible: win.narrow && !win.showEarlier && win.selectedKey !== "" && win.selectedKey.indexOf("answered:") !== 0
+                    visible: win.narrow && !win.showEarlier && win.selectedKey !== "" && win.selectedKey.indexOf("answered:") !== 0 && win.selectedKey.indexOf("withdrawn:") !== 0
                     spacing: 8
                     RoundButton {
                         objectName: "backButton"
@@ -524,7 +563,7 @@ TaosWindow {
                     EmptyState {
                         objectName: "emptyPending"
                         anchors.centerIn: parent
-                        visible: !win.showEarlier && !win.narrow && win.waitingCount === 0 && win.pendingLoaded && pendingQ.errorText === "" && win.selectedKey.indexOf("answered:") !== 0
+                        visible: !win.showEarlier && !win.narrow && win.waitingCount === 0 && win.pendingLoaded && pendingQ.errorText === "" && win.selectedKey.indexOf("answered:") !== 0 && win.selectedKey.indexOf("withdrawn:") !== 0
                         glyph: "inbox"
                         title: qsTr("No decisions waiting on you.")
                         detail: qsTr("When an agent needs an answer or access, it appears here.")
@@ -692,7 +731,7 @@ TaosWindow {
                                         }
                                     }
 
-                                    // Selected answered item
+                                    // Selected answered or withdrawn item
                                     Repeater {
                                         id: answeredDetailRepeater
                                         model: answeredQ.model
@@ -708,6 +747,22 @@ TaosWindow {
                                             sourceComponent: ArchiveCard {
                                                 width: answeredSlot.width
                                                 model: answeredSlot.modelData
+                                            }
+                                        }
+                                    }
+                                    Repeater {
+                                        id: withdrawnDetailRepeater
+                                        model: withdrawnQ.model
+                                        delegate: Loader {
+                                            id: withdrawnSlot
+                                            required property var modelData
+                                            readonly property string key: "withdrawn:" + modelData.id
+                                            Layout.fillWidth: true
+                                            active: win.selectedKey === key && !win.showEarlier
+                                            visible: active
+                                            sourceComponent: ArchiveCard {
+                                                width: withdrawnSlot.width
+                                                model: withdrawnSlot.modelData
                                             }
                                         }
                                     }
@@ -731,6 +786,12 @@ TaosWindow {
                             contentWidth: width
                             contentHeight: answeredCol.implicitHeight + 28
                             boundsBehavior: Flickable.StopAtBounds
+                            function maybeLoadMore() {
+                                if (win.answeredHasMore && !answeredQ.loading && contentHeight > 0 && contentY + height >= contentHeight - 120)
+                                    win.answeredLimit += 200
+                            }
+                            onContentYChanged: maybeLoadMore()
+                            onAtYEndChanged: if (atYEnd) maybeLoadMore()
                             C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined; policy: C.ScrollBar.AsNeeded; contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Look.scrollbar; opacity: parent.active ? 1 : 0 } }
                             ColumnLayout {
                                 id: answeredCol
@@ -738,6 +799,14 @@ TaosWindow {
                                 width: Math.min(answeredFlick.width - 2 * sideMargin, 660)
                                 spacing: 10
                                 Repeater { id: answeredRepeater; model: answeredQ.model; delegate: ArchiveCard { Layout.fillWidth: true } }
+                                TaosButton {
+                                    objectName: "loadMoreAnswered"
+                                    visible: win.answeredHasMore
+                                    Layout.alignment: Qt.AlignHCenter
+                                    text: answeredQ.loading ? qsTr("Loading more...") : qsTr("Load more")
+                                    enabled: !answeredQ.loading
+                                    onClicked: win.answeredLimit += 200
+                                }
                             }
                         }
                         EmptyState { objectName: "emptyArchive"; anchors.centerIn: parent
@@ -754,6 +823,12 @@ TaosWindow {
                             contentWidth: width
                             contentHeight: withdrawnCol.implicitHeight + 28
                             boundsBehavior: Flickable.StopAtBounds
+                            function maybeLoadMore() {
+                                if (win.withdrawnHasMore && !withdrawnQ.loading && contentHeight > 0 && contentY + height >= contentHeight - 120)
+                                    win.withdrawnLimit += 200
+                            }
+                            onContentYChanged: maybeLoadMore()
+                            onAtYEndChanged: if (atYEnd) maybeLoadMore()
                             C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined; policy: C.ScrollBar.AsNeeded; contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Look.scrollbar; opacity: parent.active ? 1 : 0 } }
                             ColumnLayout {
                                 id: withdrawnCol
@@ -761,6 +836,14 @@ TaosWindow {
                                 width: Math.min(withdrawnFlick.width - 2 * sideMargin, 660)
                                 spacing: 10
                                 Repeater { id: withdrawnRepeater; model: withdrawnQ.model; delegate: ArchiveCard { Layout.fillWidth: true } }
+                                TaosButton {
+                                    objectName: "loadMoreWithdrawn"
+                                    visible: win.withdrawnHasMore
+                                    Layout.alignment: Qt.AlignHCenter
+                                    text: withdrawnQ.loading ? qsTr("Loading more...") : qsTr("Load more")
+                                    enabled: !withdrawnQ.loading
+                                    onClicked: win.withdrawnLimit += 200
+                                }
                             }
                         }
                         EmptyState { objectName: "emptyWithdrawn"; anchors.centerIn: parent
