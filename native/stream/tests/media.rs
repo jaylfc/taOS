@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 use taos_stream::encoder::{Choice, Kind};
 use taos_stream::media::{CaptureChild, Media, Params};
 
+const OWN: &str = env!("CARGO_BIN_EXE_taos-stream");
+
 fn alive(pid: u32) -> bool {
     fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z"))
 }
@@ -61,6 +63,7 @@ fn params(bin: &std::path::Path, choice: Choice, audio: bool) -> Params {
         fps: 30,
         output: "HEADLESS-9".into(),
         capture_bin: bin.display().to_string(),
+        own_bin: OWN.into(),
         choice,
         audio,
         lan_ip: "127.0.0.1".parse().unwrap(),
@@ -79,7 +82,7 @@ fn software() -> Choice {
 #[test]
 fn the_capture_guard_kills_the_child_when_dropped_even_while_unwinding() {
     let (bin, pidf) = stub("guard");
-    let g = CaptureChild::spawn(&bin.display().to_string(), &[]).unwrap();
+    let g = CaptureChild::spawn(OWN, &bin.display().to_string(), &[]).unwrap();
     let pid = pid_of(&pidf).expect("the stub ran");
     assert_eq!(g.pid(), pid);
     drop(g);
@@ -87,7 +90,7 @@ fn the_capture_guard_kills_the_child_when_dropped_even_while_unwinding() {
 
     let (bin, pidf) = stub("unwind");
     let r = std::panic::catch_unwind(|| {
-        let _g = CaptureChild::spawn(&bin.display().to_string(), &[]).unwrap();
+        let _g = CaptureChild::spawn(OWN, &bin.display().to_string(), &[]).unwrap();
         let _ = pid_of(&pidf);
         panic!("something after the spawn blew up");
     });

@@ -141,6 +141,10 @@ and kernel start time), unplugs the virtual output and checks the outputs. It is
 (`taos-stream restore`). The physical outputs are not disabled or changed in this slice, so "restored" means
 the virtual output is gone and `get_outputs` is what it was.
 
+The capture is also tied to the engine by the kernel (`taos_cast::tied`): the child is first `taos-stream` itself,
+asks to be killed when its parent dies, checks that the parent is still there and then becomes the recorder. So an
+engine that dies between starting the capture and writing it down leaves no capture either.
+
 ## Tests
 
 * `cargo test -p taos-stream` (no GStreamer needed): the encoder selection table, sysfs discovery, primary

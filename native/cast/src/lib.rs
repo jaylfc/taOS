@@ -11,3 +11,4 @@ pub mod slrw;
 pub mod state;
 pub mod supervise;
 pub mod sway;
+pub mod tied;

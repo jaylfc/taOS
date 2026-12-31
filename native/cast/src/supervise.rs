@@ -3,7 +3,7 @@
 
 use crate::cli::StartArgs;
 use crate::state::{self, Proc, State};
-use crate::{codeview, engine, restore, slrw, sway};
+use crate::{codeview, engine, restore, slrw, sway, tied};
 use serde_json::json;
 use std::io::Read;
 use std::path::Path;
@@ -200,16 +200,17 @@ fn run(
                 // A terminal window on the cast screen; the code is read from
                 // the 0600 file, never passed as an argument.
                 if let Ok(exe) = std::env::current_exe() {
-                    if let Ok(n) = Command::new("foot")
-                        .args(["-a", "taos-cast-code", "-T", "taOS controller", "--"])
-                        .arg(exe)
-                        .arg("_show-code")
-                        .arg(&file)
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .spawn()
-                    {
+                    if let Ok(n) = tied::command(tied::OWN, "foot").and_then(|mut c| {
+                        c.args(["-a", "taos-cast-code", "-T", "taOS controller", "--"])
+                            .arg(exe)
+                            .arg("_show-code")
+                            .arg(&file)
+                            .stdin(Stdio::null())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .spawn()
+                            .map_err(|e| e.to_string())
+                    }) {
                         let p = proc_of("codeview", &n);
                         update(dir, |s| s.procs.push(p))?;
                         kids.push(("codeview".into(), n));
@@ -243,7 +244,8 @@ fn run(
         restore::run_hook(l);
     }
 
-    let mut rec = Command::new("wf-recorder")
+    // Both end with this process, whatever ends it (this thread owns them to the end).
+    let mut rec = tied::command(tied::OWN, "wf-recorder")?
         .args(recorder_args(&out, a.fps))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -254,7 +256,7 @@ fn run(
     let rp = proc_of("recorder", &rec);
     update(dir, |s| s.procs.push(rp))?;
     kids.push(("recorder".into(), rec));
-    let mut tv = Command::new(&a.tvpipe)
+    let mut tv = tied::command(tied::OWN, &a.tvpipe)?
         .args(tvpipe_args(&a.to, &a.size, a.fps))
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-use taos_cast::{restore, state, supervise as cast_supervise};
+use taos_cast::{restore, state, supervise as cast_supervise, tied};
 use taos_stream::cli::{self, Cmd, StartArgs};
 use taos_stream::{ctl, paths, supervise};
 
@@ -218,6 +218,9 @@ fn control(req: Value) -> Result<Value, String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == tied::ARG) {
+        fail(false, &tied::run(&args[1..]));
+    }
     let cli = match cli::parse(&args) {
         Ok(c) => c,
         Err(e) => fail(

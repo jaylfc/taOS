@@ -150,6 +150,7 @@ fn run(engine: &Arc<Engine>, ws: &mut Ws, dev: Device, mut chan: Channel) {
                             fps: s.fps,
                             output: s.output.clone(),
                             capture_bin: s.capture_bin.clone(),
+                            own_bin: taos_cast::tied::OWN.into(),
                             choice: s.choice.clone(),
                             audio: s.audio,
                             lan_ip: s.lan_ip,

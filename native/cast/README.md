@@ -19,6 +19,8 @@ The size is never probed from the receiver; pass `--size` explicitly.
   tvpipe exits.
 * A separate watchdog process (own session) holds the read end of a pipe from the supervisor. If the
   supervisor dies in any way (including kill -9) the pipe closes and the watchdog restores.
+* The recorder, `tvpipe` and the code window are tied to the supervisor by the kernel (`src/tied.rs`), so they end
+  with it even when it dies before it has written them into the restore record.
 * `restore` is idempotent and also callable by hand; only processes recorded with their start time are signalled.
 * Lock: the session lock procedure is not specified yet (a session-wide locker would also cover the TV).
   Only the monitor is switched off. `--lock-cmd` and `--unlock-cmd` are explicit opt-in hooks. The owner decides.
