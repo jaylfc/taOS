@@ -114,6 +114,8 @@ from typing import Any
 import httpx
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [nanobot-bridge] %(message)s")
+for _name in ("httpx", "httpcore"):  # they write the full address of every request
+    logging.getLogger(_name).setLevel(logging.WARNING)
 log = logging.getLogger("nanobot-bridge")
 
 BRIDGE_URL = os.environ["TAOS_BRIDGE_URL"]

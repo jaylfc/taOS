@@ -2618,15 +2618,14 @@ def main():
         raise SystemExit(desktop_cli(sys.argv[2:]))
 
     import uvicorn
+    from tinyagentos.logging_config import configure_logging
+    configure_logging()
     app = create_app()
     # After create_app(), which copies config.yaml.example on a first run.
     config = load_config(resolve_data_dir() / "config.yaml")
     host, port = bind_address(config.server)
     uvicorn.run(
-        app,
-        host=host, port=port,
-        backlog=128,
-        server_header=False,
+        app, host=host, port=port, backlog=128, server_header=False,
     )
 
 

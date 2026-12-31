@@ -169,6 +169,8 @@ import signal
 import httpx
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [deer-flow-bridge] %(message)s")
+for _name in ("httpx", "httpcore"):  # they write the full address of every request
+    logging.getLogger(_name).setLevel(logging.WARNING)
 log = logging.getLogger("deer-flow-bridge")
 
 BRIDGE_URL = os.environ["TAOS_BRIDGE_URL"]

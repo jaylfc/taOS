@@ -99,7 +99,7 @@ source venv/bin/activate
 pip install -e .
 
 # Start the server
-python -m uvicorn tinyagentos.app:create_app --factory --host 0.0.0.0 --port 6969
+TAOS_HOST=0.0.0.0 TAOS_PORT=6969 python -m tinyagentos
 ```
 
 Then open `http://your-device-ip:6969` in a browser.

@@ -145,6 +145,8 @@ from typing import Any
 import httpx
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [hermes-bridge] %(message)s")
+for _name in ("httpx", "httpcore"):  # they write the full address of every request
+    logging.getLogger(_name).setLevel(logging.WARNING)
 log = logging.getLogger("hermes-bridge")
 
 BRIDGE_URL = os.environ["TAOS_BRIDGE_URL"]

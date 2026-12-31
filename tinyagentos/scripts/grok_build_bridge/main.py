@@ -31,6 +31,8 @@ logging.basicConfig(
     format="%(asctime)s [grok-build-bridge] %(message)s",
     stream=sys.stdout,
 )
+for _name in ("httpx", "httpcore"):  # they write the full address of every request
+    logging.getLogger(_name).setLevel(logging.WARNING)
 logger = logging.getLogger("grok-build-bridge")
 
 #: Conversations whose grok session id is remembered (oldest dropped first).

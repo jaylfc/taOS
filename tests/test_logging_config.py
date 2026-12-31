@@ -1,5 +1,8 @@
 import logging
 import re
+import subprocess
+import sys
+from pathlib import Path
 
 import httpx
 import pytest
@@ -14,7 +17,7 @@ def _isolate_root_logger():
     root = logging.getLogger()
     saved_handlers = list(root.handlers)
     saved_level = root.level
-    libraries = {name: logging.getLogger(name).level for name in logging_config._ADDRESS_LOGGERS}
+    libraries = {name: logging.getLogger(name).level for name in logging_config._QUIET_LOGGERS}
     try:
         yield
     finally:
@@ -157,3 +160,57 @@ def test_an_unknown_level_is_named_and_information_is_kept(monkeypatch, capsys, 
     configure_logging()
     assert root.level == logging.INFO
     assert f"Unknown TAOS_LOG_LEVEL {value!r}" in capsys.readouterr().err
+
+
+def test_the_installed_command_sets_up_logging_before_the_app_is_built(monkeypatch, tmp_path, capsys):
+    """``taos`` and ``tinyagentos`` run ``tinyagentos.app:main``, not the module entry."""
+    import tinyagentos.app as app_module
+
+    (tmp_path / "config.yaml").write_text("server: {host: 127.0.0.1, port: 6969}\n")
+    monkeypatch.setenv("TAOS_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("TAOS_LOG_LEVEL", raising=False)
+    monkeypatch.setattr("sys.argv", ["taos"])
+    monkeypatch.setattr(app_module, "create_app",
+                        lambda: logging.getLogger("tinyagentos.probe").info("while building"))
+    monkeypatch.setattr("uvicorn.run", lambda *_a, **_kw: None)
+
+    _just_started()
+    app_module.main()
+
+    assert "INFO tinyagentos.probe: while building" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["aiosqlite", "websockets.client", "websockets.server"])
+def test_values_and_headers_stay_out_at_debug(monkeypatch, capsys, name):
+    monkeypatch.setenv("TAOS_LOG_LEVEL", "DEBUG")
+    _just_started()
+    configure_logging()
+
+    logging.getLogger(name).debug("Authorization: Bearer s3cret")
+    logging.getLogger("tinyagentos.probe").debug("own line")
+
+    err = capsys.readouterr().err
+    assert "own line" in err
+    assert "s3cret" not in err
+
+
+SCRIPTS = Path(entry.__file__).parent / "scripts"
+BRIDGES = sorted(p for pattern in ("install_*.sh", "*_bridge/main.py") for p in SCRIPTS.glob(pattern)
+                 if "logging.basicConfig(" in p.read_text(encoding="utf-8"))
+
+
+def test_the_bridges_are_found():
+    assert len(BRIDGES) >= 11
+
+
+@pytest.mark.parametrize("path", BRIDGES, ids=lambda p: p.parent.name + "/" + p.name)
+def test_an_agents_bridge_keeps_request_addresses_out_of_its_log(path):
+    """Runs the bridge's own logging lines in a fresh Python, then logs as httpx does."""
+    setup = re.search(r"^logging\.basicConfig\((?:.*\)\n|\n(?:    .*\n)+\)\n)(?:(?:for |    ).*\n)*",
+                      path.read_text(encoding="utf-8"), re.M).group()
+    code = ("import logging, os, sys\nLOG_LEVEL = 'INFO'\n" + setup
+            + "logging.getLogger('httpx').info('GET http://x/?key=s3cret')\nlogging.getLogger('own').info('own line')\n")
+    done = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    assert "own line" in done.stderr + done.stdout
+    assert "s3cret" not in done.stderr + done.stdout

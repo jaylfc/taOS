@@ -7,4 +7,5 @@
 ### Security
 
 - Message texts, push addresses, session contents and download addresses are no longer written to the logs of the
-  controller and the agents; their length or number stands there. The libraries that log every full address stay quiet.
+  controller and the agents; their length or number stands there. The libraries that log full addresses,
+  sign-in headers or database values stay quiet, also at DEBUG.

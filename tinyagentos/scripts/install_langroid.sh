@@ -15,6 +15,8 @@ import asyncio, json, logging, os, signal
 from concurrent.futures import ThreadPoolExecutor
 import httpx
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [langroid-bridge] %(message)s")
+for _name in ("httpx", "httpcore"):  # they write the full address of every request
+    logging.getLogger(_name).setLevel(logging.WARNING)
 log = logging.getLogger("langroid-bridge")
 BRIDGE_URL = os.environ["TAOS_BRIDGE_URL"]; AGENT_NAME = os.environ["TAOS_AGENT_NAME"]
 LOCAL_TOKEN = os.environ["TAOS_LOCAL_TOKEN"]; MODEL = os.environ.get("TAOS_MODEL", "kilo-auto/free")

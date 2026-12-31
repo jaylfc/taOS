@@ -455,3 +455,34 @@ async def test_r_real_app_route_registry_and_worker_list_link_state(client, app,
     assert r.content == b"via real app"
     row = next(w for w in rows if w["name"] == "w9")
     assert row["link"]["state"] == "up" and row["link"]["since"]
+
+
+@pytest.mark.asyncio
+async def test_s_a_failure_is_news_once_and_again_after_the_link_had_stayed_up(tmp_path, caplog):
+    """Once per run of failures at INFO, whatever the backoff counts."""
+    from tinyagentos.worker import link as link_module
+
+    now = [0.0]
+    script = ["down", "down", "stayed up", "down", "refused", "down", "down"]
+    bridge = link_module.WorkerLink("http://c", "w1", KEY, tmp_path, jitter=lambda: 0.0, clock=lambda: now[0])
+
+    async def session():
+        step = script.pop(0)
+        if not script:
+            bridge.stop()
+        if step == "down":
+            raise OSError("no route")
+        if step == "refused":
+            raise link_module.LinkRefused(401)
+        bridge._verified, bridge._up_since = True, now[0]
+        now[0] += link_module.STABLE_S
+
+    async def no_wait(_s):
+        return None
+
+    bridge._session, bridge._sleep = session, no_wait
+    with caplog.at_level("DEBUG", logger="tinyagentos.worker.link"):
+        await bridge.run()
+
+    assert [r.levelname for r in caplog.records if "failed: no route" in r.message] == [
+        "INFO", "DEBUG", "INFO", "INFO", "DEBUG"]

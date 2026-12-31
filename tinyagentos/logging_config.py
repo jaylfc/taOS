@@ -3,8 +3,9 @@ import os
 
 _LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
 
-# These write the full address of every request, and an address can carry a key. At every level, DEBUG included.
-_ADDRESS_LOGGERS = ("httpx", "httpcore", "hpack", "urllib3")
+# These write what must not stand in a log: full addresses (they can carry a key), the headers of a connection
+# (sign-in included) and the values of every database statement. Quiet at every level, DEBUG included.
+_QUIET_LOGGERS = ("httpx", "httpcore", "hpack", "urllib3", "websockets", "aiosqlite")
 
 
 def configure_logging() -> None:
@@ -14,7 +15,7 @@ def configure_logging() -> None:
     known = asked.upper() in _LEVELS
     level = getattr(logging, asked.upper()) if known else logging.INFO
 
-    for name in _ADDRESS_LOGGERS:
+    for name in _QUIET_LOGGERS:
         logging.getLogger(name).setLevel(logging.WARNING)
 
     if not root.handlers:

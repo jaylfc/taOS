@@ -134,3 +134,10 @@ async def test_unfurl_public_host_still_connects():
         meta = await fetch_link_metadata("http://ok.test/page")
     assert net.connected == [_PUBLIC]
     assert meta["title"] == "http://ok.test/page"  # refused connection -> fallback
+
+
+@pytest.mark.asyncio
+async def test_an_address_that_is_no_text_still_gets_the_fallback():
+    from tinyagentos.projects.canvas import unfurl
+
+    assert (await unfurl.fetch_link_metadata(42))["title"] == 42

@@ -136,15 +136,15 @@ async def fetch_link_metadata(url: str) -> dict:
     try:
         status, body = await asyncio.wait_for(_http_get(url), timeout=_TIMEOUT + 0.5)
     except (asyncio.TimeoutError, TimeoutError):
-        logger.debug("canvas unfurl timeout for url len=%d", len(url))
+        logger.debug("canvas unfurl timeout for url len=%d", len(str(url)))
         return _fallback(url)
     except Exception:
-        logger.debug("canvas unfurl error for url len=%d", len(url), exc_info=True)
+        logger.debug("canvas unfurl error for url len=%d", len(str(url)), exc_info=True)
         return _fallback(url)
     if status < 200 or status >= 300:
         return _fallback(url)
     try:
         return _parse_metadata(body, url)
     except Exception:
-        logger.debug("canvas unfurl parse error for url len=%d", len(url), exc_info=True)
+        logger.debug("canvas unfurl parse error for url len=%d", len(str(url)), exc_info=True)
         return _fallback(url)

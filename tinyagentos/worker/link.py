@@ -129,29 +129,37 @@ class WorkerLink:
     async def run(self) -> None:
         """Keep the link up: reconnect with backoff 1, 2, 4 ... 30 s plus jitter."""
         attempt = 0
+        told = False  # the same failure every few seconds is news only once
         while self._running:
             delay_floor = None
             self._verified = False
             try:
                 await self._session()
+                told = False
             except LinkRefused as exc:
+                told = False
                 logger.warning("worker link to %s refused (HTTP %s); check pairing and clock",
                                self.controller_url, exc.status)
             except LinkClosed as exc:
+                told = False
                 if exc.code == CLOSE_REPLACED:
                     logger.warning("worker link replaced by another connection using the name %r", self.name)
                     delay_floor = BACKOFF_CAP_S
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 -- any failure is a reconnect
-                # The first failure is news; the same one every few seconds after it is not.
-                logger.log(logging.DEBUG if attempt else logging.INFO,
+                logger.log(logging.DEBUG if told and not self._stayed_up() else logging.INFO,
                            "worker link to %s failed: %s", self.controller_url, exc)
-            if self._verified and self._clock() - self._up_since >= STABLE_S:
+                told = True
+            if self._stayed_up():
                 attempt = 0  # only a link that stayed up resets the backoff
+                told = False
             delay = min(BACKOFF_CAP_S, float(2 ** attempt))
             attempt = min(attempt + 1, 16)
             await self._sleep(max(delay, delay_floor or 0) + self._jitter())
+
+    def _stayed_up(self) -> bool:
+        return self._verified and self._clock() - self._up_since >= STABLE_S
 
     async def _session(self) -> bool:
         key = self._key() if callable(self._key) else self._key
