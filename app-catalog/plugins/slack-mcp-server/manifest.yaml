@@ -1,6 +1,7 @@
 id: slack-mcp-server
 name: Slack MCP Server
 type: plugin
+category: mcp
 version: 0.1.0
 description: "Full Slack workspace integration — channels, messages, users, and search"
 homepage: https://github.com/modelcontextprotocol/servers

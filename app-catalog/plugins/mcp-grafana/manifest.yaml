@@ -1,6 +1,7 @@
 id: mcp-grafana
 name: MCP Grafana
 type: plugin
+category: mcp
 version: 0.1.0
 description: "Query Grafana dashboards, alerts, and datasources via MCP"
 homepage: https://github.com/grafana/mcp-grafana

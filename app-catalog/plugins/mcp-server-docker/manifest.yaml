@@ -1,6 +1,7 @@
 id: mcp-server-docker
 name: MCP Docker
 type: plugin
+category: mcp
 version: 0.1.0
 description: "Docker container and image management for agents"
 homepage: https://github.com/ckreiling/mcp-server-docker

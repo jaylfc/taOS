@@ -1,6 +1,7 @@
 id: mcp-toolbox-databases
 name: MCP Toolbox for Databases
 type: plugin
+category: mcp
 version: 0.1.0
 description: "Google's universal database MCP server — Postgres, MySQL, SQLite, and more"
 homepage: https://github.com/googleapis/genai-toolbox

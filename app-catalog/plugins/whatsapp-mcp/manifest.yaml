@@ -1,6 +1,7 @@
 id: whatsapp-mcp
 name: WhatsApp MCP
 type: plugin
+category: mcp
 version: 0.1.0
 description: "Send and receive WhatsApp messages via MCP"
 homepage: https://github.com/lharries/whatsapp-mcp

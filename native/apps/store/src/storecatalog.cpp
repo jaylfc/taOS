@@ -24,14 +24,14 @@ QString sizeText(double mb)
     return u"%1 GB"_s.arg(gb, 0, 'f', gb < 10 ? 1 : 0);
 }
 
-QString kindOfType(const QString &type)
+QString kindOf(const QString &type, const QString &category)
 {
     if (type == u"model"_s)
         return u"model"_s;
     if (type == u"agent-framework"_s)
         return u"agent"_s;
     if (type == u"plugin"_s)
-        return u"plugin"_s;
+        return category == u"mcp"_s ? u"mcp"_s : u"plugin"_s;
     if (type == u"mcp"_s)
         return u"mcp"_s;
     if (type == u"webapp"_s)
@@ -130,14 +130,15 @@ QVariantMap normalizeServerEntry(const QJsonObject &o)
     QVariantMap e;
     const QString id = o.value(u"id"_s).toString();
     const QString type = o.value(u"type"_s).toString(u"plugin"_s);
-    const QString kind = kindOfType(type);
+    const QString category = o.value(u"category"_s).toString();
+    const QString kind = kindOf(type, category);
     const QString name = o.value(u"name"_s).toString(id);
     e[u"id"_s] = id;
     e[u"name"_s] = name;
     e[u"type"_s] = type;
     e[u"kind"_s] = kind;
     e[u"section"_s] = sectionOfKind(kind);
-    e[u"category"_s] = o.value(u"category"_s).toString();
+    e[u"category"_s] = category;
     e[u"version"_s] = o.value(u"version"_s).toString();
     e[u"description"_s] = o.value(u"description"_s).toString();
     e[u"tagline"_s] = o.value(u"tagline"_s).toString();
@@ -468,6 +469,13 @@ void Catalog::rebuild()
         QVariantMap e = o.value(u"type"_s).toString() == u"webapp"_s ? normalizeWebappEntry(o) : normalizeServerEntry(o);
         if (o.value(u"type"_s).toString() == u"webapp"_s)
             e[u"source"_s] = u"controller"_s;
+        if (e.value(u"kind"_s).toString() == u"plugin"_s && e.value(u"category"_s).toString().isEmpty()) {
+            const QJsonObject s = m_snapById.value(e.value(u"id"_s).toString());
+            if (s.value(u"type"_s).toString() == u"plugin"_s && s.value(u"category"_s).toString() == u"mcp"_s) {
+                e[u"kind"_s] = u"mcp"_s;
+                e[u"section"_s] = sectionOfKind(u"mcp"_s);
+            }
+        }
         add(e);
     }
     if (usingSnapshot()) {
@@ -738,7 +746,9 @@ QVariantList Catalog::discover() const
         if (v.toMap().value(u"fit"_s).toString() == u"green"_s)
             models << v;
     group(u"models"_s, QObject::tr("Models that run well here"), models, 6);
-    group(u"plugins"_s, QObject::tr("Plugins and tools"), section(u"plugins"_s), 6);
+    QVariantList plugs = section(u"plugins"_s);
+    plugs.append(section(u"mcp"_s));
+    group(u"plugins"_s, QObject::tr("Plugins and tools"), plugs, 6);
     return groups;
 }
 
@@ -803,7 +813,9 @@ QVariantMap Catalog::discoverPage() const
         if (v.toMap().value(u"fit"_s).toString() == u"green"_s)
             models << v;
     shelf(u"models"_s, QObject::tr("Models that run well here"), u"compact"_s, u"models"_s, models, 6);
-    shelf(u"plugins"_s, QObject::tr("Plugins and tools"), u"compact"_s, u"plugins"_s, section(u"plugins"_s), 6);
+    QVariantList plugs = section(u"plugins"_s);
+    plugs.append(section(u"mcp"_s));
+    shelf(u"plugins"_s, QObject::tr("Plugins and tools"), u"compact"_s, u"plugins"_s, plugs, 6);
     page[u"shelves"_s] = shelves;
     return page;
 }

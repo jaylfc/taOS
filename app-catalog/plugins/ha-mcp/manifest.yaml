@@ -1,6 +1,7 @@
 id: ha-mcp
 name: Home Assistant MCP
 type: plugin
+category: mcp
 version: 0.1.0
 description: "Home Assistant smart home control via MCP"
 homepage: https://github.com/voska/hass-mcp

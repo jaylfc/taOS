@@ -1,6 +1,7 @@
 id: excel-mcp-server
 name: Excel MCP Server
 type: plugin
+category: mcp
 version: 0.1.0
 description: "Read, write, and manipulate Excel spreadsheet files"
 homepage: https://github.com/haris-mcp/excel-mcp-server

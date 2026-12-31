@@ -1,6 +1,7 @@
 id: google-workspace-mcp
 name: Google Workspace MCP
 type: plugin
+category: mcp
 version: 0.1.0
 description: "Gmail, Calendar, Docs, Sheets, and Drive integration for agents"
 homepage: https://github.com/acheong08/google-workspace-mcp
