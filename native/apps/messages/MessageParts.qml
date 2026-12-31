@@ -13,6 +13,7 @@ Column {
     required property var parts
     required property var engine
     property bool hovered: false
+    property bool onAccent: false
     property color ink: Look.text
     property color muteInk: Look.textSecondary
     property real limit: 0
@@ -152,7 +153,7 @@ Column {
             implicitHeight: codeText.implicitHeight + 20
             height: implicitHeight
             radius: 7
-            color: root.ink === Look.accentText ? Look.tint(Look.accentText, 0.12) : Look.field
+            color: root.onAccent ? Look.tint(Look.accentText, 0.12) : Look.field
             border.width: 1; border.color: Look.hairline
             Flickable {
                 anchors.fill: parent; anchors.margins: 10
@@ -175,7 +176,7 @@ Column {
                 focusPolicy: Qt.StrongFocus; hoverEnabled: true
                 Accessible.role: Accessible.Button; Accessible.name: qsTr("Copy code")
                 onClicked: root.engine.copyText(cb.part.text)
-                background: Rectangle { radius: 5; color: ccb.hovered ? Look.raised : (root.ink === Look.accentText ? Look.tint(Look.accentText, 0.18) : Look.field)
+                background: Rectangle { radius: 5; color: ccb.hovered ? Look.raised : (root.onAccent ? Look.tint(Look.accentText, 0.18) : Look.field)
                     border.width: ccb.visualFocus ? 2 : 1; border.color: ccb.visualFocus ? Look.focusRing : Look.hairline }
                 contentItem: MIcon { anchors.centerIn: parent; name: "copy"; size: 13; color: root.muteInk }
             }
@@ -232,7 +233,7 @@ Column {
             implicitHeight: tcol.implicitHeight + 14
             height: implicitHeight
             radius: 7
-            color: root.ink === Look.accentText ? Look.tint(Look.accentText, 0.12) : Look.field
+            color: root.onAccent ? Look.tint(Look.accentText, 0.12) : Look.field
             border.width: 1; border.color: Look.hairline
             Accessible.role: Accessible.StaticText
             Accessible.name: part ? qsTr("Tool %1, %2").arg(part.name).arg(part.status) : ""
@@ -244,7 +245,7 @@ Column {
                     spacing: 8
                     TaosText { text: tc.part ? tc.part.name : ""; font.family: "monospace"; font.pixelSize: Look.small; font.weight: Font.DemiBold; color: root.ink }
                     TaosText { text: tc.part ? tc.part.status : ""; font.pixelSize: Look.small
-                               color: tc.part && tc.part.status === "error" ? Look.danger : tc.part && tc.part.status === "done" ? Look.success : root.muteInk }
+                               color: root.onAccent ? root.ink : (tc.part && tc.part.status === "error" ? Look.danger : tc.part && tc.part.status === "done" ? Look.success : root.muteInk) }
                 }
                 TaosText { visible: tc.part && tc.part.input !== ""; width: parent.width; text: tc.part ? tc.part.input : ""
                            elide: Text.ElideRight; font.family: "monospace"; font.pixelSize: Look.caption; color: root.muteInk }

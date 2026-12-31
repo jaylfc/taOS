@@ -1,0 +1,1 @@
+- Fixed Messages one-line bubble vertical padding, moved phone long-press copy onto the row, aligned own-message status and failed-send controls to the right within the pane, fixed `statusBlock` visibility and tool status contrast on accent bubbles, and avoided instantiating hidden avatars.

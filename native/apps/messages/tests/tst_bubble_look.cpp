@@ -2,6 +2,7 @@
 // Messages: bubble layout and look (tsk-kify2j).
 #include "apphost.h"
 #include "chatengine.h"
+#include "touchwalk.h"
 
 #include <QGuiApplication>
 #include <QClipboard>
@@ -125,14 +126,31 @@ private Q_SLOTS:
     {
         m_win->resize(1200, 900);
         openChannel(u"ch-general"_s);
-        // first message "Morning..." is short
-        QQuickItem *first = rowAt(0);
-        QVERIFY(first);
-        QQuickItem *b = bubbleOf(first);
+        // "Shipping tonight" is a short one-line message.
+        QQuickItem *row = nullptr;
+        QQuickItem *line = nullptr;
+        for (QQuickItem *r : rows()) {
+            QQuickItem *t = visibleTextWith(r, u"Shipping tonight"_s);
+            if (t) {
+                row = r;
+                line = t;
+                break;
+            }
+        }
+        QVERIFY(row);
+        QVERIFY(line);
+        QQuickItem *b = bubbleOf(row);
         QVERIFY(b);
-        // The morning line, as shown (the bold word, not the asterisks): under the
-        // 560 cap, and wider than the old narrow floor.
-        QVERIFY2(b->width() > 240 && b->width() < 400, qPrintable(QStringLiteral("width=%1").arg(b->width())));
+        QVERIFY2(b->width() > 44 && b->width() < 200, qPrintable(QStringLiteral("width=%1").arg(b->width())));
+        // Item 0: the space above and below the words of a one-line message differs by at most 1 px.
+        const qreal bTop = sceneY(b);
+        const qreal bBottom = bTop + b->height();
+        const qreal tTop = sceneY(line);
+        const qreal tBottom = tTop + line->height();
+        const qreal above = tTop - bTop;
+        const qreal below = bBottom - tBottom;
+        QVERIFY2(above >= 8 && below >= 8 && qAbs(above - below) <= 1.0,
+                 qPrintable(QStringLiteral("above=%1 below=%2 bubbleH=%3 textH=%4").arg(above).arg(below).arg(b->height()).arg(line->height())));
     }
     void a_long_one_stops_at_560()
     {
@@ -160,17 +178,31 @@ private Q_SLOTS:
     }
     void at_290_on_a_phone()
     {
-        m_win->resize(390, 800);
-        // While the list is showing, the conversation is hidden. Leave and come
-        // back so this narrow window shows the transcript.
-        openChannel(u"ch-build"_s);
-        openChannel(u"ch-alpha"_s);
-        QVERIFY(m_view->isVisible());
-        // PhoneChrome is off in this process, so the 290 phone cap does not apply.
-        // A full bubble takes the room that is left: both edges, and the avatar gutter.
+        // PhoneChrome is read once per QML engine, so open a fresh phone AppHost with TAOS_PHONE_CHROME=1
+        // and dress the window with touch::toPhone().
+        qputenv("TAOS_PHONE_CHROME", "1");
+        auto restoreEnv = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
+        AppHost phoneHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.messages"_s);
+        QVERIFY(phoneHost.waitSignedIn());
+        QQuickWindow *phoneWin = phoneHost.load(u"qrc:/my.taos.messages/Main.qml"_s);
+        QVERIFY(phoneWin);
+        touch::toPhone(phoneWin);
+        auto *phoneEngine = phoneWin->findChild<ChatEngine *>(u"engine"_s);
+        QVERIFY(phoneEngine);
+        QVERIFY(waitFor([&] { return phoneEngine->channelsLoaded() && phoneEngine->live(); }));
+        phoneEngine->openChannel(u"ch-alpha"_s);
+        QVERIFY(waitFor([&] { return !phoneEngine->messagesLoading() && phoneEngine->messageModel()->count() > 0; }));
+        QTest::qWait(400);
+        QQuickItem *phoneView = findItem(phoneWin->contentItem(), [](QQuickItem *i) { return i->objectName() == u"transcript"_s; });
+        QVERIFY(phoneView && phoneView->isVisible());
+        const auto *content = phoneView->property("contentItem").value<QQuickItem *>();
+        QVERIFY(content);
         QQuickItem *full = nullptr;
         qreal widest = 0;
-        for (QQuickItem *r : rows()) {
+        for (QQuickItem *r : content->childItems()) {
+            if (r->objectName() != u"messageRow"_s || !r->isVisible())
+                continue;
+            QVERIFY2(r->property("phone").toBool(), "row must be in phone mode under touch::toPhone");
             QQuickItem *b = bubbleOf(r);
             if (!b || r->property("own").toBool())
                 continue;
@@ -180,8 +212,7 @@ private Q_SLOTS:
             }
         }
         QVERIFY(full);
-        const qreal room = m_view->width() - 36 * 2 - 42;
-        QVERIFY2(qAbs(full->width() - room) <= 6, qPrintable(QStringLiteral("width=%1 room=%2").arg(full->width()).arg(room)));
+        QVERIFY2(qAbs(full->width() - 290) <= 6, qPrintable(QStringLiteral("phone bubble width=%1 expected~290").arg(full->width())));
     }
     void the_avatar_is_beside_the_last_bubble_of_a_run_and_only_there()
     {
@@ -199,16 +230,10 @@ private Q_SLOTS:
         QVERIFY(alphaRows.size() >= 2);
         // last of first alpha run is alphaRows[1] (m3), first is alphaRows[0] (m2)
         auto hasAvatar = [](QQuickItem *row) {
-            const auto avatars = row->findChildren<QQuickItem *>();
-            for (QQuickItem *c : avatars) {
-                // Avatar has filled property and size ~32 and visible
-                if (c->inherits("QQuickRectangle") && qAbs(c->width() - 32) < 1 && c->isVisible()) {
-                    // heuristic: Avatar.qml root Rectangle
-                    if (c->property("filled").isValid() && c->property("filled").toBool())
-                        return c;
-                }
-            }
-            return (QQuickItem *)nullptr;
+            return findItem(row, [](QQuickItem *c) {
+                return c->inherits("QQuickRectangle") && qAbs(c->width() - 32) < 1 && c->isVisible()
+                    && c->property("filled").isValid() && c->property("filled").toBool();
+            });
         };
         QQuickItem *a0 = hasAvatar(alphaRows[0]);
         QQuickItem *a1 = hasAvatar(alphaRows[1]);
@@ -251,10 +276,9 @@ private Q_SLOTS:
     void the_new_line_is_still_there()
     {
         m_win->resize(1200, 900);
-        // Opening the channel marks it read, and a later open then has no divider.
-        // Put the two unread back while another channel is open, then open it again.
+        // Re-seed while another channel is open so ch-general is opened with unread messages freshly.
         openChannel(u"ch-build"_s);
-        m_fake->post("/__fake/chat", QJsonObject{{u"unread"_s, QJsonObject{{u"ch-general"_s, 2}}}});
+        m_fake->post("/__fake/chat", QJsonObject{{u"seed"_s, true}});
         m_engine->refresh();
         QVERIFY(waitFor([&] {
             for (const auto &row : m_engine->channelModel()->rows())
@@ -398,53 +422,86 @@ private Q_SLOTS:
     {
         m_win->resize(1200, 900);
         openChannel(u"ch-general"_s);
-        m_engine->send(u"hello"_s);
-        QVERIFY(waitFor([&] { return m_engine->messageModel()->count() > 0; }));
-        // Force fail by making next send fail? easier: set failed via fake or use engine API.
-        // Use add_message not possible for local; instead simulate: find last own row and look for buttons when failed.
-        // Create a failed message through engine: fail_send then send
-        m_fake->post("/__fake/chat", QJsonObject{{u"fail_send"_s, u"boom"_s}});
-        m_engine->send(u"boom"_s);
+        // Fail a very short own message so status + Retry + Discard are wider than the bubble.
+        m_fake->post("/__fake/chat", QJsonObject{{u"fail_send"_s, u"ok"_s}});
+        auto clearFail = qScopeGuard([&] { m_fake->post("/__fake/chat", QJsonObject{{u"fail_send"_s, QString()}}); });
+        m_engine->send(u"ok"_s);
+        QQuickItem *failedRow = nullptr;
+        QQuickItem *retryBtn = nullptr;
+        QQuickItem *discardBtn = nullptr;
         QVERIFY(waitFor([&] {
             for (QQuickItem *r : rows()) {
-                const auto retries = r->findChildren<QQuickItem *>(u"retrySend"_s);
-                for (QQuickItem *btn : retries)
-                    if (btn->isVisible()) return true;
+                QQuickItem *rt = findItem(r, [](QQuickItem *i) { return i->objectName() == u"retrySend"_s && i->isVisible(); });
+                QQuickItem *ds = findItem(r, [](QQuickItem *i) { return i->objectName() == u"discardSend"_s && i->isVisible(); });
+                if (rt && ds) {
+                    failedRow = r;
+                    retryBtn = rt;
+                    discardBtn = ds;
+                    return true;
+                }
             }
             return false;
         }));
-        bool sawRetry = false, sawDiscard = false;
-        for (QQuickItem *r : rows()) {
-            for (QQuickItem *btn : r->findChildren<QQuickItem *>(u"retrySend"_s))
-                if (btn->isVisible()) sawRetry = true;
-            for (QQuickItem *btn : r->findChildren<QQuickItem *>(u"discardSend"_s))
-                if (btn->isVisible()) sawDiscard = true;
+        QVERIFY(failedRow->property("own").toBool());
+        QQuickItem *errText = findItem(failedRow, [](QQuickItem *i) { return i->objectName() == u"sendErrorText"_s && i->isVisible(); });
+        QQuickItem *b = bubbleOf(failedRow);
+        QVERIFY(errText);
+        QVERIFY(b);
+        const qreal paneLeft = sceneX(m_view);
+        const qreal paneRight = paneLeft + m_view->width();
+        for (QQuickItem *it : {b, errText, retryBtn, discardBtn}) {
+            const qreal l = sceneX(it);
+            const qreal r = l + it->width();
+            QVERIFY2(l >= paneLeft - 0.5 && r <= paneRight + 0.5,
+                     qPrintable(QStringLiteral("%1 (%2..%3) leaves pane (%4..%5)")
+                                    .arg(it->objectName()).arg(l).arg(r).arg(paneLeft).arg(paneRight)));
         }
-        QVERIFY(sawRetry);
-        QVERIFY(sawDiscard);
-        m_fake->post("/__fake/chat", QJsonObject{{u"fail_send"_s, QString()}});
+        // Discard stands at the right, aligned with the own bubble's right edge.
+        const qreal bubbleRight = sceneX(b) + b->width();
+        const qreal discardRight = sceneX(discardBtn) + discardBtn->width();
+        QVERIFY2(qAbs(discardRight - bubbleRight) <= 4,
+                 qPrintable(QStringLiteral("discardRight=%1 bubbleRight=%2").arg(discardRight).arg(bubbleRight)));
     }
     void the_copy_button_can_be_reached_with_tab_and_copies()
     {
         m_win->resize(1200, 900);
         openChannel(u"ch-general"_s);
-        QQuickItem *target = nullptr;
-        for (QQuickItem *r : rows()) {
-            if (r->property("deleted").toBool()) continue;
-            QQuickItem *b = bubbleOf(r);
-            if (!b) continue;
-            target = r->findChild<QQuickItem *>(u"copyMessage"_s);
-            if (target) break;
+        m_win->requestActivate();
+        QVERIFY(waitFor([&] { return m_win->isActive(); }));
+        QQuickItem *reached = nullptr;
+        for (int i = 0; i < 80; ++i) {
+            QTest::keyClick(m_win, Qt::Key_Tab);
+            QQuickItem *focused = m_win->activeFocusItem();
+            if (focused && focused->objectName() == u"copyMessage"_s) {
+                reached = focused;
+                break;
+            }
         }
-        QVERIFY(target);
-        // should be focusable (enabled true)
-        QVERIFY(target->property("enabled").toBool());
-        target->forceActiveFocus();
-        QVERIFY(waitFor([&] { return target->hasActiveFocus(); }));
-        QVERIFY2(target->opacity() > 0.5, "copy button should be visible when focused");
+        QVERIFY2(reached, "real Tab presses never reached any copyMessage button");
+        QVERIFY2(reached->opacity() > 0.5, "copy button should be visible when focused");
         QGuiApplication::clipboard()->clear();
-        QMetaObject::invokeMethod(target, "clicked");
+        QTest::keyClick(m_win, Qt::Key_Space);
         QVERIFY(waitFor([&] { return !QGuiApplication::clipboard()->text().isEmpty(); }));
+    }
+    void own_message_parts_mark_on_accent()
+    {
+        m_win->resize(1200, 900);
+        openChannel(u"ch-general"_s);
+        bool sawOwn = false;
+        bool sawOther = false;
+        for (QQuickItem *r : rows()) {
+            if (r->property("deleted").toBool())
+                continue;
+            QQuickItem *parts = findItem(r, [](QQuickItem *i) { return i->property("onAccent").isValid(); });
+            if (!parts)
+                continue;
+            const bool own = r->property("own").toBool();
+            QCOMPARE(parts->property("onAccent").toBool(), own);
+            if (own) sawOwn = true;
+            else sawOther = true;
+        }
+        QVERIFY(sawOwn);
+        QVERIFY(sawOther);
     }
     void no_qml_warnings_on_the_page()
     {
