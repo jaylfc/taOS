@@ -32,6 +32,17 @@ SideList {
         Accessible.ignored: false; Accessible.role: Accessible.AlertMessage; Accessible.name: text
     }
 
+    // what the menu of a row could not do
+    TaosText {
+        Layout.fillWidth: true
+        Layout.leftMargin: 14; Layout.rightMargin: 14; Layout.topMargin: 6; Layout.bottomMargin: 6
+        visible: rowMenu.error !== ""
+        text: rowMenu.error
+        color: Look.danger; font.pixelSize: Look.small; wrapMode: Text.Wrap
+        objectName: "menuError"
+        Accessible.ignored: false; Accessible.role: Accessible.AlertMessage; Accessible.name: text
+    }
+
     // loading skeleton
     Column {
         Layout.fillWidth: true
@@ -120,6 +131,7 @@ SideList {
             width: list.width
             height: model.isHeader ? (Look.phoneRoom(Window.width) ? Look.minHit : 28) : person.implicitHeight
             function forceFocusInside() { (head.visible ? head : person).forceActiveFocus(Qt.TabFocusReason) }
+            function openMenu(point) { rowMenu.openFor(row.model, person, point) }
             GroupHeader {
                 id: head
                 visible: row.model.isHeader
@@ -148,7 +160,7 @@ SideList {
                 selected: row.model.channelId === root.engine.selectedId
                 newCount: selected ? 0 : row.model.unread
                 glyph: row.model.type === "topic" || row.model.type === "group" ? "users"
-                       : row.model.section === "Agents-DMs" ? "bot" : ""
+                       : row.model.agent !== "" ? "bot" : ""
                 person: glyph === ""
                 labels: row.model.presence === "working" ? [{text: qsTr("Working"), tone: "green"}] : []
                 opacity: row.model.muted ? 0.6 : 1
@@ -159,9 +171,27 @@ SideList {
                 onClicked: { const id = row.model.channelId; root.chosen(); root.engine.openChannel(id) }
                 Keys.onUpPressed: if (row.index > 0) list.itemAtIndex(row.index - 1)?.forceFocusInside()
                 Keys.onDownPressed: list.itemAtIndex(row.index + 1)?.forceFocusInside()
+                // no click follows a press and hold, and a list that starts to scroll takes the press away
+                onPressAndHold: row.openMenu(Qt.point(pressX, pressY))
+                Keys.onMenuPressed: row.openMenu(null)
+                Keys.onPressed: (e) => {
+                    if (e.key === Qt.Key_F10 && (e.modifiers & Qt.ShiftModifier)) { row.openMenu(null); e.accepted = true }
+                }
                 function forceFocusInside() { person.forceActiveFocus(Qt.TabFocusReason) }
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad   // a finger has no buttons: every tap would count
+                    onTapped: (point) => row.openMenu(point.position)
+                }
             }
         }
+    }
+
+    ChatRowMenu {
+        id: rowMenu
+        engine: root.engine
+        parent: root
+        onChosen: root.chosen()
     }
 
     Timer {

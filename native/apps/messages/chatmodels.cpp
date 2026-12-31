@@ -19,7 +19,8 @@ QHash<int, QByteArray> ChannelModel::roleNames() const
             {PresenceRole, "presence"}, {PreviewRole, "preview"}, {PreviewAuthorRole, "previewAuthor"},
             {EmojiRole, "emoji"}, {LastAtRole, "lastAt"}, {UnreadRole, "unread"}, {IsHeaderRole, "isHeader"},
             {CollapsedRole, "collapsed"}, {CountRole, "count"}, {MutedRole, "muted"},
-            {SectionLabelRole, "sectionLabel"}, {WhenTextRole, "whenText"}, {LastLineRole, "lastLine"}};
+            {SectionLabelRole, "sectionLabel"}, {WhenTextRole, "whenText"}, {LastLineRole, "lastLine"},
+            {AgentRole, "agent"}, {CanDeleteRole, "canDelete"}, {WithAgentRole, "withAgent"}};
 }
 
 QVariant ChannelModel::data(const QModelIndex &i, int role) const
@@ -44,16 +45,12 @@ QVariant ChannelModel::data(const QModelIndex &i, int role) const
     case CollapsedRole: return r.collapsed;
     case CountRole: return r.count;
     case MutedRole: return r.muted;
+    case AgentRole: return r.agent;
+    case CanDeleteRole: return r.canDelete;
+    case WithAgentRole: return r.withAgent;
     case WhenTextRole: return whenText(r.lastAt, QDateTime::currentMSecsSinceEpoch());
     }
     return {};
-}
-
-void ChannelModel::setRows(QList<ChannelRow> rows)
-{
-    beginResetModel();
-    m_rows = std::move(rows);
-    endResetModel();
 }
 
 void ChannelModel::refreshTimes()

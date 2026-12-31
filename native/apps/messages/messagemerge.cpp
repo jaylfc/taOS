@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// MessageModel::merge: apply a reload row by row. A model reset would make the view
-// rebuild itself and lose the reader's place.
+// MessageModel::merge and ChannelModel::setRows: apply a reload row by row. A model reset would make the view
+// rebuild itself and lose the reader's place, a press and the focus.
 #include "chatmodels.h"
 
 #include <QSet>
 #include <algorithm>
+
+using namespace Qt::StringLiterals;
 
 namespace Taos::Messages {
 
@@ -47,6 +49,47 @@ void MessageModel::merge(QList<Msg> msgs, const QList<Msg> &locals)
     }
     if (!m_msgs.isEmpty())
         Q_EMIT dataChanged(index(0), index(int(m_msgs.size()) - 1));
+}
+
+static QString keyOf(const ChannelRow &r) { return r.header ? u"section:"_s + r.section : u"chat:"_s + r.id; }
+
+void ChannelModel::setRows(const QList<ChannelRow> &rows)
+{
+    QSet<QString> wanted;
+    for (const ChannelRow &r : rows)
+        wanted.insert(keyOf(r));
+    for (int i = int(m_rows.size()) - 1; i >= 0; --i) {
+        if (wanted.contains(keyOf(m_rows[i])))
+            continue;
+        beginRemoveRows({}, i, i);
+        m_rows.removeAt(i);
+        endRemoveRows();
+    }
+    for (int i = 0; i < rows.size(); ++i) {
+        int at = i;
+        while (at < m_rows.size() && keyOf(m_rows[at]) != keyOf(rows[i]))
+            ++at;
+        if (at == m_rows.size()) {
+            beginInsertRows({}, i, i);
+            m_rows.insert(i, rows[i]);
+            endInsertRows();
+            continue;
+        }
+        if (at != i) {
+            beginMoveRows({}, at, at, {}, i);
+            m_rows.move(at, i);
+            endMoveRows();
+        }
+        if (m_rows[i].all() != rows[i].all()) {
+            m_rows[i] = rows[i];
+            Q_EMIT dataChanged(index(i), index(i));
+        }
+    }
+    if (m_rows.size() > rows.size()) { // only when a row stood there twice
+        beginRemoveRows({}, int(rows.size()), int(m_rows.size()) - 1);
+        m_rows.resize(rows.size());
+        endRemoveRows();
+    }
 }
 
 } // namespace Taos::Messages

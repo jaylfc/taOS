@@ -36,6 +36,14 @@ Rectangle {
         }
     }
 
+    // press and hold: a passive handler, so a list that is being scrolled ends it
+    TapHandler {
+        onLongPressed: {
+            var p = line.mapToItem(line.panel, point.position.x, point.position.y)
+            line.panel.openMenu(line.row.name, p.x, p.y)
+        }
+    }
+
     Column {
         id: column
         x: 10; y: 8

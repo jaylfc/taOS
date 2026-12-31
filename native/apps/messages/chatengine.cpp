@@ -41,6 +41,7 @@ ChatEngine::ChatEngine(QObject *parent) : QObject(parent)
         if (m_running) {
             fetchUnread();
             fetchChannels();
+            fetchArchivedChannels();
         }
     });
     connect(this, &ChatEngine::selectedChanged, this, &ChatEngine::selectedInfoChanged);
@@ -87,6 +88,7 @@ void ChatEngine::start()
     m_poll.start();
     fetchUser();
     fetchChannels();
+    fetchArchivedChannels();
     fetchUnread();
     fetchAgents();
     openStream();
@@ -110,8 +112,10 @@ void ChatEngine::fetchUser()
         if (!r.ok())
             return;
         const QString id = r.value.toObject().value(u"id"_s).toString();
-        if (id != m_userId) {
+        const bool admin = r.value.toObject().value(u"is_admin"_s).toBool();
+        if (id != m_userId || admin != m_isAdmin) {
             m_userId = id;
+            m_isAdmin = admin;
             Q_EMIT userChanged();
             // lastLine shows "You: " once the person's own id is known
             rebuildChannels();
@@ -144,7 +148,8 @@ void ChatEngine::fetchChannels()
 
 void ChatEngine::fetchUnread()
 {
-    client()->call(u"chat.unread"_s)->then(this, [this](const Taos::Result &r) {
+    // the whole answer: chat.unread keeps only the counts, and the person's muted chats are in here too
+    client()->http(u"GET"_s, u"/api/chat/unread"_s)->then(this, [this](const Taos::Result &r) {
         if (!r.ok()) {
             if (m_awaitUnread) {
                 m_awaitUnread = false;
@@ -153,9 +158,14 @@ void ChatEngine::fetchUnread()
             return;
         }
         QHash<QString, int> u;
-        const QJsonObject o = r.value.toObject();
+        const QJsonObject o = r.value.toObject().value(u"unread"_s).toObject();
         for (auto it = o.begin(); it != o.end(); ++it)
-            u.insert(it.key(), it.value().toInt());
+            if (it.value().toInt() > 0)
+                u.insert(it.key(), it.value().toInt());
+        m_levels.clear();
+        const QJsonObject levels = r.value.toObject().value(u"notification_levels"_s).toObject();
+        for (auto it = levels.begin(); it != levels.end(); ++it)
+            m_levels.insert(it.key(), it.value().toString());
         m_unreadLoaded = true;
         // a conversation opened before the counts were known: they place its "New" divider
         if (m_awaitUnread) {
@@ -186,7 +196,8 @@ void ChatEngine::fetchAgents()
         for (const QJsonValue &v : r.value.toArray()) {
             const QJsonObject o = v.toObject();
             m_agents.append({o.value(u"name"_s).toString(), o.value(u"display_name"_s).toString(),
-                             o.value(u"status"_s).toString(), o.value(u"emoji"_s).toString()});
+                             o.value(u"status"_s).toString(), o.value(u"emoji"_s).toString(),
+                             o.value(u"framework"_s).toString(), o.value(u"model"_s).toString()});
         }
         m_agentsLoaded = true;
         QHash<QString, QString> names;
@@ -253,9 +264,10 @@ void ChatEngine::joinSelected()
 
 QJsonObject ChatEngine::channelJson(const QString &id) const
 {
-    for (const QJsonValue &v : m_channels)
-        if (v.toObject().value(u"id"_s).toString() == id)
-            return v.toObject();
+    for (const QJsonArray &list : {m_archivedChannels, m_channels}) // the order of rebuildChannels
+        for (const QJsonValue &v : list)
+            if (v.toObject().value(u"id"_s).toString() == id)
+                return v.toObject();
     return {};
 }
 
@@ -274,6 +286,11 @@ QString ChatEngine::selectedName() const
         return QString();
     const QString n = c.value(u"name"_s).toString();
     return c.value(u"type"_s).toString() == u"dm"_s ? agentDisplayName(n) : n;
+}
+bool ChatEngine::selectedIsAgent() const
+{
+    return std::any_of(m_channelRows.cbegin(), m_channelRows.cend(),
+                       [this](const ChannelRow &r) { return r.id == m_selected && !r.agent.isEmpty(); });
 }
 QString ChatEngine::selectedType() const { return channelJson(m_selected).value(u"type"_s).toString(); }
 QString ChatEngine::selectedTopic() const
@@ -303,22 +320,30 @@ void ChatEngine::rebuildChannels()
     struct Row { ChannelRow r; };
     QList<ChannelRow> chans;
     const bool listsLoaded = !m_agents.isEmpty() || !m_archivedKeys.isEmpty();
-    for (const QJsonValue &v : std::as_const(m_channels)) {
-        const QJsonObject c = v.toObject();
+    const auto addRow = [&](const QJsonObject &c, bool archived) {
         const QJsonObject settings = c.value(u"settings"_s).toObject();
-        if (settings.value(u"archived"_s).toBool())
-            continue;
+        if (settings.value(u"archived"_s).toBool() != archived)
+            return;
         QStringList members;
         for (const QJsonValue &m : c.value(u"members"_s).toArray())
             members << m.toString();
         ChannelRow r;
         r.id = c.value(u"id"_s).toString();
+        // the two lists are asked for one after the other: a chat that moved in between is in both for a moment
+        if (std::any_of(chans.cbegin(), chans.cend(), [&](const ChannelRow &other) { return other.id == r.id; }))
+            return;
         r.type = c.value(u"type"_s).toString();
         const QString name = c.value(u"name"_s).toString();
         const Bucket b = bucketFor(name, members, settings.value(u"kind"_s).toString(), m_agents, m_archivedKeys,
                                    listsLoaded);
-        r.section = sectionFor(r.type, b);
+        r.section = archived ? u"Archived"_s : sectionFor(r.type, b);
         r.name = r.type == u"dm"_s && b != Bucket::NonAgent ? agentDisplayName(name) : name;
+        if (r.type == u"dm"_s && b != Bucket::NonAgent)
+            r.agent = name;
+        // the administrator's to delete, as in the web app: not another person's, a project's or the agents' own
+        r.canDelete = m_isAdmin && r.type != u"dm-remote"_s && settings.value(u"kind"_s).toString() != u"a2a"_s
+                      && c.value(u"project_id"_s).toString().isEmpty();
+        r.withAgent = archived && !settings.value(u"archived_agent_id"_s).toString().isEmpty();
         // presence of agent DMs and of channels bound to an agent
         const QString bound = settings.value(u"taostalk_agent"_s).toString();
         QString agent = bound;
@@ -346,9 +371,13 @@ void ChatEngine::rebuildChannels()
             r.lastLine = r.preview;
         r.lastAt = c.value(u"last_message_at"_s).toDouble();
         r.unread = r.id == m_selected && m_active ? 0 : m_unread.value(r.id);
-        r.muted = settings.value(u"muted"_s).toArray().contains(u"user"_s);
+        r.muted = m_levels.value(r.id) == u"muted"_s;
         chans.append(r);
-    }
+    };
+    for (const QJsonValue &v : std::as_const(m_archivedChannels))
+        addRow(v.toObject(), true);
+    for (const QJsonValue &v : std::as_const(m_channels))
+        addRow(v.toObject(), false);
     std::stable_sort(chans.begin(), chans.end(), [](const ChannelRow &a, const ChannelRow &b) {
         const int sa = sectionOrder(a.section), sb = sectionOrder(b.section);
         if (sa != sb)
@@ -383,10 +412,11 @@ void ChatEngine::rebuildChannels()
             rows.append(c);
         }
     } else {
-        // a filter lists only matching channels: no section heads, closed sections included
+        // a filter lists only matching channels: no section heads, closed sections included (a deleted chat is not
+        // listed: without its head it would look like any other)
         const QString q = m_filter.toLower();
         for (const ChannelRow &c : std::as_const(chans))
-            if (c.name.toLower().contains(q))
+            if (c.section != u"Archived"_s && c.name.toLower().contains(q))
                 rows.append(c);
     }
     if (!cur.isEmpty() || m_channels.isEmpty()) {
@@ -394,7 +424,8 @@ void ChatEngine::rebuildChannels()
     }
     m_channelModel.setRows(rows);
     Q_EMIT channelsChanged();
-    const QStringList info = QStringList{selectedName(), selectedSection(), selectedType(), selectedTopic()} + selectedMembers();
+    const QStringList info = QStringList{selectedName(), selectedSection(), selectedType(), selectedTopic(),
+                                         selectedIsAgent() ? u"agent"_s : QString()} + selectedMembers();
     if (info != m_selectedInfo) {
         m_selectedInfo = info;
         Q_EMIT selectedInfoChanged();
@@ -521,6 +552,7 @@ void ChatEngine::openChannel(const QString &id)
 void ChatEngine::refresh()
 {
     fetchChannels();
+    fetchArchivedChannels();
     fetchUnread();
     fetchAgents();
     if (!m_selected.isEmpty())
@@ -840,6 +872,8 @@ QVariantList ChatEngine::searchChannels(const QString &query) const
     const QString q = query.trimmed().toLower();
     QVariantList out;
     for (const ChannelRow &r : m_channelRows) {
+        if (r.section == u"Archived"_s)
+            continue;
         bool ok = q.isEmpty();
         if (!ok) { // a subsequence match, as a quick switcher does
             int qi = 0;

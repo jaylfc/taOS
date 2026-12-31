@@ -217,7 +217,7 @@ private Q_SLOTS:
         layout();
         clickItem(header(u"Channels"_s));
         QVERIFY(waitFor([&] { return m_list->property("count").toInt() == 9; }));
-        QVERIFY(person(u"ch-build"_s) != nullptr);
+        QVERIFY(waitFor([&] { return person(u"ch-build"_s) != nullptr; })); // a new row is drawn with the next frame
     }
     void nothing_found_is_said()
     {

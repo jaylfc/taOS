@@ -71,6 +71,9 @@ def seed():
         hold_pages=False,
         hold_sends=False,
         hold_lists=False,
+        levels={},     # channel id -> the person's notification level
+        row_fail=False,
+        old_controller=False,
         held_pages=0,
         held_sends=0,
         held_lists=0,
@@ -182,6 +185,8 @@ class H(fc.H):
         token = self.cookies().get("taos_session")
         if path == "/ws/chat":
             return self.ws()
+        if path == "/auth/me" and token and chat.get("admin") is not None:
+            return self.send_json({"user": {"id": "usr_1", "username": "alex", "is_admin": chat["admin"]}})
         if path == "/auth/me" and token in chat["users"]:
             return self.send_json({"user": chat["users"][token]})
         if path == "/api/events/stream":
@@ -191,12 +196,16 @@ class H(fc.H):
             with lk:
                 chat["gets"].append(path)
         if path == "/api/chat/channels":
+            archived = q.get("archived") == "true"
             with lk:  # a copy, as for the messages below
-                rows = json.loads(json.dumps(chat["channels"]))
-            hold("list")
+                rows = [c for c in json.loads(json.dumps(chat["channels"]))
+                        if bool((c.get("settings") or {}).get("archived")) == archived]
+            if not archived:
+                hold("list")
             return self.send_json({"channels": rows})
         if path == "/api/chat/unread":
-            return self.send_json({"unread": {k: v for k, v in chat["unread"].items() if v}})
+            return self.send_json({"unread": {k: v for k, v in chat["unread"].items() if v},
+                                   "notification_levels": chat["levels"]})
         if path.startswith("/api/chat/channels/") and path.endswith("/notification-level"):
             return self.send_json({"level": chat.get("levels", {}).get(path.split("/")[4], "all")})
         if path.startswith("/api/chat/channels/") and path.endswith("/messages"):
@@ -263,7 +272,55 @@ class H(fc.H):
                 chat["messages"].setdefault(ch["id"], [])  # a new conversation is empty, not unknown
                 chat["posts"].append(dict(body, path="/api/chat/channels"))
             return self.send_json(ch)
+        if path.startswith("/api/agents/archived/") and path.endswith("/restore"):
+            if self.change("POST", path):
+                return None
+            with lk:
+                for c in chat["channels"]:
+                    if (c.get("settings") or {}).get("archived_agent_id") == path.split("/")[4]:
+                        c["settings"] = {}
+            return self.send_json({"status": "restored"})
         return fc.H.r_POST(self, path, q)
+
+    def change(self, method, path, body=None):
+        """Note the request; True when it was refused here ({"row_fail": true})."""
+        with lk:
+            chat["posts"].append(dict(method=method, path=path, body=body))
+        if chat["row_fail"]:
+            self.send_json({"error": "Only an administrator can do that."}, 403)
+        return chat["row_fail"]
+
+    def do_PUT(self):
+        self.route("PUT")
+
+    def do_PATCH(self):
+        self.route("PATCH")
+
+    def r_PATCH(self, path, q):
+        body = self.body()
+        if self.change("PATCH", path, body):
+            return None
+        if not chat["old_controller"]:  # one that answers "ok" and does nothing
+            with lk:
+                for c in chat["channels"]:
+                    if c["id"] == path.split("/")[4]:
+                        c["settings"] = dict(c.get("settings") or {}, **body)
+        return self.send_json({"ok": True})
+
+    def r_PUT(self, path, q):
+        body = self.body()
+        if self.change("PUT", path, body):
+            return None
+        with lk:
+            chat["levels"][path.split("/")[4]] = body["level"]
+        return self.send_json({"level": body["level"]})
+
+    def r_DELETE(self, path, q):
+        if self.change("DELETE", path):
+            return None
+        with lk:
+            chat["channels"] = [c for c in chat["channels"] if c["id"] != path.split("/")[4]]
+        return self.send_json({"status": "deleted"})
 
     def ws(self):
         ck = self.cookies().get("taos_session")
@@ -339,6 +396,13 @@ class H(fc.H):
                         except Exception:
                             pass
                     socks.clear()
+            if "admin" in b:  # whether the person of every session is an administrator
+                with lk:
+                    chat["admin"] = b["admin"]
+            if "settings" in b:  # channel id -> its settings
+                with lk:
+                    for c in chat["channels"]:
+                        c["settings"] = b["settings"].get(c["id"], c.get("settings"))
             if "unread" in b:
                 with lk:
                     chat["unread"] = b["unread"]
@@ -386,7 +450,7 @@ class H(fc.H):
                     chat["users"].update(b["users"])
             if "fail_send" in b:
                 chat["fail_send"] = b["fail_send"]
-            for k in ("hold_pages", "hold_sends", "hold_lists"):
+            for k in ("hold_pages", "hold_sends", "hold_lists", "row_fail", "old_controller"):
                 if k in b:
                     chat[k] = b[k]
             if "wipe" in b:

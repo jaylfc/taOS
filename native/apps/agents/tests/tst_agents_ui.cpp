@@ -159,6 +159,85 @@ private Q_SLOTS:
         QVERIFY(!visibleByName(m_win, u"agentList"_s));
     }
 
+    void the_menu_of_a_row_opens_every_way_and_offers_what_the_page_does()
+    {
+        open();
+        QVERIFY(waitFor([this] { return listCount() == 5 && rowFor(m_win, u"researcher"_s); }));
+        auto *menu = m_win->findChild<QObject *>(u"agentMenu"_s);
+        QVERIFY(menu);
+        const auto opened = [&] { return waitFor([&] { return menu->property("opened").toBool(); }, 3000); };
+        const auto away = [&] {
+            QTest::keyClick(m_win, Qt::Key_Escape);
+            return waitFor([&] { return !menu->property("visible").toBool(); });
+        };
+        const auto ids = [&] {
+            QStringList out;
+            for (const QVariant &v : menu->property("options").toList())
+                out << v.toMap().value(u"id"_s).toString();
+            out.removeAll(u"message"_s); // only where the Messages app is installed
+            return out;
+        };
+        m_win->requestActivate();
+        QVERIFY(waitFor([&] { return m_win->isActive(); }));
+        QQuickItem *row = rowFor(m_win, u"researcher"_s);
+        const QPoint at = row->mapToScene(QPointF(row->width() / 2, row->height() / 2)).toPoint();
+
+        QTest::mouseClick(m_win, Qt::RightButton, {}, at);
+        QVERIFY(opened());
+        QCOMPARE(ids(), (QStringList{u"open"_s, u"pause"_s, u"restart"_s, u"stop"_s}));
+        QVERIFY(away());
+
+        std::unique_ptr<QPointingDevice> finger(QTest::createTouchDevice());
+        QTest::touchEvent(m_win, finger.get()).press(0, at, m_win);
+        QVERIFY(opened());
+        QTest::touchEvent(m_win, finger.get()).release(0, at, m_win);
+        QTest::qWait(150);
+        QVERIFY(menu->property("opened").toBool());
+        QCOMPARE(m_win->property("selected").toString(), QString()); // the hold is no press
+        QVERIFY(away());
+
+        for (const bool f10 : {false, true}) {
+            row->forceActiveFocus();
+            QTest::keyClick(m_win, f10 ? Qt::Key_F10 : Qt::Key_Menu, f10 ? Qt::ShiftModifier : Qt::NoModifier);
+            QVERIFY(opened());
+            QVERIFY(away());
+            QVERIFY(row->hasActiveFocus());
+        }
+        QTest::mouseClick(m_win, Qt::RightButton, {},
+                          rowFor(m_win, u"scribe"_s)->mapToScene(QPointF(40, 20)).toPoint());
+        QVERIFY(opened());
+        QVERIFY(ids().contains(u"resume"_s)); // a paused one on another device: its own actions
+        QMetaObject::invokeMethod(menu, "close"); // as a press on the entry does
+        QMetaObject::invokeMethod(menu, "chosen", Q_ARG(QString, u"open"_s));
+        QTRY_COMPARE(m_win->property("selected").toString(), u"scribe"_s);
+    }
+
+    void stop_in_the_menu_asks_first()
+    {
+        open();
+        QVERIFY(waitFor([this] { return listCount() == 5 && rowFor(m_win, u"researcher"_s); }));
+        auto *menu = m_win->findChild<QObject *>(u"agentMenu"_s);
+        auto *confirm = m_win->findChild<QObject *>(u"agentConfirm"_s);
+        QVERIFY(menu && confirm);
+        const auto stop = [&] {
+            QMetaObject::invokeMethod(rowFor(m_win, u"researcher"_s), "pressAndHold");
+            if (!waitFor([&] { return menu->property("opened").toBool(); }))
+                return false;
+            QMetaObject::invokeMethod(menu, "close"); // as a press on the entry does
+            QMetaObject::invokeMethod(menu, "chosen", Q_ARG(QString, u"stop"_s));
+            return waitFor([&] { return confirm->property("opened").toBool(); });
+        };
+        QVERIFY(stop());
+        QCOMPARE(m_fake->calls().size(), 0);
+        QMetaObject::invokeMethod(confirm, "reject");
+        QVERIFY(waitFor([&] { return !confirm->property("visible").toBool(); }));
+        QCOMPARE(m_fake->calls().size(), 0);
+        QVERIFY(stop());
+        QMetaObject::invokeMethod(confirm, "accepted");
+        QVERIFY(waitFor([&] { return m_fake->calls().size() == 1; }));
+        QCOMPARE(m_fake->calls().first().toObject().value(u"path"_s).toString(), u"/api/agents/researcher/stop"_s);
+    }
+
     void the_agent_argument_opens_that_agent()
     {
         open();

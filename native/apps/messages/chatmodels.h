@@ -4,6 +4,7 @@
 // channel rows in one flat list, so a ListView can collapse sections) and the
 // conversation (ascending, with run grouping, day separators and the optimistic
 // rows of messages being sent).
+#include <tuple>
 #include <QAbstractListModel>
 #include <QHash>
 #include <QJsonArray>
@@ -28,7 +29,15 @@ struct ChannelRow
     int unread = 0;
     bool collapsed = false;
     bool muted = false;
+    QString agent;          // the agent this chat is with, by its own name
+    bool canDelete = false;
+    bool withAgent = false; // archived together with its agent
     int count = 0;       // headers: channels in the section
+    auto all() const
+    {
+        return std::tie(header, id, name, type, section, presence, preview, previewAuthor, emoji, lastLine, lastAt, unread,
+                        collapsed, muted, agent, canDelete, withAgent, count);
+    }
 };
 
 class ChannelModel : public QAbstractListModel
@@ -38,13 +47,14 @@ public:
     enum Role {
         IdRole = Qt::UserRole + 1, NameRole, TypeRole, SectionRole, PresenceRole, PreviewRole,
         PreviewAuthorRole, EmojiRole, LastAtRole, UnreadRole, IsHeaderRole, CollapsedRole, CountRole, MutedRole,
-        SectionLabelRole, WhenTextRole, LastLineRole
+        SectionLabelRole, WhenTextRole, LastLineRole, AgentRole, CanDeleteRole, WithAgentRole
     };
     explicit ChannelModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
     int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(m_rows.size()); }
     QVariant data(const QModelIndex &i, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
-    void setRows(QList<ChannelRow> rows);
+    /// Changes only the rows that differ: a press, the focus and the scroll position outlive a new message.
+    void setRows(const QList<ChannelRow> &rows);
     const QList<ChannelRow> &rows() const { return m_rows; }
     int indexOfChannel(const QString &id) const;
     /// Re-emit whenText for every row (the clock ticked).

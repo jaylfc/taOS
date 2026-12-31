@@ -9,7 +9,7 @@ import Taos.Apps 1.0
 // bottom sheet (`sheet`), on a desktop a popup beside the card. Up and Down move, Return chooses, Escape closes.
 C.Popup {
     id: root
-    property var options: []              // [{id, text, glyph, enabled, reason}]
+    property var options: []              // [{id, text, glyph, enabled, reason, danger}]
     property string heading: ""
     property bool sheet: false
     signal chosen(string id)
@@ -25,6 +25,18 @@ C.Popup {
     exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Look.fast } }
     property int current: 0
     onOpened: { current = firstEnabled(); list.forceActiveFocus() }
+    // At `point` inside `item` (beside its start without one). A sheet always stands at the bottom.
+    function openAt(item, point) {
+        if (sheet) {
+            x = 0
+            y = Qt.binding(() => root.parent ? root.parent.height - root.height : 0)
+        } else {
+            const at = item.mapToItem(parent, point ? point.x : 16, point ? point.y : item.height / 2)
+            x = at.x
+            y = at.y
+        }
+        open()
+    }
     function firstEnabled() { for (let i = 0; i < options.length; i++) if (options[i].enabled) return i; return 0 }
     C.Overlay.modal: Rectangle { color: Look.scrim }
     background: Rectangle {
@@ -78,9 +90,9 @@ C.Popup {
                         spacing: 10
                         Layout.fillWidth: true
                         Glyph { name: row.modelData.glyph || "play"; size: 16; stroke: 1.9
-                                color: row.enabled ? Look.text : Look.textTertiary }
+                                color: !row.enabled ? Look.textTertiary : row.modelData.danger === true ? Look.danger : Look.text }
                         TaosText { Layout.fillWidth: true; text: row.modelData.text; font.pixelSize: Look.bodyMedium
-                                   color: row.enabled ? Look.text : Look.textTertiary }
+                                   color: !row.enabled ? Look.textTertiary : row.modelData.danger === true ? Look.danger : Look.text }
                     }
                     TaosText {
                         visible: !row.modelData.enabled && row.modelData.reason !== ""

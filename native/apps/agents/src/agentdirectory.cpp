@@ -528,7 +528,10 @@ QString AgentDirectory::controllerUrl() const
 
 bool AgentDirectory::openWebWizard()
 {
-    return QDesktopServices::openUrl(QUrl(controllerUrl()));
+    if (QDesktopServices::openUrl(QUrl(controllerUrl())))
+        return true;
+    Q_EMIT launchFailed(tr("Could not open the web app."));
+    return false;
 }
 
 void AgentDirectory::loadActivity(const QString &name)

@@ -59,6 +59,28 @@ private Q_SLOTS:
         QTest::qWait(500);
         TOUCH_PAGE(m_win, "messages", u"channel-list"_s);
     }
+    void row_menu()
+    {
+        open();
+        QObject *menu = m_win->findChild<QObject *>(u"channelMenu"_s);
+        QVERIFY(menu);
+        QQuickItem *row = nullptr;
+        QVERIFY(waitFor([&] { return (row = named(u"channel_ch-alpha"_s)) != nullptr; }));
+        QMetaObject::invokeMethod(row, "pressAndHold");
+        QVERIFY(waitFor([&] { return menu->property("opened").toBool(); }));
+        QVERIFY(menu->property("sheet").toBool());
+        QTest::qWait(300);
+        TOUCH_SHEET_PAGE(m_win, "messages", u"row-menu"_s);
+    }
+    void agent_info()
+    {
+        open();
+        QObject *info = m_win->findChild<QObject *>(u"agentInfo"_s);
+        QVERIFY(info);
+        QMetaObject::invokeMethod(info, "show", Q_ARG(QVariant, u"alpha"_s));
+        QVERIFY(waitFor([&] { return info->property("opened").toBool(); }));
+        TOUCH_SHEET_PAGE(m_win, "messages", u"agent-info"_s);
+    }
     void conversation_data()
     {
         QTest::addColumn<QString>("channel");

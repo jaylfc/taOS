@@ -44,6 +44,9 @@ class ChatEngine : public QObject
     Q_PROPERTY(QString sendError READ sendError NOTIFY sendErrorChanged)
     Q_PROPERTY(int totalUnread READ totalUnread NOTIFY channelsChanged)
     Q_PROPERTY(QString currentUserId READ currentUserId NOTIFY userChanged)
+    Q_PROPERTY(bool isAdmin READ isAdmin NOTIFY userChanged)
+    Q_PROPERTY(bool selectedArchived READ selectedArchived NOTIFY selectedInfoChanged)
+    Q_PROPERTY(bool selectedIsAgent READ selectedIsAgent NOTIFY selectedInfoChanged)
     Q_PROPERTY(QString stallText READ stallText NOTIFY stallChanged)
     Q_PROPERTY(bool stalled READ stalled NOTIFY stallChanged)
 public:
@@ -86,11 +89,27 @@ public:
     QString sendError() const { return m_sendError; }
     int totalUnread() const;
     QString currentUserId() const { return m_userId; }
+    bool isAdmin() const { return m_isAdmin; }
+    bool selectedArchived() const { return selectedSection() == u"Archived"; }
+    bool selectedIsAgent() const; // also when the chat is in Archived
     QString stallText() const { return m_stallText; }
     bool stalled() const { return m_stalled; }
 
     Q_INVOKABLE void openChannel(const QString &id);
     Q_INVOKABLE void openAgent(const QString &name);
+    /// The menu of a row (chatactions.cpp). Each ends in rowActionFinished.
+    /// "Delete chat": it moves to Archived with its messages and can be restored.
+    Q_INVOKABLE void archiveChannel(const QString &id);
+    /// Back from Archived. A chat that was archived with its agent comes back with the agent.
+    Q_INVOKABLE void restoreChannel(const QString &id);
+    /// Erases an archived chat for ever.
+    Q_INVOKABLE void deleteArchivedChannel(const QString &id);
+    /// The person's own notifications of a chat ("all" or "muted"), never the agent.
+    Q_INVOKABLE void setNotificationLevel(const QString &id, const QString &level);
+    /// The Agents app on this agent.
+    Q_INVOKABLE void openAgentSettings(const QString &name);
+    /// {name, handle, state, framework, model} of an agent; what is not known is empty.
+    Q_INVOKABLE QVariantMap agentInfo(const QString &name) const;
     /// Command line of the app: `--channel <id>`, `--channel=<id>`, `--agent <name>`.
     Q_INVOKABLE void applyArguments(const QStringList &args);
     Q_INVOKABLE void send(const QString &text);
@@ -129,6 +148,8 @@ Q_SIGNALS:
     void filterChanged();
     void stateFileChanged();
     void userChanged();
+    /// What a row's menu asked for is done (`ok`) or was refused; `words` is what to tell the person, if anything.
+    void rowActionFinished(const QString &id, bool ok, const QString &words);
     void stallChanged();
     /// The open conversation got a message at the end (`own`: it is the person's). The view scrolls or counts it.
     void messageAppended(bool own);
@@ -146,6 +167,8 @@ private:
     void fetchUser();
     void fetchChannels();
     void fetchUnread();
+    void fetchArchivedChannels();
+    void closeConversation();
     void fetchAgents();
     void fetchMessages();
     void openStream();
@@ -180,13 +203,15 @@ private:
     ChannelModel m_channelModel;
     MessageModel m_messageModel;
     QJsonArray m_channels;
+    QJsonArray m_archivedChannels;
     QHash<QString, int> m_unread;
+    QHash<QString, QString> m_levels;  // the person's notification level of a chat, where it is not "all"
     QList<AgentInfo> m_agents;
     QSet<QString> m_archivedKeys;
     bool m_agentsLoaded = false;
     bool m_agentsFailed = false;
     bool m_archivedLoaded = false;
-    QSet<QString> m_collapsed;
+    QSet<QString> m_collapsed{QStringLiteral("Archived")};
     QSet<QString> m_working;
     QHash<QString, QString> m_sectionById;
     QStringList m_selectedInfo;
@@ -201,6 +226,7 @@ private:
     QString m_pendingChannel;
     QString m_pendingAgent;
     QString m_userId;
+    bool m_isAdmin = false;
     bool m_channelsLoaded = false;
     bool m_channelsLoading = false;
     QString m_channelsError;

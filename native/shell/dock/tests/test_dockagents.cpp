@@ -263,6 +263,19 @@ private slots:
         click(u"agentsMenu:resume"_s);
         QTRY_COMPARE(fake.posts(), QStringList{u"/api/agents/scribe/resume"_s});
     }
+    void pressAndHoldOnALineOpensTheSameMenu() {
+        openPanel();
+        const QPoint at = middle(in(u"agentName:scribe"_s));
+        QTest::mousePress(overlay(), Qt::LeftButton, Qt::NoModifier, at);
+        QTest::mouseRelease(overlay(), Qt::LeftButton, Qt::NoModifier, at);
+        QTest::qWait(100);
+        QVERIFY(!in(u"agentsMenu"_s));   // a short press is none
+        QTest::mousePress(overlay(), Qt::LeftButton, Qt::NoModifier, at);
+        QTRY_VERIFY_WITH_TIMEOUT(in(u"agentsMenu:resume"_s), 3000);
+        QTest::mouseRelease(overlay(), Qt::LeftButton, Qt::NoModifier, at);
+        QTest::qWait(100);
+        QVERIFY(in(u"agentsMenu:resume"_s) && fake.posts().isEmpty());
+    }
     void anUnknownLockStateCountsAsLocked();   // the next six in dockagents_more.inc
     void anAgentOnlyTheIslandKnowsHasNoPauseOrStop();
     void aStepStaysBetweenTwoPolls();
