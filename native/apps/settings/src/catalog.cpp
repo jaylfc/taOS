@@ -159,6 +159,8 @@ Catalog *Catalog::withBuiltins(QObject *parent)
     group = tr("This computer");
     sec(u"apps", tr("Apps"), u"apps", u"AppsPage.qml",
         {tr("web apps"), tr("applications"), tr("programs"), tr("install"), tr("remove"), tr("storage"), tr("sign in"), tr("pwa")});
+    sec(u"defaultapps", tr("Default apps"), u"star", u"DefaultAppsPage.qml",
+        {tr("default"), tr("defaults"), tr("open with"), tr("browser"), tr("viewer"), tr("mail"), tr("pdf"), tr("files"), tr("photos"), tr("music"), tr("video")});
     sec(u"gpu", tr("Graphics and memory"), u"gpu", u"GpuPage.qml",
         {tr("gpu"), tr("graphics card"), tr("vram"), tr("ram"), tr("memory limit"), tr("engine"), tr("model"), tr("app group"), tr("placement")});
     sec(u"updates", tr("Software update"), u"updates", u"UpdatesPage.qml",
@@ -292,6 +294,14 @@ Catalog *Catalog::withBuiltins(QObject *parent)
     set(u"apps.containers", u"apps", tr("Container apps"), tr("Apps installed on the controller."), {tr("docker"), tr("service"), tr("remove")});
     set(u"apps.native", u"apps", tr("taOS apps"), tr("The apps that come with taOS."), {tr("open"), tr("launch")});
     set(u"apps.plugins", u"apps", tr("Plugins"), tr("Switch off or remove the plugins you installed."), {tr("plugin"), tr("extension"), tr("add-on"), tr("airpods")});
+    set(u"defaultapps.browser", u"defaultapps", tr("Web browser"), tr("The app that opens web pages and links."), {tr("default"), tr("browser"), tr("web"), tr("http"), tr("https"), tr("html")});
+    set(u"defaultapps.mail", u"defaultapps", tr("Mail"), tr("The app that opens mail links."), {tr("default"), tr("mail"), tr("email")});
+    set(u"defaultapps.folders", u"defaultapps", tr("Folders"), tr("The app that opens folders."), {tr("default"), tr("files"), tr("folder"), tr("file manager")});
+    set(u"defaultapps.text", u"defaultapps", tr("Text files"), tr("The app that opens text files."), {tr("default"), tr("text"), tr("editor"), tr("markdown")});
+    set(u"defaultapps.pictures", u"defaultapps", tr("Pictures"), tr("The app that opens pictures."), {tr("default"), tr("photos"), tr("images"), tr("pictures")});
+    set(u"defaultapps.pdf", u"defaultapps", tr("PDF files"), tr("The app that opens PDF files."), {tr("default"), tr("pdf"), tr("documents")});
+    set(u"defaultapps.videos", u"defaultapps", tr("Videos"), tr("The app that opens videos."), {tr("default"), tr("video"), tr("movies")});
+    set(u"defaultapps.music", u"defaultapps", tr("Music"), tr("The app that opens music."), {tr("default"), tr("music"), tr("audio")});
     set(u"gpu.cards", u"gpu", tr("Graphics cards"), tr("The cards taOS can use, with how much memory each has in use."),
         {tr("gpu"), tr("vram"), tr("nvidia"), tr("amd"), tr("intel")});
     set(u"gpu.runsOn", u"gpu", tr("Runs on"), tr("Limit an app, engine or model to certain graphics cards."),

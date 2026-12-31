@@ -24,7 +24,7 @@ static void collect(QtMsgType type, const QMessageLogContext &ctx, const QString
 }
 
 static const QStringList kOrder{u"appearance"_s, u"display"_s, u"dock"_s, u"desktop"_s, u"lock"_s, u"notifications"_s, u"sound"_s,
-                                u"network"_s, u"controller"_s, u"apps"_s, u"gpu"_s, u"updates"_s, u"about"_s};
+                                u"network"_s, u"controller"_s, u"apps"_s, u"defaultapps"_s, u"gpu"_s, u"updates"_s, u"about"_s};
 
 class TstNewLook : public QObject
 {
@@ -122,7 +122,7 @@ private Q_SLOTS:
         }
         QCOMPARE(ids, kOrder);
         const QStringList want = QStringList(5, u"This desktop"_s) + QStringList(2, u"Alerts"_s) + QStringList(2, u"Connections"_s)
-                                 + QStringList(4, u"This computer"_s);
+                                 + QStringList(5, u"This computer"_s);
         QCOMPARE(groups, want);
         open(u"appearance"_s);
         for (const QString &title : {u"This desktop"_s, u"Alerts"_s, u"Connections"_s, u"This computer"_s})

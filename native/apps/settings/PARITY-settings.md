@@ -33,6 +33,7 @@ button (nearby devices are still listed and paired), and Reduce motion (shown, n
 | Keyboard shortcuts | Desktop and windows (read only table; not shown on a phone with no typing keyboard) | working |
 | Accessibility | reduce motion shown disabled (no per person store yet) | disabled |
 | Desktop and dock | Dock (dock.json) and Desktop and windows (desktop.json default mode): position, attached, autohide, minimiseIntoIcon (default false), hideInTiling, previews, previewPictures, previewDelay, size, magnify, gap, zones, zoneStyle, limitsStyle, outputs, pinned, sections, hiddenMetrics | working |
+| Default apps | Default apps (mimeapps.list): choose the app for web links, mail, folders, text, pictures, PDFs, videos and music; written to the person's mimeapps.list. Web: not needed, a browser has no apps of the computer | working |
 | Window frame | Desktop and windows (auroraerc: style, hideInactive) | working |
 | Users | planned | not started |
 | Themes | Appearance (theme engine: mode and theme, live) | working |
