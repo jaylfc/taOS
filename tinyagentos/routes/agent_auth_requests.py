@@ -335,27 +335,39 @@ async def _classify_proof(
 
 
 async def _retire_request_notification(request: Request, request_id: str) -> None:
-    """Archive the bell notification for a now-decided auth request so it leaves
-    the active list. Best effort: never fails the decision."""
+    """Archive the bell notification for a now-decided auth request and push a
+    live ``request.decided`` SSE event. Best effort: never fails the decision."""
+    from tinyagentos.decision_events import publish_request_decided
+
     notifs = getattr(request.app.state, "notifications", None)
-    if notifs is None:
-        return
-    try:
-        await notifs.archive_by_source_ref("auth_requests", request_id)
-    except Exception:
-        pass
+    hit = []
+    if notifs is not None:
+        try:
+            hit = await notifs.archive_by_source_ref("auth_requests", request_id) or []
+        except Exception:
+            pass
+    uids = [h.get("user_id") for h in hit if isinstance(h, dict) and h.get("user_id")]
+    if getattr(request.state, "user_id", None):
+        uids.append(request.state.user_id)
+    await publish_request_decided(request, kind="auth_request", request_id=request_id, outcome="decided", user_ids=uids)
 
 
 async def _retire_scope_request_notification(request: Request, request_id: str) -> None:
-    """Archive the bell notification for a now-decided scope request so it leaves
-    the active list. Best effort: never fails the decision."""
+    """Archive the bell notification for a now-decided scope request and push a
+    live ``request.decided`` SSE event. Best effort: never fails the decision."""
+    from tinyagentos.decision_events import publish_request_decided
+
     notifs = getattr(request.app.state, "notifications", None)
-    if notifs is None:
-        return
-    try:
-        await notifs.archive_by_source_ref("agent_scope_requests", request_id)
-    except Exception:
-        pass
+    hit = []
+    if notifs is not None:
+        try:
+            hit = await notifs.archive_by_source_ref("agent_scope_requests", request_id) or []
+        except Exception:
+            pass
+    uids = [h.get("user_id") for h in hit if isinstance(h, dict) and h.get("user_id")]
+    if getattr(request.state, "user_id", None):
+        uids.append(request.state.user_id)
+    await publish_request_decided(request, kind="scope_request", request_id=request_id, outcome="decided", user_ids=uids)
 
 
 # Single source of truth for which scopes are meaningless without a project

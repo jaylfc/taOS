@@ -122,3 +122,39 @@ async def reopen_asked_list_items(
         )
 
 
+async def publish_request_decided(
+    request: Request,
+    *,
+    kind: str,
+    request_id: str,
+    outcome: str,
+    user_ids: list[str],
+) -> None:
+    """Best-effort live SSE event when an access request (scope or auth) is decided."""
+    bus = getattr(request.app.state, "event_bus", None)
+    if bus is None:
+        return
+    for uid in sorted({str(u or "").strip() for u in user_ids if str(u or "").strip()}):
+        try:
+            await bus.publish_to(
+                f"user:{uid}",
+                SystemEvent(
+                    kind="request.decided",
+                    source="decisions",
+                    targets=["user"],
+                    payload={
+                        "kind": kind,
+                        "request_id": request_id,
+                        "outcome": outcome,
+                    },
+                ),
+            )
+        except Exception:
+            logger.warning(
+                "request.decided SSE broadcast failed for %s %s",
+                kind,
+                request_id,
+                exc_info=True,
+            )
+
+
