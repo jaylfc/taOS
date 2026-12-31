@@ -15,6 +15,8 @@ import asyncio, json, logging, os, signal
 from concurrent.futures import ThreadPoolExecutor
 import httpx
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [smol-bridge] %(message)s")
+for _name in ("httpx", "httpcore"):  # they write the full address of every request
+    logging.getLogger(_name).setLevel(logging.WARNING)
 log = logging.getLogger("smol-bridge")
 BRIDGE_URL=os.environ["TAOS_BRIDGE_URL"]; AGENT_NAME=os.environ["TAOS_AGENT_NAME"]
 LOCAL_TOKEN=os.environ["TAOS_LOCAL_TOKEN"]; MODEL=os.environ.get("TAOS_MODEL","kilo-auto/free")
@@ -125,7 +127,7 @@ async def handle(c, evt, ch):
     base = (f"Recent conversation:\n{ctx}\n\nCurrent: {text}") if ctx else text
     full = f"{base}\n{attach_line}" if attach_line else base
     cid = evt.get("channel_id")
-    log.info("user_message id=%s text=%r force=%s", mid, text[:80], force)
+    log.debug("user_message id=%s text len=%d force=%s", mid, len(text), force)
     await _thinking(c, cid, "start")
     try:
         reply = await asyncio.get_running_loop().run_in_executor(_pool, _run, full, force)

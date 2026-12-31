@@ -31,6 +31,8 @@ logging.basicConfig(
     format="%(asctime)s [grok-build-bridge] %(message)s",
     stream=sys.stdout,
 )
+for _name in ("httpx", "httpcore"):  # they write the full address of every request
+    logging.getLogger(_name).setLevel(logging.WARNING)
 logger = logging.getLogger("grok-build-bridge")
 
 #: Conversations whose grok session id is remembered (oldest dropped first).
@@ -89,7 +91,7 @@ class GrokBridge:
         """Run one taOS user message as one grok turn."""
         msg_id = evt.get("id", "")
         if msg_id and msg_id in self._seen:
-            logger.info("user_message id=%s already processed, skipping", msg_id)
+            logger.debug("user_message id=%s already processed, skipping", msg_id)
             return
         if msg_id:  # mark at entry: a mid-turn redelivery is dropped, not re-run
             self._seen.mark(msg_id)

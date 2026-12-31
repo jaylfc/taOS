@@ -162,7 +162,7 @@ class RkLlamaCppInstaller(AppInstaller):
         if target.exists():
             logger.info("rk-llama.cpp install: %s already present, reusing", target)
         else:
-            logger.info("rk-llama.cpp install: downloading %s -> %s", url, target)
+            logger.info("rk-llama.cpp install: downloading to %s", target)
             try:
                 await self._download(url, target, variant.get("sha256"))
             except Exception as exc:  # noqa: BLE001

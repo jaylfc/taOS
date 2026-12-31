@@ -138,7 +138,7 @@ Platforms where a clean controller install has been verified end to end. Ran it 
 
 ```bash
 pip install -e .
-python -m uvicorn tinyagentos.app:create_app --factory --host 0.0.0.0 --port 6969
+TAOS_HOST=0.0.0.0 TAOS_PORT=6969 python -m tinyagentos
 ```
 
 Open `http://your-host:6969` (or `http://taos.local:6969` with mDNS). The root URL loads the desktop shell directly.

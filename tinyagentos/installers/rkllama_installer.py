@@ -291,7 +291,7 @@ class RkllamaInstaller(AppInstaller):
         body = {"model": model_spec, "model_name": app_id}
 
         endpoint = f"{self.rkllama_url}/api/pull"
-        logger.info("rkllama install: POST %s body=%r", endpoint, body)
+        logger.info("rkllama install: POST %s (body keys=%s)", endpoint, sorted(body))
 
         # Capture any error the download stream reports so a failure surfaces the
         # real cause (e.g. HuggingFace unreachable, repo not found) rather than a

@@ -28,11 +28,9 @@ from .kilo_client import KiloClient
 from .sessions import SessionMap
 from .taos_client import TaosClient
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [kilo-bridge] %(message)s",
-    stream=sys.stdout,
-)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [kilo-bridge] %(message)s", stream=sys.stdout)
+for _name in ("httpx", "httpcore"):  # they write the full address of every request
+    logging.getLogger(_name).setLevel(logging.WARNING)
 logger = logging.getLogger("kilo-bridge")
 
 
@@ -77,7 +75,7 @@ class KiloBridge:
         """Run one taOS user message as one kilo turn."""
         msg_id = evt.get("id", "")
         if msg_id and msg_id in self._seen:
-            logger.info("user_message id=%s already processed, skipping", msg_id)
+            logger.debug("user_message id=%s already processed, skipping", msg_id)
             return
         # Mark seen at entry: a mid-turn redelivery is dropped, not re-run.
         if msg_id:

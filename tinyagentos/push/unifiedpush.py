@@ -26,7 +26,7 @@ class UnifiedPushSender(Protocol):
 
 class NullUnifiedPushSender:
     async def send(self, push_token: str, payload: dict) -> bool:
-        logger.info("UnifiedPush not configured; dropping push to %s", push_token[:8])
+        logger.info("UnifiedPush not configured; dropping push to token of length %d", len(push_token))
         return False
 
     async def aclose(self) -> None:
