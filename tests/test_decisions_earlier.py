@@ -14,9 +14,6 @@ Covers:
 """
 from __future__ import annotations
 
-import hashlib
-from pathlib import Path
-
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
@@ -25,8 +22,17 @@ from taos_test_csrf import csrf_event_hooks
 from tinyagentos.agent_registry_store import mint_registry_token
 
 
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+async def _dump_db_rows(db) -> dict[str, list[tuple]]:
+    """WAL-safe snapshot of every table's rows in *db*."""
+    async with db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+    ) as cur:
+        tables = [r[0] for r in await cur.fetchall()]
+    snap: dict[str, list[tuple]] = {}
+    for t in tables:
+        async with db.execute(f'SELECT * FROM "{t}"') as cur:
+            snap[t] = sorted(tuple(r) for r in await cur.fetchall())
+    return snap
 
 
 @pytest_asyncio.fixture
@@ -150,11 +156,29 @@ async def test_earlier_lists_decided_scope_auth_and_decisions_read_only(earlier_
     )
     await app.state.decision_store.answer(d_pair["id"], "approve", admin_uid)
 
-    # Hash DB files before GET
-    dec_db = Path(app.state.decision_store.db_path)
-    scope_db = Path(app.state.agent_scope_requests.db_path)
-    auth_db = Path(app.state.auth_requests.db_path)
-    before = (_sha256(dec_db), _sha256(scope_db), _sha256(auth_db))
+    d_text = await app.state.decision_store.create(
+        from_agent=cid,
+        question="Any notes?",
+        type="free_text",
+        user_id=admin_uid,
+    )
+    await app.state.decision_store.answer(d_text["id"], "no", admin_uid)
+
+    d_choice = await app.state.decision_store.create(
+        from_agent=cid,
+        question="Pick colour?",
+        type="single_select",
+        options=[{"value": "blue", "label": "Blue"}, {"value": "red", "label": "Red"}],
+        user_id=admin_uid,
+    )
+    await app.state.decision_store.answer(d_choice["id"], "blue", admin_uid)
+
+    # WAL-safe DB row snapshot before GET
+    before = (
+        await _dump_db_rows(app.state.decision_store._db),
+        await _dump_db_rows(app.state.agent_scope_requests._db),
+        await _dump_db_rows(app.state.auth_requests._db),
+    )
 
     resp = await earlier_client.get("/api/decisions/earlier")
     assert resp.status_code == 200, resp.text
@@ -176,13 +200,21 @@ async def test_earlier_lists_decided_scope_auth_and_decisions_read_only(earlier_
     assert ar["who_asked"] == "stranger-bot"
     assert ar["decided_by"] == admin_uid
 
-    # Answered, withdrawn, and pairing decisions
+    # Answered, withdrawn, pairing, free_text ("no" -> "answered"), and single_select ("answered")
     assert by_key[("decision", d1["id"])]["outcome"] == "allowed"
     assert by_key[("decision", d2["id"])]["outcome"] == "withdrawn"
     assert by_key[("pairing", d_pair["id"])]["outcome"] == "allowed"
+    assert by_key[("decision", d_text["id"])]["outcome"] == "answered"
+    assert by_key[("decision", d_text["id"])]["granted"] == "no"
+    assert by_key[("decision", d_choice["id"])]["outcome"] == "answered"
+    assert by_key[("decision", d_choice["id"])]["granted"] == "Blue"
 
-    # Strictly read-only: DB files byte-identical
-    after = (_sha256(dec_db), _sha256(scope_db), _sha256(auth_db))
+    # Strictly read-only (WAL-safe row comparison across all three DBs)
+    after = (
+        await _dump_db_rows(app.state.decision_store._db),
+        await _dump_db_rows(app.state.agent_scope_requests._db),
+        await _dump_db_rows(app.state.auth_requests._db),
+    )
     assert after == before
 
 
@@ -329,6 +361,7 @@ async def test_request_decided_sse_event_emitted_on_deny(earlier_client):
         assert len(got) == 1
         assert got[0].payload["kind"] == "auth_request"
         assert got[0].payload["request_id"] == areq["id"]
+        assert got[0].payload["outcome"] == "refused"
     finally:
         await bus.unsubscribe(f"user:{admin_uid}", q)
 

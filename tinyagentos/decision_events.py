@@ -158,3 +158,27 @@ async def publish_request_decided(
             )
 
 
+async def retire_request_and_notify(
+    request: Request,
+    *,
+    source: str,
+    kind: str,
+    request_id: str,
+    outcome: str = "allowed",
+) -> None:
+    """Archive a request's bell notification and publish a live ``request.decided`` SSE event."""
+    notifs = getattr(request.app.state, "notifications", None)
+    hit = []
+    if notifs is not None:
+        try:
+            hit = await notifs.archive_by_source_ref(source, request_id) or []
+        except Exception:
+            pass
+    uids = [h.get("user_id") for h in hit if isinstance(h, dict) and h.get("user_id")]
+    if getattr(request.state, "user_id", None):
+        uids.append(request.state.user_id)
+    await publish_request_decided(
+        request, kind=kind, request_id=request_id, outcome=outcome, user_ids=uids
+    )
+
+

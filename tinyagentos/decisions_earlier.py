@@ -66,26 +66,29 @@ def _answer_label(decision: dict[str, Any]) -> str:
     ans = decision.get("answer")
     if ans is None:
         return ""
-    if isinstance(ans, dict):
-        val = ans.get("value")
-    else:
-        val = ans
+    val = ans.get("value") if isinstance(ans, dict) else ans
     opts = {o.get("value"): o.get("label") for o in (decision.get("options") or []) if isinstance(o, dict)}
     vals = val if isinstance(val, list) else ([val] if val is not None else [])
     return ", ".join(str(opts.get(v, v)) for v in vals if v is not None)
 
 
 def _decision_outcome(decision: dict[str, Any]) -> str:
+    """Return 'allowed'/'refused' only for approve_deny decisions; other answered
+    decisions (free_text, single_select, multi_select) return 'answered'.
+    """
     status = str(decision.get("status") or "")
     if status == "withdrawn":
         return "withdrawn"
     if status == "expired":
         return "expired"
-    ans = decision.get("answer")
-    val = ans.get("value") if isinstance(ans, dict) else ans
-    if isinstance(val, str) and val.strip().lower() in _DECISION_OUTCOME_REFUSED:
-        return "refused"
-    return "allowed"
+    dtype = str(decision.get("type") or "")
+    if dtype == "approve_deny":
+        ans = decision.get("answer")
+        val = ans.get("value") if isinstance(ans, dict) else ans
+        if isinstance(val, str) and val.strip().lower() in _DECISION_OUTCOME_REFUSED:
+            return "refused"
+        return "allowed"
+    return "answered"
 
 
 def _decision_decided_by(decision: dict[str, Any]) -> str:
@@ -108,7 +111,41 @@ def _request_outcome(status: str) -> str:
     return "withdrawn"
 
 
-async def _load_decided_decisions(app_state: Any, user: CurrentUser) -> list[dict[str, Any]]:
+def _decision_to_row(d: dict[str, Any]) -> dict[str, Any]:
+    meta = d.get("metadata") if isinstance(d.get("metadata"), dict) else {}
+    kind = "pairing" if meta.get("kind") == "device_pairing" else "decision"
+    decided_at = float(
+        d.get("answered_at") or d.get("withdrawn_at") or d.get("created_at") or 0.0
+    )
+    ans_text = _answer_label(d)
+    return {
+        "kind": kind,
+        "id": str(d["id"]),
+        "who_asked": str(d.get("asker_name") or d.get("from_agent") or ""),
+        "summary": str(d.get("question") or ""),
+        "outcome": _decision_outcome(d),
+        "granted": ans_text or None,
+        "decided_at": decided_at,
+        "decided_by": _decision_decided_by(d),
+        "status": str(d.get("status") or ""),
+        "project_id": d.get("project_id"),
+        "from_agent": str(d.get("from_agent") or ""),
+        "question": str(d.get("question") or ""),
+        "answer": d.get("answer"),
+        "options": d.get("options") or [],
+        "context": str(d.get("context") or ""),
+        "type": str(d.get("type") or ""),
+        "priority": str(d.get("priority") or "normal"),
+        "created_at": d.get("created_at"),
+        "answered_at": d.get("answered_at"),
+        "withdrawn_at": d.get("withdrawn_at"),
+        "withdraw_reason": d.get("withdraw_reason"),
+    }
+
+
+async def _load_decided_decisions(
+    app_state: Any, user: CurrentUser, *, resolve_names: bool
+) -> list[dict[str, Any]]:
     store = getattr(app_state, "decision_store", None)
     if store is None or getattr(store, "_db", None) is None:
         return []
@@ -131,39 +168,21 @@ async def _load_decided_decisions(app_state: Any, user: CurrentUser) -> list[dic
                 except ValueError:
                     pass
         raw_items.append(d)
-    enriched = await with_asker_names(app_state, raw_items)
-    out: list[dict[str, Any]] = []
-    for d in enriched:
-        meta = d.get("metadata") if isinstance(d.get("metadata"), dict) else {}
-        kind = "pairing" if meta.get("kind") == "device_pairing" else "decision"
-        decided_at = float(
-            d.get("answered_at") or d.get("withdrawn_at") or d.get("created_at") or 0.0
-        )
-        ans_text = _answer_label(d)
-        out.append({
-            "kind": kind,
-            "id": str(d["id"]),
-            "who_asked": str(d.get("asker_name") or d.get("from_agent") or ""),
-            "summary": str(d.get("question") or ""),
-            "outcome": _decision_outcome(d),
-            "granted": ans_text or None,
-            "decided_at": decided_at,
-            "decided_by": _decision_decided_by(d),
-            "status": str(d.get("status") or ""),
-            "project_id": d.get("project_id"),
-            "from_agent": str(d.get("from_agent") or ""),
-            "question": str(d.get("question") or ""),
-            "answer": d.get("answer"),
-            "options": d.get("options") or [],
-            "context": str(d.get("context") or ""),
-            "type": str(d.get("type") or ""),
-            "priority": str(d.get("priority") or "normal"),
-            "created_at": d.get("created_at"),
-            "answered_at": d.get("answered_at"),
-            "withdrawn_at": d.get("withdrawn_at"),
-            "withdraw_reason": d.get("withdraw_reason"),
-        })
-    return out
+    if resolve_names and raw_items:
+        raw_items = await with_asker_names(app_state, raw_items)
+    return [_decision_to_row(d) for d in raw_items]
+
+
+async def _enrich_page_asker_names(app_state: Any, page: list[dict[str, Any]]) -> None:
+    """Resolve human-readable asker names only for decision/pairing rows on the returned page."""
+    dec_indices = [i for i, r in enumerate(page) if r["kind"] in ("decision", "pairing")]
+    if not dec_indices:
+        return
+    enriched = await with_asker_names(app_state, [page[i] for i in dec_indices])
+    for idx, row in zip(dec_indices, enriched):
+        page[idx]["who_asked"] = str(row.get("asker_name") or row.get("from_agent") or "")
+        if row.get("asker_name"):
+            page[idx]["from_name"] = row["asker_name"]
 
 
 async def _load_decided_scope_requests(app_state: Any, user: CurrentUser) -> list[dict[str, Any]]:
@@ -297,14 +316,15 @@ async def build_earlier_decisions(
         c_at, c_kind, c_id = decode_cursor(cursor)
         cursor_key = (-c_at, c_kind, c_id)
 
+    has_query = bool(query and query.strip())
     app_state = request.app.state
     combined = [
-        *(await _load_decided_decisions(app_state, user)),
+        *(await _load_decided_decisions(app_state, user, resolve_names=has_query)),
         *(await _load_decided_scope_requests(app_state, user)),
         *(await _load_decided_auth_requests(app_state, user)),
     ]
-    if query and query.strip():
-        q_lower = query.strip().lower()
+    if has_query:
+        q_lower = str(query).strip().lower()
         combined = [r for r in combined if _matches_query(r, q_lower)]
 
     combined.sort(key=_sort_key)
@@ -314,6 +334,9 @@ async def build_earlier_decisions(
         combined = [r for r in combined if _sort_key(r) > cursor_key]
 
     page = combined[:page_limit]
+    if not has_query and page:
+        await _enrich_page_asker_names(app_state, page)
+
     has_more = len(combined) > page_limit
     next_cursor = (
         encode_cursor(page[-1]["decided_at"], page[-1]["kind"], page[-1]["id"])

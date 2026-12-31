@@ -15,8 +15,8 @@ import { TAB_LABEL } from "./decisions/types";
 import { asDecisionList, relativeTime } from "./decisions/format";
 import { DecisionRow } from "./decisions/DecisionRow";
 import { DecisionDetail } from "./decisions/DecisionDetail";
-import { EarlierDetail, type EarlierItem } from "./decisions/EarlierDetail";
-import { fetchEarlierPage } from "./decisions/earlier";
+import { EarlierDetail, plainScopeLabel, type EarlierItem } from "./decisions/EarlierDetail";
+import { appendEarlierPage, earlierKey, fetchEarlierPage, mergeEarlierPage1 } from "./decisions/earlier";
 
 const TABS: { id: TabKey; label: string }[] = [
   { id: "pending", label: "Pending" },
@@ -70,8 +70,8 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
   const compact = useCompact(root);
   const [tab, setTab] = useState<TabKey>("pending");
   const [pending, setPending] = useState<Decision[]>([]);
-  const [answered, setAnswered] = useState<Decision[]>([]);
-  const [earlierRequests, setEarlierRequests] = useState<EarlierItem[]>([]);
+  const [answeredFallback, setAnsweredFallback] = useState<Decision[]>([]);
+  const [earlierArchive, setEarlierArchive] = useState<EarlierItem[] | null>(null);
   const [earlierCursor, setEarlierCursor] = useState<string | null>(null);
   const [earlierLoadingMore, setEarlierLoadingMore] = useState(false);
   const [withdrawn, setWithdrawn] = useState<Decision[]>([]);
@@ -81,8 +81,6 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
   const [failed, setFailed] = useState<Record<TabKey, boolean>>(NONE_FAILED);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Selected | null>(null);
-  // After an answer, or when the open entry went away, nothing is opened by
-  // itself: a second click must never land on somebody else's request.
   const [rest, setRest] = useState<"saved" | "gone" | null>(null);
   const latestSeq = useRef(0);
 
@@ -105,53 +103,59 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
       }
     })();
     try {
-      const [pRes, aRes, rRes] = await Promise.all([
+      const [pRes, rRes] = await Promise.all([
         fetch("/api/decisions?status=pending", { credentials: "include" }),
-        fetch("/api/decisions?status=answered", { credentials: "include" }),
         fetch("/api/agents/auth-requests?status=pending", { credentials: "include" }),
       ]);
       if (pRes.ok) {
         const next = asDecisionList(await pRes.json());
-        if (seq === latestSeq.current) {
-          setPending(next);
-        }
-      }
-      let answeredOk = aRes.ok;
-      if (aRes.ok) {
-        const next = asDecisionList(await aRes.json());
-        if (seq === latestSeq.current) {
-          setAnswered(next);
-        }
-      }
-      try {
-        const page = await fetchEarlierPage();
-        if (page && seq === latestSeq.current) {
-          setEarlierRequests(page.requests);
-          setEarlierCursor(page.nextCursor);
-          if (!answeredOk) {
-            setAnswered(page.decisions);
-            answeredOk = true;
-          }
-        }
-      } catch {
-        // Keep fallback answered list from /api/decisions?status=answered.
+        if (seq === latestSeq.current) setPending(next);
       }
       if (rRes.ok) {
         const data = await rRes.json();
         const reqs = (data?.requests ?? data ?? []) as AuthRequest[];
-        if (seq === latestSeq.current) {
-          setAuthRequests(Array.isArray(reqs) ? reqs : []);
+        if (seq === latestSeq.current) setAuthRequests(Array.isArray(reqs) ? reqs : []);
+      }
+
+      // Unified Archive from GET /api/decisions/earlier (one source, newest-first).
+      // On silent refresh (live event / focus), merge page 1 into already-loaded pages.
+      let answeredOk = false;
+      try {
+        const page = await fetchEarlierPage();
+        if (page && seq === latestSeq.current) {
+          answeredOk = true;
+          setEarlierArchive((prev) =>
+            opts?.silent && prev && prev.length > 0 ? mergeEarlierPage1(prev, page.items) : page.items,
+          );
+          if (!opts?.silent) setEarlierCursor(page.nextCursor);
+          else setEarlierCursor((cur) => cur ?? page.nextCursor);
+        }
+      } catch {
+        answeredOk = false;
+      }
+      if (!answeredOk) {
+        try {
+          const aRes = await fetch("/api/decisions?status=answered", { credentials: "include" });
+          answeredOk = aRes.ok;
+          if (aRes.ok) {
+            const next = asDecisionList(await aRes.json());
+            if (seq === latestSeq.current) {
+              setEarlierArchive(null);
+              setAnsweredFallback(next);
+            }
+          }
+        } catch {
+          answeredOk = false;
         }
       }
+
       let withdrawnOk = false;
       try {
         const wRes = await fetch("/api/decisions?status=withdrawn", { credentials: "include" });
         withdrawnOk = wRes.ok;
         if (wRes.ok) {
           const next = asDecisionList(await wRes.json());
-          if (seq === latestSeq.current) {
-            setWithdrawn(next);
-          }
+          if (seq === latestSeq.current) setWithdrawn(next);
         }
       } catch {
         withdrawnOk = false;
@@ -180,14 +184,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
     try {
       const page = await fetchEarlierPage(earlierCursor);
       if (page) {
-        setEarlierRequests((prev) => {
-          const seen = new Set(prev.map((x) => `${x.kind}:${x.id}`));
-          return [...prev, ...page.requests.filter((x) => !seen.has(`${x.kind}:${x.id}`))];
-        });
-        setAnswered((prev) => {
-          const seen = new Set(prev.map((x) => x.id));
-          return [...prev, ...page.decisions.filter((x) => !seen.has(x.id))];
-        });
+        setEarlierArchive((prev) => appendEarlierPage(prev ?? [], page.items));
         setEarlierCursor(page.nextCursor);
       }
     } finally {
@@ -238,9 +235,10 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
     void load({ silent: true });
   }, [load]);
 
-  const list = tab === "pending" ? pending : tab === "answered" ? answered : withdrawn;
+  const list = tab === "pending" ? pending : tab === "answered" ? answeredFallback : withdrawn;
   const q = query.trim().toLowerCase();
   const filtered = useMemo(() => {
+    if (tab === "answered" && earlierArchive !== null) return [];
     if (!q) return list;
     return list.filter((d) => {
       const name = d.from_name ?? "";
@@ -248,12 +246,23 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
       const hay = `${d.question} ${d.from_agent} ${name} ${withdrawnBy} ${d.project_id ?? ""} ${d.context ?? ""}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [list, q]);
+  }, [list, q, tab, earlierArchive]);
+
+  const filteredArchive = useMemo(() => {
+    if (tab !== "answered" || earlierArchive === null) return [];
+    if (!q) return earlierArchive;
+    return earlierArchive.filter((r) => {
+      const granted = Array.isArray(r.granted) ? r.granted.map(plainScopeLabel).join(" ") : (r.granted ?? "");
+      return `${r.who_asked} ${r.summary} ${r.outcome} ${granted}`.toLowerCase().includes(q);
+    });
+  }, [earlierArchive, q, tab]);
+
   const filteredAuth = useMemo(() => {
     if (tab !== "pending") return [];
     if (!q) return authRequests;
     return authRequests.filter((r) => `${r.identity_claim} ${r.framework} ${r.reason ?? ""}`.toLowerCase().includes(q));
   }, [authRequests, q, tab]);
+
   const filteredScope = useMemo(() => {
     if (tab !== "pending") return [];
     if (!q) return scopeRequests;
@@ -262,48 +271,62 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
     );
   }, [scopeRequests, q, tab]);
 
-  const filteredEarlierRequests = useMemo(() => {
-    if (tab !== "answered") return [];
-    if (!q) return earlierRequests;
-    return earlierRequests.filter((r) => {
-      const granted = Array.isArray(r.granted) ? r.granted.join(" ") : (r.granted ?? "");
-      return `${r.who_asked} ${r.summary} ${r.outcome} ${granted}`.toLowerCase().includes(q);
-    });
-  }, [earlierRequests, q, tab]);
-
   useEffect(() => {
     if (!selected) return;
-    const shown =
-      selected.kind === "decision"
-        ? filtered
-        : selected.kind === "auth"
-          ? filteredAuth
-          : selected.kind === "scope"
-            ? filteredScope
-            : filteredEarlierRequests;
+    if (tab === "answered" && earlierArchive !== null) {
+      const ok = filteredArchive.some((it) =>
+        selected.kind === "earlier"
+          ? it.kind === selected.itemKind && it.id === selected.id
+          : selected.kind === "decision" && (it.kind === "decision" || it.kind === "pairing") && it.id === selected.id,
+      );
+      if (ok) return;
+      setSelected(null);
+      setRest((was) => was ?? "gone");
+      return;
+    }
+    const shown = selected.kind === "decision" ? filtered : selected.kind === "auth" ? filteredAuth : filteredScope;
     if (shown.some((entry) => entry.id === selected.id)) return;
     setSelected(null);
     setRest((was) => was ?? "gone");
-  }, [filtered, filteredAuth, filteredScope, filteredEarlierRequests, selected]);
+  }, [filtered, filteredArchive, filteredAuth, filteredScope, selected, tab, earlierArchive]);
 
   useEffect(() => {
-    if (compact || selected) return;
-    if (rest) return;
+    if (compact || selected || rest) return;
     if (tab === "pending") {
       if (filteredAuth[0]) { setSelected({ kind: "auth", id: filteredAuth[0].id }); return; }
       if (filteredScope[0]) { setSelected({ kind: "scope", id: filteredScope[0].id }); return; }
       if (filtered[0]) { setSelected({ kind: "decision", id: filtered[0].id }); return; }
       return;
     }
+    if (tab === "answered" && earlierArchive !== null) {
+      const first = filteredArchive[0];
+      if (!first) return;
+      if (first.kind === "scope_request" || first.kind === "auth_request") {
+        setSelected({ kind: "earlier", id: first.id, itemKind: first.kind });
+      } else {
+        setSelected({ kind: "decision", id: first.id });
+      }
+      return;
+    }
     if (filtered[0]) setSelected({ kind: "decision", id: filtered[0].id });
-  }, [compact, selected, tab, filtered, filteredAuth, filteredScope, rest]);
+  }, [compact, selected, tab, filtered, filteredArchive, filteredAuth, filteredScope, rest, earlierArchive]);
 
-  const selectedDecision = selected?.kind === "decision" ? list.find((d) => d.id === selected.id) ?? null : null;
+  const selectedDecision = useMemo(() => {
+    if (selected?.kind !== "decision") return null;
+    if (tab === "answered" && earlierArchive !== null) {
+      const found = earlierArchive.find(
+        (it) => (it.kind === "decision" || it.kind === "pairing") && it.id === selected.id,
+      );
+      return found ? (found as unknown as Decision) : null;
+    }
+    return list.find((d) => d.id === selected.id) ?? null;
+  }, [selected, tab, earlierArchive, list]);
+
   const selectedAuth = selected?.kind === "auth" ? authRequests.find((r) => r.id === selected.id) ?? null : null;
   const selectedScope = selected?.kind === "scope" ? scopeRequests.find((r) => r.id === selected.id) ?? null : null;
   const selectedEarlier =
-    selected?.kind === "earlier"
-      ? earlierRequests.find((r) => r.id === selected.id && r.kind === selected.itemKind) ?? null
+    selected?.kind === "earlier" && earlierArchive !== null
+      ? earlierArchive.find((r) => r.id === selected.id && r.kind === selected.itemKind) ?? null
       : null;
   const paneOpen = Boolean(selectedDecision || selectedAuth || selectedScope || selectedEarlier);
 
@@ -312,6 +335,12 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
     ...t,
     label: t.id === "pending" && pendingCount > 0 ? `Pending (${pendingCount})` : t.label,
   }));
+
+  const isEmpty =
+    filtered.length === 0 &&
+    filteredArchive.length === 0 &&
+    filteredAuth.length === 0 &&
+    filteredScope.length === 0;
 
   const side = (
     <SideList
@@ -338,7 +367,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
       {stale && <p className="m-0 px-2.5 pt-2 text-[11px] text-shell-text/70" aria-label="live updates paused">Live updates paused</p>}
       {loading ? (
         <p className="m-0 px-2.5 py-4 text-sm text-shell-text/70">Loading...</p>
-      ) : failed[tab] && list.length === 0 && filteredAuth.length === 0 && filteredScope.length === 0 ? (
+      ) : failed[tab] && isEmpty ? (
         <div role="alert" className="flex flex-col items-start gap-2 px-2.5 py-4">
           <p className="m-0 text-sm text-shell-danger">Could not load decisions. Check your connection and try again.</p>
           <button type="button" onClick={() => void load()} className="inline-flex min-h-11 items-center gap-2 rounded-full bg-shell-surface-active px-4 text-sm font-medium text-shell-text">
@@ -346,7 +375,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
             Try again
           </button>
         </div>
-      ) : filtered.length === 0 && filteredAuth.length === 0 && filteredScope.length === 0 && filteredEarlierRequests.length === 0 ? (
+      ) : isEmpty ? (
         <div className="flex flex-col items-center gap-2 px-2.5 py-10 text-center">
           <Inbox size={24} className="text-shell-text/50" aria-hidden="true" />
           <p className="m-0 text-sm text-shell-text/70">
@@ -367,13 +396,10 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
                 <RequestRow
                   id={req.id}
                   name={req.identity_claim}
-                  status={`${req.framework} · Asks for access · ${req.created_ts ? relativeTime(req.created_ts) : "just now"}`}
+                  status={`${req.framework} - Asks for access - ${req.created_ts ? relativeTime(req.created_ts) : "just now"}`}
                   icon={ShieldQuestion}
                   selected={selected?.kind === "auth" && selected.id === req.id}
-                  onOpen={() => {
-                    setRest(null);
-                    setSelected({ kind: "auth", id: req.id });
-                  }}
+                  onOpen={() => { setRest(null); setSelected({ kind: "auth", id: req.id }); }}
                 />
               </div>
             ))}
@@ -383,54 +409,51 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
                 <RequestRow
                   id={req.id}
                   name={req.agent_display_name?.trim() || req.canonical_id}
-                  status={`${req.canonical_id} · Asks for more rights · ${req.created_ts ? relativeTime(req.created_ts) : "just now"}`}
+                  status={`${req.canonical_id} - Asks for more rights - ${req.created_ts ? relativeTime(req.created_ts) : "just now"}`}
                   icon={KeyRound}
                   selected={selected?.kind === "scope" && selected.id === req.id}
-                  onOpen={() => {
-                    setRest(null);
-                    setSelected({ kind: "scope", id: req.id });
-                  }}
+                  onOpen={() => { setRest(null); setSelected({ kind: "scope", id: req.id }); }}
                 />
               </div>
             ))}
-          {tab === "answered" &&
-            filteredEarlierRequests.map((req) => (
-              <div role="listitem" key={`earlier:${req.kind}:${req.id}`}>
-                <RequestRow
-                  id={req.id}
-                  name={req.who_asked || req.id}
-                  status={`${req.outcome} - ${req.summary}`}
-                  icon={req.kind === "scope_request" ? KeyRound : ShieldQuestion}
-                  selected={selected?.kind === "earlier" && selected.id === req.id && selected.itemKind === req.kind}
-                  onOpen={() => {
-                    setRest(null);
-                    setSelected({ kind: "earlier", id: req.id, itemKind: req.kind as "scope_request" | "auth_request" });
-                  }}
-                />
-              </div>
-            ))}
-          {filtered.map((d) => (
-            <div role="listitem" key={d.id}>
-              <DecisionRow
-                decision={d}
-                selected={selected?.kind === "decision" && selected.id === d.id}
-                onOpen={() => {
-                  setRest(null);
-                  setSelected({ kind: "decision", id: d.id });
-                }}
-                menu={() => [
-                  {
-                    label: "Open",
-                    action: () => {
-                      setRest(null);
-                      setSelected({ kind: "decision", id: d.id });
-                    },
-                  },
-                ]}
-              />
-            </div>
-          ))}
-          {tab === "answered" && earlierCursor && (
+          {tab === "answered" && earlierArchive !== null
+            ? filteredArchive.map((item) =>
+                item.kind === "scope_request" || item.kind === "auth_request" ? (
+                  <div role="listitem" key={earlierKey(item)}>
+                    <RequestRow
+                      id={item.id}
+                      name={item.who_asked || item.id}
+                      status={`${item.outcome} - ${Array.isArray(item.granted) && item.granted.length > 0 ? item.granted.map(plainScopeLabel).join(", ") : item.summary}`}
+                      icon={item.kind === "scope_request" ? KeyRound : ShieldQuestion}
+                      selected={selected?.kind === "earlier" && selected.id === item.id && selected.itemKind === item.kind}
+                      onOpen={() => {
+                        setRest(null);
+                        setSelected({ kind: "earlier", id: item.id, itemKind: item.kind as "scope_request" | "auth_request" });
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <div role="listitem" key={earlierKey(item)}>
+                    <DecisionRow
+                      decision={item as unknown as Decision}
+                      selected={selected?.kind === "decision" && selected.id === item.id}
+                      onOpen={() => { setRest(null); setSelected({ kind: "decision", id: item.id }); }}
+                      menu={() => [{ label: "Open", action: () => { setRest(null); setSelected({ kind: "decision", id: item.id }); } }]}
+                    />
+                  </div>
+                ),
+              )
+            : filtered.map((d) => (
+                <div role="listitem" key={d.id}>
+                  <DecisionRow
+                    decision={d}
+                    selected={selected?.kind === "decision" && selected.id === d.id}
+                    onOpen={() => { setRest(null); setSelected({ kind: "decision", id: d.id }); }}
+                    menu={() => [{ label: "Open", action: () => { setRest(null); setSelected({ kind: "decision", id: d.id }); } }]}
+                  />
+                </div>
+              ))}
+          {tab === "answered" && earlierArchive !== null && earlierCursor && (
             <button
               type="button"
               onClick={() => void loadMoreEarlier()}
