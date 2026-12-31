@@ -23,7 +23,7 @@ from fastapi.responses import RedirectResponse, StreamingResponse
 
 from tinyagentos.cluster.worker_registry import get_local_worker
 from tinyagentos.routes._pty_lifetime import await_to_completion, spawn_or_close
-from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES, strip_taos_cookies
+from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES, relay_set_cookies, strip_taos_cookies
 from tinyagentos.proxy_http_client import HOP_BY_HOP_HEADERS, as_received, new_proxy_client
 from tinyagentos.shortcuts.tickets import _GLOBAL_JTI_TRACKER, validate_ticket
 from tinyagentos.ws_session import opened_by_other_page
@@ -271,15 +271,19 @@ async def proxy_dashboard(
             504,
         )
 
-    resp_headers = _filter_proxy_headers(dict(upstream_resp.headers))
+    resp_headers = _filter_proxy_headers(
+        {k: v for k, v in upstream_resp.headers.items() if k.lower() != "set-cookie"}
+    )
 
     from starlette.background import BackgroundTask
-    return StreamingResponse(
+    response = StreamingResponse(
         upstream_resp.aiter_bytes(),
         status_code=upstream_resp.status_code,
         headers=resp_headers,
         background=BackgroundTask(upstream_resp.aclose),
     )
+    relay_set_cookies(response, upstream_resp.headers)
+    return response
 
 
 def _json_error(message: str, status_code: int):

@@ -354,7 +354,7 @@
   "tinyagentos/routes/__init__.py": 573,
   "tinyagentos/routes/a2a_bus.py": 731,
   "tinyagentos/routes/a2a_gpu_lease.py": 1155,
-  "tinyagentos/routes/account_proxy.py": 652,
+  "tinyagentos/routes/account_proxy.py": 619,
   "tinyagentos/routes/agent_auth_requests.py": 3098,
   "tinyagentos/routes/agent_import.py": 1061,
   "tinyagentos/routes/agent_registry.py": 1372,

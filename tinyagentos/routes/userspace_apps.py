@@ -16,7 +16,7 @@ from starlette.background import BackgroundTask
 
 from tinyagentos.person_guards import require_human_admin
 from tinyagentos.code_analyzer import analyze_app_source, has_critical
-from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES
+from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES, relay_set_cookies
 from tinyagentos.issued_cookies import strip_taos_cookies as _strip_taos_session_cookie
 from tinyagentos.proxy_http_client import HOP_BY_HOP_HEADERS, as_received, new_proxy_client
 from tinyagentos.keyed_lock import finish_first
@@ -525,7 +525,9 @@ async def proxy_container_app(request: Request, app_id: str, path: str):
     except httpx.TimeoutException:
         return JSONResponse({"error": f"app '{app_id}' timed out"}, status_code=504)
 
-    resp_headers = _filter_proxy_headers(dict(upstream_resp.headers))
+    resp_headers = _filter_proxy_headers(
+        {k: v for k, v in upstream_resp.headers.items() if k.lower() != "set-cookie"}
+    )
     granted = app.get("permissions_granted") or []
     net_origins = [p[len("network:"):] for p in granted
                    if isinstance(p, str) and p.startswith("network:")]
@@ -533,12 +535,14 @@ async def proxy_container_app(request: Request, app_id: str, path: str):
     resp_headers["Content-Security-Policy"] = _bundle_csp(net_origins, provenance)
     resp_headers["X-Content-Type-Options"] = "nosniff"
 
-    return StreamingResponse(
+    response = StreamingResponse(
         upstream_resp.aiter_bytes(),
         status_code=upstream_resp.status_code,
         headers=resp_headers,
         background=BackgroundTask(upstream_resp.aclose),
     )
+    relay_set_cookies(response, upstream_resp.headers)
+    return response
 
 
 @router.get("/api/userspace-apps/{app_id}/icon")

@@ -70,7 +70,7 @@ async def test_account_me_forwards_body_and_relays_cookie(client, monkeypatch):
     assert r.json()["email"] == "a@b.c"
     assert captured["url"] == "https://taos.my/api/auth/me"
     assert captured["method"] == "GET"
-    assert "taosgo_session=abc" in r.headers.get("set-cookie", "")
+    assert "taosmy_taosgo_session=abc" in r.headers.get("set-cookie", "")
 
 
 @pytest.mark.asyncio
@@ -92,7 +92,7 @@ async def test_set_cookie_rescoped_to_proxy_origin(client, monkeypatch):
     _patch_upstream(monkeypatch, handler)
     r = await client.get("/api/account/me")
     sc = r.headers.get("set-cookie", "")
-    assert "taosgo_session=abc" in sc
+    assert "taosmy_taosgo_session=abc" in sc
     assert "domain=" not in sc.lower()
     assert "secure" not in sc.lower()
     assert "HttpOnly" in sc
@@ -657,7 +657,7 @@ async def test_forward_to_strips_local_session_cookie(client, monkeypatch):
     # the real session token so the request is authenticated; the fix must strip
     # it from what is relayed upstream while forwarding the upstream cookie.
     session = client.cookies.get("taos_session", "")
-    cookie_header = "taos_session=" + session + "; taosgo_session=upstream-value"
+    cookie_header = "taos_session=" + session + "; taosmy_taosgo_session=upstream-value"
     _patch_upstream(monkeypatch, handler)
     r = await client.post(
         "/api/account/hub/identity/register",

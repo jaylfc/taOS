@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
-from tinyagentos.issued_cookies import TAOS_ISSUED_COOKIES
+from tinyagentos.issued_cookies import is_controller_owned_cookie
 from tinyagentos.routes.service_proxy_html import rewrite_page
 
 # Bodies up to this size are rewritten; larger ones stream through untouched.
@@ -156,7 +156,7 @@ def rewrite_set_cookie(value: str, prefix: str) -> str | None:
     so it is removed (the browser would refuse the cookie).
     """
     name = value.split("=", 1)[0].strip()
-    if name in TAOS_ISSUED_COOKIES:
+    if is_controller_owned_cookie(name):
         return None
 
     def _path(m: re.Match) -> str:
