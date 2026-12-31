@@ -12,6 +12,7 @@ export interface MenuItem {
   action?: () => void;
   separator?: boolean;
   disabled?: boolean;
+  danger?: boolean;
   submenu?: MenuItem[];
 }
 
@@ -173,7 +174,9 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
             className={`w-full flex items-center gap-2.5 px-3 py-1.5 max-md:min-h-11 text-left text-sm transition-colors focus:outline-none ${
               item.disabled
                 ? "text-shell-text-tertiary cursor-default"
-                : "text-shell-text hover:bg-white/8 focus:bg-white/8"
+                : item.danger
+                  ? "text-shell-danger hover:bg-white/8 focus:bg-white/8"
+                  : "text-shell-text hover:bg-white/8 focus:bg-white/8"
             }`}
           >
             {item.icon && (

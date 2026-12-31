@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
@@ -98,6 +100,21 @@ async def update_channel_settings(channel_id: str, body: dict, request: Request)
             if not name or len(name) > 100:
                 return JSONResponse({"error": "name must be 1..100 chars"}, status_code=400)
             await chs.update_channel(channel_id, name=name)
+        if "archived" in body:
+            archived = body["archived"]
+            if not isinstance(archived, bool):
+                return JSONResponse({"error": "archived must be true or false"}, status_code=400)
+            updates = {"archived": archived}
+            if archived:
+                updates["archived_at"] = time.time()
+                # A chat keeps the number of an agent archive that was restored since. The chat can only be
+                # brought back when the number is of an archive that still exists, or is not there at all.
+                linked = (ch.get("settings") or {}).get("archived_agent_id")
+                if linked and not any(a.get("id") == linked for a in state.config.archived_agents):
+                    updates["archived_agent_id"] = None
+            else:
+                updates["archived_at"] = None
+            await chs.set_settings(channel_id, updates)
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
     return JSONResponse({"ok": True}, status_code=200)

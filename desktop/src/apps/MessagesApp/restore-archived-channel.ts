@@ -4,23 +4,40 @@ interface ArchivedEntry {
   original?: { display_name?: string; name?: string };
 }
 
-/** Restores the agent behind an archived chat, then reads the lists again. */
 export async function restoreArchivedChannel(
-  channelName: string,
-  { agentId, agents, reload }: { agentId?: string; agents: ArchivedEntry[]; reload: Array<() => Promise<unknown>> },
-): Promise<void> {
-  if (!agentId) return window.alert(`Cannot restore channel "${channelName}": no associated agent found.`);
+  { channelId, agentId, agents, reload }: {
+    channelId: string;
+    agentId?: string;
+    agents: ArchivedEntry[];
+    reload: Array<() => Promise<unknown>>;
+  },
+): Promise<string | null> {
+  if (!agentId) {
+    try {
+      const res = await fetch(`/api/chat/channels/${encodeURIComponent(channelId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ archived: false }),
+      });
+      if (!res.ok) {
+        const body: { error?: string } = await res.json().catch(() => ({}));
+        return body.error ?? `Could not restore chat (${res.status})`;
+      }
+      for (const read of reload) await read();
+      return null;
+    } catch (e) {
+      return e instanceof Error ? e.message : "Could not restore chat.";
+    }
+  }
   const entry = agents.find((a) => a.id === agentId);
-  if (!entry) return window.alert("Agent entry missing: delete only.");
-  if (!window.confirm(`Restore agent "${entry.original?.display_name || entry.original?.name || entry.archived_slug}"?`)) return;
+  if (!entry) return "Agent entry missing: delete only.";
   try {
     const res = await fetch(`/api/agents/archived/${agentId}/restore`, { method: "POST" });
     const body: { error?: string; warning?: string } = await res.json().catch(() => ({}));
-    if (!res.ok) return window.alert(`Restore failed: ${body.error ?? res.status}`);
+    if (!res.ok) return body.error ?? `Could not restore agent (${res.status})`;
     for (const read of reload) await read();
-    // Restored, but the server has something the person should know.
-    if (body.warning) window.alert(body.warning);
+    return body.warning ?? null;
   } catch (e) {
-    window.alert(`Network error: ${String(e)}`);
+    return e instanceof Error ? e.message : "Could not restore agent.";
   }
 }

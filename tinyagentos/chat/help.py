@@ -68,12 +68,12 @@ Details: {GUIDE_URL}#slash-menu""",
 - DMs have no settings panel (two-member 1:1)
 
 Details: {GUIDE_URL}#channel-settings""",
-    "context": f"""**Agent context menu**
-- Right-click an agent's name or avatar anywhere for actions
-- DM, (un)mute, remove, view info, jump to agent settings
-- Shift+F10 on a focused message row opens the same menu
+    "context": f"""**The menu of a chat**
+- Right-click a chat in the list, press and hold it, or press its three dots
+- Open, (un)mute your notifications, agent info, agent settings, delete chat
+- Shift+F10 or the menu key on a focused chat opens the same menu
 
-Details: {GUIDE_URL}#agent-context-menu""",
+Details: {GUIDE_URL}#the-menu-of-a-chat""",
     "threads": f"""**Threads**
 - Hover a message → `💬 Reply in thread` opens a right-side panel
 - Thread replies have narrow routing — parent author + prior repliers + @mentions

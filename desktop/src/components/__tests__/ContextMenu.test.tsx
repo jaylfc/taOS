@@ -186,4 +186,18 @@ describe("ContextMenu keyboard navigation", () => {
     expect(document.activeElement).toBe(items[3]); // last enabled: Rename
     outside.remove();
   });
+
+  it("applies danger styling to destructive items", () => {
+    const action = vi.fn();
+    render(
+      <ContextMenu
+        x={0}
+        y={0}
+        items={[{ id: "delete", label: "Delete chat", action, danger: true }]}
+        onClose={vi.fn()}
+      />,
+    );
+    const btn = screen.getByRole("menuitem", { name: "Delete chat" });
+    expect(btn.className).toContain("text-shell-danger");
+  });
 });

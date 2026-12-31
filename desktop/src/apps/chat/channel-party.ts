@@ -11,6 +11,15 @@ export interface ChannelParty {
   agent?: LiveAgent;
 }
 
+/** The person at the screen stands in a chat as "user" (old chats) or with their own id (newer ones).
+ *  Everything here looks for "user", so that is what the list is brought to when it is read. */
+export function selfAsUser<C extends { members?: string[] }>(channels: C[], selfId: string | null): C[] {
+  if (!selfId || !channels.some((c) => c.members?.includes(selfId))) return channels;
+  return channels.map((c) => (c.members?.includes(selfId)
+    ? { ...c, members: [...new Set(c.members.map((m) => (m === selfId ? "user" : m)))] }
+    : c));
+}
+
 /**
  * Derive the mobile title / subtitle for a channel. Only reads data the
  * channel and the live agent roster really expose; nothing is invented.
