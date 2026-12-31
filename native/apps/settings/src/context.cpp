@@ -21,6 +21,7 @@ bool SettingsContext::toastsInstalled() const { return !QStandardPaths::findExec
 SettingsContext::SettingsContext(const Options &o, QObject *parent)
     : QObject(parent), m_catalog(), m_nav(&m_catalog), m_style(&m_theme),
       m_dock(o.dockPath.isEmpty() ? DockSettings::defaultPath() : o.dockPath, o.watch),
+      m_defaults(o.watch),
       m_notifications(o.notificationsPath.isEmpty() ? ToastSettings::defaultPath() : o.notificationsPath, o.watch),
       m_desktop(o.desktopPath.isEmpty() ? DesktopSettings::defaultPath() : o.desktopPath, o.watch),
       m_frame(o.framePath.isEmpty() ? FrameSettings::defaultPath() : o.framePath,

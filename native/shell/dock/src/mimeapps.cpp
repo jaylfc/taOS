@@ -41,7 +41,32 @@ bool loadEntry(const QStringList &appDirs, const QString &id, DesktopEntry *e) {
     }
     return false;
 }
+
+QStringList defaultConfigDirs() {
+    QString home = qEnvironmentVariable("XDG_CONFIG_HOME");
+    if (home.isEmpty()) home = QDir::homePath() + QStringLiteral("/.config");
+    return QStringList{home} + splitEnv("XDG_CONFIG_DIRS", QStringLiteral("/etc/xdg"));
+}
+
+// The spec's order: the config folders, then the application folders; in each the desktop's own list first.
+QStringList listsIn(const QStringList &configDirs, const QStringList &appDirs) {
+    QStringList out;
+    for (const QString &d : configDirs + appDirs) {
+        for (const QString &desktop : MimeApps::desktopNames()) out << d + u'/' + desktop + QStringLiteral("-mimeapps.list");
+        out << d + QStringLiteral("/mimeapps.list");
+    }
+    return out;
+}
 }  // namespace
+
+QStringList MimeApps::desktopNames() {
+    QStringList out;
+    for (const QString &name : qEnvironmentVariable("XDG_CURRENT_DESKTOP").toLower().split(u':', Qt::SkipEmptyParts))
+        if (!out.contains(name)) out << name;
+    return out;
+}
+
+QStringList MimeApps::lists() { return listsIn(defaultConfigDirs(), Desktop::defaultDirs()); }
 
 // A type with no app of its own uses its parents' apps (text/markdown opens in what opens text/plain), as gio does.
 QVector<MimeApp> MimeApps::forType(const QString &mime, const QStringList &dataDirs, const QStringList &configDirs) {
@@ -62,16 +87,10 @@ QVector<MimeApp> MimeApps::forExactType(const QString &mime, const QStringList &
         if (home.isEmpty()) home = QDir::homePath() + QStringLiteral("/.local/share");
         dataDirs = QStringList{home} + splitEnv("XDG_DATA_DIRS", QStringLiteral("/usr/local/share:/usr/share"));
     }
-    if (configDirs.isEmpty()) {
-        QString home = qEnvironmentVariable("XDG_CONFIG_HOME");
-        if (home.isEmpty()) home = QDir::homePath() + QStringLiteral("/.config");
-        configDirs = QStringList{home} + splitEnv("XDG_CONFIG_DIRS", QStringLiteral("/etc/xdg"));
-    }
+    if (configDirs.isEmpty()) configDirs = defaultConfigDirs();
     QStringList appDirs;
     for (const QString &d : dataDirs) appDirs << d + QStringLiteral("/applications");
-    QStringList lists;   // mimeapps.list in config dirs, then in the application dirs (spec order)
-    for (const QString &d : configDirs) lists << d + QStringLiteral("/mimeapps.list");
-    for (const QString &d : appDirs) lists << d + QStringLiteral("/mimeapps.list");
+    const QStringList lists = listsIn(configDirs, appDirs);
 
     QSet<QString> removed;
     QStringList order;

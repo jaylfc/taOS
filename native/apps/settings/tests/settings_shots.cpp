@@ -96,7 +96,7 @@ int main(int argc, char *argv[])
         if (img.isNull() || !img.save(out + QLatin1Char('/') + name + QStringLiteral(".png"))) { qWarning("cannot save %s", qPrintable(name)); ++failures; }
     };
     const QStringList sections = {QStringLiteral("appearance"), QStringLiteral("display"), QStringLiteral("lock"), QStringLiteral("dock"), QStringLiteral("notifications"), QStringLiteral("desktop"),
-                                  QStringLiteral("sound"), QStringLiteral("network"), QStringLiteral("controller"), QStringLiteral("apps"), QStringLiteral("about")};
+                                  QStringLiteral("sound"), QStringLiteral("network"), QStringLiteral("controller"), QStringLiteral("apps"), QStringLiteral("defaultapps"), QStringLiteral("about")};
     for (const QString &mode : {QStringLiteral("dark"), QStringLiteral("light")}) {
         rig.ctx->themes()->choose(QStringLiteral("graphite"), mode);
         for (const QString &s : sections) {
@@ -139,6 +139,41 @@ int main(int argc, char *argv[])
             if (!v.toMap().value(QStringLiteral("current")).toBool()) { c->setRefresh(o.value(QStringLiteral("name")).toString(), v.toMap().value(QStringLiteral("mHz")).toInt()); break; }
         shot(QStringLiteral("display-keep-") + mode);
         c->revert();
+    }
+
+    // Default apps: one row empty, one "Different apps", at 1100 and 390 wide.
+    {
+        const QString appsDir = rig.path("data/applications");
+        QDir().mkpath(appsDir);
+        auto putDesktop = [&](const QString &id, const QString &name, const QString &mimeTypes) {
+            QFile f(appsDir + u'/' + id);
+            if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                return;
+            f.write(QStringLiteral("[Desktop Entry]\nType=Application\nName=%1\nExec=%2\nIcon=%3\nMimeType=%4\n")
+                        .arg(name, name.toLower(), name.toLower(), mimeTypes).toUtf8());
+        };
+        putDesktop(QStringLiteral("browser.desktop"), QStringLiteral("Web Browser"), QStringLiteral("x-scheme-handler/http;x-scheme-handler/https;text/html;"));
+        putDesktop(QStringLiteral("pics-a.desktop"), QStringLiteral("Photo View"), QStringLiteral("image/png;image/jpeg;"));
+        putDesktop(QStringLiteral("pics-b.desktop"), QStringLiteral("Gallery"), QStringLiteral("image/png;image/jpeg;"));
+        QFile mime(rig.path("config/mimeapps.list"));
+        QDir().mkpath(QFileInfo(mime.fileName()).absolutePath());
+        if (mime.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            mime.write("[Default Applications]\nx-scheme-handler/https=browser.desktop;\nimage/png=pics-a.desktop;\nimage/jpeg=pics-b.desktop;\n");
+            mime.close();
+        }
+        qputenv("XDG_DATA_DIRS", rig.path("no-system-apps").toUtf8());
+        rig.ctx->defaults()->reload();
+        for (const QString &mode : {QStringLiteral("dark"), QStringLiteral("light")}) {
+            rig.ctx->themes()->choose(QStringLiteral("graphite"), mode);
+            w->resize(1100, 800);
+            rig.ctx->nav()->navigate(QStringLiteral("defaultapps"));
+            shot(QStringLiteral("defaultapps-") + mode);
+            w->resize(390, 780);
+            w->setProperty("inDetail", true);
+            rig.ctx->nav()->navigate(QStringLiteral("defaultapps"));
+            shot(QStringLiteral("defaultapps-phone-") + mode);
+        }
+        w->resize(900, 640);
     }
     if (pluginFace) {
         for (const QString &mode : {QStringLiteral("dark"), QStringLiteral("light")}) {
