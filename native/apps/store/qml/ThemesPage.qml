@@ -34,7 +34,7 @@ Item {
                            Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text }
                 TaosText {
                     Layout.fillWidth: true; wrapMode: Text.Wrap; color: Look.textSecondary; font.pixelSize: Look.small
-                    text: qsTr("Pick the colours of taOS and its apps. Dark, light or automatic is chosen in Settings > Appearance.")
+                    text: qsTr("Pick the shape of taOS and its apps: fonts, corners, buttons and layout. The palette, and dark, light or automatic, are in Settings > Appearance.")
                 }
             }
             Rectangle {

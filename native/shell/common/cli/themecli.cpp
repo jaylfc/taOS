@@ -17,6 +17,8 @@ static int usage(QTextStream &err) {
            "       taos-theme get [--json]\n"
            "       taos-theme set <theme> [--mode dark|light|auto]\n"
            "       taos-theme set --mode dark|light|auto\n"
+           "       taos-theme palettes [--json]\n"
+           "       taos-theme set-palette <id>|theme         (palette for colours; theme = theme's own colours)\n"
            "       taos-theme wallpapers [--json]\n"
            "       taos-theme set-wallpaper <id>|theme       (wallpaper for the current theme; theme = follow the theme)\n"
            "       taos-theme set-lock-wallpaper <id>|same   (lock screen picture; same = as the desktop, the standard)\n"
@@ -173,7 +175,7 @@ int runThemeCli(const QStringList &argsIn, QTextStream &out, QTextStream &err) {
     }
     if (cmd == QLatin1String("wallpapers")) {
         if (!pos.isEmpty() || !mode.isEmpty()) return usage(err);
-        const ThemeDef eff = shown ? applyOptions(*shown, cur.options.value(shown->id)) : ThemeDef{};
+        const ThemeDef eff = shown ? cat.shown(*shown, cur) : ThemeDef{};
         const ResolvedWallpaper rw = shown ? resolveWallpaper(cur, eff, wpCat) : ResolvedWallpaper{wpCat.defaultId(), {}, {}};
         const QString id = shown ? shown->id : cur.theme;
         const QString pick = cur.wallpaper.value(id);
@@ -231,6 +233,36 @@ int runThemeCli(const QStringList &argsIn, QTextStream &out, QTextStream &err) {
         if (pos.size() != 1 || json || !mode.isEmpty()) return usage(err);
         return setLockPicture(pos[0], cur, wpCat, out, err);
     }
+    if (cmd == QLatin1String("palettes")) {
+        if (!pos.isEmpty() || !mode.isEmpty()) return usage(err);
+        struct P { QString id; QString name; };
+        QList<P> pals;
+        pals.append({QString(), QStringLiteral("Theme's own colours")});
+        for (const PaletteDef &p : cat.palettes()) pals.append({p.id, p.name});
+        if (json) {
+            QJsonArray arr;
+            for (const P &p : pals) {
+                QJsonObject o; o.insert(QStringLiteral("id"), p.id); o.insert(QStringLiteral("name"), p.name);
+                o.insert(QStringLiteral("current"), p.id == cur.palette); arr << o;
+            }
+            QJsonObject root; root.insert(QStringLiteral("current"), cur.palette); root.insert(QStringLiteral("palettes"), arr);
+            out << QJsonDocument(root).toJson(QJsonDocument::Indented);
+            return 0;
+        }
+        for (const P &p : pals) out << ((p.id == cur.palette) ? "* " : "  ") << (p.id.isEmpty() ? QStringLiteral("theme") : p.id).leftJustified(16) << p.name << "\n";
+        return 0;
+    }
+    if (cmd == QLatin1String("set-palette")) {
+        if (pos.size() != 1 || json || !mode.isEmpty()) return usage(err);
+        const QString choice = pos[0];
+        const bool own = choice == QLatin1String("theme") || choice.isEmpty();
+        const bool known = own || cat.findPalette(choice);
+        if (!known) { err << "taos-theme: no palette called '" << choice << "'\n"; return 1; }
+        Appearance next = cur; next.palette = own ? QString() : choice;
+        QString e; if (!AppearanceFile::write(AppearanceFile::userPath(), next, &e)) { err << "taos-theme: " << e << "\n"; return 1; }
+        out << "Palette: " << (own ? QStringLiteral("Theme's own colours") : cat.findPalette(choice)->name) << "\n";
+        return 0;
+    }
     if (cmd == QLatin1String("get")) {
         if (!pos.isEmpty() || !mode.isEmpty()) return usage(err);
         const QDateTime now = QDateTime::currentDateTime();
@@ -238,7 +270,7 @@ int runThemeCli(const QStringList &argsIn, QTextStream &out, QTextStream &err) {
         const QDateTime nextChange = AppearanceFile::nextVariantChange(cur.mode, now);
         const QString id = shown ? shown->id : cur.theme;
         const QString side = validButtonSide(cur.windowButtons) ? cur.windowButtons : (shown ? shown->windowButtons : QStringLiteral("left"));
-        const ThemeDef eff = shown ? applyOptions(*shown, cur.options.value(shown->id)) : ThemeDef{};
+        const ThemeDef eff = shown ? cat.shown(*shown, cur) : ThemeDef{};
         const ResolvedWallpaper rw = shown ? resolveWallpaper(cur, eff, wpCat) : ResolvedWallpaper{wpCat.defaultId(), {}, {}};
         if (!rw.warning.isEmpty()) err << rw.warning << "\n";
         const QString pick = cur.wallpaper.value(id);
@@ -246,7 +278,7 @@ int runThemeCli(const QStringList &argsIn, QTextStream &out, QTextStream &err) {
         // wallpaperFile is the theme's own wallpaper file, or "" when an index wallpaper is used.
         const QString wpFile = rw.file;
         if (json) {
-            QJsonObject o{{QStringLiteral("theme"), id}, {QStringLiteral("mode"), cur.mode}, {QStringLiteral("variant"), v},
+            QJsonObject o{{QStringLiteral("theme"), id}, {QStringLiteral("palette"), cur.palette}, {QStringLiteral("mode"), cur.mode}, {QStringLiteral("variant"), v},
                           {QStringLiteral("name"), shown ? shown->name : id},
                           {QStringLiteral("windowButtons"), side},
                           {QStringLiteral("windowButtonsSetting"), cur.windowButtons.isEmpty() ? QStringLiteral("theme") : cur.windowButtons},
@@ -273,7 +305,8 @@ int runThemeCli(const QStringList &argsIn, QTextStream &out, QTextStream &err) {
         if (pos[0] == QLatin1String("foot")) {
             if (!shown) { err << "taos-theme: no theme is usable\n"; return 1; }
             const QString v = AppearanceFile::resolveVariant(cur.mode, QDateTime::currentDateTime());
-            const TokenSet &c = shown->colors.contains(v) ? shown->colors[v] : shown->colors.begin().value();
+            const ThemeDef eff = cat.shown(*shown, cur);
+            const TokenSet c = eff.colors.contains(v) ? eff.colors[v] : eff.colors.begin().value();
             const QColor border = QColor::fromRgbF(
                 c[ThemeTokens::Surface].redF() * 0.9 + c[ThemeTokens::Text].redF() * 0.1,
                 c[ThemeTokens::Surface].greenF() * 0.9 + c[ThemeTokens::Text].greenF() * 0.1,
@@ -322,7 +355,12 @@ int runThemeCli(const QStringList &argsIn, QTextStream &out, QTextStream &err) {
         Appearance next = cur;
         if (shown) next.theme = shown->id;
         if (!pos.isEmpty()) {
-            if (!cat.find(pos[0])) {
+            if (isLegacyPaletteId(pos[0])) {   // a colour set was a theme once
+                next.theme = QString::fromLatin1(ThemeCatalog::kDefaultId);
+                next.palette = pos[0];
+            } else if (cat.find(pos[0])) {
+                next.theme = pos[0];
+            } else {
                 err << "taos-theme: no theme called '" << pos[0] << "'. Installed:";
                 for (const ThemeDef &d : cat.themes()) err << " " << d.id;
                 err << "\n";
@@ -330,7 +368,6 @@ int runThemeCli(const QStringList &argsIn, QTextStream &out, QTextStream &err) {
                     if (r.id == pos[0]) err << "taos-theme: " << r.id << " was refused: " << r.message << "\n";
                 return 1;
             }
-            next.theme = pos[0];
         }
         if (!mode.isEmpty()) {
             if (!AppearanceFile::validMode(mode)) { err << "taos-theme: mode must be dark, light or auto\n"; return 2; }

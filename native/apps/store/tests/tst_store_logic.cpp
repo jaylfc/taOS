@@ -520,7 +520,7 @@ private Q_SLOTS:
         QVERIFY(!m_e->loaded());
         QVERIFY(!m_e->errorText().isEmpty());
         QVERIFY(ids(m_e->list(u"webapps"_s)).contains(u"youtube"_s));
-        QVERIFY(m_e->count(u"themes"_s) >= 3);
+        QVERIFY(m_e->count(u"themes"_s) >= 1);  // the taOS theme; the colour sets are palettes in Settings
         QVERIFY(m_e->list(u"apps"_s).isEmpty());
     }
 
@@ -818,17 +818,18 @@ private Q_SLOTS:
         for (const QVariant &v : t->themes())
             got << v.toMap()[u"id"_s].toString();
         QVERIFY(got.contains(u"graphite"_s));
-        QVERIFY(got.contains(u"graphite-ice"_s));
-        QVERIFY(got.contains(u"graphite-warm"_s));
+        QVERIFY(!got.contains(u"graphite-ice"_s));   // a palette, in Settings
         QCOMPARE(t->originOf(u"graphite"_s), u"Built in"_s);
         QCOMPARE(t->originOf(u"my-theme"_s), u"Yours"_s);
         QCOMPARE(t->apply(u"graphite-ice"_s), true);
         QFile f(themePaths().appearancePath);
         QVERIFY(f.open(QIODevice::ReadOnly));
-        QCOMPARE(QJsonDocument::fromJson(f.readAll()).object()[u"theme"_s].toString(), u"graphite-ice"_s);
+        const QJsonObject saved = QJsonDocument::fromJson(f.readAll()).object();
+        QCOMPARE(saved[u"theme"_s].toString(), u"graphite"_s);
+        QCOMPARE(saved[u"palette"_s].toString(), u"graphite-ice"_s);
         bool current = false;
         for (const QVariant &v : t->themes())
-            if (v.toMap()[u"id"_s].toString() == u"graphite-ice"_s)
+            if (v.toMap()[u"id"_s].toString() == u"graphite"_s)
                 current = v.toMap()[u"current"_s].toBool();
         QVERIFY(current);
         QCOMPARE(t->apply(u"no-such-theme"_s), false);

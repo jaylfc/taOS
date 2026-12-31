@@ -41,7 +41,7 @@ private slots:
         Theme t;
         ThemeManager m(&t, baseOpts());
         QVERIFY(m.start());
-        QCOMPARE(m.themeId(), QStringLiteral("graphite-warm"));
+        QCOMPARE(m.paletteId(), QStringLiteral("graphite-warm"));
         QCOMPARE(m.variant(), QStringLiteral("light"));
     }
     void unknownSavedThemeFallsBackToGraphite() {
@@ -67,14 +67,14 @@ private slots:
         QSignalSpy appearance(&m, &ThemeManager::appearanceChanged);
         // What `taos-theme set` does: an atomic replace from another process.
         writeAppearance(h.appearance(), "graphite-ice", "light");
-        QTRY_VERIFY_WITH_TIMEOUT(m.themeId() == "graphite-ice", 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(m.paletteId() == "graphite-ice", 3000);
         QVERIFY(changed.count() >= 1);
         QVERIFY(appearance.count() >= 1);
         QCOMPARE(m.variant(), QStringLiteral("light"));
         QCOMPARE(t.accent().name().toUpper(), QStringLiteral("#1F5FD1"));
         // And again, to prove the watch survives the replaced inode.
         writeAppearance(h.appearance(), "graphite-warm", "dark");
-        QTRY_VERIFY_WITH_TIMEOUT(m.themeId() == "graphite-warm", 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(m.paletteId() == "graphite-warm", 3000);
         QCOMPARE(t.accent().name().toUpper(), QStringLiteral("#E8B26A"));
     }
     void windowButtonsFollowTheThemeAndThePersonLive() {
@@ -103,7 +103,7 @@ private slots:
         Appearance saved;
         QVERIFY(AppearanceFile::read(h.appearance(), &saved));
         QCOMPARE(saved.windowButtons, QStringLiteral("left"));
-        QCOMPARE(saved.theme, QStringLiteral("graphite-ice"));
+        QCOMPARE(saved.palette, QStringLiteral("graphite-ice"));
         QVERIFY(m.setWindowButtons("theme"));
         QCOMPARE(m.windowButtonsChoice(), QStringLiteral("theme"));
         QVERIFY(AppearanceFile::read(h.appearance(), &saved));
@@ -117,7 +117,7 @@ private slots:
         QVERIFY(m.start());
         QCOMPARE(m.themeId(), QStringLiteral("graphite"));
         writeAppearance(h.appearance(), "graphite-ice", "dark");
-        QTRY_VERIFY_WITH_TIMEOUT(m.themeId() == "graphite-ice", 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(m.paletteId() == "graphite-ice", 3000);
     }
     void boundQmlPropertyFollows() {
         TestHome h;
@@ -185,23 +185,25 @@ private slots:
         m.reload();
         QCOMPARE(m.variant(), QStringLiteral("dark"));
         QVERIFY(m.announcementText().contains("auto"));
-        QCOMPARE(m.announcementText(), QStringLiteral("Theme: Graphite + Ice, auto, dark now"));
+        QCOMPARE(m.announcementText(), QStringLiteral("Theme: taOS, palette Graphite + Ice, auto, dark now"));
     }
     void pickerModel() {
         TestHome h;
         Theme t;
         ThemeManager m(&t, baseOpts());
         QVERIFY(m.start());
-        QVariantList themes = m.themes();
-        QCOMPARE(themes.size(), 4);
-        QCOMPARE(themes[0].toMap()["name"].toString(), QStringLiteral("Graphite"));
-        QCOMPARE(themes[1].toMap()["name"].toString(), QStringLiteral("Graphite + Ice"));
-        QCOMPARE(themes[2].toMap()["name"].toString(), QStringLiteral("Graphite Mono"));
-        QCOMPARE(themes[3].toMap()["name"].toString(), QStringLiteral("Warm Graphite"));
+        const QVariantList themes = m.themes();
+        QCOMPARE(themes.size(), 1);
+        QCOMPARE(themes[0].toMap()["name"].toString(), QStringLiteral("taOS"));
         QVERIFY(themes[0].toMap()["current"].toBool());
-        QVERIFY(!themes[1].toMap()["current"].toBool());
-        QCOMPARE(themes[1].toMap()["swatches"].toList().size(), 3);
-        QCOMPARE(themes[1].toMap()["swatches"].toList()[2].value<QColor>().name().toUpper(), QStringLiteral("#7FB2FF"));  // dark accent
+        QVariantList palettes = m.palettes();
+        const QStringList names{"Theme's own colours", "Graphite", "Graphite + Ice", "Graphite + Mono", "Graphite + Warm"};
+        QCOMPARE(palettes.size(), names.size());
+        for (int i = 0; i < names.size(); ++i) QCOMPARE(palettes[i].toMap()["name"].toString(), names[i]);
+        QVERIFY(palettes[0].toMap()["current"].toBool());
+        QVERIFY(!palettes[2].toMap()["current"].toBool());
+        QCOMPARE(palettes[2].toMap()["swatches"].toList().size(), 3);
+        QCOMPARE(palettes[2].toMap()["swatches"].toList()[2].value<QColor>().name().toUpper(), QStringLiteral("#7FB2FF"));  // dark accent
         const QVariantList modes = m.modes();
         QCOMPARE(modes.size(), 3);
         QCOMPARE(modes[0].toMap()["id"].toString(), QStringLiteral("dark"));
@@ -209,27 +211,28 @@ private slots:
 
         QSignalSpy spoken(&m, &ThemeManager::announce);
         QSignalSpy listChanged(&m, &ThemeManager::themesChanged);
-        QVERIFY(m.setTheme("graphite-ice"));
+        QVERIFY(m.setPalette("graphite-ice"));
         QCOMPARE(spoken.count(), 1);
-        QCOMPARE(spoken[0][0].toString(), QStringLiteral("Theme: Graphite + Ice, dark"));
+        QCOMPARE(spoken[0][0].toString(), QStringLiteral("Palette: Graphite + Ice"));
         QVERIFY(listChanged.count() >= 1);
-        themes = m.themes();
-        QVERIFY(!themes[0].toMap()["current"].toBool());
-        QVERIFY(themes[1].toMap()["current"].toBool());
+        palettes = m.palettes();
+        QVERIFY(!palettes[0].toMap()["current"].toBool());
+        QVERIFY(palettes[2].toMap()["current"].toBool());
+        QVERIFY2(m.themes()[0].toMap()["current"].toBool(), "a palette does not change the theme");
         QVERIFY(m.setMode("light"));
-        QCOMPARE(spoken.last()[0].toString(), QStringLiteral("Theme: Graphite + Ice, light"));
+        QCOMPARE(spoken.last()[0].toString(), QStringLiteral("Theme: taOS, palette Graphite + Ice, light"));
         // The chips show the swatches of the variant on screen.
-        QCOMPARE(m.themes()[1].toMap()["swatches"].toList()[2].value<QColor>().name().toUpper(), QStringLiteral("#1F5FD1"));
+        QCOMPARE(m.palettes()[2].toMap()["swatches"].toList()[2].value<QColor>().name().toUpper(), QStringLiteral("#1F5FD1"));
         QVERIFY(m.modes()[1].toMap()["current"].toBool());
         // Saved: a second process (or the next login) sees it.
         Appearance a;
         QVERIFY(AppearanceFile::read(h.appearance(), &a));
-        QCOMPARE(a.theme, QStringLiteral("graphite-ice"));
+        QCOMPARE(a.palette, QStringLiteral("graphite-ice"));
         QCOMPARE(a.mode, QStringLiteral("light"));
         // Rejected choices change nothing.
         QVERIFY(!m.setTheme("nope"));
         QVERIFY(!m.setMode("purple"));
-        QCOMPARE(m.themeId(), QStringLiteral("graphite-ice"));
+        QCOMPARE(m.paletteId(), QStringLiteral("graphite-ice"));
     }
     void ownWriteDoesNotLoopOrFlicker() {
         TestHome h;
@@ -249,7 +252,7 @@ private slots:
         o.pinnedVariant = "light";
         ThemeManager m(&t, o);
         QVERIFY(m.start());
-        QCOMPARE(m.themeId(), QStringLiteral("graphite-warm"));
+        QCOMPARE(m.paletteId(), QStringLiteral("graphite-warm"));
         QCOMPARE(m.variant(), QStringLiteral("light"));
     }
     void newThirdPartyThemeAppearsInThePicker() {
@@ -257,10 +260,10 @@ private slots:
         Theme t;
         ThemeManager m(&t, baseOpts());
         QVERIFY(m.start());
-        QCOMPARE(m.themes().size(), 4);
+        QCOMPARE(m.themes().size(), 1);
         QSignalSpy list(&m, &ThemeManager::themesChanged);
         writeTheme(h.userThemes(), "mine", goodTheme("mine"));
-        QTRY_VERIFY_WITH_TIMEOUT(m.themes().size() == 5, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(m.themes().size() == 2, 3000);
         QVERIFY(m.setTheme("mine"));
         QCOMPARE(t.accent().name().toUpper(), QStringLiteral("#7FB2FF"));
     }
@@ -278,7 +281,7 @@ private slots:
         QVERIFY(QFile::permissions(p) & QFileDevice::ReadOther);
         Appearance a;
         AppearanceFile::read(p, &a);
-        QCOMPARE(a.theme, QStringLiteral("graphite-ice"));
+        QCOMPARE(a.palette, QStringLiteral("graphite-ice"));
     }
     void noMirrorFolderMeansNoCopy() {
         TestHome h;  // the mirror folder is not created
@@ -287,6 +290,57 @@ private slots:
         QVERIFY(m.start());
         QVERIFY(m.setTheme("graphite-ice"));
         QVERIFY(!QFileInfo::exists(h.mirror()));
+    }
+    void paletteIsSeparateFromTheme() {
+        TestHome h;
+        QJsonObject px = goodTheme("parallax", "#FF6600");
+        px["name"] = "Parallax";
+        px["skin"] = QJsonObject{{"fontFamily", "DejaVu Sans"}, {"titleBarHeight", 30},
+            {"windowButtons", QJsonObject{{"shape", "glyph"}, {"size", 14}, {"side", "right"}}}};
+        px["layout"] = QJsonObject{{"dock", "cells"}, {"barStyle", "strip"}};
+        QJsonObject wb = goodTheme("workbench", "#22AA44");
+        wb["name"] = "Workbench";
+        wb["layout"] = QJsonObject{{"topBar", false}, {"dock", "taskbar"}};
+        wb["skin"] = QJsonObject{{"windowButtons", QJsonObject{{"shape", "square"}, {"side", "right"}}}};
+        writeTheme(h.userThemes(), "parallax", px);
+        writeTheme(h.userThemes(), "workbench", wb);
+        Appearance a; a.theme = "parallax"; a.mode = "dark";
+        QVERIFY(AppearanceFile::write(h.appearance(), a));
+        Theme t;
+        ThemeManager m(&t, baseOpts());
+        QVERIFY(m.start());
+        QCOMPARE(m.themeId(), QStringLiteral("parallax"));
+        QCOMPARE(m.paletteId(), QString());
+        const QColor beforeAccent = t.accent();
+        const QString beforeFont = t.fontStack();
+        const int beforeTitle = t.titleBarHeight();
+        const QString beforeButtons = t.buttonShape();
+        const QString beforeDock = t.dockMode();
+        // choose Ice palette: colours change, shape stays
+        QVERIFY(m.setPalette("graphite-ice"));
+        QCOMPARE(m.themeId(), QStringLiteral("parallax"));
+        QCOMPARE(m.paletteId(), QStringLiteral("graphite-ice"));
+        QVERIFY(t.accent() != beforeAccent);
+        QCOMPARE(t.fontStack(), beforeFont);
+        QCOMPARE(t.titleBarHeight(), beforeTitle);
+        QCOMPARE(t.buttonShape(), beforeButtons);
+        QCOMPARE(t.dockMode(), beforeDock);
+        // choose Workbench theme: palette stays Ice
+        QVERIFY(m.setTheme("workbench"));
+        QCOMPARE(m.themeId(), QStringLiteral("workbench"));
+        QCOMPARE(m.paletteId(), QStringLiteral("graphite-ice"));
+        QVERIFY(m.setPalette("theme"));
+        QVERIFY(m.paletteId().isEmpty());
+    }
+    void oldColourThemeFileMigrates() {
+        TestHome h;
+        writeAppearance(h.appearance(), "graphite-ice", "dark");
+        Theme t;
+        ThemeManager m(&t, baseOpts());
+        QVERIFY(m.start());
+        QCOMPARE(m.themeId(), QStringLiteral("graphite"));
+        QCOMPARE(m.paletteId(), QStringLiteral("graphite-ice"));
+        QCOMPARE(m.mode(), QStringLiteral("dark"));
     }
     void greeterShowsTheSystemDefaultThenThePersonsChoice() {
         TestHome h;
@@ -303,7 +357,7 @@ private slots:
         QCOMPARE(m.themeId(), QStringLiteral("graphite"));
         QCOMPARE(m.variant(), QStringLiteral("dark"));
         m.previewUser(1001, getuid());
-        QCOMPARE(m.themeId(), QStringLiteral("graphite-warm"));
+        QCOMPARE(m.paletteId(), QStringLiteral("graphite-warm"));
         QCOMPARE(m.variant(), QStringLiteral("light"));
         m.previewUser(1002);  // no copy: the system default
         QCOMPARE(m.themeId(), QStringLiteral("graphite"));
@@ -312,7 +366,7 @@ private slots:
         QVERIFY(m.setTheme("graphite-ice"));
         Appearance a;
         AppearanceFile::read(h.appearance(), &a);
-        QCOMPARE(a.theme, QStringLiteral("graphite-ice"));  // untouched: still the person's own earlier value
+        QCOMPARE(a.palette, QStringLiteral("graphite-ice"));  // untouched: still the person's own earlier value
         QVERIFY(!QFileInfo::exists(h.mirror() + "/1002.json"));
     }
     void greeterWithNothingConfiguredIsGraphiteDark() {

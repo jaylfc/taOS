@@ -161,17 +161,19 @@ private slots:
         Rig r;
         ThemeManager *t = r.ctx->themes();
         const QString file = r.path("config/taos/appearance.json");
-        QVERIFY(t->themes().size() >= 3);
+        QVERIFY(!t->themes().isEmpty());
+        QCOMPARE(t->palettes().size(), 5);
         QVERIFY(t->setMode(QStringLiteral("light")));
         QCOMPARE(readJson(file)["mode"].toString(), QStringLiteral("light"));
         QCOMPARE(t->variant(), QStringLiteral("light"));
         QVERIFY(t->setTheme(QStringLiteral("graphite-warm")));
-        QCOMPARE(readJson(file)["theme"].toString(), QStringLiteral("graphite-warm"));
+        QCOMPARE(readJson(file)["theme"].toString(), QStringLiteral("graphite"));
+        QCOMPARE(readJson(file)["palette"].toString(), QStringLiteral("graphite-warm"));
         QVERIFY(!t->setTheme(QStringLiteral("no-such-theme")));
         // what `taos-theme set` does from a terminal shows up live
         QSignalSpy sp(t, &ThemeManager::appearanceChanged);
         writeText(file, "{\"theme\":\"graphite-ice\",\"mode\":\"dark\"}");
-        QTRY_COMPARE_WITH_TIMEOUT(t->themeId(), QStringLiteral("graphite-ice"), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(t->paletteId(), QStringLiteral("graphite-ice"), 5000);
         QCOMPARE(t->mode(), QStringLiteral("dark"));
         QVERIFY(!sp.isEmpty());
     }

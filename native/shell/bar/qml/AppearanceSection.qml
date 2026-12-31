@@ -38,6 +38,24 @@ Column {
             }
         }
     }
+    SectionLabel { text: qsTr("Palette") }
+    Flow {
+        id: paletteFlow
+        width: parent.width
+        spacing: 6
+        Repeater {
+            model: Themes.palettes
+            delegate: SwatchChip {
+                required property var modelData
+                width: Math.floor((paletteFlow.width - 2 * paletteFlow.spacing) / 3)
+                name: modelData.name
+                description: ""
+                swatches: modelData.swatches
+                checked: modelData.current
+                onActivated: Themes.setPalette(modelData.id)
+            }
+        }
+    }
     // Choices the showing theme offers (its accent, for example): one control each.
     Repeater {
         model: Themes.options

@@ -93,7 +93,7 @@ QVariantMap SettingsContext::modePreview(const QString &variant) const
     const ThemeDef *def = m_themes->catalog().find(m_themes->themeId());
     if (!def || def->variants.isEmpty())
         return {};
-    const ThemeDef shown = applyOptions(*def, m_themes->requested().options.value(def->id));
+    const ThemeDef shown = m_themes->catalog().shown(*def, m_themes->requested());
     const QString v = shown.hasVariant(variant) ? variant : shown.variants.first();
     const TokenSet colours = shown.colors.value(v);
     const ResolvedWallpaper rw = resolveWallpaper(m_themes->requested(), shown, m_themes->wallpaperCatalog());

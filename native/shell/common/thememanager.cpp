@@ -88,14 +88,22 @@ void ThemeManager::showCurrent(bool announceIt) {
     }
     m_lastError.clear();
     QStringList notes;
-    const ThemeDef eff = applyOptions(*d, m_app.options.value(d->id), &notes);
+    const ThemeDef eff = m_cat.shown(*d, m_app, &notes);
     m_notes = notes;
     m_good = eff;
     m_haveGood = true;
     d = &m_good;
     const QString oldVariant = m_variant, oldId = m_shownId;
     const QString oldWpId = m_theme->wallpaperId(), oldWpPath = m_theme->wallpaperPath();
-    const QString v = AppearanceFile::resolveVariant(m_app.mode, now());
+    QString v = AppearanceFile::resolveVariant(m_app.mode, now());
+    if (!d->hasVariant(v)) {
+        const QString fallback = d->hasVariant(QStringLiteral("dark")) ? QStringLiteral("dark") : d->variants.value(0);
+        if (!fallback.isEmpty() && fallback != v) {
+            notes << tr("This theme is %1 only; %2 colours are showing.").arg(fallback, fallback);
+            m_notes = notes;
+            v = fallback;
+        }
+    }
     const ResolvedWallpaper rw = resolveWallpaper(m_app, *d, m_wallpapers);
     if (!rw.warning.isEmpty() && rw.warning != m_lastWallpaperWarning) {
         fprintf(stderr, "%s\n", qPrintable(rw.warning));
@@ -205,6 +213,40 @@ QVariantList ThemeManager::themes() const {
     return out;
 }
 
+QVariantList ThemeManager::palettes() const {
+    QVariantList out;
+    auto add = [&](const QString &id, const QString &name, const QString &description, const QVariantList &sw) {
+        QVariantMap m;
+        m.insert(QStringLiteral("id"), id);
+        m.insert(QStringLiteral("name"), name);
+        m.insert(QStringLiteral("description"), description);
+        m.insert(QStringLiteral("swatches"), sw);
+        m.insert(QStringLiteral("current"), m_app.palette == id);
+        out << m;
+    };
+    // "Theme's own colours" first.
+    QVariantList own;
+    if (m_haveGood) {
+        const ThemeDef *base = m_cat.find(m_shownId);
+        const QString v = (base && base->hasVariant(m_variant)) ? m_variant : (base && !base->variants.isEmpty() ? base->variants.value(0) : QString());
+        if (base && !v.isEmpty()) for (const QColor &c : base->swatches.value(v)) own << c;
+    }
+    add(QString(), tr("Theme's own colours"), tr("The colours the theme was made with."), own);
+    for (const PaletteDef &p : m_cat.palettes()) {
+        QVariantList sw;
+        const QString v = p.hasVariant(m_variant) ? m_variant : (p.variants.isEmpty() ? QString() : p.variants.value(0));
+        if (!v.isEmpty()) for (const QColor &c : p.swatches.value(v)) sw << c;
+        add(p.id, p.name, p.description, sw);
+    }
+    return out;
+}
+
+QString ThemeManager::paletteName() const {
+    if (m_app.palette.isEmpty()) return tr("Theme's own colours");
+    const PaletteDef *p = m_cat.findPalette(m_app.palette);
+    return p ? p->name : m_app.palette;
+}
+
 QVariantList ThemeManager::modes() const {
     static const struct { const char *id; const char *label; } kModes[] = {{"dark", "Dark"}, {"light", "Light"}, {"auto", "Auto"}};
     QVariantList out;
@@ -219,15 +261,20 @@ QVariantList ThemeManager::modes() const {
 }
 
 QString ThemeManager::announcementText() const {
+    const QString pal = m_app.palette.isEmpty() ? QString() : tr(", palette %1").arg(paletteName());
     if (m_app.mode == QLatin1String("auto"))
-        return tr("Theme: %1, auto, %2 now").arg(themeName(), m_variant == QLatin1String("light") ? tr("light") : tr("dark"));
-    return tr("Theme: %1, %2").arg(themeName(), m_variant == QLatin1String("light") ? tr("light") : tr("dark"));
+        return tr("Theme: %1%2, auto, %3 now").arg(themeName(), pal, m_variant == QLatin1String("light") ? tr("light") : tr("dark"));
+    return tr("Theme: %1%2, %3").arg(themeName(), pal, m_variant == QLatin1String("light") ? tr("light") : tr("dark"));
 }
 
 bool ThemeManager::choose(const QString &id, const QString &mode) {
-    if (!m_cat.find(id) || !AppearanceFile::validMode(mode)) return false;
+    QString theme = id;
+    QString palette = m_app.palette;
+    if (isLegacyPaletteId(id)) { theme = QString::fromLatin1(ThemeCatalog::kDefaultId); palette = id; }
+    if (!m_cat.find(theme) || !AppearanceFile::validMode(mode)) return false;
     Appearance a = m_app;   // every other choice of the person stays
-    a.theme = id;
+    a.theme = theme;
+    a.palette = palette;
     a.mode = mode;
     m_writeError.clear();
     m_app = a;
@@ -240,6 +287,25 @@ bool ThemeManager::choose(const QString &id, const QString &mode) {
         writeMirror();
         if (m_o.watch) rewatch();
     }
+    emitAppearance();
+    return true;
+}
+
+bool ThemeManager::setPalette(const QString &id) {
+    const QString want = (id == QLatin1String("theme") || id.isEmpty()) ? QString() : id;
+    if (!want.isEmpty() && !m_cat.findPalette(want)) return false;
+    m_writeError.clear();
+    m_app.palette = want;
+    showCurrent(false);
+    if (m_o.role == Role::Session) {
+        if (!AppearanceFile::write(m_o.appearancePath, m_app, &m_writeError)) {
+            emit announce(tr("Could not save the palette: %1").arg(m_writeError));
+            return false;
+        }
+        writeMirror();
+        if (m_o.watch) rewatch();
+    }
+    emit announce(tr("Palette: %1").arg(paletteName()));
     emitAppearance();
     return true;
 }
@@ -340,7 +406,8 @@ bool ThemeManager::setOption(const QString &themeId, const QString &key, const Q
 
 QVariantList ThemeManager::options() const {
     QVariantList out;
-    const ThemeDef *d = m_cat.find(m_shownId);
+    // options come from the base theme (not the palette overlay)
+    const ThemeDef *d = m_cat.find(m_app.theme);
     if (!d) return out;
     const QMap<QString, QString> chosen = m_app.options.value(d->id);
     for (const ThemeOption &o : d->options) {

@@ -32,7 +32,8 @@ private slots:
         TestHome h;
         for (const QString &m : {"dark", "light", "auto"}) {
             Appearance in;
-            in.theme = "graphite-ice";
+            in.theme = "graphite";
+            in.palette = "graphite-ice";
             in.mode = m;
             QString err;
             QVERIFY2(AppearanceFile::write(h.appearance(), in, &err), qPrintable(err));
@@ -44,8 +45,63 @@ private slots:
         QFile f(h.appearance());
         QVERIFY(f.open(QIODevice::ReadOnly));
         const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
-        QCOMPARE(o.value("theme").toString(), QStringLiteral("graphite-ice"));
+        QCOMPARE(o.value("theme").toString(), QStringLiteral("graphite"));
+        QCOMPARE(o.value("palette").toString(), QStringLiteral("graphite-ice"));
         QCOMPARE(o.value("mode").toString(), QStringLiteral("auto"));
+    }
+    void paletteAbsentMeansOwnColours() {
+        TestHome h;
+        QDir().mkpath(QFileInfo(h.appearance()).absolutePath());
+        QFile f(h.appearance());
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(R"({"theme":"parallax","mode":"dark"})");
+        f.close();
+        Appearance a;
+        QVERIFY(AppearanceFile::read(h.appearance(), &a));
+        QCOMPARE(a.theme, QStringLiteral("parallax"));
+        QVERIFY(a.palette.isEmpty());
+    }
+    void oldColourThemeIdsBecomePalette() {
+        TestHome h;
+        QDir().mkpath(QFileInfo(h.appearance()).absolutePath());
+        QFile f(h.appearance());
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(R"({"theme":"graphite-ice","mode":"light"})");
+        f.close();
+        Appearance a;
+        QVERIFY(AppearanceFile::read(h.appearance(), &a));
+        QCOMPARE(a.theme, QStringLiteral("graphite"));
+        QCOMPARE(a.palette, QStringLiteral("graphite-ice"));
+        QCOMPARE(a.mode, QStringLiteral("light"));
+    }
+
+    void oldColourThemeMovesPerThemeChoices() {
+        TestHome h;
+        QDir().mkpath(QFileInfo(h.appearance()).absolutePath());
+        QFile f(h.appearance());
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(R"({"theme":"graphite-ice","mode":"dark","wallpaper":{"graphite-ice":"fjord"},"options":{"graphite-ice":{"accent":"blue"}}})");
+        f.close();
+        Appearance a;
+        QVERIFY(AppearanceFile::read(h.appearance(), &a));
+        QCOMPARE(a.theme, QStringLiteral("graphite"));
+        QCOMPARE(a.palette, QStringLiteral("graphite-ice"));
+        QCOMPARE(a.wallpaper.value(QStringLiteral("graphite")), QStringLiteral("fjord"));
+        QVERIFY(!a.wallpaper.contains(QStringLiteral("graphite-ice")));
+        QCOMPARE(a.options.value(QStringLiteral("graphite")).value(QStringLiteral("accent")), QStringLiteral("blue"));
+        QVERIFY(!a.options.contains(QStringLiteral("graphite-ice")));
+    }
+    void whatShowedWithAnOldColourSetStays() {
+        TestHome h;
+        QDir().mkpath(QFileInfo(h.appearance()).absolutePath());
+        QFile f(h.appearance());
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(R"({"theme":"graphite-ice","mode":"dark","wallpaper":{"graphite":"dune","graphite-ice":"fjord","nordic":"neural"}})");
+        f.close();
+        Appearance a;
+        QVERIFY(AppearanceFile::read(h.appearance(), &a));
+        QCOMPARE(a.wallpaper.value("graphite"), QStringLiteral("fjord"));   // not the one picked for graphite earlier
+        QCOMPARE(a.wallpaper.value("nordic"), QStringLiteral("neural"));
     }
     void windowButtonsRoundTrip() {
         TestHome h;

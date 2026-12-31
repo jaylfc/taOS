@@ -126,16 +126,46 @@ private slots:
         QVERIFY2(c.refused().isEmpty(), qPrintable(c.refused().value(0).message));
         QStringList ids;
         for (const ThemeDef &d : c.themes()) ids << d.id;
-        QCOMPARE(ids, QStringList({"graphite", "graphite-ice", "graphite-mono", "graphite-warm"}));
+        QVERIFY(ids.contains(QStringLiteral("graphite")));
+        QVERIFY(!ids.contains(QStringLiteral("graphite-ice")));
+        QVERIFY(!ids.contains(QStringLiteral("graphite-mono")));
+        QVERIFY(!ids.contains(QStringLiteral("graphite-warm")));
         QVERIFY(!c.find("taos-default"));
-        QCOMPARE(c.find("graphite")->name, QStringLiteral("Graphite"));
-        QCOMPARE(c.find("graphite-ice")->name, QStringLiteral("Graphite + Ice"));
-        QCOMPARE(c.find("graphite-mono")->name, QStringLiteral("Graphite Mono"));
-        QCOMPARE(c.find("graphite-warm")->name, QStringLiteral("Warm Graphite"));
-        for (const ThemeDef &d : c.themes()) {
-            QVERIFY(!d.description.isEmpty());
-            QCOMPARE(d.variants, QStringList({"dark", "light"}));
-            for (const QString &v : d.variants) QCOMPARE(d.swatches.value(v).size(), 3);
+        QCOMPARE(c.find("graphite")->name, QStringLiteral("taOS"));
+        QVERIFY(c.findPalette("graphite-ice"));
+        QCOMPARE(c.findPalette("graphite-ice")->name, QStringLiteral("Graphite + Ice"));
+        QCOMPARE(c.findPalette("graphite-mono")->name, QStringLiteral("Graphite + Mono"));
+        QCOMPARE(c.findPalette("graphite-warm")->name, QStringLiteral("Graphite + Warm"));
+        QCOMPARE(c.findPalette("graphite")->name, QStringLiteral("Graphite"));
+        QCOMPARE(c.palettes().size(), 4);
+    }
+    void paletteOverThemeKeepsContrast() {
+        TestHome h;
+        // a theme with extra tokens
+        QJsonObject px = goodTheme("parallax");
+        px["skin"] = QJsonObject{{"fontFamily", "DejaVu Sans"}};
+        QJsonObject cols = px["colors"].toObject();
+        QJsonObject dark = cols["dark"].toObject();
+        dark["attention"] = "#FFAA00";
+        dark["accentDim"] = "#335577";
+        cols["dark"] = dark;
+        px["colors"] = cols;
+        writeTheme(h.userThemes(), "parallax", px);
+        ThemeCatalog c;
+        c.scan(ThemeCatalog::standardDirs(true));
+        const ThemeDef *parallax = c.find("parallax");
+        QVERIFY(parallax);
+        for (const auto &pal : c.palettes()) {
+            ThemeDef mixed = applyPalette(*parallax, pal);
+            QCOMPARE(mixed.skin.fontFamily, QStringLiteral("DejaVu Sans"));
+            for (const QString &v : mixed.variants) {
+                const TokenSet &t = mixed.colors.value(v);
+                QVERIFY2(Contrast::ratio(t[ThemeTokens::Text], t[ThemeTokens::Surface]) >= 4.5, qPrintable(pal.id + v));
+                QVERIFY2(Contrast::ratio(t[ThemeTokens::Text], t[ThemeTokens::Ground]) >= 4.5, qPrintable(pal.id + v));
+                QVERIFY2(Contrast::ratio(t[ThemeTokens::AccentText], t[ThemeTokens::Accent]) >= 4.5, qPrintable(pal.id + v));
+                for (int k = 0; k < ThemeTokens::Count; ++k)
+                    QCOMPARE(t[k], pal.colors.value(v)[k]);   // no colour of the theme is left
+            }
         }
     }
     // Review blocker A (#4730): graphite-ice dark raised must match the charcoal-slate
@@ -145,7 +175,7 @@ private slots:
         TestHome h;
         ThemeCatalog c;
         c.scan(ThemeCatalog::standardDirs(true));
-        const ThemeDef *ice = c.find("graphite-ice");
+        const PaletteDef *ice = c.findPalette("graphite-ice");
         QVERIFY(ice);
         const TokenSet &d = ice->colors.value("dark");
         QCOMPARE(d[ThemeTokens::Raised].name().toUpper(), QStringLiteral("#2A2E37"));
@@ -157,7 +187,7 @@ private slots:
         TestHome h;
         ThemeCatalog c;
         c.scan(ThemeCatalog::standardDirs(true));
-        const ThemeDef *w = c.find("graphite-warm");
+        const PaletteDef *w = c.findPalette("graphite-warm");
         QVERIFY(w);
         for (const QString &v : w->variants) {
             const TokenSet &t = w->colors.value(v);
@@ -251,12 +281,14 @@ private slots:
         QCOMPARE(t.barBackground().alpha(), 184);
         QVERIFY(t.apply(*c.find("graphite"), "dark", false));  // same again: nothing happens
         QCOMPARE(spy.count(), 1);
-        QVERIFY(t.apply(*c.find("graphite-ice"), "light", false));
+        const ThemeDef ice = applyPalette(*c.find("graphite"), *c.findPalette("graphite-ice"));
+        QVERIFY(t.apply(ice, "light", false));
         QCOMPARE(spy.count(), 2);
         QCOMPARE(t.accent().name().toUpper(), QStringLiteral("#1F5FD1"));
         QVERIFY(!t.dark());
         // Glass and scrim come from the tokens, not literals: the warm theme's scrim is warm.
-        QVERIFY(t.apply(*c.find("graphite-warm"), "dark", false));
+        const ThemeDef warm = applyPalette(*c.find("graphite"), *c.findPalette("graphite-warm"));
+        QVERIFY(t.apply(warm, "dark", false));
         QCOMPARE(t.scrim().red(), t.ground().red());
         QCOMPARE(t.scrim().alpha(), 89);
     }
@@ -264,9 +296,9 @@ private slots:
         TestHome h;
         ThemeCatalog c;
         c.scan(ThemeCatalog::standardDirs(true));
-        const ThemeDef *m = c.find("graphite-mono");
+        const PaletteDef *m = c.findPalette("graphite-mono");
         QVERIFY(m);
-        QCOMPARE(m->name, QStringLiteral("Graphite Mono"));
+        QCOMPARE(m->name, QStringLiteral("Graphite + Mono"));
         QVERIFY(m->description.contains(QStringLiteral("monochrome")));
         const TokenSet &d = m->colors.value("dark");
         QCOMPARE(d[ThemeTokens::Ground].name().toUpper(), QStringLiteral("#181A1F"));
@@ -279,7 +311,7 @@ private slots:
         QVERIFY(Contrast::ratio(d[ThemeTokens::Text], d[ThemeTokens::Surface]) >= 4.5);
         QVERIFY(Contrast::ratio(d[ThemeTokens::AccentText], d[ThemeTokens::Accent]) >= 4.5);
         Theme t;
-        QVERIFY(t.apply(*m, "dark", false));
+        QVERIFY(t.apply(applyPalette(*c.find("graphite"), *m), "dark", false));
         QCOMPARE(t.accent().name().toUpper(), QStringLiteral("#ECEEF2"));
     }
     void crossFade() {

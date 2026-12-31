@@ -9,6 +9,7 @@
 //   (windowButtons and lockWallpaper optional)
 struct Appearance {
     QString theme = QStringLiteral("graphite");
+    QString palette;          // "" = the theme's own colours
     QString mode = QStringLiteral("dark");
     QString windowButtons;   // "" (follow the theme), "left" or "right": the person's own choice of button side
     // The person's choices inside themes that offer options: theme id -> option key -> choice id.
@@ -18,7 +19,7 @@ struct Appearance {
     // The lock screen's own picture, a wallpaper id. "" = the same as the desktop. One for all themes.
     QString lockWallpaper;
     bool operator==(const Appearance &o) const {
-        return theme == o.theme && mode == o.mode && windowButtons == o.windowButtons
+        return theme == o.theme && palette == o.palette && mode == o.mode && windowButtons == o.windowButtons
             && options == o.options && wallpaper == o.wallpaper && lockWallpaper == o.lockWallpaper;
     }
     bool operator!=(const Appearance &o) const { return !(*this == o); }

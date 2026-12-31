@@ -125,6 +125,18 @@ struct ThemeDef {
     bool hasVariant(const QString &v) const { return variants.contains(v); }
 };
 
+struct PaletteDef {
+    QString id;
+    QString name;
+    QString description;
+    QString source;
+    bool builtin = false;
+    QStringList variants;
+    QMap<QString, TokenSet> colors;
+    QMap<QString, QVector<QColor>> swatches;
+    bool hasVariant(const QString &v) const { return variants.contains(v); }
+};
+
 struct ThemeParse {
     bool ok = false;
     ThemeDef def;
@@ -141,6 +153,9 @@ ThemeParse parseThemeFile(const QString &path, const QString &expectedId);
 // The theme as shown with the person's choices: `chosen` maps option key to choice id. An unknown key or choice is
 // ignored (the default shows); a choice that is not available shows the default and is named in `notes`.
 ThemeDef applyOptions(const ThemeDef &def, const QMap<QString, QString> &chosen, QStringList *notes = nullptr);
+// A palette laid over a theme: every colour token and the swatches come from the palette, nothing else changes.
+ThemeDef applyPalette(const ThemeDef &theme, const PaletteDef &palette);
+bool isLegacyPaletteId(const QString &id);   // a colour set that older versions kept as a theme of its own
 bool validThemeId(const QString &id);
 bool validButtonSide(const QString &side);   // "left" or "right"
 // The window button order on screen, left to right, for a side when the skin gives none.

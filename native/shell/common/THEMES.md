@@ -7,8 +7,8 @@ app read the same theme, so a theme recolours everything at once, live.
 
 Order of precedence for an id, first match wins:
 
-1. Shipped inside every binary (`graphite`, `graphite-ice`, `graphite-mono`, `graphite-warm`). A third-party theme can never replace these.
-   Their dark mode shares one charcoal-slate ramp (ground `#181A1F`, surface `#21242B`, raised `#2A2E37`) whose text,
+1. Shipped inside every binary (`graphite`, shown as taOS) with the palettes `graphite`, `graphite-ice`, `graphite-mono` and `graphite-warm`. A third-party theme can never replace these.
+   The dark mode of the palettes shares one charcoal-slate ramp (ground `#181A1F`, surface `#21242B`, raised `#2A2E37`) whose text,
    accent and status colours each pass 4.5:1 against it; they differ in accent (`graphite-mono` keeps the monochrome
    white accent, and `graphite-warm` moves its warning colour off its amber accent).
 2. `$TAOS_THEME_DIR` (development and tests).
@@ -21,7 +21,13 @@ Themes in 3 and 4 survive updates. Adding or removing one shows up in the picker
 
 `~/.config/taos/appearance.json`, written atomically:
 
-    {"theme": "graphite", "mode": "dark", "windowButtons": "left"}   // windowButtons and lockWallpaper are optional
+    {"theme": "graphite", "palette": "graphite-ice", "mode": "dark", "windowButtons": "left"}   // palette, windowButtons and lockWallpaper are optional
+
+A theme is the shape: fonts, corners, window buttons, layout, effects and the wallpaper it suggests. A palette is the
+colours and nothing else, dark and light. They are two choices: a new palette leaves the theme as it is, a new theme
+leaves the palette as it is. Without `palette` the theme shows its own colours. A palette replaces every colour of the
+theme, so a theme that is dark only can be light with a palette. Older files with a colour set as the theme
+(`"theme": "graphite-ice"`) are read as the taOS theme with that palette and look the same.
 
 `lockWallpaper` is a wallpaper id for a lock screen picture of the person's own, one for all themes. Without the key
 the lock screen shows the desktop picture, with or without the taOS name as the desktop has it. An own picture is shown in its dark version (the lock
@@ -33,6 +39,7 @@ A saved theme that no longer exists, or is refused, shows graphite; the file is 
 A new person starts from `/etc/taos/appearance.json` if it exists, else graphite dark.
 
 `taos-theme list [--json]`, `taos-theme get [--json]`, `taos-theme set <theme> [--mode dark|light|auto]`,
+`taos-theme palettes [--json]`, `taos-theme set-palette <id>|theme`,
 `taos-theme wallpapers [--json]`, `taos-theme set-wallpaper <id>|theme`,
 `taos-theme set-buttons left|right|theme`, `taos-theme set-lock-wallpaper <id>|same`
 do the same from a terminal or over SSH; running components pick the change up at once.

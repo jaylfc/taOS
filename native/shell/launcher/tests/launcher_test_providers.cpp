@@ -152,7 +152,7 @@ private slots:
         QVERIFY(!t.contains("Log out") && !t.contains("Dark mode") && !t.contains("Tiling"));
         have = { "taos-theme" };
         t = titles(CommandsProvider([&](const QString &n) { return have.contains(n); }).offered());
-        QVERIFY(t.contains("Dark mode") && t.contains("Light mode") && t.contains("Theme: Graphite Ice"));
+        QVERIFY(t.contains("Dark mode") && t.contains("Light mode") && t.contains("Palette: Graphite + Ice"));
         QVERIFY(!t.contains("Restart"));
         have = { "taos-dock" };
         t = titles(CommandsProvider([&](const QString &n) { return have.contains(n); }).offered());
