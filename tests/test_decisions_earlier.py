@@ -422,3 +422,73 @@ async def test_earlier_cursor_paging_walks_past_500_rows(earlier_client):
             break
     assert pages == 3
     assert len(seen) == 505 and len(set(seen)) == 505
+
+
+@pytest.mark.asyncio
+async def test_earlier_edge_cases_cursor_structured_answer_asker_name_and_notif_retire(
+    earlier_client,
+):
+    import base64
+    import json
+
+    app = earlier_client._app
+    admin_uid = earlier_client._admin_uid
+
+    # 1. Non-finite / boolean cursor timestamps must return HTTP 400.
+    for bad in ('[NaN,"decision","x"]', '[true,"decision","x"]', '[Infinity,"decision","x"]'):
+        tok = base64.urlsafe_b64encode(bad.encode("utf-8")).decode("ascii")
+        r = await earlier_client.get(f"/api/decisions/earlier?cursor={tok}")
+        assert r.status_code == 400, (bad, r.status_code, r.text)
+
+    # 2. Structured answer dict/list must not raise TypeError (unhashable dict).
+    d_struct = await app.state.decision_store.create(
+        from_agent="bot-struct", question="Structured?", type="free_text", user_id=admin_uid,
+    )
+    await app.state.decision_store.answer(d_struct["id"], {"text": "ok"}, admin_uid)
+
+    # 3. Resolved asker name (from_name from with_asker_names) shows in who_asked and is searchable.
+    helper_bot = await app.state.agent_registry.register(
+        framework="taosmd",
+        display_name="Helper Bot",
+        user_id=admin_uid,
+        origin="taos-deployed",
+        handle="@helperbot",
+        allow_reserved=True,
+    )
+    d_named = await app.state.decision_store.create(
+        from_agent=helper_bot["canonical_id"], question="Named?", type="free_text", user_id=admin_uid,
+    )
+    await app.state.decision_store.answer(d_named["id"], "yes", admin_uid)
+
+    r_all = await earlier_client.get("/api/decisions/earlier")
+    assert r_all.status_code == 200, r_all.text
+    by_id = {it["id"]: it for it in r_all.json()["items"]}
+    assert json.loads(by_id[d_struct["id"]]["granted"]) == {"text": "ok"}
+    assert by_id[d_named["id"]]["who_asked"] == "@helperbot"
+    assert by_id[d_named["id"]]["from_name"] == "@helperbot"
+
+    r_q = await earlier_client.get("/api/decisions/earlier?q=@helperbot")
+    assert r_q.status_code == 200, r_q.text
+    assert [it["id"] for it in r_q.json()["items"]] == [d_named["id"]]
+
+    # 4. retire_request_and_notify archives notification via archive_by_data_ref (not int count).
+    notifs = getattr(app.state, "notifications", None)
+    if notifs is not None:
+        if getattr(notifs, "_db", None) is None:
+            await notifs.init()
+        areq = await app.state.auth_requests.create(
+            identity_claim="notif-bot", framework="ext", requested_scopes=["a2a_send"], reason="hi",
+        )
+        await notifs.add(
+            title="Join request",
+            message="notif-bot",
+            source="auth_requests",
+            data={"request_id": areq["id"]},
+            user_id=admin_uid,
+        )
+        r_deny = await earlier_client.post(f"/api/agents/auth-requests/{areq['id']}/deny", json={})
+        assert r_deny.status_code == 200, r_deny.text
+        remaining = await notifs.list(user_id=admin_uid)
+        assert not any(
+            (n.get("data") or {}).get("request_id") == areq["id"] for n in remaining
+        )

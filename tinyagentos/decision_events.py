@@ -171,7 +171,7 @@ async def retire_request_and_notify(
     hit = []
     if notifs is not None:
         try:
-            hit = await notifs.archive_by_source_ref(source, request_id) or []
+            hit = await notifs.archive_by_data_ref(source, "request_id", request_id) or []
         except Exception:
             pass
     uids = [h.get("user_id") for h in hit if isinstance(h, dict) and h.get("user_id")]

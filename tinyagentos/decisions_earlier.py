@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 from datetime import datetime, timezone
 import json
+import math
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -48,7 +49,9 @@ def decode_cursor(token: str) -> tuple[float, str, str]:
         if (
             not isinstance(parsed, list)
             or len(parsed) != 3
+            or isinstance(parsed[0], bool)
             or not isinstance(parsed[0], (int, float))
+            or not math.isfinite(parsed[0])
             or not isinstance(parsed[1], str)
             or not isinstance(parsed[2], str)
         ):
@@ -67,9 +70,21 @@ def _answer_label(decision: dict[str, Any]) -> str:
     if ans is None:
         return ""
     val = ans.get("value") if isinstance(ans, dict) else ans
-    opts = {o.get("value"): o.get("label") for o in (decision.get("options") or []) if isinstance(o, dict)}
+    opts = {
+        o.get("value"): o.get("label")
+        for o in (decision.get("options") or [])
+        if isinstance(o, dict) and isinstance(o.get("value"), (str, int, float, bool))
+    }
     vals = val if isinstance(val, list) else ([val] if val is not None else [])
-    return ", ".join(str(opts.get(v, v)) for v in vals if v is not None)
+    parts: list[str] = []
+    for v in vals:
+        if v is None:
+            continue
+        if isinstance(v, (str, int, float, bool)):
+            parts.append(str(opts.get(v, v)))
+        else:
+            parts.append(json.dumps(v, sort_keys=True))
+    return ", ".join(parts)
 
 
 def _decision_outcome(decision: dict[str, Any]) -> str:
@@ -121,7 +136,8 @@ def _decision_to_row(d: dict[str, Any]) -> dict[str, Any]:
     return {
         "kind": kind,
         "id": str(d["id"]),
-        "who_asked": str(d.get("asker_name") or d.get("from_agent") or ""),
+        "who_asked": str(d.get("from_name") or d.get("from_agent") or ""),
+        "from_name": d.get("from_name"),
         "summary": str(d.get("question") or ""),
         "outcome": _decision_outcome(d),
         "granted": ans_text or None,
@@ -133,12 +149,16 @@ def _decision_to_row(d: dict[str, Any]) -> dict[str, Any]:
         "question": str(d.get("question") or ""),
         "answer": d.get("answer"),
         "options": d.get("options") or [],
+        "notes": d.get("notes") or [],
+        "metadata": meta,
         "context": str(d.get("context") or ""),
         "type": str(d.get("type") or ""),
         "priority": str(d.get("priority") or "normal"),
         "created_at": d.get("created_at"),
         "answered_at": d.get("answered_at"),
         "withdrawn_at": d.get("withdrawn_at"),
+        "withdrawn_by": d.get("withdrawn_by"),
+        "withdrawn_by_name": d.get("withdrawn_by_name"),
         "withdraw_reason": d.get("withdraw_reason"),
     }
 
@@ -161,7 +181,7 @@ async def _load_decided_decisions(
     raw_items: list[dict[str, Any]] = []
     for r in rows:
         d = dict(zip([c[0] for c in desc], r))
-        for jf in ("options", "answer", "metadata"):
+        for jf in ("options", "answer", "metadata", "notes"):
             if isinstance(d.get(jf), str):
                 try:
                     d[jf] = json.loads(d[jf])
@@ -180,9 +200,11 @@ async def _enrich_page_asker_names(app_state: Any, page: list[dict[str, Any]]) -
         return
     enriched = await with_asker_names(app_state, [page[i] for i in dec_indices])
     for idx, row in zip(dec_indices, enriched):
-        page[idx]["who_asked"] = str(row.get("asker_name") or row.get("from_agent") or "")
-        if row.get("asker_name"):
-            page[idx]["from_name"] = row["asker_name"]
+        page[idx]["who_asked"] = str(row.get("from_name") or row.get("from_agent") or "")
+        if row.get("from_name"):
+            page[idx]["from_name"] = row["from_name"]
+        if row.get("withdrawn_by_name"):
+            page[idx]["withdrawn_by_name"] = row["withdrawn_by_name"]
 
 
 async def _load_decided_scope_requests(app_state: Any, user: CurrentUser) -> list[dict[str, Any]]:

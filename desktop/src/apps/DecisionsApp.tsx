@@ -74,6 +74,8 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
   const [earlierArchive, setEarlierArchive] = useState<EarlierItem[] | null>(null);
   const [earlierCursor, setEarlierCursor] = useState<string | null>(null);
   const [earlierLoadingMore, setEarlierLoadingMore] = useState(false);
+  const [earlierPartialError, setEarlierPartialError] = useState(false);
+  const [earlierLoadMoreError, setEarlierLoadMoreError] = useState(false);
   const [withdrawn, setWithdrawn] = useState<Decision[]>([]);
   const [authRequests, setAuthRequests] = useState<AuthRequest[]>([]);
   const [scopeRequests, setScopeRequests] = useState<ScopeRequest[]>([]);
@@ -83,12 +85,16 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
   const [selected, setSelected] = useState<Selected | null>(null);
   const [rest, setRest] = useState<"saved" | "gone" | null>(null);
   const latestSeq = useRef(0);
+  const reloadEpoch = useRef(0);
 
   const load = useCallback(async (opts?: { silent?: boolean }) => {
     const seq = ++latestSeq.current;
     if (!opts?.silent) {
+      reloadEpoch.current += 1;
       setLoading(true);
       setFailed(NONE_FAILED);
+      setEarlierPartialError(false);
+      setEarlierLoadMoreError(false);
     }
     void (async () => {
       try {
@@ -119,11 +125,14 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
 
       // Unified Archive from GET /api/decisions/earlier (one source, newest-first).
       // On silent refresh (live event / focus), merge page 1 into already-loaded pages.
+      let earlierOk = false;
       let answeredOk = false;
       try {
         const page = await fetchEarlierPage();
         if (page && seq === latestSeq.current) {
+          earlierOk = true;
           answeredOk = true;
+          setEarlierPartialError(false);
           setEarlierArchive((prev) =>
             opts?.silent && prev && prev.length > 0 ? mergeEarlierPage1(prev, page.items) : page.items,
           );
@@ -131,9 +140,10 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
           else setEarlierCursor((cur) => cur ?? page.nextCursor);
         }
       } catch {
-        answeredOk = false;
+        earlierOk = false;
       }
-      if (!answeredOk) {
+      if (!earlierOk) {
+        if (seq === latestSeq.current) setEarlierPartialError(true);
         try {
           const aRes = await fetch("/api/decisions?status=answered", { credentials: "include" });
           answeredOk = aRes.ok;
@@ -180,13 +190,20 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
 
   const loadMoreEarlier = useCallback(async () => {
     if (!earlierCursor || earlierLoadingMore) return;
+    const epoch = reloadEpoch.current;
     setEarlierLoadingMore(true);
+    setEarlierLoadMoreError(false);
     try {
       const page = await fetchEarlierPage(earlierCursor);
+      if (epoch !== reloadEpoch.current) return;
       if (page) {
         setEarlierArchive((prev) => appendEarlierPage(prev ?? [], page.items));
         setEarlierCursor(page.nextCursor);
+      } else {
+        setEarlierLoadMoreError(true);
       }
+    } catch {
+      if (epoch === reloadEpoch.current) setEarlierLoadMoreError(true);
     } finally {
       setEarlierLoadingMore(false);
     }
@@ -365,6 +382,12 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
         />
       </div>
       {stale && <p className="m-0 px-2.5 pt-2 text-[11px] text-shell-text/70" aria-label="live updates paused">Live updates paused</p>}
+      {tab === "answered" && earlierPartialError && !failed.answered && (
+        <div role="alert" className="mx-2 mt-2 flex items-center justify-between gap-2 rounded-lg bg-shell-surface-active px-2.5 py-1.5 text-xs text-shell-danger">
+          <span>Access-request history unavailable.</span>
+          <button type="button" onClick={() => void load()} className="underline">Retry</button>
+        </div>
+      )}
       {loading ? (
         <p className="m-0 px-2.5 py-4 text-sm text-shell-text/70">Loading...</p>
       ) : failed[tab] && isEmpty ? (
@@ -454,15 +477,35 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
                 </div>
               ))}
           {tab === "answered" && earlierArchive !== null && earlierCursor && (
-            <button
-              type="button"
-              onClick={() => void loadMoreEarlier()}
-              disabled={earlierLoadingMore}
-              className="mx-2 my-2 inline-flex min-h-10 items-center justify-center rounded-full bg-shell-surface-active px-4 text-xs font-medium text-shell-text"
-            >
-              {earlierLoadingMore ? "Loading..." : "Load more"}
-            </button>
+            <div className="flex flex-col items-center gap-1 py-2">
+              {earlierLoadMoreError && (
+                <p role="alert" className="m-0 text-xs text-shell-danger">Could not load older items. Try again.</p>
+              )}
+              <button
+                type="button"
+                onClick={() => void loadMoreEarlier()}
+                disabled={earlierLoadingMore}
+                className="mx-2 inline-flex min-h-10 items-center justify-center rounded-full bg-shell-surface-active px-4 text-xs font-medium text-shell-text"
+              >
+                {earlierLoadingMore ? "Loading..." : "Load more"}
+              </button>
+            </div>
           )}
+        </div>
+      )}
+      {!loading && isEmpty && tab === "answered" && earlierArchive !== null && earlierCursor && (
+        <div className="flex flex-col items-center gap-1 pb-4">
+          {earlierLoadMoreError && (
+            <p role="alert" className="m-0 text-xs text-shell-danger">Could not load older items. Try again.</p>
+          )}
+          <button
+            type="button"
+            onClick={() => void loadMoreEarlier()}
+            disabled={earlierLoadingMore}
+            className="mx-2 inline-flex min-h-10 items-center justify-center rounded-full bg-shell-surface-active px-4 text-xs font-medium text-shell-text"
+          >
+            {earlierLoadingMore ? "Loading..." : "Load more"}
+          </button>
         </div>
       )}
     </SideList>
