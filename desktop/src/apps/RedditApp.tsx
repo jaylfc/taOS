@@ -43,6 +43,8 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const feedReq = useRef(0);
   const threadReq = useRef(0);
+  const threadShown = useRef(false);
+  threadShown.current = view === "thread";
 
   const refreshSavedItems = useCallback(async () => {
     const { items } = await listItems({ source_type: "reddit", limit: 200 });
@@ -157,6 +159,8 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
 
   /** What went wrong is said on the thread it belongs to. When another one is open by now, or none,
    *  it is said over the posts, with the name of the thread. */
+  /** The thread an action belongs to; none when it is started again from the posts. */
+  const owner = useCallback(() => (threadShown.current ? threadReq.current : -1), []);
   const threadActionFailed = useCallback((at: number, what: string, title: string, retry: () => void) => {
     if (at === threadReq.current) {
       setThreadActionError(`Could not ${what} this thread. Try again.`);
@@ -175,14 +179,14 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
   }, []);
 
   const saveThread = useCallback(async (post: RedditPost) => {
-    const at = threadReq.current;
-    setThreadSaving(true);
+    const at = owner();
+    if (at === threadReq.current) setThreadSaving(true);
     clearActionErrors();
     const saved = await saveToLibrary(redditPostUrl(post), post.title).catch(() => null);
     if (saved) await refreshSavedItems();
     else threadActionFailed(at, "save", post.title, () => { void saveThread(post); });
     if (at === threadReq.current) setThreadSaving(false);
-  }, [clearActionErrors, refreshSavedItems, threadActionFailed]);
+  }, [clearActionErrors, owner, refreshSavedItems, threadActionFailed]);
 
   useEffect(() => {
     if (view !== "thread" || !thread) return;
@@ -191,15 +195,15 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
   }, [view, thread, threadPost, findSaved]);
 
   const reIngest = useCallback(async (item: KnowledgeItem) => {
-    const at = threadReq.current;
+    const at = owner();
     clearActionErrors();
     const started = await ingestUrl(item.source_url, { title: item.title, categories: item.categories }).catch(() => null);
     if (started) await refreshSavedItems();
     else threadActionFailed(at, "re-ingest", item.title, () => { void reIngest(item); });
-  }, [clearActionErrors, refreshSavedItems, threadActionFailed]);
+  }, [clearActionErrors, owner, refreshSavedItems, threadActionFailed]);
 
   const deleteSaved = useCallback(async (item: KnowledgeItem) => {
-    const at = threadReq.current;
+    const at = owner();
     clearActionErrors();
     const deleted = await deleteItem(item.id).catch(() => false);
     if (!deleted) {
@@ -208,11 +212,13 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
     }
     if (at === threadReq.current) setDeleteOpen(false);
     await refreshSavedItems();
-  }, [clearActionErrors, refreshSavedItems, threadActionFailed]);
+  }, [clearActionErrors, owner, refreshSavedItems, threadActionFailed]);
 
   /** Show a subreddit, or nothing chosen; a search ends with it. */
   const browse = useCallback((sub: string | null, section: SidebarSection = "subreddits") => {
     goBackToFeed();
+    setFeedSaveError(null);
+    setFeedSaveRetry(null);
     setActiveSub(sub);
     setActiveSection(section);
     setSearchQuery("");
@@ -335,7 +341,7 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
               <RoundButton icon={ChevronLeft} label="Back to feed" onClick={goBackToFeed} />
               <p className="m-0 min-w-0 flex-1 truncate text-sm font-semibold text-shell-text">{thread?.post.title || "Thread"}</p>
             </div>
-            <div className="min-h-0 flex-1 overflow-hidden">{main}</div>
+            <div className="flex min-h-0 flex-1 overflow-hidden">{main}</div>
           </div>
         ) : hasSelection ? (
           <div className="flex h-full min-h-0 flex-col overflow-hidden">
@@ -343,7 +349,7 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
               <RoundButton icon={ChevronLeft} label="Back to subreddits" onClick={() => browse(null)} />
               <p className="m-0 min-w-0 flex-1 truncate text-sm font-semibold text-shell-text">{selectedLabel}</p>
             </div>
-            <div className="min-h-0 flex-1 overflow-hidden">{main}</div>
+            <div className="flex min-h-0 flex-1 overflow-hidden">{main}</div>
           </div>
         ) : (
           <div className="flex h-full min-h-0 flex-col overflow-hidden">
@@ -362,6 +368,12 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
               </form>
             </div>
             <div className="min-h-0 flex-1 overflow-auto px-3 py-3">
+              {feedSaveError && (
+                <div className="mb-3 flex flex-col items-start gap-3 rounded-[20px] bg-shell-bg-deep p-4 text-sm text-shell-text" role="alert">
+                  <p className="m-0">{feedSaveError}</p>
+                  {feedSaveRetry && <PillButton onClick={() => feedSaveRetry()}>Try again</PillButton>}
+                </div>
+              )}
               {navList}
               <div className="px-3 pt-4 text-sm text-shell-text-secondary">{authStatus.authenticated && <span>Signed in as u/{authStatus.username}</span>}</div>
             </div>

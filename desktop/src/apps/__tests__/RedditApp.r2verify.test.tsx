@@ -183,6 +183,36 @@ describe("Reddit threads and the Library", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not re-ingest “New model released”.");
   });
 
+  it.each([["desktop", setDesktop], ["phone", setMobile]])("keeps a failure in sight when it fails again without its thread, on the %s", async (where, size) => {
+    size();
+    api.listItems.mockResolvedValue({ items: [item()], count: 1 });
+    let answer: (v: null) => void = () => {};
+    api.ingestUrl.mockReturnValueOnce(new Promise((done) => { answer = done; })).mockResolvedValue(null);
+    render(<RedditApp windowId="w1" />);
+    await openMonitored();
+    fireEvent.click(screen.getByRole("button", { name: "Re-ingest" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to feed" }));
+    await act(async () => { answer(null); });
+    const failure = "Could not re-ingest “New model released”.";
+    expect(screen.getByRole("alert")).toHaveTextContent(failure);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); });
+    expect(api.ingestUrl).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("alert")).toHaveTextContent(failure);
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    if (where === "desktop") return;
+    fireEvent.click(screen.getByRole("button", { name: /LocalLLaMA/ }));
+    await screen.findByRole("list", { name: "Posts" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("gives the posts on the phone a height to scroll in", async () => {
+    setMobile();
+    render(<RedditApp windowId="w1" />);
+    fireEvent.click(await screen.findByRole("button", { name: /LocalLLaMA/ }));
+    const feed = await screen.findByRole("main", { name: "Reddit feed" });
+    expect(feed.parentElement).toHaveClass("flex", "min-h-0", "flex-1");
+  });
+
   it("takes a subreddit with two letters", async () => {
     render(<RedditApp windowId="w1" />);
     fireEvent.click(await screen.findByRole("button", { name: "Add subreddit" }));
