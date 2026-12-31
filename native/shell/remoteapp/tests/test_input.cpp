@@ -56,6 +56,14 @@ private slots:
         QTest::touchEvent(&w, dev).release(0, {100, 200});
         QCOMPARE(r->at, QPointF(200, 300));
     }
+    void touchDragSendsMotion() {  // Blender does not see a drag made of positions
+        QTest::touchEvent(&w, dev).press(0, {100, 200});
+        for (int i = 1; i <= 4; ++i) { QTest::touchEvent(&w, dev).move(0, QPoint(100 + 20 * i, 200)); QTest::qWait(30); }
+        QTest::touchEvent(&w, dev).release(0, {180, 200});
+        QCOMPARE(r->all(), "pos 1+ motion 1- pos");
+        QCOMPARE(r->moved, QPointF(80, 0));
+        QCOMPARE(r->at, QPointF(180, 200));
+    }
     void holdIsRightClick() {
         QTest::touchEvent(&w, dev).press(0, {100, 200});
         QTRY_COMPARE_WITH_TIMEOUT(r->ev.join(' '), "pos 3+ 3-", 1500);
@@ -73,7 +81,7 @@ private slots:
         QCOMPARE(r->at, v->pointer());
         QTest::touchEvent(&w, dev).press(0, {100, 200});
         QTest::touchEvent(&w, dev).release(0, {100, 200});
-        QTRY_COMPARE_WITH_TIMEOUT(r->ev.join(' '), "1+ 1- pos", 1000);
+        QTRY_COMPARE_WITH_TIMEOUT(r->ev.join(' '), "1+ 1-", 1000);
     }
     void trackpadDragSendsMotion() {  // past the edge too, and the position is told again afterwards
         v->setTrackpad(true);
@@ -112,9 +120,9 @@ private slots:
     void nothingStaysPressedWhenTheNetworkGoes() {
         QTest::touchEvent(&w, dev).press(0, {100, 200});
         QTest::touchEvent(&w, dev).move(0, QPoint(180, 200));
-        QTRY_COMPARE(r->ev.join(' '), "pos 1+ pos");  // Qt hands a movement on with the next frame
+        QTRY_COMPARE(r->ev.join(' '), "pos 1+ motion");  // Qt hands a movement on with the next frame
         v->releaseAll();
-        QCOMPARE(r->all(), "pos 1+ pos 1-");
+        QCOMPARE(r->all(), "pos 1+ motion 1- pos");
         QTest::touchEvent(&w, dev).release(0, {180, 200});
         QCOMPARE(r->all(), "");
     }

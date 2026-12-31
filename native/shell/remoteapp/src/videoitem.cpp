@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 // --- the picture -----------------------------------------------------------
 
@@ -177,20 +178,23 @@ void VideoItem::setPointer(QPointF p, bool tell) {
     if (tell && m_stream) m_stream->mousePosition(m_pointer.x(), m_pointer.y(), width(), height());
 }
 
-void VideoItem::moveTo(double x, double y) { setPointer({x, y}); }
+void VideoItem::moveTo(double x, double y) { go({x, y}); }
 // The pointer is ours: it moves at once, the host is told where it is.
 // While a button is held it gets plain motion instead: 3D programs hold the pointer still during
 // a drag and go on past the edge of the window. Afterwards the position is told again.
-void VideoItem::moveBy(int dx, int dy) {
-    if (m_held && m_stream) m_stream->mouseMotion(dx, dy, width(), height());
-    setPointer(m_pointer + QPointF(dx, dy), !m_held);
+void VideoItem::moveBy(int dx, int dy) { go(m_pointer + QPointF(dx, dy)); }
+void VideoItem::go(QPointF to) {
+    if (!m_held) { setPointer(to); return; }
+    if (m_stream) m_stream->mouseMotion(to.x() - m_pointer.x(), to.y() - m_pointer.y(), width(), height());
+    m_dragged = true;
+    setPointer(to, false);
 }
 
 void VideoItem::button(gestures::Button b, bool down) {
     if (m_stream) m_stream->mouseButton(b == gestures::Button::Left ? 1 : b == gestures::Button::Middle ? 2 : 3, down);
     m_held = std::max(0, m_held + (down ? 1 : -1));
     if (!down) {
-        if (!m_held && trackpad()) setPointer(m_pointer);
+        if (!m_held && std::exchange(m_dragged, false)) setPointer(m_pointer);
         usedSticky();
     }
 }

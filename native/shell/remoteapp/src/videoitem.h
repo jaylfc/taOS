@@ -71,6 +71,7 @@ private:
     void ctrl(bool down) override;
 
     void arm();
+    void go(QPointF to);
     void setPointer(QPointF p, bool tell = true);
     void rawKey(int vk, bool down);
     void typeText(const QString &s);
@@ -85,6 +86,7 @@ private:
     qint64 m_lastFinger = -1;
     bool m_typing = false, m_gestureCtrl = false;
     int m_held = 0;  // buttons down from a gesture
+    bool m_dragged = false;
     int m_sticky[3] = {0, 0, 0};
     QSet<int> m_down;
     QMutex m_lock;

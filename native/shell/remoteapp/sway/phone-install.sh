@@ -17,12 +17,18 @@ if [ "$1" = --remove ]; then
   echo removed; exit 0
 fi
 from=$1 machine=$2 app=$3 title=$4
+# It is run and copied as root: nobody else may be able to change it meanwhile.
+for f in "$from" "$from"/*; do
+  [ "$(stat -c %u "$f")" = 0 ] && [ -z "$(find "$f" -maxdepth 0 -perm /022)" ] || { echo "$f must belong to root and be writable by root only" >&2; exit 1; }
+done
 case "$machine$app" in *[!A-Za-z0-9._-]*) echo "that is not a name" >&2; exit 2 ;; esac
 case "$title" in *[!A-Za-z0-9\ ._-]*) echo "that is not a title" >&2; exit 2 ;; esac
 missing=$(ldd "$from/taos-remote-app" 2>&1 | grep -iE 'not found|error' || true)
 [ -z "$missing" ] || { echo "$missing" >&2; exit 1; }
+old=$bar/config.jsonc
+[ ! -f "$old.$keep" ] || old=$old.$keep
+grep -q '"modules-left": \[\],' "$old" || { echo "this bar is not the one I know, nothing changed" >&2; exit 1; }
 put_back
-grep -q '"modules-left": \[\],' "$bar/config.jsonc" || { echo "this bar is not the one I know, nothing changed" >&2; exit 1; }
 for f in taos-remote-app taos-remote-open; do
   install -m 755 "$from/$f" "/usr/local/bin/.$f.new"
   mv "/usr/local/bin/.$f.new" "/usr/local/bin/$f"
