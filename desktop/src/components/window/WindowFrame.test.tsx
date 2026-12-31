@@ -55,6 +55,19 @@ describe("WindowFrame", () => {
     expect(screen.queryByTestId("frame-island-buttons")).not.toBeInTheDocument();
   });
 
+  it.each([["islands", "frame-content"], ["glass", "frame-glass-pane"]] as const)(
+    "%s: a line in the accent colour, strongest on the window in use, none when it fills the screen", (frameStyle, part) => {
+      const line = () => screen.getByTestId(part).className.split(/\s+/).filter((c) => c.startsWith("outline"));
+      const { unmount } = renderFrame({ frameStyle, focused: true });
+      expect(line()).toEqual(["outline-2", "outline-accent"]);
+      unmount();
+      const second = renderFrame({ frameStyle, focused: false });
+      expect(line()).toEqual(["outline-2", "outline-accent/55"]);
+      second.unmount();
+      renderFrame({ frameStyle, maximized: true });
+      expect(line()).toEqual([]);
+    });
+
   it("the islands row is always 48px (h-12) so content does not jump", () => {
     renderFrame({ frameStyle: "islands", focused: true });
     const row = screen.getByTestId("frame-island-buttons").parentElement!;

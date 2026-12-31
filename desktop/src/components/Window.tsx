@@ -9,6 +9,7 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { WindowContent } from "./WindowContent";
 import { WindowFrame } from "./window/WindowFrame";
 import { InstallHelperPanel } from "./InstallHelperPanel";
+import { windowEdge } from "./window/window-edge";
 
 interface Props {
   win: WindowState;
@@ -222,7 +223,7 @@ function WindowImpl({ win, onDrag, onDragStop }: Props) {
                 win.focused
                   ? "border-shell-border-strong shadow-[var(--shadow-window)]"
                   : "border-shell-border shadow-[var(--shadow-window-unfocused)]"
-              }`
+              } ${windowEdge(win.focused, win.maximized || isMobile)}`
             : "flex flex-col h-full"
         }
         initial={{ opacity: 0, scale: 0.96 }}
