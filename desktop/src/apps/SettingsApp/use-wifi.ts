@@ -28,7 +28,8 @@ export function useWifi() {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [toggling, setToggling] = useState(false);
-  const [disconnecting, setDisconnecting] = useState(false);
+  // disconnecting from or forgetting a network
+  const [leaving, setLeaving] = useState(false);
   const passwordInputRef = useRef<HTMLInputElement>(null);
   const joinButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   // a poll that is slower than the next one is still heard
@@ -110,7 +111,7 @@ export function useWifi() {
   };
 
   const handleDisconnect = async (iface: string) => {
-    setDisconnecting(true);
+    setLeaving(true);
     setStatus("Disconnecting...");
     setError(null);
     try {
@@ -134,11 +135,12 @@ export function useWifi() {
       setError("Could not reach taOS.");
       setStatus(null);
     } finally {
-      setDisconnecting(false);
+      setLeaving(false);
     }
   };
 
   const handleForget = async (ssid: string) => {
+    setLeaving(true);
     setStatus(`Forgetting ${ssid}...`);
     setError(null);
     try {
@@ -161,6 +163,8 @@ export function useWifi() {
     } catch {
       setError("Could not reach taOS.");
       setStatus(null);
+    } finally {
+      setLeaving(false);
     }
   };
 
@@ -282,7 +286,7 @@ export function useWifi() {
     cancelJoin,
     submitting,
     toggling,
-    disconnecting,
+    leaving,
     passwordInputRef,
     joinButtonRefs,
     handleToggleWifi,

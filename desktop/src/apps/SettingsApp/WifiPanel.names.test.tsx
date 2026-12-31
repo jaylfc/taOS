@@ -115,3 +115,22 @@ it("says when a network could not be forgotten", async () => {
   await click(within(dialog()).getByRole("button", { name: "Forget" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Forget failed: write_failed");
 });
+
+it("can neither forget nor disconnect again while it is forgetting", async () => {
+  render(<WifiPanel />);
+  await screen.findByText("HomeNet");
+  let answer!: (r: Response) => void;
+  const usual = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((url, init) =>
+    init?.method === "POST" ? new Promise<Response>((done) => { answer = done; }) : usual(url, init));
+  await menu("HomeNet", "Forget this network");
+  await click(within(dialog()).getByRole("button", { name: "Forget" }));
+  expect(screen.getByRole("button", { name: "Disconnect from HomeNet" })).toBeDisabled();
+  fireEvent.contextMenu(screen.getByText("HomeNet"));
+  for (const name of ["Forget this network", "Disconnect"]) {
+    const item = await screen.findByRole("menuitem", { name });
+    expect(item.hasAttribute("disabled") || item.getAttribute("aria-disabled") === "true").toBe(true);
+  }
+  await act(async () => { answer(new Response(JSON.stringify({ ok: true }))); });
+  expect(await screen.findByRole("button", { name: "Disconnect from HomeNet" })).toBeEnabled();
+});

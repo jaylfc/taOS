@@ -36,7 +36,7 @@ function PasswordLine({ ap, wifi, errorId }: { ap: AccessPoint; wifi: WifiState;
 export function WifiNetwork({ ap, wifi, index, onDisconnect, onForget }: {
   ap: AccessPoint; wifi: WifiState; index: number; onDisconnect: () => void; onForget: () => void;
 }) {
-  const { connectingSsid, submitting, disconnecting, joinButtonRefs } = wifi;
+  const { connectingSsid, submitting, leaving, joinButtonRefs } = wifi;
   const connecting = connectingSsid === ap.ssid;
   const name = ap.ssid || "Hidden network";
   const join = () => wifi.handleJoinClick(ap.ssid, ap.secured);
@@ -54,12 +54,12 @@ export function WifiNetwork({ ap, wifi, index, onDisconnect, onForget }: {
         )}
         menu={() => [
           ap.active
-            ? { label: "Disconnect", icon: <LogOut size={14} />, action: onDisconnect, disabled: connecting || disconnecting }
+            ? { label: "Disconnect", icon: <LogOut size={14} />, action: onDisconnect, disabled: connecting || leaving }
             : ap.key_mgmt === "enterprise"
               ? undefined
               : { label: "Join", icon: <LogIn size={14} />, action: join, disabled: connecting },
           // only the connected one is known to be saved: the list says nothing about the others
-          ap.active ? { label: "Forget this network", icon: <Trash2 size={14} />, action: onForget, danger: true, disabled: connecting || disconnecting } : undefined,
+          ap.active ? { label: "Forget this network", icon: <Trash2 size={14} />, action: onForget, danger: true, disabled: connecting || leaving } : undefined,
           { label: "Copy name", icon: <Copy size={14} />, action: () => void copyText(name) },
         ].filter((item): item is NonNullable<typeof item> => item !== undefined)}
       >
@@ -67,7 +67,7 @@ export function WifiNetwork({ ap, wifi, index, onDisconnect, onForget }: {
         {ap.key_mgmt === "enterprise" && !ap.active ? (
           <span className="text-shell-text/70">Enterprise network, not supported yet</span>
         ) : ap.active ? (
-          <PillButton onClick={onDisconnect} disabled={connecting || disconnecting} accessibleName={`Disconnect from ${ap.ssid || "this network"}`}>Disconnect</PillButton>
+          <PillButton onClick={onDisconnect} disabled={connecting || leaving} accessibleName={`Disconnect from ${ap.ssid || "this network"}`}>Disconnect</PillButton>
         ) : (
           <PillButton
             ref={(el) => {
