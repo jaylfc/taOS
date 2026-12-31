@@ -387,7 +387,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config ccache curl patchelf \
             libwayland-dev wayland-protocols libxkbcommon-dev libgl1-mesa-dev libegl1-mesa-dev libvulkan-dev \
             libdbus-1-dev libfontconfig1-dev libfreetype-dev libpulse-dev libgl1 libegl1 libxkbcommon0 libfontconfig1 \
-            libzim-dev zlib1g-dev
+            libzim-dev zlib1g-dev libyaml-dev
       - name: Rust stable
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - name: Configure and build (qt foundation, apps, activity, settings)
@@ -441,7 +441,7 @@ jobs:
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE:/src" -w /src alpine:edge sh -euc '
             apk add --no-cache build-base cmake samurai pkgconf rust cargo patchelf linux-headers \
-              qt6-qtbase-dev qt6-qtdeclarative-dev qt6-qtshadertools-dev qt6-qtpositioning-dev pulseaudio-dev zlib-dev
+              qt6-qtbase-dev qt6-qtdeclarative-dev qt6-qtshadertools-dev qt6-qtpositioning-dev pulseaudio-dev zlib-dev yaml-dev
             common="-G Ninja -DCMAKE_BUILD_TYPE=Release -DTAOS_CARGO_TARGET_DIR=/tmp/cargo-target"
             for p in qt apps apps/activity apps/settings; do
               b=/tmp/build-$(echo "$p" | tr / -)
@@ -483,7 +483,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config ccache patchelf \
             libwayland-dev wayland-protocols libxkbcommon-dev libgl1-mesa-dev libegl1-mesa-dev libvulkan-dev \
             libdbus-1-dev libfontconfig1-dev libfreetype-dev libpulse-dev libgl1 libegl1 libxkbcommon0 libfontconfig1 \
-            libzim-dev zlib1g-dev zstd
+            libzim-dev zlib1g-dev libyaml-dev zstd
       - name: Rust stable
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - name: Build the shell and the apps (Qt foundation, apps, activity, settings)

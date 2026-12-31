@@ -1,0 +1,65 @@
+---
+File: DEP-11
+Version: '1.0'
+Origin: debian-tests
+MediaBaseUrl: https://metadata.ftp-master.debian.org/appstream/media/pool
+---
+Type: desktop-application
+ID: org.gnome.gitg
+Package: gitg
+Name:
+  C: gitg
+  cs: gitg
+Summary:
+  C: Graphical user interface for git
+  cs: Grafické uživatelské rozhraní pro git
+Description:
+  C: >
+    <p>gitg is a graphical user interface for git. It aims at being a small, fast and
+    convenient tool to visualize the history of git repositories.</p>
+    <p>Features:</p>
+    <ul>
+      <li>Browse repository history.</li>
+      <li>Commit changes.</li>
+    </ul>
+ProjectLicense: GPL-2.0+
+Categories:
+- Development
+- RevisionControl
+Keywords:
+  C:
+  - git
+  - repository
+Url:
+  homepage: https://wiki.gnome.org/Apps/Gitg
+Icon:
+  cached:
+  - name: gitg_gitg.png
+    width: 64
+    height: 64
+  - name: gitg_gitg.png
+    width: 128
+    height: 128
+---
+Type: desktop-application
+ID: org.example.Folded
+Package: folded
+Name:
+  C: "Folded: App"
+Summary:
+  C: >
+    A long summary that is folded across
+    lines and should not be cut.
+Description:
+  C: "<p>Uses entities: &amp; &lt; &gt; and a quoted name.</p>"
+ProjectLicense: LicenseRef-proprietary=https://example.com/eula
+Categories:
+- Utility
+- Office
+Url:
+  homepage: https://example.com/folded
+Icon:
+  cached:
+  - name: folded_folded.png
+    width: 64
+    height: 64

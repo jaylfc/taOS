@@ -77,7 +77,13 @@ def missing_apps(root):
         for path in (f"opt/taos/apps/bin/{name}", f"usr/local/bin/{name}", f"usr/local/share/applications/{entry.name}"):
             if not (root / path).is_file():
                 missing.append(path)
-    return missing
+    return missing + missing_store_index(root)
+
+
+def missing_store_index(root):
+    """What the Store's search needs: the program that builds the index and Qt's SQLite driver (loaded late, so no linker names it)."""
+    names = ("opt/taos/apps/bin/taos-store-index", "opt/taos/qt/plugins/sqldrivers/libqsqlite.so")
+    return [name for name in names if not (root / name).is_file()]
 
 
 def missing_kwin_qml(root):

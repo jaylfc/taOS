@@ -226,7 +226,7 @@ if [ -n "$qt_prefix" ]; then
     for pd in "$qt_prefix" ${ls_prefix:+"$ls_prefix/lib/x86_64-linux-gnu"} ${ls_prefix:+"$ls_prefix"}; do
         for p in platforms/libqwayland.so platforms/libqoffscreen.so wayland-graphics-integration-client/*.so wayland-shell-integration/*.so \
                  wayland-decoration-client/*.so imageformats/libqjpeg.so imageformats/libqpng.so imageformats/libqsvg.so \
-                 imageformats/libqgif.so platforminputcontexts/libcomposeplatforminputcontextplugin.so tls/*.so \
+                 imageformats/libqgif.so sqldrivers/libqsqlite.so platforminputcontexts/libcomposeplatforminputcontextplugin.so tls/*.so \
                  iconengines/*.so position/*.so; do
             for f in $(cd "$pd/plugins" 2>/dev/null && ls $p 2>/dev/null); do
                 mkdir -p "$rt/qt/plugins/$(dirname "$f")"; cp -aL "$pd/plugins/$f" "$rt/qt/plugins/$f"
@@ -290,7 +290,7 @@ $apps_libs
 EOF
     cp -a "$rt/qt"/. "$lay/qt/"
     for need in qt/plugins/platforms/libqwayland.so qt/plugins/wayland-shell-integration/liblayer-shell.so \
-                qt/lib/libLayerShellQtInterface.so.6 qt/qml/QtQml qt/qml/QtQuick/Controls qt/qml/QtQuick/Layouts \
+                qt/plugins/sqldrivers/libqsqlite.so qt/lib/libLayerShellQtInterface.so.6 qt/qml/QtQml qt/qml/QtQuick/Controls qt/qml/QtQuick/Layouts \
                 qt/qml/QtQuick/Window qt/qml/QtQuick/Shapes apps/lib/libtaosqt.so.0; do
         [ -e "$lay/$need" ] || die "the runtime lacks $need (the shell and the apps need it)"
     done

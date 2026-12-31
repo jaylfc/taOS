@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-find_package(Qt6 6.8 REQUIRED COMPONENTS Qml Quick QuickControls2 Test)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Qml Quick QuickControls2 Test Sql)
+find_package(ZLIB REQUIRED)
 find_program(PYTHON3 python3 REQUIRED)
 
 set(STORE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
@@ -58,3 +59,18 @@ file(GLOB_RECURSE _shot_art ${STORE_DIR}/assets/icons/* ${STORE_DIR}/assets/cove
 qt_add_resources(store_shots "store_shots_art" PREFIX "/my.taos.store" BASE ${STORE_DIR}
   FILES ${_shot_art} ${STORE_DIR}/catalog/webapps.json ${STORE_DIR}/catalog/snapshot.json ${STORE_DIR}/catalog/art-index.json
         ${STORE_DIR}/catalog/curated.json)
+
+# The search index: the reader of the catalogues, the part inside the Store, and what brings the catalogues here.
+set(_SYS ${STORE_DIR}/src/systemapps)
+foreach(name tst_index_reader tst_index_search tst_index_build tst_store_catalogues)
+  add_executable(${name} ${name}.cpp ${_SYS}/sysindex.cpp ${_SYS}/sysindex.h ${_SYS}/sysindex_query.cpp ${_SYS}/sysindex_worker.h
+                 ${_SYS}/searchfold.cpp ${_SYS}/cataloguefiles.cpp ${_SYS}/storecatalogues.cpp ${_SYS}/storecatalogues.h ${_SYS}/appsource.h
+                 index_test_util.h fakesource.h)
+  target_link_libraries(${name} PRIVATE Qt6::Test Qt6::Core Qt6::Sql ZLIB::ZLIB)
+  target_include_directories(${name} PRIVATE ${STORE_DIR}/src)
+  target_compile_definitions(${name} PRIVATE TAOS_STORE_INDEXER="$<TARGET_FILE:taos-store-index>" TAOS_STORE_DIR="${STORE_DIR}")
+  set_target_properties(${name} PROPERTIES AUTOMOC ON)
+  add_dependencies(${name} taos-store-index)
+  add_test(NAME apps_${name} COMMAND ${name})
+  set_tests_properties(apps_${name} PROPERTIES TIMEOUT 120)
+endforeach()
