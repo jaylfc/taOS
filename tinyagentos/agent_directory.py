@@ -115,9 +115,13 @@ def _lookup_last_seen(seen_map: dict[str, float], *keys: str) -> float | None:
     return best
 
 
-def _actions_for(deployed: bool, *, is_human: bool) -> list[str]:
+def _actions_for(deployed: bool, *, is_human: bool, status: str = "active") -> list[str]:
     if not is_human:
         return ["view"]
+    if status in ("revoked", "suspended"):
+        if deployed:
+            return ["view", "permissions", "stop"]
+        return ["view", "permissions"]
     base = ["view", "message", "permissions"]
     if deployed:
         return [*base, "start", "stop", "restart"]
@@ -158,8 +162,9 @@ def _build_candidates(
     cfg_agents: list[dict] | None,
     cfg_archived: list[dict] | None,
     allowed_statuses: set[str],
-    incomplete: list[str],
-) -> list[dict]:
+    *,
+    is_human: bool,
+) -> tuple[list[dict], int]:
     """Read-only union of ALL registry rows and config.agents joined strictly by canonical id.
 
     Joins against every registry row (including revoked/archived/suspended)
@@ -167,9 +172,16 @@ def _build_candidates(
     revoked or archived keeps its real owner and canonical id instead of
     falling through as an unclaimed ``config:<id>``.
 
+    For human callers, deployed config agents are ALWAYS included under their
+    canonical id with their real status so an owner never loses sight of a
+    running container (``include=`` governs non-deployed rows only). Agent
+    callers always see active rows only.
+
     A config entry carrying ``registry_canonical_id`` when the registry is
     unreadable or has no matching row has an UNKNOWN owner (not unclaimed) and
-    is omitted fail-closed, never rewritten to ``config:<id>``.
+    is omitted fail-closed, never rewritten to ``config:<id>``. Dangling ids
+    when the registry IS readable are counted in ``unresolved_count`` (reported
+    to admins only) rather than poisoning ``incomplete``.
     """
     cfg_by_cid: dict[str, dict] = {}
     for a in cfg_agents or []:
@@ -182,13 +194,15 @@ def _build_candidates(
 
     candidates: list[dict] = []
     seen_cids: set[str] = set()
+    unresolved_count = 0
 
     for rec in all_records or []:
         cid = str(rec["canonical_id"])
         seen_cids.add(cid)
         cfg = cfg_by_cid.get(cid)
+        deployed = cfg is not None
         status = str(rec.get("status") or "active")
-        if status not in allowed_statuses:
+        if not (is_human and deployed) and status not in allowed_statuses:
             continue
         owner = str(
             rec.get("user_id")
@@ -201,7 +215,7 @@ def _build_candidates(
             "owner": owner,
             "rec": rec,
             "cfg": cfg,
-            "deployed": cfg is not None,
+            "deployed": deployed,
             "status": status,
             "projects": sponsorships.get(cid, []),
             "created_ts": str(rec.get("created_ts") or ""),
@@ -214,10 +228,12 @@ def _build_candidates(
         if linked:
             # Linked config agents NEVER become "config:<id>". If the registry
             # row existed (any status), it was already handled above; if the
-            # registry was unreadable or the row is missing, the owner is
-            # unknown -> fail closed and mark incomplete.
-            if linked not in seen_cids and "registry" not in incomplete:
-                incomplete.append("registry")
+            # registry was unreadable, "registry" is already in incomplete; if
+            # the registry was readable but the row does not exist, fail closed
+            # and count it in unresolved_count without blocking layout saves.
+            if all_records is not None and linked not in seen_cids:
+                unresolved_count += 1
+                logger.warning("agent directory: dangling registry_canonical_id %s omitted", linked)
             continue
         cfg_id = str(a.get("id") or a.get("name") or "").strip()
         if not cfg_id:
@@ -226,7 +242,7 @@ def _build_candidates(
         if cid in seen_cids:
             continue
         seen_cids.add(cid)
-        if "active" not in allowed_statuses:
+        if not is_human and "active" not in allowed_statuses:
             continue
         owner = str(a.get("owner_user_id") or a.get("user_id") or "").strip()
         candidates.append({
@@ -252,13 +268,14 @@ def _build_candidates(
             # the row is missing.
             rec = all_rec_by_cid.get(orig_cid)
             if rec is None:
-                if "registry" not in incomplete:
-                    incomplete.append("registry")
+                if all_records is not None:
+                    unresolved_count += 1
+                    logger.warning(
+                        "agent directory: dangling archived registry_canonical_id %s omitted",
+                        orig_cid,
+                    )
                 continue
             if orig_cid in seen_cids:
-                # Already emitted (or filtered by status) via all_records above;
-                # only emit an archived view if it wasn't already added and
-                # "archived" is allowed.
                 if any(c["canonical_id"] == orig_cid for c in candidates):
                     continue
                 if "archived" not in allowed_statuses:
@@ -304,7 +321,7 @@ def _build_candidates(
             "projects": [],
             "created_ts": str(arch.get("archived_at") or ""),
         })
-    return candidates
+    return candidates, unresolved_count
 
 
 async def build_agent_directory(
@@ -320,8 +337,12 @@ async def build_agent_directory(
 ) -> dict:
     """Build the unified GET /api/agents/directory payload without mutating any store."""
     # Agent callers always receive active agents only (?include= is ignored).
-    effective_include = set() if caller_agent_id is not None else set(include)
-    allowed_statuses = {"active"}
+    # Human callers see active and suspended agents by default (so a suspended
+    # agent can be found and reactivated); pending/rejected stay out unless
+    # deployed; revoked/archived are added via ?include=.
+    is_human = caller_agent_id is None
+    effective_include = set(include) if is_human else set()
+    allowed_statuses = {"active", "suspended"} if is_human else {"active"}
     if "revoked" in effective_include:
         allowed_statuses.add("revoked")
     if "archived" in effective_include:
@@ -349,8 +370,13 @@ async def build_agent_directory(
     if "registry" in incomplete and "config" in incomplete:
         raise HTTPException(status_code=503, detail="agent stores unavailable")
 
-    candidates = _build_candidates(
-        all_records, sponsorships, cfg_agents, cfg_archived, allowed_statuses, incomplete
+    candidates, unresolved_count = _build_candidates(
+        all_records,
+        sponsorships,
+        cfg_agents,
+        cfg_archived,
+        allowed_statuses,
+        is_human=is_human,
     )
 
     visible: list[dict] = []
@@ -422,20 +448,20 @@ async def build_agent_directory(
                 logger.warning("agent directory: agent_view unreadable: %s", exc)
                 incomplete.append("view")
 
-    # Stable colours: order by join date (created_ts, then id) with active
-    # agents first so adding a newer agent or toggling ?include= never moves
-    # an existing active agent's colour.
+    # Stable colours: order by join date (created_ts, then id) with active and
+    # suspended agents in the first group so adding a newer agent, suspending /
+    # reactivating, or toggling ?include= never moves an existing agent's colour.
     assigned_colours: dict[str, str] = {}
     if is_human:
-        ordered_active = sorted(
-            (c for c in visible if c["status"] == "active"),
+        ordered_primary = sorted(
+            (c for c in visible if c["status"] in ("active", "suspended")),
             key=lambda c: (c.get("created_ts") or "", c["canonical_id"]),
         )
-        ordered_inactive = sorted(
-            (c for c in visible if c["status"] != "active"),
+        ordered_other = sorted(
+            (c for c in visible if c["status"] not in ("active", "suspended")),
             key=lambda c: (c.get("created_ts") or "", c["canonical_id"]),
         )
-        colour_order = [c["canonical_id"] for c in (*ordered_active, *ordered_inactive)]
+        colour_order = [c["canonical_id"] for c in (*ordered_primary, *ordered_other)]
         assigned_colours = _assign_colours(
             colour_order,
             {cid: str(vr.get("colour") or "") for cid, vr in view_rows.items()},
@@ -500,7 +526,7 @@ async def build_agent_directory(
             "origin": str(rec.get("origin") or ("taos-deployed" if c["deployed"] else "")),
             "deployed": c["deployed"],
             "picture": str(cfg.get("avatar_hash") or rec.get("picture") or ""),
-            "actions": _actions_for(c["deployed"], is_human=is_human),
+            "actions": _actions_for(c["deployed"], is_human=is_human, status=c["status"]),
         }
         if same_owner_or_self:
             row["state"] = state
@@ -528,6 +554,7 @@ async def build_agent_directory(
             "revision": view_revision,
             "hidden_count": hidden_count,
             "other_owners_count": other_owners_count if caller_is_admin else 0,
+            "unresolved_count": unresolved_count if caller_is_admin else 0,
             "incomplete": incomplete,
         }
     return {"agents": agents, "incomplete": incomplete}

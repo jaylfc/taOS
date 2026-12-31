@@ -135,3 +135,52 @@ async def test_p8_agent_caller_ignores_include_and_hides_foreign_runtime_fields(
     assert c_mem in by_id
     for hidden_field in ("state", "last_seen", "machine"):
         assert hidden_field not in by_id[c_mem], by_id[c_mem]
+
+
+@pytest.mark.asyncio
+async def test_q1_running_agent_with_revoked_identity_stays_visible_to_its_owner(directory_client):
+    app, a, m = await _world(directory_client)
+    cid, _ = await _register_agent(app, display_name="Own Bot", handle="@ownbot", user_id=a)
+    app.state.config.agents = [{"id": "ownbot", "name": "ownbot", "status": "running", "registry_canonical_id": cid}]
+    await app.state.agent_registry.revoke(cid)
+    d = await _get(directory_client)
+    rows = {r["id"]: r for r in d["agents"]}
+    assert cid in rows and rows[cid]["status"] == "revoked", (list(rows), d["incomplete"])
+    assert rows[cid]["actions"] == ["view", "permissions", "stop"]
+
+
+@pytest.mark.asyncio
+async def test_q2_one_dangling_id_does_not_block_sorting(directory_client):
+    app, a, m = await _world(directory_client)
+    cid, _ = await _register_agent(app, display_name="Own Bot", handle="@ownbot", user_id=a)
+    app.state.config.agents = [{"id": "ghost", "name": "ghost", "status": "running", "registry_canonical_id": "ghost-no-row"}]
+    d = await _get(directory_client)
+    assert d["incomplete"] == []
+    assert d["unresolved_count"] == 1
+    with patch(LS, new=AsyncMock(return_value={})):
+        v = (await directory_client.get("/api/agents/view")).json()
+        r = await directory_client.put("/api/agents/view/layout", json={"revision": v["revision"], "groups": [], "ungrouped": [cid]})
+    assert r.status_code == 200, (r.status_code, r.text)
+
+
+@pytest.mark.asyncio
+async def test_q3_suspended_agent_is_not_lost_and_keeps_its_colour(directory_client):
+    app, a, m = await _world(directory_client)
+    c1, _ = await _register_agent(app, display_name="Own Bot", handle="@ownbot", user_id=a)
+    c2, _ = await _register_agent(app, display_name="Second Bot", handle="@secbot", user_id=a)
+    app.state.config.agents = [{"id": "ownbot", "name": "ownbot", "status": "running", "registry_canonical_id": c1}]
+    before = {r["id"]: r["colour"] for r in (await _get(directory_client))["agents"]}
+
+    reg = app.state.agent_registry
+    await reg._db.execute("UPDATE agent_registry SET status='suspended' WHERE canonical_id=?", (c1,))
+    await reg._db.commit()
+    d = await _get(directory_client)
+    rows = {r["id"]: r for r in d["agents"]}
+    assert c1 in rows and rows[c1]["status"] == "suspended", d
+    assert rows[c1]["actions"] == ["view", "permissions", "stop"]
+    assert {k: rows[k]["colour"] for k in (c1, c2)} == {k: before[k] for k in (c1, c2)}
+
+    await reg._db.execute("UPDATE agent_registry SET status='active' WHERE canonical_id=?", (c1,))
+    await reg._db.commit()
+    after = {r["id"]: r["colour"] for r in (await _get(directory_client))["agents"]}
+    assert {k: after[k] for k in (c1, c2)} == {k: before[k] for k in (c1, c2)}
