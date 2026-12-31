@@ -1,13 +1,14 @@
 # openclaw install script
 
-`install.sh` runs once inside a fresh Debian bookworm LXC container to install the
+`install.sh` runs once inside a fresh Debian trixie (13) LXC container to install the
 upstream OpenClaw agent runtime from npm.
 
 ## What it does
 
-1. Installs Node.js >=22.19 via NodeSource if not already present (full version check,
-   not just major — earlier 22.x releases are too old).
-2. Runs `npm install -g openclaw@latest` to install upstream OpenClaw.
+1. Installs Node.js 24 (24.16 or later) via NodeSource unless a version OpenClaw accepts is
+   already there: 24.16 or later within 24, or 26.1 or later. Node 25 and 26.0 are refused.
+2. Runs `npm install -g` with the exact OpenClaw version pinned in `install.sh`
+   (`openclaw@2026.12.24`). For a manual install use that version, not `latest`.
 3. Writes `/root/.openclaw/openclaw.json` (gateway config) and `/root/.openclaw/env`
    (env file) from env vars injected by the deployer. These absolute `/root/...` paths
    refer to the deployed openclaw host, not to files in this repository.

@@ -74,7 +74,7 @@ if ! _node_ok; then
   _fetch_and_verify "https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key" \
     "b42e0321dabdc24e892115da705cf061167eac12a317f23d329862d0aa0a271d" \
     /tmp/nodesource.gpg
-  gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg /tmp/nodesource.gpg
+  gpg --batch --yes --dearmor -o /etc/apt/keyrings/nodesource.gpg /tmp/nodesource.gpg
   echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_24.x nodistro main" \
     > /etc/apt/sources.list.d/nodesource.list
   DEBIAN_FRONTEND=noninteractive apt-get update -qq

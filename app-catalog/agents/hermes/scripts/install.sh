@@ -56,7 +56,7 @@ chown hermes:hermes /var/lib/hermes /var/log/hermes
 chmod 750 /var/lib/hermes
 
 # ---------------------------------------------------------------------------
-# 4. Systemd unit
+# 4. Systemd unit: `gateway run` stays in the foreground, so systemd manages it
 # ---------------------------------------------------------------------------
 cat > /etc/systemd/system/hermes-gateway.service <<UNIT
 [Unit]
@@ -69,7 +69,7 @@ Type=simple
 User=hermes
 Group=hermes
 EnvironmentFile=-/var/lib/hermes/env
-ExecStart=${HERMES_BIN} gateway start
+ExecStart=${HERMES_BIN} gateway run
 Restart=on-failure
 RestartSec=5
 WorkingDirectory=/var/lib/hermes
