@@ -77,9 +77,16 @@ RowLayout {
         accessibleName: qsTr("Retry installing %1").arg(root.nm)
         onClicked: { root.engine.dismiss(root.entry.id); root.engine.install(root.entry.id, root.pick) }
     }
+    // Flathub and Debian: the page tells about the app, installing comes later. On that page there is nothing to press.
+    Act {
+        visible: root.kind === "sysapp" && !root.hideReview
+        text: qsTr("Details")
+        accessibleName: qsTr("Details of %1").arg(root.nm)
+        onClicked: root.review()
+    }
     // not installed
     Act {
-        visible: root.idleOrDone && !root.inst && root.kind !== "webapp" && root.kind !== ""
+        visible: root.idleOrDone && !root.inst && root.kind !== "webapp" && root.kind !== "sysapp" && root.kind !== ""
         text: qsTr("Get")
         accessibleName: qsTr("Install %1").arg(root.nm)
         onClicked: root.engine.install(root.entry.id, root.pick)

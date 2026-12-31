@@ -718,6 +718,15 @@ QVariantList Catalog::chips(const QString &sec) const
     return out;
 }
 
+QVariantList Catalog::allAppChips()
+{
+    QVariantList out{QVariantMap{{u"id"_s, u"all"_s}, {u"label"_s, QObject::tr("All")}}};
+    for (const AppChip &chip : appChips())
+        if (QLatin1StringView(chip.id) != "home"_L1)   // no category of Flathub or Debian
+            out << QVariantMap{{u"id"_s, QString::fromLatin1(chip.id)}, {u"label"_s, QObject::tr(chip.label)}};
+    return out;
+}
+
 int Catalog::count(const QString &sec) const
 {
     return section(sec).size();

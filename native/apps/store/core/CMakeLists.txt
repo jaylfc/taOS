@@ -18,7 +18,7 @@ add_library(taos_store_core OBJECT
   ${_S}/storeengine.cpp ${_S}/storeengine.h ${_S}/appsoverview.cpp ${_S}/appsoverview.h
   ${_S}/systemapps/appsource.h ${_S}/systemapps/sysindex.cpp ${_S}/systemapps/sysindex.h ${_S}/systemapps/sysindex_query.cpp
   ${_S}/systemapps/sysindex_worker.h ${_S}/systemapps/searchfold.cpp ${_S}/systemapps/cataloguefiles.cpp
-  ${_S}/systemapps/storecatalogues.cpp ${_S}/systemapps/storecatalogues.h
+  ${_S}/systemapps/storecatalogues.cpp ${_S}/systemapps/storecatalogues.h ${_S}/systemappsmodel.cpp ${_S}/systemappsmodel.h
   ${_AG}/owner.cpp ${_AG}/owner.h)
 target_include_directories(taos_store_core PUBLIC ${_S} ${_AG})
 target_link_libraries(taos_store_core PUBLIC taosqt taos_common taos_webapp_core taosplugins_core Qt6::Core Qt6::Gui Qt6::Qml Qt6::Network Qt6::Sql)

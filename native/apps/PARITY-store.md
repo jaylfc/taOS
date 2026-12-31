@@ -35,6 +35,7 @@ Installed, Updates); Services and Dev Tools map into Apps (by category chip).
 | Screenshots | no catalogue field | | n/a | the catalogue has `cover` only in the web file `I` (a hand-written map), no screenshots; the detail page has none until a manifest field exists |
 | Type filter, category filter | `?type=` `S:225`, chips `I` | | first cut | category chips with counts per section |
 | Search | client side `filter.ts` | | first cut | all words must match; name, id, category, description; best match first |
+| Flathub and Debian programs in Apps and in the search | none (a phone or browser has no desktop programs to install) | | list, search, chips and details; Get follows | only the rows near the window exist; index in `store/README.md` |
 | Popularity / stars | `GET /api/store/popularity` `S:312` | any session | first cut (flag in list) | Discover orders "Popular" by `stars` |
 | Device and backend filters (pill bars) | `DevicePillBar.tsx`, `BackendPillBar.tsx`, `GET /api/cluster/install-targets` `I:1114` | any session | later | native installs always target `local` for now |
 | Incompatible toggle | `IncompatibleToggle.tsx` | | later | native marks fit on every row instead |
