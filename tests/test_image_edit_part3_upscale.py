@@ -282,3 +282,67 @@ def test_real_realesr_tiled_output_matches_full_frame(tmp_path):
         _run_full(session, photo).astype(int) - _run_tiled(session, photo).astype(int)
     )
     assert int(diff.max()) <= 1
+
+
+# ---- the tile-work limit (jaylfc review on PR #5270, 2026-12-31) -------
+
+
+def test_upscale_over_tile_limit_refused_before_model_starts(tmp_path):
+    # 768x512 needs ceil(768/256) x ceil(512/256) = 3 x 2 = 6 tiles,
+    # over the configured 4-tile limit: the request is refused with
+    # 413 and the model is never started -- the session factory is
+    # not invoked and the session never runs.
+    from image_edit.upscale import UpscaleEngine
+
+    settings = make_settings(tmp_path, max_upscale_tiles=4)
+    factory_calls = []
+    session = FakeUpscaleSession()
+
+    def factory():
+        factory_calls.append(1)
+        return session
+
+    engine = UpscaleEngine(session_factory=factory, max_tiles=settings.max_upscale_tiles)
+    client, _ = make_upscale_client(settings, engine=engine)
+    source = png_b64(Image.new("RGB", (768, 512)))
+    resp = client.post("/v1/upscale", json={"image": source, "scale": 2})
+    assert resp.status_code == 413, resp.text
+    assert "this picture is too large to upscale on this machine" in resp.json()["error"]
+    assert factory_calls == []
+    assert session.calls == 0
+
+
+def test_upscale_engine_refuses_over_tile_limit_without_starting_session():
+    from image_edit.upscale import UpscaleEngine, UpscaleTooLargeError
+
+    factory_calls = []
+    session = FakeUpscaleSession()
+
+    def factory():
+        factory_calls.append(1)
+        return session
+
+    engine = UpscaleEngine(session_factory=factory, max_tiles=1)
+    with pytest.raises(UpscaleTooLargeError):
+        engine.upscale(np.zeros((512, 512, 3), dtype=np.uint8), 2)
+    assert factory_calls == []
+    assert session.calls == 0
+
+
+def test_upscale_tile_count_geometry():
+    from image_edit.upscale import tile_count
+
+    assert tile_count(384, 384) == 1  # at the threshold: one full-frame run
+    assert tile_count(512, 512) == 4
+    assert tile_count(768, 512) == 6
+    assert tile_count(2048, 2048) == 64
+    assert tile_count(256, 4096) == 16
+
+
+def test_max_upscale_tiles_setting(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAOS_IMAGE_EDIT_MAX_UPSCALE_TILES", "32")
+    settings = Settings.from_env()
+    assert settings.max_upscale_tiles == 32
+    monkeypatch.setenv("TAOS_IMAGE_EDIT_MAX_UPSCALE_TILES", "0")
+    with pytest.raises(ValueError):
+        Settings.from_env()

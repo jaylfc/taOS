@@ -46,7 +46,7 @@ from . import weights as weights_mod
 from .config import Settings
 from .engine import EngineError, LamaEngine, build_engine
 from .removebg import RemoveBgEngine, build_removebg_engine
-from .upscale import UpscaleEngine, build_upscale_engine
+from .upscale import UpscaleEngine, UpscaleTooLargeError, build_upscale_engine, tile_count
 
 logger = logging.getLogger(__name__)
 
@@ -228,9 +228,25 @@ def _process_upscale(
             f"upscaled image would be {result_w}x{result_h}, over the "
             f"{settings.max_result_dimension} px result limit",
         )
+    # The work refusal, likewise from the header alone: the tile
+    # count bounds the model's runtime, which the result size does
+    # not (a large 2x result can pass the size limit and still run
+    # past the controller's timeout). The engine repeats this check
+    # before obtaining its session, so no caller can start the model
+    # on an over-limit picture.
+    tiles = tile_count(image.size[0], image.size[1])
+    if tiles > settings.max_upscale_tiles:
+        raise _RequestError(
+            413,
+            "this picture is too large to upscale on this machine: "
+            f"{image.size[0]}x{image.size[1]} needs {tiles} tiles, "
+            f"over the {settings.max_upscale_tiles} tile limit",
+        )
     rgb, alpha = _decode_rgb_and_alpha(image)
     try:
         result = engine.upscale(rgb, scale)
+    except UpscaleTooLargeError as exc:
+        raise _RequestError(413, str(exc)) from exc
     except EngineError as exc:
         raise _RequestError(503, str(exc)) from exc
     if alpha is not None:

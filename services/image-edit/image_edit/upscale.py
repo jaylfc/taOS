@@ -11,12 +11,19 @@ Large inputs run in tiles: the model is fully convolutional, so each
 tile is computed with a margin of context and only its core is kept.
 The margin is the network's receptive-field radius (34 stacked 3x3
 convolutions), so a tiled run sees everything a full-frame run sees
-and the two agree exactly. Tiling bounds the work to one tile at a
-time, and a 2x request is downscaled tile by tile into a 2x buffer —
-the full 4x intermediate is never assembled for it. The service
-refuses results over the configured limit before this engine is ever
-called (app.py), so tiling is about bounded memory, not about
-accepting unbounded work.
+and the two agree exactly. Only the inference is tile-sized: the
+result buffer is allocated whole, at the result's dimensions, and a
+2x request is downscaled tile by tile into that 2x buffer — the full
+4x intermediate is never assembled for it.
+
+The work itself is bounded, not only the result size: the tile count
+is computed before the session is obtained, and a request needing
+more tiles than the configured limit (Settings.max_upscale_tiles) is
+refused with UpscaleTooLargeError, which app.py maps to 413 — the
+same header-first refusal shape as the result-size limit, which is
+also checked in app.py before this engine is ever called. Without
+the bound, a large 2x request whose result stays under the size
+limit could run past the controller's 300 s timeout.
 
 onnxruntime is imported lazily inside the real session class, like
 the other engines, so tests can substitute a fake session.
@@ -24,6 +31,7 @@ the other engines, so tests can substitute a fake session.
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -43,6 +51,26 @@ _TILE_CORE = 256
 # identical to full-frame output by construction.
 _TILE_CONTEXT = 34
 _TILE_THRESHOLD = 384
+
+
+class UpscaleTooLargeError(EngineError):
+    """The picture needs more tiles than the configured work limit.
+
+    A client error, not a model failure: app.py maps it to 413,
+    unlike the 503 an ordinary EngineError gets.
+    """
+
+
+def tile_count(width: int, height: int) -> int:
+    """How many model runs an upscale of a `width` x `height` image takes.
+
+    At or under the tiling threshold the model runs once, full-frame.
+    Above it, both tiled paths iterate ceil tiles per axis over the
+    256 px core, so the count is the product of the per-axis counts.
+    """
+    if max(width, height) <= _TILE_THRESHOLD:
+        return 1
+    return math.ceil(height / _TILE_CORE) * math.ceil(width / _TILE_CORE)
 
 
 class _OrtSession:
@@ -73,7 +101,9 @@ def build_upscale_engine(settings: Settings) -> "UpscaleEngine":
         return _OrtSession(path, settings.threads)
 
     return UpscaleEngine(
-        session_factory=factory, unload_after_seconds=settings.unload_after_seconds
+        session_factory=factory,
+        unload_after_seconds=settings.unload_after_seconds,
+        max_tiles=settings.max_upscale_tiles,
     )
 
 
@@ -83,8 +113,10 @@ class UpscaleEngine:
         session_factory: Callable[[], Session],
         *,
         unload_after_seconds: float = 0,
+        max_tiles: int | None = None,
         clock: Callable[[], float] = time.monotonic,
     ):
+        self._max_tiles = max_tiles
         self._sessions = LazySession(
             session_factory,
             model_label="Real-ESRGAN",
@@ -103,6 +135,13 @@ class UpscaleEngine:
         """Return `image` (H x W x 3 uint8) upscaled by `scale` (2 or 4)."""
         if scale not in (2, 4):
             raise ValueError(f"scale must be 2 or 4, got {scale!r}")
+        tiles = tile_count(image.shape[1], image.shape[0])
+        if self._max_tiles is not None and tiles > self._max_tiles:
+            raise UpscaleTooLargeError(
+                "this picture is too large to upscale on this machine: "
+                f"{image.shape[1]}x{image.shape[0]} needs {tiles} tiles, "
+                f"over the {self._max_tiles} tile limit"
+            )
         session = self._sessions.get()
         try:
             if max(image.shape[0], image.shape[1]) > _TILE_THRESHOLD:
