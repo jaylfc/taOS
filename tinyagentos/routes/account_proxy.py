@@ -22,8 +22,8 @@ import httpx
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 
+from tinyagentos.account_cookies import rewrite_set_cookie, upstream_cookie_header
 from tinyagentos.auth_context import require_admin
-from tinyagentos.issued_cookies import strip_taos_cookies
 from tinyagentos.peer import resolve_local_identity_id
 from tinyagentos.taosnet import mesh, mesh_credentials
 
@@ -119,39 +119,6 @@ def _append_header(resp: Response, name: str, value: str) -> None:
         pass
 
 
-def _rewrite_set_cookie(value: str, secure_ok: bool) -> str:
-    """Rescope an upstream Set-Cookie to this proxy origin so the browser
-    accepts it: drop the Domain attribute (the cookie was issued for taos.my but
-    the browser is talking to this host), and drop Secure when the proxy
-    connection is not HTTPS, since a Secure cookie is rejected over plain HTTP."""
-    kept: list[str] = []
-    for part in value.split(";"):
-        p = part.strip()
-        low = p.lower()
-        if low.startswith("domain="):
-            continue
-        if low == "secure" and not secure_ok:
-            continue
-        kept.append(p)
-    return "; ".join(kept)
-
-
-# Cookies this origin issues. The browser presents them on every same-origin
-# /api/account/* call, but none may be relayed to the upstream taos.my: a
-# taos.my log leak or compromise would otherwise expose valid local admin
-# session tokens -- and, until this was fixed, the CSRF token that satisfies
-# verify_csrf() for this origin. Only the cookies that belong upstream are
-# forwarded. See tinyagentos/issued_cookies.py for why this is a deny-list.
-def _strip_local_session_cookie(cookie_header: str) -> str | None:
-    """Return ``cookie_header`` with every taOS-issued cookie removed.
-
-    Keeps the rest (the upstream taos.my session cookie, etc.). Returns ``None``
-    when no cookies remain, so the relayed request sends no Cookie
-    header at all.
-    """
-    return strip_taos_cookies(cookie_header) or None
-
-
 async def _forward_to(
     request: Request, method: str, path: str, *, body: bytes | None = None
 ) -> Response:
@@ -163,7 +130,7 @@ async def _forward_to(
     headers: dict[str, str] = {}
     cookie = request.headers.get("cookie")
     if cookie:
-        relayed = _strip_local_session_cookie(cookie)
+        relayed = upstream_cookie_header(cookie)
         if relayed:
             headers["Cookie"] = relayed
     if body is None and method == "POST":
@@ -181,10 +148,24 @@ async def _forward_to(
             upstream = await http.request(
                 method, base + path, content=body, headers=headers
             )
-    except httpx.HTTPError:
+    except httpx.HTTPError as exc:
+        logger.warning(
+            "account proxy: %s %s unreachable (%s)",
+            method,
+            path.split("?", 1)[0],
+            type(exc).__name__,
+        )
         return JSONResponse(
             {"error": "account service unreachable"}, status_code=503
         )
+    # Status and content type only: never the body, the query string or a cookie.
+    logger.info(
+        "account proxy: %s %s -> %s %s",
+        method,
+        path.split("?", 1)[0],
+        upstream.status_code,
+        upstream.headers.get("content-type", "-"),
+    )
     # Relay the upstream body + content-type verbatim (do not assume JSON), so
     # error pages, redirects, and non-JSON bodies pass through unmangled.
     resp = Response(
@@ -205,7 +186,9 @@ async def _forward_to(
     for name, value in upstream.headers.multi_items():
         low = name.lower()
         if low == "set-cookie":
-            _append_header(resp, "set-cookie", _rewrite_set_cookie(value, secure_ok))
+            rewritten = rewrite_set_cookie(value, secure_ok)
+            if rewritten is not None:
+                _append_header(resp, "set-cookie", rewritten)
         elif low in _RELAY:
             _append_header(resp, low, value)
     return resp

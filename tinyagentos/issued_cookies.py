@@ -43,17 +43,54 @@ TAOS_ISSUED_COOKIES = frozenset({
 })
 
 
+# The cookie namespace for taos.my (account service) cookies on this origin.
+# account_proxy writes upstream cookies as ``taosmy_<name>`` and forwards only
+# these upstream; the app-facing proxies must treat the whole namespace as
+# controller-owned. One definition, imported by every user of it.
+UPSTREAM_ACCOUNT_COOKIE_PREFIX = "taosmy_"
+
+
+def is_controller_owned_cookie(name: str) -> bool:
+    """True when *name* is a cookie the controller owns and untrusted
+    backends must neither receive nor set: anything in TAOS_ISSUED_COOKIES or
+    anything in the ``taosmy_`` account namespace. Case-insensitive and
+    whitespace-tolerant on purpose (conservative: a look-alike is stripped, an
+    unrelated name like ``nottaosmy_x`` or ``taosmyx`` is not matched)."""
+    low = name.strip().lower()
+    return low in TAOS_ISSUED_COOKIES or low.startswith(UPSTREAM_ACCOUNT_COOKIE_PREFIX)
+
+
 def strip_taos_cookies(cookie_header: str) -> str:
-    """Return *cookie_header* without the cookies taOS issues; the rest as sent.
+    """Return *cookie_header* without the cookies the controller owns; the rest as sent.
 
     The one scrub every proxy uses. It works on the text and never parses:
     ``http.cookies`` raises on, or stops at, a name such as ``a/b``, which an
     app can set itself, and a proxy that then passed the header on whole would
     hand that app the session. The names are compared without regard to case.
     """
-    kept = []
-    for part in cookie_header.split(";"):
-        part = part.strip()
-        if part and part.split("=", 1)[0].strip().lower() not in TAOS_ISSUED_COOKIES:
-            kept.append(part)
-    return "; ".join(kept)
+    parts = (part.strip() for part in cookie_header.split(";"))
+    return "; ".join(p for p in parts if p and not is_controller_owned_cookie(p.split("=", 1)[0]))
+
+
+def relay_set_cookies(response, upstream_headers) -> None:
+    """Append the backend's ``Set-Cookie`` headers to *response*, except any
+    whose cookie name the controller owns (or that has no ``name=``, which a
+    browser would store as a nameless cookie). Every other Set-Cookie is
+    relayed unchanged and as a separate header line (``dict(headers)`` would
+    have merged them into one comma-joined, broken header).
+    """
+    items = (
+        upstream_headers.multi_items()
+        if hasattr(upstream_headers, "multi_items")
+        else upstream_headers.items()
+    )
+    for key, value in items:
+        if key.lower() != "set-cookie":
+            continue
+        name, eq, _ = value.split(";", 1)[0].partition("=")
+        if not eq or not name.strip() or is_controller_owned_cookie(name):
+            continue
+        try:
+            response.raw_headers.append((b"set-cookie", value.encode("latin-1")))
+        except UnicodeEncodeError:
+            continue

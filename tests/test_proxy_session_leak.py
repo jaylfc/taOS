@@ -17,7 +17,7 @@ from starlette.testclient import TestClient
 
 from service_proxy_upstream import Upstream
 from tinyagentos.app import create_app
-from tinyagentos.routes import account_proxy, service_proxy, shortcut_proxy, userspace_apps
+from tinyagentos.routes import service_proxy, shortcut_proxy, userspace_apps
 
 # Names http.cookies refuses, and headers its parser stops half way through.
 ODD = ["a/b=1", "a,b=1", "a@b=1", "a b=1", "=1", "a[0]=1", '"q=1', "\u00e9=1"]
@@ -115,7 +115,6 @@ def test_app_socket_keeps_the_session_back(tmp_data_dir, upstream, odd):
 @pytest.mark.parametrize("strip", [
     pytest.param(service_proxy._strip_taos_cookies, id="service_proxy"),
     pytest.param(userspace_apps._strip_taos_session_cookie, id="userspace_apps"),
-    pytest.param(account_proxy._strip_local_session_cookie, id="account_proxy"),
     pytest.param(lambda h: shortcut_proxy._filter_proxy_headers({"Cookie": h}).get("Cookie"),
                  id="shortcut_proxy"),
 ])
