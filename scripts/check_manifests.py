@@ -223,9 +223,9 @@ def lint_plugin_categories(root: Path) -> list[str]:
         if doc.get("type") != "plugin":
             continue
         cat = doc.get("category", "")
-        if cat in (None, ""):
-            continue
-        if cat != "mcp":
+        if cat is None:
+            errors.append(f"{path}: 'category:' has no value; the Store leaves such an entry out. Remove the line")
+        elif cat not in ("", "mcp"):
             errors.append(
                 f"{path}: unknown category for plugin: {cat!r} "
                 "(known: mcp)"

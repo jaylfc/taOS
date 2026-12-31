@@ -150,7 +150,7 @@
   "tests/test_check_doc_gate.py": 701,
   "tests/test_check_evil_merge.py": 687,
   "tests/test_check_gate_integrity.py": 655,
-  "tests/test_check_manifests.py": 541,
+  "tests/test_check_manifests.py": 540,
   "tests/test_check_non_discriminating.py": 834,
   "tests/test_check_store_wiring.py": 851,
   "tests/test_claude_code_runtime.py": 503,

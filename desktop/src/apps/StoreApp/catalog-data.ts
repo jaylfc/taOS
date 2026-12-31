@@ -132,9 +132,9 @@ export const MOCK_APPS: CatalogApp[] = [
   { id: "playwright-mcp",   name: "Playwright MCP",  type: "plugin", category: "mcp", version: "1.0.0", description: "Browser automation for agents via Playwright", installed: false, compat: "green" },
   { id: "github-mcp-server",name: "GitHub MCP",      type: "plugin", category: "mcp", version: "1.0.0", description: "Issues, PRs, repos, search -- official GitHub MCP", installed: false, compat: "green" },
   { id: "mcp-memory",       name: "MCP Memory",      type: "plugin", category: "mcp", version: "1.0.0", description: "Knowledge graph memory for persistent context", installed: false, compat: "green" },
+  { id: "image-generation-tool",name: "Image Generation", type: "plugin", category: "mcp", version: "0.1.0", description: "Generate images via Stable Diffusion", installed: false, compat: "green" },
   // Plugins
   { id: "web-search",          name: "Web Search",       type: "plugin", version: "0.3.0", description: "Search the web via SearXNG or Perplexica", installed: false, compat: "green" },
-  { id: "image-generation-tool",name: "Image Generation", type: "plugin", version: "0.1.0", description: "Generate images via Stable Diffusion", installed: false, compat: "green" },
   // Services
   { id: "searxng", name: "SearXNG", type: "service", category: "infrastructure", version: "latest", description: "Privacy-respecting metasearch engine", installed: false, compat: "green" },
   { id: "gitea",   name: "Gitea",   type: "service", category: "dev-tool",       version: "latest", description: "Lightweight self-hosted Git service", installed: false, compat: "green" },
