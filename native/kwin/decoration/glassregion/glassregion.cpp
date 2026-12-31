@@ -7,7 +7,9 @@
 #include <algorithm>
 #include <cmath>
 
-GlassRegion::GlassRegion(QObject *parent) : QObject(parent) {}
+GlassRegion::GlassRegion(QObject *parent) : QObject(parent), m_accent(AccentSource::shared()) {
+    connect(m_accent.get(), &AccentSource::changed, this, &GlassRegion::accentChanged);
+}
 
 void GlassRegion::setRects(const QVariantList &rects) {
     if (m_rects == rects) return;
