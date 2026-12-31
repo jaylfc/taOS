@@ -141,3 +141,18 @@ async def test_an_address_that_is_no_text_still_gets_the_fallback():
     from tinyagentos.projects.canvas import unfurl
 
     assert (await unfurl.fetch_link_metadata(42))["title"] == 42
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failing", ["_http_get", "_parse_metadata"])
+async def test_a_failure_never_writes_the_address(caplog, failing):
+    """The text of an exception and its trace can hold the address, and an address can hold a password."""
+    from tinyagentos.projects.canvas import unfurl
+
+    url = "https://jo:hunter2@x.example/page"
+    with patch.object(unfurl, "_http_get", AsyncMock(return_value=(200, "<html></html>"))), \
+         patch.object(unfurl, failing, side_effect=ValueError(f"cannot read {url}")), \
+         caplog.at_level("DEBUG", logger=unfurl.logger.name):
+        assert (await unfurl.fetch_link_metadata(url))["title"] == url
+    assert "hunter2" not in caplog.text
+    assert "ValueError" in caplog.text
