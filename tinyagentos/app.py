@@ -862,8 +862,8 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # The harness decision ran at create_app time, before the Secrets
         # store was readable: re-decide now for the harnesses that need a
         # secret (claude_code, hermes, kilo, grok-build).
-        from tinyagentos.taos_agent_runtime import redecide_after_secrets_open
-        await redecide_after_secrets_open(app.state)
+        from tinyagentos.taos_agent_engine_api import choose_agent_and_start_its_engine
+        await choose_agent_and_start_its_engine(app.state)
         # -------------------------------------------------------------------
         # Migrate legacy github_app_private_key from config.yaml → SecretsStore.
         # The key was previously stored as plaintext in config and re-serialized

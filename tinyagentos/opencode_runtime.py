@@ -15,7 +15,10 @@ import asyncio
 import json
 import logging
 import os
+import re
 import shutil
+import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -24,6 +27,7 @@ import httpx
 
 from tinyagentos.adapters.opencode_adapter import OpenCodeAdapter, OpenCodeConfig
 from tinyagentos.atomic_io import atomic_write_text
+from tinyagentos.opencode_engine import engine_path
 
 logger = logging.getLogger(__name__)
 
@@ -73,19 +77,51 @@ def _opencode_candidate_paths() -> list[Path]:
     return candidates
 
 
-def resolve_opencode_binary() -> str | None:
+_VERSION_CACHE: dict[tuple[str, int], tuple[bool | None, float]] = {}
+_ASK_AGAIN_AFTER = 60.0     # seconds: a program that gave no answer is not asked at every look of the chat
+
+
+def _version_is_1x(binary: str | Path) -> bool | None:
+    """True for 1.x, False for another major, None when it does not say (asked again after a minute)."""
+    path = Path(binary)
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    key = (str(path), int(st.st_mtime_ns))
+    known, until = _VERSION_CACHE.get(key, (None, 0.0))
+    if time.monotonic() < until:
+        return known
+    verdict: bool | None = None
+    try:
+        proc = subprocess.run(
+            [str(path), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+        m = re.search(r"v?(\d+)\.", out)
+        if m and proc.returncode == 0:
+            verdict = m.group(1) == "1"
+    except Exception:
+        verdict = None
+    _VERSION_CACHE[key] = (verdict, float("inf") if verdict is not None else time.monotonic() + _ASK_AGAIN_AFTER)
+    return verdict
+
+
+def resolve_opencode_binary(data_dir: Path | str | None = None) -> str | None:
     """Locate the opencode binary, working around the PATH gap above.
 
     Checks, in order (trusted locations only):
       1. ``TAOS_OPENCODE_BIN`` env var -- explicit operator override.
-      2. ``shutil.which("opencode")`` -- covers PATH already containing it.
-      3. The service user's own ``~/.opencode/bin/opencode``.
-      4. Root-controlled locations: standard system paths + ``/root/.opencode``.
+      2. taOS-managed engine at ``<data_dir>/engines/opencode/<version and machine>/opencode``.
+      3. ``shutil.which("opencode")`` -- covers PATH already containing it.
+      4. The service user's own ``~/.opencode/bin/opencode``.
+      5. Root-controlled locations: standard system paths + ``/root/.opencode``.
 
-    An operator who installed opencode under their own (non-root) home sets
-    ``TAOS_OPENCODE_BIN`` or installs to ``/usr/local/bin`` -- we don't probe
-    arbitrary user homes, since running a binary from a non-privileged user's
-    home on a multi-user box is a privilege-escalation vector (#1616).
+    3 to 5 are accepted only when ``<binary> --version`` runs and reports
+    a 1.x release (cached by path + mtime).
 
     Returns the resolved path, or ``None`` if opencode isn't installed
     anywhere we know to look.
@@ -98,11 +134,17 @@ def resolve_opencode_binary() -> str | None:
             "TAOS_OPENCODE_BIN=%s is not an executable file; ignoring it and "
             "falling back to PATH and standard locations.", override,
         )
+
+    if data_dir is not None:
+        managed = engine_path(data_dir)   # it has run once before it was put there
+        if _is_executable(managed):
+            return str(managed)
+
     found = shutil.which("opencode")
-    if found:
+    if found and _version_is_1x(found):
         return found
     for candidate in _opencode_candidate_paths():
-        if _is_executable(candidate):
+        if _is_executable(candidate) and _version_is_1x(candidate):
             return str(candidate)
     return None
 
@@ -146,6 +188,9 @@ class OpenCodeServerConfig:
 
     binary: str = "opencode"
     """Path or name of the opencode binary."""
+
+    data_dir: Path | None = None
+    """taOS's data folder: the engine taOS fetched itself lies below it."""
 
     taos_api_base_url: str | None = None
     """Base URL of the taOS API (e.g. ``http://127.0.0.1:6969``). If set, passed as
@@ -210,6 +255,9 @@ class OpenCodeServer:
         """HTTP base URL of the running server."""
         return f"http://127.0.0.1:{self._cfg.port}"
 
+    #: What the last start ran; None before it.
+    program: str | None = None
+
     def is_running(self) -> bool:
         """True if the server process exists and has not yet exited."""
         return self._proc is not None and self._proc.returncode is None
@@ -265,7 +313,12 @@ class OpenCodeServer:
         # a future config knob) is used as-is.
         binary = self._cfg.binary
         if binary == "opencode":
-            binary = resolve_opencode_binary() or binary
+            # In a thread: the version check runs the program once.
+            found = await asyncio.to_thread(resolve_opencode_binary, self._cfg.data_dir)
+            if found is None:       # also when PATH has one that cannot work: never start that
+                raise OpenCodeBinaryNotFoundError("no opencode that taOS can use")
+            binary = found
+        self.program = binary
 
         try:
             self._proc = await asyncio.create_subprocess_exec(
@@ -279,8 +332,7 @@ class OpenCodeServer:
             )
         except FileNotFoundError as exc:
             raise OpenCodeBinaryNotFoundError(
-                f"opencode binary not found (tried {binary!r}). Install it with: "
-                "curl -fsSL https://opencode.ai/install | bash"
+                f"opencode binary not found (tried {binary!r})"
             ) from exc
         logger.info(
             "opencode_runtime: spawned pid=%s port=%d",
@@ -328,14 +380,20 @@ class OpenCodeServer:
     # ---------------------------------------------------------------- health
 
     async def _health_check(self) -> bool:
-        """Return True if ``GET {base_url}/doc`` responds with 200."""
+        """Return True if ``GET {base_url}/doc`` responds with 200 and JSON looks like OpenAPI."""
         auth = None
         if self._cfg.server_password:
             auth = ("opencode", self._cfg.server_password)
         try:
             async with httpx.AsyncClient(auth=auth, timeout=2.0) as client:
                 resp = await client.get(f"{self.base_url}/doc")
-                return resp.status_code == 200
+                if resp.status_code != 200:
+                    return False
+                try:
+                    data = resp.json()
+                except Exception:
+                    return False
+                return isinstance(data, dict) and ("openapi" in data or "paths" in data)
         except Exception:
             return False
 

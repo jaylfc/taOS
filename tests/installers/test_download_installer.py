@@ -9,7 +9,6 @@ second DNS resolution cannot return a different (malicious) address.
 from __future__ import annotations
 
 import socket
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -56,7 +55,10 @@ class _FakeResponse:
         yield self._body
 
     async def aread(self) -> None:
-        pass  # redirect body drain
+        raise AssertionError("a redirect's body is never read: it could be of any size")
+
+    async def aclose(self) -> None:
+        self.closed = True
 
 
 def _mock_async_client(*fake_responses: _FakeResponse) -> tuple[MagicMock, AsyncMock]:
@@ -271,6 +273,7 @@ class TestDownloadFileSsrf:
         ok_resp = _FakeResponse(200, body=b"downloaded",
                                  headers={"content-length": "10"})
 
+        redirect_resp.closed = False
         mock_client, mock_send = _mock_async_client(redirect_resp, ok_resp)
 
         def _ip_for_host(*args, **kwargs):

@@ -11,6 +11,7 @@ import time
 from unittest.mock import patch
 
 import pytest
+from _engine_guard import _forbid_engine_download  # noqa: F401
 import pytest_asyncio
 import yaml
 from httpx import ASGITransport, AsyncClient
@@ -48,8 +49,7 @@ from _data_guard_plugin import (  # noqa: F401
 # resolve_opencode_binary() when config.binary == "opencode". Explicit binary=
 # configs bypass the patched function entirely.
 #
-# Tests that test `resolve_opencode_binary` directly are excluded via the
-# `no_opencode_spawn_guard` marker so they can test the real resolution logic.
+# Tests of `resolve_opencode_binary` itself opt out: `no_opencode_spawn_guard`.
 # ---------------------------------------------------------------------------
 
 @pytest.fixture(autouse=True)
@@ -72,7 +72,7 @@ def _forbid_real_opencode_spawn(request):
     # 2. Set TAOS_OPENCODE_BIN to the same fake path for consistency.
     #    This env var is checked first by the real resolve_opencode_binary, but
     #    since we patch the function directly, this is defensive.
-    with patch.object(ocr, "resolve_opencode_binary", lambda: fake_path), patch.dict(os.environ, {"TAOS_OPENCODE_BIN": fake_path}):
+    with patch.object(ocr, "resolve_opencode_binary", lambda data_dir=None: fake_path), patch.dict(os.environ, {"TAOS_OPENCODE_BIN": fake_path}):
         yield
 
 

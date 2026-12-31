@@ -65,7 +65,7 @@
   "desktop/src/components/ModelBrowser.tsx": 661,
   "desktop/src/components/OnboardingScreen.test.tsx": 1200,
   "desktop/src/components/SetupChecklist.test.tsx": 567,
-  "desktop/src/components/TaosAssistantPanel.tsx": 739,
+  "desktop/src/components/TaosAssistantPanel.tsx": 598,
   "desktop/src/components/__tests__/DecisionBlock.test.tsx": 805,
   "desktop/src/components/onboarding/Oobe.tsx": 526,
   "desktop/src/hooks/use-os-events.test.ts": 1004,
