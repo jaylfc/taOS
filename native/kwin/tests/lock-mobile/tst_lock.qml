@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // QML tests of the taOS phone lock screen against a stub authenticator and a stub controller
 // (stub_server.py on 127.0.0.1:17969). Run by run-lock-tests.sh. Refusing and malformed cases come first.
+import QtCore
 import QtQuick
 import QtTest
 import "../../lock/mobile/org.taos.mobileshell/contents/lockscreen"
@@ -14,6 +15,7 @@ TestCase {
 
     readonly property string stub: "http://127.0.0.1:17969"
 
+    Component { id: memoryComp; Settings { property int pinLength: 0 } }
     Component { id: lockComp; LockScreen { width: 540; height: 1200 } }
     Component {
         id: authComp
@@ -97,7 +99,8 @@ TestCase {
     function log() { return JSON.parse(ctl("/__log")) }
     function make(props, fetch) {
         var a = createTemporaryObject(authComp, tc)
-        var p = {dataBase: stub, auth: a, quitOnUnlock: false, tickClock: false, fetchTimeoutMs: 400, autoFetch: fetch === undefined ? false : fetch}
+        var p = {dataBase: stub, auth: a, quitOnUnlock: false, tickClock: false, fetchTimeoutMs: 400, autoFetch: fetch === undefined ? false : fetch,
+                 pinMemoryFile: newMemory()}
         for (var k in props) p[k] = props[k]
         var l = createTemporaryObject(lockComp, tc, p)
         verify(l !== null, "lock screen created")
@@ -226,6 +229,125 @@ TestCase {
         l.auth = createTemporaryObject(pamComp, tc, authProps || {})
         return l
     }
+    // ---- the PIN checked by itself ---------------------------------------------------------------------------
+    property int memoryNumber: 0
+    function newMemory() { return StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/lock-" + Date.now() + "-" + (++memoryNumber) + "/pin.conf" }
+    function strict(right, file) {
+        var p = createTemporaryObject(pamComp, tc, {right: right, delayMs: 300})
+        var l = make({auth: p, pinMemoryFile: file, retryMarginMs: 50, buttonAfterMs: 400})
+        l.openKeypad()
+        return {lock: l, pam: p}
+    }
+    function unlockOnce(right, file) {
+        var s = strict(right, file)
+        press(s.lock, right)
+        mouseClick(one(s.lock, "key-submit"))
+        tryCompare(s.lock, "unlocked", true)
+    }
+    function test_the_pin_is_checked_by_itself_after_one_unlock() {
+        var file = newMemory(), first = strict("2580", file)
+        compare(first.lock.buttonShown, true)
+        press(first.lock, "2580"); wait(80)
+        compare(first.lock.unlocked, false)              // nothing is known yet: only the button sends it
+        mouseClick(one(first.lock, "key-submit"))
+        tryCompare(first.lock, "unlocked", true)
+        var s = strict("2580", file)
+        compare(s.lock.buttonShown, false)
+        press(s.lock, "258"); wait(50)
+        compare(s.lock.unlocked, false)
+        press(s.lock, "0")
+        tryCompare(s.lock, "unlocked", true)
+        compare(s.pam.wins, 1)
+    }
+    function test_only_the_number_of_digits_is_kept() {
+        var file = newMemory()
+        unlockOnce("7319", file)
+        var x = new XMLHttpRequest()
+        x.open("GET", file, false); x.send()
+        verify(/^pinLength=4$/m.test(x.responseText), x.responseText)
+        verify(x.responseText.indexOf("7319") < 0)
+    }
+    function test_a_wrong_pin_teaches_nothing_and_is_sent_once() {
+        var file = newMemory()
+        unlockOnce("2580", file)
+        var s = strict("2580", file)
+        press(s.lock, "1111")
+        tryCompare(s.pam, "fails", 1)
+        wait(500)
+        compare(s.pam.fails, 1)
+        compare(s.pam.tooSoon, 0)
+        compare(s.lock.pinMessage, "Wrong PIN. Try again.")
+        compare(s.lock.knownLength, 4)
+        press(s.lock, "2580")
+        tryCompare(s.lock, "unlocked", true)
+        var other = newMemory(), n = strict("2580", other)
+        press(n.lock, "111"); mouseClick(one(n.lock, "key-submit"))
+        tryCompare(n.pam, "fails", 1)
+        compare(n.lock.knownLength, 0)
+    }
+    function test_a_whole_pin_typed_during_the_delay_is_checked_when_it_is_over() {
+        var file = newMemory()
+        unlockOnce("2580", file)
+        var s = strict("2580", file)
+        press(s.lock, "1111")
+        tryCompare(s.pam, "fails", 1)
+        press(s.lock, "2580")
+        compare(s.lock.unlocked, false)
+        tryCompare(s.lock, "unlocked", true)
+        compare(s.pam.tooSoon, 0)
+        compare(s.pam.fails, 1)
+    }
+    function test_a_deleted_digit_can_be_put_right() {
+        var file = newMemory()
+        unlockOnce("2580", file)
+        var s = strict("2580", file)
+        press(s.lock, "259")
+        mouseClick(one(s.lock, "key-delete"))
+        press(s.lock, "80")
+        tryCompare(s.lock, "unlocked", true)
+        compare(s.pam.fails, 0)
+    }
+    function test_a_shorter_new_pin_brings_the_button_back() {
+        var file = newMemory()
+        unlockOnce("258046", file)
+        var s = strict("2580", file)
+        press(s.lock, "2580")
+        compare(s.lock.buttonShown, false)
+        mouseClick(one(s.lock, "key-submit"))            // away means away
+        wait(50)
+        compare(s.lock.unlocked, false)
+        tryCompare(s.lock, "buttonShown", true)
+        mouseClick(one(s.lock, "key-submit"))
+        tryCompare(s.lock, "unlocked", true)
+        compare(strict("2580", file).lock.knownLength, 4)
+    }
+    function test_a_longer_new_pin_is_not_refused_for_ever() {
+        var file = newMemory()
+        unlockOnce("2580", file)
+        var s = strict("258046", file)
+        for (var i = 1; i <= 2; i++) {
+            press(s.lock, "2580")
+            tryCompare(s.pam, "fails", i)
+            tryCompare(s.lock, "retryWait", false)
+        }
+        compare(s.lock.buttonShown, true)
+        press(s.lock, "258046"); wait(80)
+        compare(s.pam.fails, 2)
+        mouseClick(one(s.lock, "key-submit"))
+        tryCompare(s.lock, "unlocked", true)
+        compare(strict("258046", file).lock.knownLength, 6)
+    }
+    function test_a_number_nobody_can_have_typed_is_not_believed_data() { return [{tag: "minus", n: -4}, {tag: "too many", n: 400}] }
+    function test_a_number_nobody_can_have_typed_is_not_believed(row) {
+        var file = newMemory()
+        var m = createTemporaryObject(memoryComp, tc, {location: file})
+        m.setValue("pinLength", row.n)
+        m.sync()
+        var s = strict("2580", file)
+        compare(s.lock.knownLength, 0)
+        compare(s.lock.buttonShown, true)
+    }
+
     function test_after_a_wrong_pin_one_new_attempt_starts_once_the_delay_is_over() {
         var l = pamLock({}, {retryMarginMs: 50})
         l.openKeypad(); press(l, "1111"); mouseClick(one(l, "key-submit"))

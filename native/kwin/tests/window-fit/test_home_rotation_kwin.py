@@ -32,7 +32,7 @@ def skip(msg):
 
 
 class Session:
-    def __init__(self, root):
+    def __init__(self, root, profile="mobile"):
         self.dir = tempfile.mkdtemp(prefix="taos-rot-")
         self.procs = []
         run = os.path.join(self.dir, "run")
@@ -50,12 +50,12 @@ class Session:
             "QT_QPA_PLATFORM": "wayland",
             "XDG_SESSION_TYPE": "wayland",
             "TAOS_KWIN_PREFIX": os.path.join(root, "opt/taos/kwin"),
-            "TAOS_KWIN_PROFILE": "mobile",
+            "TAOS_KWIN_PROFILE": profile,
             "TAOS_THEME_VARIANT": "dark",
             "TAOS_BAR_SAFE_AREA": "94,0,54",
             "KWIN_WAYLAND_NO_PERMISSION_CHECKS": "1",   # for the finger of test_phone_shade_kwin.py
         }
-        for k in ("QT_PLUGIN_PATH", "QML2_IMPORT_PATH", "QML_IMPORT_PATH", "LD_LIBRARY_PATH", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS"):
+        for k in ("QT_PLUGIN_PATH", "QML2_IMPORT_PATH", "QML_IMPORT_PATH", "LD_LIBRARY_PATH", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS", "KWIN_COMPOSE", "LIBGL_ALWAYS_SOFTWARE"):
             v = os.environ.get(k)
             if v:
                 env[k] = v
