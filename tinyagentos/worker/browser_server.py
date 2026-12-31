@@ -7,6 +7,7 @@ Chromium containers on a capable cluster node.
 """
 
 import logging
+import secrets
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -37,7 +38,7 @@ def create_browser_worker_app(
     If ``auth_token`` is set, every request must carry
     ``Authorization: Bearer <auth_token>``; missing or wrong tokens are
     rejected with 401.  If ``auth_token`` is None, no auth is required
-    (test / development).
+    (tests; ``browser_main`` allows it on the loopback address only).
     """
     app = FastAPI(title="taOS Browser Worker")
 
@@ -45,7 +46,8 @@ def create_browser_worker_app(
         if auth_token is None:
             return
         header = request.headers.get("authorization", "")
-        if not header.startswith("Bearer ") or header[len("Bearer "):] != auth_token:
+        given = header[len("Bearer "):] if header.startswith("Bearer ") else ""
+        if not secrets.compare_digest(given.encode(), auth_token.encode()):
             raise HTTPException(status_code=401, detail="Unauthorized")
 
     @app.post("/worker/browser/start")

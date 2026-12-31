@@ -11,7 +11,13 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import HTMLResponse, RedirectResponse
 
 from tinyagentos import console_secret
-from tinyagentos.agent_token_auth import _enforce_rotation_cutoff, check_agent_identity, _get_keypair, _get_store
+from tinyagentos.agent_token_auth import (
+    _enforce_rotation_cutoff,
+    _get_keypair,
+    _get_store,
+    check_agent_identity,
+    is_forged_registry_token,
+)
 from tinyagentos.auth import AuthStoreCorruptError
 from tinyagentos.device_store import DEVICE_TOKEN_PREFIX
 from tinyagentos.rate_limit import MovingWindowLimiter
@@ -904,6 +910,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         except Exception:
                             # Not the native agent or verification failed; fall through
                             pass
+                    # A token this controller never signed reaches no route. One
+                    # we signed goes on as registry_jwt_candidate (route 403s).
+                    if is_forged_registry_token(request, presented):
+                        return JSONResponse({"detail": "invalid or malformed registry token"}, status_code=401)
                     # Default for other agents: no user_id
                     request.state.user_id = None
                     request.state.is_admin = False

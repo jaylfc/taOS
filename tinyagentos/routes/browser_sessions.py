@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from tinyagentos.auth import get_current_user
+from tinyagentos.auth_context import can_access_agent
 from tinyagentos.browser_sessions import (
     BrowserWorkerError,
     list_browser_nodes,
@@ -180,18 +181,14 @@ async def list_sessions(
     current_user: dict[str, Any] = Depends(get_current_user),
 ):
     """List sessions visible to the current user: their own sessions plus sessions of
-    agents they own.
-
-    # TODO(multi-user): owned_agent_ids should be scoped to agents owned by this user
-    # once per-user agent ownership is introduced.
+    agents they own (an administrator: all agents).
     """
     user_id = str(current_user.get("id") or "")
     if not user_id:
         return JSONResponse({"error": "session has no user id"}, status_code=401)
 
-    # All configured agents are considered owned by the requesting user for now.
-    config = request.app.state.config
-    owned_agent_ids = {a.get("name") for a in config.agents if a.get("name")}
+    names = [a["name"] for a in request.app.state.config.agents if a.get("name")]
+    owned_agent_ids = {n for n in names if await can_access_agent(request, n)}
 
     mgr = request.app.state.browser_sessions
     sessions = await mgr.list_visible_sessions(user_id, owned_agent_ids=owned_agent_ids)
@@ -306,14 +303,11 @@ async def get_session(
     if session is None:
         return JSONResponse({"error": "not_found"}, status_code=404)
 
-    # All configured agents are considered owned by the requesting user for now.
-    # TODO(multi-user): scope owned_agent_ids to agents owned by this user.
-    config = request.app.state.config
-    owned_agent_ids = {a.get("name") for a in config.agents if a.get("name")}
-
     is_own_session = session["owner_type"] == "user" and session["owner_id"] == user_id
     is_owned_agent_session = (
-        session["owner_type"] == "agent" and session["owner_id"] in owned_agent_ids
+        session["owner_type"] == "agent"
+        and any(a.get("name") == session["owner_id"] for a in request.app.state.config.agents)
+        and await can_access_agent(request, session["owner_id"])
     )
     if not is_own_session and not is_owned_agent_session:
         return JSONResponse({"error": "not_found"}, status_code=404)
