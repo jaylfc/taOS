@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, Eye, HardDrive, PlayCircle } from "lucide-react";
 import { Dialog, PillButton, PillTabs, RoundButton, SearchField, SideItem, SideList, useCompact } from "@/components/look";
-import { deleteItem, getItem, ingestUrl, listItemsStrict } from "@/lib/knowledge";
+import { deleteItem, getItem, ingestUrl } from "@/lib/knowledge";
 import type { KnowledgeItem } from "@/lib/knowledge";
 import { downloadVideo, getDownloadStatus, getTranscript, ingestVideo } from "@/lib/youtube";
 import type { DownloadStatus, TranscriptSegment } from "@/lib/youtube";
 import { useEscapeBack } from "./reader/shared";
+import { listAllVideos } from "./youtube/all-videos";
 import { YouTubeDetail } from "./youtube/YouTubeDetail";
 import { ListEmpty, VideoRow } from "./youtube/YouTubeList";
 import { filterLabel, isMonitored, matchesFilter, type SidebarFilter, type SortMode } from "./youtube/shared";
@@ -109,17 +110,8 @@ export function YouTubeApp({ windowId: _windowId }: { windowId: string }) {
     setLoading(true);
     setError(null);
     try {
-      const all: KnowledgeItem[] = [];
-      let offset = 0;
-      for (;;) {
-        const result = await listItemsStrict({ source_type: "youtube", limit: 100, offset });
-        if (req !== listReq.current) return;
-        const page = Array.isArray(result.items) ? result.items : [];
-        all.push(...page);
-        offset += page.length;
-        if (page.length < 100) break;   // `count` is the length of this page, not of the whole list
-      }
-      setItems(all);
+      const all = await listAllVideos(() => req === listReq.current);
+      if (req === listReq.current) setItems(all);
     } catch (err) {
       if (req !== listReq.current) return;
       setItems([]);
@@ -158,18 +150,17 @@ export function YouTubeApp({ windowId: _windowId }: { windowId: string }) {
     if (downloadPoll.current) { clearInterval(downloadPoll.current); downloadPoll.current = null; }
     // The server forgets a download when it restarts and then says "idle"; one such answer can also be a lost request.
     let idle = 0;
-    downloadPoll.current = setInterval(async () => {
+    // An answer can come after another video was opened: this timer only ever stops itself.
+    const timer = setInterval(async () => {
       let ds = await getDownloadStatus(itemId);
+      if (downloadPoll.current !== timer) return;
       idle = ds.status === "idle" ? idle + 1 : 0;
       if (idle > 0 && idle < 3) return;
       if (idle >= 3) ds = { status: "error" };
-      if (selectedIdRef.current !== itemId) {
-        if (downloadPoll.current) { clearInterval(downloadPoll.current); downloadPoll.current = null; }
-        return;
-      }
       setDownloadStatus((prev) => (prev.status === ds.status && prev.file_size === ds.file_size ? prev : ds));
       if (ds.status === "complete" || ds.status === "error") {
-        if (downloadPoll.current) { clearInterval(downloadPoll.current); downloadPoll.current = null; }
+        clearInterval(timer);
+        downloadPoll.current = null;
         if (ds.status === "complete") {
           const full = await getItem(itemId);
           if (full && selectedIdRef.current === itemId) {
@@ -181,6 +172,7 @@ export function YouTubeApp({ windowId: _windowId }: { windowId: string }) {
         }
       }
     }, 2000);
+    downloadPoll.current = timer;
   }, []);
 
   const openDetail = useCallback(async (item: KnowledgeItem) => {
@@ -191,6 +183,10 @@ export function YouTubeApp({ windowId: _windowId }: { windowId: string }) {
     setDetailLoading(true);
     setDeleteError(null);
     setDownloadError(null);
+    setReingestError(null);
+    setReingesting(false);
+    transcriptReq.current += 1;
+    setTranscriptLoading(false);
     const metaSegs = (item.metadata as { transcript_segments?: TranscriptSegment[] } | null)?.transcript_segments;
     setTranscript(Array.isArray(metaSegs) ? metaSegs : []);
     setDownloadStatus({ status: "idle" });
@@ -222,11 +218,13 @@ export function YouTubeApp({ windowId: _windowId }: { windowId: string }) {
     if (downloadPoll.current) { clearInterval(downloadPoll.current); downloadPoll.current = null; }
     setSelectedId(null);
     setDetailItem(null);
+    transcriptReq.current += 1;
     setTranscript([]);
     setTranscriptLoading(false);
     setDownloadStatus({ status: "idle" });
     setDownloadError(null);
     setReingestError(null);
+    setReingesting(false);
   }, []);
 
   useEscapeBack(selectedId !== null, goBack, root);
@@ -247,33 +245,36 @@ export function YouTubeApp({ windowId: _windowId }: { windowId: string }) {
 
   const handleReIngest = useCallback(async () => {
     if (!detailItem?.source_url) return;
+    const visit = detailReq.current;   // opening another video or going back ends this visit
     setReingesting(true);
     setReingestError(null);
     try {
       const r = await ingestVideo(detailItem.source_url);
       const r2 = await ingestUrl(detailItem.source_url, { title: detailItem.title, categories: detailItem.categories, source: "library" });
       if (!r && !r2) {
-        setReingestError("Could not start re-ingest. Try again.");
+        if (visit === detailReq.current) setReingestError("Could not start re-ingest. Try again.");
         return;
       }
       const full = await getItem(detailItem.id);
-      if (full && selectedId === detailItem.id) {
-        setDetailItem(full);
+      if (full) {
+        if (visit === detailReq.current) setDetailItem(full);
         setItems((prev) => prev.map((i) => (i.id === full.id ? full : i)));
       }
     } catch {
-      setReingestError("Could not start re-ingest. Try again.");
+      if (visit === detailReq.current) setReingestError("Could not start re-ingest. Try again.");
     } finally {
-      setReingesting(false);
+      if (visit === detailReq.current) setReingesting(false);
     }
-  }, [detailItem, selectedId]);
+  }, [detailItem]);
 
   const handleDownload = useCallback(async (quality: string) => {
     if (!detailItem) return;
     if (downloadPoll.current) { clearInterval(downloadPoll.current); downloadPoll.current = null; }
     setDownloadError(null);
     setDownloadStatus({ status: "downloading" });
+    const visit = detailReq.current;
     const started = await downloadVideo(detailItem.id, quality);
+    if (visit !== detailReq.current) return;   // that video asks for its state when it is opened again
     if (!started) {
       setDownloadStatus({ status: "error" });
       setDownloadError("The download could not start. Try again.");
@@ -418,7 +419,7 @@ export function YouTubeApp({ windowId: _windowId }: { windowId: string }) {
               <RoundButton icon={ChevronLeft} label="Back to YouTube" onClick={goBack} />
               <p className="m-0 min-w-0 flex-1 truncate text-sm font-semibold text-shell-text">{detailItem.title || "YouTube"}</p>
             </div>
-            <div className="min-h-0 flex-1 overflow-hidden">{detailPane}</div>
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{detailPane}</div>
           </div>
         ) : mobileList
       ) : (

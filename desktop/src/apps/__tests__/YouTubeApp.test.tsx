@@ -349,13 +349,14 @@ describe("YouTubeApp", () => {
     const page1 = Array.from({ length: 100 }, (_, i) => ({ ...VIDEO, id: `v-${i}`, title: `Video ${i}` }));
     const page2 = [{ ...VIDEO, id: "v-100", title: "Video 100" }];
     kb.listItemsStrict.mockImplementation(async (params: any) => {
-      if ((params?.offset ?? 0) === 0) return { items: page1, count: 101 };
-      return { items: page2, count: 101 };
+      const items = [...page1, ...page2].slice(params.offset, params.offset + 100);
+      return { items, count: items.length };
     });
     render(<YouTubeApp windowId="w1" />);
     expect(await screen.findByText("Video 0")).toBeInTheDocument();
-    await waitFor(() => expect(kb.listItemsStrict).toHaveBeenCalledWith({ source_type: "youtube", limit: 100, offset: 100 }));
+    await waitFor(() => expect(kb.listItemsStrict).toHaveBeenCalledWith({ source_type: "youtube", limit: 100, offset: 99 }));
     expect(await screen.findByText("Video 100")).toBeInTheDocument();
+    expect(screen.getAllByText("Video 99")).toHaveLength(1);
   });
 
   it("on a phone shows videos before filters and opens Filter sheet", async () => {
