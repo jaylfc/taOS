@@ -22,7 +22,9 @@ Security release cut from beta.65.
 ### Upgrade
 
 - No configuration change is needed on a normal install. The restart done by the update is enough.
-- Only if you start the browser worker by hand: set `TAOS_BROWSER_WORKER_TOKEN` to the same secret for the worker and for the controller. Only if you start `sdcpp_server` by hand for other machines: set `SDCPP_HOST`, and put a firewall in front of it.
+- The update restarts taOS itself, not a browser worker or an `sdcpp_server` that you started by hand. Update taOS on the machine it runs on and start it again; until then it listens as before.
+- Only if you start the browser worker by hand: set `TAOS_BROWSER_WORKER_TOKEN` to the same secret for the worker and for the controller, then restart both, because each reads it when it starts. The secret crosses the network as plain HTTP, like other traffic between the controller and its workers: use it only on a network you trust or over a VPN.
+- Only if you start `sdcpp_server` by hand for other machines: set `SDCPP_HOST`, and put a firewall in front of it. For use on the same machine keep the default.
 
 ### Known limitations
 
