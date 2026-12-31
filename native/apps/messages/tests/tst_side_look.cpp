@@ -3,6 +3,10 @@
 #include "apphost.h"
 #include "chatengine.h"
 
+#include <QDateTime>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QJsonValue>
 #include <QPointF>
 #include <QTemporaryDir>
 #include <algorithm>
@@ -82,6 +86,15 @@ class TstSideLook : public QObject
                     break;
             }
         }
+    }
+    bool rowFullyVisible(const QString &channelId) const
+    {
+        QQuickItem *p = person(channelId);
+        if (!p)
+            return false;
+        const qreal top = p->mapToItem(m_list, QPointF(0, 0)).y(); // in the list as it is scrolled now
+        const qreal bottom = top + p->height();
+        return top >= -1 && bottom <= m_list->height() + 1;
     }
 
 private Q_SLOTS:
@@ -243,6 +256,133 @@ private Q_SLOTS:
         button->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(m_win, Qt::Key_Return);
         QVERIFY(waitFor([&] { return switcher->property("open").toBool(); }));
+        QMetaObject::invokeMethod(switcher, "hide");
+    }
+    void opening_by_agent_scrolls_row_into_view()
+    {
+        for (int w : {1240, 390}) {
+            m_win->setWidth(w);
+            m_win->setHeight(w == 1240 ? 800 : 844);
+            layout();
+            openAllSections();
+            m_fake->post("/__fake/chat", {{u"seed"_s, true}});
+            QJsonArray chans;
+            const double now = double(QDateTime::currentSecsSinceEpoch());
+            for (int i = 0; i < 17; ++i) {
+                chans.append(QJsonObject{{u"id"_s, u"ch-%1"_s.arg(i)}, {u"name"_s, u"old-%1"_s.arg(i, 2, 10, QChar(u'0'))},
+                                         {u"type"_s, u"topic"_s}, {u"members"_s, QJsonArray{u"user"_s}},
+                                         {u"created_at"_s, now - 10000 + i}, {u"last_message_at"_s, now - 10000 + i},
+                                         {u"last_preview"_s, u"hi"_s}, {u"settings"_s, QJsonObject{}}});
+            }
+            chans.append(QJsonObject{{u"id"_s, u"ch-alpha"_s}, {u"name"_s, u"alpha"_s}, {u"type"_s, u"dm"_s},
+                                     {u"members"_s, QJsonArray{u"user"_s, u"alpha"_s}}, {u"created_at"_s, now},
+                                     {u"last_message_at"_s, QJsonValue()},
+                                     {u"last_preview"_s, u""_s}, {u"settings"_s, QJsonObject{}}});
+            m_fake->post("/__fake/chat", {{u"channels"_s, chans}, {u"agents"_s, QJsonArray{
+                QJsonObject{{u"name"_s, u"alpha"_s}, {u"display_name"_s, u"Alpha"_s}, {u"status"_s, u"running"_s}}
+            }}, {u"unread"_s, QJsonObject{}}});
+            m_engine->refresh();
+            QVERIFY(waitFor([&] { return m_engine->channelsLoaded() && m_engine->channelModel()->indexOfChannel(u"ch-alpha"_s) >= 0; }));
+            layout();
+            m_list->setProperty("contentY", m_list->property("contentHeight").toReal());
+            QTest::qWait(50);
+            m_engine->openAgent(u"alpha"_s);
+            QVERIFY(waitFor([&] { return m_engine->selectedId() == u"ch-alpha"_s; }));
+            QVERIFY(waitFor([&] { layout(); return rowFullyVisible(u"ch-alpha"_s); }));
+        }
+    }
+    void row_that_comes_after_the_opening_is_shown_too()
+    {
+        m_win->setWidth(1000);
+        m_win->setHeight(680);
+        const double now = double(QDateTime::currentSecsSinceEpoch());
+        QJsonArray chans;
+        const auto chat = [](const QString &id, double at) {
+            return QJsonObject{{u"id"_s, id}, {u"name"_s, id}, {u"type"_s, u"topic"_s}, {u"members"_s, QJsonArray{u"user"_s}},
+                               {u"created_at"_s, at}, {u"settings"_s, QJsonObject{}}};
+        };
+        for (int i = 0; i < 30; ++i)
+            chans.append(chat(u"ch-%1"_s.arg(i), now - 1000 + i));
+        m_fake->post("/__fake/chat", {{u"channels"_s, chans}, {u"agents"_s, QJsonArray{}}, {u"unread"_s, QJsonObject{}}});
+        m_engine->refresh();
+        QVERIFY(waitFor([&] { return m_engine->channelModel()->indexOfChannel(u"ch-29"_s) >= 0; }));
+        openAllSections();
+        QMetaObject::invokeMethod(m_list, "positionViewAtEnd");
+        QTest::qWait(100);
+        m_engine->openChannel(u"ch-just-made"_s);
+        QTest::qWait(100);
+        chans.append(chat(u"ch-just-made"_s, now));
+        m_fake->post("/__fake/chat", {{u"channels"_s, chans}});
+        m_engine->refresh();
+        QVERIFY(waitFor([&] { return m_engine->channelModel()->indexOfChannel(u"ch-just-made"_s) >= 0; }));
+        QVERIFY(waitFor([&] { layout(); return rowFullyVisible(u"ch-just-made"_s); }));
+    }
+    void message_for_open_chat_leaves_the_list_alone()
+    {
+        m_win->setWidth(1000);
+        m_win->setHeight(680);
+        m_fake->post("/__fake/chat", {{u"seed"_s, true}, {u"extra_channels"_s, 20}});
+        m_engine->refresh();
+        QVERIFY(waitFor([&] { return m_engine->channelsLoaded() && m_engine->channelModel()->indexOfChannel(u"ch-alpha"_s) >= 0; }));
+        layout();
+        openAllSections();
+        m_engine->openChannel(u"ch-alpha"_s);
+        QVERIFY(waitFor([&] { return m_engine->selectedId() == u"ch-alpha"_s && m_engine->live(); }));
+        QVERIFY(waitFor([&] { layout(); return rowFullyVisible(u"ch-alpha"_s); })); // opened: in sight
+        QMetaObject::invokeMethod(m_list, "positionViewAtEnd");
+        QTest::qWait(100);
+        QVERIFY(!rowFullyVisible(u"ch-alpha"_s));
+        m_fake->post("/__fake/chat", {{u"frame"_s, QJsonObject{
+            {u"type"_s, u"message"_s}, {u"id"_s, u"m-open-arrive"_s}, {u"channel_id"_s, u"ch-alpha"_s},
+            {u"author_id"_s, u"beta"_s}, {u"author_type"_s, u"agent"_s}, {u"content"_s, u"ping"_s},
+            {u"created_at"_s, double(QDateTime::currentSecsSinceEpoch())}, {u"state"_s, u"complete"_s}
+        }}});
+        QVERIFY(waitFor([&] {
+            for (const ChannelRow &r : m_engine->channelModel()->rows())
+                if (r.id == u"ch-alpha"_s)
+                    return r.preview == u"ping"_s;
+            return false;
+        }));
+        QTest::qWait(200);
+        QVERIFY(!rowFullyVisible(u"ch-alpha"_s));
+        // pressed again in another place: in sight again
+        m_engine->openChannel(u"ch-alpha"_s);
+        QVERIFY(waitFor([&] { layout(); return rowFullyVisible(u"ch-alpha"_s); }));
+    }
+    void scrolled_list_does_not_jump_on_other_channel_update()
+    {
+        m_win->setWidth(1000);
+        m_win->setHeight(680);
+        m_fake->post("/__fake/chat", {{u"seed"_s, true}, {u"extra_channels"_s, 20}});
+        m_engine->refresh();
+        QVERIFY(waitFor([&] { return m_engine->channelsLoaded() && m_engine->channelModel()->indexOfChannel(u"ch-alpha"_s) >= 0; }));
+        layout();
+        openAllSections();
+        m_engine->openChannel(u"ch-alpha"_s);
+        QVERIFY(waitFor([&] { return m_engine->selectedId() == u"ch-alpha"_s && m_engine->live(); }));
+        layout();
+        m_list->setProperty("contentY", m_list->property("contentHeight").toReal());
+        QTest::qWait(100);
+        const qreal maxY = m_list->property("contentY").toReal();
+        QVERIFY(maxY > 100);
+        const qreal mid = maxY / 2.0;
+        m_list->setProperty("contentY", mid);
+        QTest::qWait(100);
+        const qreal y = m_list->property("contentY").toReal();
+        QVERIFY(qAbs(y - mid) < 2.0);
+        m_fake->post("/__fake/chat", {{u"frame"_s, QJsonObject{
+            {u"type"_s, u"message"_s}, {u"id"_s, u"m-other"_s}, {u"channel_id"_s, u"ch-general"_s},
+            {u"author_id"_s, u"alpha"_s}, {u"author_type"_s, u"agent"_s}, {u"content"_s, u"update"_s},
+            {u"created_at"_s, double(QDateTime::currentSecsSinceEpoch())}, {u"state"_s, u"complete"_s}
+        }}});
+        QVERIFY(waitFor([&] {
+            for (const ChannelRow &r : m_engine->channelModel()->rows())
+                if (r.id == u"ch-general"_s)
+                    return r.preview == u"update"_s;
+            return false;
+        }));
+        QTest::qWait(200);
+        QCOMPARE(m_list->property("contentY").toReal(), y);
     }
     void no_qml_warnings_on_the_page()
     {

@@ -139,6 +139,7 @@ Q_SIGNALS:
     void runningChanged();
     void windowActiveChanged();
     void selectedChanged();
+    void selectedBumped();
     void selectedInfoChanged(); // name, section, type, topic or members of the open one: also when the lists arrive later
     void channelsChanged();
     void messagesStateChanged();

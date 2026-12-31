@@ -124,6 +124,30 @@ SideList {
         Accessible.role: Accessible.List
         Accessible.name: qsTr("Conversations")
         C.ScrollBar.vertical: C.ScrollBar { interactive: Look.phoneRoom(Window.width) ? false : undefined; policy: C.ScrollBar.AsNeeded }
+
+        // The row of the chat that was just opened comes into sight once; a list somebody moves is left alone.
+        property bool wantSelected: false
+        function showSelected() {
+            wantSelected = root.engine.selectedId !== ""
+            Qt.callLater(revealSelected)
+        }
+        function revealSelected() {
+            if (!wantSelected)
+                return
+            const i = root.engine.channels.indexOfChannel(root.engine.selectedId)
+            if (i < 0) // a chat made this moment: its row comes with the next list
+                return
+            wantSelected = false
+            forceLayout()
+            positionViewAtIndex(i, ListView.Contain)
+        }
+        onMovementStarted: wantSelected = false
+        onCountChanged: if (wantSelected) Qt.callLater(revealSelected)
+        Connections {
+            target: root.engine
+            function onSelectedChanged() { list.showSelected() }
+            function onSelectedBumped() { list.showSelected() }
+        }
         delegate: Item {
             id: row
             required property var model

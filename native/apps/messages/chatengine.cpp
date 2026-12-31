@@ -370,6 +370,8 @@ void ChatEngine::rebuildChannels()
         else
             r.lastLine = r.preview;
         r.lastAt = c.value(u"last_message_at"_s).toDouble();
+        if (r.lastAt <= 0)
+            r.lastAt = c.value(u"created_at"_s).toDouble();
         r.unread = r.id == m_selected && m_active ? 0 : m_unread.value(r.id);
         r.muted = m_levels.value(r.id) == u"muted"_s;
         chans.append(r);
@@ -521,8 +523,10 @@ void ChatEngine::openChannel(const QString &id)
 {
     if (id.isEmpty())
         return;
-    if (id == m_selected && m_messageModel.count() > 0)
+    if (id == m_selected && m_messageModel.count() > 0) {
+        Q_EMIT selectedBumped();
         return;
+    }
     if (!m_selected.isEmpty())
         m_drafts.insert(m_selected, m_drafts.value(m_selected)); // kept as set by the composer
     m_selected = id;
@@ -686,22 +690,21 @@ void ChatEngine::onFrame(const QJsonObject &f)
     if (type == u"message"_s) {
         const QString ch = f.value(u"channel_id"_s).toString();
         Msg m = MessageModel::fromJson(f, m_userId);
-        if (ch != m_selected) {
-            if (!m.own)
-                m_unread[ch] += 1;
-            // the list's preview line
-            for (int i = 0; i < m_channels.size(); ++i) {
-                QJsonObject c = m_channels[i].toObject();
-                if (c.value(u"id"_s).toString() == ch) {
-                    c.insert(u"last_preview"_s, m.content);
-                    c.insert(u"last_preview_author"_s, m.authorId);
-                    c.insert(u"last_message_at"_s, m.createdAt);
-                    m_channels[i] = c;
-                }
+        if (ch != m_selected && !m.own)
+            m_unread[ch] += 1;
+        // the list's preview line and place, also for the open conversation
+        for (int i = 0; i < m_channels.size(); ++i) {
+            QJsonObject c = m_channels[i].toObject();
+            if (c.value(u"id"_s).toString() == ch) {
+                c.insert(u"last_preview"_s, m.content);
+                c.insert(u"last_preview_author"_s, m.authorId);
+                c.insert(u"last_message_at"_s, m.createdAt);
+                m_channels[i] = c;
             }
-            rebuildChannels();
-            return;
         }
+        rebuildChannels();
+        if (ch != m_selected)
+            return;
         // our own optimistic row for the same text: the POST result will merge it, drop duplicates by id
         const int row = m_messageModel.add(m);
         noteArrival(m.id);
