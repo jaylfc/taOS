@@ -7,6 +7,192 @@ Versions follow semver beta: `1.0.0-beta.N`, bumped on each dev->master promotio
 
 ## [Unreleased]
 
+## [1.0.0-beta.66] - 2026-12-31
+
+Security release cut from beta.65.
+
+### Security
+
+- A token that this controller never signed is refused at the door, before any part of taOS works on the request. Until now some pages checked it only after reading the request, and the list of an agent's tools did not check it at all.
+- Household members see only the browser sessions of agents they may use. Before, every signed-in person saw the sessions of all agents. Administrators still see all.
+- An agent can ask only for the list of its own tools, not for that of another agent.
+- The optional image server for machines without a graphics card (`sdcpp_server`) listens on the machine itself, unless `SDCPP_HOST` names another address. It has no sign-in of its own.
+- The browser worker listens on the one address the controller calls, no longer on all of them, and does not start on a network address without a shared secret.
+
+### Upgrade
+
+- No configuration change is needed on a normal install. The restart done by the update is enough.
+- The update restarts taOS itself, not a browser worker or an `sdcpp_server` that you started by hand. Update taOS on the machine it runs on and start it again; until then it listens as before.
+- Only if you start the browser worker by hand: set `TAOS_BROWSER_WORKER_TOKEN` to the same secret for the worker and for the controller, then restart both, because each reads it when it starts. Leave `--auth-token` out of the command that starts the worker: it would be used in place of the variable. The secret crosses the network as plain HTTP, like other traffic between the controller and its workers: use it only on a network you trust or over a VPN.
+- Only if you start `sdcpp_server` by hand for other machines: set `SDCPP_HOST`, and put a firewall in front of it. For use on the same machine keep the default.
+
+### Known limitations
+
+- Household members are not yet fully separated from each other. Do not treat a member account as isolated.
+- The repairs that beta.65 announced for the next release are not in this one, which holds security repairs only. They follow in the next larger release: creating an agent on a fresh Linux install can still fail with "Proxy devices are forbidden", and removing one with "Project doesn't allow for snapshot creation"; an agent brought back with Restore does not answer, so keep it archived; and a crash in the very moment a single app is updated from a package can lose the files saved inside that app. Agents you already have keep working.
+- After an update an agent can still be shown as "Paused" in the Agents app although it runs and answers. Press Resume to clear it.
+- On a fresh install the taOS Agent needs `opencode` on the machine before it can answer.
+
+## [1.0.0-beta.65] - 2026-12-30
+
+Security release cut from beta.64.
+
+### Security
+
+- The taOS Agent chat, which can act on the whole system, and its file uploads are administrator only. Household members and agent tokens could use them.
+- On a single-password install the signed-in owner can again install and change apps, read notifications and see the dashboard activity.
+- An agent token can no longer approve or deny a request for more access, or answer a card in Decisions. A grant on a project is approved only by the project's owner or an administrator. Pairing a new taOSc device is approved from a signed-in screen.
+- The live chat connection now follows the same membership rule as the rest of chat. Only the author or an administrator can delete a message there.
+- Agent tokens can no longer use Mail, including `taosctl mail` run with an agent's token. A grant for agents will come separately.
+- A signed-in person can no longer post into a channel they cannot read.
+- The dashboard activity list shows your own notifications only.
+- The taOS Agent's model key, chat canvas edit tokens and MCP environment values are no longer returned when read.
+- **Sharing.** Only the owner of an agent or project, or an administrator, can share it. A share counts while its sender owns the thing; older shares made by somebody else stop working by themselves.
+- **Shared folders.** Every folder has an owner. Other household members no longer see, read, change or delete it, and giving an agent access needs control of the folder and of the agent. New: take access away again (`taosctl shared_folders revoke`) and, for administrators, hand a folder to its person (`taosctl shared_folders set-owner`). Folders from before the update stay with the administrator; agents keep the access they had.
+- **Project cards.** Reopening a card follows the same rule as closing it: the agent holding it, the author of an unclaimed card, the project lead, the owner or an administrator.
+- **Data directory.** Configuration, databases, tokens and logs can be read by the account taOS runs as and no other account on the machine. Older installs are corrected at the next start, and the log names what was changed. Model servers and the memory service keep their access.
+- Store service apps now listen on 127.0.0.1 and are opened through the signed-in `/apps/<id>/` address.
+  Existing installs move over on the next start with the same port (a running app restarts once).
+  An owner can open one app to the network with `PUT /api/apps/<id>/network` (Docker and local LXC apps). An app's own manifest cannot make that choice.
+  If an app could not be moved, the owner gets a notification that names it and says why. A paused app has to be resumed first, then restart taOS.
+- Apps never receive a cookie that taOS sets, and pages from another address or port can no longer send requests through your signed-in session to Store apps, chat, canvases and agent terminals.
+- **Know the limit.** Install only apps you trust. An app opened to the network with `lan: true` can be used by anyone on that network without signing in to taOS. A browser also sends its cookies to every port of the same address, so when you open such an app directly, the app can receive your taOS sign-in and act as you. The same holds for an app opened at `127.0.0.1` or `localhost` with its own port on the taOS machine itself. Open apps through taOS (`/apps/<id>/`) to avoid this.
+- Behind a reverse proxy, keep the `Host` header or send `X-Forwarded-Host`; otherwise chat, canvases, terminals and app sockets are refused.
+- The backup download (Settings > Backup & Restore) no longer contains secrets from the configuration: provider keys, tokens, passwords, webhook addresses, environment and header values, and keys written inside an address or a command. When in doubt a value is left out, so keep your own copy of your keys.
+  Settings > Backup & Restore now says what a backup leaves out.
+- Restoring a backup keeps a key saved on this machine only for an entry whose name and address are unchanged. Any other entry comes back without its key, and the answer names it so you can enter the key again. Backups made with an earlier version still restore, but they contain your keys: delete old copies you do not need, and replace keys from a backup you have shared.
+- Updated dependencies with open advisories. Python (`uv.lock` and the macOS app
+  bundle lock `tinyagentos/requirements.lock`): `transformers` 5.25.0
+  (CVE-2026-145808; taOS does not run `transformers serve`), `multidict` 6.9.1 and
+  `lxml-html-clean` 0.4.7. Packages that must move with `transformers` change too:
+  `huggingface-hub` 2.8.0 (a major version), `tokenizers` 0.23.3, `click` 8.5.1.
+  Desktop build: `dompurify` 3.5.1, `es-toolkit` 1.54.0, `katex` 0.19.4 and
+  `parse5` 8.1.1.
+- `pyproject.toml` now requires `transformers` 5.25.0 or newer, so installs that
+  update with plain `pip` (no `uv`) and worker updates replace an older copy
+  instead of keeping it.
+
+### Changed
+
+- An app package now needs an id of up to 64 lower-case letters, digits, dots, underscores or hyphens. A refused package no longer changes anything on disk.
+
+### Fixed
+
+- Store apps work through `/apps/<id>/`: pages, stylesheets, redirects and cookies that use root paths (`/static/...`) stay inside the app, the text of its scripts is left as it is, the app's own forms post, HTTP Basic sign-in reaches the app, and WebSockets pass through with the same sign-in. Pictures written into a page (`data:` addresses in `srcset`) stay whole, and an app that is still starting, or stops in the middle of a page, gives a clear message instead of a server error.
+- The app, agent-dashboard and user-app proxies no longer keep cookies between requests, so one person's app sign-in is never sent on another person's request.
+
+### Upgrade
+
+- No configuration change is needed. The controller restart done by the update is enough; Store apps move to their new address at that start.
+- Members who used the taOS Agent or the AI helpers in the studio apps now need the administrator.
+- Consider replacing the taOS Agent's model key and any provider keys, especially on installs with more than one person.
+- The maintenance step that lets the memory service open its files no longer fails with "Operation not permitted" when that service runs under the installing person's account. It failed on fresh installs, was rolled back safely, and was tried again every time taOS asked for maintenance. Run the installer once more to get the repaired service file; a failed step is then repeated by itself.
+
+### Known limitations
+
+- Household members are not yet fully separated from each other. Do not treat a member account as isolated.
+- On a fresh Linux install, creating an agent can still fail with "Proxy devices are forbidden", and removing one with "Project doesn't allow for snapshot creation". The notes of beta.64 announced the repair for this version; we have put the security repairs first, and it follows in the next release. Agents you already have keep working.
+- After an update an agent can still be shown as "Paused" in the Agents app although it runs and answers. Press Resume to clear it.
+- Bringing back an archived agent with Restore returns it to the list, but it does not answer. This has been so in every version up to now. Keep the archived agent; the repair is written and follows in the next release.
+- If the machine crashes or loses power in the very moment a single app is updated from a package, the files saved inside that app can be lost. Updating taOS itself does not do this. The repair announced in beta.64 follows in the next release too.
+- On a fresh install the taOS Agent needs `opencode` on the machine before it can answer.
+
+## [1.0.0-beta.64] - 2026-12-29
+
+Security release cut from beta.63.
+
+### Security
+
+- Installing, updating, enabling, disabling or removing an app or theme, and changing what an app may do, now needs an administrator. Members can still open and use everything that is installed, and see a clear message if they try to install something. Update soon on installs with more than one person. Thanks to @ucsurf and @GarciaVillenaLuis for reporting this responsibly.
+- An app package is now unpacked and checked in a separate place first. A refused package no longer changes the version you already have, and cannot replace a built-in app. Updating an app, built-in apps included, removes old program files and keeps what the app saved for you.
+- Themes can only carry pictures and fonts. Other files are refused, and are no longer served from themes installed earlier. Thanks to @GarciaVillenaLuis for reporting this responsibly.
+- The message archive, its settings, and the one-tap setup of model backends and of memory are for administrators only.
+- Reading and sorting the sessions in the memory's session catalog is for administrators only. Answers no longer name folders on the server.
+- Channel connections belong to the agent's owner: members see, connect and disconnect the channels, web chat and webhook of their own agents, an administrator those of all. A member can only use a secret that was granted to that agent, and the GitHub events channel is set up by an administrator. A single-person install works as before.
+- The PDF reader behind the Library is updated (pypdf 7), which closes a known way for a specially made PDF to use up the machine's memory (CVE-2026-150312). A few PDFs that do not follow the PDF standard can no longer be read; saving them as a new PDF solves it.
+
+### Fixed
+
+- First-run setup and sign-in work again in browsers that hide the page's address from the form (they answered "cross-site request refused").
+- Running the installer again on a machine where taOS is already running now restarts it, so the updated version takes effect straight away.
+- The installer no longer stops silently on a minimal Debian or Ubuntu machine without `gnupg`, and its summary shows the machine's own network address instead of a container bridge address.
+- The desktop stays available while the installer or the rebuild service builds a new version of it, an interrupted build keeps the previous one, and it is no longer rebuilt at every start.
+- The sign-in and setup pages name their icon, so browsers no longer log a refused request for it.
+
+## [1.0.0-beta.63] - 2026-12-16
+
+Security release cut from beta.62.
+
+### Security
+
+- Canvas link previews now fetch pages through the shared outbound-request guard, so a preview cannot be pointed at addresses on this machine or its private networks. Thanks to @seoyeon223 for reporting this responsibly. Update soon.
+
+### Fixed
+
+- A fresh install with the public `install.sh` now installs the latest published taOS release instead of an old fixed revision, and creates `data/config.yaml` from the example when it is missing (an existing config is never overwritten).
+- A fresh install refuses a non-empty install directory that is not a taOS checkout, and a failed checkout is undone so a retry starts clean. Re-running over an existing checkout still updates it.
+- The systemd unit now passes `TAOS_DATA_DIR`, so a custom data directory is the one the controller uses.
+- On Debian trixie, the server installer's Docker fallback no longer fails on a file conflict between Debian's `docker-buildx` and Docker's own buildx plugin, and a rolled-back fallback leaves a working buildx and any Docker engine that was already installed.
+
+## [1.0.0-beta.62] - 2026-12-06
+
+Security release cut from beta.61.
+
+### Security
+
+- First-run setup now does nothing on an install that is already set up, and refuses requests sent from other sites. Update soon.
+- Sign-in sessions are checked more strictly against the accounts on the install. Sessions from older versions that name no account are ended once when the new version first starts, so some people may need to sign in again.
+- Project invites can be listed and created only by signed-in people, not by an agent's own token.
+- Note entries can be edited, deleted or have their history read only through the note they belong to, using your role on that note.
+
+### Fixed
+
+- Agent base-image import, delete and prefetch now require an admin.
+- Coding workspaces record who created them; only that person, their agents and admins can open or list a workspace. Workspaces from earlier versions have no recorded creator and stay admin-only.
+- Starting a shell shortcut now requires owning the agent (or being an admin), not only the shell capability.
+- Music prompts that begin with a dash are treated as text, not as options.
+- Shell shortcut tickets are tied to the person who launched them and only that person's signed-in session can use one; the shortcut list shows only your own agents (admins see all); the system health check is admin-only.
+
+## [1.0.0-beta.61] - 2026-12-01
+
+Security release cut from beta.60.
+
+### Security
+
+- The Terminal app's connection to this machine now needs an admin session, the host's local token or the built-in taOS agent. Other signed-in members are refused before any shell starts. Update soon on installs with more than one person.
+- The Terminal app's connection is accepted only from the taOS desktop's own address, so a page served from another site or another port of this machine cannot open it with a signed-in admin's browser.
+- The GitHub browser now needs an admin: its requests use this install's own GitHub account, so other members are refused instead of acting as it.
+- Opting in to or out of reading an agent's memory shelf now needs the agent's owner, and an agent's own credential is refused, so an agent cannot open its own memory to reading.
+
+## [1.0.0-beta.60] - 2026-11-26
+
+Security release cut from beta.59.
+
+### Security
+
+- Security fixes across chat, memory, agents, the store, the hub, the browser proxy, collaboration invites and sign-in. Update soon, especially on installs with more than one person.
+- Chat: attaching files from a workspace is limited to the workspaces folder and to an agent's owner or an admin. Chat channels, messages, threads, pins, search and unread counts are now visible only to a channel's members and admins, and messages are attributed to the signed-in person or the agent that sent them.
+- Memory: a person's captured chats, notes and file activity are now private to that person, and agents reach a person's memory only through their own memory search.
+- Agents: a deployed agent's token now acts as that agent for its owner and no longer has administrator rights. Agent desktops, version history, GitHub grants, messages, contacts and usage need the agent's owner or an admin. Agent keys are no longer returned when an agent is edited, and a rotated-out agent token stops working everywhere.
+- Store, hub and settings: installing and uninstalling store apps, the hub write routes, the shared notification mute list and torrent settings need an admin. Registering a deployed agent identity needs an admin.
+- Browser proxy, invites and requests: crafted page styles can no longer freeze the controller, collaboration invites no longer post to addresses on this machine or its network, and a cross-site page can no longer pause agents. Reusing an existing agent identity now needs proof from that agent.
+- Smaller fixes: deleting the root of a workspace is refused, closing another author's unclaimed task is refused, the "Decision needed" notification goes only to the person who must decide, the device lock screen is harder to guess at (see Changed), and updated dependencies (pypdf, filelock).
+
+### Changed
+
+- Members now see only their own channels and their own memory. Existing shared memory now belongs to the install owner.
+- Memory capture settings are per person; only the install-wide default needs an admin.
+- Deregistering a worker needs an administrator session.
+- Each person can have at most 50 signed-in sessions; the oldest are signed out first.
+- Agents deployed by members before this release with no recorded owner now belong to the install owner.
+- Stronger device lock: failed PIN attempts are counted across restarts with growing delays, locking the screen ends sessions signed in at the device, and the device's own screen is recognised by a private per-boot secret.
+- Agent tokens now expire after 30 days and renew through the registry refresh route. Agents can opt in to a shelf of memory their owner may read.
+
+### Fixed
+
+- Chat search now returns the full number of results from channels you can read.
+- Re-pairing a taOSusb board no longer leaves an old model key behind.
+
 ## [1.0.0-beta.59] - 2026-11-24
 
 Security hotfix cut from beta.58.
