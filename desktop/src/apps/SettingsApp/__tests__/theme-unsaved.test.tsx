@@ -2,7 +2,7 @@
  *  and leaving the page. */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ThemesPanel } from "../ThemesPanel";
-import { builtinConfig, keepTheme, useThemeStore } from "@/stores/theme-store";
+import { builtinConfig, chooseTheme, useThemeStore } from "@/stores/theme-store";
 
 const MINE = { theme_id: "mine", name: "Mine", config: { tokens: { "--color-accent": "rgb(1, 2, 3)" }, structure: {}, effects: [], requires: [] } };
 const root = document.documentElement;
@@ -15,7 +15,7 @@ beforeEach(() => {
   root.removeAttribute("style");
   saves = [];
   themes = "ok";
-  useThemeStore.setState({ activeThemeId: "graphite-dark", scheme: "dark", wallpaperIdByTheme: {} });
+  useThemeStore.setState({ activeThemeId: "@taos", activePalette: "own", activeScheme: "dark", scheme: "dark", wallpaperIdByTheme: {} });
   vi.stubGlobal("fetch", vi.fn((_: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method !== "PUT") {
       const list = () => new Response(JSON.stringify([MINE]));
@@ -32,7 +32,7 @@ beforeEach(() => {
 afterEach(async () => {
   cleanup();
   // a saved theme leaves nothing behind for the next test
-  const done = keepTheme("graphite-dark");
+  const done = chooseTheme("graphite-dark");
   await saves[saves.length - 1]!.answer(200);
   await done;
   vi.unstubAllGlobals();
@@ -52,7 +52,7 @@ describe("a preview is its own, not its theme's", () => {
     await open();
     press("Preview taOS Indigo theme");
     press("Keep");
-    fireEvent.click(screen.getByRole("radio", { name: "Ice" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Graphite + Ice" }));
     press("Preview taOS Indigo theme");
     await saves[0]!.answer(200);
     expect(bar()).toBeInTheDocument();
@@ -65,7 +65,7 @@ describe("an old failure never speaks for a newer choice", () => {
     await open();
     press("Preview taOS Indigo theme");
     press("Keep");
-    act(() => { void keepTheme("graphite-ice-dark"); });
+    act(() => { void chooseTheme("graphite-ice-dark"); });
     await saves[1]!.answer(200);
     await saves[0]!.answer(403);
     expect(alert()).toBeNull();
@@ -87,7 +87,7 @@ describe("a failed save after leaving the page", () => {
     await saves[1]!.answer(403);
     expect(alert()).toHaveTextContent(/not saved/i);
     press("Revert");
-    expect(useThemeStore.getState().activeThemeId).toBe("graphite-dark");
+    expect(useThemeStore.getState().activeThemeId).toBe("@taos");
     expect(alert()).toBeNull();
     expect(bar()).toBeNull();
   });
@@ -106,7 +106,7 @@ describe("a failed save after leaving the page", () => {
   });
   it("is said for a colour choice too", async () => {
     const first = await open();
-    fireEvent.click(screen.getByRole("radio", { name: "Ice" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Graphite + Ice" }));
     await saves[0]!.answer(403);
     first.unmount();
     await open();
@@ -117,7 +117,7 @@ describe("a failed save after leaving the page", () => {
 
 describe("an installed theme is in use", () => {
   beforeEach(() => {
-    useThemeStore.setState({ activeThemeId: "mine" });
+    useThemeStore.setState({ activeThemeId: "mine", activePalette: "own", activeScheme: "dark" });
     root.style.setProperty("--color-accent", "rgb(1, 2, 3)");
   });
   it("previews wait until it has been read, and Go back returns to it", async () => {
@@ -158,7 +158,7 @@ describe("what is on the page is not always what was not saved", () => {
     pickTile("taOS Indigo");
     expect(accent()).toBe(indigo);
     press("Revert");
-    expect(useThemeStore.getState().activeThemeId).toBe("graphite-dark");
+    expect(useThemeStore.getState().activeThemeId).toBe("@taos");
     // Graphite's own accent again: neither Indigo's nor the preview's
     expect(accent()).toBe(builtinConfig("graphite-dark")!.tokens!["--color-accent"]);
     expect(accent()).not.toBe(indigo);
@@ -176,7 +176,7 @@ describe("what is on the page is not always what was not saved", () => {
     expect(alert()).toHaveTextContent(/not saved/i);
     expect(bar()).toBeInTheDocument();
     press("Revert");
-    expect(useThemeStore.getState().activeThemeId).toBe("graphite-dark");
+    expect(useThemeStore.getState().activeThemeId).toBe("@taos");
     expect(accent()).not.toBe(indigo);
     expect(alert()).toBeNull();
   });
@@ -203,7 +203,7 @@ describe("what is on the page is not always what was not saved", () => {
     await saves[0]!.answer(403);
     await open();
     press("Revert");
-    expect(useThemeStore.getState().activeThemeId).toBe("graphite-dark");
+    expect(useThemeStore.getState().activeThemeId).toBe("@taos");
     expect(accent()).not.toBe("rgb(1, 2, 3)");
   });
 });

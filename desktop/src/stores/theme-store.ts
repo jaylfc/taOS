@@ -10,6 +10,8 @@ import { BUILTIN_WALLPAPERS } from "@/stores/builtin-wallpapers";
 
 export type { Wallpaper } from "@/stores/builtin-wallpapers";
 import type { Wallpaper } from "@/stores/builtin-wallpapers";
+import { loadWallpaperMemory, withWallpaper } from "@/stores/wallpaper-memory";
+import { TAOS_THEME } from "@/stores/theme-mix";
 
 // Wallpapers are split into (image, fallback) pairs rather than a single
 // background-shorthand so CSS media queries can control background-size
@@ -256,6 +258,8 @@ interface ThemeStore {
   effects: { module: string; params?: Record<string, unknown> }[];
 
   activeThemeId: string;
+  activePalette: string;
+  activeScheme: "dark" | "light" | "auto";
   wallpaperByTheme: Record<string, string>;
   themeDefaultWallpaper: Record<string, string>;
   themeDefaultWallpaperId: Record<string, string>;
@@ -265,6 +269,8 @@ interface ThemeStore {
   wallpaperIdByTheme: Record<string, string>;
 
   setWallpaper: (id: string) => void;
+  /** Shows the saved wallpaper at start: nobody picked it now, so it is noted for no theme. */
+  restoreWallpaper: (id: string) => void;
   toggleOverlayText: () => void;
   setWallpaperParam: (key: keyof WallpaperParams, value: number) => void;
   setWallpaperFit: (fit: WallpaperFit) => void;
@@ -297,11 +303,13 @@ export const useThemeStore = create<ThemeStore>((set, get) => ({
   structure: {},
   effects: [],
 
-  activeThemeId: "default",
+  activeThemeId: TAOS_THEME,
+  activePalette: "own",
+  activeScheme: "dark",
   wallpaperByTheme: {},
   themeDefaultWallpaper: {},
   themeDefaultWallpaperId: {},
-  wallpaperIdByTheme: {},
+  wallpaperIdByTheme: loadWallpaperMemory(),
 
   setWallpaper(id) {
     const wp = WALLPAPERS.find((w) => w.id === id);
@@ -310,9 +318,14 @@ export const useThemeStore = create<ThemeStore>((set, get) => ({
         ...wallpaperFields(wp, id),
         // An explicit pick is remembered for the active theme so switching away
         // and back restores it instead of the target theme's default.
-        wallpaperIdByTheme: { ...s.wallpaperIdByTheme, [s.activeThemeId]: id },
+        wallpaperIdByTheme: withWallpaper(s.wallpaperIdByTheme, s.activeThemeId, s.activePalette, id),
       }));
     }
+  },
+
+  restoreWallpaper(id) {
+    const wp = WALLPAPERS.find((w) => w.id === id);
+    if (wp) set(wallpaperFields(wp, id));
   },
 
   toggleOverlayText() {
@@ -527,4 +540,4 @@ export function resolveWallpaper(): string {
 }
 
 // Choosing, previewing and restoring a theme (theme-choice.ts).
-export { previewTheme, revertPreview, restoreActiveTheme, keepTheme, builtinConfig, onThemeKept, useUnsavedTheme, dismissUnsavedTheme, showUnsaved } from "@/stores/theme-choice";
+export { previewTheme, revertPreview, restoreActiveTheme, chooseTheme, choosePalette, chooseScheme, builtinConfig, onThemeKept, useUnsavedTheme, dismissUnsavedTheme, showUnsaved, useThemeReadError, themeInUseConfig } from "@/stores/theme-choice";

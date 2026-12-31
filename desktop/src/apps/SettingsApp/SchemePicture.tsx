@@ -32,11 +32,11 @@ function Scene({ set, scheme }: { set: string; scheme: SchemeName }) {
   );
 }
 
-export function SchemePicture({ set, choice, chosen }: { set: string; choice: SchemeChoice; chosen: boolean }) {
+export function SchemePicture({ set, choice, chosen, disabled }: { set: string; choice: SchemeChoice; chosen: boolean; disabled?: boolean }) {
   return (
     <span
       aria-hidden="true"
-      className={`relative block aspect-[8/5] w-full overflow-hidden rounded-2xl ${
+      className={`relative block aspect-[8/5] w-full overflow-hidden rounded-2xl ${disabled ? "opacity-40 grayscale" : ""} ${
         chosen ? "ring-2 ring-accent ring-offset-2 ring-offset-shell-bg" : ""
       }`}
     >

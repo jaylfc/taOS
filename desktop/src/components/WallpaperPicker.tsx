@@ -5,6 +5,7 @@ import { Check, Globe } from "lucide-react";
 import { Dialog, PillButton, Toggle } from "./look";
 import { WallhavenBrowser } from "./WallhavenBrowser";
 import { useState } from "react";
+import { withWallpaper } from "@/stores/wallpaper-memory";
 
 interface Props {
   open: boolean;
@@ -209,10 +210,7 @@ export function WallpaperPicker({ open, onClose }: Props) {
                             wallpaperFiles: undefined,
                             wallpaperKind: "image",
                             wallpaperOverlayText: label,
-                            wallpaperIdByTheme: {
-                              ...s.wallpaperIdByTheme,
-                              [s.activeThemeId]: id,
-                            },
+                            wallpaperIdByTheme: withWallpaper(s.wallpaperIdByTheme, s.activeThemeId, s.activePalette, id),
                           }));
                         }}
               />

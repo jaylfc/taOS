@@ -75,25 +75,24 @@ Settings, Appearance holds them (the section was called Themes).
 
 ### Colour sets
 
-- Four sets, the same as the native desktop's, each dark and light: Graphite
-  (mint), Ice, Warm and Mono. The theme ids are `<set>-<scheme>`: the set is
-  `graphite`, `graphite-ice`, `graphite-warm` or `graphite-mono`; the scheme is
-  `dark`, `light` or `auto` (Follow the day: it switches with the device's light
-  or dark setting while the page is open).
-- A person picks Dark, Light or Follow the day, then a colour circle. An agent
-  does the same with `PUT /api/preferences/themes` and
-  `{"active_theme_id": "graphite-warm-auto"}` (an administrator session; the
-  desktop takes it the next time it loads). `GET /api/themes` lists installed
+- Theme and palette are separate choices. The saved record is always written
+  whole: `active_theme_id`, `palette`, `scheme`.
+- Palettes: `own`, `graphite`, `graphite-ice`, `graphite-mono`, `graphite-warm`.
+  Schemes: `dark`, `light`, `auto` (Follow the day follows the device setting).
+- A person picks Dark, Light or Follow the day, then a palette. An agent does
+  the same with `PUT /api/preferences/themes` and
+  `{"active_theme_id":"taos","palette":"graphite-warm","scheme":"auto"}` (an
+  administrator session; the desktop takes it the next time it loads).
+- `active_theme_id` is the theme (`taos`, or an installed/builtin theme id).
+  `default` means the older taOS Dark theme. `GET /api/themes` lists installed
   themes only, not the built-in ones.
-- A person who never chose a theme gets Graphite dark. A stored choice,
-  `default` (taOS Dark) included, is kept. A colour set never changes the
-  wallpaper.
+- A person who never chose gets taOS with Graphite dark. A stored choice is kept.
+  A palette change never changes the wallpaper.
 - The values are byte copies of the native `theme.json` files in
-  `desktop/src/theme/colour-sets/data/`; `convert.ts` beside them is the only
-  place that maps them to web tokens. Never edit a value by hand: copy the
-  native file again and update the checksum in the data test.
+  `desktop/src/theme/colour-sets/data/`; `convert.ts` maps them to web tokens.
+  Never edit a value by hand: copy the native file again and update the checksum.
 
-### The older themes (More themes)
+### The older themes
 
 - Four builtin themes ship for the new look: Fjord, Fjord Light, Dune and Dune
   Light. Each carries the tokens of taOS Dark or taOS Light with only the accent

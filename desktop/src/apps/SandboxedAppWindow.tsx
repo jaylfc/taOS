@@ -141,6 +141,8 @@ export function SandboxedAppWindow({
   // avoid re-renders on unrelated store updates.
   const scheme = useThemeStore((s) => s.scheme);
   const themeId = useThemeStore((s) => s.activeThemeId); // another colour set, same scheme
+  const activePalette = useThemeStore((s) => s.activePalette);
+  const activeScheme = useThemeStore((s) => s.activeScheme);
 
   // Post theme tokens into the iframe for first-party apps.
   useEffect(() => {
@@ -148,7 +150,7 @@ export function SandboxedAppWindow({
     const iframe = iframeRef.current;
     if (!iframe?.contentWindow) return;
     iframe.contentWindow.postMessage({ taosTheme: readThemeTokens() }, "*");
-  }, [isFirstParty, scheme, themeId]);
+  }, [isFirstParty, scheme, themeId, activePalette, activeScheme]);
 
   // Also post tokens once when the iframe loads (the scheme effect may fire
   // before the frame is ready on the first render).

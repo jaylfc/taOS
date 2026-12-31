@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ThemesPage } from "./ThemesPage";
-import { keepTheme, previewTheme, revertPreview, useThemeStore } from "@/stores/theme-store";
+import { chooseTheme, previewTheme, revertPreview, useThemeStore } from "@/stores/theme-store";
 
 let saves: Array<(status: number) => Promise<void>>;
 
@@ -16,7 +16,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   cleanup();
-  const done = keepTheme("graphite-dark");
+  const done = chooseTheme("graphite-dark");
   await saves[saves.length - 1]!(200);
   await done;
   vi.unstubAllGlobals();
@@ -72,7 +72,7 @@ describe("applying it again", () => {
     apply("taOS Indigo");
     const indigo = accent();
     // as Appearance in Settings does while the save is on its way
-    act(() => previewTheme({ tokens: { "--color-accent": "rgb(1, 2, 3)" }, structure: {}, effects: [], requires: [] }, null));
+    act(() => previewTheme("mine", { tokens: { "--color-accent": "rgb(1, 2, 3)" }, structure: {}, effects: [], requires: [] }));
     await saves[0]!(403);
     apply("taOS Indigo");
     expect(accent()).toBe(indigo);

@@ -18,10 +18,11 @@ export function useTerminalSession(container: RefObject<HTMLDivElement | null>, 
 
   // the terminal follows the theme while it runs
   const themeId = useThemeStore((s) => s.activeThemeId);
+  const activePalette = useThemeStore((s) => s.activePalette);
   const scheme = useThemeStore((s) => s.scheme);
   useEffect(() => {
     if (term.current) term.current.options.theme = buildXtermTheme();
-  }, [themeId, scheme]);
+  }, [themeId, activePalette, scheme]);
 
   useEffect(() => {
     if (!target) return;

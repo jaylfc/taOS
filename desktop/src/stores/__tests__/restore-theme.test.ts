@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { restoreActiveTheme, keepTheme, useThemeStore } from "../theme-store";
+import { restoreActiveTheme, chooseTheme, useThemeStore } from "../theme-store";
 
 beforeEach(() => {
   document.documentElement.removeAttribute("style");
@@ -37,7 +37,7 @@ describe("restoreActiveTheme", () => {
     await restoreActiveTheme();
 
     expect(document.documentElement.style.getPropertyValue("--color-accent")).toBe("#4fd8b4");
-    expect(useThemeStore.getState().activeThemeId).toBe("graphite-dark");
+    expect(useThemeStore.getState().activeThemeId).toBe("@taos");
   });
 
   it("does not throw on fetch failure", async () => {
@@ -52,25 +52,25 @@ describe("wallpaper restore on theme switch", () => {
   });
 
   it("applies a theme's defaultWallpaperId when it declares one", () => {
-    keepTheme("indigo", { tokens: {}, defaultWallpaperId: "neural-live" });
+    chooseTheme("indigo", { tokens: {}, defaultWallpaperId: "neural-live" });
     expect(useThemeStore.getState().wallpaperId).toBe("neural-live");
   });
 
   it("restores the global default when switching to a theme with no default (not the previous theme's wallpaper)", () => {
     // Indigo set neural-live; switching to Dark/Light (no defaultWallpaperId)
     // must not leave neural-live stuck.
-    keepTheme("indigo", { tokens: {}, defaultWallpaperId: "neural-live" });
+    chooseTheme("indigo", { tokens: {}, defaultWallpaperId: "neural-live" });
     expect(useThemeStore.getState().wallpaperId).toBe("neural-live");
-    keepTheme("default", { tokens: {} });
+    chooseTheme("default", { tokens: {} });
     expect(useThemeStore.getState().wallpaperId).toBe("graphite");
   });
 
   it("restores the user's explicit per-theme wallpaper choice over the default", () => {
-    keepTheme("default", { tokens: {} });
+    chooseTheme("default", { tokens: {} });
     useThemeStore.getState().setWallpaper("ocean"); // user picks Ocean for Dark
-    keepTheme("indigo", { tokens: {}, defaultWallpaperId: "neural-live" });
+    chooseTheme("indigo", { tokens: {}, defaultWallpaperId: "neural-live" });
     expect(useThemeStore.getState().wallpaperId).toBe("neural-live");
-    keepTheme("default", { tokens: {} }); // back to Dark -> Ocean restored
+    chooseTheme("default", { tokens: {} }); // back to Dark -> Ocean restored
     expect(useThemeStore.getState().wallpaperId).toBe("ocean");
   });
 });
@@ -133,7 +133,7 @@ it("does not undo a theme chosen while the saved one was still being read", asyn
     return Promise.resolve(new Response("[]"));
   });
   const restoring = restoreActiveTheme();
-  await keepTheme("indigo");
+  await chooseTheme("indigo");
   answer(new Response(JSON.stringify({ active_theme_id: "light" })));
   await restoring;
   expect(useThemeStore.getState().activeThemeId).toBe("indigo");
