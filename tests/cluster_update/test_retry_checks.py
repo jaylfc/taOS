@@ -92,7 +92,7 @@ async def test_a_controller_that_still_misses_something_is_not_done_by_a_retry(f
         _offers(farm, "chat:1", capabilities=("chat",))
         one = await farm.worker("one")
         await farm.press()
-        await farm.until("controller", "updating")
+        await farm.until_installed()
         await farm.restart()
         _offers(farm, *left["names"], capabilities=left["capabilities"])
         await farm.until("controller", "checking")
