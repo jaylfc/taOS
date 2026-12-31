@@ -23,6 +23,29 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+// The compositor stops asking for pictures when the display is off or another app is in front.
+class Seen : public QObject {
+public:
+    Seen(QQuickWindow *w, std::function<void(bool)> tell) : m_w(w), m_tell(std::move(tell)) {
+        w->installEventFilter(this);
+        m_wait.setSingleShot(true);
+        m_wait.setInterval(4000);
+        connect(&m_wait, &QTimer::timeout, this, [this] { if (!m_w->isExposed()) m_tell(false); });
+    }
+    bool eventFilter(QObject *o, QEvent *e) override {
+        if (e->type() == QEvent::Expose) {
+            if (m_w->isExposed()) { m_wait.stop(); m_tell(true); }
+            else if (!m_wait.isActive()) m_wait.start();
+        }
+        return QObject::eventFilter(o, e);
+    }
+
+private:
+    QQuickWindow *m_w;
+    std::function<void(bool)> m_tell;
+    QTimer m_wait;
+};
+
 static int fail(const QString &s) { std::fprintf(stderr, "taos-remote-app: %s\n", qPrintable(s)); return 1; }
 
 static int stopPipe[2];
@@ -123,6 +146,7 @@ int main(int argc, char **argv) {
     settle.start();
     QObject::connect(video, &VideoItem::typingChanged, [&] { settle.start(); });
     QObject::connect(&app, &QCoreApplication::aboutToQuit, [&] { settings.setValue(turnKey, w->property("turned")); });
+    Seen seen(w, [&](bool on) { if (stream) stream->setSeen(on); });
     QObject::connect(w, &QQuickWindow::visibleChanged, [&](bool v) { if (!v) app.quit(); });
     // Being stopped is the same as closing the window: the app over there closes too.
     if (pipe2(stopPipe, O_CLOEXEC | O_NONBLOCK) != 0) return fail("no pipe");

@@ -32,6 +32,7 @@ public:
 
     void resize(QSize pixels, double scale);  // a new picture size: stop and join again with it
     Q_SLOT void retry();
+    void setSeen(bool seen);          // nobody can see the window: no stream, the app stays open there
     void finish();                    // the window is closed: ask the app to close
     static QString startQuery(const StreamConfig &c, const QByteArray &key, quint32 keyId, bool withExtras);
     static int pauseMs(int attempt);  // 250 ms, doubling, never over 5 s
@@ -53,7 +54,7 @@ protected:
     void run() override;
 
 private:
-    enum class Leave { Lost, Resize, Stop, Ended };
+    enum class Leave { Lost, Resize, Stop, Ended, Unseen };
     bool connectOnce(bool *hopeless, QString *error);
     Leave waitForEnd();
     void sleepFor(int ms);
@@ -67,7 +68,7 @@ private:
     QMutex m_lock;
     QWaitCondition m_wake;
     std::atomic<bool> m_stop{false}, m_live{false};
-    bool m_terminated = false, m_resize = false, m_retry = false, m_starting = false;
+    bool m_terminated = false, m_resize = false, m_retry = false, m_starting = false, m_seen = true;
     int m_endCode = 0;
     std::atomic<int> m_received{0};
     double m_restX = 0, m_restY = 0;

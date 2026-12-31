@@ -73,6 +73,12 @@ void Stream::resize(QSize p, double scale) {
     m_resize = true;
     m_wake.wakeAll();
 }
+void Stream::setSeen(bool seen) {
+    QMutexLocker l(&m_lock);
+    if (seen == m_seen) return;
+    m_seen = seen;
+    m_wake.wakeAll();
+}
 void Stream::retry() { QMutexLocker l(&m_lock); m_retry = true; m_wake.wakeAll(); }
 void Stream::finish() {
     QMutexLocker l(&m_lock);
@@ -192,10 +198,10 @@ bool Stream::connectOnce(bool *hopeless, QString *error) {
 
 Stream::Leave Stream::waitForEnd() {
     QMutexLocker l(&m_lock);
-    while (!m_stop && !m_terminated && !m_resize) m_wake.wait(&m_lock);
+    while (!m_stop && !m_terminated && !m_resize && m_seen) m_wake.wait(&m_lock);
     if (m_stop) return Leave::Stop;
     if (m_terminated) return m_endCode == ML_ERROR_GRACEFUL_TERMINATION ? Leave::Ended : Leave::Lost;
-    return Leave::Resize;
+    return m_resize ? Leave::Resize : Leave::Unseen;
 }
 
 void Stream::sleepFor(int ms) {
@@ -212,7 +218,12 @@ void Stream::run() {
     while (!m_stop) {
         bool hopeless = false;
         QString error;
-        { QMutexLocker l(&m_lock); m_retry = false; }
+        {
+            QMutexLocker l(&m_lock);
+            while (!m_seen && !m_stop) m_wake.wait(&m_lock);
+            if (m_stop) break;
+            m_retry = false;
+        }
         if (connectOnce(&hopeless, &error)) {
             attempt = 0;
             was = true;
@@ -224,6 +235,7 @@ void Stream::run() {
             LiStopConnection();
             if (why == Leave::Stop) break;
             ended = why == Leave::Ended;
+            if (why == Leave::Unseen) { qInfo("not seen: stream stopped"); emit stateChanged(Rejoining, "One moment..."); continue; }
             // Ending again and again right after the start does not begin a new wait.
             if (steady.hasExpired() || patience.hasExpired()) patience.setRemainingTime(kPatienceMs);
             emit stateChanged(Rejoining, why == Leave::Resize ? QString() : ended ? m_c.title + " was closed there. Opening it again..." : QStringLiteral("Connection lost. Joining again..."));
