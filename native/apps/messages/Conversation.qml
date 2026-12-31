@@ -70,7 +70,7 @@ Item {
                     objectName: "headerAvatar"
                     size: 44
                     filled: true
-                    key: root.engine.selectedId
+                    key: header.agentDm && root.engine.selectedAgent !== "" ? root.engine.selectedAgent : root.engine.selectedId
                     glyph: header.topicOrGroup ? "users" : (header.agentDm ? "bot" : "")
                     person: !header.topicOrGroup && !header.agentDm
                 }

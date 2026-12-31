@@ -47,6 +47,7 @@ class ChatEngine : public QObject
     Q_PROPERTY(bool isAdmin READ isAdmin NOTIFY userChanged)
     Q_PROPERTY(bool selectedArchived READ selectedArchived NOTIFY selectedInfoChanged)
     Q_PROPERTY(bool selectedIsAgent READ selectedIsAgent NOTIFY selectedInfoChanged)
+    Q_PROPERTY(QString selectedAgent READ selectedAgent NOTIFY selectedInfoChanged)
     Q_PROPERTY(QString stallText READ stallText NOTIFY stallChanged)
     Q_PROPERTY(bool stalled READ stalled NOTIFY stallChanged)
 public:
@@ -92,6 +93,7 @@ public:
     bool isAdmin() const { return m_isAdmin; }
     bool selectedArchived() const { return selectedSection() == u"Archived"; }
     bool selectedIsAgent() const; // also when the chat is in Archived
+    QString selectedAgent() const;
     QString stallText() const { return m_stallText; }
     bool stalled() const { return m_stalled; }
 
