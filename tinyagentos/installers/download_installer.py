@@ -132,12 +132,11 @@ async def download_file(
             # Follow redirect -- validate the target on the next iteration.
             if resp.status_code in (301, 302, 303, 307, 308):
                 location = resp.headers.get("location")
+                await resp.aclose()              # its body is of no use and could be of any size
                 if not location:
-                    await resp.aread()
                     raise ValueError(
                         f"Redirect without Location header from {current_url!r}"
                     )
-                await resp.aread()
                 current_url = urljoin(current_url, location)
                 continue
 

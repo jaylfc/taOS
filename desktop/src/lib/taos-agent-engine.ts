@@ -53,10 +53,23 @@ export async function waitForAgentEngine(onChange: (e: AgentEngine) => void): Pr
   return LOST;
 }
 
-/** After a failure: tells every change until the returned function is called. */
+/**
+ * After a failure: tells every change until the returned function is called. One question at a time, so an old answer
+ * never replaces a newer one, and an answer that comes after the end is not told any more.
+ */
 export function watchFailedEngine(onChange: (e: AgentEngine) => void): () => void {
-  const timer = setInterval(() => void fetchAgentEngine().then((e) => e && onChange(e)), AFTER_FAILURE_MS);
-  return () => clearInterval(timer);
+  let ended = false;
+  let timer = setTimeout(look, AFTER_FAILURE_MS);
+  async function look() {
+    const now = await fetchAgentEngine();
+    if (ended) return;
+    if (now) onChange(now);
+    if (!ended) timer = setTimeout(look, AFTER_FAILURE_MS);
+  }
+  return () => {
+    ended = true;
+    clearTimeout(timer);
+  };
 }
 
 /** null: it is running. Otherwise the sentence to show. */

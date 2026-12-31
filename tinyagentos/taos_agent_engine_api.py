@@ -16,6 +16,7 @@ _SENTENCES = {
     "access": "taOS is not allowed to write into its own data folder, so the agent could not be set up. "
               "Repair the folder's rights, then press Repair.",
     "broken": "The agent's program was fetched but does not start on this computer. The log of taOS says why.",
+    "busy": "This computer was too busy to start the agent's program. taOS tries again by itself, or press Repair.",
     "unsupported": "taOS cannot set up the agent on this kind of computer.",
 }
 

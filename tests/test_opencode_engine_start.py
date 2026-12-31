@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import io
 import os
+import subprocess
 import tarfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -97,6 +99,33 @@ async def test_a_program_that_does_not_start_is_never_ready(tmp_path, download, 
     assert api.trigger_engine_repair(app_state)["started"] is True
     await _until(lambda: oe.engine_state()["state"] == "ready")
     assert download.calls == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trouble", [
+    subprocess.TimeoutExpired("opencode", 60), OSError(errno.EAGAIN, "no process free"), OSError(errno.ENOMEM, "no memory"),
+    OSError(errno.EMFILE, "too many open files"), OSError(errno.ETXTBSY, "still open"),
+])
+async def test_a_busy_computer_is_not_a_broken_program(tmp_path, monkeypatch, download, trouble):
+    """The program could not even be tried: taOS says so and tries again by itself, unlike after "broken"."""
+    real, busy = oe.subprocess.run, [True]
+
+    def run(*a, **kw):
+        if busy[0]:
+            raise trouble
+        return real(*a, **kw)
+
+    monkeypatch.setattr(oe.subprocess, "run", run)
+    monkeypatch.setattr(oe.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(oe, "_RETRY_DELAYS", (0.3,))
+    app_state = SimpleNamespace(data_dir=tmp_path, _background_tasks=set())
+    oe.start_engine_background(app_state)
+    await _until(lambda: oe.engine_state()["state"] == "failed")
+    assert oe.engine_state()["reason"] == "busy"
+    assert "too busy" in api.engine_message(oe.engine_state())
+    assert not oe.engine_path(tmp_path).exists()
+    busy[0] = False
+    await _until(lambda: oe.engine_state()["state"] == "ready")       # nobody pressed Repair
 
 
 @pytest.mark.asyncio

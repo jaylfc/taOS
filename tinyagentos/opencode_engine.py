@@ -16,7 +16,7 @@ import tarfile
 import time
 from pathlib import Path
 
-from tinyagentos.atomic_io import atomic_write_bytes
+from tinyagentos.atomic_io import atomic_write_bytes, durable_replace
 from tinyagentos.installers.download_installer import download_file
 from tinyagentos.task_utils import _create_supervised_task
 
@@ -103,6 +103,8 @@ def _starts(program: Path) -> bool:
                 time.sleep(0.2)
                 continue
             logger.warning("the agent's program does not start: %s", exc)
+            if isinstance(exc, subprocess.TimeoutExpired) or getattr(exc, "errno", None) in _PASSING:
+                raise _Busy("the computer was too busy to start the program") from exc
             return False
     if done.returncode != 0 or VERSION not in done.stdout:
         logger.warning("the agent's program ended with %s: %s", done.returncode, (done.stderr or done.stdout)[-300:])
@@ -112,6 +114,14 @@ def _starts(program: Path) -> bool:
 
 class _DoesNotStart(RuntimeError):
     pass
+
+
+class _Busy(RuntimeError):
+    """The program could not be tried just now; that says nothing about the program."""
+
+
+# no memory, no free process, too many open files, still held open by another start
+_PASSING = {errno.EAGAIN, errno.ENOMEM, errno.EMFILE, errno.ENFILE, errno.ETXTBSY}
 
 
 def _free_bytes(path: Path) -> int:
@@ -133,6 +143,8 @@ def _fail_reason(exc: Exception) -> str:
     name = type(exc).__name__.lower()
     if isinstance(exc, _DoesNotStart):
         return "broken"
+    if isinstance(exc, _Busy):
+        return "busy"
     if isinstance(exc, PermissionError):
         return "access"
     if isinstance(exc, (tarfile.TarError, ValueError)) or "sha256" in msg or "damaged" in msg or "member" in msg:
@@ -169,7 +181,7 @@ def _extract_opencode(archive_path: Path, target: Path) -> None:
         atomic_write_bytes(trial, data, mode=0o700)
         if not _starts(trial):
             raise _DoesNotStart("the program does not start on this computer")
-        os.replace(trial, target)
+        durable_replace(trial, target)
     finally:
         trial.unlink(missing_ok=True)
     for p in (target.parent, target.parent.parent, target.parent.parent.parent):
