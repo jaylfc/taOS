@@ -23,7 +23,6 @@ from tinyagentos.routes.agent_view_auth import (
     _owner,
     _person,
     _publish_changed,
-    _visible_agent_ids,
     _write,
 )
 from tinyagentos.routes.agent_view_groups import router as groups_router

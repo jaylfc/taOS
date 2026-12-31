@@ -152,15 +152,10 @@ class TestAgentDirectoryRoute:
         self, directory_client
     ):
         app = directory_client._app
-        admin_uid = directory_client._test_admin_uid
         app.state.config.agents = []
         registry = app.state.agent_registry
-        cid_a, _ = await _register_agent(
-            app, display_name="Directory Alice", handle="@alice", role="lead", user_id=admin_uid
-        )
-        cid_b, _ = await _register_agent(
-            app, display_name="Directory Bob", handle="@bob", role="worker", user_id=""
-        )
+        cid_a, _ = await _register_agent(app, display_name="Directory Alice", handle="@alice", role="lead", user_id=directory_client._test_admin_uid)
+        cid_b, _ = await _register_agent(app, display_name="Directory Bob", handle="@bob", role="worker", user_id="")
         await registry.set_bio(cid_a, "Lead on the keep; owns deploys.")
         await registry.set_bio(cid_b, "Worker; libraries and tests.")
         await registry.set_sponsorship(cid_a, "proj-keep", "contact-1")
@@ -194,9 +189,7 @@ class TestAgentDirectoryRoute:
         cid_a, _ = await _register_agent(
             app, display_name="PA Alice", handle="@paalice", user_id=admin_uid
         )
-        cid_b, _ = await _register_agent(
-            app, display_name="Other Bob", handle="@otherbob", user_id=""
-        )
+        cid_b, _ = await _register_agent(app, display_name="Other Bob", handle="@otherbob", user_id="")
 
         settings = app.state.desktop_settings
         await settings.save_preference(
@@ -551,10 +544,8 @@ class TestDirectoryVisibility:
         assert sorted(entries[world["cid_admin"]]["projects"]) == sorted(
             [world["shared"], world["admin_only"]]
         )
-        assert world["cid_member"] not in entries
-        assert world["cid_outsider"] not in entries
-        assert body["other_owners_count"] == 2
-        assert "outsider secret bio" not in resp.text
+        assert world["cid_member"] not in entries and world["cid_outsider"] not in entries
+        assert body["other_owners_count"] == 2 and "outsider secret bio" not in resp.text
 
 
 

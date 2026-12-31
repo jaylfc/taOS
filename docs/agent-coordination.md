@@ -1294,16 +1294,25 @@ rules keep it trustworthy:
   `tinyagentos.agent_directory.build_agent_directory`, returning the
   read-only union of `agent_registry` and `config.agents` joined strictly
   by `registry_canonical_id` (never by name; config-only agents appear as
-  `config:<id>` and duplicate names remain separate rows). Query param
-  `?include=archived,revoked` adds archived/revoked rows marked by
-  `status`. Additive fields include `id`, `name`, `framework`, `origin`,
-  `deployed`, `state`, `last_seen`, `machine`, `picture`, and `actions`.
-  Signed-in human callers also receive their per-person view overrides
-  (`shown_name`, `colour`, `labels`, `group_id`, `position`, `hidden`,
-  plus top-level `groups`, `labels`, `revision`, `hidden_count`,
-  `other_owners_count`); agent JWT callers receive none of those personal
-  view fields. If one store is unreadable the route returns HTTP 200 with
-  `incomplete: [...]`; if both stores are unreadable it returns HTTP 503.
+  `config:<id>` and duplicate names remain separate rows). Human callers
+  see `active` and `suspended` agents by default, plus any deployed config
+  agent they own regardless of status (so a running container never
+  vanishes when its identity is revoked); `?include=archived,revoked` adds
+  non-deployed archived/revoked rows marked by `status` (ignored for agent
+  callers, which stay active-only). Additive fields include `id`, `name`,
+  `framework`, `origin`, `deployed`, `state`, `last_seen`, `machine`,
+  `picture`, and `actions` (revoked/suspended deployed agents expose
+  `view`, `permissions`, `stop` only). Signed-in human callers also
+  receive their per-person view overrides (`shown_name`, `colour`,
+  `labels`, `group_id`, `position`, `hidden`, plus top-level `groups`,
+  `labels`, `revision`, `hidden_count`, `other_owners_count`,
+  `unresolved_count`); agent JWT callers receive none of those personal
+  view fields. If one store cannot be read the route returns HTTP 200 with
+  `incomplete: [...]` (and `PUT /api/agents/view/layout` returns HTTP 503
+  while incomplete); if both stores are unreadable it returns HTTP 503.
+  Dangling `registry_canonical_id` entries stay hidden (fail closed) and
+  are counted in `unresolved_count` for admins without marking
+  `incomplete`.
 - **The view is scoped by the shared ownership boundary.** Human callers
   follow `is_my_agent` (shared with `saver_cards.owner_agent_moods()`):
   an admin sees their own agents plus unclaimed (no-owner) agents, while

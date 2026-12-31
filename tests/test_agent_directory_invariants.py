@@ -1,6 +1,9 @@
 from unittest.mock import AsyncMock, patch
 import pytest
-from tests.test_agent_directory import _member_client, _register_agent, directory_client  # noqa: F401
+
+pytest_plugins = ["test_agent_directory"]
+from test_agent_directory import _member_client, _register_agent
+
 LS = "tinyagentos.agent_directory._last_seen"
 
 async def _get(c, q="", seen=None):
