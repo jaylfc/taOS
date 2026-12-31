@@ -8,7 +8,8 @@ CPU-only today — works on RK3588, x86 servers, anything with enough RAM.
 
 Environment:
   SDCPP_MODEL_PATH   path to the .gguf model (required)
-  SDCPP_HOST         bind host (default 0.0.0.0)
+  SDCPP_HOST         bind host (default 127.0.0.1: nobody signs in here,
+                     so set another address only behind a firewall)
   SDCPP_PORT         bind port (default 7864)
   SDCPP_THREADS      inference threads (default 8)
   SDCPP_MODEL_NAME   model id reported to /v1/models (default dreamshaper-8-lcm)
@@ -37,7 +38,7 @@ logger = logging.getLogger("sdcpp_server")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 MODEL_PATH = Path(os.environ.get("SDCPP_MODEL_PATH", "data/models/dreamshaper-8-lcm-iq4_nl.gguf"))
-HOST = os.environ.get("SDCPP_HOST", "0.0.0.0")
+HOST = os.environ.get("SDCPP_HOST", "127.0.0.1")
 PORT = int(os.environ.get("SDCPP_PORT", "7864"))
 THREADS = int(os.environ.get("SDCPP_THREADS", "8"))
 MODEL_NAME = os.environ.get("SDCPP_MODEL_NAME", "dreamshaper-8-lcm")

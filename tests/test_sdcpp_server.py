@@ -16,7 +16,6 @@ Covers:
 from __future__ import annotations
 
 import base64
-import io
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -298,3 +297,16 @@ class TestMain:
         assert call_kwargs[1]["host"] == "127.0.0.1"
         assert call_kwargs[1]["port"] == "9999"
         assert call_kwargs[1]["log_level"] == "info"
+
+
+def test_listens_on_this_machine_only_unless_told_otherwise(monkeypatch):
+    """Nobody signs in at this server, so the network must not reach it by default."""
+    import importlib
+
+    monkeypatch.delenv("SDCPP_HOST", raising=False)
+    fresh = importlib.reload(mod)
+    assert fresh.HOST == "127.0.0.1"
+    monkeypatch.setenv("SDCPP_HOST", "192.0.2.7")
+    assert importlib.reload(mod).HOST == "192.0.2.7"
+    monkeypatch.delenv("SDCPP_HOST")
+    importlib.reload(mod)

@@ -1155,7 +1155,8 @@ reaches a route handler, and the status code says WHICH thing was wrong:
   "Authentication required"}`** from the session gate. A correct URL is never
   reported as missing.
 - **The credential is dead** (revoked, or rotated so its `iat` predates the
-  identity's `token_min_iat`) -> **401**, on any path. A dead credential is
+  identity's `token_min_iat`), or this controller never signed it -> **401**,
+  on any path. A dead credential is
   never dressed up as a wrong URL.
 - **No credential at all** -> **401** on every path, existing or not, so an
   anonymous caller cannot enumerate routes by status code.

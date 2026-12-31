@@ -26,6 +26,7 @@ from tinyagentos.agent_token_auth import (
     check_agent_identity,
 )
 from tinyagentos.auth import AuthStoreCorruptError
+from tinyagentos.registry_token_check import is_forged_registry_token
 from tinyagentos.device_scopes import (
     ACTIVITY_READ,
     AGENTS_READ,
@@ -1545,15 +1546,14 @@ class AuthMiddleware(BaseHTTPMiddleware):
                             # Not the native agent or verification failed; fall through
                             pass
 
-                        # For desktop paths, only the native agent is authenticated.
-                        # Non-native agents (including deployed agents and superseded native
-                        # agents) are rejected at the middleware layer with 403. For
-                        # skill-exec and other allowlisted paths, non-matching agents get
-                        # registry_jwt_candidate (route will 403).
+                        # Desktop paths: the native agent only. Elsewhere a token we
+                        # signed goes to the route (registry_jwt_candidate, route 403s).
                         if is_desktop_path:
                             return JSONResponse({"detail": "forbidden"}, status_code=403)
                         elif _is_agent_render_path(request.method, path) and request.cookies.get("taos_session"):
                             pass  # preserve session fallback on shared /api/gpu-queue/jobs routes
+                        elif is_forged_registry_token(request, presented):
+                            return JSONResponse({"detail": "invalid or malformed registry token"}, status_code=401)
                         else:
                             request.state.user_id = None
                             request.state.is_admin = False
