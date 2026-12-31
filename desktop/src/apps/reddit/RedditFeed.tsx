@@ -26,8 +26,9 @@ export function RedditFeed(props: {
   authed: boolean;
   saveError?: string | null;
   onRetrySave?: () => void;
+  onDismissSave?: () => void;
 }) {
-  const { title, query, searched, onQueryChange, onSearch, sort, onSort, posts, loading, error, onRetry, activeSub, activeSection, onOpen, onSave, savingPostId, savedFor, authed, saveError, onRetrySave } = props;
+  const { title, query, searched, onQueryChange, onSearch, sort, onSort, posts, loading, error, onRetry, activeSub, activeSection, onOpen, onSave, savingPostId, savedFor, authed, saveError, onRetrySave, onDismissSave } = props;
   const showPick = !activeSub && activeSection === "subreddits" && !searched;
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" aria-label="Reddit feed">
@@ -49,7 +50,10 @@ export function RedditFeed(props: {
       {saveError && (
         <div className="mx-4 mt-3 flex flex-col items-start gap-3 rounded-[20px] bg-shell-bg-deep p-4 text-sm text-shell-text max-md:mx-3" role="alert">
           <p className="m-0">{saveError}</p>
-          {onRetrySave && <PillButton onClick={onRetrySave}>Try again</PillButton>}
+          <div className="flex flex-wrap gap-2">
+            {onRetrySave && <PillButton onClick={onRetrySave}>Try again</PillButton>}
+            {onDismissSave && <PillButton onClick={onDismissSave}>Dismiss</PillButton>}
+          </div>
         </div>
       )}
       <div className="min-h-0 flex-1 overflow-auto px-4 py-3 max-md:px-3">

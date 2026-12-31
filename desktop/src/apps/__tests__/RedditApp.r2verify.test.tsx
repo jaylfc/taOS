@@ -183,7 +183,7 @@ describe("Reddit threads and the Library", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not re-ingest “New model released”.");
   });
 
-  it.each([["desktop", setDesktop], ["phone", setMobile]])("keeps a failure in sight when it fails again without its thread, on the %s", async (where, size) => {
+  it.each([["desktop", setDesktop], ["phone", setMobile]])("keeps a failure in sight when it fails again without its thread, on the %s", async (_where, size) => {
     size();
     api.listItems.mockResolvedValue({ items: [item()], count: 1 });
     let answer: (v: null) => void = () => {};
@@ -199,9 +199,11 @@ describe("Reddit threads and the Library", () => {
     expect(api.ingestUrl).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("alert")).toHaveTextContent(failure);
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
-    if (where === "desktop") return;
     fireEvent.click(screen.getByRole("button", { name: /LocalLLaMA/ }));
     await screen.findByRole("list", { name: "Posts" });
+    expect(screen.getByRole("alert")).toHaveTextContent(failure);
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 

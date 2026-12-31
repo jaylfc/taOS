@@ -44,6 +44,8 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
   const feedReq = useRef(0);
   const threadReq = useRef(0);
   const threadShown = useRef(false);
+  /** The failure shown over the posts names its thread, so it is right over any subreddit. */
+  const feedErrorNamed = useRef(false);
   threadShown.current = view === "thread";
 
   const refreshSavedItems = useCallback(async () => {
@@ -137,10 +139,15 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
 
   useEscapeBack(view === "thread", goBackToFeed, root);
 
-  const handleSavePost = useCallback(async (post: RedditPost) => {
-    setSavingPostId(post.id);
+  const clearFeedError = useCallback(() => {
+    feedErrorNamed.current = false;
     setFeedSaveError(null);
     setFeedSaveRetry(null);
+  }, []);
+
+  const handleSavePost = useCallback(async (post: RedditPost) => {
+    setSavingPostId(post.id);
+    clearFeedError();
     try {
       const result = await saveToLibrary(redditPostUrl(post), post.title);
       if (!result) {
@@ -155,7 +162,7 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
     } finally {
       setSavingPostId(null);
     }
-  }, [refreshSavedItems]);
+  }, [clearFeedError, refreshSavedItems]);
 
   /** What went wrong is said on the thread it belongs to. When another one is open by now, or none,
    *  it is said over the posts, with the name of the thread. */
@@ -166,6 +173,7 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
       setThreadActionError(`Could not ${what} this thread. Try again.`);
       setThreadActionRetry(() => retry);
     } else {
+      feedErrorNamed.current = true;
       setFeedSaveError(`Could not ${what} “${title}”.`);
       setFeedSaveRetry(() => retry);
     }
@@ -174,9 +182,8 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
   const clearActionErrors = useCallback(() => {
     setThreadActionError(null);
     setThreadActionRetry(null);
-    setFeedSaveError(null);
-    setFeedSaveRetry(null);
-  }, []);
+    clearFeedError();
+  }, [clearFeedError]);
 
   const saveThread = useCallback(async (post: RedditPost) => {
     const at = owner();
@@ -217,13 +224,12 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
   /** Show a subreddit, or nothing chosen; a search ends with it. */
   const browse = useCallback((sub: string | null, section: SidebarSection = "subreddits") => {
     goBackToFeed();
-    setFeedSaveError(null);
-    setFeedSaveRetry(null);
+    if (!feedErrorNamed.current) clearFeedError();
     setActiveSub(sub);
     setActiveSection(section);
     setSearchQuery("");
     setSearchInput("");
-  }, [goBackToFeed]);
+  }, [clearFeedError, goBackToFeed]);
 
   const parseSubredditName = (raw: string): string => {
     let value = raw.trim();
@@ -328,6 +334,7 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
       authed={authStatus.authenticated}
       saveError={feedSaveError}
       onRetrySave={feedSaveRetry ? () => { feedSaveRetry(); } : undefined}
+      onDismissSave={clearFeedError}
     />
   );
 
@@ -371,7 +378,10 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
               {feedSaveError && (
                 <div className="mb-3 flex flex-col items-start gap-3 rounded-[20px] bg-shell-bg-deep p-4 text-sm text-shell-text" role="alert">
                   <p className="m-0">{feedSaveError}</p>
-                  {feedSaveRetry && <PillButton onClick={() => feedSaveRetry()}>Try again</PillButton>}
+                  <div className="flex flex-wrap gap-2">
+                    {feedSaveRetry && <PillButton onClick={() => feedSaveRetry()}>Try again</PillButton>}
+                    <PillButton onClick={clearFeedError}>Dismiss</PillButton>
+                  </div>
                 </div>
               )}
               {navList}
