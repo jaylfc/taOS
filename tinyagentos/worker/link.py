@@ -144,7 +144,9 @@ class WorkerLink:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 -- any failure is a reconnect
-                logger.info("worker link to %s failed: %s", self.controller_url, exc)
+                # The first failure is news; the same one every few seconds after it is not.
+                logger.log(logging.DEBUG if attempt else logging.INFO,
+                           "worker link to %s failed: %s", self.controller_url, exc)
             if self._verified and self._clock() - self._up_since >= STABLE_S:
                 attempt = 0  # only a link that stayed up resets the backoff
             delay = min(BACKOFF_CAP_S, float(2 ** attempt))

@@ -409,16 +409,16 @@ async def handle_user_message(client: httpx.AsyncClient, evt: dict, channel: dic
     # Dedup: never re-process the same message (bounded set).
     _MAX_SEEN = 1000
     if msg_id and msg_id in _seen:
-        log.info("user_message id=%s already processed, skipping", msg_id)
+        log.debug("user_message id=%s already processed, skipping", msg_id)
         return False
 
     now = asyncio.get_event_loop().time()
     if now < _error_until[0]:
-        log.info("user_message id=%s suppressed during error cooldown (%.1fs remaining)",
+        log.debug("user_message id=%s suppressed during error cooldown (%.1fs remaining)",
                  msg_id, _error_until[0] - now)
         return False
 
-    log.info("user_message id=%s text=%r force=%s", msg_id, text[:80], force)
+    log.debug("user_message id=%s text len=%d force=%s", msg_id, len(text), force)
     # DeerFlow's lead agent owns its system prompt, so taOS instructions ride
     # in the single user turn rather than as a second system message.
     parts = [_PREAMBLE + ("\n\nYou were directly addressed. Reply naturally; do not output NO_RESPONSE."
@@ -462,7 +462,7 @@ async def sse_loop(client: httpx.AsyncClient, channel: dict, stop: asyncio.Event
     _PENDING_CAP = _MAX_INFLIGHT * 4
     while not stop.is_set():
         try:
-            log.info("SSE connecting to %s", channel["events_url"])
+            log.debug("SSE connecting")
             async with client.stream("GET", channel["events_url"],
                                       headers={"Authorization": f"Bearer {channel['auth_bearer']}",
                                                "Accept": "text/event-stream",

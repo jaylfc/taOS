@@ -400,7 +400,7 @@ async def migrate_session(
     async def emit(kind: str, payload: dict) -> None:
         # Best-effort lifecycle signal; the broadcast channel agents subscribe to
         # is confirmed during the F Task-5 round-trip.
-        logger.info("browser session %s: %s %s", session_id, kind, payload)
+        logger.info("browser session %s: %s", session_id, kind)
 
     async def stop_source(sess: dict) -> None:
         node = sess.get("node") or "host"

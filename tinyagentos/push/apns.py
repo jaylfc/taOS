@@ -71,7 +71,7 @@ class NullApnsSender:
     callers treat the device as unreachable rather than assuming delivery."""
 
     async def send(self, push_token: str, payload: dict, *, topic: str | None = None) -> bool:
-        logger.info("APNs not configured; dropping push to %s", push_token[:8])
+        logger.info("APNs not configured; dropping push to token of length %d", len(push_token))
         return False
 
     async def aclose(self) -> None:

@@ -116,7 +116,7 @@ async def handle(c, evt, ch):
     base = (f"Recent conversation:\n{ctx}\n\nCurrent: {text}") if ctx else text
     full = f"{base}\n{attach_line}" if attach_line else base
     cid = evt.get("channel_id")
-    log.info("user_message id=%s text=%r force=%s", mid, text[:80], force)
+    log.debug("user_message id=%s text len=%d force=%s", mid, len(text), force)
     await _thinking(c, cid, "start")
     try:
         reply = await asyncio.get_running_loop().run_in_executor(_pool, _run, full, force)

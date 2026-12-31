@@ -29,6 +29,11 @@ def main() -> None:
 
     config_path = (data_dir or (PROJECT_DIR / "data")) / "config.yaml"
 
+    # Configure logging once, early, for both the single-port and dual-port
+    # paths. Do not put this in create_app(): tests and other programs build
+    # the app without changing their logging.
+    configure_logging()
+
     # create_app() first: on a first run it copies config.yaml.example, and the
     # listener must bind the port from that copy.
     app = create_app(data_dir=data_dir)
@@ -92,8 +97,6 @@ def main() -> None:
         if hasattr(app, "state"):
             app.state.browser_proxy_port = 0
         import uvicorn
-
-        configure_logging()
 
         # backlog=128 -- see issue #323. Keeps the kernel accept queue from
         # silently growing into the thousands if the event loop ever wedges.

@@ -77,7 +77,7 @@ class KiloBridge:
         """Run one taOS user message as one kilo turn."""
         msg_id = evt.get("id", "")
         if msg_id and msg_id in self._seen:
-            logger.info("user_message id=%s already processed, skipping", msg_id)
+            logger.debug("user_message id=%s already processed, skipping", msg_id)
             return
         # Mark seen at entry: a mid-turn redelivery is dropped, not re-run.
         if msg_id:

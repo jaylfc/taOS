@@ -404,6 +404,9 @@ journalctl -u tinyagentos -f
 
 The `-f` flag follows the log in real time.
 
+Set `TAOS_LOG_LEVEL` to `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` to choose how much is recorded. `INFO` is the
+default and is also used for an unknown value.
+
 ---
 
 ## 8. Backup
