@@ -55,6 +55,13 @@ def _request(
     return req
 
 
+@pytest.fixture(autouse=True)
+def _tokens_are_ours():
+    """The tokens here are words, not signed ones; test_forged_token_sweep.py has the real check."""
+    with patch("tinyagentos.auth_middleware.is_forged_registry_token", return_value=False):
+        yield
+
+
 def _fake_route(path: str, methods: set[str] | None = None) -> MagicMock:
     route = MagicMock()
     route.path = path

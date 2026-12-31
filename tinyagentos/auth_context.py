@@ -109,8 +109,8 @@ def is_local_token_caller(request: Request) -> bool:
     return getattr(request.state, "via", None) in ("local_token", "agent_token")
 
 
-async def resolve_agent_owner(request: Request, agent_id: str, *, exact: bool = False) -> str | None:
-    """Return the ``user_id`` that owns *agent_id* per the agent registry, or ``None``.
+async def resolve_agent_record(request: Request, agent_id: str, *, exact: bool = False) -> dict | None:
+    """Return the registry record *agent_id* resolves to, or ``None``.
 
     *agent_id* may be a configured agent's name, a canonical id
     (``slug-YYYYMMDD-HHMMSS``), a bare slug, or a handle -- the spellings routes
@@ -154,9 +154,16 @@ async def resolve_agent_owner(request: Request, agent_id: str, *, exact: bool = 
             record = await registry.get_by_handle(agent_id)
     except RuntimeError:  # store not initialised
         return None
-    if record is None:
-        return None
-    return record.get("user_id") or None
+    return record
+
+
+async def resolve_agent_owner(request: Request, agent_id: str, *, exact: bool = False) -> str | None:
+    """The ``user_id`` that owns *agent_id*, by :func:`resolve_agent_record`, or ``None``.
+
+    ``None`` is never "free for all": callers treat it as not the caller's.
+    """
+    record = await resolve_agent_record(request, agent_id, exact=exact)
+    return (record.get("user_id") or None) if record else None
 
 
 async def require_agent_owner_or_admin(

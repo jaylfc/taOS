@@ -7,6 +7,32 @@ Versions follow semver beta: `1.0.0-beta.N`, bumped on each dev->master promotio
 
 ## [Unreleased]
 
+## [1.0.0-beta.66] - 2026-12-31
+
+Security release cut from beta.65.
+
+### Security
+
+- A token that this controller never signed is refused at the door, before any part of taOS works on the request. Until now some pages checked it only after reading the request, and the list of an agent's tools did not check it at all.
+- Household members see only the browser sessions of agents they may use. Before, every signed-in person saw the sessions of all agents. Administrators still see all.
+- An agent can ask only for the list of its own tools, not for that of another agent.
+- The optional image server for machines without a graphics card (`sdcpp_server`) listens on the machine itself, unless `SDCPP_HOST` names another address. It has no sign-in of its own.
+- The browser worker listens on the one address the controller calls, no longer on all of them, and does not start on a network address without a shared secret.
+
+### Upgrade
+
+- No configuration change is needed on a normal install. The restart done by the update is enough.
+- The update restarts taOS itself, not a browser worker or an `sdcpp_server` that you started by hand. Update taOS on the machine it runs on and start it again; until then it listens as before.
+- Only if you start the browser worker by hand: set `TAOS_BROWSER_WORKER_TOKEN` to the same secret for the worker and for the controller, then restart both, because each reads it when it starts. Leave `--auth-token` out of the command that starts the worker: it would be used in place of the variable. The secret crosses the network as plain HTTP, like other traffic between the controller and its workers: use it only on a network you trust or over a VPN.
+- Only if you start `sdcpp_server` by hand for other machines: set `SDCPP_HOST`, and put a firewall in front of it. For use on the same machine keep the default.
+
+### Known limitations
+
+- Household members are not yet fully separated from each other. Do not treat a member account as isolated.
+- The repairs that beta.65 announced for the next release are not in this one, which holds security repairs only. They follow in the next larger release: creating an agent on a fresh Linux install can still fail with "Proxy devices are forbidden", and removing one with "Project doesn't allow for snapshot creation"; an agent brought back with Restore does not answer, so keep it archived; and a crash in the very moment a single app is updated from a package can lose the files saved inside that app. Agents you already have keep working.
+- After an update an agent can still be shown as "Paused" in the Agents app although it runs and answers. Press Resume to clear it.
+- On a fresh install the taOS Agent needs `opencode` on the machine before it can answer.
+
 ## [1.0.0-beta.65] - 2026-12-30
 
 Security release cut from beta.64.

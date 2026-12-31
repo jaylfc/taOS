@@ -97,6 +97,24 @@ def _get_keypair(request: Request) -> tuple[bytes, bytes]:
     return kp
 
 
+def is_forged_registry_token(request: Request, token: str) -> bool:
+    """True when this controller never signed *token*.
+
+    The sign-in check asks this before it hands a token to a route, so a route
+    that forgets to verify, or reads the request first, answers no stranger. An
+    expired token is not forged: the token rotation accepts those.
+    """
+    try:
+        _private_pem, public_pem = _get_keypair(request)
+    except RuntimeError:
+        return False  # no key yet: the route answers as before
+    try:
+        verify_registry_token(token, public_pem, check_exp=False)
+    except ValueError:
+        return True
+    return False
+
+
 # Detail string for a token whose project_id claim does not match the requested
 # project.  Shared with the project task routes so they can recognise this exact
 # rejection and collapse it into an existence-hiding 404 (a token bound to

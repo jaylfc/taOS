@@ -16,6 +16,9 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
+
+from tinyagentos.agent_token_auth import check_agent_identity
+from tinyagentos.auth_context import resolve_agent_record
 from tinyagentos.routes.decisions import SERVER_RAISED_KEY
 
 logger = logging.getLogger(__name__)
@@ -525,6 +528,12 @@ async def list_tools(request: Request, agent_name: str):
             {"error": "forbidden: agent_name does not match credential"},
             status_code=403,
         )
+    if getattr(request.state, "via", None) == "registry_jwt_candidate":
+        # another agent's own token: it sees the tools of itself only
+        own = await check_agent_identity(request)
+        record = await resolve_agent_record(request, agent_name)
+        if own is None or record is None or record.get("canonical_id") != own:
+            return JSONResponse({"error": "forbidden: agent_name does not match credential"}, status_code=403)
     skill_store = request.app.state.skills
     skills = await skill_store.get_agent_skills(agent_name)
 

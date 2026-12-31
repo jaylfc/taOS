@@ -170,7 +170,7 @@ class TestSkillExecAuthz:
         finally:
             await member_client.aclose()
 
-        assert resp.status_code == 403
+        assert resp.status_code == 401
         mock_run.assert_not_called()
 
     async def test_non_admin_user_rejected_for_other_skills_too(self, client, app):
