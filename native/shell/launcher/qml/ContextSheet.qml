@@ -42,7 +42,7 @@ Item {
                     readonly property bool cur: Launcher.menu.contextIndex === index
                     readonly property bool asking: danger && Launcher.menu.confirmId.length > 0 && cur
                     width: actCol.width
-                    height: Style.space(40)
+                    height: Style.space(Launcher.menu.touch ? 48 : 40)
                     radius: Style.radius(10)
                     color: cur ? Style.raised : "transparent"
                     border.width: asking ? Math.max(1, Style.borderWidth) : 0

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Offscreen renders of the launcher for review:
-//   taos-launcher-shots <out-dir> [theme] [dark|light] [style] [WIDTHxHEIGHT] [--home] [--apps <dir>]
+//   taos-launcher-shots <out-dir> [theme] [dark|light] [style] [WIDTHxHEIGHT] [--home] [--apps <dir>] [--wallpaper <picture>] [--states]
+// `--home` leaves the top 64 px to the bar, as the phone session does; `--states` adds all apps, search and actions.
 // `style` forces a launcher style (centered anchored ring text phone); empty = the theme's own. Set TAOS_THEME_DIR to the
 // shell's themes folder to render the shipped Workbench and Parallax themes. Not a test: it needs no compositor, only the
 // offscreen Qt platform. Fixture apps (every kind: host, taOS, app group, web) and icons come from tests/fixtures.
@@ -10,6 +11,7 @@
 #include <QGuiApplication>
 #include <QIcon>
 #include <QImage>
+#include <QPainter>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
@@ -39,7 +41,7 @@ int main(int argc, char **argv) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
     const QStringList a = app.arguments();
-    if (a.size() < 2) { fprintf(stderr, "usage: taos-launcher-shots <out-dir> [theme] [dark|light] [style] [WIDTHxHEIGHT] [--home] [--apps <dir>]\n"); return 2; }
+    if (a.size() < 2) { fprintf(stderr, "usage: taos-launcher-shots <out-dir> [theme] [dark|light] [style] [WIDTHxHEIGHT] [--home] [--apps <dir>] [--wallpaper <picture>] [--states]\n"); return 2; }
     const QString outDir = a[1];
     const QString theme = a.value(2, QStringLiteral("graphite"));
     const QString variant = a.value(3, QStringLiteral("dark"));
@@ -47,10 +49,13 @@ int main(int argc, char **argv) {
     QSize size(1280, 800);
     if (a.size() > 5 && a[5].contains(QLatin1Char('x'))) { const QStringList wh = a[5].split(QLatin1Char('x')); if (wh.size() == 2) size = QSize(wh[0].toInt(), wh[1].toInt()); }
     bool home = false;
-    QString appsDir;
+    QString appsDir, wallpaper;
+    bool states = false;
     for (int i = 2; i < a.size(); ++i) {
         if (a[i] == QLatin1String("--home")) home = true;
         else if (a[i] == QLatin1String("--apps") && i + 1 < a.size()) appsDir = a[++i];
+        else if (a[i] == QLatin1String("--wallpaper") && i + 1 < a.size()) wallpaper = a[++i];
+        else if (a[i] == QLatin1String("--states")) states = true;
     }
     const QString tag = QStringLiteral("%1-%2-%3").arg(styleArg.isEmpty() ? theme : styleArg, variant, a.size() > 5 && a[5].contains(QLatin1Char('x')) ? a[5] : QStringLiteral("desktop"));
     QDir().mkpath(outDir);
@@ -116,18 +121,43 @@ int main(int argc, char **argv) {
     QQuickView view(&qml, nullptr);
     view.setColor(variant == QLatin1String("dark") ? QColor(0x2b, 0x35, 0x44) : QColor(0xb9, 0xc6, 0xd6));   // stands in for a wallpaper
     view.setResizeMode(QQuickView::SizeRootObjectToView);
-    view.resize(size);
+    const int barH = home ? 64 : 0;
+    view.resize(size - QSize(0, barH));
     view.setSource(QUrl(QStringLiteral("qrc:/taos/launcher/qml/Launcher.qml")));
     if (view.status() != QQuickView::Ready) {
         for (const auto &e : view.errors()) fprintf(stderr, "%s\n", qPrintable(e.toString()));
         return 1;
     }
+    // The whole screen's wallpaper; the page shows the part under the bar.
+    QImage paper;
+    if (!wallpaper.isEmpty()) {
+        paper = QImage(wallpaper).scaled(size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+        paper = paper.copy(QRect(QPoint((paper.width() - size.width()) / 2, (paper.height() - size.height()) / 2), size));
+        if (paper.isNull()) { fprintf(stderr, "wallpaper: %s\n", qPrintable(wallpaper)); return 1; }
+        paper.copy(0, barH, size.width(), size.height() - barH).save(work + QStringLiteral("/paper.png"));
+        QQmlComponent pc(&qml);
+        pc.setData("import QtQuick\nImage { z: -1 }", QUrl());
+        auto *pic = qobject_cast<QQuickItem *>(pc.create());
+        pic->setProperty("source", QUrl::fromLocalFile(work + QStringLiteral("/paper.png")));
+        pic->setParent(&view);
+        pic->setParentItem(view.contentItem());
+    }
+    const auto screen = [&](const QImage &page) {
+        if (!home) return page;
+        QImage out(size, QImage::Format_ARGB32_Premultiplied);
+        out.fill(view.color());
+        QPainter p(&out);
+        if (!paper.isNull()) p.drawImage(0, 0, paper);
+        p.drawImage(0, barH, page);
+        p.end();
+        return phoneshots::withPhoneGlass(out);
+    };
     view.show();
     QQuickItem *root = view.rootObject();
     int failed = 0;
     const auto saveImage = [&](const QString &name, const QImage &img) {
         const QString f = outDir + QStringLiteral("/%1-%2.png").arg(name, tag);
-        const bool good = phoneshots::isDrawn(img) && (home ? phoneshots::withPhoneGlass(img) : img).save(f);
+        const bool good = phoneshots::isDrawn(img) && screen(img).save(f);
         if (!good) { ++failed; fprintf(stderr, "no picture: %s\n", qPrintable(f)); }
         else printf("%s\n", qPrintable(f));
     };
@@ -144,6 +174,17 @@ int main(int argc, char **argv) {
     if (home) {
         // the phone home screen: no selection moved, no keyboard focus (home mode)
         saveImage(QStringLiteral("phone-home"), view.grabWindow());
+        if (states) {
+            const auto page = root->findChild<QQuickItem *>(QStringLiteral("phonePage"));
+            page->setProperty("allOpen", true);
+            settle(300);
+            saveImage(QStringLiteral("phone-allapps"), view.grabWindow());
+            page->setProperty("allOpen", false);
+            shot(QStringLiteral("phone-context"), QString(), [&] { m->openContextFor(QStringLiteral("pinned"), 5); });
+            m->closeContext();
+            shot(QStringLiteral("phone-search"), QStringLiteral("ca"));
+            shot(QStringLiteral("phone-actions"), QStringLiteral(">"));
+        }
         return failed ? 1 : 0;
     }
     shot(QStringLiteral("menu-home"), QString(), [&] { m->move(0, 1); m->move(1, 0); });

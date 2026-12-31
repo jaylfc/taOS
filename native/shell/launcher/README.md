@@ -141,7 +141,7 @@ menu gives way to results). One model and one engine serve every look; the style
 ### Styles
 
 `layout.launcher` in the theme names the renderer; the engine and the keyboard are the same for all. `--style` (or
-`TAOS_LAUNCHER_STYLE`) forces one whatever the theme says; a narrow surface (under 640 px) is always the phone drawer.
+`TAOS_LAUNCHER_STYLE`) forces one whatever the theme says; a narrow surface (under 640 px) and the phone session (`TAOS_KWIN_PROFILE=mobile`) always use the phone style.
 
 | style | what it draws |
 |---|---|
@@ -149,7 +149,7 @@ menu gives way to results). One model and one engine serve every look; the style
 | `anchored` | the classic two pane start menu at the taskbar's start button: every app (what you use first, then by category) left, pinned grid right |
 | `ring` | the pinned apps on a ring with the name in the middle and an "All apps" view; the ring theme's accent and data face |
 | `text` | the calm home: the time and a few favourite names in large type, no icons; type to find anything; swipe up for every app, down for the action menu, double tap to lock. Behaviour inspired by Olauncher (github.com/tanujnotes/Olauncher, GPL-3.0): nothing of its code, text or design is used. `taos-launcher daemon --style text` makes it a phone home screen |
-| phone | automatic below 640 px: the whole screen, pinned grid, every app by letter, compact footer |
+| phone | automatic in the phone session at every size, and below 640 px elsewhere: the search field, the pinned apps in four columns, "All apps" (every app by letter, with a letter rail) and a dock with the first four pinned apps. As the home screen (`--home`) it lies over the wallpaper; search, the list of all apps and the action menu have a solid ground |
 
 ### For agents (the same menu without a window)
 

@@ -97,6 +97,7 @@ MenuController::MenuController(std::shared_ptr<AppMenu> apps, std::shared_ptr<Ac
     }
     if (m_user.isEmpty()) m_user = qEnvironmentVariable("USER");
     connect(m_apps.get(), &AppMenu::changed, this, [this] { clearIconCache(); reload(); });
+    connect(&m_pinned, &QAbstractItemModel::modelReset, this, &MenuController::splitPins);
     m_nav.setOrder({ QStringLiteral("pinned"), QStringLiteral("recent"), QStringLiteral("all"), QStringLiteral("footer") });
     reload();
 }
@@ -109,13 +110,26 @@ QString MenuController::actionTitle() const {
 QStringList MenuController::footerIds() const { QStringList l; for (const Footer &f : m_footer) l << f.id; return l; }
 QStringList MenuController::footerLabels() const { QStringList l; for (const Footer &f : m_footer) l << f.label; return l; }
 
-QStringList MenuController::contextLabels() const { QStringList l; for (const Action &a : m_ctx) l << a.label; return l; }
+QStringList MenuController::contextLabels() const {
+    QStringList l;
+    for (const Action &a : m_ctx)   // the phone has no "menu", its pinned apps are the home screen
+        l << (touch() && a.verb == QLatin1String("menu-pin") ? QStringLiteral("Add to home screen")
+              : touch() && a.verb == QLatin1String("menu-unpin") ? QStringLiteral("Remove from home screen") : a.label);
+    return l;
+}
 QStringList MenuController::contextDanger() const { QStringList l; for (const Action &a : m_ctx) l << (a.confirm ? QStringLiteral("1") : QString()); return l; }
 
 static QString filesDesktopId(const AppMenu &m) {
     for (const MenuApp &a : m.all()) if (a.id == QLatin1String("my.taos.files.desktop")) return a.id;
     for (const MenuApp &a : m.all()) if (a.name == QLatin1String("Files")) return a.id;
     return {};
+}
+
+void MenuController::splitPins() {
+    QList<MenuApp> dock, grid;
+    for (int i = 0; i < m_pinned.count(); ++i) (i < kDockPlaces ? dock : grid) << *m_pinned.at(i);
+    m_dockPins.setApps(dock);
+    m_gridPins.setApps(grid);
 }
 
 void MenuController::iconsChanged() {
@@ -156,29 +170,49 @@ void MenuController::syncNav() {
     m_nav.setZone(QStringLiteral("pinned"), m_pinned.count(), m_nav.columns(QStringLiteral("pinned")));
     m_nav.setZone(QStringLiteral("recent"), m_style == QLatin1String("centered") ? m_recent.count() : 0, m_nav.columns(QStringLiteral("recent")));
     m_nav.setZone(QStringLiteral("all"), m_all.count(), m_nav.columns(QStringLiteral("all")));
-    const bool noFooter = m_style.startsWith(QLatin1String("text"));   // the text style has no buttons: swipes and the keyboard do it all
+    // no buttons there: the text style has swipes and the keyboard, the phone its bar and its power key
+    const bool noFooter = m_style.startsWith(QLatin1String("text")) || touch();
     m_nav.setZone(QStringLiteral("footer"), noFooter ? 0 : m_footer.size(), qMax(1, m_footer.size()));
 }
 
 void MenuController::setLayout(const QString &style) {
     const QString z = QStringLiteral("pinned"), r = QStringLiteral("recent"), al = QStringLiteral("all"), f = QStringLiteral("footer");
     const bool changed = style != m_style;
-    const bool touchBefore = m_style == QLatin1String("phone");
+    const bool touchBefore = touch();
     m_style = style;
     if (style == QLatin1String("anchored")) { m_nav.setOrder({ al, f }); m_nav.setLink(al, z); }                 // list left, pinned grid right
     else if (style == QLatin1String("ring")) { m_nav.setOrder({ z, f }); m_nav.setLink({}, {}); }
     else if (style == QLatin1String("ring-all")) { m_nav.setOrder({ al, f }); m_nav.setLink({}, {}); }
     else if (style == QLatin1String("text")) { m_nav.setOrder({ z }); m_nav.setLink({}, {}); setSort(QStringLiteral("az")); }
     else if (style == QLatin1String("text-all")) { m_nav.setOrder({ al }); m_nav.setLink({}, {}); setSort(QStringLiteral("az")); }
-    else if (style == QLatin1String("phone")) { m_nav.setOrder({ z, al, f }); m_nav.setLink({}, {}); }
+    else if (style == QLatin1String("phone")) { m_nav.setOrder({ z }); m_nav.setLink({}, {}); }
+    else if (style == QLatin1String("phone-all")) { m_nav.setOrder({ al }); m_nav.setLink({}, {}); setSort(QStringLiteral("az")); }
     else { m_nav.setOrder({ z, r, al, f }); m_nav.setLink(z, al); }                                               // centred: pinned left, all apps right
-    if (changed) { m_nav.clear(); reload(); emit cursorChanged(); if (touchBefore != (m_style == QLatin1String("phone"))) emit touchChanged(); }
+    if (changed) { m_nav.clear(); reload(); emit cursorChanged(); if (touchBefore != touch()) emit touchChanged(); }
 }
 
 bool MenuController::jumpToSection(const QString &title) {
     for (int i = 0; i < m_all.count(); ++i)
         if (m_all.data(m_all.index(i), AppListModel::SectionRole).toString() == title) { m_nav.select(QStringLiteral("all"), i); emit cursorChanged(); return true; }
     return false;
+}
+
+int MenuController::rowForLetter(const QString &letter) const {
+    if (m_sort != QLatin1String("az") || m_all.count() == 0) return -1;
+    const auto rank = [](const QString &s) { return s == QLatin1String("#") ? QChar(0xffff) : s.isEmpty() ? QChar() : s.at(0); };
+    int last = 0;
+    for (int i = 0; i < m_all.count(); ++i) {
+        const QModelIndex at = m_all.index(i);
+        if (!m_all.data(at, AppListModel::FirstInSectionRole).toBool()) continue;
+        if (rank(m_all.data(at, AppListModel::SectionRole).toString()) >= rank(letter)) return i;
+        last = i;
+    }
+    return last;
+}
+
+bool MenuController::hasLetter(const QString &letter) const {
+    const int row = rowForLetter(letter);
+    return row >= 0 && m_all.data(m_all.index(row), AppListModel::SectionRole).toString() == letter;
 }
 
 void MenuController::setColumns(const QString &zone, int columns) {

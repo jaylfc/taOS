@@ -15,10 +15,11 @@ Item {
     property bool selected: false
     property bool plain: false
     property real iconSize: Style.space(28)
+    property real minHeight: 0        // a finger needs more than a pointer
     signal activated()
     signal contextRequested()
     signal hovered()
-    height: plain ? Style.space(44) : Style.space(40)
+    height: Math.max(minHeight, plain ? Style.space(44) : Style.space(40))
 
     Accessible.role: Accessible.ListItem
     Accessible.name: locationLabel.length > 0 ? qsTr("%1, %2").arg(name).arg(locationLabel) : (group.length > 0 ? qsTr("%1, in %2").arg(name).arg(group) : name)

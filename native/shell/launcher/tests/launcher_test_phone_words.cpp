@@ -137,14 +137,23 @@ private slots:
         // only the first tap: a second one would really restart the computer that runs this test
         const int restart = restartRow();
         QVERIFY(restart >= 0);
-        mc()->openPower();
-        mc()->runPower(restart);
+        m_c->setQuery(">");
+        QTRY_VERIFY(mc()->actionsMode());
+        auto *list = qobject_cast<QAbstractItemModel *>(mc()->actionModel());
+        for (int i = 0; i < list->rowCount() && mc()->actionPath().isEmpty(); ++i) {
+            if (list->data(list->index(i, 0), list->roleNames().key("actionId")).toString() != "system") continue;
+            mc()->setActionIndex(i);
+            mc()->enter();
+        }
+        QCOMPARE(mc()->actionPath(), QStringList{ "system" });
+        mc()->quickAction("system/restart");
         w = words();
         QVERIFY2(w.contains("Restart: tap again to confirm"), qPrintable(w));   // on screen
         QVERIFY2(w.contains("Restart, tap again to confirm"), qPrintable(w));   // for a screen reader
         QVERIFY2(w.contains("Tap again to confirm: Restart"), qPrintable(w));   // said
         QCOMPARE(keyWord(w), QString());
-        mc()->closePower();
+        m_c->setQuery("");
+        QCOMPARE(mc()->confirmId(), QString());   // or the next one would be the second tap
 
         m_c->setQuery(">");
         QTRY_VERIFY(mc()->actionsMode());
