@@ -14,6 +14,7 @@
 #include "pluginfaces.h"
 #include "quickhost.h"
 #include "quicktools.h"
+#include "quickswitch.h"
 #include "theme.h"
 #include "thememanager.h"
 #include "toastsettings.h"
@@ -25,7 +26,8 @@ static void reg(const char *uri, const char *name, QObject *obj) {
 void registerQuickSettings(QQmlEngine *, Theme *theme, ThemeManager *themes, Network *network,
                            NmClient *nm, BluezClient *bluez, Audio *audio, Battery *battery,
                            DisplayController *display, PluginFaces *plugins, Brightness *brightness,
-                           QuickTools *session, ToastSettings *notify, MenuHost *menuHost, QuickHost *host) {
+                           QuickTools *session, ToastSettings *notify, MenuHost *menuHost, QuickHost *host,
+                           AutoRotation *rotation, NightLight *nightLight) {
     const auto regBoth = [&](const char *name, QObject *obj) {
         reg("Taos.QuickSettings", name, obj);
         reg("Taos.Dock", name, obj);
@@ -41,6 +43,8 @@ void registerQuickSettings(QQmlEngine *, Theme *theme, ThemeManager *themes, Net
     regBoth("Session", session);
     regBoth("Notify", notify);
     regBoth("Host", host);
+    if (rotation) regBoth("ScreenRotation", rotation);
+    if (nightLight) regBoth("NightLight", nightLight);
     // The panel embeds the bar's menu bodies, which read Taos.Bar singletons.
     reg("Taos.Bar", "Theme", theme);
     reg("Taos.Bar", "Themes", themes);

@@ -3,9 +3,10 @@
 """The phone's pull-down panel in a real KWin: a finger pulls it out of the bar and puts it away again.
 
 What only a compositor can show: the finger keeps its touch while the bar's window grows under it, the maximised
-window below does not move or change its size by a single pixel, and a lock takes the panel away at once.
+window below does not move or change its size by a single pixel, a lock takes the panel away at once, and the
+panel's Night light tile switches KWin's own night light.
 
-Needs what test_home_rotation_kwin.py needs. Skips (exit 0) without kwin_wayland unless TAOS_TEST_REQUIRE_KWIN=1.
+Needs what test_home_rotation_kwin.py needs, and kwriteconfig6 and busctl. Skips (exit 0) without kwin_wayland unless TAOS_TEST_REQUIRE_KWIN=1.
 """
 import os
 import shutil
@@ -70,8 +71,46 @@ def lock(s, on):
                            "boolean:" + ("true" if on else "false")], env=s.env, stdout=subprocess.DEVNULL)
 
 
+def night_light(s, prop):
+    out = subprocess.check_output(["busctl", "--user", "get-property", "org.kde.KWin", "/org/kde/KWin/NightLight",
+                                   "org.kde.KWin.NightLight", prop], env=s.env, text=True)
+    return out.strip() == "b true"
+
+
+def tap_night_light(s, hand):
+    """Opens the panel fully and taps the first tile of its second row, on and off again."""
+    if not night_light(s, "available"):
+        raise RuntimeError("KWin has no night light here")
+    for _ in range(2):
+        hand.touch_down(500, 40)
+        for y in range(60, HIGH - 200, 40):
+            hand.touch_move(500, y)
+            time.sleep(0.008)
+        time.sleep(0.2)
+        hand.touch_up()
+        time.sleep(0.8)
+        want = not night_light(s, "enabled")
+        hand.touch_down(150, BAR + 145)
+        hand.touch_up()
+        end = time.monotonic() + 4
+        while night_light(s, "enabled") != want:
+            if time.monotonic() > end:
+                raise RuntimeError("the tile did not switch the night light %s\n%s" % ("on" if want else "off", s.read("bar")[-800:]))
+            time.sleep(0.1)
+        print("ok  the tile switches KWin's night light", "on" if want else "off")
+        hand.touch_down(500, HIGH - 100)     # and the full panel goes with a pull up from its foot
+        for y in range(HIGH - 140, 20, -60):
+            hand.touch_move(500, y)
+            time.sleep(0.008)
+        time.sleep(0.2)
+        hand.touch_up()
+        time.sleep(0.8)
+        if one(s, "taos-bar")[3] != BAR:
+            raise RuntimeError("a pull up did not close the full panel")
+
+
 def main():
-    missing = [b for b in ("kwin_wayland", "dbus-daemon") if not shutil.which(b)]
+    missing = [b for b in ("kwin_wayland", "dbus-daemon", "kwriteconfig6", "busctl") if not shutil.which(b)]
     if missing:
         return skip("missing " + ", ".join(missing))
     bar = os.path.join(ROOT_DEFAULT, "opt/taos/shell/bin/taos-bar")
@@ -137,6 +176,10 @@ def main():
         hand.touch_up()
         time.sleep(0.6)
         expect(s, "a flick after unlocking", HIGH, below)
+        hand.touch_down(500, 2000)
+        hand.touch_up()
+        expect(s, "closed again", BAR, below)
+        tap_night_light(s, hand)
         print("-- phone shade KWin test passed")
         return 0
     finally:

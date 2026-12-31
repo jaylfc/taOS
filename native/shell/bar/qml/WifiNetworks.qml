@@ -10,7 +10,7 @@ Column {
     signal dismissed()              // Escape in a field: the menu takes the keyboard back
     width: parent ? parent.width : 360
     spacing: 8
-    function clearSecrets() { hidPass.clear() }
+    function clearSecrets() { hidPass.clear(); Wifi.cancelPassword() }   // the field of a network goes, and with it what was typed
     onVisibleChanged: if (!visible) { hidPass.clear(); hiddenRow.expanded = false }
 
     PanelNote { visible: Wifi.wifiMessage.length > 0; text: Wifi.wifiMessage }
@@ -56,7 +56,7 @@ Column {
                 width: parent.width
                 secret: true
                 placeholder: qsTr("Password for %1").arg(wd.ssid)
-                onVisibleChanged: { pw.clear(); if (visible) { Qt.callLater(function () { pw.focusInput() }); if (Wifi.passwordRetry) pw.fail() } }
+                onVisibleChanged: { pw.clear(); if (visible) { Qt.callLater(function () { if (pw.visible) pw.focusInput() }); if (Wifi.passwordRetry) pw.fail() } }
                 onSubmitted: function (t) { var s = wd.ssid; pw.clear(); Wifi.submitPassword(s, t) }
                 onEscaped: { pw.clear(); Wifi.cancelPassword(); root.dismissed() }
                 Connections { target: root; function onClosingChanged() { pw.clear() } }

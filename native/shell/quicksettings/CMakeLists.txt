@@ -4,7 +4,8 @@
 qt_add_library(taosquicksettings_core STATIC
     src/quicktools.cpp src/quicktools.h
     src/quickhost.cpp src/quickhost.h
-    src/registerquicksettings.cpp src/registerquicksettings.h)
+    src/registerquicksettings.cpp src/registerquicksettings.h
+    src/quickswitch.cpp src/quickswitch.h)
 target_include_directories(taosquicksettings_core PUBLIC src)
 target_link_libraries(taosquicksettings_core PUBLIC
     taos_common taos_usermodel taosbar_core taosdisplay_core taosplugins_core taostoasts_core

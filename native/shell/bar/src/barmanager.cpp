@@ -296,11 +296,12 @@ void BarManager::closeMenu() {
 
 void BarManager::start() {
     if (m_o.host) {
-        connect(m_o.host, &MenuHost::openRequested, this, &BarManager::openMenu);
-        connect(m_o.host, &MenuHost::closeFinished, this, &BarManager::closeMenu, Qt::QueuedConnection);
+        // The phone's panel first: a page open in it ends what the menu then begins (the search for networks).
         connect(m_o.host, &MenuHost::openRequested, this, [this] {
             for (QQuickView *v : std::as_const(m_views)) if (PhoneShade *shade = shadeOf(v)) shade->close();
         });
+        connect(m_o.host, &MenuHost::openRequested, this, &BarManager::openMenu);
+        connect(m_o.host, &MenuHost::closeFinished, this, &BarManager::closeMenu, Qt::QueuedConnection);
     }
     if (m_o.theme) {
         connect(m_o.theme, &Theme::layoutChanged, this, &BarManager::rebuild);

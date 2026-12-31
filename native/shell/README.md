@@ -730,9 +730,30 @@ scale) and 16 px padding; a long list scrolls inside it, and a row that takes th
 * **Sliders** (`ThickSlider.qml`, `PanelSlider.qml` with the mute button on the fill) and **choices of a few values**
   (`Choice.qml`, one segmented control; values that do not fit one line become pills that wrap).
 * **A control shows only when the machine has it.** Brightness needs a screen or backlight that can be set; scale and
-  refresh rate need a compositor the display controller can set (sway). There is no Night light switch: nothing in the
-  shell drives one yet.
+  refresh rate need a compositor the display controller can set (sway). The desktop has no Night light switch yet; the
+  phone's panel has one (next section).
 * The bar has one network icon, so its network page has a "Bluetooth" row that opens the Bluetooth page.
+
+## The phone's pull-down panel
+
+`QsPhonePanel.qml` in `quicksettings/`, shown by the bar (`PhoneBar.qml`, `PhoneShade.qml`) in the phone profile only.
+The first step has one row: Wi-Fi, Bluetooth, Quiet, Rotation, Sound. Pulled to its full height it adds Night light,
+Dark, Screenshot and Lock, and the sliders for brightness and volume. A tile shows only when the phone has what it
+switches. A tap switches; press and hold (Shift+Enter by keyboard, a control of its own for a screen reader) opens the
+page of Wi-Fi, Bluetooth or sound inside the panel, and Back returns to the step it was opened from. Everything is read
+again each time the panel comes out. A lock closes panel and page and drops a password that was being typed.
+
+A list longer than the panel scrolls; pulled up past its end, or at the handle, it closes a step.
+
+Two switches belong to KWin (`quickswitch.h`). A change counts when it can be read back, up to two seconds later;
+otherwise the tile goes back and one line says so.
+
+* **Night light** writes `[NightColor]` in `kwinrc` with `kwriteconfig6 --notify` (Debian: `libkf6config-bin`) and reads
+  `org.kde.KWin.NightLight`. KWin's own `reconfigure` does not reach it, and its bus interface can only be read. On
+  means warm at any time of day. Without `kwriteconfig6` or `busctl` there is no tile.
+* **Rotation** is `kscreen-doctor output.<screen>.autoRotatePolicy.<never|always>`, read from `kwinoutputconfig.json`.
+  The `kscreen-doctor` of Debian 13 (6.3) does not know that word and still ends with success. The phone session locks
+  the rotation at its start, so the choice lasts until the session starts again.
 
 ## Sound menu and volume keys
 

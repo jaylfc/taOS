@@ -62,7 +62,12 @@ for o in d.get("outputs", []):
         break
 ' 2>/dev/null) || panel=
         [ -n "$panel" ] || exit 0
-        timeout 5 kscreen-doctor "output.${panel}.autoRotatePolicy.never" "output.${panel}.rotation.none" >/dev/null 2>&1 || { log "could not lock panel rotation for $panel"; exit 1; }
+        # An older kscreen-doctor (Debian 13) does not know autoRotatePolicy: it says so and still ends well.
+        if ! said=$(timeout 5 kscreen-doctor "output.${panel}.autoRotatePolicy.never" "output.${panel}.rotation.none" 2>&1) ||
+            case $said in *"Unable to parse"*) true ;; *) false ;; esac; then
+            log "could not lock panel rotation for $panel"
+            exit 1
+        fi
     ) &
 }
 # The guard writes "<pid> <counter> <ok|lit|blind>" here on every tick (taOSmobile pmos/kwin/README.md).
