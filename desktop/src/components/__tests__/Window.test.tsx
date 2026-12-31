@@ -44,6 +44,20 @@ describe("Window lifecycle", () => {
     expect(screen.getByText("Test App")).toBeTruthy();
   });
 
+  it("the classic look has the line in the accent colour too, strongest on the window in use", () => {
+    useLookStore.setState({ look: "classic" });
+    const line = (win: WindowState) => {
+      const { container, unmount } = render(<Window win={win} onDrag={noop} onDragStop={noopSnap} />);
+      const found = [...container.querySelectorAll("[class*='outline-accent']")].map((e) => e.className.match(/outline-accent\S*/)![0]);
+      unmount();
+      return found;
+    };
+    expect(line(baseWin)).toEqual(["outline-accent"]);
+    expect(line({ ...baseWin, focused: false })).toEqual(["outline-accent/55"]);
+    expect(line({ ...baseWin, maximized: true })).toEqual([]);
+    useLookStore.setState({ look: "glass" });
+  });
+
   it("stays mounted when minimized (animated out, not return null)", () => {
     const win = { ...baseWin, minimized: true };
     useProcessStore.setState({ windows: [win], nextZIndex: 2 });

@@ -5,6 +5,7 @@ import { useDeviceMode } from "@/hooks/use-device-mode";
 import type { FrameStyle } from "@/stores/look-store";
 import { ClassicTitleBar } from "./ClassicTitleBar";
 import { useRowHover } from "./use-row-hover";
+import { windowEdge } from "./window-edge";
 
 // The window frame is the chrome around a window's content. The classic look
 // keeps its own title bar; the glass look has two styles:
@@ -236,6 +237,7 @@ export function WindowFrame({
         "data-islands-text-only": textOnly ? "true" : "false",
       };
   const buttons = { focused, maximized, onClose, onMinimize, onMaximize };
+  const edge = windowEdge(focused, maximized || isPhone);
 
   // Glass frame: one pane of glass, the content a card laid into it, three ring
   // buttons in the title row. The pane is a real <Glass> so reduce effects are
@@ -248,7 +250,7 @@ export function WindowFrame({
     <Glass
       radius={maximized ? 0 : 24}
       over="wallpaper"
-      className="absolute inset-0"
+      className={`absolute inset-0 ${edge}`}
       data-testid="frame-glass-pane"
     />
   );
@@ -378,7 +380,7 @@ export function WindowFrame({
   // The content box: the only place a background, border, shadow and the scroll
   // are painted, so the islands float over the wallpaper. In Islands it carries
   // the same thin rim as the pills (a 1px border in the shell border token,
-  // stronger when focused) and the window shadow, focused deeper than unfocused
+  // stronger when focused), the accent line and the window shadow, focused deeper than unfocused
   // (point 3 of bus 16761). Window.tsx lets the pointer through its box in
   // Islands (the gaps in the row belong to what lies behind), so the content
   // takes it back here.
@@ -389,7 +391,7 @@ export function WindowFrame({
       focused
         ? "border-shell-border-strong shadow-[var(--shadow-window)]"
         : "border-shell-border shadow-[var(--shadow-window-unfocused)]"
-    } ${maximized ? "rounded-none" : ""}`;
+    } ${maximized ? "rounded-none" : ""} ${edge}`;
   } else if (!classic) contentClass = "flex-1 min-h-0 overflow-hidden pointer-events-auto";
 
   return (
