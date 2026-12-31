@@ -22,11 +22,9 @@ from pydantic import BaseModel, Field, model_validator
 
 from tinyagentos.account_cleanup import pairing_accepted
 from tinyagentos.auth_context import CurrentUser
-from tinyagentos.project_create_guard import (
-    closed_project_create_reason,
-    closed_project_create_response,
-)
+from tinyagentos.project_create_guard import closed_project_create_reason, closed_project_create_response
 from tinyagentos.decisions.decision_store import DECISION_TYPES, PRIORITIES
+from tinyagentos.decisions_earlier import handle_list_earlier_decisions
 from tinyagentos import decision_events as _decision_events
 from tinyagentos.agent_request_locks import approve_lock
 from tinyagentos.device_auth import current_user_or_device
@@ -593,40 +591,7 @@ async def list_decisions(
     return {"items": await with_asker_names(request.app.state, await store.list(**kwargs))}
 
 
-@router.get("/api/decisions/earlier")
-async def list_earlier_decisions(
-    request: Request,
-    limit: int = 50,
-    cursor: str | None = None,
-    q: str | None = None,
-):
-    """Unified read-only history of answered/withdrawn decisions and decided access requests.
-
-    Only signed-in human callers and paired devices may read it; any agent token
-    (registry JWT or per-agent local token) is refused with HTTP 403.
-    """
-    from tinyagentos.agent_token_auth import check_agent_identity
-    from tinyagentos.auth_context import is_agent_token
-    from tinyagentos.decisions_earlier import build_earlier_decisions
-
-    if is_agent_token(request) or getattr(request.state, "via", None) in (
-        "registry_jwt_native_agent",
-        "registry_jwt_deployed_agent",
-    ):
-        raise HTTPException(status_code=403, detail="forbidden")
-    try:
-        agent_cid = await check_agent_identity(request)
-    except HTTPException:
-        agent_cid = None
-    if agent_cid is not None:
-        raise HTTPException(status_code=403, detail="forbidden")
-
-    user = await current_user_or_device(request)
-    return await build_earlier_decisions(
-        request, user, limit=limit, cursor=cursor, query=q
-    )
-
-
+router.add_api_route("/api/decisions/earlier", handle_list_earlier_decisions, methods=["GET"])
 # Agent-decisions list (filtered by the asking agent). Must be registered
 # BEFORE the parameterised GET /api/decisions/{decision_id} so the literal
 # "agent" segment is not captured as a decision_id.

@@ -399,7 +399,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
                 <RequestRow
                   id={req.id}
                   name={req.who_asked || req.id}
-                  status={`${req.outcome} · ${req.summary}`}
+                  status={`${req.outcome} - ${req.summary}`}
                   icon={req.kind === "scope_request" ? KeyRound : ShieldQuestion}
                   selected={selected?.kind === "earlier" && selected.id === req.id && selected.itemKind === req.kind}
                   onOpen={() => {

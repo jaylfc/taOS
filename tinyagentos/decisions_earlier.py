@@ -326,3 +326,36 @@ async def build_earlier_decisions(
         "has_more": has_more,
         "total_count": total_count,
     }
+
+
+async def handle_list_earlier_decisions(
+    request: Request,
+    limit: int = 50,
+    cursor: str | None = None,
+    q: str | None = None,
+) -> dict[str, Any]:
+    """Route handler for GET /api/decisions/earlier.
+
+    Only signed-in human callers and paired devices may read it; any agent token
+    (registry JWT or per-agent local token) is refused with HTTP 403.
+    """
+    from tinyagentos.agent_token_auth import check_agent_identity
+    from tinyagentos.auth_context import is_agent_token
+    from tinyagentos.device_auth import current_user_or_device
+
+    if is_agent_token(request) or getattr(request.state, "via", None) in (
+        "registry_jwt_native_agent",
+        "registry_jwt_deployed_agent",
+    ):
+        raise HTTPException(status_code=403, detail="forbidden")
+    try:
+        agent_cid = await check_agent_identity(request)
+    except HTTPException:
+        agent_cid = None
+    if agent_cid is not None:
+        raise HTTPException(status_code=403, detail="forbidden")
+
+    user = await current_user_or_device(request)
+    return await build_earlier_decisions(
+        request, user, limit=limit, cursor=cursor, query=q
+    )

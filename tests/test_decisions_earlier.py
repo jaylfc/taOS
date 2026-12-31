@@ -331,3 +331,61 @@ async def test_request_decided_sse_event_emitted_on_deny(earlier_client):
         assert got[0].payload["request_id"] == areq["id"]
     finally:
         await bus.unsubscribe(f"user:{admin_uid}", q)
+
+
+@pytest.mark.asyncio
+async def test_earlier_cursor_paging_walks_past_500_rows(earlier_client):
+    app = earlier_client._app
+    admin_uid = earlier_client._admin_uid
+    db = app.state.decision_store._db
+
+    rows = [
+        (
+            f"dec-bulk-{i:04d}",
+            "bot",
+            None,
+            admin_uid,
+            f"Bulk Q {i}",
+            "approve_deny",
+            "[]",
+            "",
+            "normal",
+            "answered",
+            '{"value":"approve"}',
+            1700000000.0 + i,
+            1700001000.0 + i,
+            None,
+            None,
+            None,
+            None,
+            "{}",
+        )
+        for i in range(505)
+    ]
+    await db.executemany(
+        "INSERT INTO decisions "
+        "(id, from_agent, project_id, user_id, question, type, options, context, "
+        "priority, status, answer, created_at, answered_at, deadline, "
+        "checkpoint_ref, parent_decision_id, timeline_id, metadata) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        rows,
+    )
+    await db.commit()
+
+    seen: list[str] = []
+    cursor = None
+    pages = 0
+    while True:
+        url = "/api/decisions/earlier?limit=200" + (f"&cursor={cursor}" if cursor else "")
+        r = await earlier_client.get(url)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["total_count"] == 505
+        seen.extend(it["id"] for it in body["items"])
+        pages += 1
+        cursor = body.get("next_cursor")
+        if not cursor:
+            assert body["has_more"] is False
+            break
+    assert pages == 3
+    assert len(seen) == 505 and len(set(seen)) == 505
