@@ -17,6 +17,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from tinyagentos.registry_token_check import names_another_agent
 from tinyagentos.routes.decisions import SERVER_RAISED_KEY
 
 logger = logging.getLogger(__name__)
@@ -571,8 +572,7 @@ async def list_tools(request: Request, agent_name: str):
     format matches the OpenAI / MCP tool definition so adapters can pass it
     straight through to framework tool registries.
     """
-    credential_agent = getattr(request.state, "agent_name", None)
-    if credential_agent and agent_name != credential_agent:
+    if await names_another_agent(request, agent_name):
         return JSONResponse(
             {"error": "forbidden: agent_name does not match credential"},
             status_code=403,

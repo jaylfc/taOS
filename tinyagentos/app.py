@@ -940,6 +940,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         await _store_registry.init_all([agent_browsers, browser_sessions])
         app.state.agent_browsers = agent_browsers
         app.state.browser_sessions = browser_sessions
+        app.state.browser_worker_auth_token = os.environ.get("TAOS_BROWSER_WORKER_TOKEN") or None
         import secrets as _secrets
         app.state.browser_session_signing_key = _secrets.token_bytes(32)
         # Wire the unified browser runtime: populate browser_container_runner +

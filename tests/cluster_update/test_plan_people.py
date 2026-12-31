@@ -86,8 +86,7 @@ async def test_nobody_without_a_sign_in_reads_or_starts(farm_factory):
     async with farm_factory() as farm:
         async with farm.bearer("not-a-token") as stranger:
             assert (await stranger.get("/api/updates/plan")).status_code == 401
-            # refused as an agent that may not decide, before the token is even looked at
-            assert (await stranger.post("/api/updates/plan", json={})).status_code == 403
+            assert (await stranger.post("/api/updates/plan", json={})).status_code == 401
             assert farm.applied == [] and await farm.plan() is None
         assert (await farm.client.get("/api/updates/plan")).status_code == 200
 

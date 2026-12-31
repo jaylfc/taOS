@@ -6,12 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.serialization import (
-    Encoding,
-    NoEncryption,
-    PrivateFormat,
-    PublicFormat,
-)
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
 from fastapi.responses import JSONResponse
 from starlette.datastructures import Headers
 from starlette.responses import RedirectResponse
@@ -24,6 +19,13 @@ from tinyagentos.auth_middleware import (
     _is_exempt,
     _is_loopback_client,
 )
+
+
+@pytest.fixture(autouse=True)
+def _tokens_are_ours():
+    """The tokens here are words, not signed ones; test_forged_token_sweep.py has the real check."""
+    with patch("tinyagentos.auth_middleware.is_forged_registry_token", return_value=False):
+        yield
 
 
 def _request(
@@ -46,10 +48,7 @@ def _request(
     # all and returned None instead of raising.
     req.headers = Headers(headers or {})
     req.cookies = cookies or {}
-    if client_host is None:
-        req.client = None
-    else:
-        req.client = MagicMock(host=client_host)
+    req.client = None if client_host is None else MagicMock(host=client_host)
     req.app.state.auth = auth_mgr or MagicMock()
     req.app.routes = routes or []
     return req
