@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, fireEvent, cleanup } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, cleanup, within, act } from "@testing-library/react";
 import React from "react";
 
 // Stub the heavy data hooks / stores MessagesApp transitively imports so the
@@ -164,6 +164,20 @@ function serve({ admin = true, level = "all", refuse = "", tom = TOM as typeof T
   return sent;
 }
 
+/** Holds back the first request that fits; the answer is made at once, as the server saw it, and comes when let go. */
+function hold(fits: (url: string, init?: RequestInit) => boolean): () => void {
+  const real = globalThis.fetch;
+  let go = () => {};
+  const gate = new Promise<void>((done) => { go = done; });
+  let held = false;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const answer = await real(url, init);
+    if (!held && fits(url, init)) { held = true; await gate; }
+    return answer;
+  }));
+  return go;
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -224,6 +238,18 @@ describe.each([["desktop", false], ["phone", true]])("the menu of a chat on the 
     fireEvent.click(screen.getByRole("button", { name: "Delete chat" }));
     await waitFor(() => expect(sent).toEqual(['PATCH /api/chat/channels/c1 {"archived":true}']));
     await waitFor(() => expect(screen.queryByRole("button", { name: "More actions for Tom" })).not.toBeInTheDocument());
+  });
+
+  it("keeps a deleted chat away when an older list comes late", async () => {
+    await openMenu();
+    const go = hold((url) => url.startsWith("/api/chat/channels?archived=false"));
+    fireEvent.focus(window);
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).startsWith("/api/chat/channels?archived=false"))).toBe(true), { timeout: 4000 }); // the refresh waits a second for more of the same
+    pick("Delete chat");
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Delete chat" })).getByRole("button", { name: "Delete chat" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "More actions for Tom" })).toBeNull());
+    await act(async () => { go(); await new Promise((r) => setTimeout(r, 20)); });
+    expect(screen.queryByRole("button", { name: "More actions for Tom" })).toBeNull();
   });
 
   it("lets someone who is no administrator mute, but not delete", async () => {
@@ -314,6 +340,32 @@ describe("a new message", () => {
     fireEvent.click(create);
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "New message" })).toBeNull());
     expect(chats(sent)).toHaveLength(1);
+  });
+
+  it.each([["Escape", () => fireEvent.keyDown(document, { key: "Escape" })],
+    ["a click outside", () => fireEvent.click(screen.getByRole("dialog", { name: "New message" }).parentElement!)],
+  ])("stays open for %s while the chat is being made", async (_how, leave) => {
+    await start();
+    const go = hold((url, init) => init?.method === "POST" && url.endsWith("/conversations"));
+    fireEvent.click(screen.getByRole("button", { name: /^ann/ }));
+    leave();
+    expect(screen.getByRole("dialog", { name: "New message" })).toBeTruthy();
+    go();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New message" })).toBeNull());
+  });
+
+  it.each([["ann", /^ann/], ["plans", "Create channel"]])("opens the new chat %s also when the list cannot be read again", async (name, press) => {
+    await start({}, { projectId: "p1" });
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/chat/channels?")) throw new TypeError("Failed to fetch");
+      return real(url, init);
+    }));
+    if (name === "plans") fireEvent.change(screen.getByRole("textbox", { name: "Channel name" }), { target: { value: name } });
+    fireEvent.click(screen.getByRole("button", { name: press }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New message" })).toBeNull());
+    expect((await screen.findAllByText(name)).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: `More actions for ${name}` })).toBeTruthy();
   });
 
   it("takes an old refusal away at the next try", async () => {

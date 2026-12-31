@@ -27,6 +27,7 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useVisualViewport } from "@/hooks/use-visual-viewport";
 import { requestOpenAgent } from "@/lib/agent-handoff";
 import { copyText } from "@/lib/clipboard";
+import { useAnswerOrder } from "../chat/answer-order";
 import { NewMessageDialog, type Person } from "../chat/NewMessageDialog";
 import { Dialog, PillButton } from "@/components/look";
 import { AgentInfoDialog, type AgentInfo } from "../chat/AgentInfoDialog";
@@ -1346,7 +1347,10 @@ export function MessagesApp({
   }, [selectedChannel]);
 
   /* ---- fetch channels + unread ---- */
+  const openOrder = useAnswerOrder();
+  const archivedOrder = useAnswerOrder();
   const fetchChannels = useCallback(async () => {
+    const ask = openOrder.ask();
     try {
       const qs = scope?.projectId
         ? `?project_id=${encodeURIComponent(scope.projectId)}&archived=false`
@@ -1357,7 +1361,7 @@ export function MessagesApp({
       ]);
       if (chRes.ok) {
         const data = await chRes.json();
-        setChannels(
+        if (openOrder.take(ask)) setChannels(
           (data.channels ?? []).map((c: Channel) => ({
             ...c,
             lastPreview: c.last_preview ?? c.lastPreview,
@@ -1378,7 +1382,7 @@ export function MessagesApp({
     } finally {
       setChannelsLoaded(true);
     }
-  }, [scope?.projectId]);
+  }, [scope?.projectId, openOrder]);
 
   const openFirstChat = useCallback((channelId: string) => {
     backedOutRef.current = false;
@@ -1389,6 +1393,7 @@ export function MessagesApp({
 
   /* ---- fetch archived channels ---- */
   const fetchArchivedChannels = useCallback(async () => {
+    const ask = archivedOrder.ask();
     try {
       const url = scope?.projectId
         ? `/api/chat/channels?archived=true&project_id=${encodeURIComponent(scope.projectId)}`
@@ -1396,7 +1401,7 @@ export function MessagesApp({
       const res = await fetch(url);
       if (res.ok) {
         const data = await res.json();
-        setArchivedChannels(
+        if (archivedOrder.take(ask)) setArchivedChannels(
           (data.channels ?? []).map((c: Channel) => ({
             ...c,
             lastPreview: c.last_preview ?? c.lastPreview,
@@ -1406,7 +1411,8 @@ export function MessagesApp({
     } catch {
       /* offline */
     }
-  }, [scope?.projectId]);
+  }, [scope?.projectId, archivedOrder]);
+  const chatMoved = useCallback(() => { openOrder.forget(); archivedOrder.forget(); }, [openOrder, archivedOrder]);
 
   /* ---- fetch agent lists for author resolution ---- */
   const fetchAgentLists = useCallback(async () => {
@@ -1903,6 +1909,7 @@ export function MessagesApp({
       run: async () => {
         try {
           await patchChannel(channel.id, { archived: true });
+          chatMoved();
           const remaining = channels.filter((c) => c.id !== channel.id && !c.settings?.archived);
           const next = remaining[0]?.id ?? null;
           setChannels(remaining);
@@ -1919,7 +1926,7 @@ export function MessagesApp({
         }
       },
     });
-  }, [channels, fetchChannels, fetchArchivedChannels, scope?.projectId, isMobile]);
+  }, [channels, fetchChannels, fetchArchivedChannels, chatMoved, scope?.projectId, isMobile]);
 
   const setChatNotifications = useCallback(async (channelId: string, level: NotificationLevel) => {
     setActionError(null);
@@ -2454,6 +2461,13 @@ export function MessagesApp({
     setShowEmoji(null);
   };
 
+  /** The chat exists now: it opens also when the list cannot be read again. */
+  const openCreated = useCallback(async (chat: Channel) => {
+    await fetchChannels();
+    setChannels((all) => (all.some((c) => c.id === chat.id) ? all : [chat, ...all]));
+    handleSelectChannel(chat.id);
+  }, [fetchChannels, handleSelectChannel]);
+
   const openDm = useCallback(async ({ name: slug, kind }: Person): Promise<boolean> => {
     setActionError(null);
     const existing = channels.find((ch) =>
@@ -2483,15 +2497,14 @@ export function MessagesApp({
         throw new Error((err as { error?: string }).error || `Could not start chat (${r.status})`);
       }
       const created = await r.json();
-      await fetchChannels();
-      handleSelectChannel(created.conversation?.id ?? created.id);
+      await openCreated({ id: created.conversation?.id ?? created.id, name: slug, type: "dm", members: ["user", slug], ...project });
       return true;
     } catch (e) {
       const message = e instanceof Error ? e.message : "Could not start chat.";
       setActionError(message);
       return false;
     }
-  }, [channels, fetchChannels, handleSelectChannel, scope?.projectId]);
+  }, [channels, openCreated, handleSelectChannel, scope?.projectId]);
 
   /* ---- create channel ---- */
   const createChannel = async (name: string, type: "topic" | "group", topic: string) => {
@@ -2510,8 +2523,7 @@ export function MessagesApp({
       });
       if (res.ok) {
         const ch = await res.json();
-        await fetchChannels();
-        handleSelectChannel(ch.id);
+        await openCreated({ id: ch.id, name, type, topic, members: ["user"], ...(scope?.projectId ? { project_id: scope.projectId } : {}) });
         setShowCreate(false);
       } else {
         const err: { error?: string } = await res.json().catch(() => ({}));
@@ -2531,7 +2543,7 @@ export function MessagesApp({
         channelId,
         agentId,
         agents: archivedAgents,
-        reload: [fetchChannels, fetchArchivedChannels, fetchAgentLists],
+        reload: [() => { chatMoved(); return fetchChannels(); }, fetchArchivedChannels, fetchAgentLists],
       });
       if (err) setActionError(err);
     };
@@ -2540,7 +2552,7 @@ export function MessagesApp({
       return;
     }
     void run();
-  }, [archivedChannels, archivedAgents, fetchChannels, fetchArchivedChannels, fetchAgentLists]);
+  }, [archivedChannels, archivedAgents, fetchChannels, fetchArchivedChannels, chatMoved, fetchAgentLists]);
 
   const handleDeleteArchivedChannel = useCallback((channelId: string) => {
     setActionError(null);

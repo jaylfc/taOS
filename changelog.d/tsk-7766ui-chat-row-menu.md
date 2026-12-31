@@ -7,3 +7,4 @@
 - Messages: the agent of a newer chat is known everywhere, so its name, its buttons and its sessions show there too.
 - Messages: a chat of a project is no longer opened when you start one outside it, and choosing a chat leaves an open bus channel.
 - Agents: a slow, older answer no longer closes the agent you just opened.
+- Messages: a deleted chat no longer comes back into the list for a moment, and a new chat opens also when the list cannot be read again.

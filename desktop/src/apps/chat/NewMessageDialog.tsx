@@ -105,5 +105,5 @@ export function NewMessageDialog({
     </div>
   );
 
-  return <Dialog title="New message" onClose={onClose}>{body}</Dialog>;
+  return <Dialog title="New message" onClose={onClose} busy={opening}>{body}</Dialog>;
 }
