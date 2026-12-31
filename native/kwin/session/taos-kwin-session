@@ -140,8 +140,16 @@ inner)
         # The portals and other D-Bus activated services start with this environment.
         dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP XDG_DATA_DIRS \
             || log "could not hand the session environment to D-Bus"
-        # Portals left over from an earlier (sway) session hold that session's environment: let them start again on demand.
-        systemctl --user stop xdg-desktop-portal.service xdg-desktop-portal-gtk.service xdg-desktop-portal-kde.service 2>/dev/null
+        # Portals from an earlier session, or asked for by KWin before there was a display, have the wrong environment.
+        # Start the portal and its two helpers again here, not "on demand": while D-Bus still waits for the ones it asked
+        # for, it asks for no others, and every link and app that calls the portal hangs for two minutes after signing in.
+        systemctl --user stop xdg-desktop-portal.service xdg-desktop-portal-gtk.service xdg-desktop-portal-kde.service \
+            plasma-xdg-desktop-portal-kde.service 2>/dev/null
+        systemctl --user reset-failed xdg-desktop-portal.service xdg-desktop-portal-gtk.service \
+            plasma-xdg-desktop-portal-kde.service 2>/dev/null
+        for portal in xdg-desktop-portal-gtk plasma-xdg-desktop-portal-kde xdg-desktop-portal; do
+            systemctl --user start --no-block "$portal.service" 2>/dev/null || log "$portal could not be started"
+        done
     fi
     if mobile; then
         # Before anything is drawn for long. It must still be up two seconds later: Restart=always hides a crash loop.
