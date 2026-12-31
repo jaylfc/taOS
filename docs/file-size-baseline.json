@@ -32,7 +32,7 @@
   "desktop/src/apps/SettingsApp/AccountPanel.tsx": 635,
   "desktop/src/apps/SettingsApp/UpdatesPanel.tsx": 629,
   "desktop/src/apps/SettingsApp/UsersPanel.tsx": 608,
-  "desktop/src/apps/SettingsApp/WifiPanel.test.tsx": 829,
+  "desktop/src/apps/SettingsApp/WifiPanel.test.tsx": 688,
   "desktop/src/apps/StoreApp/MobileStore.tsx": 647,
   "desktop/src/apps/StoreApp/index.tsx": 1339,
   "desktop/src/apps/TasksApp.tsx": 562,

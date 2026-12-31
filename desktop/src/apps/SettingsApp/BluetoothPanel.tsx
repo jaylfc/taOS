@@ -3,6 +3,7 @@ import { useLatest } from "@/hooks/use-overlap";
 import { Bluetooth, Copy } from "lucide-react";
 import { copyText } from "@/lib/clipboard";
 import { Group, Loading, Nothing, Problem, Row, Spot } from "./parts";
+import { useActingMachine } from "./acting-machine";
 
 export function BluetoothPanel() {
   const [available, setAvailable] = useState<boolean | null>(null);
@@ -48,9 +49,10 @@ export function BluetoothPanel() {
       clearInterval(id);
     };
   }, [take]);
+  const { machine, named } = useActingMachine();
 
   const on = adapters.some((a) => a.powered);
-  const line = available === false ? "Bluetooth controls need BlueZ, which is not running on this device."
+  const line = available === false ? `Bluetooth controls need BlueZ, which is not running on ${machine}.`
     : adapters.length === 0 ? "No Bluetooth adapter found."
     : !on ? "Bluetooth is turned off."
     : devices.length === 0 ? "No devices yet." : null;
@@ -61,7 +63,7 @@ export function BluetoothPanel() {
         {error && <Problem onRetry={() => again.current()}>{error}</Problem>}
         {available === null && !error && <Loading />}
         {available !== null && (
-          <Group title="Bluetooth" label="Bluetooth devices">
+          <Group title={named("Bluetooth")} label="Bluetooth devices">
             {line ? <Nothing>{line}</Nothing> : devices.map((device) => {
               const name = device.name || device.address;
               return (
