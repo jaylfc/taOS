@@ -87,6 +87,7 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
     setThreadActionError(null);
     setThreadActionRetry(null);
     setDeleteOpen(false);
+    setThreadSaving(false);
     setThreadPost(post);
     setThreadLoading(true);
     setThreadSaved(findSaved(post));
@@ -154,77 +155,69 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
     }
   }, [refreshSavedItems]);
 
-  const handleSaveThread = useCallback(async () => {
-    if (!thread) return;
-    setThreadSaving(true);
+  /** What went wrong is said on the thread it belongs to. When another one is open by now, or none,
+   *  it is said over the posts, with the name of the thread. */
+  const threadActionFailed = useCallback((at: number, what: string, title: string, retry: () => void) => {
+    if (at === threadReq.current) {
+      setThreadActionError(`Could not ${what} this thread. Try again.`);
+      setThreadActionRetry(() => retry);
+    } else {
+      setFeedSaveError(`Could not ${what} “${title}”.`);
+      setFeedSaveRetry(() => retry);
+    }
+  }, []);
+
+  const clearActionErrors = useCallback(() => {
     setThreadActionError(null);
     setThreadActionRetry(null);
-    try {
-      const result = await saveToLibrary(redditPostUrl(thread.post), thread.post.title);
-      if (result) {
-        await refreshSavedItems();
-      } else {
-        setThreadActionError("Could not save this thread. Try again.");
-        setThreadActionRetry(() => () => { void handleSaveThread(); });
-      }
-    } catch {
-      setThreadActionError("Could not save this thread. Try again.");
-      setThreadActionRetry(() => () => { void handleSaveThread(); });
-    } finally {
-      setThreadSaving(false);
-    }
-  }, [thread, refreshSavedItems]);
+    setFeedSaveError(null);
+    setFeedSaveRetry(null);
+  }, []);
+
+  const saveThread = useCallback(async (post: RedditPost) => {
+    const at = threadReq.current;
+    setThreadSaving(true);
+    clearActionErrors();
+    const saved = await saveToLibrary(redditPostUrl(post), post.title).catch(() => null);
+    if (saved) await refreshSavedItems();
+    else threadActionFailed(at, "save", post.title, () => { void saveThread(post); });
+    if (at === threadReq.current) setThreadSaving(false);
+  }, [clearActionErrors, refreshSavedItems, threadActionFailed]);
 
   useEffect(() => {
     if (view !== "thread" || !thread) return;
-    setThreadSaved(findSaved(thread.post));
-  }, [savedItems, view, thread, findSaved]);
+    // the Library may hold the address it was opened with, not the one Reddit answers with
+    setThreadSaved(findSaved(thread.post) ?? (threadPost ? findSaved(threadPost) : null));
+  }, [view, thread, threadPost, findSaved]);
 
-  const handleReIngestThread = useCallback(async () => {
-    if (!threadSaved) return;
-    setThreadActionError(null);
-    setThreadActionRetry(null);
-    try {
-      const result = await ingestUrl(threadSaved.source_url, { title: threadSaved.title, categories: threadSaved.categories });
-      if (!result) {
-        setThreadActionError("Could not re-ingest this thread. Try again.");
-        setThreadActionRetry(() => () => { void handleReIngestThread(); });
-      } else {
-        await refreshSavedItems();
-      }
-    } catch {
-      setThreadActionError("Could not re-ingest this thread. Try again.");
-      setThreadActionRetry(() => () => { void handleReIngestThread(); });
-    }
-  }, [threadSaved, refreshSavedItems]);
+  const reIngest = useCallback(async (item: KnowledgeItem) => {
+    const at = threadReq.current;
+    clearActionErrors();
+    const started = await ingestUrl(item.source_url, { title: item.title, categories: item.categories }).catch(() => null);
+    if (started) await refreshSavedItems();
+    else threadActionFailed(at, "re-ingest", item.title, () => { void reIngest(item); });
+  }, [clearActionErrors, refreshSavedItems, threadActionFailed]);
 
-  const handleDeleteThread = useCallback(async () => {
-    if (!threadSaved) return;
-    setThreadActionError(null);
-    setThreadActionRetry(null);
-    try {
-      const ok = await deleteItem(threadSaved.id);
-      if (!ok) {
-        setThreadActionError("Could not delete this item. Try again.");
-        setThreadActionRetry(() => () => { void handleDeleteThread(); });
-        return;
-      }
-      setDeleteOpen(false);
-      setThreadSaved(null);
-      await refreshSavedItems();
-    } catch {
-      setThreadActionError("Could not delete this item. Try again.");
-      setThreadActionRetry(() => () => { void handleDeleteThread(); });
+  const deleteSaved = useCallback(async (item: KnowledgeItem) => {
+    const at = threadReq.current;
+    clearActionErrors();
+    const deleted = await deleteItem(item.id).catch(() => false);
+    if (!deleted) {
+      threadActionFailed(at, "delete", item.title, () => { void deleteSaved(item); });
+      return;
     }
-  }, [threadSaved, refreshSavedItems]);
+    if (at === threadReq.current) setDeleteOpen(false);
+    await refreshSavedItems();
+  }, [clearActionErrors, refreshSavedItems, threadActionFailed]);
 
   /** Show a subreddit, or nothing chosen; a search ends with it. */
   const browse = useCallback((sub: string | null, section: SidebarSection = "subreddits") => {
+    goBackToFeed();
     setActiveSub(sub);
     setActiveSection(section);
     setSearchQuery("");
     setSearchInput("");
-  }, []);
+  }, [goBackToFeed]);
 
   const parseSubredditName = (raw: string): string => {
     let value = raw.trim();
@@ -239,7 +232,7 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
   const addSub = useCallback(() => {
     const name = parseSubredditName(newSub);
     if (!name) { setAddSubError("Enter a subreddit name."); return; }
-    if (!/^[A-Za-z0-9_]{3,21}$/.test(name)) { setAddSubError("That name is not usable: use 3 to 21 letters, numbers, or underscores."); return; }
+    if (!/^[A-Za-z0-9_]{2,21}$/.test(name)) { setAddSubError("That name is not usable: use 2 to 21 letters, numbers, or underscores."); return; }
     const known = subs.find((s) => s.toLowerCase() === name.toLowerCase());
     if (!known) setSubs((prev) => [...prev, name]);
     browse(known ?? name);
@@ -301,8 +294,8 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
       showBack={!compact}
       savedItem={threadSaved}
       saving={threadSaving}
-      onSave={() => void handleSaveThread()}
-      onReingest={() => void handleReIngestThread()}
+      onSave={() => { if (thread) void saveThread(thread.post); }}
+      onReingest={() => { if (threadSaved) void reIngest(threadSaved); }}
       onDelete={() => setDeleteOpen(true)}
       actionError={threadActionError}
       onRetryAction={threadActionRetry ? () => { threadActionRetry(); } : undefined}
@@ -392,7 +385,7 @@ export function RedditApp({ windowId: _windowId }: { windowId: string }) {
       )}
 
       {deleteOpen && threadSaved && (
-        <Dialog title="Delete from Library" onClose={() => setDeleteOpen(false)} actions={<><PillButton onClick={() => setDeleteOpen(false)}>Cancel</PillButton><PillButton variant="primary" danger onClick={() => void handleDeleteThread()}>Delete</PillButton></>}>
+        <Dialog title="Delete from Library" onClose={() => setDeleteOpen(false)} actions={<><PillButton onClick={() => setDeleteOpen(false)}>Cancel</PillButton><PillButton variant="primary" danger onClick={() => void deleteSaved(threadSaved)}>Delete</PillButton></>}>
           <p className="m-0 text-sm text-shell-text-secondary">This removes the saved copy from your Library. This cannot be undone.</p>
           {threadActionError && <p role="alert" className="m-0 text-sm text-shell-danger">{threadActionError}</p>}
         </Dialog>

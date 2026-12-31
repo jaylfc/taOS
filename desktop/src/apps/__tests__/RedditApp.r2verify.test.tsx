@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { RedditApp } from "../RedditApp";
 
 const api = vi.hoisted(() => ({
@@ -139,5 +139,55 @@ describe("Reddit with nothing chosen on the desktop", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     await waitFor(() => expect(api.fetchSubreddit).toHaveBeenCalledWith("LocalLLaMA", "hot"));
     expect(screen.getAllByRole("button", { name: /^r\/localllama$/i })).toHaveLength(1);
+  });
+});
+
+describe("Reddit threads and the Library", () => {
+  const item = (o = {}) => ({ id: "k1", source_type: "reddit", source_url: "https://old.reddit.com/r/LocalLLaMA/comments/p1/?share=1", title: "New model released", author: "alice", content: "", summary: "What it is about.", categories: [], monitor: { current_interval: 3600 }, updated_at: 1, ...o });
+  const openMonitored = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "New model released" }));
+    return screen.findByRole("button", { name: "Delete from Library" });
+  };
+
+  it("knows a saved thread by the address it was opened with", async () => {
+    api.listItems.mockResolvedValue({ items: [item()], count: 1 });
+    render(<RedditApp windowId="w1" />);
+    await openMonitored();
+    expect(screen.getByText("What it is about.")).toBeInTheDocument();
+  });
+
+  it("leaves the thread when another subreddit is chosen", async () => {
+    api.listItems.mockResolvedValue({ items: [item()], count: 1 });
+    render(<RedditApp windowId="w1" />);
+    await openMonitored();
+    fireEvent.click(screen.getByRole("button", { name: "r/linux" }));
+    await waitFor(() => expect(api.fetchSubreddit).toHaveBeenCalledWith("linux", "hot"));
+    expect(screen.queryByRole("main", { name: "Thread" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("list", { name: "Posts" })).toBeInTheDocument();
+  });
+
+  it("says a late failure over the posts with its name, not on the next thread", async () => {
+    api.listItems.mockResolvedValue({ items: [item()], count: 1 });
+    let answer: (v: null) => void = () => {};
+    api.ingestUrl.mockReturnValueOnce(new Promise((r) => { answer = r; }));
+    render(<RedditApp windowId="w1" />);
+    await openMonitored();
+    fireEvent.click(screen.getByRole("button", { name: "Re-ingest" }));
+    fireEvent.click(screen.getByRole("button", { name: "r/linux" }));
+    api.fetchThread.mockResolvedValue(LINK_THREAD);
+    fireEvent.click(await screen.findByRole("button", { name: /^Open thread:/ }));
+    await screen.findByRole("heading", { name: "Link post" });
+    await act(async () => { answer(null); });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back to feed" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not re-ingest “New model released”.");
+  });
+
+  it("takes a subreddit with two letters", async () => {
+    render(<RedditApp windowId="w1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add subreddit" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "New subreddit name" }), { target: { value: "r/de" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(api.fetchSubreddit).toHaveBeenCalledWith("de", "hot"));
   });
 });

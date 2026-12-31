@@ -11,34 +11,33 @@ function CommentNode({ comment, maxDepth = 4 }: { comment: RedditComment; maxDep
   const isDeleted = comment.author === "[deleted]" || comment.body === "[deleted]";
   return (
     <li className="list-none">
-      <div className="flex min-w-0 items-start gap-2">
-        <button type="button" className="mt-0.5 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-shell-text-secondary hover:bg-shell-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-label={collapsed ? "Expand comment" : "Collapse comment"} aria-expanded={!collapsed} onClick={() => setCollapsed((v) => !v)}>
+      <div className="flex min-w-0 items-center gap-1">
+        <button type="button" className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-shell-text-secondary hover:bg-shell-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-label={collapsed ? "Expand comment" : "Collapse comment"} aria-expanded={!collapsed} onClick={() => setCollapsed((v) => !v)}>
           {collapsed ? <ChevronRight size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
         </button>
-        <div className="min-w-0 flex-1 py-2">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-shell-text-secondary">
-            {isDeleted ? <span className="italic">[deleted]</span> : <span className="font-semibold text-shell-text">u/{comment.author}</span>}
-            {comment.distinguished === "moderator" && <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] text-shell-text">mod</span>}
-            <span>{formatScore(comment.score)} points</span>
-            <span>{timeAgo(comment.created_utc)}</span>
-            {comment.edited ? <span className="italic">(edited)</span> : null}
-          </div>
-          {!collapsed && !isDeleted && <p className="m-0 mt-1 whitespace-pre-wrap break-words text-[13px] text-shell-text">{comment.body}</p>}
-          {!collapsed && comment.replies.length > 0 && (
-            <div className="mt-2 border-l border-shell-border pl-2">
-              {showReplies || comment.depth < maxDepth ? (
-                <ul className="m-0 flex list-none flex-col gap-1 p-0">
-                  {comment.replies.map((r) => <CommentNode key={r.id} comment={r} maxDepth={maxDepth} />)}
-                </ul>
-              ) : (
-                <button type="button" className="min-h-11 px-1 text-sm text-accent underline-offset-2 hover:underline" onClick={() => setShowReplies(true)} aria-label={`Show ${comment.replies.length} more replies`}>
-                  Show {comment.replies.length} more {comment.replies.length === 1 ? "reply" : "replies"}
-                </button>
-              )}
-            </div>
-          )}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-shell-text-secondary">
+          {isDeleted ? <span className="italic">[deleted]</span> : <span className="font-semibold text-shell-text [overflow-wrap:anywhere]">u/{comment.author}</span>}
+          {comment.distinguished === "moderator" && <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] text-shell-text">mod</span>}
+          <span>{formatScore(comment.score)} points</span>
+          <span>{timeAgo(comment.created_utc)}</span>
+          {comment.edited ? <span className="italic">(edited)</span> : null}
         </div>
       </div>
+      {/* Text and replies stand under the button, not beside it: beside it, every level would cost 44 px and more. */}
+      {!collapsed && !isDeleted && <p className="m-0 whitespace-pre-wrap pb-2 pl-3 text-[13px] text-shell-text [overflow-wrap:anywhere]">{comment.body}</p>}
+      {!collapsed && comment.replies.length > 0 && (
+        <div className="ml-1.5 border-l border-shell-border pl-1.5 md:ml-3 md:pl-3">
+          {showReplies || comment.depth < maxDepth ? (
+            <ul className="m-0 flex list-none flex-col gap-1 p-0">
+              {comment.replies.map((r) => <CommentNode key={r.id} comment={r} maxDepth={maxDepth} />)}
+            </ul>
+          ) : (
+            <button type="button" className="min-h-11 px-1 text-sm text-accent underline-offset-2 hover:underline" onClick={() => setShowReplies(true)} aria-label={`Show ${comment.replies.length} more replies`}>
+              Show {comment.replies.length} more {comment.replies.length === 1 ? "reply" : "replies"}
+            </button>
+          )}
+        </div>
+      )}
     </li>
   );
 }

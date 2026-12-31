@@ -7,7 +7,9 @@
 - The search on the phone's first page did nothing. It searches all of Reddit now.
 - A monitored thread opens; before, its number was taken for the name of a subreddit.
 - "Open on Reddit" and "Save to Library" of a link post use the thread, not the page it links to.
-- A post, thread or deletion that could not be saved says so and can be tried again.
+- A save, re-ingest or deletion that fails says so, on the thread it belongs to, and can be tried again.
+- On a phone, replies to replies stay readable; each level cost a finger's width before.
+- Subreddits with a name of two letters can be added.
 
 ### Removed
 - The line "History, last 30 days of reads", which had nothing behind it.
