@@ -112,11 +112,11 @@ async def proof(tmp_path):
         if _REQUIRE:
             raise RuntimeError(f"cannot launch the proof container: {out.strip()}")
         pytest.skip(f"cannot launch a proof container here: {out.strip()}")
-    await _sh("config", "set", CONTAINER, "raw.idmap", f"both {os.getuid()} 0")
-    await _sh("stop", CONTAINER, "--force")
-    await _sh("start", CONTAINER)
-    await _wait_running()
     try:
+        await _sh("config", "set", CONTAINER, "raw.idmap", f"both {os.getuid()} 0")
+        await _sh("stop", CONTAINER, "--force")
+        await _sh("start", CONTAINER)
+        await _wait_running()
         yield src
     finally:
         await _sh("stop", CONTAINER, "--force")

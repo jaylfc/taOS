@@ -5,10 +5,8 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from tinyagentos.routes.shared_folders import (
-    BASE, devices_follow, may_add_agent, not_found, who,
-)
 from tinyagentos.shared_folder_directory import MACHINE_OWNER, Member
+from tinyagentos.shared_folder_http import BASE, devices_follow, may_add_agent, not_found, who
 from tinyagentos.shared_folder_members import LastOwner
 
 router = APIRouter()

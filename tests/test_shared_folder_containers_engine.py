@@ -106,6 +106,7 @@ def world(app, client, monkeypatch):
     monkeypatch.setattr("tinyagentos.containers.get_container_state", w._state)
     w.engine = ShareContainersReconcile(app.state.shared_folders, app.state,
                                         runner=w.incus, taos_uid=TAOS_UID)
+    app.state.share_containers = w.engine    # the routes must not ask the real incus
     return w
 
 
@@ -207,8 +208,8 @@ async def test_attach_without_idmap_is_refused(world):
     """Binding 5 / amendment 1: no raw.idmap mapping the taos uid -> refused."""
     admin_id = world.app.state.auth.find_user("admin")["id"]
     await world.agent("alpha", admin_id)
-    folder = await world.folder("docs", agents=["alpha"])
     world.incus.idmap = {}  # the container has no usable idmap
+    folder = await world.folder("docs", agents=["alpha"])
     with pytest.raises(ShareContainerError) as exc:
         await world.engine.attach(_person(world, "admin"), folder, "alpha")
     assert "does not map its root to the taOS user" in exc.value.message
@@ -277,13 +278,13 @@ async def test_remote_container_not_possible_yet(world):
     """Card 5: a container on another computer answers not possible yet."""
     admin_id = world.app.state.auth.find_user("admin")["id"]
     await world.agent("alpha", admin_id)
-    folder = await world.folder("docs", agents=["alpha"])
     # mark the container as remote in the taOS record
     rows = await world.app.state.app_containers.list()
     rec = next(r for r in rows if r["backend_ref"] == "taos-agent-alpha")
     await world.app.state.app_containers._db.execute(
         "UPDATE app_containers SET node = ? WHERE id = ?", ("worker-1", rec["id"]))
     await world.app.state.app_containers._db.commit()
+    folder = await world.folder("docs", agents=["alpha"])
     canonical = await world.app.state.shared_folders.directory.agent_id_for("alpha")
     # the attach is refused with the card's exact sentence
     with pytest.raises(ShareContainerError) as exc:

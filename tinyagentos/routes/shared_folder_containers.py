@@ -12,9 +12,9 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from tinyagentos.routes.shared_folders import BASE, not_found, who
 from tinyagentos.shared_folder_containers import ShareContainerError
 from tinyagentos.shared_folder_directory import Member
+from tinyagentos.shared_folder_http import BASE, not_found, who
 
 router = APIRouter()
 
@@ -22,14 +22,6 @@ router = APIRouter()
 # routes/skill_exec.py, which imports the implementations from
 # tools/shared_folder_tools: a route module must not change another module's
 # dispatch table at import time (lead decision on review 2 of tsk-22mzqu).
-
-
-async def _member_for(request: Request) -> Member | None:
-    """The caller of a skill or tool call, resolved exactly as the route's
-    ``who`` does, so the MCP call and the API take one path to one identity."""
-    await request.app.state.shared_folders.bind()
-    from tinyagentos.shared_folder_directory import caller
-    return await caller(request)
 
 
 class AttachRequest(BaseModel):

@@ -37,8 +37,8 @@ async def execute_shared_folder_attach(args: dict, request: Request) -> dict:
     finds the container by the taOS record, asks allows() for every right, and
     refuses when the container does not map its root to the taOS user.
     """
-    from tinyagentos.routes.shared_folder_containers import _member_for
     from tinyagentos.shared_folder_containers import ShareContainerError
+    from tinyagentos.shared_folder_http import member_for
 
     folder_id, error = await _folder_id(args)
     if error:
@@ -46,7 +46,7 @@ async def execute_shared_folder_attach(args: dict, request: Request) -> dict:
     agent = (args or {}).get("agent") or (args or {}).get("agent_name")
     if not agent or not isinstance(agent, str):
         return {"error": "agent is required"}
-    member = await _member_for(request)
+    member = await member_for(request)
     if member is None:
         return {"error": "no authenticated caller"}
     try:
@@ -61,8 +61,8 @@ async def execute_shared_folder_detach(args: dict, request: Request) -> dict:
 
     The same logic as DELETE /api/shared-folders/{id}/containers/{agent}.
     """
-    from tinyagentos.routes.shared_folder_containers import _member_for
     from tinyagentos.shared_folder_containers import ShareContainerError
+    from tinyagentos.shared_folder_http import member_for
 
     folder_id, error = await _folder_id(args)
     if error:
@@ -70,7 +70,7 @@ async def execute_shared_folder_detach(args: dict, request: Request) -> dict:
     agent = (args or {}).get("agent") or (args or {}).get("agent_name")
     if not agent or not isinstance(agent, str):
         return {"error": "agent is required"}
-    member = await _member_for(request)
+    member = await member_for(request)
     if member is None:
         return {"error": "no authenticated caller"}
     try:

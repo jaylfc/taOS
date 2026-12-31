@@ -149,8 +149,8 @@ async def test_attach_route_other_person_forbidden(world):
 async def test_member_list_shows_not_attached_and_why(world):
     """Amendment 7: the member list shows it is not attached and why."""
     await world.agent("alpha", _admin_id(world))
-    folder = await world.folder("docs", agents=["alpha"])
     world.incus.idmap = {}  # alpha's container has no usable mapping
+    folder = await world.folder("docs", agents=["alpha"])
     resp = await world.client.get(f"/api/shared-folders/{folder}/access")
     assert resp.status_code == 200, resp.text
     {m["member_id"]: m for m in resp.json()["members"]}

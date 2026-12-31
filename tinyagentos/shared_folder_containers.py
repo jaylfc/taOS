@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from tinyagentos import containers
+from tinyagentos.agent_names import containers_of_others
 from tinyagentos.shared_folder_directory import Member
 
 logger = logging.getLogger(__name__)
@@ -108,6 +109,8 @@ class ShareContainersBase:
         #: What incus refused per (folder, container), for the member list
         #: (review 2, defect 8: "incus refused: <words>").
         self._failures: dict[tuple[int, str], str] = {}
+        #: Agents whose folders did not follow the last change of their status.
+        self._behind: set[str] = set()
 
     # -- per-folder lock (review 2, defect 3): one around deciding ---------
     def _folder_lock(self, folder_id: int) -> asyncio.Lock:
@@ -124,11 +127,31 @@ class ShareContainersBase:
         return lock
 
     # -- resolution (binding 2, card 5) -----------------------------------
-    def _configured_name(self, canonical_id: str) -> str | None:
+    def _own_container(self, canonical_id: str, present) -> tuple[str | None, str | None]:
+        """Which of the containers *present* is this agent's, or why none is.
+
+        Only the name taOS gave the agent in its own list counts: it is unique.
+        The display name does not, anybody who owns an agent may change it to
+        another agent's. An old name (taos-<name>) can fit two agents; then
+        neither gets it.
+        """
+        names: dict[str, str | None] = {}
         for agent in self._state.config.agents:
-            if agent.get("registry_canonical_id") == canonical_id:
-                return agent.get("name")
-        return None
+            if agent.get("name"):
+                names[agent["name"]] = agent.get("registry_canonical_id")
+
+        def first(name: str) -> str | None:
+            return next((n for n in containers.candidate_agent_container_names(name)
+                         if n in present), None)
+
+        mine = next((n for n, cid in names.items() if cid == canonical_id), None)
+        found = first(mine) if mine else None
+        if found is None:
+            return None, "that agent has no container on this computer"
+        kept = containers_of_others(self._state.config, mine, live=False)
+        if found in kept or any(first(n) == found for n in names if n != mine):
+            return None, f"more than one agent could mean the container {found}"
+        return found, None
 
     async def _record(self, canonical_id: str) -> dict | None:
         try:
@@ -136,25 +159,26 @@ class ShareContainersBase:
         except RuntimeError as exc:   # not started: "not known yet", never "no such agent"
             raise ShareContainerError("the agent records are not ready yet", code=503) from exc
 
-    async def _container_for_agent(self, canonical_id: str) -> tuple[AttachTarget | None, str | None]:
+    async def _container_for_agent(self, canonical_id: str, *, live: bool = True,
+                                   ) -> tuple[AttachTarget | None, str | None]:
         """The agent's container from the taOS record, or ``(None, reason)``.
 
         Found by the record and its own project, never by a name from a caller.
-        A container on another computer is not possible yet (card 5).
+        A container on another computer is not possible yet (card 5). With
+        ``live=False`` also that of an agent whose access has ended, to see what
+        is still in it.
         """
         record = await self._record(canonical_id)
-        if record is None or record.get("status") != "active":
+        if live and (record is None or record.get("status") != "active"):
             return None, "that agent has no live taOS record"
-        name = self._configured_name(canonical_id) or record.get("display_name") or ""
         # one read answers all of it: with two, a moment without an answer in
         # between would look like an agent that has no container
         by_name: dict[str, list[dict]] = {}
         for inst in await _list_instances(self._run):
             by_name.setdefault(inst.get("name") or "", []).append(inst)
-        found = next((n for n in containers.candidate_agent_container_names(
-            name, record.get("display_name")) if n in by_name), None)
+        found, reason = self._own_container(canonical_id, by_name)
         if found is None:
-            return None, "that agent has no container on this computer"
+            return None, reason
         rows = [r for r in await self._state.app_containers.list()
                 if r.get("backend_ref") == found]
         if any(r.get("node") not in (None, "", "local") for r in rows):
@@ -290,6 +314,15 @@ class ShareContainersBase:
         return bool(split_path(row["subfolder"] or ""))
 
     # -- incus device helpers ---------------------------------------------
+    async def _change(self, cmd: list[str]) -> tuple[int, str]:
+        """A command that changes a device. No answer counts as refused, never as done."""
+        try:
+            return await self._run(cmd)
+        except asyncio.TimeoutError:
+            return 1, "incus did not answer in time"
+        except OSError as exc:
+            return 1, str(exc) or "incus could not be started"
+
     async def _device(self, target: AttachTarget, device: str) -> dict | None:
         """One device's config, or None when incus says it is not there.
 
@@ -318,7 +351,7 @@ class ShareContainersBase:
             else:
                 verb = ["add", target.name, device, "disk"] if present is None \
                     else ["set", target.name, device]
-                code, out = await self._run([
+                code, out = await self._change([
                     "incus", "config", "device", *verb, f"source={source}", f"path={path}",
                     f"readonly={'true' if readonly else 'false'}", "--project", target.project])
         if code == 0:
@@ -333,9 +366,10 @@ class ShareContainersBase:
         """Take the device out. Returns why it may still be there."""
         device = f"nas-{folder_id}"
         async with self._lock(target.name):
-            _code, out = await self._run(["incus", "config", "device", "remove",
-                                          target.name, device, "--project", target.project])
+            _code, out = await self._change(["incus", "config", "device", "remove",
+                                             target.name, device, "--project", target.project])
         if await self._confirm_gone(target, device):
+            self._failures.pop((folder_id, target.name), None)
             return None
         self._queue(folder_id)
         return out.strip() or "it is still there"
@@ -363,4 +397,8 @@ def build_share_containers(manager, state, **kwargs):
     """The full engine: resolution + guards, then attach/detach, then reconcile."""
     from tinyagentos.shared_folder_reconcile import ShareContainersReconcile
 
+    async def access_changed(canonical_id: str) -> None:
+        await state.share_containers.agent_changed(canonical_id)
+
+    state.agent_registry.on_status_change = access_changed
     return ShareContainersReconcile(manager, state, **kwargs)

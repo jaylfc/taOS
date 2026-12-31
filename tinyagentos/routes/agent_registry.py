@@ -991,7 +991,6 @@ async def revoke_registry_entry(
     if not user.is_admin and user.user_id != record["user_id"]:
         logger.info("registry revoke 404-not-owner for %s by %s", canonical_id, user.user_id)
         return JSONResponse({"error": "not found or already revoked"}, status_code=404)
-    
     # If already revoked, return the record as a 200 to make DELETE idempotent
     if record.get("status") == "revoked":
         return {"status": "revoked", "canonical_id": canonical_id, "revoked_at": record.get("revoked_at")}
@@ -1011,7 +1010,8 @@ async def revoke_registry_entry(
         before_status=before_status,
         after_status="revoked",
     )
-    return {"status": "revoked", "canonical_id": canonical_id, "revoked_at": revoked.get("revoked_at")}
+    return {"status": "revoked", "canonical_id": canonical_id, "revoked_at": revoked.get("revoked_at"),
+            **request.app.state.share_containers.behind(canonical_id)}
 
 
 # ---------------------------------------------------------------------------
@@ -1049,7 +1049,7 @@ async def _transition(
         before_status=before_status,
         after_status=new_status,
     )
-    return updated
+    return {**updated, **request.app.state.share_containers.behind(canonical_id)}
 
 
 @router.post("/api/agents/registry/{canonical_id}/approve")

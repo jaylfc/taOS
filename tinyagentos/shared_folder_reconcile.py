@@ -121,24 +121,48 @@ class ShareContainersReconcile(ShareContainersAttachDetach):
                 logger.exception("shared folder %s could not be reconciled", folder.get("id"))
         return results
 
-    async def attachment_state(self, folder_id: int, canonical_id: str) -> tuple[bool, str | None]:
-        """What incus HAS for this member's container, and why it does not.
+    async def agent_changed(self, canonical_id: str) -> None:
+        """The agent was suspended, revoked or made active: its folders follow.
 
-        Review 2, defect 8: the member list says what incus has, not what the
-        member is eligible for. ``(attached, reason)``; the reason names the
-        refusal, "taken out by hand", or "incus refused: <words>".
+        Never raises, the change of the agent stands. A folder that did not
+        follow is tried again, and ``behind`` says so to the caller.
+        """
+        self._behind.discard(canonical_id)
+        try:
+            for folder in await self._mgr._rows():
+                if await self._mgr.member_row(folder["id"], "agent", canonical_id) is None:
+                    continue
+                if any(r["status"] == "failed" for r in await self.reconcile_folder(folder["id"])):
+                    self._behind.add(canonical_id)
+        except Exception:  # noqa: BLE001 - said to the caller, the reason is in the log
+            logger.exception("the shared folders of agent %s did not follow", canonical_id)
+            self._behind.add(canonical_id)
+
+    def behind(self, canonical_id: str) -> dict:
+        """What an answer about this agent adds while its folders do not follow."""
+        if canonical_id not in self._behind:
+            return {}
+        return {"shared_folders": "Not every shared folder followed in the agent's container. "
+                                  "taOS tries again by itself."}
+
+    async def attachment_state(self, folder_id: int, canonical_id: str) -> tuple[bool, str | None]:
+        """What incus HAS for this member's container, and why it is not as it should be.
+
+        ``(attached, reason)``. The device is read, never concluded: a folder
+        that could not be taken out is still attached, with the reason; one that
+        incus refused to change says "incus refused: <words>".
         """
         reason = await self.why_not(folder_id, canonical_id)
-        if reason:
-            return False, reason
         try:
-            target, why = await self._container_for_agent(canonical_id)
-            if target is None:
-                return False, why or "no container"
-            present = await self._device(target, f"nas-{folder_id}")
+            target, why = await self._container_for_agent(canonical_id, live=False)
+            present = target and await self._device(target, f"nas-{folder_id}")
         except ShareContainerError as exc:
-            return False, exc.message
-        if present is None:
-            refused = self._failures.get((folder_id, target.name))
-            return False, f"incus refused: {refused}" if refused else "the device is not there"
-        return True, None
+            return False, reason or exc.message
+        if not target:
+            return False, reason or why or "no container"
+        refused = self._failures.get((folder_id, target.name))
+        if reason and present:
+            return True, f"{reason}; it could not be taken out of the container yet, taOS tries again"
+        if reason or refused:
+            return bool(present), reason or f"incus refused: {refused}"
+        return bool(present), None if present else "the device is not there"
