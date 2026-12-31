@@ -181,6 +181,7 @@ fc.fx = fx
 
 
 def main():
+    fc.end_with_parent()  # tsk-rq3vxj: end with the test that started us
     import argparse
     from http.server import ThreadingHTTPServer
     ap = argparse.ArgumentParser()
