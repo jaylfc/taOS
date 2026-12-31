@@ -23,6 +23,9 @@ INSTALL_PREFIX = "/opt/taos/"  # the only absolute RUNPATH that means "inside th
 # never by the taOS shell's private Qt in /opt/taos/qt.
 KWIN_QML_PREFIX = "opt/taos/shell/kwin-qml/"
 KWIN_SYSTEM_QT_LIBS = {"libQt6Core.so.6", "libQt6Gui.so.6", "libQt6Qml.so.6"}
+# An effect also uses KWin's own libraries, which are there wherever KWin runs.
+KWIN_EFFECT_PREFIX = "opt/taos/shell/kwin-effects/"
+KWIN_EFFECT_LIBS = KWIN_SYSTEM_QT_LIBS | {"libkwin.so.6", "libKF6CoreAddons.so.6", "libepoxy.so.0"}
 
 
 def system_libs(path):
@@ -79,7 +82,9 @@ def check(root, allowed):
         count += 1
         rel = path.relative_to(root)
         rel_str = rel.as_posix()
-        is_kwin_qml = rel_str.startswith(KWIN_QML_PREFIX)
+        is_effect = rel_str.startswith(KWIN_EFFECT_PREFIX)
+        is_kwin_qml = is_effect or rel_str.startswith(KWIN_QML_PREFIX)
+        from_kwin = KWIN_EFFECT_LIBS if is_effect else KWIN_SYSTEM_QT_LIBS
         needed, runpath = dynamic(path)
         inside, outside = search_dirs(root, path, runpath)
         for entry in outside:
@@ -87,9 +92,9 @@ def check(root, allowed):
         if is_kwin_qml:
             for entry in runpath:
                 if "/opt/taos/qt" in entry:
-                    problems.append(f"{rel}: KWin QML plugin must not link private Qt: {entry}")
+                    problems.append(f"{rel}: a plugin of KWin must not link private Qt: {entry}")
         for name in needed:
-            if is_kwin_qml and name in KWIN_SYSTEM_QT_LIBS:
+            if is_kwin_qml and name in from_kwin:
                 continue
             if name not in allowed and not any(os.path.isfile(os.path.join(d, name)) for d in inside):
                 problems.append(f"{rel}: {name} => not found")

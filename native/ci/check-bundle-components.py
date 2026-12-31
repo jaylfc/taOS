@@ -40,7 +40,7 @@ def missing_components(root):
     profile = root / PROFILE
     if not profile.is_file():
         return [f"{PROFILE} (the session profile)"]
-    lines = re.findall(r'^TAOS_SHELL_COMPONENTS="([^"]*)"', profile.read_text(), re.M)
+    lines = re.findall(r'^TAOS_SHELL_COMPONENTS="([^"]*)"', profile.read_text(), re.MULTILINE)
     if not lines or not lines[-1].split():
         return [f"TAOS_SHELL_COMPONENTS in {PROFILE}"]
     missing = []
@@ -60,7 +60,7 @@ def missing_granted(root):
     """The programs under /opt/taos that our own grants name and the bundle lacks."""
     missing = []
     for grant in sorted((root / "opt/taos/kwin/share/applications").glob("*.desktop")):
-        for program in re.findall(r"^Exec=/(opt/taos/\S+)", grant.read_text(), re.M):
+        for program in re.findall(r"^Exec=/(opt/taos/\S+)", grant.read_text(), re.MULTILINE):
             if not (root / program).is_file():
                 missing.append(f"{program} (granted by {grant.name})")
     return missing
@@ -73,7 +73,7 @@ def missing_apps(root):
         return [f"any app: there is no desktop file in {APP_DESKTOP_FILES}"]
     missing = []
     for entry in entries:
-        name = re.search(r"^Exec=(\S+)", entry.read_text(), re.M).group(1)
+        name = re.search(r"^Exec=(\S+)", entry.read_text(), re.MULTILINE).group(1)
         for path in (f"opt/taos/apps/bin/{name}", f"usr/local/bin/{name}", f"usr/local/share/applications/{entry.name}"):
             if not (root / path).is_file():
                 missing.append(path)
@@ -90,6 +90,12 @@ def missing_kwin_qml(root):
     if not list(base.glob("*.so")):
         missing.append("opt/taos/shell/kwin-qml/org/taos/kwin/glassregion/*.so")
     return missing
+
+
+def missing_kwin_effect(root):
+    """The line in the accent colour around windows with their own title bar (built against Debian's KWin)."""
+    name = "opt/taos/shell/kwin-effects/kwin/effects/plugins/taos_accent_border.so"
+    return [] if (root / name).is_file() else [name]
 
 
 def not_in_package(root, package):
@@ -118,7 +124,8 @@ def main(argv):
         else:
             root = Path(tmp)
             subprocess.run(["tar", "--zstd", "-xf", str(source), "-C", tmp], check=True)
-        missing = missing_components(root) + missing_apps(root) + missing_granted(root) + missing_kwin_qml(root)
+        missing = missing_components(root) + missing_apps(root) + missing_granted(root) + missing_kwin_qml(root) \
+            + missing_kwin_effect(root)
         unpackaged = not_in_package(root, Path(argv[2])) if len(argv) == 3 else []
         unwanted = test_programs(root)
     for path in missing:

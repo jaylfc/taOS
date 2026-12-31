@@ -1,0 +1,15 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "taOS"
+            }
+        ],
+        "Category": "Appearance",
+        "Description": "Draws an accent border around windows that draw their own title bar",
+        "EnabledByDefault": true,
+        "Id": "taos_accent_border",
+        "License": "AGPL-3.0-or-later",
+        "Name": "taOS Accent Border"
+    }
+}

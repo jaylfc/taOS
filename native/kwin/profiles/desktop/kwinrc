@@ -52,6 +52,7 @@ blurEnabled=true
 contrastEnabled=true
 overviewEnabled=true
 desktopchangeosdEnabled=true
+taos_accent_borderEnabled=true
 slidebackEnabled=false
 wobblywindowsEnabled=false
 magiclampEnabled=false
