@@ -153,7 +153,7 @@ async def test_file_made_outside_can_be_changed_inside(proof):
     code, out = await _sh("exec", CONTAINER, "--", "sh", "-c",
                           f"echo after > {answer['path']}/by-outside.txt")
     assert code == 0, out
-    assert outside.read_text() == "after", "the container could not change the outside file"
+    assert outside.read_text() == "after\n", "the container could not change the outside file"
 
 
 @pytest.mark.asyncio
