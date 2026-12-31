@@ -261,8 +261,27 @@ private Q_SLOTS:
     void the_sections_are_there_and_discover_leads_with_youtube()
     {
         open(true);
-        for (const QString &s : {u"discover"_s, u"apps"_s, u"webapps"_s, u"models"_s, u"themes"_s, u"plugins"_s, u"installed"_s, u"updates"_s})
-            QVERIFY2(waitFor([&] { return byName(m_win, u"section-"_s + s) != nullptr; }), qPrintable(s));   // sections with nothing in them wait for the catalogue
+        // left column: no Web apps section; taOS and Yours headings; Studios hidden when empty
+        for (const QString &s : {u"discover"_s, u"apps"_s, u"agents"_s, u"models"_s, u"mcp"_s, u"plugins"_s, u"themes"_s, u"installed"_s, u"updates"_s})
+            QVERIFY2(waitFor([&] { return byName(m_win, u"section-"_s + s) != nullptr; }), qPrintable(s));
+        QVERIFY2(!byName(m_win, u"section-webapps"_s), "Web apps must not be its own section");
+        QVERIFY2(!byName(m_win, u"section-studios"_s), "Studios hidden when there are none");
+        {
+            QStringList order;
+            for (QQuickItem *i : findItems(m_win->contentItem(), [](QQuickItem *x) { return x->objectName().startsWith(u"section-"_s) && x->isVisible(); }))
+                order << i->objectName();
+            QCOMPARE(order, (QStringList{u"section-discover"_s, u"section-apps"_s, u"section-agents"_s, u"section-models"_s, u"section-mcp"_s,
+                                        u"section-plugins"_s, u"section-themes"_s, u"section-installed"_s, u"section-updates"_s}));
+            auto texts = findItems(m_win->contentItem(), [](QQuickItem *i) { return i->inherits("QQuickText") && i->isVisible(); });
+            bool sawTaos = false, sawYours = false;
+            for (QQuickItem *t : texts) {
+                const QString tx = t->property("text").toString();
+                sawTaos = sawTaos || tx == u"taOS"_s;
+                sawYours = sawYours || tx == u"Yours"_s;
+            }
+            QVERIFY2(sawTaos, "taOS heading missing");
+            QVERIFY2(sawYours, "Yours heading missing");
+        }
         QVERIFY(waitFor([this] { return byName(m_win, u"disc-youtube"_s) != nullptr; }));
         auto *yt = byName(m_win, u"disc-youtube"_s);
         QVERIFY(yt->isVisible());
@@ -331,10 +350,10 @@ private Q_SLOTS:
     void web_apps_end_to_end()
     {
         open(true);
-        go(u"webapps"_s);
+        go(u"apps"_s);
         QVERIFY(visibleByName(m_win, u"addWebsiteButton"_s));
         QVERIFY(!visibleByName(m_win, u"noBrowserBanner"_s));
-        QVERIFY(waitFor([this] { return visibleByName(m_win, u"web-youtube"_s) != nullptr; }));
+        QVERIFY(waitFor([this] { return byName(m_win, u"row-youtube"_s) != nullptr; }));
         QCOMPARE(countPrefix(m_win, u"instance-"_s), 0);
         // Add YouTube from the catalogue
         auto *add = byAccessible(m_win, u"Add YouTube as a web app"_s);
@@ -350,6 +369,24 @@ private Q_SLOTS:
         QVERIFY(visibleByName(m_win, u"renameButton"_s));
         QVERIFY(visibleByName(m_win, u"clearButton"_s));
         QVERIFY(visibleByName(m_win, u"removeButton"_s));
+        // the page of the app leads back to where it is managed
+        m_win->setProperty("detailId", u"youtube"_s);
+        const auto manage = [this] { return findItem(m_win->contentItem(), [](QQuickItem *i) { return i->property("text").toString() == u"Manage in Apps"_s && i->isVisible(); }); };
+        QVERIFY(waitFor([&] { return manage() != nullptr; }));
+        click(manage());
+        QVERIFY(waitFor([this] { return m_win->property("detailId").toString().isEmpty() && visibleByName(m_win, u"renameButton"_s); }));
+        QCOMPARE(m_win->property("section").toString(), u"apps"_s);
+        // rename
+        click(visibleByName(m_win, u"renameButton"_s));
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"renameField"_s) != nullptr; }));
+        visibleByName(m_win, u"renameField"_s)->setProperty("text", u"Kids"_s);
+        click(visibleByName(m_win, u"renameSave"_s));
+        QVERIFY(waitFor([this] { return byAccessible(m_win, u"Open Kids"_s) != nullptr; }, 10000));
+        // clear the data: asks first, and Keep keeps it
+        click(visibleByName(m_win, u"clearButton"_s));
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"confirmButton"_s) != nullptr; }));
+        click(findItem(m_win->contentItem(), [](QQuickItem *i) { return i->property("text").toString() == u"Keep"_s && i->isVisible(); }));
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"cloneButton"_s) != nullptr; }));
         // clone keeps the sign-in: a second instance
         click(visibleByName(m_win, u"cloneButton"_s));
         QVERIFY(waitFor([this] { return countPrefix(m_win, u"instance-"_s) == 2; }, 10000));
@@ -363,7 +400,7 @@ private Q_SLOTS:
     void add_any_website_checks_the_address_as_you_type()
     {
         open(true);
-        go(u"webapps"_s);
+        go(u"apps"_s);
         click(visibleByName(m_win, u"addWebsiteButton"_s));
         QVERIFY(waitFor([this] { return visibleByName(m_win, u"urlField"_s) != nullptr; }));
         auto *url = byName(m_win, u"urlField"_s);
@@ -513,6 +550,73 @@ private Q_SLOTS:
         QVERIFY(t);
     }
 
+    void discover_webapps_see_all_opens_apps()
+    {
+        open(true);
+        QVERIFY(waitFor([this] { return byName(m_win, u"shelf-webapps"_s) != nullptr; }));
+        auto *shelf = byName(m_win, u"shelf-webapps"_s);
+        QVERIFY(shelf);
+        auto *seeAll = findItem(shelf, [](QQuickItem *i) { return i->property("text").toString() == u"See all"_s && i->isVisible(); });
+        QVERIFY2(seeAll, "See all not found on web apps shelf");
+        click(seeAll);
+        QVERIFY(waitFor([this] { return m_win->property("section").toString() == u"apps"_s; }));
+    }
+
+    void apps_page_shows_mixed_kinds_categories_and_source_lines()
+    {
+        QTemporaryDir ag;
+        const QString d = ag.path();
+        writeFile(d + u"/catalog.json"_s, jq("{'ok':true,'apps':[{'id':'chromium','name':'Chromium','type':'container-desktop-app','description':'d','publisher':'The Chromium Authors','homepage':'https://x.example/','licence':'BSD','terms_note':'Open','version':'debian','categories':['Network'],'window_app_id':'chromium','grants':{}}]}"));
+        writeFile(d + u"/list.json"_s, jq("{'ok':true,'apps':[]}"));
+        writeFile(d + u"/groups.json"_s, jq("{'ok':true,'groups':[]}"));
+        qputenv("TAOS_APPGROUPS_BIN", QByteArray(FAKE_APPGROUPS));
+        qputenv("FAKE_AG_DIR", d.toUtf8());
+        open(true);
+        QVERIFY(waitFor([this] { return m_win->property("engine").value<QObject *>()->property("loaded").toBool(); }));
+        go(u"apps"_s);
+        QVERIFY(waitFor([this] { return byName(m_win, u"row-youtube"_s) != nullptr && byName(m_win, u"row-searxng"_s) != nullptr; }, 15000));
+        QVERIFY(waitFor([this] { return byName(m_win, u"row-chromium"_s) != nullptr; }, 15000));
+        auto row = visibleByName(m_win, u"row-chromium"_s);
+        auto texts = findItems(row, [](QQuickItem *i) { return i->inherits("QQuickText") && i->isVisible(); });
+        bool sawDebian = false, sawWeb = false, sawCtrl = false;
+        for (QQuickItem *t : texts) if (t->property("text").toString() == u"Debian"_s) sawDebian = true;
+        QVERIFY2(sawDebian, "Debian source line missing for container app from Debian");
+        row = byName(m_win, u"row-youtube"_s);
+        QVERIFY(row);
+        texts = findItems(row, [](QQuickItem *i) { return i->inherits("QQuickText"); });
+        for (QQuickItem *t : texts) if (t->property("text").toString() == u"Web app"_s) sawWeb = true;
+        QVERIFY2(sawWeb, "Web app source line missing");
+        row = byName(m_win, u"row-searxng"_s);
+        QVERIFY(row);
+        texts = findItems(row, [](QQuickItem *i) { return i->inherits("QQuickText"); });
+        for (QQuickItem *t : texts) if (t->property("text").toString() == u"Runs on your controller"_s) sawCtrl = true;
+        QVERIFY2(sawCtrl, "controller source line missing");
+        auto chips = findItems(m_win->contentItem(), [](QQuickItem *i) { return i->property("text").toString().startsWith(u"Internet"_s) && i->isVisible() && i->property("checkable").toBool(); });
+        QVERIFY2(!chips.isEmpty(), "Internet chip missing");
+        click(chips.first());
+        QTest::qWait(200);
+        QVERIFY(byName(m_win, u"row-chromium"_s));
+        QVERIFY(visibleByName(m_win, u"row-searxng"_s));    // infrastructure
+        QVERIFY(!visibleByName(m_win, u"row-youtube"_s));   // media: Sound and video
+        // the results of a search say it too
+        go(u"discover"_s);
+        m_win->setProperty("query", u"youtube"_s);
+        const auto line = [this] {
+            auto *found = visibleByName(m_win, u"row-youtube"_s);
+            return found && findItem(found, [](QQuickItem *i) { return i->property("text").toString() == u"Web app"_s && i->isVisible(); });
+        };
+        QVERIFY(waitFor(line));
+        qputenv("TAOS_APPGROUPS_BIN", "/nonexistent/taos-appgroups");
+    }
+
+    void the_old_web_apps_link_ends_in_apps()
+    {
+        open(true);
+        QVERIFY(QMetaObject::invokeMethod(m_win, "applyArgs", Q_ARG(QVariant, QStringList({u"--section"_s, u"webapps"_s}))));
+        QCOMPARE(m_win->property("section").toString(), u"apps"_s);
+        QVERIFY(waitFor([this] { return visibleByName(m_win, u"addWebsiteButton"_s) != nullptr; }));
+    }
+
     void themes_are_applied_from_the_store()
     {
         open(true);
@@ -561,7 +665,7 @@ private Q_SLOTS:
         QVERIFY(waitFor([this] { return byName(m_win, u"disc-youtube"_s) != nullptr; }));
         const QList<QSize> sizes = {{360, 700}, {430, 900}, {720, 600}, {1120, 740}, {1500, 950}, {1920, 1080}, {2560, 1440}, {3840, 1200}};
         struct Page { QString section, detail, query; };
-        const QList<Page> pages = {{u"discover"_s, {}, {}}, {u"apps"_s, {}, {}}, {u"models"_s, {}, {}}, {u"webapps"_s, {}, {}}, {u"themes"_s, {}, {}},
+        const QList<Page> pages = {{u"discover"_s, {}, {}}, {u"apps"_s, {}, {}}, {u"models"_s, {}, {}}, {u"themes"_s, {}, {}},
                                    {u"installed"_s, {}, {}}, {u"updates"_s, {}, {}}, {u"discover"_s, {}, u"search"_s}, {u"discover"_s, u"youtube"_s, {}},
                                    {u"apps"_s, u"searxng"_s, {}}, {u"models"_s, u"qwen3-8b"_s, {}}};
         QStringList failures;

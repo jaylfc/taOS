@@ -114,7 +114,7 @@ private Q_SLOTS:
     void sections_data()
     {
         QTest::addColumn<QString>("section");
-        for (const char *s : {"discover", "apps", "webapps", "models", "themes", "plugins", "installed", "updates"})
+        for (const char *s : {"discover", "apps", "agents", "mcp", "models", "themes", "plugins", "installed", "updates"})
             QTest::newRow(s) << QString::fromLatin1(s);
     }
     void sections()
@@ -227,7 +227,7 @@ private Q_SLOTS:
     void web_app_instance()
     {
         open();
-        m_win->setProperty("section", u"webapps"_s);
+        m_win->setProperty("section", u"apps"_s);
         QTest::qWait(900);
         press(byAccessible(u"Add YouTube as a web app"_s));
         const auto own = [this] {

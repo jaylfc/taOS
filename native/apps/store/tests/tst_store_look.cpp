@@ -157,6 +157,10 @@ private Q_SLOTS:
         QCOMPARE(line(u"searxng"_s), u"Search without being watched"_s);   // the summary
         QCOMPARE(line(u"n8n"_s), u"Automations without code"_s);           // else the curated tagline
         QCOMPARE(line(u"gitea"_s), u"Lightweight self-hosted Git service"_s);   // else the description
+        QCOMPARE(visibleByName(u"row-searxng"_s)->property("source").toString(), u"Runs on your controller"_s);   // and where it comes from
+        page(u"models"_s);
+        QVERIFY(visibleByName(u"row-qwen3-8b"_s));
+        QCOMPARE(visibleByName(u"row-qwen3-8b"_s)->property("source").toString(), QString());   // a model says nothing of the kind
         page(u"apps"_s, u"searxng"_s);
         QVERIFY(visibleByName(u"appLine"_s));
         QCOMPARE(visibleByName(u"appLine"_s)->property("text").toString(), u"Search without being watched"_s);
@@ -204,7 +208,7 @@ private Q_SLOTS:
         QStringList stray;
         int seen = 0;
         const auto look = [&] {
-            static const QRegularExpression action(u"^(Install |Open |Update |Retry installing )|as a web app$"_s);
+            static const QRegularExpression action(u"^(Install |Open |Update |Retry installing )|^Add (?!any website ).* as a web app$"_s);
             const auto items = findItems(m_win->contentItem(), [&](QQuickItem *i) {
                 return i->isVisible() && i->property("accessibleName").toString().contains(action);
             });
@@ -254,7 +258,6 @@ private Q_SLOTS:
                                                          std::tuple{u"apps"_s, QString(), QString()},
                                                          std::tuple{u"apps"_s, u"gitea"_s, QString()},
                                                          std::tuple{u"discover"_s, u"desk-sample"_s, QString()},
-                                                         std::tuple{u"webapps"_s, QString(), QString()},
                                                          std::tuple{u"installed"_s, QString(), QString()},
                                                          std::tuple{u"themes"_s, QString(), QString()},
                                                          std::tuple{u"discover"_s, QString(), u"search"_s}}) {
@@ -378,7 +381,7 @@ private Q_SLOTS:
         open();
         for (const int w : {390, 800, 1240}) {
             m_win->resize(w, 800);
-            for (const char *s : {"discover", "apps", "webapps", "models", "themes", "plugins", "installed", "updates"})
+            for (const char *s : {"discover", "apps", "agents", "mcp", "models", "themes", "plugins", "installed", "updates"})
                 page(QString::fromLatin1(s));
             for (const char *id : {"youtube", "searxng", "gitea", "qwen3-8b", "desk-sample", "openclaw", "no-such-app"})
                 page(u"apps"_s, QString::fromLatin1(id));

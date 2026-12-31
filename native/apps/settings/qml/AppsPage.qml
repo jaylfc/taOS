@@ -44,7 +44,7 @@ PageFrame {
         SettingRow {
             visible: page.web.length === 0
             title: qsTr("No web apps yet.")
-            PillButton { objectName: "openStoreWeb"; big: true; text: qsTr("Add in the Store"); onClicked: ov.openStore("webapps") }
+            PillButton { objectName: "openStoreWeb"; big: true; text: qsTr("Add in the Store"); onClicked: ov.openStore("apps") }
         }
     }
 

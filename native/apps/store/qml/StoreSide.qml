@@ -47,13 +47,13 @@ SideList {
                     width: column.width
                     spacing: 2
                     TaosText {
-                        visible: entry.modelData.group === "library" && (entry.index === 0 || side.sections[entry.index - 1].group !== "library")
+                        visible: (entry.modelData.group === "library" || entry.modelData.group === "taos") && (entry.index === 0 || side.sections[entry.index - 1].group !== entry.modelData.group)
                         height: visible ? Look.storeGroupHead : 0
                         width: parent.width
                         leftPadding: Look.radius10
                         verticalAlignment: Text.AlignBottom
                         bottomPadding: Look.space1
-                        text: qsTr("Yours")
+                        text: entry.modelData.group === "taos" ? qsTr("taOS") : qsTr("Yours")
                         font.pixelSize: Look.line; font.weight: Font.DemiBold; color: Look.textSecondary
                         Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text
                     }

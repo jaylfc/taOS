@@ -217,9 +217,10 @@ QVariantList StoreEngine::sections() const
     // the Library group always show (their pages say how to fill them).
     const struct { const char16_t *id; const char *title; const char16_t *group; const char16_t *glyph; bool always; } s[] = {
         {u"discover", QT_TR_NOOP("Discover"), u"", u"compass", true}, {u"apps", QT_TR_NOOP("Apps"), u"", u"grid", false},
-        {u"webapps", QT_TR_NOOP("Web apps"), u"", u"globe", false}, {u"agents", QT_TR_NOOP("Agents"), u"", u"bot", false},
-        {u"models", QT_TR_NOOP("Models"), u"", u"cpu", false}, {u"mcp", QT_TR_NOOP("MCP Servers"), u"", u"plug", false},
-        {u"plugins", QT_TR_NOOP("Plugins"), u"", u"puzzle", false}, {u"themes", QT_TR_NOOP("Themes"), u"", u"palette", true},
+        {u"agents", QT_TR_NOOP("Agents"), u"", u"bot", false}, {u"models", QT_TR_NOOP("Models"), u"", u"cpu", false},
+        {u"mcp", QT_TR_NOOP("Tool servers"), u"", u"plug", false},
+        {u"studios", QT_TR_NOOP("Studios"), u"taos", u"sparkles", false},
+        {u"plugins", QT_TR_NOOP("Plugins"), u"taos", u"puzzle", false}, {u"themes", QT_TR_NOOP("Themes"), u"taos", u"palette", true},
         {u"installed", QT_TR_NOOP("Installed"), u"library", u"download", true}, {u"updates", QT_TR_NOOP("Updates"), u"library", u"refresh", true}};
     QVariantList out;
     for (const auto &e : s) {

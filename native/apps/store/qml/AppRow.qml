@@ -4,15 +4,17 @@ import QtQuick.Controls.Basic as C
 import Taos.Apps 1.0
 import "Words.js" as Words
 
-// One app in a list: icon, name, one line, and its Get button. A hairline parts it from the row above. The whole row
+// One app in a list: icon, name, one line, where it comes from (when the list asks for it), and its Get button. A hairline parts it from the row above. The whole row
 // opens the app's page; the button does its own action.
 C.ItemDelegate {
     id: root
     property var engine
     property var entry: ({})
     property bool ruled: false
+    property bool showSource: false
     readonly property string name: entry.name ? entry.name : ""
     readonly property string tagline: Words.line(entry)
+    readonly property string source: showSource ? Words.source(entry, qsTr("Web app"), qsTr("Runs on your controller")) : ""
     signal open()
     signal review()
 
@@ -23,7 +25,7 @@ C.ItemDelegate {
     focusPolicy: Qt.StrongFocus
     Accessible.role: Accessible.Button
     Accessible.name: name
-    Accessible.description: tagline
+    Accessible.description: source !== "" ? tagline + ", " + source : tagline
     Accessible.onPressAction: root.open()
     onClicked: root.open()
     Keys.onReturnPressed: root.open()
@@ -57,6 +59,8 @@ C.ItemDelegate {
                        font.pixelSize: Look.title; font.weight: Font.DemiBold }
             TaosText { width: parent.width; text: root.tagline; elide: Text.ElideRight
                        font.pixelSize: Look.line; color: Look.textSecondary }
+            TaosText { visible: root.source !== ""; width: parent.width; text: root.source; elide: Text.ElideRight
+                       font.pixelSize: Look.small; color: Look.textSecondary }
         }
         GetButton {
             id: action

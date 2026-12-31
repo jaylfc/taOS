@@ -41,7 +41,7 @@ TaosWindow {
     function showToast(text) { toastText = text; toastTimer.restart() }
     Timer { id: toastTimer; interval: 4500; onTriggered: win.toastText = "" }
 
-    function go(sec) { section = sec; detailId = "" }
+    function go(sec) { section = sec === "webapps" ? "apps" : sec; detailId = "" }   // web apps had a section of their own once
     function openApp(id) { detailId = id }
     function search(text) { query = text; if (text !== "") detailId = "" }
     function argValue(args, name) {
@@ -53,7 +53,7 @@ TaosWindow {
     }
     function applyArgs(args) {
         const s = argValue(args, "--section")
-        if (s !== "") { section = s; detailId = "" }
+        if (s !== "") go(s)
         const a = argValue(args, "--app")
         if (a !== "") detailId = a
         if (args.indexOf("--add-website") >= 0) addDialog.open()
@@ -146,23 +146,23 @@ TaosWindow {
             ListPage { anchors.fill: parent; engine: engine; section: "search"; title: qsTr("Results for “%1”").arg(win.query)
                        query: win.query; visible: win.shown === "search" && win.detailId === ""; onOpenDetail: (id) => win.openApp(id) }
             ListPage { anchors.fill: parent; engine: engine; section: "apps"; title: qsTr("Apps"); query: win.query
-                       blurb: qsTr("Services and agent frameworks that run on your controller.")
-                       visible: win.shown === "apps" && win.detailId === ""; onOpenDetail: (id) => win.openApp(id) }
-            WebAppsPage { anchors.fill: parent; engine: engine; query: win.query; visible: win.shown === "webapps" && win.detailId === ""
-                          onOpenDetail: (id) => win.openApp(id); onAddWebsite: addDialog.open() }
+                       blurb: qsTr("Apps for your desktop, your controller and the web, in one list.")
+                       visible: win.shown === "apps" && win.detailId === ""; onOpenDetail: (id) => win.openApp(id); onAddWebsite: addDialog.open() }
             ListPage { anchors.fill: parent; engine: engine; section: "agents"; title: qsTr("Agents"); query: win.query
                        blurb: qsTr("Agent frameworks: the harness an agent runs in.")
                        visible: win.shown === "agents" && win.detailId === ""; onOpenDetail: (id) => win.openApp(id) }
             ListPage { anchors.fill: parent; engine: engine; section: "models"; title: qsTr("Models"); query: win.query
                        blurb: engine.profileId !== "" ? qsTr("Marked by how well they run on this device (%1).").arg(engine.profileId) : qsTr("Marked by how well they run on this device.")
                        visible: win.shown === "models" && win.detailId === ""; onOpenDetail: (id) => win.openApp(id) }
-            ListPage { anchors.fill: parent; engine: engine; section: "mcp"; title: qsTr("MCP Servers"); query: win.query
+            ListPage { anchors.fill: parent; engine: engine; section: "mcp"; title: qsTr("Tool servers"); query: win.query
                        blurb: qsTr("Tool servers your agents can call.")
                        visible: win.shown === "mcp" && win.detailId === ""; onOpenDetail: (id) => win.openApp(id) }
             ThemesPage { anchors.fill: parent; engine: engine; query: win.query; visible: win.shown === "themes" && win.detailId === "" }
             ListPage { anchors.fill: parent; engine: engine; section: "plugins"; title: qsTr("Plugins"); query: win.query
-                       blurb: qsTr("taOS plugins that add to your desktop, and tools and tool servers your agents can use.")
+                       blurb: qsTr("taOS plugins that add to your desktop.")
                        visible: win.shown === "plugins" && win.detailId === ""; onOpenDetail: (id) => win.openApp(id) }
+            ListPage { anchors.fill: parent; engine: engine; section: "studios"; title: qsTr("Studios"); query: win.query
+                       visible: win.shown === "studios" && win.detailId === ""; onOpenDetail: (id) => win.openApp(id) }
             InstalledPage { anchors.fill: parent; engine: engine; query: win.query; visible: win.shown === "installed" && win.detailId === ""
                             onOpenDetail: (id) => win.openApp(id); onGotoSection: (s) => win.go(s) }
             ListPage { anchors.fill: parent; engine: engine; section: "updates"; title: qsTr("Updates"); query: win.query

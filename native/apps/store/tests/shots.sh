@@ -51,8 +51,7 @@ for theme in $THEMES; do for variant in dark light; do
   export TAOS_THEME=$theme TAOS_THEME_VARIANT=$variant
   p="$theme-$variant"
   shot "discover-$p"
-  shot "webapps-$p" --section webapps
-  shot "add-website-$p" --section webapps --add-website
+  shot "add-website-$p" --section apps --add-website
   shot "detail-youtube-$p" --app youtube
   shot "detail-docker-$p" --app searxng
   shot "detail-model-$p" --app qwen3-8b
@@ -61,7 +60,7 @@ for theme in $THEMES; do for variant in dark light; do
   shot "themes-$p" --section themes
   shot "installed-$p" --section installed
   shot "updates-$p" --section updates
-  SIZE=420x740 shot "narrow-webapps-$p" --section webapps
+  SIZE=420x740 shot "narrow-apps-$p" --section apps
 done; done
 ls -la "$OUT" | awk '{print $5, $9}'
 if [ "$failed" -gt 0 ]; then
