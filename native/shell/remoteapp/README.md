@@ -20,7 +20,9 @@ tap and hold = drag, two fingers = scroll, pinch = Ctrl and wheel. The rules are
 without Qt and without a clock, so another client can use them.
 
 The picture has the window's size in real pixels and follows it. When the network goes away the
-app stays open there and the window joins again. Closing the window closes the app.
+app stays open there and the window joins again. The stream also stops while nobody can see the
+window (display off, another app in front) and comes back with it. Closing the window ends the
+stream; the app stays open on its computer.
 
 Build:
 
