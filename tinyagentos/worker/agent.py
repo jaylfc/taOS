@@ -1185,6 +1185,14 @@ class WorkerAgent:
             )
             snap = capacity_snapshot()
             gpu_fields = await asyncio.to_thread(gpu_heartbeat_fields, live_hardware)
+            try:
+                from tinyagentos.worker.heartbeat_stats import HeartbeatStatsSampler
+                sampler = getattr(self, "_stats_sampler", None)
+                if sampler is None:
+                    self._stats_sampler = sampler = HeartbeatStatsSampler()
+                payload_stats, payload_stats_age_ms = sampler.maybe_start(live_hardware)
+            except Exception:  # noqa: BLE001
+                payload_stats, payload_stats_age_ms = None, None
             adv_ip = os.environ.get("TAOS_ADVERTISE_IP", "").strip()
             live_url = self._advertised_url(backends)
             live_host_lan_ip = adv_ip or _detect_lan_ip(self.controller_url)
@@ -1204,6 +1212,9 @@ class WorkerAgent:
                 "bytes_deduped_total": snap["bytes_deduped_total"],
                 # VRAM: legacy single figure + per-card rows (heartbeat_gpu.py).
                 **gpu_fields,
+                # Unified device stats (tsk-6c6fyh).
+                "stats": payload_stats,
+                "stats_age_ms": payload_stats_age_ms,
                 # Registration-drift refresh (taOS #1538): send live
                 # host_lan_ip, url, and hardware on every heartbeat
                 # so IP/subnet moves are reflected immediately.

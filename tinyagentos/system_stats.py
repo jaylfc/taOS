@@ -12,11 +12,16 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import threading
 import time
 from functools import lru_cache
 from pathlib import Path
 
 import psutil
+
+from tinyagentos.cpu_loads import cpu_loads
+
+GPU_TOOL_TIMEOUT = 3.0   # seconds for nvidia-smi or rocm-smi; device_stats waits longer than one of them
 
 _RKNPU_LOAD_PATHS = (
     "/sys/kernel/debug/rknpu/load",
@@ -73,7 +78,7 @@ def read_rocm_vram() -> tuple[int, int] | None:
             ["rocm-smi", "--showmeminfo", "vram", "--json"],
             capture_output=True,
             text=True,
-            timeout=3,
+            timeout=GPU_TOOL_TIMEOUT,
         )
     except (subprocess.SubprocessError, FileNotFoundError):
         return None
@@ -112,7 +117,7 @@ def read_nvidia_gpu_load() -> float | None:
             ],
             capture_output=True,
             text=True,
-            timeout=3,
+            timeout=GPU_TOOL_TIMEOUT,
         )
     except (subprocess.SubprocessError, FileNotFoundError):
         return None
@@ -163,12 +168,12 @@ def read_all_nvidia_gpus() -> list[dict] | None:
         out = subprocess.run(
             [
                 "nvidia-smi",
-                "--query-gpu=index,name,utilization.gpu,clocks.gr,memory.used,memory.total,pci.bus_id",
+                "--query-gpu=index,name,utilization.gpu,clocks.gr,memory.used,memory.total,temperature.gpu,power.draw,pci.bus_id",
                 "--format=csv,noheader,nounits",
             ],
             capture_output=True,
             text=True,
-            timeout=3,
+            timeout=GPU_TOOL_TIMEOUT,
         )
     except (subprocess.SubprocessError, FileNotFoundError):
         return None
@@ -180,16 +185,13 @@ def read_all_nvidia_gpus() -> list[dict] | None:
         if not line:
             continue
         parts = [p.strip() for p in line.split(",")]
-        if len(parts) != 7:
+        if len(parts) != 9:
             continue
         try:
             idx = int(parts[0])
             name = parts[1]
-            util = float(parts[2]) if parts[2] else 0.0
-            freq = int(parts[3]) if parts[3] else 0
-            mem_used = int(parts[4]) if parts[4] else 0
-            mem_total = int(parts[5]) if parts[5] else 0
-            pci_bus_id = parts[6]
+            util, freq, mem_used, mem_total, temp, power = (_figure(p) for p in parts[2:8])
+            pci_bus_id = parts[8]
         except ValueError:
             continue
         # Normalize PCI address to standard 4-digit domain format
@@ -203,9 +205,11 @@ def read_all_nvidia_gpus() -> list[dict] | None:
             "index": idx,
             "name": name,
             "util_percent": util,
-            "freq_hz": freq * 1_000_000,
-            "mem_used_mb": mem_used,
-            "mem_total_mb": mem_total,
+            "freq_hz": None if freq is None else int(freq * 1_000_000),
+            "mem_used_mb": None if mem_used is None else int(mem_used),
+            "mem_total_mb": None if mem_total is None else int(mem_total),
+            "temp_c": temp,
+            "power_w": power,
             "pci_bus_id": pci_bus_id,
         })
     # Sort by PCI bus ID for stable cross-vendor ordering
@@ -213,11 +217,17 @@ def read_all_nvidia_gpus() -> list[dict] | None:
     return gpus if gpus else None
 
 
+def _figure(text: object) -> float | None:
+    """One figure of a graphics tool; ``None`` for "[N/A]", "" and everything else that is no number."""
+    text = str(text if text is not None else "").strip()
+    return float(text) if re.fullmatch(r"\d+(\.\d+)?", text) else None
+
+
 def read_all_amd_gpus() -> list[dict] | None:
     """Return list of dicts with stats for all AMD GPUs via rocm-smi.
 
     Each dict has: index, name, util_percent, freq_hz, mem_used_mb, mem_total_mb.
-    Returns None if rocm-smi is unavailable.
+    A figure the tool does not report is None. Returns None if rocm-smi is unavailable.
     """
     if not shutil.which("rocm-smi"):
         return None
@@ -226,7 +236,7 @@ def read_all_amd_gpus() -> list[dict] | None:
             ["rocm-smi", "--showmeminfo", "vram", "--showuse", "--json"],
             capture_output=True,
             text=True,
-            timeout=3,
+            timeout=GPU_TOOL_TIMEOUT,
         )
     except (subprocess.SubprocessError, FileNotFoundError):
         return None
@@ -244,21 +254,15 @@ def read_all_amd_gpus() -> list[dict] | None:
     for idx, (card_key, card) in enumerate(sorted(data.items())):
         if not isinstance(card, dict):
             continue
-        try:
-            total_b = int(card.get("VRAM Total Memory (B)", 0))
-            used_b = int(card.get("VRAM Total Used Memory (B)", 0))
-            util = float(card.get("GPU use (%)", 0)) if card.get("GPU use (%)") else 0.0
-            # Frequency not easily available from rocm-smi JSON
-            freq_hz = 0
-        except (KeyError, ValueError):
-            continue
+        total_b = _figure(card.get("VRAM Total Memory (B)"))
+        used_b = _figure(card.get("VRAM Total Used Memory (B)"))
         gpus.append({
             "index": idx,
             "name": card.get("Card series", f"AMD GPU {idx}"),
-            "util_percent": util,
-            "freq_hz": freq_hz,
-            "mem_used_mb": used_b // (1024 * 1024) if used_b else 0,
-            "mem_total_mb": total_b // (1024 * 1024) if total_b else 0,
+            "util_percent": _figure(card.get("GPU use (%)")),
+            "freq_hz": None,   # this call of rocm-smi does not report it
+            "mem_used_mb": None if used_b is None else int(used_b) // (1024 * 1024),
+            "mem_total_mb": None if total_b is None else int(total_b) // (1024 * 1024),
         })
     return gpus if gpus else None
 
@@ -528,8 +532,6 @@ def get_all_gpu_loads(gpus: list[dict]) -> list[dict]:
     amd_rocm_by_pci = {s.get("pci_address", "").lower(): s for s in (amd_rocm_list or []) if s.get("pci_address")}
 
     # Vendor-specific indices for matching by vendor order
-
-    # Vendor-specific indices for matching by vendor order
     nvidia_vendor_idx = 0
     amd_vendor_idx = 0
     intel_vendor_idx = 0
@@ -546,23 +548,16 @@ def get_all_gpu_loads(gpus: list[dict]) -> list[dict]:
             # Fallback to vendor index if PCI match failed or no PCI address
             if stat is None and nvidia_vendor_idx < len(nvidia_full_list):
                 stat = nvidia_full_list[nvidia_vendor_idx]
-            if stat:
-                entry["load_percent"] = stat.get("util_percent")
-                entry["freq_hz"] = stat.get("freq_hz")
-                used = stat.get("mem_used_mb")
-                total = stat.get("mem_total_mb")
-                if total is not None and total > 0 and used is not None:
-                    entry["vram_percent"] = round(used / total * 100.0, 1)
-                else:
-                    entry["vram_percent"] = None
-                entry["vram_used_mb"] = used
-                entry["vram_total_mb"] = total
-            else:
-                entry["load_percent"] = None
-                entry["freq_hz"] = None
-                entry["vram_percent"] = None
-                entry["vram_used_mb"] = None
-                entry["vram_total_mb"] = None
+            stat = stat or {}   # card without an answer: every figure stays None
+            used = stat.get("mem_used_mb")
+            total = stat.get("mem_total_mb")
+            entry["load_percent"] = stat.get("util_percent")
+            entry["freq_hz"] = stat.get("freq_hz")
+            entry["vram_percent"] = round(used / total * 100.0, 1) if total and used is not None else None
+            entry["vram_used_mb"] = used
+            entry["vram_total_mb"] = total
+            entry["temperature"] = stat.get("temp_c")
+            entry["watts"] = stat.get("power_w")
             nvidia_vendor_idx += 1
         elif gtype == "amd":
             # Try to match ROCm stat by PCI address first, then vendor index
@@ -607,6 +602,7 @@ def get_all_gpu_loads(gpus: list[dict]) -> list[dict]:
                 total = rocm_stat.get("mem_total_mb")
             if used is None and sysfs_stat is not None:
                 used = sysfs_stat.get("mem_used_mb")
+            if total is None and sysfs_stat is not None:
                 total = sysfs_stat.get("mem_total_mb")
             if total is not None and total > 0 and used is not None:
                 entry["vram_percent"] = round(used / total * 100.0, 1)
@@ -695,7 +691,7 @@ def get_cpu_per_core() -> list[dict]:
     Uses psutil for load, sysfs for freq/governor (Linux only).
     """
 
-    loads = psutil.cpu_percent(percpu=True)
+    loads = cpu_loads()
     cores: list[dict] = []
 
     for i, load in enumerate(loads):
@@ -824,6 +820,8 @@ def get_zram_stats() -> list[dict]:
 # ─── Disk I/O (rate calculation) ───────────────────────────────
 
 _DISK_IO_LAST: dict = {"ts": 0.0, "read": 0, "write": 0}
+# Requests read in threads: clock, counters and the point to compare with belong together.
+_DISK_IO_LOCK = threading.Lock()
 
 # Last RC6 residency sample per Intel DRM card, used to compute GPU load
 # between two samples. First sample reports null (no previous point).
@@ -836,12 +834,14 @@ _DRM_ROOT = Path("/sys/class/drm")
 def get_disk_io_rate() -> dict:
     """Overall disk read/write bytes per second (across all disks)."""
 
-    io = psutil.disk_io_counters()
-    if io is None:
-        return {"read_bps": 0, "write_bps": 0}
-    now = time.time()
     global _DISK_IO_LAST
-    last = _DISK_IO_LAST
+    with _DISK_IO_LOCK:
+        io = psutil.disk_io_counters()
+        if io is None:
+            return {"read_bps": 0, "write_bps": 0}
+        now = time.time()
+        last = _DISK_IO_LAST
+        _DISK_IO_LAST = {"ts": now, "read": io.read_bytes, "write": io.write_bytes}
 
     dt = now - last["ts"] if last["ts"] > 0 else 0
     read_bps = 0
@@ -849,43 +849,35 @@ def get_disk_io_rate() -> dict:
     if dt > 0:
         read_bps = int((io.read_bytes - last["read"]) / dt)
         write_bps = int((io.write_bytes - last["write"]) / dt)
-
-    _DISK_IO_LAST = {"ts": now, "read": io.read_bytes, "write": io.write_bytes}
     return {"read_bps": max(0, read_bps), "write_bps": max(0, write_bps)}
 
 
 # ─── Network I/O (rate calculation) ────────────────────────────
 
 _NET_IO_LAST: dict[str, dict] = {}
+_NET_IO_LOCK = threading.Lock()
 
 
 def get_network_rates() -> list[dict]:
-    """Per-interface network rx/tx bytes per second."""
+    """Per-interface network rx/tx bytes per second; ``None`` until there is a second look to compare with."""
 
-    now = time.time()
-    stats = psutil.net_io_counters(pernic=True)
     out: list[dict] = []
-    global _NET_IO_LAST
-
-    for name, io in stats.items():
-        if name == "lo" or name.startswith(("docker", "br-", "veth", "virbr", "dummy")):
-            continue
-        last = _NET_IO_LAST.get(name, {"ts": 0.0, "rx": 0, "tx": 0})
-        dt = now - last["ts"] if last["ts"] > 0 else 0
-        rx_bps = 0
-        tx_bps = 0
-        if dt > 0:
-            rx_bps = int((io.bytes_recv - last["rx"]) / dt)
-            tx_bps = int((io.bytes_sent - last["tx"]) / dt)
-        out.append({
-            "name": name,
-            "rx_bps": max(0, rx_bps),
-            "tx_bps": max(0, tx_bps),
-            "rx_total": io.bytes_recv,
-            "tx_total": io.bytes_sent,
-        })
-        _NET_IO_LAST[name] = {"ts": now, "rx": io.bytes_recv, "tx": io.bytes_sent}
-
+    with _NET_IO_LOCK:
+        stats = psutil.net_io_counters(pernic=True)
+        now = time.time()
+        for name, io in stats.items():
+            if name == "lo" or name.startswith(("docker", "br-", "veth", "virbr", "dummy")):
+                continue
+            last = _NET_IO_LAST.get(name)
+            dt = now - last["ts"] if last else 0
+            out.append({
+                "name": name,
+                "rx_bps": max(0, int((io.bytes_recv - last["rx"]) / dt)) if dt > 0 else None,
+                "tx_bps": max(0, int((io.bytes_sent - last["tx"]) / dt)) if dt > 0 else None,
+                "rx_total": io.bytes_recv,
+                "tx_total": io.bytes_sent,
+            })
+            _NET_IO_LAST[name] = {"ts": now, "rx": io.bytes_recv, "tx": io.bytes_sent}
     return out
 
 

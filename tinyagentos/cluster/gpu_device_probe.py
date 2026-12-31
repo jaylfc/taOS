@@ -141,8 +141,7 @@ def _amd_rows() -> list[dict]:
     rows = []
     for g in system_stats.read_all_amd_gpus() or []:
         total, used = g.get("mem_total_mb"), g.get("mem_used_mb")
-        # read_all_amd_gpus reports a missing figure as 0: a card with memory
-        # never reads exactly 0 MiB used, so 0 is treated as not measured.
+        # A card with memory never reads exactly 0 MiB used: 0 is treated as not measured.
         if not used:
             used = None
         rows.append(_row("amd", int(g.get("index", len(rows))), g.get("name", ""), total, used))
