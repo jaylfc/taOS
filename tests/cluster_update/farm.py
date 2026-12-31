@@ -88,6 +88,7 @@ class Farm:
         self.real = real
         self.clock = Clock()
         self.applied: list[str] = []      # every commit the controller was told to install
+        self.installed: str | None = None  # the one that is really on disk
         self.apply_error: str | None = None
         self.app = self.client = None
         self._ctx = None
@@ -98,6 +99,7 @@ class Farm:
         if self.apply_error:
             return {"error": self.apply_error}
         self.repo.to(commit)
+        self.installed = commit
         return {"status": "restarting"}
 
     async def start(self) -> None:
@@ -206,10 +208,10 @@ class Farm:
         """The controller has the new version on disk. The row says "updating" before the install begins."""
         await self.until("controller", "updating")
         for _ in range(250):
-            if self.applied:    # _apply runs in one go: seen from here it is finished
+            if self.installed:
                 return
             await asyncio.sleep(0.02)
-        raise AssertionError("the controller was never told to install")
+        raise AssertionError(f"the new version never got on disk: told {self.applied}, answered {self.apply_error}")
 
     async def until_plan(self, *states: str) -> dict:
         plan = None
