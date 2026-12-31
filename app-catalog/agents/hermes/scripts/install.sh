@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # install.sh — Hermes Agent Gateway runtime installer
-# Runs once inside a fresh Debian bookworm LXC container.
+# Runs once inside a fresh Debian trixie (13) LXC container.
 # Idempotent: safe to re-run on an already-provisioned container.
+#
+# NOTE: the deployer prefers tinyagentos/scripts/install_hermes.sh (a git-tag
+# pin) when present; this catalogue script is the generic `pip3 install
+# hermes-agent` path. It previously pinned hermes-agent==0.2.0, which does not
+# exist on PyPI (the package starts at 0.13.0), so it 404s. Pin a real release.
 set -euo pipefail
 
 echo "[hermes] installing Hermes Agent Gateway"
@@ -16,10 +21,13 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
 # ---------------------------------------------------------------------------
 # 2. Install hermes-agent from PyPI
 # ---------------------------------------------------------------------------
+# Pin a version that actually exists on PyPI. 0.2.0 was never published (PyPI
+# starts at 0.13.0); 0.19.0 is the current release and provides the `hermes`
+# console script. Bumps go via a card + smoke test, matching the deploy path.
 # --break-system-packages is intentional: the agent container is Debian
 # (PEP 668 externally-managed-environment), and this is a dedicated
 # single-purpose container, so a system-wide install is correct here.
-pip3 install --break-system-packages hermes-agent==0.2.0
+pip3 install --break-system-packages hermes-agent==0.19.0
 
 # Verify + resolve the binary's real path (pip may install it to
 # /usr/local/bin, /usr/bin, or ~/.local/bin depending on the base image),
