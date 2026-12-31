@@ -106,8 +106,8 @@ Transport facts the engine is built on:
 | Slash commands: DM with a leading `/`, group needs `@agent /`; list from `GET /api/frameworks/slash-commands` | later (`/help` and server-guarded commands work in first cut because the text is sent as is) | `index.tsx:2176-2188`, `1677-1682`, `SlashMenu.tsx`; server `chat.py:34-62`, `/help` `chat.py:361-383` |
 | `/help` returns `{ok, handled:"help", system_message}`, not a message | first cut (composer clears, the broadcast shows the system message) | `chat.py:361-383`, `index.tsx:1870-1883` |
 | Typing indicator out (throttled 3 s) | first cut (over `POST /api/chat/channels/{id}/typing`, no socket write needed; the web uses a socket frame `index.tsx:1949-1952` plus the hook) | `chat.py:1007-1027` |
-| Attachments: upload `POST /api/chat/upload`, from path `POST /api/chat/attachments/from-path`, send with `attachments[]`, max 10 | later | `lib/chat-attachments-api.ts:22,40`, `chat.py:385-407`, `index.tsx:1818-1850` |
-| Attachment display (gallery, lightbox) | later | `AttachmentGallery.tsx`, `AttachmentLightbox.tsx` |
+| Attachments: upload `POST /api/chat/upload`, send with `attachments[]`, max 10 (from-path workspace picker later) | done (S1) | `lib/chat-attachments-api.ts:22,40`, `chat.py:385-407`, `index.tsx:1818-1850` |
+| Attachment display (inline image thumbnails, file cards, in-app lightbox) | done (S1) | `AttachmentGallery.tsx`, `AttachmentLightbox.tsx` |
 | Suggested prompts (first chat) | later | `first-chat.tsx:111-126` |
 | First-chat flow: wait for the new agent DM to appear (`GET /api/agents/{a}/deploy-status`), open it once | done for `--agent <name>` and New message: opens the agent's DM or starts the first one; waiting on `deploy-status` is later | `first-chat.tsx:25-110`, `index.tsx:1041` |
 | Prefill from admin prompt (`taos:open-messages` event with `prefillPromptName`) | later | `index.tsx:1551-1580`, `GET /api/admin-prompts/{name}` |

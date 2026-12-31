@@ -263,7 +263,7 @@ void MessageModel::appendDelta(const QString &id, const QString &delta)
     Msg &m = m_msgs[row];
     m.content += delta;
     m.state = u"streaming"_s;
-    m.parts = partsFor(m.content, m.blocks);
+    m.parts = partsFor(m.content, m.blocks, m.attachments);
     m.isLong = isLongText(m.content);
     emit dataChanged(index(row), index(row), {ContentRole, PartsRole, StateRole, LongRole});
 }
@@ -289,7 +289,7 @@ void MessageModel::applyEdit(const QString &id, const QJsonObject &f)
         m.blocks = f.value(u"content_blocks"_s).toArray();
     if (f.value(u"edited_at"_s).isDouble())
         m.editedAt = f.value(u"edited_at"_s).toDouble();
-    m.parts = partsFor(m.content, m.blocks);
+    m.parts = partsFor(m.content, m.blocks, m.attachments);
     m.isLong = isLongText(m.content);
     emit dataChanged(index(row), index(row));
 }
@@ -353,35 +353,83 @@ void MessageModel::refreshAround(int row)
     emit dataChanged(index(a), index(b), {GroupStartRole, GroupEndRole, DayLabelRole});
 }
 
-QVariantList MessageModel::partsFor(const QString &content, const QJsonArray &blocks)
+namespace {
+bool isImageMimeOrName(const QString &mime, const QString &name)
 {
-    if (blocks.isEmpty())
-        return segments(content);
+    const QString m = mime.toLower();
+    if (m.startsWith(u"image/"_s))
+        return true;
+    const QString n = name.toLower();
+    return n.endsWith(u".png"_s) || n.endsWith(u".jpg"_s) || n.endsWith(u".jpeg"_s)
+        || n.endsWith(u".gif"_s) || n.endsWith(u".webp"_s);
+}
+
+QString formatByteSize(qint64 bytes)
+{
+    if (bytes < 0)
+        return {};
+    if (bytes < 1024)
+        return QStringLiteral("%1 B").arg(bytes);
+    if (bytes < 1024 * 1024)
+        return QStringLiteral("%1 KB").arg(qMax<qint64>(1, (bytes + 512) / 1024));
+    if (bytes < 1024LL * 1024 * 1024)
+        return QStringLiteral("%1 MB").arg(double(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
+    return QStringLiteral("%1 GB").arg(double(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 1);
+}
+} // namespace
+
+QVariantList MessageModel::partsFor(const QString &content, const QJsonArray &blocks, const QJsonValue &attachments)
+{
     QVariantList out;
-    for (const QJsonValue &bv : blocks) {
-        const QJsonObject b = bv.toObject();
-        const QString kind = b.value(u"kind"_s).toString();
-        if (kind == u"text"_s) {
-            out += segments(b.value(u"text"_s).toString());
-        } else if (kind == u"thinking"_s) {
-            out << QVariantMap{{u"kind"_s, u"thinking"_s},
-                               {u"html"_s, markdownToHtml(b.value(u"text"_s).toString())},
-                               {u"open"_s, b.value(u"collapsed"_s).isBool() && !b.value(u"collapsed"_s).toBool()}};
-        } else if (kind == u"tool_call"_s) {
-            out << QVariantMap{{u"kind"_s, u"tool"_s}, {u"name"_s, b.value(u"name"_s).toString()},
-                               {u"status"_s, b.value(u"status"_s).toString()},
-                               {u"input"_s, b.value(u"input_preview"_s).toString()},
-                               {u"result"_s, b.value(u"result_preview"_s).toString()}};
-        } else if (kind == u"status"_s || kind == u"question"_s) {
-            QStringList opts;
-            for (const QJsonValue &o : b.value(u"options"_s).toArray())
-                opts << o.toString();
-            out << QVariantMap{{u"kind"_s, u"status"_s}, {u"text"_s, b.value(u"text"_s).toString()},
-                               {u"question"_s, kind == u"question"_s}, {u"options"_s, opts}};
-        } else if (kind == u"decision"_s) {
-            out << QVariantMap{{u"kind"_s, u"decision"_s}, {u"id"_s, b.value(u"decision_id"_s).toString()}};
-        } else {
-            out << QVariantMap{{u"kind"_s, u"unknown"_s}, {u"name"_s, kind}};
+    if (blocks.isEmpty()) {
+        if (!content.isEmpty())
+            out = segments(content);
+    } else {
+        for (const QJsonValue &bv : blocks) {
+            const QJsonObject b = bv.toObject();
+            const QString kind = b.value(u"kind"_s).toString();
+            if (kind == u"text"_s) {
+                out += segments(b.value(u"text"_s).toString());
+            } else if (kind == u"thinking"_s) {
+                out << QVariantMap{{u"kind"_s, u"thinking"_s},
+                                   {u"html"_s, markdownToHtml(b.value(u"text"_s).toString())},
+                                   {u"open"_s, b.value(u"collapsed"_s).isBool() && !b.value(u"collapsed"_s).toBool()}};
+            } else if (kind == u"tool_call"_s) {
+                out << QVariantMap{{u"kind"_s, u"tool"_s}, {u"name"_s, b.value(u"name"_s).toString()},
+                                   {u"status"_s, b.value(u"status"_s).toString()},
+                                   {u"input"_s, b.value(u"input_preview"_s).toString()},
+                                   {u"result"_s, b.value(u"result_preview"_s).toString()}};
+            } else if (kind == u"status"_s || kind == u"question"_s) {
+                QStringList opts;
+                for (const QJsonValue &o : b.value(u"options"_s).toArray())
+                    opts << o.toString();
+                out << QVariantMap{{u"kind"_s, u"status"_s}, {u"text"_s, b.value(u"text"_s).toString()},
+                                   {u"question"_s, kind == u"question"_s}, {u"options"_s, opts}};
+            } else if (kind == u"decision"_s) {
+                out << QVariantMap{{u"kind"_s, u"decision"_s}, {u"id"_s, b.value(u"decision_id"_s).toString()}};
+            } else {
+                out << QVariantMap{{u"kind"_s, u"unknown"_s}, {u"name"_s, kind}};
+            }
+        }
+    }
+    if (attachments.isArray()) {
+        for (const QJsonValue &av : attachments.toArray()) {
+            const QJsonObject a = av.toObject();
+            const QString url = a.value(u"url"_s).toString();
+            const QString filename = a.value(u"filename"_s).toString(u"attachment"_s);
+            const QString ct = a.value(u"content_type"_s).toString(a.value(u"mime_type"_s).toString());
+            const qint64 size = a.value(u"size"_s).toInteger(-1);
+            const QString localPath = a.value(u"local_path"_s).toString();
+            const bool img = isImageMimeOrName(ct, filename);
+            out << QVariantMap{
+                {u"kind"_s, img ? u"image"_s : u"file"_s},
+                {u"filename"_s, filename},
+                {u"contentType"_s, ct},
+                {u"size"_s, size},
+                {u"sizeText"_s, formatByteSize(size)},
+                {u"url"_s, url},
+                {u"localPath"_s, localPath},
+            };
         }
     }
     return out;
@@ -405,7 +453,7 @@ Msg MessageModel::fromJson(const QJsonObject &o, const QString &currentUser)
     m.attachments = o.value(u"attachments"_s);
     m.threadId = o.value(u"thread_id"_s).toString();
     m.own = m.authorType == u"user"_s && (m.authorId == currentUser || m.authorId == u"user"_s);
-    m.parts = partsFor(m.content, m.blocks);
+    m.parts = partsFor(m.content, m.blocks, m.attachments);
     m.isLong = isLongText(m.content);
     return m;
 }

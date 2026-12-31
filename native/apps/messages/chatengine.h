@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QPointer>
 #include <QSet>
+#include <QTemporaryDir>
 #include <QTimer>
 
 #include "chatlogic.h"
@@ -50,6 +51,10 @@ class ChatEngine : public QObject
     Q_PROPERTY(QString selectedAgent READ selectedAgent NOTIFY selectedInfoChanged)
     Q_PROPERTY(QString stallText READ stallText NOTIFY stallChanged)
     Q_PROPERTY(bool stalled READ stalled NOTIFY stallChanged)
+    Q_PROPERTY(QVariantList pendingAttachments READ pendingAttachments NOTIFY pendingAttachmentsChanged)
+    Q_PROPERTY(bool uploading READ uploading NOTIFY pendingAttachmentsChanged)
+    Q_PROPERTY(bool hasReadyAttachments READ hasReadyAttachments NOTIFY pendingAttachmentsChanged)
+    Q_PROPERTY(int attachmentCacheVersion READ attachmentCacheVersion NOTIFY attachmentCacheChanged)
 public:
     explicit ChatEngine(QObject *parent = nullptr);
     ~ChatEngine() override;
@@ -96,6 +101,10 @@ public:
     QString selectedAgent() const;
     QString stallText() const { return m_stallText; }
     bool stalled() const { return m_stalled; }
+    QVariantList pendingAttachments() const { return m_pendingAttachments; }
+    bool uploading() const;
+    bool hasReadyAttachments() const;
+    int attachmentCacheVersion() const { return m_attachmentCacheVersion; }
 
     Q_INVOKABLE void openChannel(const QString &id);
     Q_INVOKABLE void openAgent(const QString &name);
@@ -136,6 +145,12 @@ public:
     Q_INVOKABLE void copyText(const QString &text) const;
     Q_INVOKABLE void openLink(const QString &url) const;
     Q_INVOKABLE void clearSendError();
+    Q_INVOKABLE void attachFiles(const QVariantList &urlsOrPaths);
+    Q_INVOKABLE void removePendingAttachment(int index);
+    Q_INVOKABLE void clearPendingAttachments();
+    Q_INVOKABLE QString attachmentFileUrl(const QString &apiUrl);
+    Q_INVOKABLE void openAttachment(const QString &apiUrl, const QString &filename);
+    Q_INVOKABLE void requestLightbox(const QString &apiUrl, const QString &filename, const QString &localPath = {});
 
 Q_SIGNALS:
     void runningChanged();
@@ -162,6 +177,9 @@ Q_SIGNALS:
     void conversationLoaded();
     /// Older messages were put in front (keep the reading position).
     void olderLoaded(int count);
+    void pendingAttachmentsChanged();
+    void attachmentCacheChanged();
+    void lightboxRequested(const QString &apiUrl, const QString &filename, const QString &localPath);
 
 private:
     Taos::Client *client() const;
@@ -183,7 +201,7 @@ private:
     void updateTyping();
     void updateStall();
     void joinSelected();
-    void sendLocal(const QString &localId, const QString &text);
+    void sendLocal(const QString &localId, const QString &text, const QJsonArray &attachments = {});
     void markGap(); // the socket dropped: what arrives from now on may have a hole before it
     void resync();  // the socket is up (again): ask for what it did not deliver
     // What reaches the open conversation while its newest page is on its way is newer than the page.
@@ -262,6 +280,13 @@ private:
     int m_unreadAtOpen = 0;
     bool m_unreadLoaded = false;
     bool m_awaitUnread = false;
+    QVariantList m_pendingAttachments;
+    int m_attachSeq = 0;
+    QTemporaryDir m_attachmentCacheDir;
+    QHash<QString, QString> m_attachmentCache;
+    QSet<QString> m_attachmentInFlight;
+    QHash<QString, QString> m_openOnReady;
+    int m_attachmentCacheVersion = 0;
     friend class TstMessages;
 };
 

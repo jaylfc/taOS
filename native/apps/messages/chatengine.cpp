@@ -2,8 +2,10 @@
 #include "chatengine.h"
 
 #include <QClipboard>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QSettings>
@@ -540,6 +542,7 @@ void ChatEngine::openChannel(const QString &id)
     ++m_openSeq;
     m_unreadAtOpen = m_unread.value(id);
     m_pageShown = false;
+    clearPendingAttachments();
     m_messageModel.clear();
     m_typing.clear();
     m_hasOlder = false;
@@ -608,11 +611,213 @@ void ChatEngine::setSendError(const QString &e)
 }
 void ChatEngine::clearSendError() { setSendError(QString()); }
 
+bool ChatEngine::uploading() const
+{
+    for (const QVariant &v : m_pendingAttachments)
+        if (v.toMap().value(u"uploading"_s).toBool())
+            return true;
+    return false;
+}
+
+bool ChatEngine::hasReadyAttachments() const
+{
+    for (const QVariant &v : m_pendingAttachments) {
+        const QVariantMap m = v.toMap();
+        if (!m.value(u"uploading"_s).toBool() && m.value(u"error"_s).toString().isEmpty()
+            && !m.value(u"url"_s).toString().isEmpty())
+            return true;
+    }
+    return false;
+}
+
+void ChatEngine::attachFiles(const QVariantList &urlsOrPaths)
+{
+    if (m_selected.isEmpty() || !client())
+        return;
+    const int seq = m_openSeq;
+    const QString channel = m_selected;
+    for (const QVariant &item : urlsOrPaths) {
+        QString localPath;
+        if (item.metaType().id() == QMetaType::QUrl) {
+            const QUrl u = item.toUrl();
+            localPath = u.isLocalFile() ? u.toLocalFile() : u.toString();
+        } else {
+            const QString s = item.toString().trimmed();
+            if (s.startsWith(u"file://"_s))
+                localPath = QUrl(s).toLocalFile();
+            else
+                localPath = s;
+        }
+        if (localPath.isEmpty())
+            continue;
+        if (m_pendingAttachments.size() >= 10) {
+            setSendError(tr("At most 10 attachments per message."));
+            break;
+        }
+        const QFileInfo fi(localPath);
+        if (!fi.exists() || !fi.isFile()) {
+            setSendError(tr("File not found: %1").arg(fi.fileName().isEmpty() ? localPath : fi.fileName()));
+            continue;
+        }
+        const QString pendingId = u"att-%1"_s.arg(++m_attachSeq);
+        const QString lower = fi.fileName().toLower();
+        const bool isImg = lower.endsWith(u".png"_s) || lower.endsWith(u".jpg"_s) || lower.endsWith(u".jpeg"_s)
+            || lower.endsWith(u".gif"_s) || lower.endsWith(u".webp"_s);
+        QVariantMap entry{
+            {u"pendingId"_s, pendingId},
+            {u"id"_s, QString()},
+            {u"filename"_s, fi.fileName()},
+            {u"contentType"_s, QString()},
+            {u"size"_s, fi.size()},
+            {u"url"_s, QString()},
+            {u"isImage"_s, isImg},
+            {u"localPath"_s, fi.absoluteFilePath()},
+            {u"uploading"_s, true},
+            {u"error"_s, QString()},
+        };
+        m_pendingAttachments.append(entry);
+        Q_EMIT pendingAttachmentsChanged();
+
+        const QString absPath = fi.absoluteFilePath();
+        client()->call(u"chat.upload"_s, {{u"path"_s, absPath}, {u"channel_id"_s, channel}})
+            ->then(this, [this, seq, pendingId, absPath](const Taos::Result &r) {
+                if (seq != m_openSeq)
+                    return;
+                int idx = -1;
+                for (int i = 0; i < m_pendingAttachments.size(); ++i) {
+                    if (m_pendingAttachments[i].toMap().value(u"pendingId"_s).toString() == pendingId) {
+                        idx = i;
+                        break;
+                    }
+                }
+                if (idx < 0)
+                    return;
+                QVariantMap m = m_pendingAttachments[idx].toMap();
+                m.insert(u"uploading"_s, false);
+                if (!r.ok()) {
+                    const QString err = r.error.userMessage();
+                    m.insert(u"error"_s, err);
+                    m_pendingAttachments[idx] = m;
+                    setSendError(err);
+                    Q_EMIT pendingAttachmentsChanged();
+                    return;
+                }
+                const QJsonObject o = r.value.toObject();
+                const QString url = o.value(u"url"_s).toString();
+                const QString ct = o.value(u"content_type"_s).toString(o.value(u"mime_type"_s).toString());
+                const QString fn = o.value(u"filename"_s).toString(m.value(u"filename"_s).toString());
+                m.insert(u"id"_s, o.value(u"id"_s).toString());
+                m.insert(u"filename"_s, fn);
+                m.insert(u"contentType"_s, ct);
+                m.insert(u"size"_s, o.value(u"size"_s).toInteger(m.value(u"size"_s).toLongLong()));
+                m.insert(u"url"_s, url);
+                m.insert(u"isImage"_s, ct.startsWith(u"image/"_s) || m.value(u"isImage"_s).toBool());
+                m.insert(u"error"_s, QString());
+                m_pendingAttachments[idx] = m;
+                if (!url.isEmpty()) {
+                    m_attachmentCache.insert(url, absPath);
+                    ++m_attachmentCacheVersion;
+                    Q_EMIT attachmentCacheChanged();
+                }
+                Q_EMIT pendingAttachmentsChanged();
+            });
+    }
+}
+
+void ChatEngine::removePendingAttachment(int index)
+{
+    if (index < 0 || index >= m_pendingAttachments.size())
+        return;
+    m_pendingAttachments.removeAt(index);
+    Q_EMIT pendingAttachmentsChanged();
+}
+
+void ChatEngine::clearPendingAttachments()
+{
+    if (m_pendingAttachments.isEmpty())
+        return;
+    m_pendingAttachments.clear();
+    Q_EMIT pendingAttachmentsChanged();
+}
+
+QString ChatEngine::attachmentFileUrl(const QString &apiUrl)
+{
+    if (apiUrl.isEmpty())
+        return {};
+    const auto it = m_attachmentCache.constFind(apiUrl);
+    if (it != m_attachmentCache.constEnd() && QFileInfo::exists(it.value()))
+        return QUrl::fromLocalFile(it.value()).toString();
+    if (!m_attachmentInFlight.contains(apiUrl) && client() && m_attachmentCacheDir.isValid()) {
+        m_attachmentInFlight.insert(apiUrl);
+        const QString hash = QString::fromLatin1(
+            QCryptographicHash::hash(apiUrl.toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
+        const QString leaf = QFileInfo(QUrl(apiUrl).path()).fileName();
+        const QString safeLeaf = leaf.isEmpty() ? u"file"_s : leaf;
+        const QString dest = m_attachmentCacheDir.filePath(hash + u"_"_s + safeLeaf);
+        client()->call(u"http.download"_s, {{u"path"_s, apiUrl}, {u"dest"_s, dest}, {u"overwrite"_s, true}})
+            ->then(this, [this, apiUrl, dest](const Taos::Result &r) {
+                m_attachmentInFlight.remove(apiUrl);
+                if (!r.ok()) {
+                    m_openOnReady.remove(apiUrl);
+                    return;
+                }
+                m_attachmentCache.insert(apiUrl, dest);
+                ++m_attachmentCacheVersion;
+                Q_EMIT attachmentCacheChanged();
+                if (m_openOnReady.contains(apiUrl)) {
+                    m_openOnReady.remove(apiUrl);
+                    QDesktopServices::openUrl(QUrl::fromLocalFile(dest));
+                }
+            });
+    }
+    return {};
+}
+
+void ChatEngine::openAttachment(const QString &apiUrl, const QString &filename)
+{
+    if (apiUrl.isEmpty())
+        return;
+    const auto it = m_attachmentCache.constFind(apiUrl);
+    if (it != m_attachmentCache.constEnd() && QFileInfo::exists(it.value())) {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(it.value()));
+        return;
+    }
+    m_openOnReady.insert(apiUrl, filename);
+    attachmentFileUrl(apiUrl);
+}
+
+void ChatEngine::requestLightbox(const QString &apiUrl, const QString &filename, const QString &localPath)
+{
+    Q_EMIT lightboxRequested(apiUrl, filename, localPath);
+}
+
 void ChatEngine::send(const QString &text)
 {
     const QString t = text.trimmed();
-    if (t.isEmpty() || m_selected.isEmpty())
+    if (m_selected.isEmpty() || uploading())
         return;
+    QJsonArray wireAtts;
+    QJsonArray localAtts;
+    for (const QVariant &v : std::as_const(m_pendingAttachments)) {
+        const QVariantMap m = v.toMap();
+        if (m.value(u"uploading"_s).toBool() || !m.value(u"error"_s).toString().isEmpty()
+            || m.value(u"url"_s).toString().isEmpty())
+            continue;
+        QJsonObject wire{
+            {u"id"_s, m.value(u"id"_s).toString()},
+            {u"filename"_s, m.value(u"filename"_s).toString()},
+            {u"content_type"_s, m.value(u"contentType"_s).toString()},
+            {u"size"_s, m.value(u"size"_s).toLongLong()},
+            {u"url"_s, m.value(u"url"_s).toString()},
+        };
+        wireAtts.append(wire);
+        QJsonObject loc = wire;
+        loc.insert(u"local_path"_s, m.value(u"localPath"_s).toString());
+        localAtts.append(loc);
+    }
+    if (t.isEmpty() && wireAtts.isEmpty())
+        return;
+    clearPendingAttachments();
     const QString local = u"local-%1"_s.arg(++m_localSeq);
     Msg m;
     m.localId = local;
@@ -623,7 +828,8 @@ void ChatEngine::send(const QString &text)
     m.state = u"sending"_s;
     m.createdAt = double(nowMs()) / 1000.0;
     m.own = true;
-    m.parts = MessageModel::partsFor(t, {});
+    m.attachments = localAtts.isEmpty() ? QJsonValue() : QJsonValue(localAtts);
+    m.parts = MessageModel::partsFor(t, {}, m.attachments);
     m.isLong = isLongText(t);
     m_messageModel.add(m);
     setSendError(QString());
@@ -639,14 +845,17 @@ void ChatEngine::send(const QString &text)
         m_watchActivity = nowMs();
     }
     Q_EMIT messageAppended(true);
-    sendLocal(local, t);
+    sendLocal(local, t, wireAtts);
 }
 
-void ChatEngine::sendLocal(const QString &localId, const QString &text)
+void ChatEngine::sendLocal(const QString &localId, const QString &text, const QJsonArray &attachments)
 {
     const int seq = m_openSeq;
     const QString channel = m_selected;
-    client()->call(u"chat.send"_s, {{u"channel_id"_s, channel}, {u"content"_s, text}})
+    QJsonObject args{{u"channel_id"_s, channel}, {u"content"_s, text}};
+    if (!attachments.isEmpty())
+        args.insert(u"attachments"_s, attachments);
+    client()->call(u"chat.send"_s, args)
         ->then(this, [this, seq, localId](const Taos::Result &r) {
             if (seq != m_openSeq)
                 return;
@@ -679,9 +888,18 @@ void ChatEngine::retry(const QString &localId)
     if (row < 0)
         return;
     const QString text = m_messageModel.msgs()[row].content;
+    QJsonArray wireAtts;
+    const QJsonValue av = m_messageModel.msgs()[row].attachments;
+    if (av.isArray()) {
+        for (const QJsonValue &v : av.toArray()) {
+            QJsonObject o = v.toObject();
+            o.remove(u"local_path"_s);
+            wireAtts.append(o);
+        }
+    }
     m_messageModel.setSending(localId);
     setSendError(QString());
-    sendLocal(localId, text);
+    sendLocal(localId, text, wireAtts);
 }
 
 void ChatEngine::discard(const QString &localId)

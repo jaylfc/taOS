@@ -338,4 +338,92 @@ Item {
             function onIncomingMessage(author, text) { live.announcement = author + ": " + text }
         }
     }
+
+    // In-app image lightbox (S1)
+    Rectangle {
+        id: lightbox
+        objectName: "imageLightbox"
+        anchors.fill: parent
+        z: 20
+        property string apiUrl: ""
+        property string filename: ""
+        property string localPath: ""
+        visible: apiUrl !== "" || localPath !== ""
+        color: Qt.rgba(0, 0, 0, 0.84)
+        focus: visible
+
+        readonly property string imageSrc: {
+            const ver = root.engine.attachmentCacheVersion
+            if (ver < 0) return ""
+            if (localPath !== "") return "file://" + localPath
+            return apiUrl !== "" ? root.engine.attachmentFileUrl(apiUrl) : ""
+        }
+
+        function close() {
+            apiUrl = ""
+            filename = ""
+            localPath = ""
+        }
+
+        Keys.onEscapePressed: close()
+
+        Connections {
+            target: root.engine
+            function onLightboxRequested(url, name, local) {
+                lightbox.apiUrl = url
+                lightbox.filename = name
+                lightbox.localPath = local
+                lightbox.forceActiveFocus()
+            }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: lightbox.close()
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 16
+            spacing: 12
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                TaosText {
+                    Layout.fillWidth: true
+                    text: lightbox.filename
+                    color: "#ffffff"
+                    font.pixelSize: Look.bodyLarge
+                    font.weight: Font.Medium
+                    elide: Text.ElideMiddle
+                }
+                RoundButton {
+                    objectName: "lightboxOpenBtn"
+                    glyph: "download"
+                    accessibleName: qsTr("Open externally")
+                    visible: lightbox.apiUrl !== ""
+                    onClicked: root.engine.openAttachment(lightbox.apiUrl, lightbox.filename)
+                }
+                RoundButton {
+                    objectName: "closeLightbox"
+                    glyph: "x"
+                    accessibleName: qsTr("Close image")
+                    onClicked: lightbox.close()
+                }
+            }
+
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Image {
+                    anchors.fill: parent
+                    source: lightbox.imageSrc
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                    MouseArea { anchors.fill: parent } // keep clicks on image from dismissing scrim
+                }
+            }
+        }
+    }
 }

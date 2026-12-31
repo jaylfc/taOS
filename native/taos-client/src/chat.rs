@@ -22,12 +22,15 @@
 //! fallback to polling and no downgrade to `ws://`.
 
 use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use futures_util::Stream;
+use reqwest::multipart::{Form, Part};
+use reqwest::RequestBuilder;
 use rustls::ClientConfig;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
@@ -36,6 +39,7 @@ use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Notify};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
+use tokio_util::io::ReaderStream;
 
 use crate::client::{Client, Req};
 use crate::error::{Error, Result};
@@ -461,6 +465,18 @@ impl Chat {
         content: &str,
         thread_id: Option<&str>,
     ) -> Result<SendOutcome> {
+        self.send_with_attachments(channel_id, content, thread_id, None)
+            .await
+    }
+
+    /// `POST /api/chat/messages` with optional uploaded `attachments`.
+    pub async fn send_with_attachments(
+        &self,
+        channel_id: &str,
+        content: &str,
+        thread_id: Option<&str>,
+        attachments: Option<&[Value]>,
+    ) -> Result<SendOutcome> {
         let mut body = json!({
             "channel_id": channel_id,
             "author_id": "user",
@@ -470,6 +486,9 @@ impl Chat {
         });
         if let Some(t) = thread_id {
             body["thread_id"] = Value::String(t.to_string());
+        }
+        if let Some(atts) = attachments.filter(|a| !a.is_empty()) {
+            body["attachments"] = Value::Array(atts.to_vec());
         }
         let req = Req::post("/api/chat/messages").json_body(&body)?;
         let v: Value = self.client.json(req).await?;
@@ -488,6 +507,52 @@ impl Chat {
         let m: ChatMessage =
             serde_json::from_value(v).map_err(|e| Error::Protocol(format!("sent message: {e}")))?;
         Ok(SendOutcome::Sent(Box::new(m)))
+    }
+
+    /// `POST /api/chat/upload`: upload one local file as multipart field `file`
+    /// and return the controller's attachment record (`{id, filename, content_type, size, url}`).
+    pub async fn upload(&self, path: &std::path::Path, channel_id: Option<&str>) -> Result<Value> {
+        let meta = tokio::fs::metadata(path)
+            .await
+            .map_err(|e| Error::InvalidInput(format!("cannot read `{}`: {e}", path.display())))?;
+        if !meta.is_file() {
+            return Err(Error::InvalidInput(format!(
+                "`{}` is not a regular file",
+                path.display()
+            )));
+        }
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| Error::InvalidInput(format!("`{}` has no file name", path.display())))?
+            .to_string();
+        let total = meta.len();
+        let mime = guess_mime(&file_name);
+        let path_buf = PathBuf::from(path);
+        let mut req = Req::post("/api/chat/upload");
+        if let Some(cid) = channel_id.filter(|c| !c.is_empty()) {
+            req = req.query("channel_id", cid);
+        }
+        req.stream = true;
+        let attach = move |rb: RequestBuilder| {
+            let body = match std::fs::File::open(&path_buf) {
+                Ok(f) => reqwest::Body::wrap_stream(ReaderStream::with_capacity(
+                    tokio::fs::File::from_std(f),
+                    64 * 1024,
+                )),
+                Err(e) => reqwest::Body::wrap_stream(futures_util::stream::iter(vec![
+                    Err::<bytes::Bytes, std::io::Error>(e),
+                ])),
+            };
+            let part = Part::stream_with_length(body, total)
+                .file_name(file_name.clone())
+                .mime_str(mime)
+                .unwrap_or_else(|_| Part::text(""));
+            rb.multipart(Form::new().part("file", part))
+        };
+        let resp = self.client.send_with(&req, &attach).await?;
+        let bytes = resp.bytes().await.map_err(Error::Transport)?;
+        crate::client::decode(&bytes)
     }
 
     /// `POST /api/chat/channels/{id}/mark-read` (an empty body marks the whole
@@ -574,8 +639,14 @@ impl Chat {
                 to(&self.messages(need("channel_id")?, limit, before).await?)
             }
             "chat.send" => {
+                let atts = args.get("attachments").and_then(Value::as_array);
                 let out = self
-                    .send(need("channel_id")?, need("content")?, s("thread_id"))
+                    .send_with_attachments(
+                        need("channel_id")?,
+                        need("content")?,
+                        s("thread_id"),
+                        atts.map(|v| v.as_slice()),
+                    )
                     .await?;
                 match out {
                     SendOutcome::Sent(m) => Ok(json!({ "message": &*m })),
@@ -584,6 +655,10 @@ impl Chat {
                         system_message,
                     } => Ok(json!({ "handled": handled, "system_message": system_message })),
                 }
+            }
+            "chat.upload" => {
+                let path = PathBuf::from(need("path")?);
+                self.upload(&path, s("channel_id")).await
             }
             "chat.mark_read" => {
                 self.mark_read(need("channel_id")?, s("message_id")).await?;
@@ -664,6 +739,27 @@ fn list_of<T: serde::de::DeserializeOwned>(v: &Value, key: &str) -> Result<Vec<T
 struct Hub {
     joined: Mutex<BTreeSet<String>>,
     wake: Notify,
+}
+
+fn guess_mime(filename: &str) -> &'static str {
+    let ext = filename
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        "txt" | "log" => "text/plain",
+        "md" => "text/markdown",
+        "json" => "application/json",
+        "csv" => "text/csv",
+        _ => "application/octet-stream",
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -1864,5 +1960,91 @@ mod tests {
         );
         // A TLS record: handshake content type 0x16, protocol major version 3.
         assert_eq!(&first[..2], &[0x16, 0x03], "the first bytes are a TLS ClientHello");
+    }
+
+    #[tokio::test]
+    async fn chat_upload_and_send_with_attachments() {
+        let dir = std::env::temp_dir().join(format!("taos-chat-upload-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let sample = dir.join("note.txt");
+        std::fs::write(&sample, b"hello attachment").unwrap();
+
+        let (addr, listener) = fake_server().await;
+        let server = tokio::spawn(async move {
+            let mut got_upload = false;
+            let mut got_send_att = false;
+            for _ in 0..2 {
+                let (mut tcp, _) = listener.accept().await.unwrap();
+                let mut raw = Vec::new();
+                let mut tmp = [0u8; 4096];
+                let mut hdr_end = None;
+                let mut need_body = 0usize;
+                loop {
+                    let n = tcp.read(&mut tmp).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&tmp[..n]);
+                    if hdr_end.is_none() {
+                        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                            hdr_end = Some(pos + 4);
+                            let hdr = String::from_utf8_lossy(&raw[..pos]);
+                            for line in hdr.lines() {
+                                if let Some(v) = line.strip_prefix("content-length:").or_else(|| line.strip_prefix("Content-Length:")) {
+                                    need_body = v.trim().parse().unwrap_or(0);
+                                }
+                            }
+                        }
+                    }
+                    if let Some(he) = hdr_end {
+                        if raw.len() >= he + need_body {
+                            break;
+                        }
+                    }
+                }
+                let req = String::from_utf8_lossy(&raw).to_string();
+                if req.starts_with("POST /api/chat/upload") {
+                    got_upload = req.contains("filename=\"note.txt\"") && req.contains("hello attachment");
+                    let body = r#"{"id":"f1","filename":"note.txt","content_type":"text/plain","size":16,"url":"/api/chat/files/f1.txt"}"#;
+                    let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+                    tcp.write_all(resp.as_bytes()).await.unwrap();
+                } else if req.starts_with("POST /api/chat/messages") {
+                    got_send_att = req.contains("\"attachments\"") && req.contains("/api/chat/files/f1.txt");
+                    let body = r#"{"id":"m99","channel_id":"ch-1","author_id":"usr_1","author_type":"user","content":"","content_type":"text","created_at":1700000000.0,"state":"complete","attachments":[{"id":"f1","filename":"note.txt","content_type":"text/plain","size":16,"url":"/api/chat/files/f1.txt"}]}"#;
+                    let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+                    tcp.write_all(resp.as_bytes()).await.unwrap();
+                }
+            }
+            (got_upload, got_send_att)
+        });
+
+        let client = signed_in_client(&format!("http://127.0.0.1:{}", addr.port())).await;
+        let uploaded = client
+            .chat()
+            .run(
+                "chat.upload",
+                json!({ "path": sample.to_str().unwrap(), "channel_id": "ch-1" }),
+            )
+            .await
+            .expect("chat.upload must succeed");
+        assert_eq!(uploaded["url"], "/api/chat/files/f1.txt");
+
+        let sent = client
+            .chat()
+            .run(
+                "chat.send",
+                json!({ "channel_id": "ch-1", "content": "", "attachments": [uploaded] }),
+            )
+            .await
+            .expect("chat.send with attachments must succeed");
+        assert_eq!(sent["message"]["attachments"][0]["filename"], "note.txt");
+
+        let (got_upload, got_send_att) = tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .unwrap()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(got_upload, "multipart upload must carry filename and bytes");
+        assert!(got_send_att, "POST /api/chat/messages must carry attachments");
     }
 }

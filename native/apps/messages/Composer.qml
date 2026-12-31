@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic as C
+import QtQuick.Dialogs as D
 import QtQuick.Layouts
 import Taos.Apps 1.0
 import Taos.Style 1.0
@@ -14,10 +15,9 @@ Item {
     property alias area: area
     property alias sendButton: sendBtn
     readonly property bool narrow: Look.phoneRoom(Window.width)
-    // The row is the whole composer: its own height plus the room below the row (24 desktop,
-    // 12 on a phone). The sides of the row come from its x and width, so the Item stays
-    // symmetric with what it draws.
-    implicitHeight: row.implicitHeight + (narrow ? 12 : 24)
+    // The column is the whole composer (optional pending attachments strip + input row)
+    // plus the room below the row (24 desktop, 12 on a phone).
+    implicitHeight: composerCol.implicitHeight + (narrow ? 12 : 24)
     objectName: "composer"
 
     property var candidates: []
@@ -42,10 +42,27 @@ Item {
         candidates = []
     }
     function submit() {
-        if (area.text.trim() === "") return
+        if (root.engine.uploading) return
+        if (area.text.trim() === "" && !root.engine.hasReadyAttachments) return
         engine.send(area.text)
         area.text = ""
         candidates = []
+    }
+
+    D.FileDialog {
+        id: filePicker
+        title: qsTr("Attach files")
+        fileMode: D.FileDialog.OpenFiles
+        onAccepted: root.engine.attachFiles(selectedFiles)
+    }
+
+    DropArea {
+        anchors.fill: parent
+        enabled: root.engine.selectedId !== ""
+        onDropped: (drop) => {
+            if (drop.hasUrls)
+                root.engine.attachFiles(drop.urls)
+        }
     }
 
     Connections {
@@ -58,12 +75,12 @@ Item {
         id: pop
         objectName: "mentionPopup"
         visible: root.candidates.length > 0
-        x: row.x + box.x
+        x: composerCol.x + box.x
         width: Math.min(260, box.width)
         // a phone gives each suggestion a full target
         readonly property int rowHeight: Look.phoneRoom(Window.width) ? Look.minHit : 28
         height: pl.count * rowHeight + 8
-        y: row.y - height - 2
+        y: composerCol.y + row.y - height - 2
         radius: Look.radiusCard
         color: Look.raised; border.width: 1; border.color: Look.hairline
         Accessible.role: Accessible.List
@@ -100,100 +117,206 @@ Item {
         wrapMode: Text.NoWrap
     }
 
-    RowLayout {
-        id: row
+    Column {
+        id: composerCol
         x: root.narrow ? 12 : 36
         y: 0
         width: parent.width - (root.narrow ? 24 : 72)
         spacing: 8
 
-        Rectangle {
-            id: box
-            Layout.fillWidth: true
-            Layout.alignment: Qt.AlignBottom
-            // Six lines of text is the most the box grows to; it then scrolls inside.
-            // The six-line height is measured, not guessed, so the box stops exactly where
-            // six lines end and twenty lines stay put.
-            readonly property real sixLines: measure.implicitHeight + area.topPadding + area.bottomPadding
-            implicitHeight: Math.max(44, Math.min(scroll.inputHeight, sixLines))
-            radius: 22
-            color: Look.control
+        Flickable {
+            id: pendingStrip
+            objectName: "pendingAttachments"
+            visible: root.engine.pendingAttachments.length > 0
+            width: parent.width
+            height: visible ? 46 : 0
+            contentWidth: pendingRow.implicitWidth
+            contentHeight: height
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            flickableDirection: Flickable.HorizontalFlick
 
-            C.ScrollView {
-                id: scroll
-                activeFocusOnTab: false
-                C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
-                C.ScrollBar.horizontal.policy: C.ScrollBar.AlwaysOff
-                // The full 44 px high, so the field is a whole touch target. The sides stand
-                // inside the 2 px focus ring; with the padding below the text is 18 px in.
-                anchors { fill: parent; leftMargin: 2; rightMargin: 2 }
-                property real inputHeight: area.implicitHeight
-                C.TextArea {
-                    id: area
-                    objectName: "composerInput"
-                    wrapMode: TextEdit.Wrap
-                    font.family: Look.family
-                    font.pixelSize: Look.bodyLarge
-                    color: Look.text
-                    placeholderText: root.engine.selectedId === "" ? qsTr("Pick a conversation") : qsTr("Message %1").arg(root.engine.selectedName)
-                    placeholderTextColor: Look.textTertiary
-                    selectionColor: Look.selection
-                    selectedTextColor: Look.text
-                    leftPadding: 16; rightPadding: 16; topPadding: 10; bottomPadding: 10
-                    verticalAlignment: TextEdit.AlignVCenter   // one line stands in the middle of the 44 px
-                    background: null
-                    enabled: root.engine.selectedId !== ""
-                    Accessible.name: qsTr("Message")
-                    Accessible.role: Accessible.EditableText
-                    onTextChanged: {
-                        if (root.engine.selectedId !== "") {
-                            root.engine.setDraft(root.engine.selectedId, text)
-                            if (text !== "") root.engine.noteTyping()
-                        }
-                        root.updateMentions()
-                    }
-                    onCursorPositionChanged: root.updateMentions()
-                    Keys.onPressed: (e) => {
-                        const popup = root.candidates.length > 0
-                        if (popup && e.key === Qt.Key_Escape) { root.candidates = []; e.accepted = true; return }
-                        if (popup && e.key === Qt.Key_Down) { root.candidateIndex = Math.min(root.candidates.length - 1, root.candidateIndex + 1); e.accepted = true; return }
-                        if (popup && e.key === Qt.Key_Up) { root.candidateIndex = Math.max(0, root.candidateIndex - 1); e.accepted = true; return }
-                        if (popup && (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Tab)) {
-                            root.accept(root.candidates[root.candidateIndex]); e.accepted = true; return
-                        }
-                        // with no list of names open, Tab goes on to the send button
-                        if (e.key === Qt.Key_Tab && !(e.modifiers & Qt.ShiftModifier)) {
-                            root.sendButton.forceActiveFocus(); e.accepted = true; return
-                        }
-                        if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !(e.modifiers & Qt.ShiftModifier)) {
-                            root.submit(); e.accepted = true
+            Row {
+                id: pendingRow
+                spacing: 8
+                Repeater {
+                    model: root.engine.pendingAttachments
+                    delegate: Rectangle {
+                        id: chip
+                        objectName: "pendingAttachmentChip"
+                        required property var modelData
+                        required property int index
+                        height: 40
+                        width: chipRow.implicitWidth + 16
+                        radius: 12
+                        color: Look.card
+                        border.width: 1
+                        border.color: modelData.error !== "" ? Look.danger : Look.hairline
+
+                        Row {
+                            id: chipRow
+                            anchors.centerIn: parent
+                            spacing: 6
+                            Item {
+                                width: 24; height: 24
+                                anchors.verticalCenter: parent.verticalCenter
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 6
+                                    clip: true
+                                    color: Look.field
+                                    Image {
+                                        anchors.fill: parent
+                                        visible: chip.modelData.isImage === true && chip.modelData.localPath !== ""
+                                        source: visible ? ("file://" + chip.modelData.localPath) : ""
+                                        fillMode: Image.PreserveAspectCrop
+                                        asynchronous: true
+                                    }
+                                    Glyph {
+                                        anchors.centerIn: parent
+                                        visible: !(chip.modelData.isImage === true && chip.modelData.localPath !== "")
+                                        name: "file"
+                                        size: 14
+                                        color: Look.textSecondary
+                                    }
+                                }
+                            }
+                            TaosText {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: Math.min(implicitWidth, 140)
+                                elide: Text.ElideMiddle
+                                text: chip.modelData.uploading ? qsTr("Uploading %1...").arg(chip.modelData.filename) : chip.modelData.filename
+                                font.pixelSize: Look.small
+                                color: chip.modelData.error !== "" ? Look.danger : Look.text
+                            }
+                            C.AbstractButton {
+                                id: rmBtn
+                                objectName: "removeAttachment"
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 24; height: 24
+                                focusPolicy: Qt.StrongFocus
+                                hoverEnabled: true
+                                Accessible.role: Accessible.Button
+                                Accessible.name: qsTr("Remove %1").arg(chip.modelData.filename)
+                                onClicked: root.engine.removePendingAttachment(chip.index)
+                                background: Rectangle {
+                                    radius: 12
+                                    color: rmBtn.hovered ? Look.hover : "transparent"
+                                    border.width: rmBtn.visualFocus ? 2 : 0
+                                    border.color: Look.focusRing
+                                }
+                                contentItem: Glyph { anchors.centerIn: parent; name: "x"; size: 12; color: Look.textSecondary }
+                            }
                         }
                     }
                 }
             }
-
-            // the focus ring, over the text so that scrolled lines never cover it
-            Rectangle {
-                objectName: "fieldRing"
-                anchors.fill: parent
-                radius: box.radius
-                color: "transparent"
-                visible: area.activeFocus
-                border.width: 2
-                border.color: Look.focusRing
-            }
         }
 
-        RoundButton {
-            id: sendBtn
-            objectName: "sendButton"
-            Layout.alignment: Qt.AlignBottom
-            size: 44
-            primary: true
-            glyph: "arrow-up"
-            accessibleName: qsTr("Send message")
-            enabled: area.text.trim() !== "" && root.engine.selectedId !== ""
-            onClicked: { root.submit(); root.focusInput() }
+        RowLayout {
+            id: row
+            width: parent.width
+            spacing: 8
+
+            RoundButton {
+                id: attachBtn
+                objectName: "attachButton"
+                Layout.alignment: Qt.AlignBottom
+                size: 44
+                glyph: "plus"
+                accessibleName: qsTr("Attach file")
+                enabled: root.engine.selectedId !== ""
+                onClicked: filePicker.open()
+            }
+
+            Rectangle {
+                id: box
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignBottom
+                // Six lines of text is the most the box grows to; it then scrolls inside.
+                // The six-line height is measured, not guessed, so the box stops exactly where
+                // six lines end and twenty lines stay put.
+                readonly property real sixLines: measure.implicitHeight + area.topPadding + area.bottomPadding
+                implicitHeight: Math.max(44, Math.min(scroll.inputHeight, sixLines))
+                radius: 22
+                color: Look.control
+
+                C.ScrollView {
+                    id: scroll
+                    activeFocusOnTab: false
+                    C.ScrollBar.vertical.interactive: Look.phoneRoom(Window.width) ? false : undefined
+                    C.ScrollBar.horizontal.policy: C.ScrollBar.AlwaysOff
+                    // The full 44 px high, so the field is a whole touch target. The sides stand
+                    // inside the 2 px focus ring; with the padding below the text is 18 px in.
+                    anchors { fill: parent; leftMargin: 2; rightMargin: 2 }
+                    property real inputHeight: area.implicitHeight
+                    C.TextArea {
+                        id: area
+                        objectName: "composerInput"
+                        wrapMode: TextEdit.Wrap
+                        font.family: Look.family
+                        font.pixelSize: Look.bodyLarge
+                        color: Look.text
+                        placeholderText: root.engine.selectedId === "" ? qsTr("Pick a conversation") : qsTr("Message %1").arg(root.engine.selectedName)
+                        placeholderTextColor: Look.textTertiary
+                        selectionColor: Look.selection
+                        selectedTextColor: Look.text
+                        leftPadding: 16; rightPadding: 16; topPadding: 10; bottomPadding: 10
+                        verticalAlignment: TextEdit.AlignVCenter   // one line stands in the middle of the 44 px
+                        background: null
+                        enabled: root.engine.selectedId !== ""
+                        Accessible.name: qsTr("Message")
+                        Accessible.role: Accessible.EditableText
+                        onTextChanged: {
+                            if (root.engine.selectedId !== "") {
+                                root.engine.setDraft(root.engine.selectedId, text)
+                                if (text !== "") root.engine.noteTyping()
+                            }
+                            root.updateMentions()
+                        }
+                        onCursorPositionChanged: root.updateMentions()
+                        Keys.onPressed: (e) => {
+                            const popup = root.candidates.length > 0
+                            if (popup && e.key === Qt.Key_Escape) { root.candidates = []; e.accepted = true; return }
+                            if (popup && e.key === Qt.Key_Down) { root.candidateIndex = Math.min(root.candidates.length - 1, root.candidateIndex + 1); e.accepted = true; return }
+                            if (popup && e.key === Qt.Key_Up) { root.candidateIndex = Math.max(0, root.candidateIndex - 1); e.accepted = true; return }
+                            if (popup && (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Tab)) {
+                                root.accept(root.candidates[root.candidateIndex]); e.accepted = true; return
+                            }
+                            // with no list of names open, Tab goes on to the send button
+                            if (e.key === Qt.Key_Tab && !(e.modifiers & Qt.ShiftModifier)) {
+                                root.sendButton.forceActiveFocus(); e.accepted = true; return
+                            }
+                            if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !(e.modifiers & Qt.ShiftModifier)) {
+                                root.submit(); e.accepted = true
+                            }
+                        }
+                    }
+                }
+
+                // the focus ring, over the text so that scrolled lines never cover it
+                Rectangle {
+                    objectName: "fieldRing"
+                    anchors.fill: parent
+                    radius: box.radius
+                    color: "transparent"
+                    visible: area.activeFocus
+                    border.width: 2
+                    border.color: Look.focusRing
+                }
+            }
+
+            RoundButton {
+                id: sendBtn
+                objectName: "sendButton"
+                Layout.alignment: Qt.AlignBottom
+                size: 44
+                primary: true
+                glyph: "arrow-up"
+                accessibleName: qsTr("Send message")
+                enabled: (area.text.trim() !== "" || root.engine.hasReadyAttachments) && !root.engine.uploading && root.engine.selectedId !== ""
+                onClicked: { root.submit(); root.focusInput() }
+            }
         }
     }
 }

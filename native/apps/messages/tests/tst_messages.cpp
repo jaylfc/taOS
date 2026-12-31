@@ -765,6 +765,115 @@ private Q_SLOTS:
         checkAgent(u"ch-alpha"_s, u"alpha"_s);
         checkAgent(u"ch-beta"_s, u"beta"_s);
     }
+
+    void ui_attach_image_and_file_upload_send_and_lightbox()
+    {
+        control({{u"seed"_s, true}});
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        // Write a valid 4x4 PNG and a plain text file
+        const QString pngPath = dir.filePath(u"diagram.png"_s);
+        QImage img(4, 4, QImage::Format_RGBA8888);
+        img.fill(QColor(u"#4a90e2"_s));
+        QVERIFY(img.save(pngPath, "PNG"));
+        const QString txtPath = dir.filePath(u"report.txt"_s);
+        {
+            QFile f(txtPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("quarterly numbers");
+        }
+
+        QQuickWindow *w = m_host->load(u"qrc:/my.taos.messages/Main.qml"_s);
+        QVERIFY(w);
+        w->resize(1000, 680);
+        auto *eng = w->findChild<ChatEngine *>(u"engine"_s);
+        QVERIFY(eng);
+        QVERIFY(waitFor([&] { return eng->channelsLoaded() && eng->live(); }));
+        eng->openChannel(u"ch-alpha"_s);
+        QVERIFY(waitFor([&] { return eng->selectedId() == u"ch-alpha"_s && !eng->messagesLoading(); }));
+
+        QQuickItem *attachBtn = findItem(w->contentItem(), [](QQuickItem *i) {
+            return i->objectName() == u"attachButton"_s && i->isVisible();
+        });
+        QVERIFY2(attachBtn, "attachButton (+) missing");
+
+        QQuickItem *sendBtn = findItem(w->contentItem(), [](QQuickItem *i) {
+            return i->objectName() == u"sendButton"_s && i->isVisible();
+        });
+        QVERIFY(sendBtn);
+        QVERIFY(!sendBtn->isEnabled());
+
+        // Attach both files and wait for upload to complete
+        eng->attachFiles({QUrl::fromLocalFile(pngPath), txtPath});
+        QVERIFY(waitFor([&] { return eng->pendingAttachments().size() == 2 && !eng->uploading() && eng->hasReadyAttachments(); }, 5000));
+        QVERIFY2(sendBtn->isEnabled(), "sendButton must be enabled with attachments even when text is empty");
+
+        // Remove second chip and re-attach to verify chip removal works
+        eng->removePendingAttachment(1);
+        QCOMPARE(eng->pendingAttachments().size(), 1);
+        eng->attachFiles({txtPath});
+        QVERIFY(waitFor([&] { return eng->pendingAttachments().size() == 2 && !eng->uploading(); }, 5000));
+
+        // Send attachment-only message (empty text)
+        eng->send(QString());
+        QVERIFY(waitFor([&] { return eng->pendingAttachments().isEmpty(); }));
+
+        // Wait for the server-stored message (complete) and verify both imageAttachment and fileAttachment appear
+        QVERIFY(waitFor([&] {
+            auto *m = eng->messageModel();
+            if (!m || m->rowCount() == 0) return false;
+            return m->data(m->index(m->rowCount() - 1), MessageModel::StateRole).toString() == u"complete"_s
+                && !m->data(m->index(m->rowCount() - 1), MessageModel::LocalRole).toBool();
+        }, 5000));
+        QQuickItem *imgAtt = nullptr;
+        QQuickItem *fileAtt = nullptr;
+        QVERIFY2(waitFor([&] {
+            imgAtt = findItem(w->contentItem(), [](QQuickItem *i) { return i->objectName() == u"imageAttachment"_s && i->isVisible(); });
+            fileAtt = findItem(w->contentItem(), [](QQuickItem *i) { return i->objectName() == u"fileAttachment"_s && i->isVisible(); });
+            return imgAtt && fileAtt;
+        }, 5000), "imageAttachment or fileAttachment missing from transcript");
+
+        if (const QString shotDir = qEnvironmentVariable("TAOS_S1_SHOTS_DIR"); !shotDir.isEmpty()) {
+            const QString tag = qEnvironmentVariable("TAOS_S1_SHOT_TAG", u"desktop-dark"_s);
+            if (tag.startsWith(u"phone"_s)) {
+                w->resize(393, 873);
+                w->setProperty("showList", false);
+                QTest::qWait(250);
+            } else {
+                QTest::qWait(200);
+            }
+            w->grabWindow().save(shotDir + u"/"_s + tag + u".png"_s);
+            imgAtt = findItem(w->contentItem(), [](QQuickItem *i) { return i->objectName() == u"imageAttachment"_s && i->isVisible(); });
+            QVERIFY(imgAtt);
+        }
+
+        // Open lightbox by clicking the image attachment button
+        QQuickItem *openLb = findItem(imgAtt, [](QQuickItem *i) { return i->objectName() == u"openLightboxBtn"_s; });
+        QVERIFY(openLb);
+        QMetaObject::invokeMethod(openLb, "click");
+        QQuickItem *lb = findItem(w->contentItem(), [](QQuickItem *i) { return i->objectName() == u"imageLightbox"_s; });
+        QVERIFY(lb);
+        QVERIFY2(waitFor([&] { return lb->isVisible(); }), "imageLightbox did not open");
+
+        // Close lightbox via close button
+        QQuickItem *closeLb = findItem(lb, [](QQuickItem *i) { return i->objectName() == u"closeLightbox"_s; });
+        QVERIFY(closeLb);
+        QMetaObject::invokeMethod(closeLb, "click");
+        QVERIFY2(waitFor([&] { return !lb->isVisible(); }), "imageLightbox did not close");
+
+        // Verify controller received attachments array in POST /api/chat/messages
+        const QJsonObject st = state();
+        const QJsonArray posts = st.value(u"posts"_s).toArray();
+        bool foundAtts = false;
+        for (const QJsonValue &pv : posts) {
+            const QJsonArray atts = pv.toObject().value(u"attachments"_s).toArray();
+            if (atts.size() == 2) {
+                foundAtts = true;
+                break;
+            }
+        }
+        QVERIFY2(foundAtts, "POST /api/chat/messages did not carry the 2 attachments");
+    }
 };
 
 QTEST_MAIN(TstMessages)
