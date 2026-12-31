@@ -7,6 +7,7 @@ view overrides for signed-in human callers only.
 """
 from __future__ import annotations
 
+from collections import Counter
 import hashlib
 import logging
 import time
@@ -14,6 +15,7 @@ from typing import Any
 
 from fastapi import HTTPException, Request
 
+from tinyagentos.a2a_bus_access import _bus_read_headers, _controller_service_token
 from tinyagentos.device_agents import _IDLE_S, _ONLINE_S, _key, _last_seen
 
 logger = logging.getLogger(__name__)
@@ -34,26 +36,31 @@ DEFAULT_COLOUR_PALETTE: tuple[str, ...] = (
 )
 
 
-def _assign_colours(agent_ids: list[str], explicit: dict[str, str]) -> dict[str, str]:
-    """Assign deterministic colours so no two agents share one while free colours remain.
+def _assign_colours(ordered_ids: list[str], explicit: dict[str, str]) -> dict[str, str]:
+    """Assign deterministic colours in caller-supplied order so joining never shifts older agents.
 
+    *ordered_ids* must already be ordered by join date (``created_ts``, then
+    canonical id) with active agents first so that adding a newer agent or
+    toggling ``?include=`` never changes an existing agent's colour.
     User-chosen colours in *explicit* are always preserved; remaining agents
     claim their preferred palette slot (hashed from their id) or the nearest
-    free slot, wrapping only once every palette colour is in use.
+    slot with the lowest usage count, wrapping only once every colour is used.
     """
     palette = DEFAULT_COLOUR_PALETTE
     n = len(palette)
     assigned: dict[str, str] = {}
     counts: dict[str, int] = {c: 0 for c in palette}
 
-    for cid in agent_ids:
+    for cid in ordered_ids:
         chosen = str(explicit.get(cid) or "").strip().lower()
         if chosen:
             assigned[cid] = chosen
             if chosen in counts:
                 counts[chosen] += 1
 
-    for cid in sorted(cid for cid in agent_ids if cid not in assigned):
+    for cid in ordered_ids:
+        if cid in assigned:
+            continue
         pref = int.from_bytes(hashlib.sha256(cid.encode("utf-8")).digest()[:4], "big") % n
         min_count = min(counts.values())
         picked = palette[pref]
@@ -117,19 +124,14 @@ def _actions_for(deployed: bool, *, is_human: bool) -> list[str]:
     return base
 
 
-async def _read_registry(app_state: Any, include: set[str]):
+async def _read_registry_all(app_state: Any):
+    """Read ALL registry rows (every status) so joins resolve owners before status filtering."""
     store = getattr(app_state, "agent_registry", None)
     if store is None:
         return None, {}
-    allowed_statuses = {"active"}
-    if "revoked" in include:
-        allowed_statuses.add("revoked")
-    if "archived" in include:
-        allowed_statuses.add("archived")
     all_rows = await store.list_all(status=None)
-    records = [r for r in all_rows if r.get("status") in allowed_statuses]
     sponsorships: dict[str, list[str]] = {}
-    for rec in records:
+    for rec in all_rows:
         cid = rec["canonical_id"]
         sponsorships[cid] = sorted(
             {
@@ -138,7 +140,7 @@ async def _read_registry(app_state: Any, include: set[str]):
                 if row.get("project_id")
             }
         )
-    return records, sponsorships
+    return all_rows, sponsorships
 
 
 def _read_config(app_state: Any, include: set[str]):
@@ -151,24 +153,43 @@ def _read_config(app_state: Any, include: set[str]):
 
 
 def _build_candidates(
-    records: list[dict] | None,
+    all_records: list[dict] | None,
     sponsorships: dict[str, list[str]],
     cfg_agents: list[dict] | None,
     cfg_archived: list[dict] | None,
+    allowed_statuses: set[str],
+    incomplete: list[str],
 ) -> list[dict]:
-    """Read-only union of registry rows and config.agents joined by canonical id."""
+    """Read-only union of ALL registry rows and config.agents joined strictly by canonical id.
+
+    Joins against every registry row (including revoked/archived/suspended)
+    BEFORE filtering by status so a config agent whose registry identity is
+    revoked or archived keeps its real owner and canonical id instead of
+    falling through as an unclaimed ``config:<id>``.
+
+    A config entry carrying ``registry_canonical_id`` when the registry is
+    unreadable or has no matching row has an UNKNOWN owner (not unclaimed) and
+    is omitted fail-closed, never rewritten to ``config:<id>``.
+    """
     cfg_by_cid: dict[str, dict] = {}
     for a in cfg_agents or []:
         if isinstance(a, dict) and a.get("registry_canonical_id"):
             cfg_by_cid[str(a["registry_canonical_id"])] = a
 
+    all_rec_by_cid: dict[str, dict] = {
+        str(rec["canonical_id"]): rec for rec in (all_records or [])
+    }
+
     candidates: list[dict] = []
     seen_cids: set[str] = set()
 
-    for rec in records or []:
+    for rec in all_records or []:
         cid = str(rec["canonical_id"])
         seen_cids.add(cid)
         cfg = cfg_by_cid.get(cid)
+        status = str(rec.get("status") or "active")
+        if status not in allowed_statuses:
+            continue
         owner = str(
             rec.get("user_id")
             or (cfg.get("owner_user_id") or cfg.get("user_id") if cfg else "")
@@ -181,15 +202,22 @@ def _build_candidates(
             "rec": rec,
             "cfg": cfg,
             "deployed": cfg is not None,
-            "status": rec.get("status") or "active",
+            "status": status,
             "projects": sponsorships.get(cid, []),
+            "created_ts": str(rec.get("created_ts") or ""),
         })
 
     for a in cfg_agents or []:
         if not isinstance(a, dict):
             continue
         linked = str(a.get("registry_canonical_id") or "").strip()
-        if linked and linked in seen_cids:
+        if linked:
+            # Linked config agents NEVER become "config:<id>". If the registry
+            # row existed (any status), it was already handled above; if the
+            # registry was unreadable or the row is missing, the owner is
+            # unknown -> fail closed and mark incomplete.
+            if linked not in seen_cids and "registry" not in incomplete:
+                incomplete.append("registry")
             continue
         cfg_id = str(a.get("id") or a.get("name") or "").strip()
         if not cfg_id:
@@ -198,6 +226,8 @@ def _build_candidates(
         if cid in seen_cids:
             continue
         seen_cids.add(cid)
+        if "active" not in allowed_statuses:
+            continue
         owner = str(a.get("owner_user_id") or a.get("user_id") or "").strip()
         candidates.append({
             "id": cid,
@@ -208,6 +238,7 @@ def _build_candidates(
             "deployed": True,
             "status": "active",
             "projects": [],
+            "created_ts": str(a.get("created_at") or ""),
         })
 
     for arch in cfg_archived or []:
@@ -215,15 +246,52 @@ def _build_candidates(
             continue
         orig = arch.get("original") if isinstance(arch.get("original"), dict) else {}
         orig_cid = str(orig.get("registry_canonical_id") or "").strip()
-        if orig_cid and orig_cid in seen_cids:
+        if orig_cid:
+            # Linked archived entry: resolve owner from its registry row; never
+            # drop down to an unclaimed config:<id> if the registry is down or
+            # the row is missing.
+            rec = all_rec_by_cid.get(orig_cid)
+            if rec is None:
+                if "registry" not in incomplete:
+                    incomplete.append("registry")
+                continue
+            if orig_cid in seen_cids:
+                # Already emitted (or filtered by status) via all_records above;
+                # only emit an archived view if it wasn't already added and
+                # "archived" is allowed.
+                if any(c["canonical_id"] == orig_cid for c in candidates):
+                    continue
+                if "archived" not in allowed_statuses:
+                    continue
+                owner = str(
+                    rec.get("user_id")
+                    or orig.get("owner_user_id")
+                    or orig.get("user_id")
+                    or ""
+                ).strip()
+                candidates.append({
+                    "id": orig_cid,
+                    "canonical_id": orig_cid,
+                    "owner": owner,
+                    "rec": rec,
+                    "cfg": {**orig, "name": orig.get("name") or arch.get("archived_slug") or orig_cid},
+                    "deployed": False,
+                    "status": "archived",
+                    "projects": sponsorships.get(orig_cid, []),
+                    "created_ts": str(rec.get("created_ts") or ""),
+                })
             continue
-        arch_id = str(arch.get("id") or arch.get("archived_slug") or orig.get("id") or orig.get("name") or "").strip()
+        arch_id = str(
+            arch.get("id") or arch.get("archived_slug") or orig.get("id") or orig.get("name") or ""
+        ).strip()
         if not arch_id:
             continue
         cid = f"config:{arch_id}"
         if cid in seen_cids:
             continue
         seen_cids.add(cid)
+        if "archived" not in allowed_statuses:
+            continue
         owner = str(orig.get("owner_user_id") or orig.get("user_id") or "").strip()
         candidates.append({
             "id": cid,
@@ -234,6 +302,7 @@ def _build_candidates(
             "deployed": False,
             "status": "archived",
             "projects": [],
+            "created_ts": str(arch.get("archived_at") or ""),
         })
     return candidates
 
@@ -250,18 +319,26 @@ async def build_agent_directory(
     reachable_projects: set[str] | None,
 ) -> dict:
     """Build the unified GET /api/agents/directory payload without mutating any store."""
+    # Agent callers always receive active agents only (?include= is ignored).
+    effective_include = set() if caller_agent_id is not None else set(include)
+    allowed_statuses = {"active"}
+    if "revoked" in effective_include:
+        allowed_statuses.add("revoked")
+    if "archived" in effective_include:
+        allowed_statuses.add("archived")
+
     incomplete: list[str] = []
     try:
-        records, sponsorships = await _read_registry(request.app.state, include)
-        if records is None:
+        all_records, sponsorships = await _read_registry_all(request.app.state)
+        if all_records is None:
             incomplete.append("registry")
     except Exception as exc:
         logger.warning("agent directory: registry unreadable: %s", exc)
-        records, sponsorships = None, {}
+        all_records, sponsorships = None, {}
         incomplete.append("registry")
 
     try:
-        cfg_agents, cfg_archived = _read_config(request.app.state, include)
+        cfg_agents, cfg_archived = _read_config(request.app.state, effective_include)
         if cfg_agents is None:
             incomplete.append("config")
     except Exception as exc:
@@ -272,20 +349,35 @@ async def build_agent_directory(
     if "registry" in incomplete and "config" in incomplete:
         raise HTTPException(status_code=503, detail="agent stores unavailable")
 
-    candidates = _build_candidates(records, sponsorships, cfg_agents, cfg_archived)
+    candidates = _build_candidates(
+        all_records, sponsorships, cfg_agents, cfg_archived, allowed_statuses, incomplete
+    )
 
     visible: list[dict] = []
     other_owners_count = 0
+    agent_owner = ""
     if caller_agent_id is not None:
-        if records is not None:
-            me = next((r for r in records if r["canonical_id"] == caller_agent_id), None)
+        if all_records is not None:
+            me = next(
+                (
+                    r for r in all_records
+                    if r["canonical_id"] == caller_agent_id and r.get("status") == "active"
+                ),
+                None,
+            )
             if me is None:
+                # The identity check proved an active agent; a missing row here
+                # means it was revoked between the check and this read.
                 raise HTTPException(status_code=401, detail="authentication required")
             agent_owner = str(me.get("user_id") or "")
             agent_projects = set(sponsorships.get(caller_agent_id, []))
         else:
             agent_owner = ""
             agent_projects = set()
+        # The own-row clause is by canonical id, and the owner clause
+        # requires a NON-EMPTY owner: two ownerless agents (user_id "")
+        # are not each other's owner's agents and must not see each other
+        # without a shared project.
         for c in candidates:
             if (
                 c["canonical_id"] == caller_agent_id
@@ -304,7 +396,8 @@ async def build_agent_directory(
         reachable = reachable_projects
 
     try:
-        seen_map = await _last_seen(request.app.state)
+        headers = _bus_read_headers(_controller_service_token(request))
+        seen_map = await _last_seen(request.app.state, headers)
     except Exception:
         seen_map = {}
     now = time.time()
@@ -329,12 +422,39 @@ async def build_agent_directory(
                 logger.warning("agent directory: agent_view unreadable: %s", exc)
                 incomplete.append("view")
 
+    # Stable colours: order by join date (created_ts, then id) with active
+    # agents first so adding a newer agent or toggling ?include= never moves
+    # an existing active agent's colour.
     assigned_colours: dict[str, str] = {}
     if is_human:
+        ordered_active = sorted(
+            (c for c in visible if c["status"] == "active"),
+            key=lambda c: (c.get("created_ts") or "", c["canonical_id"]),
+        )
+        ordered_inactive = sorted(
+            (c for c in visible if c["status"] != "active"),
+            key=lambda c: (c.get("created_ts") or "", c["canonical_id"]),
+        )
+        colour_order = [c["canonical_id"] for c in (*ordered_active, *ordered_inactive)]
         assigned_colours = _assign_colours(
-            [c["canonical_id"] for c in visible],
+            colour_order,
             {cid: str(vr.get("colour") or "") for cid, vr in view_rows.items()},
         )
+
+    # Count normalised names across all candidates so display_name is only used
+    # for last_seen lookup when no other row shares that key (as display_name,
+    # handle, or config name).
+    name_key_counts: Counter[str] = Counter()
+    for c in candidates:
+        rec = c["rec"]
+        cfg = c["cfg"] or {}
+        row_keys = {
+            _key(rec.get("handle") or ""),
+            _key(rec.get("display_name") or ""),
+            _key(cfg.get("name") or "") if cfg else "",
+        } - {""}
+        for k in row_keys:
+            name_key_counts[k] += 1
 
     agents: list[dict] = []
     hidden_count = 0
@@ -348,11 +468,20 @@ async def build_agent_directory(
         projects = list(c["projects"])
         if reachable is not None:
             projects = [pid for pid in projects if pid in reachable]
-        last_seen = _lookup_last_seen(seen_map, cid, handle, name, display_name)
+
+        lookup_keys = [cid, handle]
+        dn_key = _key(display_name)
+        if dn_key and name_key_counts[dn_key] == 1:
+            lookup_keys.append(display_name)
+        last_seen = _lookup_last_seen(seen_map, *lookup_keys)
         if c["deployed"]:
             state = str(cfg.get("status") or "offline")
         else:
             state = _state_from_seen(last_seen, now)
+
+        same_owner_or_self = is_human or (
+            cid == caller_agent_id or (bool(agent_owner) and c["owner"] == agent_owner)
+        )
 
         row: dict[str, Any] = {
             "id": cid,
@@ -370,12 +499,13 @@ async def build_agent_directory(
             "framework": str(cfg.get("framework") or rec.get("framework") or ""),
             "origin": str(rec.get("origin") or ("taos-deployed" if c["deployed"] else "")),
             "deployed": c["deployed"],
-            "state": state,
-            "last_seen": last_seen,
-            "machine": str(cfg.get("remote") or rec.get("machine") or ""),
             "picture": str(cfg.get("avatar_hash") or rec.get("picture") or ""),
             "actions": _actions_for(c["deployed"], is_human=is_human),
         }
+        if same_owner_or_self:
+            row["state"] = state
+            row["last_seen"] = last_seen
+            row["machine"] = str(cfg.get("remote") or rec.get("machine") or "")
         if is_human:
             vr = view_rows.get(cid, {})
             shown = str(vr.get("shown_name") or "").strip() or display_name or handle or name or cid

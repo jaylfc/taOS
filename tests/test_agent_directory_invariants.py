@@ -1,0 +1,137 @@
+from unittest.mock import AsyncMock, patch
+import pytest
+from tests.test_agent_directory import _member_client, _register_agent, directory_client  # noqa: F401
+LS = "tinyagentos.agent_directory._last_seen"
+
+async def _get(c, q="", seen=None):
+    with patch(LS, new=AsyncMock(return_value=seen or {})):
+        r = await c.get("/api/agents/directory" + q)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+async def _world(c):
+    app = c._app
+    if getattr(app.state.agent_view, "_db", None) is None:
+        await app.state.agent_view.init()
+    m = await _member_client(app)
+    app.state.config.agents = []; app.state.config.archived_agents = []
+    return app, c._test_admin_uid, m._member_uid
+
+@pytest.mark.asyncio
+async def test_p1_revoked_identity_of_member_not_unclaimed(directory_client):
+    app, a, m = await _world(directory_client)
+    cid, _ = await _register_agent(app, display_name="Mem Bot", handle="@membot", user_id=m)
+    app.state.config.agents = [{"id": "membot", "name": "membot", "status": "running", "registry_canonical_id": cid}]
+    await app.state.agent_registry.revoke(cid)
+    d = await _get(directory_client)
+    assert "membot" not in str(d["agents"]), d["agents"]
+
+@pytest.mark.asyncio
+async def test_p2_registry_down_member_agent_not_shown_to_admin(directory_client):
+    app, a, m = await _world(directory_client)
+    cid, _ = await _register_agent(app, display_name="Mem Bot", handle="@membot", user_id=m)
+    app.state.config.agents = [{"id": "membot", "name": "membot", "status": "running", "registry_canonical_id": cid}]
+    with patch.object(app.state.agent_registry, "list_all", new=AsyncMock(side_effect=RuntimeError("x"))):
+        d = await _get(directory_client)
+    assert "membot" not in str(d["agents"]), d["agents"]
+
+@pytest.mark.asyncio
+async def test_p2b_registry_down_keeps_the_id(directory_client):
+    app, a, m = await _world(directory_client)
+    cid, _ = await _register_agent(app, display_name="Own Bot", handle="@ownbot", user_id=a)
+    app.state.config.agents = [{"id": "ownbot", "name": "ownbot", "status": "running", "registry_canonical_id": cid}]
+    with patch.object(app.state.agent_registry, "list_all", new=AsyncMock(side_effect=RuntimeError("x"))):
+        d = await _get(directory_client)
+    assert all(not r["id"].startswith("config:") for r in d["agents"]), [r["id"] for r in d["agents"]]
+
+@pytest.mark.asyncio
+async def test_p3_archived_of_member_not_unclaimed(directory_client):
+    app, a, m = await _world(directory_client)
+    cid, _ = await _register_agent(app, display_name="Old Mem", handle="@oldmem", user_id=m)
+    await app.state.agent_registry.revoke(cid)
+    app.state.config.archived_agents = [{"id": "oldmem-1", "archived_slug": "oldmem-1", "original": {"name": "oldmem", "registry_canonical_id": cid}}]
+    d = await _get(directory_client, "?include=archived")
+    assert "oldmem" not in str(d["agents"]), d["agents"]
+
+def test_p4_colours_stay_when_an_agent_joins():
+    """Joining "dora" moves quickfix and stanley today. Adapt the call if the order comes from the join date."""
+    from tinyagentos.agent_directory import _assign_colours
+    ids = ["taos-dev", "taOS-agy-dev", "quickfix", "slate-dev", "loki", "stanley"]
+    before, now = _assign_colours(ids, {}), _assign_colours([*ids, "dora"], {})
+    assert [k for k in ids if before[k] != now[k]] == []
+
+
+@pytest.mark.asyncio
+async def test_p5_same_display_name_is_not_seen_for_both(directory_client):
+    app, a, m = await _world(directory_client)
+    c1, _ = await _register_agent(app, display_name="kilo-build", handle="@kilobuild", user_id=a)
+    c2, _ = await _register_agent(app, display_name="kilobuild", handle="@other", user_id=a)
+    import time
+    d = await _get(directory_client, seen={"kilobuild": time.time()})
+    s = {r["id"]: r["state"] for r in d["agents"]}
+    assert s[c1] == "online" and s[c2] == "offline", s
+
+@pytest.mark.asyncio
+async def test_p6_view_page_says_incomplete(directory_client):
+    app, a, m = await _world(directory_client)
+    with patch.object(app.state.agent_registry, "list_all", new=AsyncMock(side_effect=RuntimeError("x"))), patch(LS, new=AsyncMock(return_value={})):
+        r = await directory_client.get("/api/agents/view")
+    assert r.status_code != 200 or r.json().get("incomplete"), (r.status_code, list(r.json()))
+
+
+@pytest.mark.asyncio
+async def test_p6b_layout_save_refused_503_when_incomplete(directory_client):
+    app, a, m = await _world(directory_client)
+    with patch.object(app.state.agent_registry, "list_all", new=AsyncMock(side_effect=RuntimeError("x"))), patch(LS, new=AsyncMock(return_value={})):
+        r = await directory_client.put(
+            "/api/agents/view/layout",
+            json={"revision": 0, "groups": [], "ungrouped": []},
+        )
+    assert r.status_code == 503, (r.status_code, r.text)
+
+
+@pytest.mark.asyncio
+async def test_p7_last_seen_receives_controller_bus_headers(directory_client):
+    app, a, m = await _world(directory_client)
+    seen_mock = AsyncMock(return_value={})
+    with (
+        patch("tinyagentos.agent_directory._controller_service_token", return_value="svc-tok-123"),
+        patch(LS, new=seen_mock),
+    ):
+        r = await directory_client.get("/api/agents/directory")
+    assert r.status_code == 200, r.text
+    assert seen_mock.await_count == 1
+    _args, _kwargs = seen_mock.call_args
+    assert len(_args) >= 2 and _args[1] == {"Authorization": "Bearer svc-tok-123"}, _args
+
+
+@pytest.mark.asyncio
+async def test_p8_agent_caller_ignores_include_and_hides_foreign_runtime_fields(directory_client):
+    from httpx import ASGITransport, AsyncClient
+
+    app, a, m = await _world(directory_client)
+    pid = "prj-shared"
+
+    c_admin, tok_admin = await _register_agent(app, display_name="Lead Bot", handle="@leadbot", user_id=a)
+    c_rev, _ = await _register_agent(app, display_name="Revoked Lead", handle="@revlead", user_id=a)
+    await app.state.agent_registry.revoke(c_rev)
+    c_mem, _ = await _register_agent(app, display_name="Member Peer", handle="@mempeer", user_id=m)
+    await app.state.agent_registry.set_sponsorship(c_admin, pid, "contact-a")
+    await app.state.agent_registry.set_sponsorship(c_mem, pid, "contact-m")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as bare:
+        with patch(LS, new=AsyncMock(return_value={"mempeer": 1700000000.0, "leadbot": 1700000000.0})):
+            r = await bare.get(
+                "/api/agents/directory?include=revoked,archived",
+                headers={"Authorization": f"Bearer {tok_admin}"},
+            )
+    assert r.status_code == 200, r.text
+    by_id = {row["id"]: row for row in r.json()["agents"]}
+    # ?include=revoked ignored for agent callers
+    assert c_rev not in by_id
+    # Own agent has machine, last_seen, state
+    assert "state" in by_id[c_admin] and "last_seen" in by_id[c_admin] and "machine" in by_id[c_admin]
+    # Shared-project agent of another owner omits machine, last_seen, state
+    assert c_mem in by_id
+    for hidden_field in ("state", "last_seen", "machine"):
+        assert hidden_field not in by_id[c_mem], by_id[c_mem]

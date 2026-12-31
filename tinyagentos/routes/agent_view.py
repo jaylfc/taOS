@@ -18,6 +18,7 @@ from tinyagentos.routes.agent_view_auth import (
     _clean_colour_or_400,
     _clean_or_400,
     _directory,
+    _directory_with_status,
     _get_store,
     _owner,
     _person,
@@ -86,7 +87,7 @@ async def get_agent_view(request: Request, user: CurrentUser = Depends(_person))
     """Return this person's view: agents, groups and labels."""
     user_id = await _owner(request, user)
     store = _get_store(request)
-    by_id, visible = await _directory(request, user)
+    by_id, visible, incomplete = await _directory_with_status(request, user)
     view = await store.snapshot(user_id, sorted(visible))
     rows = {row["agent_id"]: row for row in view["rows"]}
     groups = view["groups"]
@@ -122,6 +123,7 @@ async def get_agent_view(request: Request, user: CurrentUser = Depends(_person))
         "agents": ordered,
         "groups": groups,
         "labels": view["labels"],
+        "incomplete": incomplete,
     }
 
 
@@ -175,7 +177,12 @@ async def put_layout(request: Request, body: LayoutIn, user: CurrentUser = Depen
     ordered.extend(body.ungrouped)
     if len(set(ordered)) != len(ordered):
         raise HTTPException(status_code=400, detail="agent named more than once")
-    visible = await _visible_agent_ids(request, user)
+    _by_id, visible, incomplete = await _directory_with_status(request, user)
+    if incomplete:
+        raise HTTPException(
+            status_code=503,
+            detail="agent list is incomplete; try again before saving layout",
+        )
     if any(agent_id not in visible for agent_id in ordered):
         raise HTTPException(status_code=400, detail="unknown agent")
     try:

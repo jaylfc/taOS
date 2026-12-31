@@ -744,11 +744,23 @@ async def get_agent_directory(request: Request, include: str = ""):
     session_user_id = getattr(request.state, "user_id", None)
     caller_agent_id: Optional[str] = None
     caller_is_admin = False
+    # The middleware stamps a registry-agent request with the agent's
+    # OWNER as user_id (via="registry_jwt_native_agent" /
+    # "registry_jwt_deployed_agent"): that stamp means "authenticated as
+    # this agent", NOT "the owner is browsing". Agent callers must take
+    # the agent branch below, or a native agent would receive its owner's
+    # full human view -- every project the owner is in, not just the
+    # projects the agent itself shares.
     agent_via = getattr(request.state, "via", None) in (
         "registry_jwt_native_agent",
         "registry_jwt_deployed_agent",
     )
     if agent_via or not session_user_id:
+        # No session/local-token identity was stamped by the middleware
+        # (or the stamp names an agent, above): the credential this
+        # surface accepts is the agent's own registry JWT.
+        # check_agent_identity raises 401/403 for a bad or inactive token
+        # and returns None when no Bearer token was presented.
         caller_agent_id = await check_agent_identity(request)
         if caller_agent_id is None:
             raise HTTPException(status_code=401, detail="authentication required")

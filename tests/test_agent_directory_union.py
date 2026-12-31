@@ -301,6 +301,8 @@ async def test_distinct_default_colours_while_free_colours_remain(directory_clie
     admin_uid = directory_client._test_admin_uid
     if getattr(app.state.agent_view, "_db", None) is None:
         await app.state.agent_view.init()
+    app.state.config.agents = []
+    app.state.config.archived_agents = []
 
     cids = []
     for i in range(len(COLOURS)):
