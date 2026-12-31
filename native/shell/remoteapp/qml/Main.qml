@@ -10,15 +10,27 @@ Window {
     title: appTitle
     property int streamState: 0      // Stream::State
     property string message: ""
-    property bool turned: false
+    property bool turned: startTurned
+    property real fullHeight: height   // without the keyboard
+    property bool covered: false
+    onHeightChanged: {
+        if (!video.typing || height >= fullHeight) {
+            fullHeight = height
+            if (covered) { covered = false; video.typing = false }   // the keyboard was put away
+        } else covered = true
+    }
     signal retry()
     onStreamStateChanged: if (streamState !== 1) tools.open = false
 
     Item {
         id: stage
-        anchors.centerIn: parent
-        width: win.turned ? win.height : win.width
-        height: win.turned ? win.width : win.height
+        width: win.turned ? win.fullHeight : win.width
+        height: win.turned ? win.width : win.fullHeight
+        // The keyboard covers the lower part: slide so that the pointer stays in sight.
+        readonly property real pointerDown: win.turned ? video.pointer.x : video.pointer.y
+        readonly property real slide: Math.max(0, Math.min(win.fullHeight - win.height, pointerDown + 90 - win.height))
+        x: (win.width - width) / 2
+        y: (win.fullHeight - height) / 2 - slide
         rotation: win.turned ? 90 : 0
 
         VideoItem {

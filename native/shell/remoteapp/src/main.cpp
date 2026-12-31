@@ -63,18 +63,20 @@ int main(int argc, char **argv) {
     if (c.pinned.isNull()) return fail("no certificate of " + a[0] + " on this device");
     c.machine = a[0];
     c.title = a[1];
-    bool trackpad = true;
+    bool trackpad = true, turned = false;
     const QJsonArray apps = read("apps.json").array();
     for (const auto &v : apps) {
         const QJsonObject o = v.toObject();
         if (o.value("id").toString() != a[1] || o.value("machine").toString(a[0]) != a[0]) continue;
         c.title = o.value("title").toString(a[1]);
         trackpad = o.value("pointer").toString() != "touch";
+        turned = o.value("landscape").toBool();
     }
     c.hevc = !p.isSet(h264);
     c.hardware = !p.isSet(software);
     QSettings settings(base + "/state.ini", QSettings::IniFormat);
-    const QString modeKey = "pointer/" + a[0] + "." + a[1];
+    const QString modeKey = "pointer/" + a[0] + "." + a[1], turnKey = "turned/" + a[0] + "." + a[1];
+    turned = settings.value(turnKey, turned).toBool();
     trackpad = settings.value(modeKey, trackpad ? "trackpad" : "touch").toString() == "trackpad";
     app.setDesktopFileName("taos-remote-" + a[0] + "-" + a[1]);
     app.setApplicationDisplayName(c.title);
@@ -82,6 +84,7 @@ int main(int argc, char **argv) {
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("appTitle", c.title);
     engine.rootContext()->setContextProperty("machineName", c.machine);
+    engine.rootContext()->setContextProperty("startTurned", turned);
     engine.loadFromModule("RemoteApp", "Main");
     if (engine.rootObjects().isEmpty()) return 1;
     auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -96,6 +99,7 @@ int main(int argc, char **argv) {
     settle.setSingleShot(true);
     settle.setInterval(300);
     QObject::connect(&settle, &QTimer::timeout, [&] {
+        if (video->typing()) return;  // the keyboard covers a part, the picture keeps its size
         const QSize s = wanted();
         if (s.width() < 128 || s.height() < 128) return;
         if (stream) { stream->resize(s, w->effectiveDevicePixelRatio()); return; }
@@ -109,12 +113,14 @@ int main(int argc, char **argv) {
             w->setProperty("streamState", st);
             w->setProperty("message", m);
         });
+        QObject::connect(w, SIGNAL(retry()), stream.get(), SLOT(retry()));
         stream->start();
     });
     QObject::connect(video, &QQuickItem::widthChanged, [&] { settle.start(); });
     QObject::connect(video, &QQuickItem::heightChanged, [&] { settle.start(); });
     settle.start();
-    QObject::connect(w, SIGNAL(retry()), &settle, SLOT(start()));
+    QObject::connect(video, &VideoItem::typingChanged, [&] { settle.start(); });
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, [&] { settings.setValue(turnKey, w->property("turned")); });
     QObject::connect(w, &QQuickWindow::visibleChanged, [&](bool v) { if (!v) app.quit(); });
     // Being stopped is the same as closing the window: the app over there closes too.
     if (pipe2(stopPipe, O_CLOEXEC | O_NONBLOCK) != 0) return fail("no pipe");

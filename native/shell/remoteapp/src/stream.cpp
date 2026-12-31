@@ -245,6 +245,17 @@ void Stream::mousePosition(double x, double y, double w, double h) {
     { QMutexLocker l(&m_lock); s = m_c.size; }
     LiSendMousePositionEvent(short(std::lround(x * s.width() / w)), short(std::lround(y * s.height() / h)), short(s.width()), short(s.height()));
 }
+void Stream::mouseMotion(double dx, double dy, double w, double h) {
+    if (!m_live || w < 1 || h < 1) return;
+    QSize s;
+    { QMutexLocker l(&m_lock); s = m_c.size; }
+    m_restX += dx * s.width() / w;
+    m_restY += dy * s.height() / h;
+    const int ix = int(m_restX), iy = int(m_restY);
+    m_restX -= ix;
+    m_restY -= iy;
+    if (ix || iy) LiSendMouseMoveEvent(short(ix), short(iy));
+}
 void Stream::mouseButton(int b, bool down) { if (m_live) LiSendMouseButtonEvent(down ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE, b); }
 void Stream::wheel(int v, int h) { if (!m_live) return; if (v) LiSendHighResScrollEvent(short(v)); if (h) LiSendHighResHScrollEvent(short(h)); }
 void Stream::key(int vk, bool down, char mods) { if (m_live) LiSendKeyboardEvent(short(0x8000 | vk), down ? KEY_ACTION_DOWN : KEY_ACTION_UP, mods); }

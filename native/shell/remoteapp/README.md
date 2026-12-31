@@ -11,8 +11,8 @@ PIN: both sides know the other's certificate beforehand, and only that certifica
 | `client.pem`, `client.key` | this device's certificate and key, made at the first start (`--make-key` prints the certificate). The key never leaves the device. |
 | `host-<machine>.pem` | certificate of the computer |
 | `hosts.json` | `{"<machine>": {"address": "...", "port": 30989, "kbps": 20000}}` |
-| `apps.json` | `[{"id", "title", "icon", "machine", "pointer": "trackpad" or "touch"}]` |
-| `state.ini` | touch or trackpad, remembered per app |
+| `apps.json` | `[{"id", "title", "icon", "machine", "pointer": "trackpad" or "touch", "landscape": true or false}]` |
+| `state.ini` | touch or trackpad and turned or not, remembered per app |
 
 Touch: tap = click, hold = right click, drag = drag, two fingers = scroll, pinch = Ctrl and wheel.
 Trackpad: the whole window moves the pointer, tap = click, two-finger tap = right click, three = middle,

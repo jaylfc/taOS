@@ -151,6 +151,8 @@ void VideoItem::touchEvent(QTouchEvent *e) {
     m_g.tick(t);
     for (const auto &p : e->points()) {
         const QPointF q = p.position();
+        m_lastFinger = t;
+        m_fingerAt = q;
         switch (p.state()) {
         case QEventPoint::Pressed: m_g.down(p.id(), q.x(), q.y(), t); emit touched(); break;
         case QEventPoint::Updated: m_g.move(p.id(), q.x(), q.y(), t); break;
@@ -169,19 +171,28 @@ void VideoItem::setTrackpad(bool on) {
     emit trackpadChanged();
 }
 
-void VideoItem::setPointer(QPointF p) {
+void VideoItem::setPointer(QPointF p, bool tell) {
     m_pointer = {std::clamp(p.x(), 0.0, std::max(0.0, width() - 1)), std::clamp(p.y(), 0.0, std::max(0.0, height() - 1))};
     emit pointerChanged();
-    if (m_stream) m_stream->mousePosition(m_pointer.x(), m_pointer.y(), width(), height());
+    if (tell && m_stream) m_stream->mousePosition(m_pointer.x(), m_pointer.y(), width(), height());
 }
 
 void VideoItem::moveTo(double x, double y) { setPointer({x, y}); }
 // The pointer is ours: it moves at once, the host is told where it is.
-void VideoItem::moveBy(int dx, int dy) { setPointer(m_pointer + QPointF(dx, dy)); }
+// While a button is held it gets plain motion instead: 3D programs hold the pointer still during
+// a drag and go on past the edge of the window. Afterwards the position is told again.
+void VideoItem::moveBy(int dx, int dy) {
+    if (m_held && m_stream) m_stream->mouseMotion(dx, dy, width(), height());
+    setPointer(m_pointer + QPointF(dx, dy), !m_held);
+}
 
 void VideoItem::button(gestures::Button b, bool down) {
     if (m_stream) m_stream->mouseButton(b == gestures::Button::Left ? 1 : b == gestures::Button::Middle ? 2 : 3, down);
-    if (!down) usedSticky();
+    m_held = std::max(0, m_held + (down ? 1 : -1));
+    if (!down) {
+        if (!m_held && trackpad()) setPointer(m_pointer);
+        usedSticky();
+    }
 }
 void VideoItem::wheel(int v, int h) { if (m_stream) m_stream->wheel(v, h); }
 void VideoItem::ctrl(bool down) {
@@ -203,7 +214,13 @@ static int mouseNumber(Qt::MouseButton b) { return b == Qt::LeftButton ? 1 : b =
 void VideoItem::mousePressEvent(QMouseEvent *e) { setPointer(e->position()); if (m_stream && mouseNumber(e->button())) m_stream->mouseButton(mouseNumber(e->button()), true); }
 void VideoItem::mouseMoveEvent(QMouseEvent *e) { setPointer(e->position()); }
 void VideoItem::mouseReleaseEvent(QMouseEvent *e) { if (m_stream && mouseNumber(e->button())) m_stream->mouseButton(mouseNumber(e->button()), false); usedSticky(); }
-void VideoItem::hoverMoveEvent(QHoverEvent *e) { setPointer(e->position()); }
+// After a touch Qt makes up a hover where the finger was. That is no mouse, and in trackpad
+// mode the pointer would jump there.
+void VideoItem::hoverMoveEvent(QHoverEvent *e) {
+    if (m_lastFinger >= 0 && (m_clock.elapsed() - m_lastFinger < 700 || e->position() == m_fingerAt)) return;
+    m_lastFinger = -1;
+    setPointer(e->position());
+}
 void VideoItem::wheelEvent(QWheelEvent *e) { if (m_stream) m_stream->wheel(e->angleDelta().y(), e->angleDelta().x()); }
 
 // --- keys -------------------------------------------------------------------

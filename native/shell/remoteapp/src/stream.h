@@ -30,16 +30,18 @@ public:
     ~Stream() override;
 
     void resize(QSize pixels, double scale);  // a new picture size: stop and join again with it
-    void retry();
+    Q_SLOT void retry();
     void finish();                    // the window is closed: ask the app to close
     static QString startQuery(const StreamConfig &c, const QByteArray &key, quint32 keyId, bool withExtras);
     static int pauseMs(int attempt);  // 250 ms, doubling, never over 5 s
 
-    void mousePosition(double x, double y, double w, double h);
-    void mouseButton(int b, bool down);
-    void wheel(int v, int h);
-    void key(int vk, bool down, char mods);
-    void text(const QString &s);
+    // virtual for the tests
+    virtual void mousePosition(double x, double y, double w, double h);
+    virtual void mouseMotion(double dx, double dy, double w, double h);
+    virtual void mouseButton(int b, bool down);
+    virtual void wheel(int v, int h);
+    virtual void key(int vk, bool down, char mods);
+    virtual void text(const QString &s);
     QString decoderName() const { return QString::fromStdString(m_decoder.name()); }
     int received() const { return m_received; }
 
@@ -67,4 +69,5 @@ private:
     bool m_terminated = false, m_resize = false, m_retry = false, m_starting = false;
     int m_endCode = 0;
     std::atomic<int> m_received{0};
+    double m_restX = 0, m_restY = 0;
 };
