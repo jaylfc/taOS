@@ -20,6 +20,7 @@ FocusScope {
     property bool canRetry: true
     property Item question: null
     readonly property Item inSight: typedIn(Window.activeFocusItem) || question
+    readonly property bool phone: TaosStyle.phoneRoom(Window.width)
     readonly property int gutter: sv.availableWidth < 460 ? 16 : 24
     readonly property int contentWidth: col.width
     default property alias content: col.data
@@ -52,7 +53,7 @@ FocusScope {
     }
     function keepInSight() {
         const fl = sv.contentItem
-        if (!inSight || !inSight.visible || fl.dragging) return
+        if (!inSight || !inSight.visible || fl.moving) return
         const room = 24, top = inSight.mapToItem(col, 0, 0).y, bottom = top + inSight.height
         let y = Math.max(fl.contentY, bottom + room - fl.height)
         if (top - room < y) y = top - room
@@ -65,6 +66,8 @@ FocusScope {
         target: sv.contentItem   // the visible part (its height follows the window) and what is in it
         function onHeightChanged() { page.keepInSight() }
         function onContentHeightChanged() { page.keepInSight() }
+        // On a phone a field in use means the keyboard is open. Elsewhere a page stays where the wheel left it.
+        function onMovementEnded() { if (page.phone) page.keepInSight() }
     }
     Connections {
         target: Settings.nav
@@ -76,8 +79,8 @@ FocusScope {
 
     C.ScrollView {
         id: sv
-        C.ScrollBar.vertical.interactive: TaosStyle.phoneRoom(Window.width) ? false : undefined
-        C.ScrollBar.horizontal.interactive: TaosStyle.phoneRoom(Window.width) ? false : undefined
+        C.ScrollBar.vertical.interactive: page.phone ? false : undefined
+        C.ScrollBar.horizontal.interactive: page.phone ? false : undefined
         anchors.fill: parent
         contentWidth: availableWidth
         visible: page.phase === "ready"

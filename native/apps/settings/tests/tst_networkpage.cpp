@@ -4,6 +4,8 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickWindow>
+#include <QElapsedTimer>
+#include <QPointingDevice>
 
 #include "apphost.h"
 #include "fakebluez.h"
@@ -73,6 +75,9 @@ private Q_SLOTS:
         m_session = std::make_unique<Taos::Session>(Taos::ClientOptions());
         m_context = std::make_unique<Taos::AppContext>(m_session.get(), u"my.taos.settings"_s);
         m_context->setStyle(m_rig->ctx->style());
+        // The rows of phone_widths() run as an app started on the phone; each engine asks this once.
+        const QByteArray row = QTest::currentDataTag();
+        qputenv("TAOS_PHONE_CHROME", row == "540" || row == "393" ? "1" : "0");
         m_engine = std::make_unique<QQmlEngine>();
         m_context->setEngine(m_engine.get());
         qmlRegisterSingletonInstance("Taos.Settings", 1, 0, "Settings", m_rig->ctx);
@@ -309,6 +314,221 @@ private Q_SLOTS:
         QTest::qWait(300);
         QCOMPARE(fl->property("contentY").toDouble(), before);
     }
+    // A real finger drag through touch events (not by setting contentY).
+    void dragBy(QQuickItem *fl, int dy, int steps = 24)
+    {
+        const QPoint from = fl->mapToScene(QPointF(fl->width() / 2, fl->height() * 0.6)).toPoint();
+        QPointingDevice *finger = QTest::createTouchDevice();
+        QTest::touchEvent(m_win, finger).press(0, from, m_win);
+        QTest::qWait(40);
+        const int sign = dy > 0 ? 1 : -1;
+        QTest::touchEvent(m_win, finger).move(0, from + QPoint(0, sign * 30), m_win);
+        QTest::qWait(30);
+        for (int i = 1; i <= steps; ++i) {
+            const int y = sign * 30 + int((dy - sign * 30) * i / double(steps));
+            QTest::touchEvent(m_win, finger).move(0, from + QPoint(0, y), m_win);
+            QTest::qWait(16);
+        }
+        QTest::touchEvent(m_win, finger).release(0, from + QPoint(0, dy), m_win);
+        QTest::qWait(120);
+        delete finger;
+    }
+
+    void a_focused_field_comes_back_after_a_drag_data() { phone_widths(); }
+    void a_focused_field_comes_back_after_a_drag()
+    {
+        QFETCH(int, width);
+        QQuickItem *fl = phonePage(width, true);
+        QVERIFY(fl);
+        QQuickItem *f = ask();
+        QVERIFY(f);
+        f->forceActiveFocus();
+        m_win->resize(width, 788);
+        QTRY_VERIFY(inWindow(f));
+        const double before = fl->property("contentY").toDouble();
+        dragBy(fl, 260); // drag down: scrolls content up and pushes the field under the keyboard
+        QVERIFY2(fl->property("contentY").toDouble() < before - 20,
+                 qPrintable(u"drag did not move: before=%1 after=%2"_s.arg(before).arg(fl->property("contentY").toDouble())));
+        QVERIFY(f->hasActiveFocus());
+        QTRY_VERIFY2(inWindow(f), qPrintable(u"y=%1 winH=%2"_s.arg(f->mapToScene(QPointF(0, 0)).y()).arg(m_win->height())));
+        QVERIFY(f->hasActiveFocus());
+    }
+
+    void a_field_already_in_sight_does_not_move_on_release_data() { phone_widths(); }
+    void a_field_already_in_sight_does_not_move_on_release()
+    {
+        QFETCH(int, width);
+        QQuickItem *fl = phonePage(width, false);
+        QVERIFY(fl);
+        QMetaObject::invokeMethod(m_rig->ctx->property("wifi").value<QObject *>(), "connectTo", Q_ARG(QString, u"Net 0"_s));
+        QVERIFY(waitFor([&] { return pass() != nullptr; }, 5000));
+        pass()->forceActiveFocus();
+        m_win->resize(width, 788);
+        QTest::qWait(200);
+        QVERIFY(inWindow(pass()));
+        // small drag; the field stays in sight throughout
+        const QPoint from = fl->mapToScene(QPointF(fl->width() / 2, fl->height() * 0.6)).toPoint();
+        QPointingDevice *finger = QTest::createTouchDevice();
+        QTest::touchEvent(m_win, finger).press(0, from, m_win);
+        QTest::qWait(40);
+        QTest::touchEvent(m_win, finger).move(0, from + QPoint(0, 30), m_win);
+        QTest::qWait(30);
+        QTest::touchEvent(m_win, finger).move(0, from + QPoint(0, 20), m_win);
+        QTest::qWait(30);
+        QVERIFY(inWindow(pass()));
+        QTest::touchEvent(m_win, finger).release(0, from + QPoint(0, 20), m_win);
+        QVERIFY(waitFor([&] { return !fl->property("moving").toBool(); }, 3000));
+        const double settled = fl->property("contentY").toDouble();
+        QTest::qWait(350);
+        QCOMPARE(fl->property("contentY").toDouble(), settled); // no corrective move after release
+        QVERIFY(inWindow(pass()));
+        delete finger;
+    }
+
+    void nothing_moves_while_the_finger_is_down_data() { phone_widths(); }
+    void nothing_moves_while_the_finger_is_down()
+    {
+        QFETCH(int, width);
+        QQuickItem *fl = phonePage(width, true);
+        QVERIFY(fl);
+        QQuickItem *f = ask();
+        QVERIFY(f);
+        f->forceActiveFocus();
+        m_win->resize(width, 788);
+        QTRY_VERIFY(inWindow(f));
+        const double before = fl->property("contentY").toDouble();
+        const QPoint from = fl->mapToScene(QPointF(fl->width() / 2, fl->height() * 0.6)).toPoint();
+        QPointingDevice *finger = QTest::createTouchDevice();
+        QTest::touchEvent(m_win, finger).press(0, from, m_win);
+        QTest::qWait(40);
+        QTest::touchEvent(m_win, finger).move(0, from + QPoint(0, 30), m_win);
+        QTest::qWait(30);
+        for (int i = 1; i <= 10; ++i) {
+            QTest::touchEvent(m_win, finger).move(0, from + QPoint(0, 30 + int((220) * i / 10.0)), m_win);
+            QTest::qWait(16);
+        }
+        const double held = fl->property("contentY").toDouble();
+        QVERIFY2(held < before - 20,
+                 qPrintable(u"drag did not move while finger down: before=%1 held=%2"_s.arg(before).arg(held)));
+        QTest::qWait(250); // finger still down: nothing moves by itself
+        QCOMPARE(fl->property("contentY").toDouble(), held);
+        QTest::touchEvent(m_win, finger).release(0, from + QPoint(0, 250), m_win);
+        QTest::qWait(80);
+        delete finger;
+    }
+
+    void dragging_without_a_focused_field_works_as_before_data() { phone_widths(); }
+    void dragging_without_a_focused_field_works_as_before()
+    {
+        QFETCH(int, width);
+        QQuickItem *fl = phonePage(width, false);
+        QVERIFY(fl);
+        m_win->resize(width, 1104);
+        QTest::qWait(100);
+        const double before = fl->property("contentY").toDouble();
+        dragBy(fl, -180);
+        QTRY_VERIFY2(fl->property("contentY").toDouble() > before + 20,
+                     qPrintable(u"drag did not move: before=%1 after=%2"_s.arg(before).arg(fl->property("contentY").toDouble())));
+        const double after = fl->property("contentY").toDouble();
+        QTest::qWait(350);
+        QVERIFY2(std::abs(fl->property("contentY").toDouble() - after) < 20,
+                 qPrintable(u"snapped back: %1 -> %2"_s.arg(after).arg(fl->property("contentY").toDouble())));
+    }
+
+    void a_wide_window_leaves_the_page_where_it_was_put()
+    {
+        QQuickItem *fl = phonePage(1000, true);
+        QVERIFY(fl);
+        QQuickItem *f = ask();
+        QVERIFY(f);
+        f->forceActiveFocus();
+        m_win->resize(1000, 600);
+        QTRY_VERIFY(inWindow(f));
+        dragBy(fl, 240);
+        QVERIFY(waitFor([&] { return !fl->property("moving").toBool(); }, 3000));
+        QTest::qWait(300);
+        QVERIFY2(!inWindow(f), "the page jumped back to the field");
+        QVERIFY(f->hasActiveFocus());
+    }
+
+    void a_pairing_question_comes_back_after_a_drag_data() { phone_widths(); }
+    void a_pairing_question_comes_back_after_a_drag()
+    {
+        QFETCH(int, width);
+        QDBusConnection conn = m_bus.connect(u"bzdrag%1"_s.arg(m_n));
+        FakeBluez bz(conn);
+        bz.addDevice("01", "Headphones", false, false);
+        const QString device = HCI + u"/dev_01"_s;
+        QVERIFY(conn.registerService(BZ));
+        QQuickItem *fl = phonePage(width, false);
+        QVERIFY(fl);
+        QObject *bt = m_rig->ctx->property("bluetooth").value<QObject *>();
+        QVERIFY(bt);
+        QVERIFY(waitFor([&] { return bt->property("powered").toBool(); }, 5000));
+        QVERIFY(waitFor([&] {
+            if (bt->property("requestKind").toInt() == 0)
+                QMetaObject::invokeMethod(bt, "pair", Q_ARG(QString, device));
+            return bt->property("requestKind").toInt() != 0;
+        }, 5000));
+        const auto yes = [](QQuickItem *i) { return i->isVisible() && i->property("text").toString() == u"Pair"_s
+                                                    && i->property("variant").toString() == u"primary"_s; };
+        QTRY_VERIFY(item(yes) && inWindow(item(yes)));
+        const double before = fl->property("contentY").toDouble();
+        dragBy(fl, 180);
+        QVERIFY2(fl->property("contentY").toDouble() < before - 10,
+                 qPrintable(u"drag did not move: before=%1 after=%2"_s.arg(before).arg(fl->property("contentY").toDouble())));
+        QTRY_VERIFY2(item(yes) && inWindow(item(yes)), qPrintable(u"kind %1, y %2, contentY %3 of %4, height %5"_s
+            .arg(bt->property("requestKind").toInt()).arg(item(yes) ? item(yes)->mapToScene(QPointF(0, 0)).y() : -1)
+            .arg(fl->property("contentY").toDouble()).arg(fl->property("contentHeight").toDouble()).arg(fl->height())));
+        conn.unregisterService(BZ);
+    }
+
+    void the_page_moves_once_at_most_after_a_drag_data() { phone_widths(); }
+    void the_page_moves_once_at_most_after_a_drag()
+    {
+        QFETCH(int, width);
+        QQuickItem *fl = phonePage(width, true);
+        QVERIFY(fl);
+        QQuickItem *f = ask();
+        QVERIFY(f);
+        f->forceActiveFocus();
+        m_win->resize(width, 788);
+        QTRY_VERIFY(inWindow(f));
+        const double before = fl->property("contentY").toDouble();
+        const QPoint from = fl->mapToScene(QPointF(fl->width() / 2, fl->height() * 0.6)).toPoint();
+        QPointingDevice *finger = QTest::createTouchDevice();
+        QTest::touchEvent(m_win, finger).press(0, from, m_win);
+        QTest::qWait(40);
+        QTest::touchEvent(m_win, finger).move(0, from + QPoint(0, 30), m_win);
+        QTest::qWait(30);
+        for (int i = 1; i <= 24; ++i) {
+            QTest::touchEvent(m_win, finger).move(0, from + QPoint(0, 30 + int((260 - 30) * i / 24.0)), m_win);
+            QTest::qWait(16);
+        }
+        const double atRelease = fl->property("contentY").toDouble();
+        QVERIFY2(atRelease < before - 20,
+                 qPrintable(u"drag did not move: before=%1 after=%2"_s.arg(before).arg(atRelease)));
+        QTest::touchEvent(m_win, finger).release(0, from + QPoint(0, 260), m_win);
+        // let the flick settle, then count any extra moves (a loop would keep moving)
+        QVERIFY(waitFor([&] { return !fl->property("moving").toBool(); }, 3000));
+        const double settled = fl->property("contentY").toDouble();
+        int moves = 0;
+        double prev = settled;
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < 800) {
+            QTest::qWait(30);
+            const double y = fl->property("contentY").toDouble();
+            if (std::abs(y - prev) > 1.0) {
+                moves++;
+                prev = y;
+            }
+        }
+        delete finger;
+        QVERIFY2(moves <= 1, qPrintable(u"moved %1 times after settling"_s.arg(moves)));
+        QVERIFY(inWindow(f));
+    }
+
     void a_pairing_question_comes_into_sight_data() { phone_widths(); }
     void a_pairing_question_comes_into_sight()
     {
