@@ -68,6 +68,7 @@ while read -r soname path; do
         libzim) wanted="$wanted
 $info" ;;   # GPL: its source ships beside the bundle
         icu) ;;           # Unicode licence: the licence text is enough
+        libyaml) ;;       # MIT: the licence text is enough
         *) die "no source decision for ${info%% *} (from $pkg): check its licence and add it here" ;;
     esac
     sources="$sources

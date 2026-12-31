@@ -39,9 +39,10 @@ the runner has does not count. Run it on any bundle: `python3 native/ci/check-bu
 
 When you link a new library:
 
-1. If Debian 13 has a package with that soname, add a line to `runtime-libs.list` AND the package to `Depends` of
-   `distro/packages/taos-desktop-session` (raise the package version). A test keeps the two in step.
-2. Otherwise pass it to `bundle-distro-libs.sh` in the workflow, which copies it with its licence texts and source
+1. Carry it. Requiring a new Debian package instead stops updates: with nobody signed in, the updater starts every
+   program of the new version BEFORE it installs the new session package, so on a desktop without that library the
+   update is refused. `test_no_new_package_is_required` holds the list as it is.
+2. Pass it to `bundle-distro-libs.sh` in the workflow, which copies it with its licence texts and source
    versions into `/opt/taos/apps/lib` and `/opt/taos/apps/licenses`, and check its licence in `native/THIRD-PARTY.md`.
 
 Libraries opened by name at run time (dlopen) are not visible to the check: list them by hand.

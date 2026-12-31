@@ -118,6 +118,26 @@ def test_installer_requires_every_listed_package():
     assert listed - required == set()
 
 
+# What the session package has required since before the updater learned to work with nobody signed in.
+REQUIRED = set("""libc6 libgcc-s1 libstdc++6 libbrotli1 libdbus-1-3 libegl1 libfontconfig1 libfreetype6 libgl1 libglx0
+    libopengl0 libglib2.0-0t64 libgssapi-krb5-2 liblzma5 libpulse0 libssl3t64 libuuid1 libwayland-client0
+    libwayland-cursor0 libwayland-egl1 libx11-6 libxapian30 libxkbcommon0 zlib1g libzstd1""".split())
+
+
+def test_no_new_package_is_required():
+    """An installed desktop starts the new programs before it installs the new session package: a library only that
+    package would bring refuses the update there. Carry it with bundle-distro-libs.sh instead."""
+    listed = {line.split("#")[0].split()[1] for line in LIST.read_text().splitlines() if line.split("#")[0].split()}
+    assert listed - REQUIRED == set()
+
+
+def test_the_bundle_job_carries_libyaml():
+    text = (REPO / ".github" / "workflows" / "native.yml").read_text()
+    call = text.split("sh native/ci/bundle-distro-libs.sh")[1].split("sh native/install-desktop.sh")[0]
+    assert "libyaml-0.so.2" in call
+    assert "libyaml)" in (NATIVE / "ci" / "bundle-distro-libs.sh").read_text()
+
+
 def test_bundle_job_checks_before_anything_is_published():
     text = (REPO / ".github" / "workflows" / "native.yml").read_text()
     bundle = text.split("\n  native-bundle:")[1].split("\n  native-bundle-publish:")[0]
