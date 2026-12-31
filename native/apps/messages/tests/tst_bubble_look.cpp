@@ -78,6 +78,23 @@ class TstBubbleLook : public QObject
         QTest::qWait(400);
     }
 
+    void loadWindow(bool phone)
+    {
+        if (phone)
+            qputenv("TAOS_PHONE_CHROME", "1");
+        else
+            qunsetenv("TAOS_PHONE_CHROME");
+        m_win = m_host->load(u"qrc:/my.taos.messages/Main.qml"_s);
+        QVERIFY(m_win);
+        if (phone)
+            touch::toPhone(m_win);
+        m_engine = m_win->findChild<ChatEngine *>(u"engine"_s);
+        QVERIFY(m_engine);
+        QVERIFY(waitFor([&] { return m_engine->channelsLoaded() && m_engine->live(); }));
+        m_view = findItem(m_win->contentItem(), [](QQuickItem *i) { return i->objectName() == u"transcript"_s; });
+        QVERIFY(m_view);
+    }
+
 private Q_SLOTS:
     void initTestCase()
     {
@@ -85,13 +102,7 @@ private Q_SLOTS:
         QVERIFY2(m_fake->ok(), "fake chat controller did not start");
         m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.messages"_s);
         QVERIFY(m_host->waitSignedIn());
-        m_win = m_host->load(u"qrc:/my.taos.messages/Main.qml"_s);
-        QVERIFY(m_win);
-        m_engine = m_win->findChild<ChatEngine *>(u"engine"_s);
-        QVERIFY(m_engine);
-        QVERIFY(waitFor([&] { return m_engine->channelsLoaded() && m_engine->live(); }));
-        m_view = findItem(m_win->contentItem(), [](QQuickItem *i) { return i->objectName() == u"transcript"_s; });
-        QVERIFY(m_view);
+        loadWindow(false);
     }
     void cleanupTestCase()
     {
@@ -178,30 +189,13 @@ private Q_SLOTS:
     }
     void at_290_on_a_phone()
     {
-        // PhoneChrome is read once per QML engine, so open a fresh phone AppHost with TAOS_PHONE_CHROME=1
-        // and dress the window with touch::toPhone().
-        qputenv("TAOS_PHONE_CHROME", "1");
-        auto restoreEnv = qScopeGuard([] { qunsetenv("TAOS_PHONE_CHROME"); });
-        AppHost phoneHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.messages"_s);
-        QVERIFY(phoneHost.waitSignedIn());
-        QQuickWindow *phoneWin = phoneHost.load(u"qrc:/my.taos.messages/Main.qml"_s);
-        QVERIFY(phoneWin);
-        touch::toPhone(phoneWin);
-        auto *phoneEngine = phoneWin->findChild<ChatEngine *>(u"engine"_s);
-        QVERIFY(phoneEngine);
-        QVERIFY(waitFor([&] { return phoneEngine->channelsLoaded() && phoneEngine->live(); }));
-        phoneEngine->openChannel(u"ch-alpha"_s);
-        QVERIFY(waitFor([&] { return !phoneEngine->messagesLoading() && phoneEngine->messageModel()->count() > 0; }));
-        QTest::qWait(400);
-        QQuickItem *phoneView = findItem(phoneWin->contentItem(), [](QQuickItem *i) { return i->objectName() == u"transcript"_s; });
-        QVERIFY(phoneView && phoneView->isVisible());
-        const auto *content = phoneView->property("contentItem").value<QQuickItem *>();
-        QVERIFY(content);
+        auto restoreDesktop = qScopeGuard([this] { loadWindow(false); });
+        loadWindow(true);
+        openChannel(u"ch-alpha"_s);
+        QVERIFY(m_view->isVisible());
         QQuickItem *full = nullptr;
         qreal widest = 0;
-        for (QQuickItem *r : content->childItems()) {
-            if (r->objectName() != u"messageRow"_s || !r->isVisible())
-                continue;
+        for (QQuickItem *r : rows()) {
             QVERIFY2(r->property("phone").toBool(), "row must be in phone mode under touch::toPhone");
             QQuickItem *b = bubbleOf(r);
             if (!b || r->property("own").toBool())

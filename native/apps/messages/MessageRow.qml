@@ -34,14 +34,6 @@ Item {
 
     HoverHandler { id: hover }
 
-    // Copy on phone via long press on the whole row so the bubble is not a narrow touch target.
-    TapHandler {
-        enabled: root.phone && !root.deleted && root.model.content !== ""
-        acceptedDevices: PointerDevice.TouchScreen
-        longPressThreshold: 0.5
-        onLongPressed: root.engine.copyText(root.model.content)
-    }
-
     Accessible.role: Accessible.ListItem
     Accessible.name: model.authorName
         + (model.authorType === "agent" ? qsTr(", agent") : "")
@@ -108,6 +100,21 @@ Item {
         Item {
             width: parent.width
             height: Math.max(root.phone ? Look.minHit : 0, rowBody.implicitHeight + (model.groupStart ? 14 : 4))
+
+            // Copy on phone via long press: full row height (>= Look.minHit) over the bubble column
+            // so the bubble keeps its natural height and empty middle space stays free for jumpToLatest.
+            Item {
+                x: rowBody.x + bubble.x
+                y: 0
+                width: bubble.width
+                height: parent.height
+                TapHandler {
+                    enabled: root.phone && !root.deleted && root.model.content !== ""
+                    acceptedDevices: PointerDevice.TouchScreen
+                    longPressThreshold: 0.5
+                    onLongPressed: root.engine.copyText(root.model.content)
+                }
+            }
 
             // Avatar for last message of an other's run (desktop only), foot level with bubble foot.
             // Loaded only when shown so hidden rows never instantiate an avatar glyph.
