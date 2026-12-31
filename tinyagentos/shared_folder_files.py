@@ -11,6 +11,7 @@ import errno
 import os
 import secrets
 import stat
+from functools import partial
 from pathlib import Path
 
 from python_multipart.multipart import MultipartParser, parse_options_header
@@ -58,6 +59,7 @@ def open_dir(root: Path, parts: list[str], *, create: bool = False) -> int:
             if create:
                 try:
                     os.mkdir(part, dir_fd=fd)
+                    _sync_folder(fd)
                 except FileExistsError:
                     pass
             below = os.open(part, _DIR_FLAGS | os.O_NOFOLLOW, dir_fd=fd)
@@ -137,9 +139,33 @@ def _place(folder: int, temp: str, name: str, overwrite: bool) -> None:
     except OSError as exc:
         if exc.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS):
             raise
-        # A drive without hard links: claim the name first, then move onto it.
+        # A drive without hard links: claim the name first, then move onto it. Only there the name can be
+        # seen empty for a moment.
         os.close(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, dir_fd=folder))
-        os.replace(temp, name, src_dir_fd=folder, dst_dir_fd=folder)  # atomic-io-exempt: open folder, not a path; both synced
+        try:
+            os.replace(temp, name, src_dir_fd=folder, dst_dir_fd=folder)  # atomic-io-exempt: open folder, not a path; both synced
+        except BaseException:
+            os.unlink(name, dir_fd=folder)
+            raise
+
+
+async def _in_thread(work, *args, undo=None):
+    """``asyncio.to_thread`` that a cancelled caller waits for: the thread uses descriptors the caller closes.
+
+    *undo* gets the result nobody will take any more.
+    """
+    job = asyncio.ensure_future(asyncio.to_thread(work, *args))
+    try:
+        return await asyncio.shield(job)
+    except asyncio.CancelledError:
+        while not job.done():
+            try:
+                await asyncio.wait({job})
+            except asyncio.CancelledError:
+                continue
+        if not job.cancelled() and job.exception() is None and undo is not None:
+            undo(job.result())
+        raise
 
 
 class _FilePart:
@@ -203,7 +229,7 @@ async def receive_upload(request, root: Path, parts: list[str], *,
     if not boundary:
         raise UploadRefused(400, "a multipart upload with a 'file' field is needed")
     limit = upload_limit()
-    folder = await asyncio.to_thread(open_dir, root, parts, create=True)
+    folder = await _in_thread(partial(open_dir, root, parts, create=True), undo=os.close)
     temp = TEMP_PREFIX + secrets.token_hex(16)
     out = None
     try:
@@ -223,7 +249,7 @@ async def receive_upload(request, root: Path, parts: list[str], *,
                 raise UploadRefused(413, f"the file is larger than {limit} bytes")
             if part.chunks:
                 data, part.chunks = b"".join(part.chunks), []
-                await asyncio.to_thread(_write_all, out, data)
+                await _in_thread(_write_all, out, data)
         if not part.complete or part.filename is None:
             raise UploadRefused(400, "a multipart upload with a 'file' field is needed")
         try:
@@ -232,12 +258,12 @@ async def receive_upload(request, root: Path, parts: list[str], *,
             raise UploadRefused(400, "Invalid file name") from None
         if split_path(name) != [name]:
             raise UploadRefused(400, "Invalid file name")
-        await asyncio.to_thread(os.fsync, out)
+        await _in_thread(os.fsync, out)
         try:
-            await asyncio.to_thread(_place, folder, temp, name, overwrite)
+            await _in_thread(_place, folder, temp, name, overwrite)
         except (FileExistsError, IsADirectoryError):
             raise UploadRefused(409, f"'{name}' already exists") from None
-        await asyncio.to_thread(_sync_folder, folder)
+        await _in_thread(_sync_folder, folder)
         return name, size
     except OSError as exc:
         if exc.errno in (errno.ENOSPC, errno.EDQUOT):

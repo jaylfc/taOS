@@ -42,10 +42,29 @@ class TestSharedFolderManager:
         fid = await folder_mgr.create_folder("temp")
         (folder_mgr.storage_dir / "temp" / "kept.txt").write_text("kept")
         assert await folder_mgr.delete_folder(fid) is True
-        assert not (folder_mgr.storage_dir / "temp").exists()
         assert (await folder_mgr.get(fid))["binned_at"] is not None
+        # the files do not move, so nothing can go wrong with them on the way
+        assert (folder_mgr.storage_dir / "temp" / "kept.txt").read_text() == "kept"
+        other = await folder_mgr.create_folder("temp")
+        assert (await folder_mgr.get(other))["disk_dir"] != "temp"
+        await folder_mgr.rename(other, "another")
+        assert await folder_mgr.delete_folder(fid) is False
         assert await folder_mgr.restore(fid) == "temp"
         assert (folder_mgr.storage_dir / "temp" / "kept.txt").read_text() == "kept"
+
+    async def test_a_folder_on_a_drive_that_is_away_stops_nothing(self, folder_mgr, tmp_path):
+        fid = await folder_mgr.create_folder("far")
+        disk = folder_mgr.storage_dir / "far"
+        disk.rmdir()
+        disk.symlink_to(tmp_path / "drive")
+        await folder_mgr._post_init()  # the start
+        assert await folder_mgr.delete_folder(fid) is True
+        assert await folder_mgr.restore(fid) == "far"
+        assert disk.is_symlink()
+        other = await folder_mgr.create_folder("near")
+        await folder_mgr.rename(fid, "away")
+        assert (await folder_mgr.get(await folder_mgr.create_folder("far")))["disk_dir"] != "far"
+        assert (await folder_mgr.get(other))["disk_dir"] == "near"
 
     async def test_delete_nonexistent_folder(self, folder_mgr):
         deleted = await folder_mgr.delete_folder(999)

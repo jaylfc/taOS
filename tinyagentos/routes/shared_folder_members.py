@@ -61,7 +61,7 @@ async def set_folder_member(request: Request, folder_id: int, body: MemberReques
         found = await mgr.directory.agent_id_for(ref)
         # an agent that is a member already may be changed by any owner
         if ((found is None or await mgr.member_row(folder_id, kind, found) is None)
-                and not await may_add_agent(request, member, ref)):
+                and not await may_add_agent(request, member, ref, found)):
             return _bad("forbidden", 403)
     else:
         return _bad("member_type is 'person' or 'agent'")
@@ -100,6 +100,10 @@ async def remove_agent_by_name(request: Request, folder_id: int, agent_name: str
     if not await mgr.allows(member, folder_id, "manage"):
         return not_found()
     agent_id = await mgr.directory.agent_id_for(agent_name)
+    if agent_id is None:  # an agent that is stopped or gone can still be taken out
+        members = {m["member_id"] for m in await mgr.members(folder_id) if m["member_type"] == "agent"}
+        same = members & await mgr.directory.agents_named(agent_name)
+        agent_id = same.pop() if len(same) == 1 else None
     removed = bool(agent_id) and await mgr.remove_member(folder_id, "agent", agent_id)
     removed = await mgr.remove_member(folder_id, "unknown", agent_name) or removed
     return {"status": "revoked"} if removed else not_found()

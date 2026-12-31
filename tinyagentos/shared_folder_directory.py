@@ -133,6 +133,15 @@ class SharedFolderDirectory:
             return None
         return record["canonical_id"], record.get("origin") == "taos-deployed"
 
+    async def is_waiting_for_id(self, name: str) -> bool:
+        """Whether *name* means one agent configured here that has no registry id yet."""
+        return await self.agents_named(name) == {"?configured"}
+
+    def configured_agent_id(self, name: str) -> str | None:
+        """The registry id of the agent configured here as *name*, never read as an id or a handle."""
+        ids = {a.get("registry_canonical_id") for a in self._state.config.agents if a.get("name") == name}
+        return next(iter(ids)) if len(ids) == 1 else None
+
     async def agent_id_for(self, ref: str) -> str | None:
         """A present agent's registry id for its id, configured name or handle."""
         if await self.agent_is_live(ref):

@@ -133,3 +133,35 @@ async def test_a_name_nobody_had_is_not_given_to_a_later_agent(tmp_data_dir):
             assert await names(newcomer) == []
         async with session(app, add_person(app, "later")) as person:
             assert await names(person) == []
+
+
+@pytest.mark.asyncio
+async def test_a_grant_waits_for_an_agent_whose_identity_is_not_registered_yet(tmp_data_dir, monkeypatch):
+    ids = await _old_install(tmp_data_dir)
+    config = yaml.safe_load((tmp_data_dir / "config.yaml").read_text())
+    (writer,) = [a for a in config["agents"] if a["name"] == "writer"]
+    del writer["registry_canonical_id"]
+    (tmp_data_dir / "config.yaml").write_text(yaml.dump(config))
+    old = AgentRegistryStore(tmp_data_dir / "agent_registry.db")
+    await old.init()
+    await old._db.execute("DELETE FROM agent_registry WHERE canonical_id = ?", (ids["writer"],))
+    await old._db.commit()
+    await old.close()
+    app = create_app(data_dir=tmp_data_dir)
+    real = app.state.agent_registry.register
+
+    async def refuse(*args, **kwargs):
+        raise RuntimeError("no registration at this start")
+
+    app.state.agent_registry.register = refuse
+    async with app.router.lifespan_context(app):
+        store = app.state.shared_folders
+        await store.bind()
+        assert "writer" not in [m["member_id"] for m in await store.members(1)]
+        app.state.agent_registry.register = real
+        record = await real(framework="openclaw", display_name="writer", handle="writer",
+                            user_id=app.state.auth.find_user("admin")["id"])
+        (entry,) = [a for a in app.state.config.agents if a["name"] == "writer"]
+        entry["registry_canonical_id"] = record["canonical_id"]
+        await store.bind()
+        assert (await store.member_row(1, "agent", record["canonical_id"]))["permission"] == "change"

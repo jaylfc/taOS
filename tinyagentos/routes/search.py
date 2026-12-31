@@ -112,7 +112,7 @@ async def _find_folders(request: Request, agent_names: list[str] | None) -> list
     if agent_names is None:
         found.update({f["id"]: f for f in await store.list_for(member, "manage")})
     for name in agent_names or []:
-        agent_id = await store.directory.agent_id_for(name)
+        agent_id = store.directory.configured_agent_id(name)
         if agent_id:
             for folder in await store.list_for(Member("agent", agent_id)):
                 found[folder["id"]] = folder

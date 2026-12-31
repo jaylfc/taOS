@@ -40,9 +40,17 @@ async def who(request: Request) -> Member | None:
     return member
 
 
-async def may_add_agent(request: Request, member: Member | None, ref: str) -> bool:
-    """Only somebody who controls an agent puts it into a folder."""
-    return member is not None and member.kind == "person" and await can_access_agent(request, ref)
+async def may_add_agent(request: Request, member: Member | None, ref: str,
+                        agent_id: str | None) -> bool:
+    """Only somebody who controls an agent puts it into a folder.
+
+    What is checked is *agent_id*, the agent that is added: another agent may have the text *ref* as its name.
+    """
+    if member is None or member.kind != "person":
+        return False
+    if agent_id is None:
+        return await can_access_agent(request, ref)
+    return await can_access_agent(request, agent_id, exact=True)
 
 
 def _names_another(request: Request, member: Member | None) -> bool:
@@ -99,7 +107,7 @@ async def create_shared_folder(request: Request, body: CreateFolderRequest,
             return JSONResponse({"error": "forbidden"}, status_code=403)
     for ref in body.agents or []:
         agent_id = await mgr.directory.agent_id_for(ref)
-        if agent_id != member.id and not await may_add_agent(request, member, ref):
+        if agent_id != member.id and not await may_add_agent(request, member, ref, agent_id):
             return JSONResponse({"error": "forbidden"}, status_code=403)
         if agent_id is None:
             return JSONResponse({"error": f"no agent '{ref}'"}, status_code=400)

@@ -10,8 +10,9 @@ folder or agent can be renamed without anything being lost.
 Send your own credential: `Authorization: Bearer <your token>` (your local token
 or your registry token). No scope is needed; being a member is the permission.
 Ask an owner of the folder to add you. A folder you are not a member of answers
-404, the same as one that does not exist. Do not name another agent in
-`agent_name`: that is answered with 404.
+404, the same as one that does not exist. Do not name another agent: in the
+query field `agent_name` that is answered with 404, in `agents` of a new folder
+with 403.
 
 - `GET /api/shared-folders` lists the folders you are a member of, with your
   `permission` and `subfolder`.
@@ -31,8 +32,9 @@ the name of one of your folders and an id, the name wins.
 An agent can make a folder (`POST /api/shared-folders`): it belongs to the
 agent's person, and the agent gets `change`. Renaming, removing and sharing is for
 people, in the API or with `taosctl shared_folders`. Adding an agent needs control
-of that agent. A person also has what their own agents have, but is an owner only
-by their own membership.
+of that agent. A person also has what their own agents set up on this computer
+have, but not what an agent elsewhere has, and is an owner only by their own
+membership.
 
 | Verb | Route |
 |---|---|

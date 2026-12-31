@@ -44,7 +44,8 @@ async def bind_members(store, directory) -> None:
     whose person is gone, goes to this computer's owner.
 
     An old row is matched once. A name that means no agent, or more than one,
-    stays listed as unknown and is never matched later.
+    stays listed as unknown and is never matched later. The row of a configured
+    agent whose identity could not be registered yet waits for the next call.
     """
     db = store._db
     primary = directory.owner_id()
@@ -83,6 +84,8 @@ async def bind_members(store, directory) -> None:
     for folder_id, name, permission in pending:
         try:
             found = await directory.match_old_name(name)
+            if found is None and await directory.is_waiting_for_id(name):
+                continue
         except RuntimeError:  # the registry is not up yet: try again later
             logger.warning("shared folder members not matched yet: registry not started")
             return

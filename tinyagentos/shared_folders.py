@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import secrets
 import sqlite3
 import time
@@ -11,7 +12,6 @@ from tinyagentos.shared_folder_directory import Member, SharedFolderDirectory
 from tinyagentos.shared_folder_files import split_path
 from tinyagentos.shared_folder_members import FolderMembers
 from tinyagentos.shared_folder_upgrade import bind_members, upgrade_schema
-from tinyagentos.workspace_trash import get_trash_dir, list_trash_items, move_to_trash, restore_trash_item
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +44,6 @@ CREATE TABLE IF NOT EXISTS folder_members (
 );
 """
 
-_TRASH_SCOPE = "shared-folders"
 _FIELDS = "id, name, description, owner_type, owner_name, disk_dir, binned_name, binned_at"
 
 
@@ -69,8 +68,7 @@ class SharedFolderManager(FolderMembers, BaseStore):
         await upgrade_schema(self._db, self._safe_label)
         self.storage_dir.mkdir(parents=True, exist_ok=True)
         for folder in await self._rows("binned_at IS NULL"):
-            if not self.folder_path(folder).exists():
-                self.folder_path(folder).mkdir()
+            self._make_missing(folder)
 
     def attach(self, state) -> None:
         """Read people and agents from the running app's *state*."""
@@ -127,6 +125,11 @@ class SharedFolderManager(FolderMembers, BaseStore):
     def folder_path(self, folder: dict) -> Path:
         """The folder on disk, found through its row and never through its name."""
         return self.storage_dir / folder["disk_dir"]
+
+    def _make_missing(self, folder: dict) -> None:
+        """A link whose drive is away is not missing: the folder works again when the drive is back."""
+        if not os.path.lexists(self.folder_path(folder)):
+            self.folder_path(folder).mkdir()
 
     async def allows(self, member: Member | None, folder_id: int, action: str,
                      path: str = "") -> bool:
@@ -199,7 +202,7 @@ class SharedFolderManager(FolderMembers, BaseStore):
                 (name, description, "user" if owner_id else "global", owner_id or "", time.time()))
             folder_id = cursor.lastrowid
             disk = name
-            while (self.storage_dir / disk).exists() or await self._rows("disk_dir = ?", (disk,)):
+            while os.path.lexists(self.storage_dir / disk) or await self._rows("disk_dir = ?", (disk,)):
                 disk = f"share~{folder_id}~{secrets.token_hex(3)}"
             await self._db.execute(
                 "UPDATE shared_folders SET disk_dir = ? WHERE id = ?", (disk, folder_id))
@@ -231,48 +234,31 @@ class SharedFolderManager(FolderMembers, BaseStore):
         except sqlite3.IntegrityError as exc:
             raise FolderNameTaken(name) from exc
 
-    def _trash_dir(self) -> Path:
-        return get_trash_dir(self.storage_dir.parent, _TRASH_SCOPE)
-
     async def delete_folder(self, folder_id: int) -> bool:
-        """Move a folder to the bin with its files, members and name."""
-        folder = await self.get(folder_id)
-        if folder is None or folder["binned_at"] is not None:
-            return False
-
+        """Put a folder into the bin. Files and members stay where they are, and nobody reaches them there:
+        ``allows`` refuses everything but ``restore``."""
         async def work():
             # the name is free for others while the folder is in the bin
-            await self._db.execute(
+            cursor = await self._db.execute(
                 "UPDATE shared_folders SET binned_name = name, name = '/bin/' || id, "
                 "binned_at = ? WHERE id = ? AND binned_at IS NULL", (time.time(), folder_id))
+            return cursor.rowcount > 0
 
-        await self._immediate_write(work, what="shared folder bin")
-        if self.folder_path(folder).exists():
-            move_to_trash(self._trash_dir(), self.folder_path(folder), folder["disk_dir"])
-        return True
+        return await self._immediate_write(work, what="shared folder bin")
 
     async def restore(self, folder_id: int) -> str | None:
         """Bring a folder back from the bin; returns the name it has now."""
-        folder = await self.get(folder_id)
-        if folder is None or folder["binned_at"] is None:
-            return None
-        if not self.folder_path(folder).exists():
-            trash = self._trash_dir()
-            for item in list_trash_items(trash):
-                if item.get("original_path") == folder["disk_dir"]:
-                    restore_trash_item(trash, self.storage_dir, item["id"])
-                    break
-            else:
-                self.folder_path(folder).mkdir()
-
         async def work():
-            current = await self.get(folder_id)
-            if current["binned_at"] is None:  # restored while we were on our way
-                return current["name"]
+            folder = await self.get(folder_id)
+            if folder is None:
+                return None
+            if folder["binned_at"] is None:  # restored while we were on our way
+                return folder["name"]
             name, number = folder["binned_name"], 1
             while await self._rows("name = ?", (name,)):
                 number += 1
                 name = f"{folder['binned_name']}-{number}"
+            self._make_missing(folder)
             await self._db.execute(
                 "UPDATE shared_folders SET name = ?, binned_name = NULL, binned_at = NULL "
                 "WHERE id = ?", (name, folder_id))

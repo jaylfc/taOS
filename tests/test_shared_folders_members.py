@@ -5,6 +5,7 @@ Every refusal here stands beside a control that succeeds.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import stat
 from types import SimpleNamespace
@@ -412,3 +413,30 @@ async def test_an_agent_that_only_has_a_registry_identity_can_be_a_member(w):
         assert (await outside.get(f"{BASE}/plans/files/note.txt")).content == b"first"
         await registry.set_status(record["canonical_id"], "suspended")
         assert (await outside.get(f"{BASE}/plans/files")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_an_agent_named_like_another_ones_id_opens_nothing(w):
+    """bob's own agent carries the id of alice's agent as its name."""
+    await add_agent(w.app, w.scout_id, w.bob_id, handle="other")
+    fid = (await w.bob.post(BASE, json={"name": "bobs"})).json()["id"]
+    added = await w.bob.post(f"{BASE}/{fid}/access", json={"agent_name": w.scout_id})
+    assert added.status_code == 403, added.text
+    made = await w.bob.post(BASE, json={"name": "more", "agents": [w.scout_id]})
+    assert made.status_code == 403, made.text
+    found = {}
+    for who in ("alice", "bob"):
+        answer = (await getattr(w, who).get("/api/search", params={"q": "plan"})).json()
+        found[who] = '"plans"' in json.dumps(answer["results"])
+    assert found == {"alice": True, "bob": False}
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_agent_can_be_taken_out_by_name(w):
+    registry = w.app.state.agent_registry
+    await registry.set_status(w.scout_id, "suspended")
+    url = f"{BASE}/{w.fid}/access"
+    assert (await w.alice.delete(f"{url}/drifter")).status_code == 404
+    assert (await w.alice.delete(f"{url}/scout")).status_code == 200
+    await registry.set_status(w.scout_id, "active")
+    assert (await w.scout.get(f"{BASE}/plans/files")).status_code == 404
