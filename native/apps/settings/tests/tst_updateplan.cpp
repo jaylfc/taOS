@@ -5,6 +5,8 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 
+#include <utility>
+
 #include "apphost.h"
 #include "rig.h"
 #include "taosqt/qmlregister.h"
@@ -277,10 +279,17 @@ private Q_SLOTS:
             return findItem(w->contentItem(), [&](QQuickItem *i) { return i->isVisible() && i->property("text").toString().contains(words); }) != nullptr;
         };
         const auto press = [&](const QString &name) {
-            QQuickItem *b = item(name);
-            if (!b || !b->isEnabled())
+            // the layout moves a button that has just appeared only with the next frame
+            QPoint at;
+            if (!waitFor([&] {
+                    QQuickItem *b = item(name);
+                    if (!b || !b->isEnabled())
+                        return false;
+                    const QPoint was = std::exchange(at, b->mapToScene(QPointF(b->width() / 2, b->height() / 2)).toPoint());
+                    return was == at && QRect(QPoint(), w->size()).contains(at);
+                }))
                 return false;
-            QTest::mouseClick(w, Qt::LeftButton, {}, b->mapToScene(QPointF(b->width() / 2, b->height() / 2)).toPoint());
+            QTest::mouseClick(w, Qt::LeftButton, {}, at);
             return true;
         };
         QVERIFY(QTest::qWaitForWindowExposed(w));
@@ -305,7 +314,6 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return !sheet->property("visible").toBool() && !p->confirmOld(); }));
         QVERIFY(!p->going());
         server({{"old_workers_first", true}});
-        QTest::qWait(50);
         QVERIFY(press(u"planStart"_s));
         QVERIFY(waitFor([&] { return sheet->property("opened").toBool(); }));
         QTest::keyClick(w, Qt::Key_Return);
