@@ -289,6 +289,14 @@ window is wide. Start arguments, also honoured by a running window: `--paste <te
 `--page history`. What matches the web and what is added: `apps/calculator/PARITY-calculator.md`. Tests:
 `ctest -R apps_tst_calc`.
 
+## Weather
+
+The native Weather app (`apps/weather`, `taos-weather`) shows the current conditions for the place configured for
+this computer, reading the same cache file as the login screen, so the place and units are one setting for both.
+It works signed out. States: loading, no place chosen, offline (the last forecast with when it was fetched),
+refused, error with a way to try again, and a very long place name. `apps/PARITY-weather.md` lists what it
+matches and what is missing (search, 7-day forecast, recent locations, unit toggles). Tests: `ctest -R weather`.
+
 ## Calendar
 
 The native Calendar app (`apps/calendar`, `taos-calendar`) shows day, week, month and a phone layout over the controller's calendars and events. `CalendarEngine` (C++) does the loading, the layout of overlapping events, time zones (local time on screen, the event keeps its own zone, days with a clock change have 23 or 25 hours), every change and the undo; the QML only shows and calls. Writes carry the event's `version`; a 409 reads the event again and keeps what was typed. `calendar.event_*` frames on the OS stream reload the range. Calendar operations of the client: `calendar.*` (see `taos-client-ffi/README.md`). Parity and what is missing: `apps/PARITY-calendar.md`. Tests: `ctest -R apps_tst_calendar`, against `testing/fake_calendar.py`; pictures: `apps/calendar/tests/shots.sh`.

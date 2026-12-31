@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Weather
+Comment=The weather for the place you chose
+Exec=taos-weather %U
+Icon=my.taos.weather
+Terminal=false
+Categories=Utility;
+StartupWMClass=my.taos.weather
+StartupNotify=true
+SingleMainWindow=true
+X-taOS-AppId=my.taos.weather

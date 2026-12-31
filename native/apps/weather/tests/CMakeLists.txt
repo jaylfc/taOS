@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+find_package(Qt6 6.8 REQUIRED COMPONENTS Qml Quick QuickControls2 Test)
+
+set(WEATHER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
+function(taos_weather_test name)
+  add_executable(${name} ${name}.cpp)
+  target_link_libraries(${name} PRIVATE taosqt Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml taos_weather_engine)
+  target_include_directories(${name} PRIVATE ${CMAKE_SOURCE_DIR}/tests ${WEATHER_DIR}/src)
+  target_compile_definitions(${name} PRIVATE TAOS_WEATHER_DIR="${WEATHER_DIR}" FAKE_APPS_PY="")
+  taos_apps_use_common(${name})
+  set(_files)
+  foreach(f ${TAOS_WEATHER_QML})
+    list(APPEND _files ${WEATHER_DIR}/${f})
+  endforeach()
+  qt_add_resources(${name} "${name}_weather" PREFIX "/my.taos.weather" BASE ${WEATHER_DIR} FILES ${_files})
+  file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/rt_${name})
+  file(CHMOD ${CMAKE_CURRENT_BINARY_DIR}/rt_${name} PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+  add_test(NAME apps_${name} COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_${name}
+           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:${name}>)
+  set_tests_properties(apps_${name} PROPERTIES TIMEOUT 300)
+endfunction()
+
+taos_weather_test(tst_weather_engine)
+taos_weather_test(tst_weather_ui)
+
+taos_weather_test(tst_weather_forecast)
+
+function(taos_weather_test_with_fake name)
+  add_executable(${name} ${name}.cpp)
+  target_link_libraries(${name} PRIVATE taosqt Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml Qt6::Network taos_weather_engine)
+  target_include_directories(${name} PRIVATE ${CMAKE_SOURCE_DIR}/tests ${WEATHER_DIR}/src)
+  target_compile_definitions(${name} PRIVATE TAOS_WEATHER_DIR="${WEATHER_DIR}" FAKE_APPS_PY="" WEATHER_FAKE_PY="${CMAKE_CURRENT_SOURCE_DIR}/fake_weather_controller.py")
+  taos_apps_use_common(${name})
+  set(_files)
+  foreach(f ${TAOS_WEATHER_QML})
+    list(APPEND _files ${WEATHER_DIR}/${f})
+  endforeach()
+  qt_add_resources(${name} "${name}_weather" PREFIX "/my.taos.weather" BASE ${WEATHER_DIR} FILES ${_files})
+  file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/rt_${name})
+  file(CHMOD ${CMAKE_CURRENT_BINARY_DIR}/rt_${name} PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+  add_test(NAME apps_${name} COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_${name}
+           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:${name}>)
+  set_tests_properties(apps_${name} PROPERTIES TIMEOUT 300)
+endfunction()
+
+taos_weather_test_with_fake(tst_weather_states)
+taos_weather_test_with_fake(tst_weather_fixes)
+taos_weather_test_with_fake(tst_weather_review)
