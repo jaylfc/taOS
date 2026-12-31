@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Foot Server
+Icon=foot
+Exec=foot --server
+Categories=System;TerminalEmulator;

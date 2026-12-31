@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Weather
+Icon=my.taos.weather
+Exec=taos-weather %U
+Categories=Utility;
+X-taOS-AppId=my.taos.weather

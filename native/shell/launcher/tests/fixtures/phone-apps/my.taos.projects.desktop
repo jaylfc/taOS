@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Projects
+Icon=my.taos.projects
+Exec=taos-projects %U
+Categories=Development;
+X-taOS-AppId=my.taos.projects

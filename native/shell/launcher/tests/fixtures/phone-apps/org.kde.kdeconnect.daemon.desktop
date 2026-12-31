@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=KDE Connect Indicator
+Icon=kdeconnect
+Exec=kdeconnect-indicator
+Categories=Network;

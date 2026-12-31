@@ -316,6 +316,20 @@ jobs:
         run: |
           export XDG_RUNTIME_DIR="$(mktemp -d)"; chmod 700 "$XDG_RUNTIME_DIR"
           TAOS_TEST_REQUIRE_ZBAR=1 ctest --test-dir build-shell --output-on-failure -j2
+      - name: Pictures of the phone's home screen (offscreen, made-up apps)
+        run: |
+          for look in dark light; do
+            QT_QUICK_BACKEND=software LC_ALL=C "$(find build-shell -type f -name taos-launcher-shots)" \
+              "$RUNNER_TEMP/phone-home" graphite "$look" phone 540x1200 --home \
+              --apps native/shell/launcher/tests/fixtures/phone-apps
+          done
+      - name: Upload the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: native-phone-home
+          path: ${{ runner.temp }}/phone-home/*.png
+          if-no-files-found: warn
 
   apps:
     needs: toolchain

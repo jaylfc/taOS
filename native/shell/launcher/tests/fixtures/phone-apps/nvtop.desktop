@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=nvtop
+Icon=nvtop
+Exec=foot nvtop
+Categories=System;Monitor;

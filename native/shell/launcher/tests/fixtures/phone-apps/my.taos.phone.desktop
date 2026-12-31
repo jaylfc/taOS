@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Phone
+Icon=my.taos.phone
+Exec=taos-phone %U
+Categories=Network;Telephony;
+X-taOS-AppId=my.taos.phone

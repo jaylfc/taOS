@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Manage Printing
+Icon=printer
+Exec=kcmshell6 kcm_printer_manager
+Categories=Settings;HardwareSettings;

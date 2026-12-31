@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=KDE Connect SMS
+Icon=kdeconnect
+Exec=kdeconnect-sms
+Categories=Network;InstantMessaging;
