@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // taos-remote-app <machine> <app>: an app of another computer, in a window of its own here.
+#include "delay.h"
 #include "stream.h"
 #include "videoitem.h"
 
@@ -35,8 +36,9 @@ int main(int argc, char **argv) {
     QCommandLineParser p;
     p.addPositionalArgument("machine", "Name of the computer");
     p.addPositionalArgument("app", "Id of the app");
-    const QCommandLineOption dir("config", "Folder with hosts.json, apps.json and the keys", "folder"), certOnly("make-key", "Make this device's key, print its certificate and stop"), h264("h264", "No HEVC"), software("software", "No video chip"), stats("stats", "Print the picture rate every second");
-    p.addOptions({dir, certOnly, h264, software, stats});
+    const QCommandLineOption dir("config", "Folder with hosts.json, apps.json and the keys", "folder"), certOnly("make-key", "Make this device's key, print its certificate and stop"), h264("h264", "No HEVC"), software("software", "No video chip"), stats("stats", "Print the picture rate every second"),
+        measure("measure-delay", "Point at x,y (pixels of the picture, something that lights up) 20 times and print how long the picture takes", "x,y");
+    p.addOptions({dir, certOnly, h264, software, stats, measure});
     p.addHelpOption();
     p.process(app);
     const QString base = p.isSet(dir) ? p.value(dir) : QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/taos/remote-app";
@@ -95,6 +97,7 @@ int main(int argc, char **argv) {
     // The picture has the size of the item in real pixels; even numbers for the encoder.
     auto wanted = [&] { const double s = w->effectiveDevicePixelRatio(); return QSize(int(video->width() * s) & ~1, int(video->height() * s) & ~1); };
     std::unique_ptr<Stream> stream;
+    const std::shared_ptr<Delay> delay = p.isSet(measure) ? std::make_shared<Delay>(p.value(measure)) : nullptr;
     QTimer settle;
     settle.setSingleShot(true);
     settle.setInterval(300);
@@ -105,10 +108,9 @@ int main(int argc, char **argv) {
         if (stream) { stream->resize(s, w->effectiveDevicePixelRatio()); return; }
         c.size = s;
         c.scale = w->effectiveDevicePixelRatio();
-        stream = std::make_unique<Stream>(c, [video](FramePtr f) { video->present(std::move(f)); });
+        stream = std::make_unique<Stream>(c, [video, delay](FramePtr f) { if (delay) delay->look(*f); video->present(std::move(f)); });
         video->setStream(stream.get());
         QObject::connect(stream.get(), &Stream::stateChanged, w, [&, w](int st, const QString &m) {
-            if (st == Stream::Ended) { app.quit(); return; }
             if (st != Stream::Running) video->releaseAll();
             w->setProperty("streamState", st);
             w->setProperty("message", m);
@@ -138,6 +140,11 @@ int main(int argc, char **argv) {
             shown = s; got = g;
         });
         tick.start(1000);
+    }
+    QTimer point;
+    if (delay) {
+        QObject::connect(&point, &QTimer::timeout, [&] { if (stream && stream->received() > 60 && delay->step(*stream, c.size)) app.quit(); });
+        point.start(400);
     }
     const int r = app.exec();
     w->hide();

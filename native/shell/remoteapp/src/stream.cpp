@@ -204,8 +204,10 @@ void Stream::sleepFor(int ms) {
 }
 
 void Stream::run() {
-    bool was = false;
+    bool was = false, ended = false;
     int attempt = 0;
+    // An app that was quit over there may be back in a few seconds: a no counts only after this time.
+    QDeadlineTimer patience(0);
     emit stateChanged(Connecting, {});
     while (!m_stop) {
         bool hopeless = false;
@@ -214,21 +216,25 @@ void Stream::run() {
         if (connectOnce(&hopeless, &error)) {
             attempt = 0;
             was = true;
+            ended = false;
+            const QDeadlineTimer steady(5000);
             emit stateChanged(Running, {});
             const Leave why = waitForEnd();
             m_live = false;
             LiStopConnection();
-            if (why == Leave::Ended) { m_stop = true; emit stateChanged(Ended, {}); return; }
             if (why == Leave::Stop) break;
-            emit stateChanged(Rejoining, why == Leave::Resize ? QString() : QStringLiteral("Connection lost. Joining again..."));
-            if (why == Leave::Lost) sleepFor(pauseMs(0));
+            ended = why == Leave::Ended;
+            // Ending again and again right after the start does not begin a new wait.
+            if (steady.hasExpired() || patience.hasExpired()) patience.setRemainingTime(kPatienceMs);
+            emit stateChanged(Rejoining, why == Leave::Resize ? QString() : ended ? m_c.title + " was closed there. Opening it again..." : QStringLiteral("Connection lost. Joining again..."));
+            if (why != Leave::Resize) sleepFor(pauseMs(ended ? 2 : 0));
             continue;
         }
         if (m_stop) break;
         qWarning("not connected: %s", qPrintable(error));
         // A clear no from the computer is shown and waits for a tap; a missing network is tried again.
-        if (hopeless) { emit stateChanged(Failed, error); sleepFor(-1); emit stateChanged(Connecting, {}); continue; }
-        emit stateChanged(was ? Rejoining : Connecting, was ? QStringLiteral("Connection lost. Joining again...") : attempt > 1 ? m_c.machine + " does not answer yet" : QString());
+        if (hopeless && patience.hasExpired()) { emit stateChanged(Failed, error); sleepFor(-1); emit stateChanged(Connecting, {}); continue; }
+        emit stateChanged(was ? Rejoining : Connecting, was ? (ended ? m_c.title + " was closed there. Opening it again..." : QStringLiteral("Connection lost. Joining again...")) : attempt > 1 ? m_c.machine + " does not answer yet" : QString());
         sleepFor(pauseMs(attempt++));
     }
     if (was) {

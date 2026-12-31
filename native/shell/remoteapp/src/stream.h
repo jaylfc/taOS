@@ -24,7 +24,8 @@ struct StreamConfig {
 class Stream : public QThread {
     Q_OBJECT
 public:
-    enum State { Connecting, Running, Rejoining, Failed, Ended };
+    enum State { Connecting, Running, Rejoining, Failed };
+    static constexpr int kPatienceMs = 20000;
     Q_ENUM(State)
     explicit Stream(StreamConfig c, std::function<void(FramePtr)> out);
     ~Stream() override;
