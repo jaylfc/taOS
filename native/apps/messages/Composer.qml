@@ -129,7 +129,7 @@ Item {
             objectName: "pendingAttachments"
             visible: root.engine.pendingAttachments.length > 0
             width: parent.width
-            height: visible ? 46 : 0
+            height: visible ? (root.narrow ? Look.minHit + 8 : 46) : 0
             contentWidth: pendingRow.implicitWidth
             contentHeight: height
             clip: true
@@ -146,7 +146,7 @@ Item {
                         objectName: "pendingAttachmentChip"
                         required property var modelData
                         required property int index
-                        height: 40
+                        height: root.narrow ? Look.minHit + 4 : 40
                         width: chipRow.implicitWidth + 16
                         radius: 12
                         color: Look.card
@@ -194,8 +194,9 @@ Item {
                                 objectName: "retryAttachment"
                                 visible: chip.modelData.error !== ""
                                 anchors.verticalCenter: parent.verticalCenter
-                                implicitWidth: retryLbl.implicitWidth + 10
-                                height: 24
+                                implicitWidth: Math.max(root.narrow ? Look.minHit : 0, retryLbl.implicitWidth + 12)
+                                width: implicitWidth
+                                height: root.narrow ? Look.minHit : 24
                                 focusPolicy: Qt.StrongFocus
                                 hoverEnabled: true
                                 Accessible.role: Accessible.Button
@@ -209,7 +210,8 @@ Item {
                                 }
                                 contentItem: TaosText {
                                     id: retryLbl
-                                    anchors.centerIn: parent
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
                                     text: qsTr("Try again")
                                     font.pixelSize: Look.caption
                                     font.weight: Font.Medium
@@ -220,7 +222,8 @@ Item {
                                 id: rmBtn
                                 objectName: "removeAttachment"
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: 24; height: 24
+                                width: root.narrow ? Look.minHit : 24
+                                height: root.narrow ? Look.minHit : 24
                                 focusPolicy: Qt.StrongFocus
                                 hoverEnabled: true
                                 Accessible.role: Accessible.Button

@@ -2,6 +2,8 @@
 // Messages: the pure logic, the two models, the engine against the fake controller
 // (REST and the real /ws/chat through the Rust client) and the QML app loaded in an
 // offscreen engine.
+#include <QQmlPropertyMap>
+
 #include "apphost.h"
 #include "chatengine.h"
 #include "chatlogic.h"
@@ -60,6 +62,7 @@ class TstMessages : public QObject
     FakeHost *m_fake = nullptr;
     quint16 m_port = 0;
     AppHost *m_host = nullptr;
+    QQmlPropertyMap m_lightStyle;
 
     QJsonObject control(const QJsonObject &o)
     {
@@ -301,6 +304,22 @@ private Q_SLOTS:
         QVERIFY2(m_fake->ok(), "fake chat controller did not start");
         m_port = m_fake->url().port();
         m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.messages"_s);
+        if (qEnvironmentVariable("TAOS_THEME_VARIANT") == u"light"_s) {
+            const std::pair<const char *, const char *> colours[] = {
+                {"ground", "#F6F7F9"}, {"surface", "#FFFFFF"}, {"raised", "#ECEEF2"}, {"text", "#1A1D23"}, {"textSecondary", "#5A6270"},
+                {"textTertiary", "#6A7280"}, {"accent", "#2F6FDB"}, {"accentText", "#FFFFFF"}, {"focusRing", "#2F6FDB"},
+                {"danger", "#C44A42"}, {"warning", "#B07A1A"}, {"ok", "#1E8E54"}, {"live", "#2F6FDB"}, {"hairline", "#14000000"},
+                {"stroke", "#14000000"}, {"scrim", "#331A1D23"}, {"scrollbar", "#401A1D23"}, {"selection", "#292F6FDB"},
+                {"series1", "#2F6FDB"}, {"series2", "#801A1D23"}, {"track", "#141A1D23"}, {"glassTint", "#85FFFFFF"},
+                {"glassStroke", "#3D1A1D23"}, {"glassVeil", "#40FFFFFF"}, {"glassHighlight", "#38FFFFFF"}};
+            for (const auto &[name, value] : colours)
+                m_lightStyle.insert(QString::fromLatin1(name), QColor(QString::fromLatin1(value)));
+            m_lightStyle.insert(u"dark"_s, false);
+            m_lightStyle.insert(u"blurRadius"_s, 64.0);
+            m_lightStyle.insert(u"reduceMotion"_s, true);
+            m_lightStyle.insert(u"windowButtons"_s, u"left"_s);
+            m_host->setStyle(&m_lightStyle);
+        }
         QVERIFY(m_host->waitSignedIn());
     }
     void cleanupTestCase()
@@ -955,9 +974,24 @@ private Q_SLOTS:
             QVERIFY(f.open(QIODevice::WriteOnly));
             f.write("#!/bin/sh\necho pwn\n");
         }
+        // @taOS-dev 18289 (2): real ending .html/.sh with plain text content claiming notes.txt must NOT open directly
+        const QString spoofHtml = srcDir.filePath(u"payload.html"_s);
+        {
+            QFile f(spoofHtml);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("just plain text");
+        }
+        const QString spoofSh = srcDir.filePath(u"payload.sh"_s);
+        {
+            QFile f(spoofSh);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("just plain text");
+        }
 
         QVERIFY(!ChatEngine::isSafeDirectOpen(deskPath, u"evil.desktop"_s));
         QVERIFY(!ChatEngine::isSafeDirectOpen(spoofPng, u"fake.png"_s));
+        QVERIFY(!ChatEngine::isSafeDirectOpen(spoofHtml, u"notes.txt"_s));
+        QVERIFY(!ChatEngine::isSafeDirectOpen(spoofSh, u"notes.txt"_s));
 
         // Real PNG agrees on both content and extension
         const QString realPng = srcDir.filePath(u"ok.png"_s);
@@ -987,6 +1021,46 @@ private Q_SLOTS:
         const QFileDevice::Permissions perms = QFileInfo(saved).permissions();
         QVERIFY2(!(perms & (QFileDevice::ExeOwner | QFileDevice::ExeGroup | QFileDevice::ExeOther | QFileDevice::ExeUser)),
                  "saved file must not have execute bits");
+        QVERIFY(!eng->attachmentNotice().isEmpty());
+        if (const QString shotDir = qEnvironmentVariable("TAOS_S1_SHOTS_DIR"); !shotDir.isEmpty()) {
+            const QString tag = qEnvironmentVariable("TAOS_S1_SHOT_TAG", u"desktop-dark"_s);
+            if (tag.startsWith(u"phone"_s)) {
+                w->resize(393, 873);
+                w->setProperty("showList", false);
+                QTest::qWait(250);
+            } else {
+                w->resize(1000, 680);
+                QTest::qWait(200);
+            }
+            w->grabWindow().save(shotDir + u"/saved-downloads-"_s + tag + u".png"_s);
+        }
+
+        // @taOS-dev 18289 (1): when all 999 suffix names exist, never delete or overwrite existing file
+        QTemporaryDir fullDir;
+        QVERIFY(fullDir.isValid());
+        const QString orig = fullDir.filePath(u"keep.desktop"_s);
+        {
+            QFile f(orig);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("user-owned original");
+        }
+        for (int n = 1; n < 1000; ++n) {
+            QFile f(fullDir.filePath(u"keep-%1.desktop"_s.arg(n)));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+        }
+        eng->setDownloadsDirForTest(fullDir.path());
+        eng->clearSendError();
+        eng->openAttachment(apiUrl, u"keep.desktop"_s);
+        QCOMPARE(eng->sendError(), u"Could not save keep.desktop to Downloads."_s);
+        {
+            QFile f(orig);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QCOMPARE(f.readAll(), QByteArray("user-owned original"));
+        }
+
+        // @taOS-dev 18289 (4): attachmentNotice clears on channel change
+        eng->openChannel(u"ch-general"_s);
+        QCOMPARE(eng->attachmentNotice(), QString());
     }
 
     // @taOS-dev 18287 (4): failed upload stays in composer, blocks send, supports retry
@@ -1013,6 +1087,18 @@ private Q_SLOTS:
         m_fake->config({{u"fail"_s, QJsonObject{{u"path"_s, u"/api/chat/upload"_s}, {u"status"_s, 500}, {u"times"_s, 1}}}});
         eng->attachFiles({txtPath});
         QVERIFY(waitFor([&] { return eng->pendingAttachments().size() == 1 && !eng->uploading() && eng->hasFailedAttachments(); }, 5000));
+        if (const QString shotDir = qEnvironmentVariable("TAOS_S1_SHOTS_DIR"); !shotDir.isEmpty()) {
+            const QString tag = qEnvironmentVariable("TAOS_S1_SHOT_TAG", u"desktop-dark"_s);
+            if (tag.startsWith(u"phone"_s)) {
+                w->resize(393, 873);
+                w->setProperty("showList", false);
+                QTest::qWait(250);
+            } else {
+                w->resize(1000, 680);
+                QTest::qWait(200);
+            }
+            w->grabWindow().save(shotDir + u"/failed-chip-"_s + tag + u".png"_s);
+        }
 
         // Attempting to send must NOT drop the failed chip or send text without it
         const int beforeRows = eng->messageModel()->rowCount();

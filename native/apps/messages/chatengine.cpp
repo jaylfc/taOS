@@ -546,6 +546,7 @@ void ChatEngine::openChannel(const QString &id)
     m_unreadAtOpen = m_unread.value(id);
     m_pageShown = false;
     clearPendingAttachments();
+    setAttachmentNotice(QString());
     m_messageModel.clear();
     m_typing.clear();
     m_hasOlder = false;
@@ -661,30 +662,39 @@ bool ChatEngine::isSafeDirectOpen(const QString &localFilePath, const QString &f
     const QFileInfo fi(localFilePath);
     if (!fi.exists() || !fi.isFile())
         return false;
-    const QString ext = QFileInfo(filename).suffix().toLower();
-    if (ext.isEmpty())
+    auto groupFor = [](const QString &ext) -> QString {
+        static const QSet<QString> kImgExt{u"png"_s, u"jpg"_s, u"jpeg"_s, u"gif"_s, u"webp"_s};
+        static const QSet<QString> kTxtExt{u"txt"_s, u"log"_s, u"md"_s, u"csv"_s, u"json"_s};
+        static const QSet<QString> kAudExt{u"mp3"_s, u"wav"_s, u"ogg"_s, u"opus"_s, u"m4a"_s, u"flac"_s};
+        static const QSet<QString> kVidExt{u"mp4"_s, u"webm"_s, u"mkv"_s};
+        if (kImgExt.contains(ext)) return u"image"_s;
+        if (ext == u"pdf"_s) return u"pdf"_s;
+        if (kTxtExt.contains(ext)) return u"text"_s;
+        if (kAudExt.contains(ext)) return u"audio"_s;
+        if (kVidExt.contains(ext)) return u"video"_s;
+        return {};
+    };
+    const QString claimGroup = groupFor(QFileInfo(filename).suffix().toLower());
+    const QString realGroup = groupFor(fi.suffix().toLower());
+    if (claimGroup.isEmpty() || claimGroup != realGroup)
         return false;
+
     static const QMimeDatabase mimeDb;
     const QString mime = mimeDb.mimeTypeForFile(localFilePath, QMimeDatabase::MatchContent).name().toLower();
-
-    static const QSet<QString> kImgExt{u"png"_s, u"jpg"_s, u"jpeg"_s, u"gif"_s, u"webp"_s};
-    static const QSet<QString> kTxtExt{u"txt"_s, u"log"_s, u"md"_s, u"csv"_s, u"json"_s};
-    static const QSet<QString> kAudExt{u"mp3"_s, u"wav"_s, u"ogg"_s, u"opus"_s, u"m4a"_s, u"flac"_s};
-    static const QSet<QString> kVidExt{u"mp4"_s, u"webm"_s, u"mkv"_s};
     static const QSet<QString> kUnsafeTxtMime{
         u"text/html"_s, u"text/x-shellscript"_s, u"text/x-python"_s, u"application/x-shellscript"_s,
         u"application/x-desktop"_s, u"application/x-executable"_s, u"application/x-sharedlib"_s,
     };
 
-    if (kImgExt.contains(ext))
+    if (realGroup == u"image"_s)
         return mime.startsWith(u"image/"_s) && mime != u"image/svg+xml"_s;
-    if (ext == u"pdf"_s)
+    if (realGroup == u"pdf"_s)
         return mime == u"application/pdf"_s;
-    if (kTxtExt.contains(ext))
+    if (realGroup == u"text"_s)
         return !kUnsafeTxtMime.contains(mime) && (mime.startsWith(u"text/"_s) || mime == u"application/json"_s);
-    if (kAudExt.contains(ext))
+    if (realGroup == u"audio"_s)
         return mime.startsWith(u"audio/"_s);
-    if (kVidExt.contains(ext))
+    if (realGroup == u"video"_s)
         return mime.startsWith(u"video/"_s);
     return false;
 }
@@ -859,17 +869,22 @@ void ChatEngine::openOrSaveDownloaded(const QString &localPath, const QString &f
     if (QFileInfo::exists(dest)) {
         const QString stem = QFileInfo(leaf).completeBaseName();
         const QString suf = QFileInfo(leaf).suffix();
+        QString found;
         for (int n = 1; n < 1000; ++n) {
             const QString cand = suf.isEmpty()
                 ? dir.filePath(u"%1-%2"_s.arg(stem).arg(n))
                 : dir.filePath(u"%1-%2.%3"_s.arg(stem).arg(n).arg(suf));
             if (!QFileInfo::exists(cand)) {
-                dest = cand;
+                found = cand;
                 break;
             }
         }
+        if (found.isEmpty()) {
+            setSendError(tr("Could not save %1 to Downloads.").arg(leaf));
+            return;
+        }
+        dest = found;
     }
-    QFile::remove(dest);
     if (!QFile::copy(localPath, dest)) {
         setSendError(tr("Could not save %1 to Downloads.").arg(leaf));
         return;
@@ -963,6 +978,7 @@ void ChatEngine::send(const QString &text)
     if (t.isEmpty() && wireAtts.isEmpty())
         return;
     clearPendingAttachments();
+    setAttachmentNotice(QString());
     const QString local = u"local-%1"_s.arg(++m_localSeq);
     Msg m;
     m.localId = local;

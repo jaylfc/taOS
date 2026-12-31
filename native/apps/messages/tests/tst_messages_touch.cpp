@@ -233,6 +233,33 @@ private Q_SLOTS:
         QCOMPARE(said->property("text").toString(), u"nobody cannot chat in taOS yet."_s);
         TOUCH_PAGE(m_win, "messages", u"agent-cannot-chat"_s);
     }
+    // @taOS-dev 18289 (3): failed upload chip Try again + Remove buttons meet Look.minHit on phone
+    void failed_upload_chip_buttons_meet_min_hit()
+    {
+        open();
+        m_engine->openChannel(u"ch-alpha"_s);
+        QTRY_COMPARE(m_engine->selectedId(), u"ch-alpha"_s);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString p = dir.filePath(u"fail.txt"_s);
+        {
+            QFile f(p);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("hello");
+        }
+        m_fake->config({{u"fail"_s, QJsonObject{{u"path"_s, u"/api/chat/upload"_s}, {u"status"_s, 500}, {u"times"_s, 1}}}});
+        m_engine->attachFiles({p});
+        QTRY_VERIFY(m_engine->hasFailedAttachments());
+        QQuickItem *retryBtn = nullptr;
+        QQuickItem *rmBtn = nullptr;
+        QTRY_VERIFY((retryBtn = named(u"retryAttachment"_s)) != nullptr && retryBtn->isVisible());
+        QTRY_VERIFY((rmBtn = named(u"removeAttachment"_s)) != nullptr && rmBtn->isVisible());
+        QVERIFY2(retryBtn->height() >= 44 && retryBtn->width() >= 44,
+                 qPrintable(QStringLiteral("retryAttachment %1x%2 < 44").arg(retryBtn->width()).arg(retryBtn->height())));
+        QVERIFY2(rmBtn->height() >= 44 && rmBtn->width() >= 44,
+                 qPrintable(QStringLiteral("removeAttachment %1x%2 < 44").arg(rmBtn->width()).arg(rmBtn->height())));
+        TOUCH_PAGE(m_win, "messages", u"failed-upload-chip"_s);
+    }
     void empty()
     {
         open({{u"empty"_s, true}});
