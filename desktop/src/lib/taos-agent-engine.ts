@@ -7,6 +7,8 @@ export interface AgentEngine {
 const EVERY_MS = 2000;
 /** taOS tries again by itself after a failure; this often the panel looks whether that worked. */
 const AFTER_FAILURE_MS = 10_000;
+/** An answer that takes longer counts as none, also one that began and never ended. */
+const ANSWER_MS = 10_000;
 const LOST: AgentEngine = {
   engine: { state: "failed", reason: "network", percent: null },
   message: "taOS did not answer while the agent was getting ready. Please send your message again.",
@@ -19,7 +21,7 @@ function asEngine(data: unknown): AgentEngine | null {
 
 export async function fetchAgentEngine(): Promise<AgentEngine | null> {
   try {
-    const r = await fetch("/api/taos-agent/engine");
+    const r = await fetch("/api/taos-agent/engine", { signal: AbortSignal.timeout(ANSWER_MS) });
     return r.ok ? asEngine(await r.json()) : null;
   } catch {
     return null;

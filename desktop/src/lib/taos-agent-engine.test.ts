@@ -29,6 +29,28 @@ describe("watching an engine that failed", () => {
     stop();
   });
 
+  it("gives up an answer that began and never ends, and asks again", async () => {
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const c = new AbortController();
+      setTimeout(() => c.abort(), ms);
+      return c.signal;
+    });
+    let asked = 0;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      asked += 1;
+      const body = asked === 1
+        ? new Promise((_, stopped) => init?.signal?.addEventListener("abort", () => stopped(new Error("aborted"))))
+        : Promise.resolve(failed("second"));
+      return { ok: true, json: () => body } as unknown as Response;
+    }));
+    const told: string[] = [];
+    const stop = watchFailedEngine((e) => told.push(e.message));
+    await vi.advanceTimersByTimeAsync(35_000);
+    stop();
+    expect(told).toEqual(["second"]);
+    vi.restoreAllMocks();
+  });
+
   it("tells nothing after the end, and asks no more", async () => {
     const told: string[] = [];
     const stop = watchFailedEngine((e) => told.push(e.message));
