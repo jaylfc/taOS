@@ -50,3 +50,7 @@ garbage in one go: Qt 6.12 can crash in `~QQmlEngine` when an engine is deleted 
 ## Shared pieces for pages and sheets
 
 In `common/`: `FormSheet` (a sheet that asks for something), `CardGroup` and `CardRow` (one fact or setting per row on a rounded card), `NoteCard` (a state said in words, with one button) and `TaosSwitch`. Use these before drawing your own.
+
+## Weather
+
+The native Weather app (`weather`, `taos-weather`) follows the same steps as the other apps above; see `../README.md` for its entry.
