@@ -15,6 +15,8 @@ interface Props {
   activeAppId: string | null;
   /** True when running in mobile Safari/Chrome (not installed as a PWA). */
   isBrowserMobile?: boolean;
+  /** Not there while a text field is in use: the open app takes the room. */
+  hidden?: boolean;
 }
 
 function resolveIcon(iconName: string): icons.LucideIcon {
@@ -45,7 +47,7 @@ export function useMobileDockMetrics(isBrowserMobile = false) {
   };
 }
 
-export function MobileDock({ onOpenApp, onToggleSwitcher, onOpenLaunchpad, activeAppId, isBrowserMobile = false }: Props) {
+export function MobileDock({ onOpenApp, onToggleSwitcher, onOpenLaunchpad, activeAppId, isBrowserMobile = false, hidden = false }: Props) {
   const dockApps = useMobileHomeStore((s) => s.dockApps);
   const windows = useProcessStore((s) => s.windows);
   const look = useLookStore((s) => s.look);
@@ -175,7 +177,7 @@ export function MobileDock({ onOpenApp, onToggleSwitcher, onOpenLaunchpad, activ
         aria-label="Dock"
         className="shrink-0"
         style={{
-          display: "flex",
+          display: hidden ? "none" : "flex",
           alignItems: "center",
           justifyContent: "center",
           paddingTop: DOCK_PADDING_TOP,
@@ -208,7 +210,7 @@ export function MobileDock({ onOpenApp, onToggleSwitcher, onOpenLaunchpad, activ
       aria-label="Dock"
       className="shrink-0"
       style={{
-        display: "flex",
+        display: hidden ? "none" : "flex",
         alignItems: "center",
         justifyContent: "center",
         gap: 8,

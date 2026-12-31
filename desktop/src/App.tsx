@@ -21,6 +21,7 @@ import { useProcessStore } from "@/stores/process-store";
 import { useDockStore } from "@/stores/dock-store";
 import { getApp, pinnedAppId, pinnedLaunchProps } from "@/registry/app-registry";
 import { MobileDock, useMobileDockMetrics } from "@/components/mobile/MobileDock";
+import { useTextEntryActive } from "@/hooks/use-text-entry-active";
 import { CardSwitcher } from "@/components/mobile/CardSwitcher";
 import { MobileTopBar, MOBILE_TOP_BAR_HEIGHT } from "@/components/mobile/MobileTopBar";
 import { MobileAppWindow } from "@/components/mobile/MobileAppWindow";
@@ -221,6 +222,7 @@ export function App() {
   // layout that accounts for Safari's dynamic URL bar + share/tab bars
   const isBrowserMobile = mode !== "desktop" && !isPwa;
   const { height: mobileDockHeight } = useMobileDockMetrics(isBrowserMobile);
+  const typingOnMobile = useTextEntryActive(mode !== "desktop");
 
   // On the handset, the power key locks: see useLockOnScreenOff.
   useLockOnScreenOff();
@@ -478,6 +480,7 @@ export function App() {
         onOpenLaunchpad={() => { setCardSwitcherOpen(false); setSearchOpen(false); setLaunchpadOpen((v) => !v); }}
         activeAppId={activeWindow?.appId ?? null}
         isBrowserMobile={isBrowserMobile}
+        hidden={typingOnMobile}
       />
       <CardSwitcher
         open={cardSwitcherOpen}
@@ -492,7 +495,7 @@ export function App() {
         open={launchpadOpen}
         onClose={() => setLaunchpadOpen(false)}
         onOpenApp={(wid) => setActiveWindowId(wid)}
-        insets={{ top: MOBILE_TOP_BAR_HEIGHT, bottom: mobileDockHeight }}
+        insets={{ top: MOBILE_TOP_BAR_HEIGHT, bottom: typingOnMobile ? "0px" : mobileDockHeight }}
       />
       <SearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} onOpenApp={(wid) => setActiveWindowId(wid)} />
       <NotificationToasts topInset={MOBILE_TOP_BAR_HEIGHT} />
