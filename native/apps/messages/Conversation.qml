@@ -291,6 +291,12 @@ Item {
                 Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
             }
             TaosText {
+                visible: root.engine.attachmentNotice !== ""
+                width: parent.width; text: root.engine.attachmentNotice; font.pixelSize: Look.small; color: Look.textSecondary; wrapMode: Text.Wrap
+                objectName: "attachmentNotice"
+                Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
+            }
+            TaosText {
                 visible: root.engine.sendError !== ""
                 width: parent.width; text: root.engine.sendError; font.pixelSize: Look.small; color: Look.danger; wrapMode: Text.Wrap
                 objectName: "sendError"

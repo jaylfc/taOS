@@ -54,7 +54,9 @@ class ChatEngine : public QObject
     Q_PROPERTY(QVariantList pendingAttachments READ pendingAttachments NOTIFY pendingAttachmentsChanged)
     Q_PROPERTY(bool uploading READ uploading NOTIFY pendingAttachmentsChanged)
     Q_PROPERTY(bool hasReadyAttachments READ hasReadyAttachments NOTIFY pendingAttachmentsChanged)
+    Q_PROPERTY(bool hasFailedAttachments READ hasFailedAttachments NOTIFY pendingAttachmentsChanged)
     Q_PROPERTY(int attachmentCacheVersion READ attachmentCacheVersion NOTIFY attachmentCacheChanged)
+    Q_PROPERTY(QString attachmentNotice READ attachmentNotice NOTIFY attachmentNoticeChanged)
 public:
     explicit ChatEngine(QObject *parent = nullptr);
     ~ChatEngine() override;
@@ -104,7 +106,12 @@ public:
     QVariantList pendingAttachments() const { return m_pendingAttachments; }
     bool uploading() const;
     bool hasReadyAttachments() const;
+    bool hasFailedAttachments() const;
     int attachmentCacheVersion() const { return m_attachmentCacheVersion; }
+    QString attachmentNotice() const { return m_attachmentNotice; }
+    static bool isSafeAttachmentUrl(const QString &apiUrl);
+    static bool isSafeDirectOpen(const QString &localFilePath, const QString &filename);
+    void setDownloadsDirForTest(const QString &dir) { m_downloadsDirOverride = dir; }
 
     Q_INVOKABLE void openChannel(const QString &id);
     Q_INVOKABLE void openAgent(const QString &name);
@@ -146,8 +153,10 @@ public:
     Q_INVOKABLE void openLink(const QString &url) const;
     Q_INVOKABLE void clearSendError();
     Q_INVOKABLE void attachFiles(const QVariantList &urlsOrPaths);
+    Q_INVOKABLE void retryPendingAttachment(int index);
     Q_INVOKABLE void removePendingAttachment(int index);
     Q_INVOKABLE void clearPendingAttachments();
+    Q_INVOKABLE bool isSafeUrl(const QString &apiUrl) const { return isSafeAttachmentUrl(apiUrl); }
     Q_INVOKABLE QString attachmentFileUrl(const QString &apiUrl);
     Q_INVOKABLE void openAttachment(const QString &apiUrl, const QString &filename);
     Q_INVOKABLE void requestLightbox(const QString &apiUrl, const QString &filename, const QString &localPath = {});
@@ -179,6 +188,7 @@ Q_SIGNALS:
     void olderLoaded(int count);
     void pendingAttachmentsChanged();
     void attachmentCacheChanged();
+    void attachmentNoticeChanged();
     void lightboxRequested(const QString &apiUrl, const QString &filename, const QString &localPath);
 
 private:
@@ -201,6 +211,9 @@ private:
     void updateTyping();
     void updateStall();
     void joinSelected();
+    void startPendingUpload(const QString &pendingId, const QString &absPath, const QString &channel, int seq);
+    void openOrSaveDownloaded(const QString &localPath, const QString &filename);
+    void setAttachmentNotice(const QString &msg);
     void sendLocal(const QString &localId, const QString &text, const QJsonArray &attachments = {});
     void markGap(); // the socket dropped: what arrives from now on may have a hole before it
     void resync();  // the socket is up (again): ask for what it did not deliver
@@ -287,6 +300,8 @@ private:
     QSet<QString> m_attachmentInFlight;
     QHash<QString, QString> m_openOnReady;
     int m_attachmentCacheVersion = 0;
+    QString m_attachmentNotice;
+    QString m_downloadsDirOverride;
     friend class TstMessages;
 };
 

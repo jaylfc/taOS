@@ -42,7 +42,7 @@ Item {
         candidates = []
     }
     function submit() {
-        if (root.engine.uploading) return
+        if (root.engine.uploading || root.engine.hasFailedAttachments) return
         if (area.text.trim() === "" && !root.engine.hasReadyAttachments) return
         engine.send(area.text)
         area.text = ""
@@ -190,6 +190,33 @@ Item {
                                 color: chip.modelData.error !== "" ? Look.danger : Look.text
                             }
                             C.AbstractButton {
+                                id: retryChipBtn
+                                objectName: "retryAttachment"
+                                visible: chip.modelData.error !== ""
+                                anchors.verticalCenter: parent.verticalCenter
+                                implicitWidth: retryLbl.implicitWidth + 10
+                                height: 24
+                                focusPolicy: Qt.StrongFocus
+                                hoverEnabled: true
+                                Accessible.role: Accessible.Button
+                                Accessible.name: qsTr("Try again %1").arg(chip.modelData.filename)
+                                onClicked: root.engine.retryPendingAttachment(chip.index)
+                                background: Rectangle {
+                                    radius: 6
+                                    color: retryChipBtn.hovered ? Look.hover : "transparent"
+                                    border.width: retryChipBtn.visualFocus ? 2 : 0
+                                    border.color: Look.focusRing
+                                }
+                                contentItem: TaosText {
+                                    id: retryLbl
+                                    anchors.centerIn: parent
+                                    text: qsTr("Try again")
+                                    font.pixelSize: Look.caption
+                                    font.weight: Font.Medium
+                                    color: Look.accent
+                                }
+                            }
+                            C.AbstractButton {
                                 id: rmBtn
                                 objectName: "removeAttachment"
                                 anchors.verticalCenter: parent.verticalCenter
@@ -314,7 +341,7 @@ Item {
                 primary: true
                 glyph: "arrow-up"
                 accessibleName: qsTr("Send message")
-                enabled: (area.text.trim() !== "" || root.engine.hasReadyAttachments) && !root.engine.uploading && root.engine.selectedId !== ""
+                enabled: (area.text.trim() !== "" || root.engine.hasReadyAttachments) && !root.engine.uploading && !root.engine.hasFailedAttachments && root.engine.selectedId !== ""
                 onClicked: { root.submit(); root.focusInput() }
             }
         }

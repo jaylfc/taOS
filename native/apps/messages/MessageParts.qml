@@ -377,7 +377,12 @@ Column {
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideMiddle
                 visible: attImg.status !== Image.Ready
-                text: imgBox.part ? imgBox.part.filename : qsTr("Image")
+                text: {
+                    if (!imgBox.part) return qsTr("Image")
+                    if (!imgBox.part.localPath && !root.engine.isSafeUrl(imgBox.part.url || ""))
+                        return qsTr("This file cannot be opened.")
+                    return imgBox.part.filename
+                }
                 font.pixelSize: Look.small
                 color: root.muteInk
             }

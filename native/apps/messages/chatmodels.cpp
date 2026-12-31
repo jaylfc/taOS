@@ -378,7 +378,8 @@ QString formatByteSize(qint64 bytes)
 }
 } // namespace
 
-QVariantList MessageModel::partsFor(const QString &content, const QJsonArray &blocks, const QJsonValue &attachments)
+QVariantList MessageModel::partsFor(const QString &content, const QJsonArray &blocks,
+                                    const QJsonValue &attachments, bool allowLocalPath)
 {
     QVariantList out;
     if (blocks.isEmpty()) {
@@ -419,7 +420,7 @@ QVariantList MessageModel::partsFor(const QString &content, const QJsonArray &bl
             const QString filename = a.value(u"filename"_s).toString(u"attachment"_s);
             const QString ct = a.value(u"content_type"_s).toString(a.value(u"mime_type"_s).toString());
             const qint64 size = a.value(u"size"_s).toInteger(-1);
-            const QString localPath = a.value(u"local_path"_s).toString();
+            const QString localPath = allowLocalPath ? a.value(u"local_path"_s).toString() : QString();
             const bool img = isImageMimeOrName(ct, filename);
             out << QVariantMap{
                 {u"kind"_s, img ? u"image"_s : u"file"_s},
@@ -450,10 +451,21 @@ Msg MessageModel::fromJson(const QJsonObject &o, const QString &currentUser)
     m.replyCount = o.value(u"reply_count"_s).toInt();
     m.blocks = o.value(u"content_blocks"_s).toArray();
     m.reactions = o.value(u"reactions"_s);
-    m.attachments = o.value(u"attachments"_s);
+    const QJsonValue rawAtts = o.value(u"attachments"_s);
+    if (rawAtts.isArray()) {
+        QJsonArray clean;
+        for (const QJsonValue &av : rawAtts.toArray()) {
+            QJsonObject a = av.toObject();
+            a.remove(u"local_path"_s);
+            clean.append(a);
+        }
+        m.attachments = clean;
+    } else {
+        m.attachments = rawAtts;
+    }
     m.threadId = o.value(u"thread_id"_s).toString();
     m.own = m.authorType == u"user"_s && (m.authorId == currentUser || m.authorId == u"user"_s);
-    m.parts = partsFor(m.content, m.blocks, m.attachments);
+    m.parts = partsFor(m.content, m.blocks, m.attachments, false);
     m.isLong = isLongText(m.content);
     return m;
 }

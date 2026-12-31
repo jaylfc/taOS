@@ -130,7 +130,8 @@ public:
     double oldestServerTime() const;
     int count() const { return int(m_msgs.size()); }
 
-    static QVariantList partsFor(const QString &content, const QJsonArray &blocks, const QJsonValue &attachments = {});
+    static QVariantList partsFor(const QString &content, const QJsonArray &blocks,
+                                 const QJsonValue &attachments = {}, bool allowLocalPath = false);
     static Msg fromJson(const QJsonObject &o, const QString &currentUser);
 
 Q_SIGNALS:

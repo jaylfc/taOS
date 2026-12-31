@@ -874,6 +874,211 @@ private Q_SLOTS:
         }
         QVERIFY2(foundAtts, "POST /api/chat/messages did not carry the 2 attachments");
     }
+
+    // @taOS-dev 18287 (1): incoming message local_path must be stripped, never read
+    void security_incoming_local_path_is_stripped()
+    {
+        const QJsonObject raw{
+            {u"id"_s, u"ext-1"_s},
+            {u"channel_id"_s, u"ch-alpha"_s},
+            {u"author_id"_s, u"alpha"_s},
+            {u"author_type"_s, u"agent"_s},
+            {u"content"_s, u"look"_s},
+            {u"created_at"_s, 1700000000.0},
+            {u"state"_s, u"complete"_s},
+            {u"attachments"_s, QJsonArray{QJsonObject{
+                {u"id"_s, u"a1"_s},
+                {u"filename"_s, u"pic.png"_s},
+                {u"content_type"_s, u"image/png"_s},
+                {u"size"_s, 12},
+                {u"url"_s, u"/api/chat/files/a1.png"_s},
+                {u"local_path"_s, u"/etc/passwd"_s},
+            }}},
+        };
+        const Msg m = MessageModel::fromJson(raw, u"usr_1"_s);
+        bool sawImage = false;
+        for (const QVariant &pv : m.parts) {
+            const QVariantMap p = pv.toMap();
+            if (p.value(u"kind"_s).toString() == u"image"_s) {
+                sawImage = true;
+                QCOMPARE(p.value(u"localPath"_s).toString(), QString());
+            }
+        }
+        QVERIFY(sawImage);
+    }
+
+    // @taOS-dev 18287 (2): only /api/chat/files/<one name> is allowed (no .., /, ?, #)
+    void security_unsafe_attachment_url_refused()
+    {
+        control({{u"seed"_s, true}});
+        QQuickWindow *w = m_host->load(u"qrc:/my.taos.messages/Main.qml"_s);
+        QVERIFY(w);
+        auto *eng = w->findChild<ChatEngine *>(u"engine"_s);
+        QVERIFY(eng);
+        QVERIFY(waitFor([&] { return eng->channelsLoaded() && eng->live(); }));
+
+        const QStringList badUrls{
+            u"/api/agents"_s,
+            u"/api/chat/files/../secrets.txt"_s,
+            u"/api/chat/files/sub/dir.png"_s,
+            u"/api/chat/files/a.png?download=1"_s,
+            u"/api/chat/files/a.png#frag"_s,
+            u"/api/chat/files/."_s,
+            u"/api/chat/files/.."_s,
+            u"https://evil.example/api/chat/files/a.png"_s,
+        };
+        for (const QString &u : badUrls) {
+            eng->clearSendError();
+            QCOMPARE(eng->attachmentFileUrl(u), QString());
+            eng->openAttachment(u, u"a.png"_s);
+            QCOMPARE(eng->sendError(), u"This file cannot be opened."_s);
+        }
+    }
+
+    // @taOS-dev 18287 (3): unsafe files (.desktop, .sh, content/ext mismatch) save to Downloads without exec bit
+    void security_open_attachment_saves_unsafe_types_without_exec_bit()
+    {
+        control({{u"seed"_s, true}});
+        QTemporaryDir srcDir;
+        QTemporaryDir dlDir;
+        QVERIFY(srcDir.isValid() && dlDir.isValid());
+
+        const QString deskPath = srcDir.filePath(u"evil.desktop"_s);
+        {
+            QFile f(deskPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("[Desktop Entry]\nType=Application\nExec=id\n");
+        }
+        const QString spoofPng = srcDir.filePath(u"fake.png"_s);
+        {
+            QFile f(spoofPng);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("#!/bin/sh\necho pwn\n");
+        }
+
+        QVERIFY(!ChatEngine::isSafeDirectOpen(deskPath, u"evil.desktop"_s));
+        QVERIFY(!ChatEngine::isSafeDirectOpen(spoofPng, u"fake.png"_s));
+
+        // Real PNG agrees on both content and extension
+        const QString realPng = srcDir.filePath(u"ok.png"_s);
+        QImage img(4, 4, QImage::Format_RGBA8888);
+        img.fill(Qt::blue);
+        QVERIFY(img.save(realPng, "PNG"));
+        QVERIFY(ChatEngine::isSafeDirectOpen(realPng, u"ok.png"_s));
+
+        // End-to-end: upload evil.desktop, openAttachment -> saved to Downloads with no execute bit
+        QQuickWindow *w = m_host->load(u"qrc:/my.taos.messages/Main.qml"_s);
+        QVERIFY(w);
+        auto *eng = w->findChild<ChatEngine *>(u"engine"_s);
+        QVERIFY(eng);
+        eng->setDownloadsDirForTest(dlDir.path());
+        QVERIFY(waitFor([&] { return eng->channelsLoaded() && eng->live(); }));
+        eng->openChannel(u"ch-alpha"_s);
+        QVERIFY(waitFor([&] { return eng->selectedId() == u"ch-alpha"_s && !eng->messagesLoading(); }));
+
+        eng->attachFiles({deskPath});
+        QVERIFY(waitFor([&] { return eng->pendingAttachments().size() == 1 && !eng->uploading(); }, 5000));
+        const QString apiUrl = eng->pendingAttachments().at(0).toMap().value(u"url"_s).toString();
+        QVERIFY(apiUrl.startsWith(u"/api/chat/files/"_s));
+
+        eng->openAttachment(apiUrl, u"evil.desktop"_s);
+        const QString saved = dlDir.filePath(u"evil.desktop"_s);
+        QVERIFY2(waitFor([&] { return QFileInfo::exists(saved); }, 5000), "unsafe file was not saved to Downloads");
+        const QFileDevice::Permissions perms = QFileInfo(saved).permissions();
+        QVERIFY2(!(perms & (QFileDevice::ExeOwner | QFileDevice::ExeGroup | QFileDevice::ExeOther | QFileDevice::ExeUser)),
+                 "saved file must not have execute bits");
+    }
+
+    // @taOS-dev 18287 (4): failed upload stays in composer, blocks send, supports retry
+    void failed_upload_blocks_send_and_supports_retry_and_remove()
+    {
+        control({{u"seed"_s, true}});
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString txtPath = dir.filePath(u"brief.txt"_s);
+        {
+            QFile f(txtPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("important brief");
+        }
+
+        QQuickWindow *w = m_host->load(u"qrc:/my.taos.messages/Main.qml"_s);
+        QVERIFY(w);
+        auto *eng = w->findChild<ChatEngine *>(u"engine"_s);
+        QVERIFY(eng);
+        QVERIFY(waitFor([&] { return eng->channelsLoaded() && eng->live(); }));
+        eng->openChannel(u"ch-alpha"_s);
+        QVERIFY(waitFor([&] { return eng->selectedId() == u"ch-alpha"_s && !eng->messagesLoading(); }));
+
+        m_fake->config({{u"fail"_s, QJsonObject{{u"path"_s, u"/api/chat/upload"_s}, {u"status"_s, 500}, {u"times"_s, 1}}}});
+        eng->attachFiles({txtPath});
+        QVERIFY(waitFor([&] { return eng->pendingAttachments().size() == 1 && !eng->uploading() && eng->hasFailedAttachments(); }, 5000));
+
+        // Attempting to send must NOT drop the failed chip or send text without it
+        const int beforeRows = eng->messageModel()->rowCount();
+        eng->send(u"Please read attached"_s);
+        QTest::qWait(100);
+        QCOMPARE(eng->messageModel()->rowCount(), beforeRows);
+        QCOMPARE(eng->pendingAttachments().size(), 1);
+
+        // Retry upload succeeds, then send delivers both text and attachment
+        eng->retryPendingAttachment(0);
+        QVERIFY(waitFor([&] { return !eng->uploading() && !eng->hasFailedAttachments() && eng->hasReadyAttachments(); }, 5000));
+        eng->send(u"Please read attached"_s);
+        QVERIFY(waitFor([&] { return eng->messageModel()->rowCount() == beforeRows + 1; }, 5000));
+    }
+
+    // Retry of a failed chat.send preserves both text and attachments
+    void retry_failed_send_preserves_text_and_attachments()
+    {
+        control({{u"seed"_s, true}, {u"fail_send"_s, u"retry-with-file"_s}});
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString txtPath = dir.filePath(u"log.txt"_s);
+        {
+            QFile f(txtPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("log body");
+        }
+
+        QQuickWindow *w = m_host->load(u"qrc:/my.taos.messages/Main.qml"_s);
+        QVERIFY(w);
+        auto *eng = w->findChild<ChatEngine *>(u"engine"_s);
+        QVERIFY(eng);
+        QVERIFY(waitFor([&] { return eng->channelsLoaded() && eng->live(); }));
+        eng->openChannel(u"ch-alpha"_s);
+        QVERIFY(waitFor([&] { return eng->selectedId() == u"ch-alpha"_s && !eng->messagesLoading(); }));
+
+        eng->attachFiles({txtPath});
+        QVERIFY(waitFor([&] { return eng->hasReadyAttachments() && !eng->uploading(); }, 5000));
+        eng->send(u"retry-with-file"_s);
+
+        auto *model = eng->messageModel();
+        QVERIFY(waitFor([&] {
+            if (model->rowCount() == 0) return false;
+            return model->data(model->index(model->rowCount() - 1), MessageModel::StateRole).toString() == u"failed"_s;
+        }, 5000));
+        const int last = model->rowCount() - 1;
+        QCOMPARE(model->data(model->index(last), MessageModel::ContentRole).toString(), u"retry-with-file"_s);
+        const QString localId = model->data(model->index(last), MessageModel::IdRole).toString();
+
+        // Clear failure and retry -> both text and attachment must be sent
+        control({{u"fail_send"_s, QJsonValue()}});
+        eng->retry(localId);
+        QVERIFY(waitFor([&] {
+            return model->data(model->index(model->rowCount() - 1), MessageModel::StateRole).toString() == u"complete"_s;
+        }, 5000));
+        const QJsonArray posts = state().value(u"posts"_s).toArray();
+        bool ok = false;
+        for (const QJsonValue &pv : posts) {
+            const QJsonObject p = pv.toObject();
+            if (p.value(u"content"_s).toString() == u"retry-with-file"_s && p.value(u"attachments"_s).toArray().size() == 1) {
+                ok = true;
+                break;
+            }
+        }
+        QVERIFY2(ok, "retried send did not carry both text and attachment");
+    }
 };
 
 QTEST_MAIN(TstMessages)
