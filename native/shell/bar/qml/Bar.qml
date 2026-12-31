@@ -23,6 +23,13 @@ Item {
     readonly property bool statusInDock: root.outputName.length > 0 && typeof DockPresence !== "undefined" && DockPresence !== null && DockPresence.activeOutputs.indexOf(root.outputName) >= 0
     readonly property int sidePadding: Math.round((12) * Theme.spacingFactor)
     readonly property int itemSpacing: Math.round((4) * Theme.spacingFactor)
+    // What does not fit beside the hole goes in a fixed order, the least important first: sound, then the battery's
+    // number. taOS button, network, battery and clock always stay. Counted with the real widths of the items.
+    readonly property real phoneFree: width - leftRow.anchors.leftMargin - rightRow.anchors.rightMargin - itemSpacing - taosButton.width
+        - (networkItem.width + itemSpacing) - (Battery.present ? batteryIcon.width + 2 * batteryItem.hPad + itemSpacing : 0) - rightClock.width
+    readonly property real percentNeeds: Battery.present ? batteryPercent.implicitWidth + batteryItem.spacing : 0
+    readonly property bool percentFits: !phoneProfile || phoneFree >= percentNeeds
+    readonly property bool audioFits: !phoneProfile || phoneFree >= percentNeeds + audioItem.width + itemSpacing
 
     // The focused window's app name (AppMenu); its group chip comes later.
     property string focusedAppName: typeof AppMenu !== "undefined" && AppMenu !== null ? AppMenu.appName : ""
@@ -145,7 +152,7 @@ Item {
         BarItem {
             id: audioItem
             objectName: "audioItem"
-            visible: !root.statusInDock
+            visible: !root.statusInDock && root.audioFits
             // Always there, like the network icon: with no sound server it shows the "none" glyph and the menu says why.
             interactive: true
             accessibleName: Audio.description
@@ -170,8 +177,11 @@ Item {
             objectName: "batteryItem"
             visible: Battery.present && !root.statusInDock
             accessibleName: Battery.description
-            BatteryIcon { percent: Battery.percent; charging: Battery.charging; anchors.verticalCenter: parent.verticalCenter }
+            BatteryIcon { id: batteryIcon; percent: Battery.percent; charging: Battery.charging; anchors.verticalCenter: parent.verticalCenter }
             Text {
+                id: batteryPercent
+                objectName: "batteryPercent"
+                visible: root.percentFits
                 text: Battery.percent + "%"
                 color: Theme.textSecondary
                 font.family: root.fontFamily
@@ -188,7 +198,7 @@ Item {
             height: parent.height
             outputName: root.outputName
         }
-        Loader { active: root.clockPlace === "right"; height: parent.height; sourceComponent: clockItem }
+        Loader { id: rightClock; active: root.clockPlace === "right"; height: parent.height; sourceComponent: clockItem }
     }
 
     // The clock and date: in the right group (default), at the left after the window name, or centred.

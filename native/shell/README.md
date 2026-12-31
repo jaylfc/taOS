@@ -163,7 +163,9 @@ taos-bar [--height N] [--variant dark|light] [--launcher-cmd "<cmd>"]
 ```
 
 Environment: `TAOS_THEME_VARIANT` (dark, light or auto; default: appearance.json), `TAOS_REDUCE_MOTION=1`,
-`TAOS_THEME_DIR`, `TAOS_BAR_SAFE_AREA="left,top,right"` (room for a camera hole and round corners, in logical px, each 0 to 400;
+`TAOS_THEME_DIR`, `TAOS_BAR_SAFE_AREA="left,top,right[,scale]"` (room for a camera hole and round corners, in logical px, each 0 to 400;
+the optional fourth value, 0.5 to 8, is the scale of the screen the three were measured at, default 2: the bar converts them to the real scale, also when
+that changes while it runs, so the room keeps its size on the glass. On a phone sound is left out first, then the battery's number, when there is no room beside the hole;
 the bar is then at least 64 high). One line is logged to stderr at start (version, outputs,
 theme, height); later lines say when a bar is added to or removed from an
 output. SIGTERM and SIGINT exit with status 0. The bar sets
