@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ThemesPanel } from "../ThemesPanel";
-import { restoreActiveTheme, useThemeStore, dismissUnsavedTheme, revertPreview } from "@/stores/theme-store";
+import { chooseTheme, choosePalette, restoreActiveTheme, useThemeStore, dismissUnsavedTheme, revertPreview } from "@/stores/theme-store";
 import { COLOUR_SETS, resolveColourTheme } from "@/theme/colour-sets";
 import { ALLOWED_TOKENS } from "@/theme/theme-config";
 
@@ -73,7 +73,7 @@ function resetState() {
   dismissUnsavedTheme();
   try { revertPreview(); } catch {}
   useThemeStore.setState({
-    activeThemeId: "taos", activePalette: "own", activeScheme: "dark",
+    activeThemeId: "@taos", activePalette: "own", activeScheme: "dark",
     wallpaperIdByTheme: {}, themeDefaultWallpaperId: {}, themeDefaultWallpaper: {},
     wallpaperId: "graphite", wallpaperImage: "url('/static/wallpaper-graphite.png')",
     wallpaperFallback: "#141415", wallpaperKind: "image", structure: {}, effects: [], scheme: "dark",
@@ -131,7 +131,7 @@ describe("theme and palette are two choices", () => {
     press("Preview taOS theme");
     press("Keep");
     await answerLast(200);
-    expect(useThemeStore.getState().activeThemeId).toBe("taos");
+    expect(useThemeStore.getState().activeThemeId).toBe("@taos");
     expect(useThemeStore.getState().activePalette).toBe("graphite-ice");
     expect(shellBg()).toBe(resolveColourTheme("graphite-ice-dark")!.config.tokens["--color-shell-bg"]);
   });
@@ -168,11 +168,11 @@ describe("theme and palette are two choices", () => {
   it("d. reload after b-like state restores tokens and ticked rows", async () => {
     mockFetch({ active_theme_id: "graphite-ice-dark", palette: "graphite-ice", scheme: "dark" });
     await restoreActiveTheme();
-    expect(useThemeStore.getState()).toMatchObject({ activeThemeId: "taos", activePalette: "graphite-ice", activeScheme: "dark" });
+    expect(useThemeStore.getState()).toMatchObject({ activeThemeId: "@taos", activePalette: "graphite-ice", activeScheme: "dark" });
     expect(shellBg()).toBe(resolveColourTheme("graphite-ice-dark")!.config.tokens["--color-shell-bg"]);
 
     mockFetch({ active_theme_id: "store-theme", palette: "graphite-warm", scheme: "light" });
-    useThemeStore.setState({ activeThemeId: "taos", activePalette: "own", activeScheme: "dark" });
+    useThemeStore.setState({ activeThemeId: "@taos", activePalette: "own", activeScheme: "dark" });
     root.removeAttribute("style");
     await restoreActiveTheme();
     expect(useThemeStore.getState()).toMatchObject({ activeThemeId: "store-theme", activePalette: "graphite-warm", activeScheme: "light" });
@@ -185,7 +185,7 @@ describe("theme and palette are two choices", () => {
     for (const set of COLOUR_SETS) {
       for (const scheme of ["dark", "light", "auto"] as const) {
         mockFetch({ active_theme_id: `${set.id}-${scheme}` });
-        useThemeStore.setState({ activeThemeId: "taos", activePalette: "own", activeScheme: "dark" });
+        useThemeStore.setState({ activeThemeId: "@taos", activePalette: "own", activeScheme: "dark" });
         root.removeAttribute("style"); root.removeAttribute("data-colour-set");
         await restoreActiveTheme();
         const expected = resolveColourTheme(`${set.id}-${scheme}`)!.config;
@@ -195,7 +195,7 @@ describe("theme and palette are two choices", () => {
     }
     mockFetch({ active_theme_id: "default" });
     root.removeAttribute("style"); root.removeAttribute("data-colour-set");
-    useThemeStore.setState({ activeThemeId: "taos", activePalette: "own", activeScheme: "dark" });
+    useThemeStore.setState({ activeThemeId: "@taos", activePalette: "own", activeScheme: "dark" });
     await restoreActiveTheme();
     expect(shellBg()).toBe("");
     expect(root.dataset.colourSet).toBeUndefined();
@@ -209,7 +209,7 @@ describe("theme and palette are two choices", () => {
     root.removeAttribute("style"); root.removeAttribute("data-colour-set");
     useThemeStore.setState({ activeThemeId: "default", activePalette: "own", activeScheme: "dark" });
     await restoreActiveTheme();
-    expect(useThemeStore.getState().activeThemeId).toBe("taos");
+    expect(useThemeStore.getState().activeThemeId).toBe("@taos");
     expect(root.dataset.colourSet).toBe("graphite");
   });
 
@@ -247,7 +247,7 @@ describe("theme and palette are two choices", () => {
     expect(token("--spacing-topbar-h")).toBe("48px");
     expect(token("--color-shell-bg")).toBe(colourTokensFromSet("graphite-warm", "dark")["--color-shell-bg"]);
     press("Revert");
-    expect(useThemeStore.getState().activeThemeId).toBe("taos");
+    expect(useThemeStore.getState().activeThemeId).toBe("@taos");
     expect(useThemeStore.getState().activePalette).toBe("graphite-warm");
     expect(shellBg()).toBe(beforeBg);
     press("Preview Store Theme theme");
@@ -298,14 +298,59 @@ describe("theme and palette are two choices", () => {
 
   it("a theme that was not read is read first, and the newest of two quick choices counts", async () => {
     mockFetch();
-    useThemeStore.setState({ activeThemeId: "store-theme" });
+    themes = [{ ...STORE_THEME, theme_id: "never-read" }];
+    useThemeStore.setState({ activeThemeId: "never-read" });
     render(<ThemesPanel />);
     await flush();
     pick("Graphite + Ice");
     pick("Graphite + Warm");
     await waitFor(() => expect(puts).toHaveLength(2));
-    expect(puts.at(-1)!.body).toEqual({ active_theme_id: "store-theme", palette: "graphite-warm", scheme: "dark" });
+    expect(puts.at(-1)!.body).toEqual({ active_theme_id: "never-read", palette: "graphite-warm", scheme: "dark" });
     expect(token("--spacing-topbar-h")).toBe("48px");
+    expect(vi.mocked(fetch).mock.calls.filter(([u]) => String(u) === "/api/themes").length).toBeGreaterThan(1); // the page's own read, and this one
+  });
+
+  it("a palette never overwrites a saved theme that could not be read at start", async () => {
+    mockFetch({ active_theme_id: "store-theme", palette: "own", scheme: "light" });
+    const all = themes;
+    themes = [];
+    await restoreActiveTheme();
+    render(<ThemesPanel />);
+    await flush();
+    pick("Graphite + Ice");
+    expect(await screen.findByText(/could not be read/)).toHaveAttribute("role", "alert");
+    expect(puts).toEqual([]);
+    themes = all; // the controller answers again
+    pick("Graphite + Ice");
+    await answerLast(200);
+    expect(puts).toHaveLength(1);
+    expect(puts[0]!.body).toEqual({ active_theme_id: "store-theme", palette: "graphite-ice", scheme: "light" });
+  });
+
+  it("a palette chosen while the saved theme is still being read waits for it", async () => {
+    mockFetch({ active_theme_id: "store-theme", palette: "own", scheme: "light" });
+    void restoreActiveTheme();
+    render(<ThemesPanel />);
+    pick("Graphite + Warm");
+    await answerLast(200);
+    expect(puts[0]!.body).toEqual({ active_theme_id: "store-theme", palette: "graphite-warm", scheme: "light" });
+  });
+
+  it("another theme chosen after that failure keeps the saved palette", async () => {
+    mockFetch({ active_theme_id: "gone", palette: "graphite-warm", scheme: "light" });
+    await restoreActiveTheme();
+    void chooseTheme("indigo");
+    expect(puts[0]!.body).toEqual({ active_theme_id: "indigo", palette: "graphite-warm", scheme: "light" });
+  });
+
+  it("an installed theme with the id taos is not mistaken for taOS itself", async () => {
+    mockFetch({ active_theme_id: "taos" });
+    themes = [{ ...STORE_THEME, theme_id: "taos", name: "Other" }];
+    await restoreActiveTheme();
+    expect(useThemeStore.getState().structure).toEqual(STORE_THEME.config.structure);
+    void choosePalette("graphite-ice");
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]!.body).toEqual({ active_theme_id: "taos", palette: "graphite-ice", scheme: "dark" });
   });
 
   it("says so beside the row when that theme cannot be read, and changes nothing", async () => {

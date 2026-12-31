@@ -4,12 +4,13 @@ import { create } from "zustand";
 import type { ThemeConfig } from "@/theme/theme-config";
 import { parseColourThemeId, systemSchemeQuery } from "@/theme/colour-sets";
 import { loadWallpaperMemory, saveWallpaperMemory } from "@/stores/wallpaper-memory";
-import { mixTheme, readChoice, writeChoice, type ThemeChoice, type ThemeScheme } from "@/stores/theme-mix";
+import { mixTheme, readChoice, writeChoice, TAOS_THEME, type ThemeChoice, type ThemeScheme } from "@/stores/theme-mix";
 import { useThemeStore, applyThemeConfig, revertTheme } from "@/stores/theme-store";
 import {
   applyThemeDefaultWallpaper,
   builtinConfig,
   rememberWallpaperOf,
+  rememberWebPicture,
   shownWallpaper,
 } from "@/stores/theme-wallpaper";
 import { useSchemeKnown } from "@/hooks/use-scheme-sync";
@@ -55,7 +56,7 @@ function currentChoice(): ThemeChoice | null {
   _current = { ...now, themeCfg };
   return _current;
 }
-const knownConfig = (themeId: string) => (themeId === "taos" ? TAOS_CFG : builtinConfig(themeId));
+const knownConfig = (themeId: string) => (themeId === TAOS_THEME ? TAOS_CFG : builtinConfig(themeId));
 
 /** The config of the theme in use, without the palette. */
 export const themeInUseConfig = (): ThemeConfig | null => currentChoice()?.themeCfg ?? null;
@@ -63,7 +64,7 @@ export const themeInUseConfig = (): ThemeConfig | null => currentChoice()?.theme
 /** A colour set id means taOS with that palette and scheme, never a theme. */
 function fromColourSet(themeId: string): ThemeChoice | null {
   const parsed = parseColourThemeId(themeId);
-  return parsed && { themeId: "taos", themeCfg: TAOS_CFG, palette: parsed.set === "graphite" ? "own" : parsed.set, scheme: parsed.choice };
+  return parsed && { themeId: TAOS_THEME, themeCfg: TAOS_CFG, palette: parsed.set === "graphite" ? "own" : parsed.set, scheme: parsed.choice };
 }
 
 // The config whose tokens are on the page. Everything here goes through these
@@ -130,24 +131,36 @@ function undoToNow() {
 
 // only the newest restore says the theme is on the page
 let _restore = 0;
+// Set while the page does not show what is saved, because it is still being read
+// or could not be: `saved` is as much as is known of it. Nothing may be saved
+// over it then, only a theme that the person chooses.
+let _unread: { saved: ReturnType<typeof readChoice> | null } | null = null;
+let _restoring: Promise<void> = Promise.resolve();
 
 // Re-apply the persisted choice at app boot. Best-effort: any failure (network,
 // unreadable pref, unknown theme) leaves what is on the page. A pref that reads
 // fine and names nothing means the person never chose: they get taOS in Graphite
 // dark, and nothing is written for them.
-export async function restoreActiveTheme(): Promise<void> {
+export function restoreActiveTheme(): Promise<void> {
+  return (_restoring = restore());
+}
+
+async function restore(): Promise<void> {
   const reading = ++_restore;
   useSchemeKnown.setState({ themeKnown: false });
   // a theme chosen while this reads is newer than what is read
   const asked = _choice;
+  _unread = { saved: null };
   try {
     const res = await fetch("/api/preferences/themes", { credentials: "include" });
     if (!res.ok) return;
     const saved = readChoice(await res.json());
     watchSystemScheme();
+    if (asked === _choice) _unread = { saved };
     const themeCfg = await readConfig(saved.themeId);
     if (!themeCfg || asked !== _choice) return;
 
+    _unread = null;
     _current = { ...saved, themeCfg };
     const mixed = mixTheme(_current);
     show(mixed);
@@ -248,10 +261,10 @@ export function showUnsaved() {
  *  when it could not be saved. */
 export function chooseTheme(themeId: string, cfg?: ThemeConfig): Promise<boolean> {
   const set = fromColourSet(themeId);
-  if (set) return keep(set, "theme", "taos");
+  if (set) return keep(set, "theme", TAOS_THEME);
   const themeCfg = cfg ?? knownConfig(themeId);
   if (!themeCfg) return Promise.resolve(false);
-  return keep({ ...storeChoice(), themeId, themeCfg }, "theme", themeId);
+  return keep({ ...(_unread?.saved ?? storeChoice()), themeId, themeCfg }, "theme", themeId);
 }
 
 /** Changes the colours only: the theme in use stays, and so does the wallpaper. */
@@ -259,6 +272,9 @@ export const choosePalette = (palette: string) => change({ palette }, "palette",
 export const chooseScheme = (scheme: ThemeScheme) => change({ scheme }, "scheme", scheme);
 
 async function change(part: Partial<ThemeChoice>, kind: ChoiceKind, value: string): Promise<boolean> {
+  if (_unread) await _restoring;
+  if (_unread) await restoreActiveTheme();
+  if (_unread) return notRead();
   const c = currentChoice();
   if (c) return keep({ ...c, ...part }, kind, value);
   // the theme in use was not read yet: without it the page would lose its look
@@ -267,6 +283,9 @@ async function change(part: Partial<ThemeChoice>, kind: ChoiceKind, value: strin
   // another theme may have been chosen meanwhile; the newest one counts
   const now = currentChoice() ?? (themeCfg && storeChoice().themeId === themeId ? { ...storeChoice(), themeCfg } : null);
   if (now) return keep({ ...now, ...part }, kind, value);
+  return notRead();
+}
+function notRead(): false {
   useThemeReadError.setState({ message: "Your theme could not be read. Try again, or choose a theme below." });
   return false;
 }
@@ -276,6 +295,7 @@ async function keep(next: ThemeChoice, kind: ChoiceKind, value: string): Promise
   const { unsaved } = useUnsavedTheme.getState();
   if (unsaved?.kind === kind && unsaved.id === value) showUnsaved();
   const choice = ++_choice;
+  _unread = null;
   dismissUnsavedTheme();
   useThemeReadError.setState({ message: null });
   _since.push({ choice, back: undoToNow() });
@@ -289,6 +309,7 @@ async function keep(next: ThemeChoice, kind: ChoiceKind, value: string): Promise
   const cfg = mixTheme(next);
   const otherTheme = leaving.themeId !== next.themeId;
   if (otherTheme) rememberWallpaperOf(leaving.themeId, leaving.palette);
+  else rememberWebPicture();
   _current = next;
   useThemeStore.setState({
     activeThemeId: next.themeId,

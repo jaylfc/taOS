@@ -1,5 +1,5 @@
 /** The wallpaper when a person goes from another theme to a colour set. */
-import { chooseTheme, previewTheme, revertPreview, builtinConfig, useThemeStore } from "../theme-store";
+import { choosePalette, chooseTheme, previewTheme, revertPreview, builtinConfig, useThemeStore } from "../theme-store";
 import { loadWallpaperMemory } from "../wallpaper-memory";
 
 const now = () => useThemeStore.getState().wallpaperId;
@@ -11,7 +11,7 @@ beforeEach(() => {
   localStorage.clear();
   document.documentElement.removeAttribute("style");
   useThemeStore.setState({
-    activeThemeId: "taos",
+    activeThemeId: "@taos",
     activePalette: "own",
     activeScheme: "dark",
     wallpaperIdByTheme: {},
@@ -27,7 +27,7 @@ describe("from another theme back to a colour set", () => {
     pick("fjord");
     await chooseTheme("indigo");
     expect(now()).toBe("neural-live");
-    await chooseTheme("taos");
+    await chooseTheme("@taos");
     expect(now()).toBe("fjord");
   });
 
@@ -57,15 +57,35 @@ describe("from another theme back to a colour set", () => {
   it("brings back a picture from the web, which no list holds", async () => {
     useThemeStore.setState({ wallpaperId: "wallhaven-1", wallpaperImage: "url('https://example.org/a.jpg')", wallpaperKind: "image", wallpaperFiles: undefined });
     await chooseTheme("indigo");
-    await chooseTheme("taos");
+    await chooseTheme("@taos");
     expect(now()).toBe("wallhaven-1");
     expect(useThemeStore.getState().wallpaperImage).toBe("url('https://example.org/a.jpg')");
+  });
+
+  it("also when the palette changed in between and another wallpaper was picked there", async () => {
+    useThemeStore.setState({ wallpaperId: "wallhaven-2", wallpaperImage: "url('https://example.org/b.jpg')", wallpaperKind: "image", wallpaperFiles: undefined, wallpaperIdByTheme: { "@taos": "wallhaven-2", "@taos:own": "wallhaven-2" } });
+    await choosePalette("graphite-ice");
+    pick("dune");
+    await chooseTheme("indigo");
+    await choosePalette("own");
+    await chooseTheme("@taos");
+    expect(now()).toBe("wallhaven-2");
+    expect(useThemeStore.getState().wallpaperImage).toBe("url('https://example.org/b.jpg')");
+  });
+
+  it("the wallpaper shown again at start is nobody's pick", async () => {
+    pick("fjord");
+    await chooseTheme("indigo");
+    useThemeStore.setState({ activeThemeId: "@taos" }); // as at start: the theme is not read yet
+    useThemeStore.getState().restoreWallpaper("neural-live");
+    expect(now()).toBe("neural-live");
+    expect(loadWallpaperMemory()["@taos:own"]).toBe("fjord");
   });
 
   it("does not leave the other theme's own wallpaper behind when nothing is remembered", async () => {
     await chooseTheme("indigo");
     useThemeStore.setState({ wallpaperIdByTheme: {} }); // as after a reload
-    await chooseTheme("taos");
+    await chooseTheme("@taos");
     expect(now()).toBe("graphite");
   });
 });
@@ -73,7 +93,7 @@ describe("from another theme back to a colour set", () => {
 it("keeps the present wallpaper between two colour sets", async () => {
   await chooseTheme("graphite-ice-dark");
   pick("dune");
-  await chooseTheme("taos");
+  await chooseTheme("@taos");
   pick("fjord");
   await chooseTheme("graphite-ice-dark");
   expect(now()).toBe("fjord");
@@ -87,7 +107,7 @@ describe("Keep that was not saved, then Go back", () => {
     await expect(chooseTheme("indigo")).resolves.toBe(false);
     await expect(chooseTheme("indigo")).resolves.toBe(false); // Keep a second time
     revertPreview();
-    expect(useThemeStore.getState().activeThemeId).toBe("taos");
+    expect(useThemeStore.getState().activeThemeId).toBe("@taos");
     expect(now()).toBe("fjord");
     expect(document.documentElement.style.getPropertyValue("--color-shell-bg")).toBe("#181a1f");
   });
@@ -105,6 +125,6 @@ it("remembers the wallpaper across reload when returning to taOS", async () => {
     wallpaperIdByTheme: loadWallpaperMemory(),
     themeDefaultWallpaperId: {},
   });
-  await chooseTheme("taos");
+  await chooseTheme("@taos");
   expect(now()).toBe("fjord");
 });

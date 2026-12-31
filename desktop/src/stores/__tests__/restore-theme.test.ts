@@ -37,7 +37,7 @@ describe("restoreActiveTheme", () => {
     await restoreActiveTheme();
 
     expect(document.documentElement.style.getPropertyValue("--color-accent")).toBe("#4fd8b4");
-    expect(useThemeStore.getState().activeThemeId).toBe("taos");
+    expect(useThemeStore.getState().activeThemeId).toBe("@taos");
   });
 
   it("does not throw on fetch failure", async () => {

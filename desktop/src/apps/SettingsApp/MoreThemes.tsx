@@ -1,3 +1,4 @@
+import { TAOS_THEME } from "@/stores/theme-mix";
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Eye, Sparkles } from "lucide-react";
 import { PillButton, useMenu } from "@/components/look";
@@ -66,14 +67,14 @@ export function MoreThemes({ saving, previewId, onPreview }: { saving: ThemeSave
   const themes = [...(BUILTIN_THEMES as InstalledTheme[]), ...(data ?? []).filter((t) => !BUILTIN_IDS.has(t.theme_id))]
     .filter((t) => !parseColourThemeId(t.theme_id));
   // taOS sits at the front of the theme list
-  const taos: InstalledTheme = { theme_id: "taos", name: "taOS", builtin: true, config: builtinConfig("default")! };
+  const taos: InstalledTheme = { theme_id: TAOS_THEME, name: "taOS", builtin: true, config: builtinConfig("default")! };
   const list = [taos, ...themes];
 
   // a Keep that was not saved keeps its bar, also after the page was left
   const failed = saving.unsaved === "more" ? saving.failed : null;
   const shown = previewId ?? failed?.id ?? null;
   // Go back returns to the theme in use: not to be had before the list is read
-  const inUse = (activeThemeId === "taos" ? builtinConfig("default") : builtinConfig(activeThemeId)) ?? themes.find((t) => t.theme_id === activeThemeId)?.config;
+  const inUse = (activeThemeId === TAOS_THEME ? builtinConfig("default") : builtinConfig(activeThemeId)) ?? themes.find((t) => t.theme_id === activeThemeId)?.config;
   const waiting = !inUse && data === null;
 
   const select = (theme: InstalledTheme) => {

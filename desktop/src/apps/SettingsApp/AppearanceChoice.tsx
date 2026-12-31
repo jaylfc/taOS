@@ -1,5 +1,6 @@
 /** Appearance, the theme part: Dark / Light / Follow the day as pictures, and
  *  the palette and theme choices. */
+import { TAOS_THEME } from "@/stores/theme-mix";
 import { type ReactNode } from "react";
 import { Check } from "lucide-react";
 import { themeInUseConfig, useThemeStore, choosePalette, chooseScheme, useThemeReadError } from "@/stores/theme-store";
@@ -38,7 +39,7 @@ export function AppearanceChoice({ saving, onChoose, between, children }: {
   const activePalette = useThemeStore((s) => s.activePalette);
   const activeScheme = useThemeStore((s) => s.activeScheme);
   const readError = useThemeReadError((s) => s.message);
-  const isTaos = activeThemeId === "taos";
+  const isTaos = activeThemeId === TAOS_THEME;
   const ownPalette = activePalette === "own";
   const switchedOff = !isTaos && ownPalette;
 

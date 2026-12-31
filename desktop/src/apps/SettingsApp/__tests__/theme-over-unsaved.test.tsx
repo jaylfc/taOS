@@ -11,7 +11,7 @@ let themes: "ok" | "held" | "down";
 beforeEach(async () => {
   saves = [];
   themes = "ok";
-  useThemeStore.setState({ activeThemeId: "taos", activePalette: "own", activeScheme: "dark", scheme: "dark", wallpaperIdByTheme: {} });
+  useThemeStore.setState({ activeThemeId: "@taos", activePalette: "own", activeScheme: "dark", scheme: "dark", wallpaperIdByTheme: {} });
   vi.stubGlobal("fetch", vi.fn((_: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method !== "PUT") {
       if (themes === "down") return Promise.resolve(new Response("{}", { status: 500 }));
@@ -70,7 +70,7 @@ describe("Settings: looking at another theme after a Keep that failed", () => {
     expect(alert()).toHaveTextContent(/shown on this screen but not saved/i);
     expect(bar()).toBeInTheDocument();
     press("Revert");
-    expect(inUse()).toBe("taos");
+    expect(inUse()).toBe("@taos");
     expect(accent()).toBe(saved());
     expect(alert()).toBeNull();
   });
@@ -87,7 +87,7 @@ describe("Settings: looking at another theme after a Keep that failed", () => {
     press("Keep");
     await lastSave().answer(403);
     press("Revert");
-    expect(inUse()).toBe("taos");
+    expect(inUse()).toBe("@taos");
     expect(accent()).toBe(saved());
   });
 
@@ -99,7 +99,7 @@ describe("Settings: looking at another theme after a Keep that failed", () => {
     press("Keep");
     await lastSave().answer(403);
     press("Revert");
-    expect(inUse()).toBe("taos");
+    expect(inUse()).toBe("@taos");
     expect(accent()).toBe(saved());
   });
 });
@@ -126,7 +126,7 @@ describe("Store", () => {
     store.unmount();
     await show(<ThemesPanel />);
     press("Revert");
-    expect(inUse()).toBe("taos");
+    expect(inUse()).toBe("@taos");
     expect(accent()).toBe(saved());
   });
 
@@ -161,7 +161,7 @@ describe("a second choice while the first save is still on its way", () => {
     await saves[1]!.answer(403);
     store.unmount();
     await goBack();
-    expect(inUse()).toBe("taos");
+    expect(inUse()).toBe("@taos");
     expect(accent()).toBe(saved());
   });
 
@@ -181,7 +181,7 @@ describe("a second choice while the first save is still on its way", () => {
     await saves[1]!.answer(403);
     await saves[2]!.answer(403);
     press("Revert");
-    expect(inUse()).toBe("taos");
+    expect(inUse()).toBe("@taos");
     expect(accent()).toBe(saved());
   });
 
@@ -220,7 +220,7 @@ describe("Go back while an older save is still unanswered", () => {
   it("and it was refused too: the saved theme stays", async () => {
     await goneBack();
     await saves[1]!.answer(403);
-    expect(inUse()).toBe("taos");
+    expect(inUse()).toBe("@taos");
     expect(accent()).toBe(saved());
   });
 });

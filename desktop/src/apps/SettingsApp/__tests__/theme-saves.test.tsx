@@ -11,7 +11,7 @@ let saves: { id: string; answer: (status: number) => Promise<void> }[];
 beforeEach(() => {
   root.removeAttribute("style");
   saves = [];
-  useThemeStore.setState({ activeThemeId: "taos", activePalette: "own", activeScheme: "dark", wallpaperIdByTheme: {} });
+  useThemeStore.setState({ activeThemeId: "@taos", activePalette: "own", activeScheme: "dark", wallpaperIdByTheme: {} });
   useThemeStore.getState().setWallpaper("fjord");
   vi.stubGlobal("fetch", vi.fn((_: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method !== "PUT") return Promise.resolve(new Response("[]"));
@@ -67,7 +67,7 @@ describe("Keep in More themes", () => {
     press("Revert");
     expect(bar()).toBeNull();
     expect(alert()).toBeNull();
-    expect(useThemeStore.getState()).toMatchObject({ activeThemeId: "taos", wallpaperId: "fjord" });
+    expect(useThemeStore.getState()).toMatchObject({ activeThemeId: "@taos", wallpaperId: "fjord" });
   });
   it("not saved, then Keep again and saved: the warning and the bar go", async () => {
     await saves[0]!.answer(500);

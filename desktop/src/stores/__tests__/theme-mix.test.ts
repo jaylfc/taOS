@@ -15,7 +15,7 @@ describe("theme-mix token groups", () => {
 describe("readChoice / writeChoice", () => {
   it("round-trips taOS own dark", () => {
     const c = readChoice({ active_theme_id: "graphite-dark", palette: "own", scheme: "dark" });
-    expect(c).toEqual({ themeId: "taos", palette: "own", scheme: "dark" });
+    expect(c).toEqual({ themeId: "@taos", palette: "own", scheme: "dark" });
     expect(writeChoice(c)).toEqual({ active_theme_id: "graphite-dark", palette: "own", scheme: "dark" });
   });
 
@@ -31,13 +31,13 @@ describe("readChoice / writeChoice", () => {
 
   it("handles empty", () => {
     const c = readChoice({});
-    expect(c).toEqual({ themeId: "taos", palette: "own", scheme: "dark" });
+    expect(c).toEqual({ themeId: "@taos", palette: "own", scheme: "dark" });
   });
 });
 
 describe("mixTheme", () => {
   it("taOS own gives graphite dark tokens", () => {
-    const cfg = mixTheme({ themeId: "taos", themeCfg: {} as ThemeConfig, palette: "own", scheme: "dark" });
+    const cfg = mixTheme({ themeId: "@taos", themeCfg: {} as ThemeConfig, palette: "own", scheme: "dark" });
     expect(cfg.colourSet).toBe("graphite");
     expect(cfg.tokens["--color-shell-bg"]).toBe("#181a1f");
   });

@@ -7,6 +7,9 @@ import {
   type SchemeChoice,
 } from "@/theme/colour-sets";
 
+/** taOS itself. An installed theme may be called "taos", but no theme id can hold an "@". */
+export const TAOS_THEME = "@taos";
+
 export type ThemeScheme = "dark" | "light" | "auto";
 
 export interface ThemeChoice {
@@ -49,7 +52,7 @@ const VALID_PALETTES = new Set<string>([
 const VALID_SCHEMES = new Set<string>(["dark", "light", "auto"]);
 
 function isTaos(themeId: string): boolean {
-  return themeId === "taos";
+  return themeId === TAOS_THEME;
 }
 
 function cloneCfg(cfg: ThemeConfig): ThemeConfig {
@@ -112,7 +115,7 @@ export function readChoice(pref: unknown): { themeId: string; palette: string; s
       : parsed.set === "graphite"
         ? "own"
         : parsed.set;
-    return { themeId: "taos", palette, scheme: parsed.choice as ThemeScheme };
+    return { themeId: TAOS_THEME, palette, scheme: parsed.choice as ThemeScheme };
   }
   if (id === "default") {
     const palette = VALID_PALETTES.has(paletteField) ? paletteField : "own";
@@ -120,7 +123,7 @@ export function readChoice(pref: unknown): { themeId: string; palette: string; s
     return { themeId: "default", palette, scheme };
   }
   if (id === "") {
-    return { themeId: "taos", palette: "own", scheme: "dark" };
+    return { themeId: TAOS_THEME, palette: "own", scheme: "dark" };
   }
   const palette = VALID_PALETTES.has(paletteField) ? paletteField : "own";
   const scheme = VALID_SCHEMES.has(schemeField) ? (schemeField as ThemeScheme) : "dark";
@@ -133,7 +136,7 @@ export function writeChoice(choice: { themeId: string; palette: string; scheme: 
   scheme: string;
 } {
   const active_theme_id =
-    choice.themeId === "taos"
+    choice.themeId === TAOS_THEME
       ? colourThemeId(choice.palette === "own" ? "graphite" : choice.palette, choice.scheme as SchemeChoice)
       : choice.themeId;
   return { active_theme_id, palette: choice.palette, scheme: choice.scheme };

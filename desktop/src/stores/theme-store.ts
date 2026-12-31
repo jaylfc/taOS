@@ -11,6 +11,7 @@ import { BUILTIN_WALLPAPERS } from "@/stores/builtin-wallpapers";
 export type { Wallpaper } from "@/stores/builtin-wallpapers";
 import type { Wallpaper } from "@/stores/builtin-wallpapers";
 import { loadWallpaperMemory, withWallpaper } from "@/stores/wallpaper-memory";
+import { TAOS_THEME } from "@/stores/theme-mix";
 
 // Wallpapers are split into (image, fallback) pairs rather than a single
 // background-shorthand so CSS media queries can control background-size
@@ -268,6 +269,8 @@ interface ThemeStore {
   wallpaperIdByTheme: Record<string, string>;
 
   setWallpaper: (id: string) => void;
+  /** Shows the saved wallpaper at start: nobody picked it now, so it is noted for no theme. */
+  restoreWallpaper: (id: string) => void;
   toggleOverlayText: () => void;
   setWallpaperParam: (key: keyof WallpaperParams, value: number) => void;
   setWallpaperFit: (fit: WallpaperFit) => void;
@@ -300,7 +303,7 @@ export const useThemeStore = create<ThemeStore>((set, get) => ({
   structure: {},
   effects: [],
 
-  activeThemeId: "taos",
+  activeThemeId: TAOS_THEME,
   activePalette: "own",
   activeScheme: "dark",
   wallpaperByTheme: {},
@@ -318,6 +321,11 @@ export const useThemeStore = create<ThemeStore>((set, get) => ({
         wallpaperIdByTheme: withWallpaper(s.wallpaperIdByTheme, s.activeThemeId, s.activePalette, id),
       }));
     }
+  },
+
+  restoreWallpaper(id) {
+    const wp = WALLPAPERS.find((w) => w.id === id);
+    if (wp) set(wallpaperFields(wp, id));
   },
 
   toggleOverlayText() {

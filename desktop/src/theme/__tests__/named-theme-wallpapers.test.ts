@@ -25,10 +25,10 @@ it("keeps a wallpaper the person picked for the theme", () => {
 });
 
 it("brings back the person's own wallpaper when returning to taOS", () => {
-  chooseTheme("taos");
+  chooseTheme("@taos");
   useThemeStore.getState().setWallpaper("ocean");
   chooseTheme("indigo");
-  chooseTheme("taos");
+  chooseTheme("@taos");
   expect(useThemeStore.getState().wallpaperId).toBe("ocean");
 });
 

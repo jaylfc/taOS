@@ -31,7 +31,7 @@ beforeEach(() => {
   root.removeAttribute("data-colour-set");
   window.matchMedia = vi.fn(() => day.query) as unknown as typeof window.matchMedia;
   day.query.matches = true;
-  useThemeStore.setState({ activeThemeId: "taos", activePalette: "own", activeScheme: "dark", wallpaperIdByTheme: {}, themeDefaultWallpaperId: {}, wallpaperId: "graphite" });
+  useThemeStore.setState({ activeThemeId: "@taos", activePalette: "own", activeScheme: "dark", wallpaperIdByTheme: {}, themeDefaultWallpaperId: {}, wallpaperId: "graphite" });
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -39,7 +39,7 @@ describe("a person who never chose a theme", () => {
   it("gets Graphite dark, and nothing is written for them", async () => {
     stored({});
     await restoreActiveTheme();
-    expect(useThemeStore.getState().activeThemeId).toBe("taos");
+    expect(useThemeStore.getState().activeThemeId).toBe("@taos");
     expect(useThemeStore.getState().activePalette).toBe("own");
     expect(useThemeStore.getState().activeScheme).toBe("dark");
     expect(shellBg()).toBe("#181a1f");
@@ -50,7 +50,7 @@ describe("a person who never chose a theme", () => {
   it("is not assumed when the choice cannot be read", async () => {
     stored({}, 500);
     await restoreActiveTheme();
-    expect(useThemeStore.getState().activeThemeId).toBe("taos");
+    expect(useThemeStore.getState().activeThemeId).toBe("@taos");
     expect(shellBg()).toBe("");
   });
 });
@@ -82,7 +82,7 @@ describe("follow the day", () => {
     expect(shellBg()).toBe("#edeae6");
     day.set(true);
     expect(shellBg()).toBe("#181a1f");
-    expect(useThemeStore.getState().activeThemeId).toBe("taos");
+    expect(useThemeStore.getState().activeThemeId).toBe("@taos");
     expect(useThemeStore.getState().wallpaperId).toBe("ocean");
     expect(puts).toEqual([]);
   });

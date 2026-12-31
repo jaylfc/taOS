@@ -1,3 +1,4 @@
+import { TAOS_THEME } from "@/stores/theme-mix";
 import { useEffect, useState } from "react";
 import { Palette } from "lucide-react";
 import { PillButton } from "@/components/look";
@@ -28,7 +29,7 @@ export function ThemesPage({ query }: { query: string }) {
   }, []);
 
   const builtin = new Set(BUILTIN_THEMES.map((t) => t.theme_id));
-  const taos: Theme = { theme_id: "taos", name: "taOS", config: builtinConfig("default") ?? BUILTIN_THEMES[0]!.config };
+  const taos: Theme = { theme_id: TAOS_THEME, name: "taOS", config: builtinConfig("default") ?? BUILTIN_THEMES[0]!.config };
   const themes: Theme[] = [taos, ...BUILTIN_THEMES, ...installed.filter((t) => !builtin.has(t.theme_id))];
   const q = query.toLowerCase();
   const rows = themes.filter((t) => t.name.toLowerCase().includes(q));
@@ -67,7 +68,7 @@ export function ThemesPage({ query }: { query: string }) {
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate text-[15px] font-semibold text-shell-text">{t.name}</span>
-                  <span className="text-[13px] text-shell-text/70">{t.theme_id === "taos" || builtin.has(t.theme_id) ? "Built in" : "Installed"}</span>
+                  <span className="text-[13px] text-shell-text/70">{t.theme_id === TAOS_THEME || builtin.has(t.theme_id) ? "Built in" : "Installed"}</span>
                 </span>
                 {t.theme_id === active && t.theme_id !== unsaved ? (
                   <span role="status" aria-label={`${t.name} in use`} className="px-2 text-[13px] font-semibold text-shell-hue-green">In use</span>

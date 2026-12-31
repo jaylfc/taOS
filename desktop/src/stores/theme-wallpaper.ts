@@ -3,6 +3,7 @@ import type { ThemeConfig } from "@/theme/theme-config";
 import { BUILTIN_THEMES } from "@/theme/builtin-themes";
 import { resolveColourTheme } from "@/theme/colour-sets";
 import { useThemeStore, wallpaperFields, DEFAULT_WP } from "@/stores/theme-store";
+import { TAOS_THEME } from "@/stores/theme-mix";
 import { rememberedWallpaper, withWallpaper } from "@/stores/wallpaper-memory";
 
 // Apply the right wallpaper to the live desktop when the user actively SWITCHES
@@ -29,7 +30,7 @@ export function applyThemeDefaultWallpaper(themeId: string, cfg: ThemeConfig, le
   // taOS has no wallpaper of its own: with nothing remembered it only takes away
   // the one that came with the theme before it.
   const cameWithTheme = state.wallpaperId === (state.themeDefaultWallpaperId[leaving ?? ""] ?? builtinConfig(leaving ?? "")?.defaultWallpaperId);
-  if (themeId === "taos" && !remembered && !cameWithTheme) return;
+  if (themeId === TAOS_THEME && !remembered && !cameWithTheme) return;
   const target = remembered ?? cfg.defaultWallpaperId ?? DEFAULT_WP.id;
   if (!target) return; // no positive reason to change the wallpaper
   if (target === state.wallpaperId) return; // already showing it
@@ -63,7 +64,8 @@ function saveWebPictures() {
   try { localStorage.setItem(WEB_KEY, JSON.stringify(Object.fromEntries(webPictures))); } catch { /* best-effort */ }
 }
 
-function rememberWebPicture() {
+/** Keeps the fields of a picture from the web, so it can be put back later. */
+export function rememberWebPicture() {
   const s = useThemeStore.getState();
   if (!s.getWallpapers().some((w) => w.id === s.wallpaperId)) {
     webPictures.set(s.wallpaperId, shownWallpaper());

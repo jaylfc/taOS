@@ -12,7 +12,7 @@ beforeEach(() => {
   root.removeAttribute("data-colour-set");
   puts = [];
   saveStatus = 200;
-  useThemeStore.setState({ activeThemeId: "taos", activePalette: "own", activeScheme: "dark", wallpaperIdByTheme: {} });
+  useThemeStore.setState({ activeThemeId: "@taos", activePalette: "own", activeScheme: "dark", wallpaperIdByTheme: {} });
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === "PUT") {
       puts.push(JSON.parse(String(init.body)));

@@ -130,7 +130,7 @@ export function useSessionPersistence() {
       .then((data: { wallpaper?: string; wallpaperScheme?: "light" | "dark" }) => {
         useSchemeKnown.setState({ stored: data.wallpaperScheme ?? null });
         if (data.wallpaper) {
-          useThemeStore.getState().setWallpaper(data.wallpaper);
+          useThemeStore.getState().restoreWallpaper(data.wallpaper);
         }
       })
       .catch(() => useSchemeKnown.setState({ stored: null }))

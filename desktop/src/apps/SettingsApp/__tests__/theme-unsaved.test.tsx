@@ -15,7 +15,7 @@ beforeEach(() => {
   root.removeAttribute("style");
   saves = [];
   themes = "ok";
-  useThemeStore.setState({ activeThemeId: "taos", activePalette: "own", activeScheme: "dark", scheme: "dark", wallpaperIdByTheme: {} });
+  useThemeStore.setState({ activeThemeId: "@taos", activePalette: "own", activeScheme: "dark", scheme: "dark", wallpaperIdByTheme: {} });
   vi.stubGlobal("fetch", vi.fn((_: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method !== "PUT") {
       const list = () => new Response(JSON.stringify([MINE]));
@@ -87,7 +87,7 @@ describe("a failed save after leaving the page", () => {
     await saves[1]!.answer(403);
     expect(alert()).toHaveTextContent(/not saved/i);
     press("Revert");
-    expect(useThemeStore.getState().activeThemeId).toBe("taos");
+    expect(useThemeStore.getState().activeThemeId).toBe("@taos");
     expect(alert()).toBeNull();
     expect(bar()).toBeNull();
   });
@@ -158,7 +158,7 @@ describe("what is on the page is not always what was not saved", () => {
     pickTile("taOS Indigo");
     expect(accent()).toBe(indigo);
     press("Revert");
-    expect(useThemeStore.getState().activeThemeId).toBe("taos");
+    expect(useThemeStore.getState().activeThemeId).toBe("@taos");
     // Graphite's own accent again: neither Indigo's nor the preview's
     expect(accent()).toBe(builtinConfig("graphite-dark")!.tokens!["--color-accent"]);
     expect(accent()).not.toBe(indigo);
@@ -176,7 +176,7 @@ describe("what is on the page is not always what was not saved", () => {
     expect(alert()).toHaveTextContent(/not saved/i);
     expect(bar()).toBeInTheDocument();
     press("Revert");
-    expect(useThemeStore.getState().activeThemeId).toBe("taos");
+    expect(useThemeStore.getState().activeThemeId).toBe("@taos");
     expect(accent()).not.toBe(indigo);
     expect(alert()).toBeNull();
   });
@@ -203,7 +203,7 @@ describe("what is on the page is not always what was not saved", () => {
     await saves[0]!.answer(403);
     await open();
     press("Revert");
-    expect(useThemeStore.getState().activeThemeId).toBe("taos");
+    expect(useThemeStore.getState().activeThemeId).toBe("@taos");
     expect(accent()).not.toBe("rgb(1, 2, 3)");
   });
 });

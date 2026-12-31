@@ -66,7 +66,7 @@ export const SETTINGS: SettingEntry[] = [
   { id: "appearance.wallpaper", page: "appearance", title: "Wallpaper", words: "background picture image photo" },
   { id: "appearance.lockPicture", page: "appearance", title: "Lock screen picture", words: "lock wallpaper background taos name same desktop" },
   { id: "appearance.fit", page: "appearance", title: "Wallpaper fit", words: "background stretch tile center centre fill" },
-  { id: "appearance.theme", page: "appearance", title: "Palette", words: "colors theme palette accent graphite ice warm mono" },
+  { id: "appearance.theme", page: "appearance", title: "Palette", words: "colours colors theme palette accent graphite ice warm mono" },
   { id: "appearance.reduceMotion", page: "appearance", title: "Reduce motion", words: "animations animation transitions" },
   { id: "appearance.indicators", page: "appearance", title: "App type indicators", words: "badges outlines icons" },
   { id: "appearance.more", page: "appearance", title: "Theme", words: "skins design preview indigo" },

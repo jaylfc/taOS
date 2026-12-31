@@ -30,7 +30,7 @@ describe("a link with a name that is no page", () => {
   });
 });
 
-it.each(["look", "dock", "network", "updates", "accounts", "backup"])("the manual's word %s is found", (word) => {
+it.each(["look", "colours", "dock", "network", "updates", "accounts", "backup"])("the manual's word %s is found", (word) => {
   expect(search(word, PAGES, true).length).toBeGreaterThan(0);
 });
 
