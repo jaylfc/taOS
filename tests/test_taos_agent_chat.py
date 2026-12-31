@@ -10,7 +10,7 @@ import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import pytest_asyncio
@@ -450,7 +450,7 @@ async def test_chat_queued_message_claude_code_shell_rules_overwrites_active_tur
     monkeypatch.setattr(ta_module, "ClaudeCodeCliAdapter", lambda cfg, sink: mock_adapter)
 
     # Set up the agent loop mid-turn
-    from tinyagentos.agent_loop import AgentLoop, LoopAction
+    from tinyagentos.agent_loop import AgentLoop
     loop = AgentLoop()
     app.state.taos_agent_loop = loop
     # Put the loop mid-turn
