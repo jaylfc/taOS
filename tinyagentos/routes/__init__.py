@@ -359,6 +359,7 @@ def register_all_routers(app):
     _mount(app, 'tinyagentos.routes.cast', _csrf)
 
     _mount(app, 'tinyagentos.routes.shared_folders', _csrf)
+    _mount(app, 'tinyagentos.routes.shared_folder_members', _csrf)
 
     _mount(app, 'tinyagentos.routes.providers', _csrf)
 

@@ -1037,6 +1037,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
                 logger.info("agent DM owner backfill: %d channel(s)", len(_dm_owned))
         except Exception:
             logger.exception("agent DM owner backfill failed")
+        await shared_folders.bind()  # owners and member ids for folders from before
 
         # Archive any agent DM channels left live by a removal path that
         # bypassed archive (a cleaned-up failed deploy, a hard-delete of a
@@ -2280,6 +2281,7 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.conversion = conversion_manager
     app.state.agent_messages = agent_messages
     app.state.shared_folders = shared_folders
+    shared_folders.attach(app.state)
     app.state.streaming_sessions = streaming_sessions
     app.state.expert_agents = expert_agents
     app.state.app_orchestrator = app_orchestrator

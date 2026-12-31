@@ -3,6 +3,8 @@ from __future__ import annotations
 import pytest
 import pytest_asyncio
 
+from shared_folders_world import register_configured_agent
+from tinyagentos.shared_folder_directory import MACHINE_OWNER, Member
 from tinyagentos.shared_folders import SharedFolderManager
 
 
@@ -22,80 +24,65 @@ class TestSharedFolderManager:
         assert fid is not None
         assert (folder_mgr.storage_dir / "docs").is_dir()
 
-    async def test_list_folders_empty(self, folder_mgr):
-        folders = await folder_mgr.list_folders()
-        assert folders == []
+    async def test_rows_start_empty(self, folder_mgr):
+        assert await folder_mgr._rows() == []
 
-    async def test_list_folders(self, folder_mgr):
-        await folder_mgr.create_folder("alpha")
+    async def test_rows_are_by_name(self, folder_mgr):
         await folder_mgr.create_folder("beta")
-        folders = await folder_mgr.list_folders()
-        assert len(folders) == 2
-        assert folders[0]["name"] == "alpha"
-        assert folders[1]["name"] == "beta"
+        await folder_mgr.create_folder("alpha")
+        assert [f["name"] for f in await folder_mgr._rows()] == ["alpha", "beta"]
 
     async def test_create_folder_with_agents(self, folder_mgr):
-        fid = await folder_mgr.create_folder("team", agents=["naira", "kira"])
-        folders = await folder_mgr.list_folders(agent_name="naira")
-        assert len(folders) == 1
-        assert folders[0]["name"] == "team"
-        assert folders[0]["permission"] == "readwrite"
+        fid = await folder_mgr.create_folder("team", agents=["naira-id", "kira-id"])
+        rows = await folder_mgr.members(fid)
+        assert [(r["member_id"], r["permission"]) for r in rows] == [
+            ("kira-id", "change"), ("naira-id", "change")]
 
-    async def test_list_folders_by_agent(self, folder_mgr):
-        fid1 = await folder_mgr.create_folder("team-a", agents=["naira"])
-        fid2 = await folder_mgr.create_folder("team-b", agents=["kira"])
-        assert len(await folder_mgr.list_folders(agent_name="naira")) == 1
-        assert len(await folder_mgr.list_folders(agent_name="kira")) == 1
-        assert len(await folder_mgr.list_folders(agent_name="zara")) == 0
-
-    async def test_delete_folder(self, folder_mgr):
+    async def test_delete_folder_moves_it_to_the_bin(self, folder_mgr):
         fid = await folder_mgr.create_folder("temp")
-        assert (folder_mgr.storage_dir / "temp").is_dir()
-        deleted = await folder_mgr.delete_folder(fid)
-        assert deleted is True
-        assert not (folder_mgr.storage_dir / "temp").exists()
-        folders = await folder_mgr.list_folders()
-        assert len(folders) == 0
+        (folder_mgr.storage_dir / "temp" / "kept.txt").write_text("kept")
+        assert await folder_mgr.delete_folder(fid) is True
+        assert (await folder_mgr.get(fid))["binned_at"] is not None
+        # the files do not move, so nothing can go wrong with them on the way
+        assert (folder_mgr.storage_dir / "temp" / "kept.txt").read_text() == "kept"
+        other = await folder_mgr.create_folder("temp")
+        assert (await folder_mgr.get(other))["disk_dir"] != "temp"
+        await folder_mgr.rename(other, "another")
+        assert await folder_mgr.delete_folder(fid) is False
+        assert await folder_mgr.restore(fid) == "temp"
+        assert (folder_mgr.storage_dir / "temp" / "kept.txt").read_text() == "kept"
+
+    async def test_a_folder_on_a_drive_that_is_away_stops_nothing(self, folder_mgr, tmp_path):
+        fid = await folder_mgr.create_folder("far")
+        disk = folder_mgr.storage_dir / "far"
+        disk.rmdir()
+        disk.symlink_to(tmp_path / "drive")
+        await folder_mgr._post_init()  # the start
+        assert await folder_mgr.delete_folder(fid) is True
+        assert await folder_mgr.restore(fid) == "far"
+        assert disk.is_symlink()
+        other = await folder_mgr.create_folder("near")
+        await folder_mgr.rename(fid, "away")
+        assert (await folder_mgr.get(await folder_mgr.create_folder("far")))["disk_dir"] != "far"
+        assert (await folder_mgr.get(other))["disk_dir"] == "near"
 
     async def test_delete_nonexistent_folder(self, folder_mgr):
         deleted = await folder_mgr.delete_folder(999)
         assert deleted is False
 
-    async def test_list_files_empty(self, folder_mgr):
-        await folder_mgr.create_folder("empty")
-        files = folder_mgr.list_files("empty")
-        assert files == []
-
-    async def test_list_files(self, folder_mgr):
-        await folder_mgr.create_folder("data")
-        (folder_mgr.storage_dir / "data" / "test.txt").write_text("hello")
-        files = folder_mgr.list_files("data")
-        assert len(files) == 1
-        assert files[0]["name"] == "test.txt"
-        assert files[0]["size_mb"] >= 0
-
-    async def test_list_files_nonexistent_folder(self, folder_mgr):
-        files = folder_mgr.list_files("nonexistent")
-        assert files == []
-
-    async def test_grant_access(self, folder_mgr):
+    async def test_set_and_remove_member(self, folder_mgr):
         fid = await folder_mgr.create_folder("secret")
-        await folder_mgr.grant_access(fid, "naira", "read")
-        folders = await folder_mgr.list_folders(agent_name="naira")
-        assert len(folders) == 1
-        assert folders[0]["permission"] == "read"
+        await folder_mgr.set_member(fid, "agent", "naira-id", "view")
+        assert (await folder_mgr.member_row(fid, "agent", "naira-id"))["permission"] == "view"
+        await folder_mgr.set_member(fid, "agent", "naira-id", "change")
+        assert (await folder_mgr.member_row(fid, "agent", "naira-id"))["permission"] == "change"
+        assert await folder_mgr.remove_member(fid, "agent", "naira-id") is True
+        assert await folder_mgr.member_row(fid, "agent", "naira-id") is None
 
-    async def test_revoke_access(self, folder_mgr):
-        fid = await folder_mgr.create_folder("secret", agents=["naira"])
-        assert len(await folder_mgr.list_folders(agent_name="naira")) == 1
-        await folder_mgr.revoke_access(fid, "naira")
-        assert len(await folder_mgr.list_folders(agent_name="naira")) == 0
-
-    async def test_grant_replaces_permission(self, folder_mgr):
-        fid = await folder_mgr.create_folder("docs", agents=["naira"])
-        await folder_mgr.grant_access(fid, "naira", "read")
-        folders = await folder_mgr.list_folders(agent_name="naira")
-        assert folders[0]["permission"] == "read"
+    async def test_nobody_has_access_without_a_directory(self, folder_mgr):
+        fid = await folder_mgr.create_folder("closed", agents=["naira-id"])
+        member = Member("agent", "naira-id")
+        assert await folder_mgr.allows(member, fid, "view") is False
 
     async def test_unique_name_constraint(self, folder_mgr):
         await folder_mgr.create_folder("unique")
@@ -187,6 +174,7 @@ async def test_api_upload_to_nonexistent_folder(client):
 
 @pytest.mark.asyncio
 async def test_api_grant_access(client):
+    await register_configured_agent(client._transport.app)
     resp = await client.post("/api/shared-folders", json={
         "name": "access-test",
     })
@@ -202,7 +190,7 @@ async def test_api_grant_access(client):
     resp = await client.get("/api/shared-folders?agent_name=test-agent")
     folders = resp.json()
     assert len(folders) == 1
-    assert folders[0]["permission"] == "read"
+    assert folders[0]["permission"] == "view"
 
 
 @pytest.mark.asyncio
@@ -244,3 +232,26 @@ class TestSharedFolderTraversal:
             folder_mgr._safe_label("..")
         with pytest.raises(ValueError):
             folder_mgr._safe_label("")
+
+
+class _Computer:
+    """A directory for a computer that may not have accounts yet."""
+
+    def __init__(self):
+        self.primary = None
+
+    def owner_id(self):
+        return self.primary
+
+
+@pytest.mark.asyncio
+async def test_folders_of_a_computer_without_accounts_pass_to_the_first_account(folder_mgr):
+    fid = await folder_mgr.create_folder("early")
+    folder_mgr.directory = computer = _Computer()
+    await folder_mgr.bind()
+    assert [m["member_id"] for m in await folder_mgr.members(fid)] == [MACHINE_OWNER]
+    computer.primary = "person-1"
+    await folder_mgr.bind()
+    await folder_mgr.bind()
+    assert [(m["member_id"], m["owner"]) for m in await folder_mgr.members(fid)] == [
+        ("person-1", True)]

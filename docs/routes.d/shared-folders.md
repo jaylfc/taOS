@@ -1,12 +1,17 @@
 ## Shared folders
 
-A folder belongs to the person who made it. No rights on a folder answers `404`, like a folder that does not exist.
+A folder has members, people and agents, with `view` or `change`; owners and administrators manage it. A folder the caller has no right to answers `404`, like one that does not exist. Rules: `docs/agent-manual/repo/27-shared-folders.md`.
 
-- `GET /api/shared-folders?agent_name=` -- folders the caller has rights on
-- `POST /api/shared-folders` -- `{name, description?, agents?}`; needs control of each agent
-- `GET /api/shared-folders/{name}/files` -- owner, administrator, or an agent with access (and its person)
-- `POST /api/shared-folders/{name}/upload` -- the same, with `readwrite` access
-- `POST /api/shared-folders/{id}/access` -- `{agent_name, permission}`; needs control of the folder and the agent
-- `DELETE /api/shared-folders/{id}/access/{agent_name}` -- folder owner or administrator
-- `DELETE /api/shared-folders/{id}` -- folder owner or administrator
-- `PUT /api/shared-folders/{id}/owner` -- `{username}`; administrators only, for folders made before owners were recorded
+- `GET /api/shared-folders?agent_name=&all=` -- folders the caller may view; `all=true` adds the ones they manage
+- `POST /api/shared-folders` -- `{name, description?, agents?}`; needs control of each agent; an agent makes it for its person
+- `PATCH /api/shared-folders/{id}` -- `{name?, description?}`; owner or administrator
+- `DELETE /api/shared-folders/{id}` -- to the bin; owner or administrator
+- `GET /api/shared-folders/bin` -- folders in the bin the caller may bring back
+- `POST /api/shared-folders/{id}/restore` -- out of the bin; owner or administrator
+- `GET /api/shared-folders/{name or id}/files?path=` -- members; with `path` folders too
+- `GET /api/shared-folders/{name or id}/files/{path}` -- one file; members
+- `POST /api/shared-folders/{name or id}/upload?path=&overwrite=` -- members with `change`; `409` when the file exists
+- `GET /api/shared-folders/{id}/access` -- the members; owner or administrator
+- `POST /api/shared-folders/{id}/access` -- `{member_type, member_id}` or `{agent_name}`, `permission`, `subfolder?`, `owner?`; needs control of an agent that is added
+- `DELETE /api/shared-folders/{id}/access/{type}/{member_id}` or `.../access/{agent_name}` -- owner or administrator
+- `PUT /api/shared-folders/{id}/owner` -- `{username}`; administrators only, replaces the owners

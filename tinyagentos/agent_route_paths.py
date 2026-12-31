@@ -19,6 +19,16 @@ _AGENT_RENDER_ROUTES = (
 _AGENT_CONTAINER_QUOTA_ROUTE = ("GET", re.compile(r"^/api/agents/containers/quota$"))
 
 
+# Shared folders: the route treats the token as that agent and asks the folder's
+# member list. No scope is needed; membership is the grant.
+_AGENT_SHARED_FOLDER_ROUTE = re.compile(r"^/api/shared-folders(/.*)?$")
+
+
+def _is_agent_shared_folder_path(path: str) -> bool:
+    """True for the shared folder routes, whatever the method."""
+    return bool(_AGENT_SHARED_FOLDER_ROUTE.match(path))
+
+
 def _is_agent_render_path(method: str, path: str) -> bool:
     """True only for the render job routes a gpu_render token may reach."""
     return any(m == method and rx.match(path) for m, rx in _AGENT_RENDER_ROUTES)

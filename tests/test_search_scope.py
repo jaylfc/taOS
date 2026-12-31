@@ -41,8 +41,10 @@ async def w(client):
     reg = app.state.agent_registry
     if reg._db is None:
         await reg.init()
+    ids = {}
     for name, owner in (("alice-zebrafish", alice), ("bob-zebrafish", bob)):
         rec = await reg.register(framework="openclaw", display_name=name, handle=name, user_id=owner)
+        ids[name] = rec["canonical_id"]
         app.state.config.agents.append({
             "name": name, "registry_canonical_id": rec["canonical_id"],
             "framework": "openclaw", "framework_update_status": "idle"})
@@ -51,8 +53,8 @@ async def w(client):
     for i in range(8):  # newer than alice's: a scope applied after the limit loses hers
         await messages.send("bob-zebrafish", "bob-helper", f"{WORD} from bob {i}")
     folders = app.state.shared_folders
-    await folders.create_folder(f"alice-{WORD}", agents=["alice-zebrafish"])
-    await folders.create_folder(f"bob-{WORD}", agents=["bob-zebrafish"])
+    await folders.create_folder(f"alice-{WORD}", agents=[ids["alice-zebrafish"]])
+    await folders.create_folder(f"bob-{WORD}", agents=[ids["bob-zebrafish"]])
     await folders.create_folder(f"nobody-{WORD}")
     app.state._startup_complete = True
     return {"app": app, "alice": alice, "bob": bob, "admin": admin}

@@ -327,10 +327,10 @@ async def require_agent_access(
     await require_agent_owner_or_admin(request, current_user(request), name, exact=exact)
 
 
-async def can_access_agent(request: Request, agent_id: str | None) -> bool:
+async def can_access_agent(request: Request, agent_id: str | None, *, exact: bool = False) -> bool:
     """Boolean form of :func:`require_agent_access`, for filtering lists."""
     try:
-        await require_agent_access(request, agent_id)
+        await require_agent_access(request, agent_id, exact=exact)
     except HTTPException:
         return False
     return True

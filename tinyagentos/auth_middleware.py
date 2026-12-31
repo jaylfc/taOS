@@ -43,7 +43,7 @@ from tinyagentos.device_scopes import (
     VOICE_TTS,
     effective_scopes,
 )
-from tinyagentos.agent_route_paths import _is_agent_container_quota_path, _is_agent_render_path
+from tinyagentos.agent_route_paths import _is_agent_container_quota_path, _is_agent_render_path, _is_agent_shared_folder_path
 from tinyagentos.agent_token_route_log import call_and_record_bound_agent
 from tinyagentos.device_store import DEVICE_TOKEN_PREFIX
 from tinyagentos.rate_limit import MovingWindowLimiter
@@ -1490,7 +1490,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         or _is_container_request_action_path(request.method, path)
                         or _is_agent_container_quota_path(request.method, path)
                         or _is_agent_skill_exec_path(request.method, path)
-                        or _is_memory_path(request.method, path)
+                        or _is_memory_path(request.method, path) or _is_agent_shared_folder_path(path)
                     )
 
                     if is_allowlisted:

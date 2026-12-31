@@ -1,25 +1,60 @@
+"""Shared folders over HTTP: the folders and the files in them.
+
+Every route asks ``SharedFolderManager.allows`` (through ``find`` or
+``list_for``). A folder the caller has no right to and a folder that does not
+exist give the same 404.
+"""
 from __future__ import annotations
 
-import logging
+import asyncio
+import os
 
-from fastapi import APIRouter, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from tinyagentos.auth_context import (
-    agent_bound_name,
-    can_access_agent,
-    is_human_admin,
-    resolve_agent_owner,
+from tinyagentos.auth_context import can_access_agent
+from tinyagentos.shared_folder_directory import Member, caller
+from tinyagentos.shared_folder_files import (
+    UploadRefused, list_dir, open_file, receive_upload, split_path,
 )
-
-logger = logging.getLogger(__name__)
+from tinyagentos.shared_folders import FolderNameTaken
 
 router = APIRouter()
+BASE = "/api/shared-folders"
 
-# What a caller may do with one folder, weakest first. CONTROL (delete, give
-# and take access) belongs to the folder's owner and to administrators only.
-READ, WRITE, CONTROL = 1, 2, 3
+
+def not_found() -> JSONResponse:
+    return JSONResponse({"error": "not found"}, status_code=404)
+
+
+async def who(request: Request) -> Member | None:
+    """The caller. An agent that speaks of another agent is treated as nobody."""
+    await request.app.state.shared_folders.bind()
+    member = await caller(request)
+    named = request.query_params.get("agent_name")
+    if member is not None and member.kind == "agent" and named is not None:
+        directory = request.app.state.shared_folders.directory
+        if await directory.agent_id_for(named) != member.id:
+            return None
+    return member
+
+
+async def may_add_agent(request: Request, member: Member | None, ref: str,
+                        agent_id: str | None) -> bool:
+    """Only somebody who controls an agent puts it into a folder.
+
+    What is checked is *agent_id*, the agent that is added: another agent may have the text *ref* as its name.
+    """
+    if member is None or member.kind != "person":
+        return False
+    if agent_id is None:
+        return await can_access_agent(request, ref)
+    return await can_access_agent(request, agent_id, exact=True)
+
+
+def _names_another(request: Request, member: Member | None) -> bool:
+    return member is None and "agent_name" in request.query_params
 
 
 class CreateFolderRequest(BaseModel):
@@ -28,197 +63,167 @@ class CreateFolderRequest(BaseModel):
     agents: list[str] | None = None
 
 
-class GrantAccessRequest(BaseModel):
-    agent_name: str
-    permission: str = "readwrite"
+class UpdateFolderRequest(BaseModel):
+    name: str | None = None
+    description: str | None = None
 
 
-class SetOwnerRequest(BaseModel):
-    username: str
+def _name_answer(exc: Exception) -> JSONResponse:
+    if isinstance(exc, FolderNameTaken):
+        return JSONResponse({"error": f"Folder '{exc}' already exists"}, status_code=409)
+    return JSONResponse({"error": "Invalid folder name"}, status_code=400)
 
 
-async def _rights(request: Request, folder: dict, access: dict[str, str]) -> int:
-    """The caller's rights on *folder*; 0 means it does not exist for them.
-
-    *access* is the folder's ``{agent name: permission}``. An agent token has
-    what its own agent was given. A person has what they own, plus what their
-    own agents were given. A folder with no recorded owner (made before owners
-    were recorded) is under an administrator's control, and people whose agents
-    already had access to it keep exactly that access.
-    """
-    def granted(agent: str) -> int:
-        if agent not in access:
-            return 0
-        return WRITE if access[agent] == "readwrite" else READ
-
-    bound = agent_bound_name(request)
-    if bound:
-        return granted(bound)
-    if is_human_admin(request):
-        return CONTROL
-    user_id = getattr(request.state, "user_id", None)
-    if not user_id:
-        return 0
-    if folder["owner_type"] == "user" and folder["owner_name"] == user_id:
-        return CONTROL
-    best = 0
-    # Configured agents only: a grant left behind by a deleted agent must not
-    # pass to whoever registers its name as a handle.
-    config = getattr(request.app.state, "config", None)
-    for agent in getattr(config, "agents", None) or []:
-        name = agent.get("name")
-        if granted(name) > best and await resolve_agent_owner(request, name) == user_id:
-            best = granted(name)
-    return best
-
-
-async def _require(request: Request, folder: dict | None, needed: int) -> dict:
-    """*folder*, or 404 when the caller may not know it exists, 403 when the
-    caller may see it but not do this."""
-    have = 0
-    if folder is not None:
-        grants = await request.app.state.shared_folders.access_by_folder()
-        have = await _rights(request, folder, grants.get(folder["id"], {}))
-    if not have:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    if have < needed:
-        raise HTTPException(status_code=403, detail="forbidden")
-    return folder
-
-
-async def _require_agents(request: Request, names: list[str]) -> None:
-    for name in names:
-        if not await can_access_agent(request, name):
-            raise HTTPException(status_code=403, detail="forbidden")
-
-
-@router.get("/api/shared-folders")
-async def list_shared_folders(request: Request, agent_name: str | None = None):
-    bound = agent_bound_name(request)
-    if bound and agent_name and agent_name != bound:
-        raise HTTPException(status_code=403, detail="forbidden")
+@router.get(BASE)
+async def list_shared_folders(request: Request, agent_name: str | None = None,
+                              all: bool = False, member: Member | None = Depends(who)):
     mgr = request.app.state.shared_folders
-    grants = await mgr.access_by_folder()
-    return [
-        folder for folder in await mgr.list_folders(agent_name=agent_name)
-        if await _rights(request, folder, grants.get(folder["id"], {}))
-    ]
+    if _names_another(request, member):
+        return not_found()
+    folders = await mgr.list_for(member)
+    if all:  # an owner or admin looking for what they manage
+        seen = {folder["id"] for folder in folders}
+        folders += [f for f in await mgr.list_for(member, "manage") if f["id"] not in seen]
+        folders.sort(key=lambda folder: folder["name"])
+    if agent_name and member is not None and member.kind == "person":
+        agent = Member("agent", await mgr.directory.agent_id_for(agent_name) or "")
+        theirs = {folder["id"]: folder for folder in await mgr.list_for(agent)}
+        # the right shown is the agent's, as the filter asks about the agent
+        folders = [theirs[folder["id"]] for folder in folders if folder["id"] in theirs]
+    return folders
 
 
-@router.post("/api/shared-folders")
-async def create_shared_folder(request: Request, body: CreateFolderRequest):
+@router.post(BASE)
+async def create_shared_folder(request: Request, body: CreateFolderRequest,
+                               member: Member | None = Depends(who)):
     mgr = request.app.state.shared_folders
-    agents = [name.strip() for name in body.agents or []]
-    await _require_agents(request, agents)
-    bound = agent_bound_name(request)
-    if bound:
-        # The folder belongs to the agent's owner; the agent works in it.
-        agents = [bound]
-    owner = getattr(request.state, "user_id", None) or ""
+    if member is None or not await mgr.directory.is_live(member):
+        return JSONResponse({"error": "forbidden"}, status_code=403)
+    agents, owner = [], member.id
+    if member.kind == "agent":
+        # the folder belongs to the agent's person; the agent works in it
+        agents, owner = [member.id], await mgr.directory.person_of(member.id)
+        if owner is None:
+            return JSONResponse({"error": "forbidden"}, status_code=403)
+    for ref in body.agents or []:
+        agent_id = await mgr.directory.agent_id_for(ref)
+        if agent_id != member.id and not await may_add_agent(request, member, ref, agent_id):
+            return JSONResponse({"error": "forbidden"}, status_code=403)
+        if agent_id is None:
+            return JSONResponse({"error": f"no agent '{ref}'"}, status_code=400)
+        agents.append(agent_id)
     try:
-        if not is_human_admin(request) and (mgr.storage_dir / mgr._safe_label(body.name)).exists():
-            # Also a directory without a record: its files are not the caller's.
-            return JSONResponse({"error": f"Folder '{body.name}' already exists"}, status_code=409)
         folder_id = await mgr.create_folder(
-            name=body.name,
-            description=body.description,
-            owner_type="user" if owner else "global",
-            owner_name=owner,
-            agents=list(dict.fromkeys(agents)),
-        )
-    except ValueError:
-        # _safe_label rejected a traversal name: clean 400, not a 500 + trace.
-        return JSONResponse({"error": "Invalid folder name"}, status_code=400)
-    except Exception as e:
-        if "UNIQUE constraint" in str(e):
-            return JSONResponse({"error": f"Folder '{body.name}' already exists"}, status_code=409)
-        raise
+            body.name, body.description, owner_id=owner,
+            agents=list(dict.fromkeys(agents)))
+    except (ValueError, FolderNameTaken) as exc:
+        return _name_answer(exc)
     return {"id": folder_id, "status": "created"}
 
 
-@router.delete("/api/shared-folders/{folder_id}")
-async def delete_shared_folder(request: Request, folder_id: int):
+@router.get(BASE + "/bin")
+async def list_binned_folders(request: Request, member: Member | None = Depends(who)):
+    return await request.app.state.shared_folders.list_for(member, "restore")
+
+
+@router.patch(BASE + "/{folder_id}")
+async def update_shared_folder(request: Request, folder_id: int, body: UpdateFolderRequest,
+                               member: Member | None = Depends(who)):
     mgr = request.app.state.shared_folders
-    await _require(request, await mgr.get_folder(folder_id), CONTROL)
-    deleted = await mgr.delete_folder(folder_id)
-    if not deleted:
-        return JSONResponse({"error": "Folder not found"}, status_code=404)
+    if not await mgr.allows(member, folder_id, "manage"):
+        return not_found()
+    try:
+        await mgr.rename(folder_id, body.name, body.description)
+    except (ValueError, FolderNameTaken) as exc:
+        return _name_answer(exc)
+    return {"status": "updated"}
+
+
+@router.delete(BASE + "/{folder_id}")
+async def delete_shared_folder(request: Request, folder_id: int,
+                               member: Member | None = Depends(who)):
+    mgr = request.app.state.shared_folders
+    if not await mgr.allows(member, folder_id, "manage"):
+        return not_found()
+    await mgr.delete_folder(folder_id)
     return {"status": "deleted"}
 
 
-async def _require_by_name(request: Request, label: str, needed: int) -> None:
-    folder = await request.app.state.shared_folders.get_folder_by_name(label)
-    if folder is None and is_human_admin(request):
-        return  # a directory without a record: the administrator's
-    await _require(request, folder, needed)
-
-
-@router.get("/api/shared-folders/{name}/files")
-async def list_shared_folder_files(request: Request, name: str):
+@router.post(BASE + "/{folder_id}/restore")
+async def restore_shared_folder(request: Request, folder_id: int,
+                                member: Member | None = Depends(who)):
     mgr = request.app.state.shared_folders
+    if not await mgr.allows(member, folder_id, "restore"):
+        return not_found()
+    return {"status": "restored", "name": await mgr.restore(folder_id)}
+
+
+@router.get(BASE + "/{ref}/files")
+async def list_shared_folder_files(request: Request, ref: str, path: str | None = None,
+                                   member: Member | None = Depends(who)):
+    """Without ``path``: the files at the top. With it (also empty): folders too."""
+    mgr = request.app.state.shared_folders
+    folder = await mgr.find(member, ref)
+    parts = split_path(path)
+    if folder is None or parts is None:
+        return not_found()
     try:
-        label = mgr._safe_label(name)
-    except ValueError:
-        return JSONResponse({"error": "Invalid folder name"}, status_code=400)
-    await _require_by_name(request, label, READ)
-    return mgr.list_files(label)
+        return await asyncio.to_thread(
+            list_dir, mgr.folder_path(folder), parts, with_folders=path is not None)
+    except OSError:
+        return not_found()
 
 
-@router.post("/api/shared-folders/{name}/upload")
-async def upload_to_shared_folder(request: Request, name: str, file: UploadFile):
+class _DescriptorResponse(FileResponse):
+    """A FileResponse for an already opened file, closed when it has been sent."""
+
+    def __init__(self, fd: int, info: os.stat_result, filename: str):
+        super().__init__(f"/proc/self/fd/{fd}", filename=filename, stat_result=info,
+                         media_type=FileResponse(filename, filename=filename).media_type,
+                         headers={"X-Content-Type-Options": "nosniff"})
+        self._fd = fd
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            os.close(self._fd)
+
+
+@router.get(BASE + "/{ref}/files/{file_path:path}")
+async def get_shared_folder_file(request: Request, ref: str, file_path: str,
+                                 member: Member | None = Depends(who)):
     mgr = request.app.state.shared_folders
-    # Both the folder name (URL path) and the upload filename are caller
-    # controlled; sanitize each to a contained label so an uploaded file can
-    # never be written outside the shared-folder root (path traversal).
+    folder = await mgr.find(member, ref)
+    parts = split_path(file_path)
+    if folder is None or not parts:
+        return not_found()
     try:
-        folder_name = mgr._safe_label(name)
-        safe_filename = mgr._safe_label(file.filename or "")
-    except ValueError:
-        return JSONResponse({"error": "Invalid folder or file name"}, status_code=400)
-    await _require_by_name(request, folder_name, WRITE)
-    folder_path = mgr.storage_dir / folder_name
-    if not folder_path.exists():
-        return JSONResponse({"error": f"Folder '{name}' not found"}, status_code=404)
-    dest = folder_path / safe_filename
-    content = await file.read()
-    dest.write_bytes(content)
-    return {"status": "uploaded", "name": safe_filename, "size": len(content)}
+        fd, info = await asyncio.to_thread(open_file, mgr.folder_path(folder), parts)
+    except OSError:
+        return not_found()
+    return _DescriptorResponse(fd, info, parts[-1])
 
 
-@router.post("/api/shared-folders/{folder_id}/access")
-async def grant_folder_access(request: Request, folder_id: int, body: GrantAccessRequest):
-    """Give an agent access: the caller must control the folder and the agent."""
+@router.post(BASE + "/{ref}/upload", openapi_extra={"requestBody": {"content": {
+    "multipart/form-data": {"schema": {"type": "object", "required": ["file"], "properties": {
+        "file": {"type": "string", "format": "binary"}}}}}}})
+async def upload_to_shared_folder(request: Request, ref: str, path: str = "",
+                                  overwrite: bool = False,
+                                  member: Member | None = Depends(who)):
+    """The body is read only after the right to write there has been checked."""
     mgr = request.app.state.shared_folders
-    await _require(request, await mgr.get_folder(folder_id), CONTROL)
-    agent_name = body.agent_name.strip()
-    await _require_agents(request, [agent_name])
-    await mgr.grant_access(folder_id, agent_name, body.permission)
-    return {"status": "granted"}
-
-
-@router.delete("/api/shared-folders/{folder_id}/access/{agent_name}")
-async def revoke_folder_access(request: Request, folder_id: int, agent_name: str):
-    """Take an agent's access away: for whoever controls the folder."""
-    mgr = request.app.state.shared_folders
-    await _require(request, await mgr.get_folder(folder_id), CONTROL)
-    await mgr.revoke_access(folder_id, agent_name)
-    return {"status": "revoked"}
-
-
-@router.put("/api/shared-folders/{folder_id}/owner")
-async def set_folder_owner(request: Request, folder_id: int, body: SetOwnerRequest):
-    """Record who owns a folder. Administrators only.
-
-    Folders made before owners were recorded have none; this is how their
-    person gets them back.
-    """
-    if not is_human_admin(request):
-        raise HTTPException(status_code=403, detail="forbidden")
-    mgr = request.app.state.shared_folders
-    if await mgr.get_folder(folder_id) is None:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    person = request.app.state.auth.find_user(body.username)
-    if person is None:
-        raise HTTPException(status_code=404, detail="user not found")
-    await mgr.set_owner(folder_id, person["id"])
-    return {"status": "updated", "owner": body.username}
+    folder = await mgr.find(member, ref)
+    parts = split_path(path)
+    if (folder is None or parts is None
+            or not await mgr.allows(member, folder["id"], "change", path)):
+        return not_found()
+    try:
+        name, size = await receive_upload(
+            request, mgr.folder_path(folder), parts,
+            overwrite=overwrite, safe_name=mgr._safe_label)
+    except UploadRefused as exc:
+        return JSONResponse({"error": str(exc)}, status_code=exc.status)
+    except OSError:  # a link or a file where a directory was asked for
+        return not_found()
+    return {"status": "uploaded", "name": name, "size": size}

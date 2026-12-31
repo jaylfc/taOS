@@ -2056,12 +2056,32 @@ Results are limited to the signed-in person (`tinyagentos/routes/search.py`):
 | Caller | Agents | Agent messages | Shared folders |
 |---|---|---|---|
 | admin session, host token, single-password owner | all | all | all |
-| member session | own, plus agents shared with them | sent or received by an agent they own, under its name, canonical id or handle | folders one of their agents has access to |
-| per-agent local token | itself | its own | folders it has access to |
+| member session | own, plus agents shared with them | sent or received by an agent they own, under its name, canonical id or handle | folders they or one of their agents are members of |
+| per-agent local token | itself | its own | folders it is a member of |
 
 Ownership is the registry's (`can_access_agent`). An agent shared with a member
-is listed by name only; its messages and folders are not. A folder with no agent
-assigned is found by admins only. Catalog apps are the same for everybody.
+is listed by name only; its messages and folders are not. A folder is found by
+its members and by admins. Catalog apps are the same for everybody.
+
+## Shared folders (`/api/shared-folders*`)
+
+Every route asks one function, `SharedFolderManager.allows(member, folder_id,
+action, path)` in `tinyagentos/shared_folders.py`; anything else that needs the
+answer (an attach to a container, for one) asks it too. A member is
+`Member("person", account_id)` or `Member("agent", registry_id)`.
+
+An agent reaches the routes with its per-agent local token or its registry JWT
+and is always itself, never the person who owns it. The person, though, has what
+their own agents have (`FolderMembers.rights`); being an owner is not passed on.
+Adding an agent needs control of that agent (`can_access_agent`). No scope is needed:
+membership is the grant. A registry JWT passes the auth gate on this route
+family only so the route can answer; the route verifies it. A folder the caller
+has no right to answers the same 404 as a missing one.
+An archived or suspended agent has no access. A member row made for an agent set
+up on this computer also ends when that agent is removed; `GET .../access` then
+shows it as `unavailable`.
+
+Routes, rules and `taosctl` verbs: [`docs/agent-manual/repo/27-shared-folders.md`](agent-manual/repo/27-shared-folders.md).
 
 ## Channel connections (`/api/channel-hub/*`, `/ws/chat/{agent_name}`)
 
@@ -2448,23 +2468,8 @@ target user so the desktop consent actions can approve or deny:
 
 ### Shared folders (/api/shared-folders)
 
-Route module `tinyagentos/routes/shared_folders.py`. A folder belongs to the
-person who made it (`owner_type: user`). A folder the caller has no rights on is
-404, like one that does not exist.
-
-- The owner and administrators: everything.
-- An agent token: what its own agent was given, `read` (list files) or
-  `readwrite` (also upload). A folder it makes belongs to its owner, and it gets
-  access itself; it cannot delete folders or give access.
-- Another person: what their own agents were given.
-- `POST /api/shared-folders/{id}/access {agent_name, permission}` and the
-  `agents` of a new folder need control of the folder and of each agent.
-  `DELETE /api/shared-folders/{id}/access/{agent_name}` takes access away
-  (`taosctl shared_folders revoke`).
-- Folders made before owners were recorded (`owner_type: global`) are under an
-  administrator's control; agents that had access keep it.
-  `PUT /api/shared-folders/{id}/owner {username}` (administrators only,
-  `taosctl shared_folders set-owner`) records whose a folder is.
+See "Shared folders" above for who may do what, and
+[`docs/routes.d/shared-folders.md`](routes.d/shared-folders.md) for the routes.
 
 ### Sharing grants (/api/sharing/grants)
 
