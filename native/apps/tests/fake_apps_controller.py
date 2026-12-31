@@ -176,8 +176,9 @@ class H(fc.H):
         if path == "/api/agents/scope-requests":
             return self.send_json(dict(requests=[r for r in st.get("scope_requests", []) if r["status"] == "pending"]))
         if path == "/api/decisions":
+            st.setdefault("calls", []).append(dict(path="/api/decisions", body=dict(q), has_body=False))
             status = q.get("status")
-            limit = max(1, int(q.get("limit", "200")))
+            limit = max(1, min(int(q.get("limit", "200")), 500))
             rows = [d for d in st["decisions"] if not status or d["status"] == status]
             rows.sort(key=lambda d: d.get("answered_at") or (d.get("answer") or {}).get("answered_at") or d.get("created_at") or 0, reverse=True)
             return self.send_json(dict(items=rows[:limit]))

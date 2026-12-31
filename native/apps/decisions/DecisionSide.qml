@@ -15,9 +15,11 @@ SideList {
     property var waitingRows: []
     property var answeredRows: []
     property var withdrawnRows: []
+    property bool answeredHasMore: false
     property string selectedKey: ""
     property string searchQuery: root.query
     readonly property int waitingCount: waitingRows.length
+    readonly property string answeredCountText: answeredHasMore ? (String(answeredRows.length) + "+") : String(answeredRows.length)
     readonly property bool hasSearch: root.query.trim() !== ""
     readonly property bool nothingFound: hasSearch && visibleWaiting.length === 0 && visibleAnswered.length === 0
 
@@ -198,6 +200,7 @@ SideList {
                 title: qsTr("Answered")
                 groupColor: Look.textSecondary
                 count: root.hasSearch ? root.visibleAnswered.length : root.answeredRows.length
+                countText: root.hasSearch ? "" : (root.answeredHasMore ? root.answeredCountText : "")
             }
 
             Repeater {
@@ -229,9 +232,9 @@ SideList {
                 implicitHeight: visible ? (Look.phoneRoom(Window.width) ? Look.minHit : 34) : 0
                 focusPolicy: Qt.StrongFocus
                 hoverEnabled: true
-                text: qsTr("Show all (%1)").arg(root.answeredRows.length)
+                text: qsTr("Show all (%1)").arg(root.answeredCountText)
                 Accessible.role: Accessible.Button
-                Accessible.name: qsTr("Show all %1 answered decisions").arg(root.answeredRows.length)
+                Accessible.name: qsTr("Show all %1 answered decisions").arg(root.answeredCountText)
                 onClicked: root.earlierRequested()
                 background: Rectangle {
                     radius: Look.radiusRow

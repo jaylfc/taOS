@@ -43,12 +43,19 @@ TaosWindow {
     property bool userSelected: false
     readonly property bool showEarlier: tab !== 0
     property int rev: 0
+    readonly property int serverMaxLimit: 500
     property int answeredLimit: 200
     property bool answeredHasMore: false
+    property bool answeredLoadPending: false
+    readonly property bool answeredAtCap: answeredHasMore && answeredLimit >= serverMaxLimit
+    readonly property bool answeredCanLoadMore: answeredHasMore && answeredLimit < serverMaxLimit
     property int withdrawnLimit: 200
     property bool withdrawnHasMore: false
-    onAnsweredLimitChanged: if (signedIn) Qt.callLater(() => answeredQ.refresh())
-    onWithdrawnLimitChanged: if (signedIn && (tab === 2 || side.hasSearch)) Qt.callLater(() => withdrawnQ.refresh())
+    property bool withdrawnLoadPending: false
+    readonly property bool withdrawnAtCap: withdrawnHasMore && withdrawnLimit >= serverMaxLimit
+    readonly property bool withdrawnCanLoadMore: withdrawnHasMore && withdrawnLimit < serverMaxLimit
+    onAnsweredLimitChanged: if (signedIn) { answeredLoadPending = true; Qt.callLater(() => answeredQ.refresh()) }
+    onWithdrawnLimitChanged: if (signedIn && (tab === 2 || side.hasSearch)) { withdrawnLoadPending = true; Qt.callLater(() => withdrawnQ.refresh()) }
     connectionText: Taos.client.connectionState === Client.Reconnecting ? qsTr("Can't reach the controller. Retrying.") : ""
 
     readonly property var decisionRoles: ["id", "from_agent", "project_id", "question", "type", "options", "context", "priority",
@@ -326,10 +333,15 @@ TaosWindow {
         roles: win.decisionRoles
         running: win.signedIn
         onLoaded: {
+            win.answeredLoadPending = false
             win.answeredHasMore = answeredQ.model.count >= win.answeredLimit
             win.rev++
-            Qt.callLater(answeredFlick.maybeLoadMore)
+            if (answeredFlick.wantMoreWhileLoading) {
+                answeredFlick.wantMoreWhileLoading = false
+                Qt.callLater(answeredFlick.maybeLoadMore)
+            }
         }
+        onErrorChanged: if (errorText !== "") win.answeredLoadPending = false
     }
     LiveQuery {
         id: withdrawnQ
@@ -340,10 +352,15 @@ TaosWindow {
         roles: win.decisionRoles
         running: win.signedIn && (win.tab === 2 || side.hasSearch)
         onLoaded: {
+            win.withdrawnLoadPending = false
             win.withdrawnHasMore = withdrawnQ.model.count >= win.withdrawnLimit
             win.rev++
-            Qt.callLater(withdrawnFlick.maybeLoadMore)
+            if (withdrawnFlick.wantMoreWhileLoading) {
+                withdrawnFlick.wantMoreWhileLoading = false
+                Qt.callLater(withdrawnFlick.maybeLoadMore)
+            }
         }
+        onErrorChanged: if (errorText !== "") win.withdrawnLoadPending = false
     }
     // GET /api/agents/auth-requests?status=pending -> {requests: [...]}   (admin; a 403 leaves the list empty)
     LiveQuery {
@@ -456,6 +473,7 @@ TaosWindow {
             waitingRows: win.waiting
             answeredRows: win.answered
             withdrawnRows: win.withdrawn
+            answeredHasMore: win.answeredHasMore
             selectedKey: win.selectedKey
             onRowChosen: (key) => win.openRow(key)
             onRowMoved: (key) => win.selectedKey = key
@@ -786,9 +804,13 @@ TaosWindow {
                             contentWidth: width
                             contentHeight: answeredCol.implicitHeight + 28
                             boundsBehavior: Flickable.StopAtBounds
+                            property bool wantMoreWhileLoading: false
                             function maybeLoadMore() {
-                                if (win.answeredHasMore && !answeredQ.loading && contentHeight > 0 && contentY + height >= contentHeight - 120)
-                                    win.answeredLimit += 200
+                                if (!win.answeredCanLoadMore || contentHeight <= 0 || contentY + height < contentHeight - 120) return
+                                if (win.answeredLoadPending) return
+                                if (answeredQ.loading) { wantMoreWhileLoading = true; return }
+                                wantMoreWhileLoading = false
+                                win.answeredLimit = Math.min(win.serverMaxLimit, win.answeredLimit + 200)
                             }
                             onContentYChanged: maybeLoadMore()
                             onAtYEndChanged: if (atYEnd) maybeLoadMore()
@@ -801,11 +823,21 @@ TaosWindow {
                                 Repeater { id: answeredRepeater; model: answeredQ.model; delegate: ArchiveCard { Layout.fillWidth: true } }
                                 TaosButton {
                                     objectName: "loadMoreAnswered"
-                                    visible: win.answeredHasMore
+                                    visible: win.answeredCanLoadMore
                                     Layout.alignment: Qt.AlignHCenter
                                     text: answeredQ.loading ? qsTr("Loading more...") : qsTr("Load more")
                                     enabled: !answeredQ.loading
-                                    onClicked: win.answeredLimit += 200
+                                    onClicked: win.answeredLimit = Math.min(win.serverMaxLimit, win.answeredLimit + 200)
+                                }
+                                TaosText {
+                                    objectName: "answeredCapNote"
+                                    visible: win.answeredAtCap
+                                    Layout.alignment: Qt.AlignHCenter
+                                    topPadding: 6
+                                    bottomPadding: 6
+                                    text: qsTr("Older decisions are not shown yet.")
+                                    font.pixelSize: Look.small
+                                    color: Look.textSecondary
                                 }
                             }
                         }
@@ -823,9 +855,13 @@ TaosWindow {
                             contentWidth: width
                             contentHeight: withdrawnCol.implicitHeight + 28
                             boundsBehavior: Flickable.StopAtBounds
+                            property bool wantMoreWhileLoading: false
                             function maybeLoadMore() {
-                                if (win.withdrawnHasMore && !withdrawnQ.loading && contentHeight > 0 && contentY + height >= contentHeight - 120)
-                                    win.withdrawnLimit += 200
+                                if (!win.withdrawnCanLoadMore || contentHeight <= 0 || contentY + height < contentHeight - 120) return
+                                if (win.withdrawnLoadPending) return
+                                if (withdrawnQ.loading) { wantMoreWhileLoading = true; return }
+                                wantMoreWhileLoading = false
+                                win.withdrawnLimit = Math.min(win.serverMaxLimit, win.withdrawnLimit + 200)
                             }
                             onContentYChanged: maybeLoadMore()
                             onAtYEndChanged: if (atYEnd) maybeLoadMore()
@@ -838,11 +874,21 @@ TaosWindow {
                                 Repeater { id: withdrawnRepeater; model: withdrawnQ.model; delegate: ArchiveCard { Layout.fillWidth: true } }
                                 TaosButton {
                                     objectName: "loadMoreWithdrawn"
-                                    visible: win.withdrawnHasMore
+                                    visible: win.withdrawnCanLoadMore
                                     Layout.alignment: Qt.AlignHCenter
                                     text: withdrawnQ.loading ? qsTr("Loading more...") : qsTr("Load more")
                                     enabled: !withdrawnQ.loading
-                                    onClicked: win.withdrawnLimit += 200
+                                    onClicked: win.withdrawnLimit = Math.min(win.serverMaxLimit, win.withdrawnLimit + 200)
+                                }
+                                TaosText {
+                                    objectName: "withdrawnCapNote"
+                                    visible: win.withdrawnAtCap
+                                    Layout.alignment: Qt.AlignHCenter
+                                    topPadding: 6
+                                    bottomPadding: 6
+                                    text: qsTr("Older decisions are not shown yet.")
+                                    font.pixelSize: Look.small
+                                    color: Look.textSecondary
                                 }
                             }
                         }

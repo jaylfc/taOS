@@ -702,7 +702,15 @@ DecisionCard {
         m_fake->config({{u"add_decisions"_s, extra}});
         m_win = m_host->load(u"qrc:/my.taos.decisions/Main.qml"_s);
         QVERIFY(m_win);
-        QVERIFY(waitFor([&] { return m_win->property("pendingLoaded").toBool(); }));
+        QVERIFY(waitFor([&] { return m_win->property("pendingLoaded").toBool() && m_win->property("answeredHasMore").toBool(); }));
+        // While more exist beyond 200, header, button and accessible names say "200+"
+        QQuickItem *hdr = byObjectName(m_win, u"answeredHeader"_s);
+        QQuickItem *showAll = byObjectName(m_win, u"showAllAnswered"_s);
+        QVERIFY(hdr && showAll);
+        QCOMPARE(hdr->property("displayedCount").toString(), u"200+"_s);
+        QCOMPARE(QQmlProperty::read(hdr, u"Accessible.name"_s, qmlContext(hdr)).toString(), u"Answered, 200+"_s);
+        QCOMPARE(showAll->property("text").toString(), u"Show all (200+)"_s);
+        QCOMPARE(QQmlProperty::read(showAll, u"Accessible.name"_s, qmlContext(showAll)).toString(), u"Show all 200+ answered decisions"_s);
         m_win->setProperty("tab", 1);
         QQuickItem *list = nullptr;
         QVERIFY(waitFor([&] {
@@ -716,6 +724,104 @@ DecisionCard {
         list->setProperty("contentY", bottomY);
         QVERIFY2(waitFor([&] { return list->property("count").toInt() == 201; }, 5000),
                  qPrintable(QStringLiteral("expected 201 answered after scroll, got %1").arg(list->property("count").toInt())));
+        QVERIFY(!m_win->property("answeredHasMore").toBool());
+        QCOMPARE(hdr->property("displayedCount").toString(), u"201"_s);
+        QCOMPARE(showAll->property("text").toString(), u"Show all (201)"_s);
+    }
+
+    // tsk-5denph (5): 501 answered and 501 withdrawn stop cleanly at 500 with a plain note, never asking > 500
+    void cap_at_500_shows_end_note_and_never_asks_above_500()
+    {
+        m_fake->reseed();
+        QJsonArray extra;
+        const double base = 1700000000.0;
+        for (int i = 1; i <= 500; ++i) {
+            extra.append(QJsonObject{
+                {u"id"_s, u"cap-a-%1"_s.arg(i)},
+                {u"from_agent"_s, u"agent-alpha"_s},
+                {u"question"_s, u"Capped answered %1"_s.arg(i)},
+                {u"type"_s, u"free_text"_s},
+                {u"options"_s, QJsonArray{}},
+                {u"priority"_s, u"normal"_s},
+                {u"status"_s, u"answered"_s},
+                {u"created_at"_s, base + i * 10},
+                {u"answered_at"_s, base + i * 10 + 5},
+                {u"answer"_s, QJsonObject{{u"value"_s, u"ok"_s}, {u"answered_by"_s, u"alex"_s}, {u"answered_at"_s, base + i * 10 + 5}}},
+                {u"notes"_s, QJsonArray{}},
+                {u"metadata"_s, QJsonObject{}},
+            });
+            extra.append(QJsonObject{
+                {u"id"_s, u"cap-w-%1"_s.arg(i)},
+                {u"from_agent"_s, u"agent-alpha"_s},
+                {u"question"_s, u"Capped withdrawn %1"_s.arg(i)},
+                {u"type"_s, u"free_text"_s},
+                {u"options"_s, QJsonArray{}},
+                {u"priority"_s, u"normal"_s},
+                {u"status"_s, u"withdrawn"_s},
+                {u"created_at"_s, base + i * 10},
+                {u"withdrawn_at"_s, base + i * 10 + 5},
+                {u"withdraw_reason"_s, u"superseded"_s},
+                {u"notes"_s, QJsonArray{}},
+                {u"metadata"_s, QJsonObject{}},
+            });
+        }
+        m_fake->config({{u"add_decisions"_s, extra}});
+        m_win = m_host->load(u"qrc:/my.taos.decisions/Main.qml"_s);
+        QVERIFY(m_win);
+        QVERIFY(waitFor([&] { return m_win->property("pendingLoaded").toBool(); }));
+
+        // Answered: 200 -> 400 -> 500, then plain end note and no Load more button
+        m_win->setProperty("tab", 1);
+        QQuickItem *aList = nullptr;
+        QVERIFY(waitFor([&] {
+            aList = byObjectName(m_win, u"answeredList"_s);
+            return aList && aList->isVisible() && aList->property("count").toInt() == 200
+                && aList->property("contentHeight").toReal() > aList->height()
+                && m_win->property("answeredHasMore").toBool();
+        }));
+        aList->setProperty("contentY", aList->property("contentHeight").toReal() - aList->height());
+        QVERIFY(waitFor([&] { return aList->property("count").toInt() == 400; }, 5000));
+        aList->setProperty("contentY", aList->property("contentHeight").toReal() - aList->height());
+        QVERIFY(waitFor([&] { return aList->property("count").toInt() == 500; }, 5000));
+        QQuickItem *aNote = byObjectName(m_win, u"answeredCapNote"_s);
+        QVERIFY2(aNote && aNote->isVisible(), "answeredCapNote missing at 500");
+        QCOMPARE(aNote->property("text").toString(), u"Older decisions are not shown yet."_s);
+        QQuickItem *aMore = byObjectName(m_win, u"loadMoreAnswered"_s);
+        QVERIFY(!aMore || !aMore->isVisible());
+
+        // Withdrawn: 200 -> 400 -> 500, then plain end note and no Load more button
+        m_win->setProperty("tab", 2);
+        QQuickItem *wList = nullptr;
+        QVERIFY(waitFor([&] {
+            wList = byObjectName(m_win, u"withdrawnList"_s);
+            return wList && wList->isVisible() && wList->property("count").toInt() == 200
+                && wList->property("contentHeight").toReal() > wList->height()
+                && m_win->property("withdrawnHasMore").toBool();
+        }, 5000));
+        wList->setProperty("contentY", wList->property("contentHeight").toReal() - wList->height());
+        QVERIFY2(waitFor([&] { return wList->property("count").toInt() == 400; }, 5000),
+                 qPrintable(QStringLiteral("wList count=%1 limit=%2 hasMore=%3 ch=%4 h=%5 cy=%6")
+                     .arg(wList->property("count").toInt())
+                     .arg(m_win->property("withdrawnLimit").toInt())
+                     .arg(m_win->property("withdrawnHasMore").toBool())
+                     .arg(wList->property("contentHeight").toReal())
+                     .arg(wList->height())
+                     .arg(wList->property("contentY").toReal())));
+        wList->setProperty("contentY", wList->property("contentHeight").toReal() - wList->height());
+        QVERIFY(waitFor([&] { return wList->property("count").toInt() == 500; }, 5000));
+        QQuickItem *wNote = byObjectName(m_win, u"withdrawnCapNote"_s);
+        QVERIFY2(wNote && wNote->isVisible(), "withdrawnCapNote missing at 500");
+        QCOMPARE(wNote->property("text").toString(), u"Older decisions are not shown yet."_s);
+        QQuickItem *wMore = byObjectName(m_win, u"loadMoreWithdrawn"_s);
+        QVERIFY(!wMore || !wMore->isVisible());
+
+        // Verify the app never requested limit > 500
+        const QJsonArray calls = m_fake->callsTo(u"/api/decisions"_s);
+        QVERIFY(!calls.isEmpty());
+        for (const QJsonValue &v : calls) {
+            const int lim = v.toObject().value(u"body"_s).toObject().value(u"limit"_s).toString().toInt();
+            QVERIFY2(lim <= 500, qPrintable(QStringLiteral("requested limit %1 > 500").arg(lim)));
+        }
     }
 };
 
