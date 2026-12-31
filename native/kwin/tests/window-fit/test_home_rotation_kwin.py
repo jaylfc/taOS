@@ -53,6 +53,7 @@ class Session:
             "TAOS_KWIN_PROFILE": "mobile",
             "TAOS_THEME_VARIANT": "dark",
             "TAOS_BAR_SAFE_AREA": "94,0,54",
+            "KWIN_WAYLAND_NO_PERMISSION_CHECKS": "1",   # for the finger of test_phone_shade_kwin.py
         }
         for k in ("QT_PLUGIN_PATH", "QML2_IMPORT_PATH", "QML_IMPORT_PATH", "LD_LIBRARY_PATH", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS"):
             v = os.environ.get(k)
@@ -172,7 +173,7 @@ function pick(w) {
         var name = String(w.resourceName||w.windowClass||w.caption||"");
         var cap = String(w.caption||"");
         var cls = String(w.resourceClass||"");
-        out.items.push({name:name, cls:cls, cap:cap, w:Math.round(g.width), h:Math.round(g.height)});
+        out.items.push({name:name, cls:cls, cap:cap, x:Math.round(g.x), y:Math.round(g.y), w:Math.round(g.width), h:Math.round(g.height)});
     } catch(e) {}
 }
 try { var wl = workspace.windowList(); for (var i=0;i<wl.length;i++) pick(wl[i]); } catch(e) {}

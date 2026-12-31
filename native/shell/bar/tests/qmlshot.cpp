@@ -45,6 +45,7 @@
 #include "mockscene.h"
 #include "network.h"
 #include "nmclient.h"
+#include "phoneshade.h"
 #include "theme.h"
 #include "thememanager.h"
 
@@ -256,6 +257,7 @@ int main(int argc, char **argv) {
         dispDir.path() + "/nobacklight");
     qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Brightness", &brightness);
 
+    PhoneShade shade;   // before the view: it must outlive what is drawn from it
     QQuickView v;
     // stand-in wallpaper: the real one sits behind the menu
     v.setColor(QColor(!mock ? "#2b3a55" : light ? "#fbc4a4" : "#5c251d"));
@@ -264,14 +266,22 @@ int main(int argc, char **argv) {
     if (what == "osd") size = QSize(260, 84);
     // --safe-area left,top,right: the phone's bar, with room for the camera hole and the round corners.
     const QStringList safe = a.indexOf("--safe-area") > 0 ? a.value(a.indexOf("--safe-area") + 1).split(',') : QStringList();
-    if (what == "bar") size.setHeight(safe.size() == 3 ? 64 : 34);
+    // --shade-level 0|1|2: that bar with its pull-down panel, in a window as high as the screen.
+    const bool withShade = what == "bar" && safe.size() == 3 && a.contains("--shade-level");
+    if (withShade) {
+        shade.setMetrics(64, size.height());
+        shade.setLocked(false);
+        shade.openTo(a.value(a.indexOf("--shade-level") + 1).toInt());
+    } else if (what == "bar") size.setHeight(safe.size() == 3 ? 64 : 34);
     v.resize(size);
+    QVariantMap phoneBar{{"barHeight", 64}, {"outputName", "FAKE-1"}, {"phoneProfile", true}, {"safeAreaLeft", safe.value(0).toInt()}, {"safeAreaTop", safe.value(1).toInt()}, {"safeAreaRight", safe.value(2).toInt()}};
+    if (withShade) phoneBar.insert("shade", QVariant::fromValue(&shade));
     if (what == "net" || what == "bt" || what == "audio" || what == "display") v.setInitialProperties({{"barHeight", 34}, {"anchorRight", size.width() - 80.0}});
     else if (what == "system") v.setInitialProperties({{"barHeight", 34}, {"anchorLeft", true}, {"anchorX", 12.0}});
     else if (what == "bar" && safe.size() == 3)
-        v.setInitialProperties({{"barHeight", 64}, {"outputName", "FAKE-1"}, {"phoneProfile", true}, {"safeAreaLeft", safe[0].toInt()}, {"safeAreaTop", safe[1].toInt()}, {"safeAreaRight", safe[2].toInt()}});
+        v.setInitialProperties(phoneBar);
     else if (what == "bar") v.setInitialProperties({{"barHeight", 34}, {"outputName", "FAKE-1"}});
-    v.setSource(QUrl::fromLocalFile(qmlDir + "/" + file));
+    v.setSource(QUrl::fromLocalFile(qmlDir + "/" + (withShade ? QStringLiteral("PhoneBar.qml") : file)));
     if (v.status() != QQuickView::Ready) {
         for (const auto &e : v.errors()) fprintf(stderr, "qml: %s\n", qPrintable(e.toString()));
         return 1;

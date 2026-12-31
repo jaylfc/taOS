@@ -32,7 +32,8 @@ terminal or an interrupt is a failure too.
 
 At its start the phone session sets the internal panel upright and turns off its automatic rotation (`kscreen-doctor`);
 the desktop session does not touch rotation. `tests/window-fit/test_home_rotation_kwin.py` turns the display in a real KWin
-and checks that the home screen and the bar keep the right size.
+and checks that the home screen and the bar keep the right size. `tests/window-fit/test_phone_shade_kwin.py` pulls the
+bar's panel down with a finger and checks that the windows below stay where they are.
 
 The session looks every 20 s and ends itself when the panel could stay lit unattended:
 

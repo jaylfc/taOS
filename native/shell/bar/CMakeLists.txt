@@ -19,6 +19,7 @@ add_library(taosbar_core STATIC
     src/soundengine.cpp src/soundengine.h
     src/battery.cpp src/battery.h
     src/launcher.cpp src/launcher.h
+    src/phoneshade.cpp src/phoneshade.h
     src/systemmenu.cpp src/systemmenu.h src/systemdeps.cpp src/systemdeps.h src/systemrecent.cpp
     src/systempower.cpp src/systemupdates.cpp src/systemforcequit.cpp
     src/workspaces.cpp src/workspaces.h
@@ -37,6 +38,8 @@ qt_add_resources(taos-bar bar_resources
     BASE ${CMAKE_CURRENT_SOURCE_DIR}
     FILES
         qml/Bar.qml
+        qml/PhoneBar.qml
+        qml/PhoneShade.qml
         qml/StatusArea.qml
         qml/Surface.qml
         qml/TickMeter.qml
@@ -220,11 +223,18 @@ add_test(NAME test_bar_glass COMMAND test_bar_glass)
 set_tests_properties(test_bar_glass PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
 
 # Real QML offscreen tests for the phone safe area in Bar.qml.
-qt_add_executable(test_bar_safe_area tests/test_bar_safe_area.cpp tests/fakeaudio.h src/barmanager.cpp src/barmanager.h src/menuhost.cpp src/menuhost.h)
+qt_add_executable(test_bar_safe_area tests/test_bar_safe_area.cpp tests/barstandins.h tests/fakeaudio.h src/barmanager.cpp src/barmanager.h src/menuhost.cpp src/menuhost.h)
 target_link_libraries(test_bar_safe_area PRIVATE taos_common taosbar_core taospilld_core LayerShellQt::Interface Qt6::Quick Qt6::Qml Qt6::Test Qt6::DBus)
 target_compile_definitions(test_bar_safe_area PRIVATE TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
 add_test(NAME test_bar_safe_area COMMAND test_bar_safe_area)
 set_tests_properties(test_bar_safe_area PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
+
+# The phone's pull-down panel: the real BarManager and PhoneBar.qml under touch events.
+qt_add_executable(test_phone_shade tests/test_phone_shade.cpp tests/barstandins.h src/barmanager.cpp src/barmanager.h src/menuhost.cpp src/menuhost.h)
+target_link_libraries(test_phone_shade PRIVATE taos_common taosbar_core taospilld_core LayerShellQt::Interface Qt6::Quick Qt6::Qml Qt6::Test Qt6::DBus)
+target_compile_definitions(test_phone_shade PRIVATE TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+add_test(NAME test_phone_shade COMMAND test_phone_shade)
+set_tests_properties(test_phone_shade PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
 
 # Dev tool: renders the bar and its menus with fake data to a PNG (see tests/qmlshot.cpp).
 qt_add_executable(qmlshot tests/qmlshot.cpp tests/fakeaudio.h tests/systemfake.h src/menuhost.cpp src/menuhost.h)
