@@ -6,6 +6,7 @@
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
+#include <QPointer>
 #include <QStandardPaths>
 #include <QVariantMap>
 #include <cmath>
@@ -75,6 +76,7 @@ void DockController::attachPill(PillClient *pill) {
         setPillGeometry(w, exp, h);
     };
     connect(pill, &PillClient::changed, this, sync);
+    m_openPillCard = [pill = QPointer(pill)] { if (pill) pill->setOpen(true); };
     sync();
 }
 
@@ -207,6 +209,8 @@ void DockController::openDecisionsApp() {
     if (r >= 0) activate(r);
     else launch(QStringLiteral("my.taos.decisions"), false);
 }
+
+void DockController::openNotificationsApp() { runSystemItem(QStringLiteral("notifications")); }
 
 void DockController::openAgentsApp() {
     const int r = m_model.rowForKey(QStringLiteral("my.taos.agents"));

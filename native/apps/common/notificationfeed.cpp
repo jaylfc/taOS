@@ -25,6 +25,20 @@ const QStringList kRoles = {u"id"_s, u"timestamp"_s, u"level"_s, u"title"_s, u"m
 QString appId(const QString &webId) { return u"my.taos."_s + webId; }
 
 OpenTarget make(const QString &webId, const QVariantMap &props = {}) { return {appId(webId), props}; }
+
+// What the app is started with, so that it opens at the place the notification is about.
+QStringList argsFor(const QString &app, const QVariantMap &props)
+{
+    if (app == u"my.taos.decisions"_s)
+        return taos::decisionsArgs(props);
+    static const QList<std::pair<QString, QString>> flags = {{u"section"_s, u"--section"_s}, {u"projectId"_s, u"--project"_s},
+                                                             {u"tab"_s, u"--tab"_s}, {u"filePath"_s, u"--file"_s}};
+    QStringList out;
+    for (const auto &[key, flag] : flags)
+        if (const QString v = props.value(key).toString(); !v.isEmpty())
+            out << flag + u'=' + v;
+    return out;
+}
 } // namespace
 
 bool isPinnedSource(const QString &source)
@@ -50,7 +64,7 @@ OpenTarget routeFor(const QString &source, const QJsonObject &data)
     if (source == u"system.update"_s || source == u"system.lifecycle"_s)
         return make(u"settings"_s, {{u"section"_s, u"updates"_s}});
     if (source == u"disk_quota"_s)
-        return make(u"settings"_s, {{u"section"_s, u"storage"_s}});
+        return make(u"settings"_s, {{u"section"_s, u"about"_s}});   // the page that shows this computer's storage
     static const QStringList cluster = {u"worker.join"_s, u"worker.online"_s, u"worker.leave"_s,
                                         u"backend.up"_s, u"backend.down"_s};
     if (cluster.contains(source))
@@ -586,11 +600,13 @@ void NotificationFeed::requestOpen(const QString &appId, const QVariantMap &prop
 {
     qInfo().noquote() << "taos: open-app request" << appId
                       << QJsonDocument(QJsonObject::fromVariantMap(props)).toJson(QJsonDocument::Compact);
-    Q_EMIT openAppRequested(appId, props);
-    // There is no shell service that opens apps for another app: Decisions is started here (a running one is told
-    // where to go and comes forward).
-    if (appId == u"my.taos.decisions"_s && !taos::launchApp(u"taos-decisions"_s, taos::decisionsArgs(props)))
-        Q_EMIT actionFailed(u"Could not open Decisions."_s);
+    // No shell service opens apps for another app: it is started here (a running one is told where to go and comes
+    // forward). "Opening ..." is said only of an app that was started.
+    const QString name = appId.section(u'.', -1);
+    if (taos::launchApp(u"taos-"_s + name, argsFor(appId, props)))
+        Q_EMIT openAppRequested(appId, props);
+    else
+        Q_EMIT actionFailed(u"Could not open %1."_s.arg(name.at(0).toUpper() + name.mid(1)));
 }
 
 void NotificationFeed::activate(qint64 id)

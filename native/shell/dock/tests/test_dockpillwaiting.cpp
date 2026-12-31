@@ -28,12 +28,13 @@ class StubDock : public QObject {
     Q_PROPERTY(int minText READ minText CONSTANT)
     Q_PROPERTY(QString iconRevision READ rev CONSTANT)
 public:
-    int opened = 0;
+    int opened = 0, notifications = 0;
     bool no() const { return false; }
     bool yes() const { return true; }
     int minText() const { return 11; }
     QString rev() const { return u"1"_s; }
     Q_INVOKABLE void openDecisionsApp() { ++opened; }
+    Q_INVOKABLE void openNotificationsApp() { ++notifications; }
 };
 QQuickItem *find(QQuickItem *root, const QString &name) {
     if (!root) return nullptr;
@@ -121,7 +122,7 @@ private slots:
         emit source.changed(-1);
         QCOMPARE(m_pill->waiting(), -1);
     }
-    void a_press_opens_decisions_when_something_waits_and_the_timer_when_nothing_does() {
+    void a_press_opens_decisions_when_something_waits_and_notifications_when_nothing_does() {
         setWaiting(3);
         m_dock.opened = 0;
         click();
@@ -136,9 +137,16 @@ private slots:
         QCOMPARE(m_dock.opened, 3);
         setWaiting(0);
         click();
-        QVERIFY(m_pill->cardShown());
+        QCOMPARE(m_dock.notifications, 1);
+        QCOMPARE(spoken(rest(), QAccessible::Description), u"Opens Notifications"_s);
+        QMetaObject::invokeMethod(face(), "activatePrimary");
+        QCOMPARE(m_dock.notifications, 2);
         QCOMPARE(m_dock.opened, 3);
-        m_pill->setOpen(false);
+        setWaiting(-1);   // "Decisions unavailable": Decisions itself says why
+        click();
+        QCOMPARE(m_dock.opened, 4);
+        QCOMPARE(m_dock.notifications, 2);
+        QVERIFY(!m_pill->cardShown());   // the timer never opens by itself
     }
     void the_side_dock_says_it_too() {
         setWaiting(3);
@@ -170,6 +178,37 @@ private slots:
         QCOMPARE(m_dock.opened, 0);
         m_store.setLocked(false);
         QTRY_VERIFY_WITH_TIMEOUT(!m_pill->locked(), 3000);
+    }
+    void the_pills_menu_opens_the_timer() {
+        m_store.setLocked(false);
+        QTRY_VERIFY_WITH_TIMEOUT(!m_pill->locked(), 3000);
+        QTemporaryDir tmp;
+        DockController::Options o;
+        o.configPath = tmp.path() + u"/dock.json"_s;
+        o.modePath = tmp.path() + u"/desktop.json"_s;
+        o.appDirs = {QStringLiteral(TAOS_DOCK_FIXTURES "/applications")};
+        o.watch = false;
+        o.engine = u"sway"_s;
+        o.swaySocket = tmp.path() + u"/none"_s;
+        DockController dock(o);
+        QStringList run;
+        dock.setLauncherForTests([&](const QString &p, const QStringList &a) { run << (QStringList{p} + a).join(u' '); });
+        dock.attachPill(m_pill.get());
+        int row = -1;
+        for (int i = 0; i < dock.model()->rowCount(); ++i)
+            if (dock.model()->items()[i].itemId == u"pill"_s) row = i;
+        QVERIFY(row >= 0);
+        dock.openMenu(row, 0, 0);
+        int at = -1;
+        const QVariantList rows = dock.menuRows();
+        for (int i = 0; i < rows.size(); ++i) if (rows[i].toMap().value(u"text"_s) == u"Start a timer"_s) at = i;
+        QVERIFY(at >= 0);
+        dock.invokeMenu(at);
+        QVERIFY(m_pill->cardShown());
+        m_pill->setOpen(false);
+        dock.openNotificationsApp();
+        QCOMPARE(run.size(), 1);
+        QVERIFY2(run.first().contains(u"notifications"_s), qPrintable(run.first()));
     }
     void the_dock_opens_the_decisions_app() {
         QTemporaryDir tmp;

@@ -20,9 +20,9 @@ Text {
     color: goesToDecisions ? face.ink : face.mutedInk
     Accessible.role: face.locked ? Accessible.StaticText : Accessible.Button
     Accessible.name: text
-    Accessible.description: face.locked ? "" : goesToDecisions ? qsTr("Opens Decisions") : qsTr("Opens the timer")
+    Accessible.description: face.locked ? "" : face.nothingWaits ? qsTr("Opens Notifications") : qsTr("Opens Decisions")
     Accessible.onPressAction: if (!face.locked) face.openRest()
-    MouseArea {  // press: Decisions when something waits there, else a timer
+    MouseArea {  // press: Notifications when nothing waits, else Decisions
         anchors.fill: parent
         enabled: !face.locked && !face.vertical
         cursorShape: Qt.PointingHandCursor

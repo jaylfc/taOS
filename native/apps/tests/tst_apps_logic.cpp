@@ -82,7 +82,7 @@ private Q_SLOTS:
         QCOMPARE(routeFor(u"system.update"_s, {}).app, u"my.taos.settings"_s);
         QCOMPARE(routeFor(u"system.update"_s, {}).props.value(u"section"_s).toString(), u"updates"_s);
         QCOMPARE(routeFor(u"system.lifecycle"_s, {}).props.value(u"section"_s).toString(), u"updates"_s);
-        QCOMPARE(routeFor(u"disk_quota"_s, {}).props.value(u"section"_s).toString(), u"storage"_s);
+        QCOMPARE(routeFor(u"disk_quota"_s, {}).props.value(u"section"_s).toString(), u"about"_s);
         for (const char *s : {"worker.join", "worker.online", "worker.leave", "backend.up", "backend.down"})
             QCOMPARE(routeFor(QString::fromLatin1(s), {}).app, u"my.taos.cluster"_s);
         for (const char *s : {"training.complete", "training.failed", "agent_framework"})

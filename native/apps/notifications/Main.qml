@@ -37,7 +37,7 @@ TaosWindow {
         objectName: "feed"
         running: win.signedIn
         onActionFailed: (text) => win.showToast(text, true)
-        onOpenAppRequested: (appId, props) => win.showToast(qsTr("Opening %1").arg(appId.replace("my.taos.", "")), false)
+        onOpenAppRequested: (appId, props) => win.showToast(qsTr("Opening %1").arg(appId.replace("my.taos.", "").replace(/^./, (c) => c.toUpperCase())), false)
     }
 
     Timer {

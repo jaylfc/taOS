@@ -287,6 +287,29 @@ check "no taos-setup supervisor without the app" sh -c '! ls "$0"/supervisor-tao
 "$SESSION" stop 2>/dev/null
 rm -f "$TAOS_FIRST_RUN_MARKER"
 
+# 9. started through a link in another folder, the programs beside the real script are found
+mkdir -p "$T/real" "$T/links"
+cp "$SESSION" "$T/real/taos-shell-session"; chmod +x "$T/real/taos-shell-session"
+cp "$T/bin/stubc" "$T/real/stublink"
+ln -s "$T/real/taos-shell-session" "$T/links/taos-shell-session"
+echo run >"$T/mode"; reset
+(unset TAOS_SHELL_BIN_DIR; TAOS_SHELL_COMPONENTS=stublink "$T/links/taos-shell-session" start 2>"$T/err9")
+check "a program beside the script is found when it is started through a link" wait_for 10 test -e "$STATE/stublink.pid"
+(unset TAOS_SHELL_BIN_DIR; TAOS_SHELL_COMPONENTS=stublink "$T/links/taos-shell-session" stop 2>/dev/null)
+
+# 10. a program that moved while it was down is found at its new place
+mkdir -p "$T/path"
+cat >"$T/real/stubmove" <<EOS
+#!/bin/sh
+mv "$T/real/stubmove" "$T/path/stubmove"
+printf '#!/bin/sh\necho moved >>"$T/moved"\nexec sleep 1000\n' >"$T/path/stubmove"
+exit 1
+EOS
+chmod +x "$T/real/stubmove"; reset
+(unset TAOS_SHELL_BIN_DIR; PATH="$T/path:$PATH" TAOS_SHELL_COMPONENTS=stubmove "$T/links/taos-shell-session" start 2>"$T/err10")
+check "a program that moved is started at its new place" wait_for 10 test -s "$T/moved"
+(unset TAOS_SHELL_BIN_DIR; TAOS_SHELL_COMPONENTS=stubmove "$T/links/taos-shell-session" stop 2>/dev/null)
+
 # 5. the script never signals by name
 # the password agent: supervised when installed, and left alone once it says there is nothing to start
 printf '#!/bin/sh\nexit 0\n' >"$T/bin/taos-polkit-agent"; chmod +x "$T/bin/taos-polkit-agent"
