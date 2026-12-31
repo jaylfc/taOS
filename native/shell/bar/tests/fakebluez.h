@@ -25,6 +25,7 @@ public:
     QString agentSender, agentPath;
     uint passkey = 123456;
     bool pairShouldFail = false;
+    QSet<QString> pairing;   // paths with a Pair that is not answered yet
     // A device that is NOT being paired asks the agent for permission as soon as one registers;
     // strayAnswer records "accepted" or "rejected".
     QString strayFrom, strayAnswer;
@@ -58,13 +59,16 @@ public:
         methods[DV + ".Connect"] = [this](const QDBusMessage &m) { setProp(m.path(), DV, "Connected", true); reply(m); };
         methods[DV + ".Disconnect"] = [this](const QDBusMessage &m) { setProp(m.path(), DV, "Connected", false); reply(m); };
         methods[DV + ".Pair"] = [this](const QDBusMessage &m) {
-            // Like bluetoothd: ask the caller's agent to confirm the code, then finish.
+            // Like bluetoothd: one pairing per device at a time; ask the caller's agent to confirm the code, then finish.
+            if (pairing.contains(m.path())) { error(m, "org.bluez.Error.InProgress"); return; }
+            pairing.insert(m.path());
             QDBusMessage ask = QDBusMessage::createMethodCall(agentSender, agentPath, "org.bluez.Agent1", "RequestConfirmation");
             ask.setArguments({opath(m.path()), passkey});
             auto *w = new QDBusPendingCallWatcher(this->bus().asyncCall(ask, 30000), this);
             connect(w, &QDBusPendingCallWatcher::finished, this, [this, m, w] {
                 const bool ok = w->reply().type() != QDBusMessage::ErrorMessage;
                 w->deleteLater();
+                pairing.remove(m.path());
                 if (!ok || pairShouldFail) { error(m, "org.bluez.Error.AuthenticationRejected"); return; }
                 setProp(m.path(), DV, "Paired", true);
                 reply(m);

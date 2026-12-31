@@ -337,12 +337,17 @@ static void setBusy(BtModel *m, const QString &path, bool busy) {
 }
 
 void BluezClient::pair(const QString &path) {
+    // BlueZ refuses a second Pair of the same device ("in progress"): asked twice, its refusal would close the question
+    // the first one opened.
+    if (m_pairing.contains(path)) return;
+    m_pairing.insert(path);
     const QString name = nameOf(path);
     clearError();
     setBusy(&m_model, path, true);
     emit announcement(tr("Pairing with %1").arg(q(name)));
     call(m_bus, m_service, path, QString::fromLatin1(kDevice), QStringLiteral("Pair"), {}, this, [this, path, name](const QDBusMessage &r) {
-        if (m_reqKind) { m_reqKind = 0; emit requestChanged(); }
+        m_pairing.remove(path);
+        if (m_reqKind && m_reqPath == path) { m_reqKind = 0; emit requestChanged(); }
         if (isError(r)) {
             setBusy(&m_model, path, false);
             if (!r.errorName().endsWith(QLatin1String("AlreadyExists"))) {

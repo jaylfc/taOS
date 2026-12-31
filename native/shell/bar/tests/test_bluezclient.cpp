@@ -54,6 +54,40 @@ private slots:
         bz.reset();
     }
 
+    // A second press before the question is there must not take the question away.
+    void askingTwiceKeepsTheQuestion() {
+        makeFake();
+        bz->addDevice("03", "Phone", false, false, -45);
+        bz->addDevice("04", "Speaker", false, false, -70);
+        startClient();
+        QTRY_COMPARE(client->nearby()->rowCount(), 2);
+        client->setActive(true);
+        QTRY_VERIFY(!bz->agentPath.isEmpty());
+        const QString phone = HCI + "/dev_03";
+        client->pair(phone);
+        client->pair(phone);
+        QTRY_COMPARE(client->requestKind(), int(BluezAgent::Confirm));
+        client->pair(phone);
+        QTest::qWait(200);
+        QCOMPARE(client->requestKind(), int(BluezAgent::Confirm));
+        QCOMPARE(client->requestPath(), phone);
+        QVERIFY2(client->errorText().isEmpty(), qPrintable(client->errorText()));
+        // Another device's refusal leaves it alone too.
+        bz->pairing.insert(HCI + "/dev_04");
+        client->pair(HCI + "/dev_04");
+        QTRY_VERIFY(!client->errorText().isEmpty());
+        QCOMPARE(client->requestPath(), phone);
+        QCOMPARE(client->requestKind(), int(BluezAgent::Confirm));
+        bz->pairing.remove(HCI + "/dev_04");
+        client->respond(false);
+        QTRY_VERIFY(!busy(phone));
+        // Answered: it can be asked again.
+        client->pair(phone);
+        QTRY_COMPARE(client->requestKind(), int(BluezAgent::Confirm));
+        client->respond(true);
+        QTRY_VERIFY(client->devices()->entry(phone)->paired);
+    }
+
     void missingBackendSaysSo() {
         startClient();
         QTRY_VERIFY(!client->message().isEmpty());

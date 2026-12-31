@@ -7,6 +7,7 @@
 #include <QDBusObjectPath>
 #include <QDBusServiceWatcher>
 #include <QHash>
+#include <QSet>
 #include <QSortFilterProxyModel>
 #include <QTimer>
 
@@ -196,5 +197,6 @@ private:
     QString m_agentPath = QStringLiteral("/org/taos/bar/Agent");
     int m_reqKind = 0;
     QString m_reqDevice, m_reqPath, m_reqCode, m_error, m_errorPath;
+    QSet<QString> m_pairing;        // devices whose Pair has not been answered yet
     QHash<QString, int> m_attempt;  // per device: a newer action makes an older connect answer stay quiet
 };
