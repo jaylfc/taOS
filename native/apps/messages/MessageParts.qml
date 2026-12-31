@@ -56,7 +56,9 @@ Column {
                 : modelData.kind === "thinking" ? thinkC
                 : modelData.kind === "tool" ? toolC
                 : modelData.kind === "status" ? statusC
-                : modelData.kind === "decision" ? decisionC : unknownC
+                : modelData.kind === "decision" ? decisionC
+                : modelData.kind === "image" ? imageC
+                : modelData.kind === "file" ? fileC : unknownC
             onPartReadyChanged: root.noteLayout()
             onPartNaturalChanged: root.noteLayout()
             Component.onCompleted: root.noteLayout()
@@ -333,6 +335,137 @@ Column {
                 text: dec.text
                 font.pixelSize: Look.small
                 wrapMode: Text.NoWrap
+            }
+        }
+    }
+    Component {
+        id: imageC
+        Rectangle {
+            id: imgBox
+            objectName: "imageAttachment"
+            property var part: parent ? parent.part : null
+            readonly property bool partReady: true
+            readonly property real partNatural: Math.min(root.limit, 260)
+            readonly property string resolvedSrc: {
+                const ver = root.engine.attachmentCacheVersion
+                if (ver < 0 || !part) return ""
+                if (part.localPath && part.localPath !== "") return "file://" + part.localPath
+                return root.engine.attachmentFileUrl(part.url || "")
+            }
+            width: Math.min(parent ? parent.width : 260, 260)
+            implicitHeight: attImg.status === Image.Ready && attImg.implicitWidth > 0
+                ? Math.min(220, Math.max(88, Math.round(width * (attImg.implicitHeight / attImg.implicitWidth))))
+                : 140
+            height: implicitHeight
+            radius: 12
+            clip: true
+            color: root.onAccent ? Look.tint(Look.accentText, 0.14) : Look.field
+            border.width: 1
+            border.color: Look.hairline
+
+            Image {
+                id: attImg
+                anchors.fill: parent
+                source: imgBox.resolvedSrc
+                fillMode: Image.PreserveAspectCrop
+                asynchronous: true
+                cache: true
+            }
+            TaosText {
+                anchors.centerIn: parent
+                width: parent.width - 20
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideMiddle
+                visible: attImg.status !== Image.Ready
+                text: {
+                    if (!imgBox.part) return qsTr("Image")
+                    if (!imgBox.part.localPath && !root.engine.isSafeUrl(imgBox.part.url || ""))
+                        return qsTr("This file cannot be opened.")
+                    return imgBox.part.filename
+                }
+                font.pixelSize: Look.small
+                color: root.muteInk
+            }
+            C.AbstractButton {
+                id: imgBtn
+                objectName: "openLightboxBtn"
+                anchors.fill: parent
+                focusPolicy: Qt.StrongFocus
+                hoverEnabled: true
+                Accessible.role: Accessible.Button
+                Accessible.name: qsTr("View image %1").arg(imgBox.part ? imgBox.part.filename : "")
+                onClicked: if (imgBox.part) root.engine.requestLightbox(imgBox.part.url || "", imgBox.part.filename || "", imgBox.part.localPath || "")
+                background: Rectangle {
+                    radius: 12
+                    color: imgBtn.hovered ? Look.hover : "transparent"
+                    border.width: imgBtn.visualFocus ? 2 : 0
+                    border.color: Look.focusRing
+                }
+            }
+        }
+    }
+    Component {
+        id: fileC
+        C.AbstractButton {
+            id: fileCard
+            objectName: "fileAttachment"
+            property var part: parent ? parent.part : null
+            readonly property bool partReady: true
+            readonly property real partNatural: Math.min(root.limit, 280)
+            readonly property real itemTop: fileCard.parent ? fileCard.parent.y : 0
+            readonly property bool glyphInView: itemTop >= root.clipTop && itemTop + height <= root.clipBottom
+            width: Math.min(parent ? parent.width : 280, 280)
+            implicitHeight: Math.max(48, frow.implicitHeight + 16)
+            height: implicitHeight
+            focusPolicy: Qt.StrongFocus
+            hoverEnabled: true
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Open %1").arg(part ? part.filename : "")
+            onClicked: if (part) root.engine.openAttachment(part.url || "", part.filename || "")
+            background: Rectangle {
+                radius: 12
+                color: fileCard.hovered
+                    ? (root.onAccent ? Look.tint(Look.accentText, 0.22) : Look.hover)
+                    : (root.onAccent ? Look.tint(Look.accentText, 0.14) : Look.field)
+                border.width: fileCard.visualFocus ? 2 : 1
+                border.color: fileCard.visualFocus ? Look.focusRing : Look.hairline
+            }
+            contentItem: RowLayout {
+                id: frow
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: 10
+                Glyph {
+                    name: "file"
+                    size: 18
+                    color: root.ink
+                    visible: fileCard.glyphInView
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 1
+                    TaosText {
+                        Layout.fillWidth: true
+                        elide: Text.ElideMiddle
+                        text: fileCard.part ? fileCard.part.filename : ""
+                        font.pixelSize: Look.line
+                        font.weight: Font.Medium
+                        color: root.ink
+                    }
+                    TaosText {
+                        visible: text !== ""
+                        text: fileCard.part ? (fileCard.part.sizeText || "") : ""
+                        font.pixelSize: Look.caption
+                        color: root.muteInk
+                    }
+                }
+                Glyph {
+                    name: "download"
+                    size: 16
+                    color: root.muteInk
+                    visible: fileCard.glyphInView
+                }
             }
         }
     }

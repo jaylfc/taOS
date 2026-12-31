@@ -81,6 +81,7 @@ def seed():
         gets=[],       # chat GET paths, in order
         ws_tokens=[],  # the session of each chat socket opened
         sse_tokens=[], # the session of each event stream opened
+        files={},      # stored_name -> {"bytes": bytes, "content_type": str, "filename": str}
         seq=100,
     )
 
@@ -221,6 +222,18 @@ class H(fc.H):
             if "before" not in q:
                 hold("page")
             return self.send_json({"messages": page})
+        if path.startswith("/api/chat/files/"):
+            name = path[len("/api/chat/files/"):]
+            rec = chat.get("files", {}).get(name)
+            if not rec:
+                return self.send_json({"error": "File not found"}, 404)
+            data = rec["bytes"]
+            self.send_response(200)
+            self.send_header("Content-Type", rec["content_type"])
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path == "/api/agents":
             return self.send_json(chat["agents"])
         if path == "/api/agents/archived":
@@ -228,6 +241,37 @@ class H(fc.H):
         return fc.H.r_GET(self, path, q)
 
     def r_POST(self, path, q):
+        if path == "/api/chat/upload":
+            ctype = self.headers.get("Content-Type", "")
+            raw = self._raw
+            filename = "unnamed"
+            part_ct = "application/octet-stream"
+            payload = raw
+            if "boundary=" in ctype:
+                boundary = ctype.split("boundary=", 1)[1].split(";", 1)[0].strip().strip('"').encode()
+                for part in raw.split(b"--" + boundary):
+                    if b"Content-Disposition" in part and b'name="file"' in part:
+                        hdr, _, body = part.partition(b"\r\n\r\n")
+                        if body.endswith(b"\r\n"):
+                            body = body[:-2]
+                        payload = body
+                        for ln in hdr.decode("utf-8", errors="replace").splitlines():
+                            if "filename=" in ln:
+                                filename = ln.split("filename=", 1)[1].split(";", 1)[0].strip().strip('"')
+                            if ln.lower().startswith("content-type:"):
+                                part_ct = ln.split(":", 1)[1].strip()
+                        break
+            with lk:
+                chat["seq"] += 1
+                fid = "f%06d" % chat["seq"]
+                ext = ""
+                if "." in filename:
+                    ext = "." + filename.rsplit(".", 1)[1]
+                stored = fid + ext
+                chat["files"][stored] = dict(bytes=payload, content_type=part_ct, filename=filename)
+            att = dict(id=fid, filename=filename, content_type=part_ct, size=len(payload),
+                       url="/api/chat/files/" + stored)
+            return self.send_json(att)
         if path == "/api/chat/messages":
             body = self.body()
             if chat["fail_send"] and body.get("content") == chat["fail_send"]:
@@ -245,6 +289,8 @@ class H(fc.H):
                 chat["seq"] += 1
                 msg = dict(id="n%d" % chat["seq"], channel_id=body["channel_id"], author_id="usr_1", author_type="user",
                            content=body.get("content", ""), content_type="text", created_at=time.time(), state="complete")
+                if body.get("attachments"):
+                    msg["attachments"] = body["attachments"]
                 chat["messages"].setdefault(body["channel_id"], []).append(msg)
                 chat["posts"].append(dict(body))
             broadcast(body["channel_id"], dict(type="message", **msg))

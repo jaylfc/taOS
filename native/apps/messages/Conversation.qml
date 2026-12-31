@@ -291,6 +291,12 @@ Item {
                 Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
             }
             TaosText {
+                visible: root.engine.attachmentNotice !== ""
+                width: parent.width; text: root.engine.attachmentNotice; font.pixelSize: Look.small; color: Look.textSecondary; wrapMode: Text.Wrap
+                objectName: "attachmentNotice"
+                Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
+            }
+            TaosText {
                 visible: root.engine.sendError !== ""
                 width: parent.width; text: root.engine.sendError; font.pixelSize: Look.small; color: Look.danger; wrapMode: Text.Wrap
                 objectName: "sendError"
@@ -336,6 +342,94 @@ Item {
         Connections {
             target: root.engine
             function onIncomingMessage(author, text) { live.announcement = author + ": " + text }
+        }
+    }
+
+    // In-app image lightbox (S1)
+    Rectangle {
+        id: lightbox
+        objectName: "imageLightbox"
+        anchors.fill: parent
+        z: 20
+        property string apiUrl: ""
+        property string filename: ""
+        property string localPath: ""
+        visible: apiUrl !== "" || localPath !== ""
+        color: Look.tint(Look.ground, 0.92)
+        focus: visible
+
+        readonly property string imageSrc: {
+            const ver = root.engine.attachmentCacheVersion
+            if (ver < 0) return ""
+            if (localPath !== "") return "file://" + localPath
+            return apiUrl !== "" ? root.engine.attachmentFileUrl(apiUrl) : ""
+        }
+
+        function close() {
+            apiUrl = ""
+            filename = ""
+            localPath = ""
+        }
+
+        Keys.onEscapePressed: close()
+
+        Connections {
+            target: root.engine
+            function onLightboxRequested(url, name, local) {
+                lightbox.apiUrl = url
+                lightbox.filename = name
+                lightbox.localPath = local
+                lightbox.forceActiveFocus()
+            }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: lightbox.close()
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 16
+            spacing: 12
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                TaosText {
+                    Layout.fillWidth: true
+                    text: lightbox.filename
+                    color: Look.text
+                    font.pixelSize: Look.bodyLarge
+                    font.weight: Font.Medium
+                    elide: Text.ElideMiddle
+                }
+                RoundButton {
+                    objectName: "lightboxOpenBtn"
+                    glyph: "download"
+                    accessibleName: qsTr("Open externally")
+                    visible: lightbox.apiUrl !== ""
+                    onClicked: root.engine.openAttachment(lightbox.apiUrl, lightbox.filename)
+                }
+                RoundButton {
+                    objectName: "closeLightbox"
+                    glyph: "x"
+                    accessibleName: qsTr("Close image")
+                    onClicked: lightbox.close()
+                }
+            }
+
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Image {
+                    anchors.fill: parent
+                    source: lightbox.imageSrc
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                    MouseArea { anchors.fill: parent } // keep clicks on image from dismissing scrim
+                }
+            }
         }
     }
 }

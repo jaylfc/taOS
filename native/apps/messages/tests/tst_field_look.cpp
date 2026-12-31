@@ -475,17 +475,29 @@ private Q_SLOTS:
     void the_composer_row_keeps_its_margins_and_the_field_its_radius()
     {
         openAt(false);
-        // the field and the header avatar share the left padding (36 desktop): the field's
-        // left edge is the header's left padding, and the field is 44 tall, radius 22.
+        // the composer row and the header avatar share the left padding (36 desktop):
+        // the [+] attach button sits at the left padding, the field is right of it
+        // (44 tall, radius 22), and the send button sits outside the field at its right.
         const qreal pad = headerAvatar()->mapToScene(QPointF(0, 0)).x();
-        QVERIFY2(qAbs(m_field->mapToScene(QPointF(0, 0)).x() - pad) < 1, "the field is not at the header's left padding");
+        QQuickItem *attach = named(qs("attachButton"));
+        QVERIFY2(attach != nullptr, "the composer row has no attach button");
+        QVERIFY2(qAbs(attach->mapToScene(QPointF(0, 0)).x() - pad) < 1,
+                 "the attach button is not at the header's left padding");
+        QVERIFY2(m_field->mapToScene(QPointF(0, 0)).x() > attach->mapToScene(QPointF(0, 0)).x() + attach->width(),
+                 "the field is not to the right of the attach button");
         QCOMPARE(qRound(m_field->height()), 44);
         QCOMPARE(qRound(qmlRadius(m_field)), 22);
         QVERIFY2(m_send->mapToScene(QPointF(0, 0)).x() + m_send->width() > m_field->mapToScene(QPointF(0, 0)).x() + m_field->width(),
                  "the send button is not outside the field at its right");
-        // phone: the field is at the window's 12 px side (there is no side column) and 44 tall
+        // phone: the attach button is at the window's 12 px side (there is no side column)
+        // and the field is right of it, 44 tall, radius 22.
         openAt(true);
-        QVERIFY2(qAbs(m_field->mapToScene(QPointF(0, 0)).x() - 12) < 1, "the phone field is not at 12");
+        attach = named(qs("attachButton"));
+        QVERIFY2(attach != nullptr, "the phone composer row has no attach button");
+        QVERIFY2(qAbs(attach->mapToScene(QPointF(0, 0)).x() - 12) < 1,
+                 "the phone attach button is not at 12");
+        QVERIFY2(m_field->mapToScene(QPointF(0, 0)).x() > attach->mapToScene(QPointF(0, 0)).x() + attach->width(),
+                 "the phone field is not to the right of the attach button");
         QCOMPARE(qRound(m_field->height()), 44);
         QCOMPARE(qRound(qmlRadius(m_field)), 22);
     }

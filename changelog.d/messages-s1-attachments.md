@@ -1,0 +1,1 @@
+- Messages (native): added file and image attachments (S1) with `+` picker, drag-and-drop, pending attachment chips (up to 10), multipart upload via `POST /api/chat/upload`, inline image thumbnails with in-app lightbox, and downloadable file cards.
