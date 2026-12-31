@@ -1,16 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Dialog, PillButton } from "@/components/look";
 import { Input, Label } from "@/components/ui";
 
-type Person = { name: string; kind: "agent" | "guest" };
+export type Person = { name: string; kind: "agent" | "guest" };
 
 export function NewMessageDialog({
+  isAdmin,
   onClose,
   onOpenDm,
   onCreateChannel,
 }: {
+  /** Only an administrator can write to an outside agent first, or make a channel. */
+  isAdmin: boolean;
   onClose: () => void;
-  onOpenDm: (slug: string) => Promise<boolean>;
+  onOpenDm: (person: Person) => Promise<boolean>;
   onCreateChannel: (name: string, type: "topic" | "group", topic: string) => Promise<void>;
 }) {
   const [query, setQuery] = useState("");
@@ -20,6 +23,21 @@ export function NewMessageDialog({
   const [name, setName] = useState("");
   const [type, setType] = useState<"topic" | "group">("topic");
   const [topic, setTopic] = useState("");
+  // the ref stops a second press before the screen has changed: each request would make a chat
+  const pending = useRef(false);
+  const [opening, setOpening] = useState(false);
+
+  const choose = async (person: Person) => {
+    if (pending.current) return;
+    pending.current = true;
+    setOpening(true);
+    try {
+      if (await onOpenDm(person)) onClose();
+    } finally {
+      pending.current = false;
+      setOpening(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -44,7 +62,7 @@ export function NewMessageDialog({
   }, []);
 
   const q = query.trim().toLowerCase();
-  const filtered = people.filter((p) => p.name.toLowerCase().includes(q));
+  const filtered = people.filter((p) => (isAdmin || p.kind === "agent") && p.name.toLowerCase().includes(q));
   const noMatch = loaded && !loadError && filtered.length === 0;
 
   const body = (
@@ -57,14 +75,14 @@ export function NewMessageDialog({
       {loadError && <div role="alert" className="text-xs text-shell-danger">{loadError}</div>}
       <div className="max-h-48 overflow-y-auto border border-shell-border rounded-lg divide-y divide-shell-border">
         {filtered.map((p) => (
-          <button key={`${p.kind}-${p.name}`} type="button" className="w-full text-left px-3 py-2 min-h-[44px] hover:bg-shell-surface-hover" onClick={async () => { const ok = await onOpenDm(p.name); if (ok) onClose(); }}>
+          <button key={`${p.kind}-${p.name}`} type="button" className="w-full text-left px-3 py-2 min-h-[44px] hover:bg-shell-surface-hover disabled:opacity-60" disabled={opening} onClick={() => { void choose(p); }}>
             <span className="text-sm text-shell-text">{p.name}</span>
             <span className="ml-2 text-[11px] text-shell-text-tertiary">{p.kind === "guest" ? "Outside agent" : "Agent"}</span>
           </button>
         ))}
         {noMatch && <div className="px-3 py-2 text-sm text-shell-text-tertiary">No matching people or agents.</div>}
       </div>
-      <div className="border-t border-shell-border pt-3 space-y-3">
+      {isAdmin && <div className="border-t border-shell-border pt-3 space-y-3">
         <div className="text-xs font-semibold uppercase tracking-wider text-shell-text-tertiary">New channel</div>
         <div className="space-y-1">
           <Label htmlFor="new-channel-name" className="block uppercase tracking-wider">Name</Label>
@@ -82,7 +100,7 @@ export function NewMessageDialog({
           <Input id="new-channel-topic" value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="What is this channel about?" aria-label="Channel topic" />
         </div>
         <PillButton variant="primary" onClick={() => { void onCreateChannel(name.trim(), type, topic.trim()); }} disabled={!name.trim()}>Create channel</PillButton>
-      </div>
+      </div>}
     </div>
   );
 

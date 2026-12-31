@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Bot, MessageSquare } from "lucide-react";
-import { GroupHeader, PersonRow, PillButton, useMenu } from "@/components/look";
+import { Bot, MessageSquare, MoreHorizontal } from "lucide-react";
+import { GroupHeader, PersonRow, PillButton, RoundButton, useMenu } from "@/components/look";
 import { type Agent, type GuestAgent } from "./types";
 import { agentName } from "./agent-state";
 import { agentMenu, type AgentActions } from "./agent-menu";
@@ -153,6 +153,10 @@ function GuestListRow({ guest, onMessage }: { guest: GuestAgent; onMessage?: () 
             Message
           </PillButton>
         )}
+        <RoundButton
+          icon={MoreHorizontal} label={`More actions for ${guest.name}`}
+          aria-haspopup="menu" onClick={(e) => menu.openFrom(e.currentTarget)}
+        />
       </div>
       {menu.node}
       {info && <AgentInfoDialog info={info} onClose={() => setInfo(null)} />}

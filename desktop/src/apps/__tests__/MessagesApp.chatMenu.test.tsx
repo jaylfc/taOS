@@ -17,11 +17,12 @@ vi.mock("@/hooks/use-chat-notifications", () => ({
   useChatNotifications: () => ({ notify: vi.fn() }),
 }));
 
-vi.mock("@/hooks/use-thread-panel", () => ({
+const { closeThread, openWindow } = vi.hoisted(() => ({ closeThread: vi.fn(), openWindow: vi.fn() }));
+vi.mock("@/lib/use-thread-panel", () => ({
   useThreadPanel: () => ({
     openThread: null,
     openThreadFor: vi.fn(),
-    closeThread: vi.fn(),
+    closeThread,
   }),
 }));
 
@@ -31,7 +32,7 @@ vi.mock("@/hooks/use-bus-channels", () => ({
 
 vi.mock("@/stores/process-store", () => ({
   useProcessStore: (selector: (s: Record<string, unknown>) => unknown) =>
-    selector({ openWindow: vi.fn() }),
+    selector({ openWindow }),
 }));
 
 vi.mock("@/hooks/use-drop-target", () => ({
@@ -48,7 +49,7 @@ vi.mock("@/hooks/use-drop-target", () => ({
 }));
 
 vi.mock("@/registry/app-registry", () => ({
-  getApp: () => undefined,
+  getApp: (id: string) => ({ id, defaultSize: { w: 1, h: 1 } }),
 }));
 
 vi.mock("../chat/MessageList", () => ({
@@ -130,9 +131,9 @@ const TOM = { id: "c1", name: "Tom", type: "dm", members: ["user", "tom"], setti
 const TEAM = { id: "c2", name: "Team", type: "group", members: ["user", "tom"], settings: {} };
 
 /** The routes as tinyagentos/routes/chat.py, chat_admin.py and auth.py answer them. */
-function serve({ admin = true, level = "all", refuse = "" } = {}) {
+function serve({ admin = true, level = "all", refuse = "", tom = TOM } = {}) {
   const sent: string[] = [];
-  let open = [TOM, TEAM];
+  let open = [tom, TEAM];
   let archived: object[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const say = (body: unknown, status = 200) =>
@@ -147,13 +148,16 @@ function serve({ admin = true, level = "all", refuse = "" } = {}) {
         return say({ ok: true });
       }
       if (url.endsWith("/notification-level")) return say(JSON.parse(String(init?.body)));
-      return say({ ok: true });
+      if (url.endsWith("/conversations")) return say({ conversation: { id: "c9", agent: "ann" } });
+      return say({ ok: true, id: "c8" });
     }
     if (url === "/api/chat/unread") return say({ unread: { c1: 0, c2: 0 }, mentions: {}, notification_levels: { c1: level, c2: "all" } });
     if (url.includes("archived=true")) return say({ channels: archived });
     if (url.startsWith("/api/chat/channels?")) return say({ channels: open });
     if (url === "/auth/me" || url.includes("/auth/")) return say({ user: { id: "u1", username: "sam", is_admin: admin } });
-    if (url.startsWith("/api/agents")) return say(url.includes("archived") ? [] : [{ name: "tom", framework: "hermes", model: "small", status: "running" }]);
+    if (url.startsWith("/api/agents")) return say(url.includes("archived") ? []  : [
+      { name: "tom", framework: "hermes", model: "small", status: "running" }, { name: "ann" }, { name: "neon", guest: true },
+    ]);
     return say([]);
   }));
   return sent;
@@ -163,6 +167,8 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.mocked(useIsMobile).mockReset();
+  closeThread.mockClear();
+  openWindow.mockClear();
 });
 
 describe.each([["desktop", false], ["phone", true]])("the menu of a chat on the %s", (_where, mobile) => {
@@ -228,5 +234,68 @@ describe.each([["desktop", false], ["phone", true]])("the menu of a chat on the 
     await openMenu();
     pick("Agent info");
     expect(screen.getByRole("dialog", { name: "tom" })).toHaveTextContent("hermes");
+  });
+
+  it("knows the agent of a chat that holds the person's own id", async () => {
+    await openMenu({ tom: { ...TOM, members: ["u1", "tom"] } });
+    expect(screen.getByRole("menuitem", { name: "Agent settings" })).toBeInTheDocument();
+  });
+
+  it("opens the agent's settings in this page, where the wish can be read", async () => {
+    await openMenu();
+    pick("Agent settings");
+    expect(openWindow).toHaveBeenCalledWith("agents", expect.anything(), undefined, { inPage: true });
+  });
+
+  it("closes an open thread before it shows the settings of a channel", async () => {
+    await openMenu({}, "Team");
+    await waitFor(() => screen.getByRole("menuitem", { name: "Channel settings" }));
+    closeThread.mockClear();
+    pick("Channel settings");
+    await waitFor(() => expect(closeThread).toHaveBeenCalled());
+  });
+});
+
+describe("a new message", () => {
+  async function start(options?: Parameters<typeof serve>[0], scope?: { projectId: string }) {
+    vi.mocked(useIsMobile).mockReturnValue(false);
+    const sent = serve(options);
+    render(<MessagesApp windowId="t" scope={scope as never} />);
+    if (!scope) await screen.findByRole("button", { name: "More actions for Tom" });
+    fireEvent.click((await screen.findAllByRole("button", { name: /new (message|channel|chat)/i }))[0]!);
+    await screen.findByRole("button", { name: /^ann/ });
+    return sent;
+  }
+  const chats = (sent: string[]) => sent.filter((s) => s.startsWith("POST") && !s.includes("/mark-read"));
+
+  it("starts a chat with an agent through the route that members may use", async () => {
+    const sent = await start({ admin: false });
+    expect(screen.queryByRole("button", { name: /^neon/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create channel" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^ann/ }));
+    await waitFor(() => expect(chats(sent)).toEqual(["POST /api/chat/agents/ann/conversations {}"]));
+  });
+
+  it("makes one chat for two quick presses", async () => {
+    const sent = await start();
+    const row = await screen.findByRole("button", { name: /^neon/ });
+    fireEvent.click(row);
+    fireEvent.click(row);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New message" })).toBeNull());
+    expect(chats(sent)).toHaveLength(1);
+    expect(chats(sent)[0]).toContain('"members":["user","neon"]');
+  });
+
+  it("opens the chat that is there, also one with the person's own id", async () => {
+    const sent = await start({ tom: { ...TOM, members: ["u1", "tom"] } });
+    fireEvent.click(screen.getByRole("button", { name: /^tom/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New message" })).toBeNull());
+    expect(chats(sent)).toEqual([]);
+  });
+
+  it("keeps the chat in the project of the window", async () => {
+    const sent = await start({}, { projectId: "p1" });
+    fireEvent.click(screen.getByRole("button", { name: /^ann/ }));
+    await waitFor(() => expect(chats(sent)).toEqual(['POST /api/chat/agents/ann/conversations {"project_id":"p1"}']));
   });
 });

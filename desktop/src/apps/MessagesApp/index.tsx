@@ -27,7 +27,7 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useVisualViewport } from "@/hooks/use-visual-viewport";
 import { requestOpenAgent } from "@/lib/agent-handoff";
 import { copyText } from "@/lib/clipboard";
-import { NewMessageDialog } from "../chat/NewMessageDialog";
+import { NewMessageDialog, type Person } from "../chat/NewMessageDialog";
 import { Dialog, PillButton } from "@/components/look";
 import { AgentInfoDialog, type AgentInfo } from "../chat/AgentInfoDialog";
 import { useDropTarget } from "@/shell/dnd/use-drop-target";
@@ -1182,9 +1182,10 @@ export function MessagesApp({
   const isMobile = useIsMobile();
   const { keyboardInset } = useVisualViewport();
   const openWindow = useProcessStore((s) => s.openWindow);
-  const openAgentsApp = () => {
+  // inPage: on a phone a window of its own could not see which agent is asked for
+  const openAgentsApp = (inPage = false) => {
     const app = getApp("agents");
-    if (app) openWindow("agents", app.defaultSize);
+    if (app) openWindow("agents", app.defaultSize, undefined, { inPage });
   };
 
   const [channels, setChannels] = useState<Channel[]>([]);
@@ -1926,8 +1927,11 @@ export function MessagesApp({
     }
   }, []);
 
+  // old chats hold "user", newer ones the person's id
+  const isMe = useCallback((member: string) => member === "user" || member === currentUserId, [currentUserId]);
+
   const channelMenuItems = useCallback((channel: Channel): MenuItem[] => {
-    const agentMember = channel.type === "dm" ? (channel.members ?? []).find((m) => m !== "user") : undefined;
+    const agentMember = channel.type === "dm" ? (channel.members ?? []).find((m) => !isMe(m)) : undefined;
     const agent = agentMember ? liveAgents.find((a) => a.name === agentMember) : undefined;
     const isAgentDm = Boolean(agent && !agent.guest);
     const isGuestDm = Boolean(agent?.guest);
@@ -1952,17 +1956,17 @@ export function MessagesApp({
         const slug = agentMember!;
         return () => {
           requestOpenAgent(slug);
-          openAgentsApp();
+          openAgentsApp(true);
         };
       })() : undefined,
-      channelSettings: (channel.type !== "dm" && isAdmin) ? () => { handleSelectChannel(channel.id); setShowSettings(true); } : undefined,
+      channelSettings: (channel.type !== "dm" && isAdmin) ? () => { handleSelectChannel(channel.id); handleOpenSettings(); } : undefined,
       archiveChat: isAdmin ? () => { void archiveChat(channel); } : undefined,
     }, {
       muted: notificationLevels[channel.id] === "muted",
       canArchive: isAdmin && canManageChannel(channel),
       isAgentDm,
     });
-  }, [liveAgents, handleSelectChannel, notificationLevels, setChatNotifications, archiveChat, isAdmin]);
+  }, [liveAgents, handleSelectChannel, notificationLevels, setChatNotifications, archiveChat, isAdmin, isMe]);
 
   /* ---- fetch project list for sidebar grouping (standalone mode only) ---- */
   useEffect(() => {
@@ -2449,11 +2453,11 @@ export function MessagesApp({
     setShowEmoji(null);
   };
 
-  const openDm = useCallback(async (slug: string): Promise<boolean> => {
+  const openDm = useCallback(async ({ name: slug, kind }: Person): Promise<boolean> => {
     const existing = channels.find((ch) =>
       ch.type === "dm"
       && (ch.members || []).length === 2
-      && (ch.members || []).includes("user")
+      && (ch.members || []).some(isMe)
       && (ch.members || []).includes(slug)
     );
     if (existing) {
@@ -2461,10 +2465,15 @@ export function MessagesApp({
       return true;
     }
     try {
-      const r = await fetch("/api/chat/channels", {
+      const project = scope?.projectId ? { project_id: scope.projectId } : {};
+      // a member may start a chat with an agent that is theirs or shared with them; the channel route is the administrator's
+      const [url, chat] = kind === "agent"
+        ? [`/api/chat/agents/${encodeURIComponent(slug)}/conversations`, project]
+        : ["/api/chat/channels", { name: slug, type: "dm", members: ["user", slug], description: "", topic: "", ...project }];
+      const r = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: slug, type: "dm", members: ["user", slug], description: "", topic: "" }),
+        body: JSON.stringify(chat),
       });
       if (!r.ok) {
         const err = await r.json().catch(() => ({}));
@@ -2472,14 +2481,14 @@ export function MessagesApp({
       }
       const created = await r.json();
       await fetchChannels();
-      handleSelectChannel(created.id);
+      handleSelectChannel(created.conversation?.id ?? created.id);
       return true;
     } catch (e) {
       const message = e instanceof Error ? e.message : "Could not start chat.";
       setActionError(message);
       return false;
     }
-  }, [channels, fetchChannels, handleSelectChannel]);
+  }, [channels, fetchChannels, handleSelectChannel, isMe, scope?.projectId]);
 
   /* ---- create channel ---- */
   const createChannel = async (name: string, type: "topic" | "group", topic: string) => {
@@ -2965,7 +2974,7 @@ export function MessagesApp({
       onToggleProjectChannel={(projectId) =>
         setProjectChannelExpanded((prev) => ({ ...prev, [projectId]: !(prev[projectId] !== false) }))
       }
-      onOpenAgentsApp={openAgentsApp}
+      onOpenAgentsApp={() => openAgentsApp()}
       onRestoreArchivedChannel={handleRestoreArchivedChannel}
       onDeleteArchivedChannel={handleDeleteArchivedChannel}
       bus={bus}
@@ -3592,6 +3601,7 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
       {showCreate && (
         <NewMessageDialog
           onClose={() => setShowCreate(false)}
+          isAdmin={isAdmin}
           onOpenDm={openDm}
           onCreateChannel={createChannel}
         />

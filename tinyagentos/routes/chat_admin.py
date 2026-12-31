@@ -107,6 +107,11 @@ async def update_channel_settings(channel_id: str, body: dict, request: Request)
             updates = {"archived": archived}
             if archived:
                 updates["archived_at"] = time.time()
+                # A chat keeps the number of an agent archive that was restored since. The chat can only be
+                # brought back when the number is of an archive that still exists, or is not there at all.
+                linked = (ch.get("settings") or {}).get("archived_agent_id")
+                if linked and not any(a.get("id") == linked for a in state.config.archived_agents):
+                    updates["archived_agent_id"] = None
             else:
                 updates["archived_at"] = None
             await chs.set_settings(channel_id, updates)

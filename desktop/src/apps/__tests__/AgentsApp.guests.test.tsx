@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 vi.mock("@/hooks/use-is-mobile", () => ({ useIsMobile: vi.fn(() => false) }));
 vi.mock("@/lib/framework-api", () => ({ fetchLatestFrameworks: async () => ({}) }));
@@ -10,6 +10,7 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { openFirstChat } from "@/components/onboarding/first-chat";
 import { useNotificationStore } from "@/stores/notification-store";
 import { AgentsApp } from "../AgentsApp";
+import { requestOpenAgent } from "@/lib/agent-handoff";
 
 const json = (body: unknown, ok = true, status = 200) =>
   Promise.resolve({
@@ -149,5 +150,23 @@ describe("Agents app — outside agents", () => {
     serve([normal, guest]);
     render(<AgentsApp windowId="t" />);
     expect(await screen.findByRole("button", { name: "Message guest-ada" })).toBeVisible();
+  });
+
+  it("gives everybody a button for the menu, also without the right to write", async () => {
+    serve([normal, guest], { admin: false });
+    render(<AgentsApp windowId="w" />);
+    fireEvent.click(await screen.findByRole("button", { name: "More actions for guest-ada" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Agent info" }));
+    expect(screen.getByRole("dialog", { name: "guest-ada" })).toBeInTheDocument();
+  });
+
+  it("waits for a new list before it says that a wanted agent is gone", async () => {
+    const rows: unknown[] = [guest];
+    serve(rows);
+    render(<AgentsApp windowId="w" />);
+    await screen.findByRole("button", { name: "guest-ada" });
+    rows.push(normal);
+    act(() => requestOpenAgent("ada"));
+    expect(await screen.findByRole("heading", { name: "Ada" })).toBeInTheDocument();
   });
 });

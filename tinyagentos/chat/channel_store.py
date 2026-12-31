@@ -410,6 +410,13 @@ class ChatChannelStore(BaseStore):
             return DEFAULT_NOTIFICATION_LEVEL
         return row[0]
 
+    async def saved_notification_levels(self, user_id: str) -> dict[str, str]:
+        """Every level this person has chosen, by channel, also where they are no member."""
+        async with self._db.execute(
+            "SELECT channel_id, level FROM channel_notification_prefs WHERE user_id = ?", (user_id,),
+        ) as cursor:
+            return {cid: level for cid, level in await cursor.fetchall() if level in NOTIFICATION_LEVELS}
+
     async def set_notification_level(self, user_id: str, channel_id: str, level: str) -> None:
         if level not in NOTIFICATION_LEVELS:
             raise ValueError(f"invalid notification level: {level!r}")
