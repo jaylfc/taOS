@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { subscribeOpenAgent, takeOpenAgent, type AgentHandoff } from "@/lib/agent-handoff";
 import { ChevronLeft, Upload } from "lucide-react";
 import { PillButton, RoundButton, useCompact } from "@/components/look";
 import { AgentDetailPanel, type DetailTab } from "./agents/AgentDetailPanel";
@@ -32,14 +33,16 @@ export function AgentsApp({ windowId: _windowId }: { windowId: string }) {
   const [wizardOpen, setWizardOpen] = useState(false);
   const [importWizardOpen, setImportWizardOpen] = useState(false);
   const data = useAgentsData();
-  const { agents, archived, loading, failed, diskStates, latestByFramework, isAdmin, ownsAgent } = data;
+  const { agents, archived, loading, failed, diskStates, latestByFramework, isAdmin, ownsAgent, fetchAgents } = data;
   const act = useAgentActions(data, (name) =>
     setView((v) => (v.kind === "agent" && v.name === name ? { kind: "home" } : v)),
   );
 
   const home = () => setView({ kind: "home" });
   const selected = view.kind === "agent" ? agents.find((a) => a.name === view.name) : undefined;
-  const gone = view.kind === "agent" && !selected && !loading && !failed;
+  // asked for from another app: this list can be older than the agent, so it is read again before it says "gone"
+  const [awaited, setAwaited] = useState<string | null>(null);
+  const gone = view.kind === "agent" && !selected && !loading && !failed && awaited !== view.name;
   useEffect(() => {
     if (gone) setView({ kind: "home" });
   }, [gone]);
@@ -52,6 +55,17 @@ export function AgentsApp({ windowId: _windowId }: { windowId: string }) {
     ask: act.askLifecycle,
     remove: act.askDelete,
   };
+
+  useEffect(() => {
+    const show = ({ slug, tab = "overview" }: AgentHandoff) => {
+      setAwaited(slug);
+      setView({ kind: "agent", name: slug, tab });
+      void fetchAgents().finally(() => setAwaited((a) => (a === slug ? null : a)));
+    };
+    const pending = takeOpenAgent();
+    if (pending) show(pending);
+    return subscribeOpenAgent(show);
+  }, [fetchAgents]);
 
   const closeWizard = (done: boolean | undefined, close: (open: boolean) => void) => {
     close(false);

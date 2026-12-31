@@ -1,8 +1,7 @@
 import { useMemo } from "react";
+import type { MenuItem } from "@/components/ContextMenu";
 import {
   MessageCircle,
-  Hash,
-  Users,
   Wifi,
   WifiOff,
   ChevronRight,
@@ -10,11 +9,10 @@ import {
   Archive,
   RotateCcw,
   Trash2,
-  Globe,
 } from "lucide-react";
 import { Button } from "@/components/ui";
-import { MessageAvatar } from "./MessageAvatar";
 import { A2aBusSection, type BusChannel } from "./A2aBusPanel";
+import { DesktopChannelRow, PresenceDot } from "./DesktopChannelRow";
 import { MobileChatList } from "./MobileChatList";
 import type { Channel, LiveAgent, ArchivedAgentEntry, ProjectGroup, WsStatus, AgentPresence } from "./types";
 
@@ -79,6 +77,7 @@ export interface ChannelSidebarProps {
   agentPresence: Record<string, AgentPresence>;
   /** Whether agent roster (live + archived) has loaded successfully. */
   agentRosterReady?: boolean;
+  menuItems?: (channel: Channel) => MenuItem[];
 }
 
 /* ------------------------------------------------------------------ */
@@ -116,6 +115,7 @@ export function ChannelSidebar(props: ChannelSidebarProps) {
     formatRelativeTime,
     agentPresence,
     agentRosterReady,
+    menuItems,
   } = props;
 
   const agentNames = useMemo(
@@ -193,6 +193,7 @@ export function ChannelSidebar(props: ChannelSidebarProps) {
               busSelected={busSelected}
               onSelectBusChannel={onSelectBusChannel}
               agentNames={agentNamesToPass}
+              menuItems={menuItems}
             />
           </>
         )}
@@ -291,72 +292,18 @@ export function ChannelSidebar(props: ChannelSidebarProps) {
                   const count = unread[ch.id] ?? 0;
                   const mentionCount = mentions?.[ch.id] ?? 0;
                   return (
-                    <button
+                    <DesktopChannelRow
                       key={ch.id}
-                      type="button"
-                      onClick={() => onSelectChannel(ch.id)}
-                      aria-pressed={selectedChannel === ch.id}
-                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-left transition-colors ${
-                        selectedChannel === ch.id
-                          ? "bg-shell-surface-active border-l-2 border-accent-line"
-                          : "hover:bg-shell-surface-hover"
-                      }`}
-                      aria-label={`Channel ${ch.name}`}
-                      title={
-                        isA2A
-                          ? "Agent coordination — mention @<slug> to hand off."
-                          : undefined
-                      }
-                    >
-                      {agentMember ? (
-                        <MessageAvatar
-                          size={30}
-                          authorId={agentMember}
-                          displayName={agentMember}
-                          kind="agent"
-                        />
-                      ) : isA2A ? (
-                        <span className="shrink-0 grid place-items-center w-[30px] h-[30px] rounded-[9px] bg-accent-soft border border-accent-line text-accent-strong">
-                          <Bot size={15} aria-hidden />
-                        </span>
-                      ) : (
-                        <span className="shrink-0 grid place-items-center w-[30px] h-[30px] rounded-[9px] bg-shell-surface-active text-shell-text-secondary">
-                          {ch.type === "group" ? (
-                            <Users size={15} aria-hidden />
-                          ) : ch.type === "dm-remote" ? (
-                            <Globe size={15} data-lucide="globe" aria-hidden />
-                          ) : (
-                            <Hash size={15} aria-hidden />
-                          )}
-                        </span>
-                      )}
-                        <span
-                          className={`truncate flex-1 text-[14px] tracking-tight ${
-                            count > 0
-                              ? "font-bold text-shell-text"
-                              : "font-semibold text-shell-text"
-                          }`}
-                        >
-                          {ch.name}
-                        </span>
-                        {(() => {
-                          const presence = agentPresence[ch.id];
-                          return presence ? <PresenceDot presence={presence} /> : null;
-                        })()}
-                      {mentionCount > 0 && (
-                        <span
-                          className="shrink-0 bg-mention text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1 tabular-nums"
-                          aria-label={`${mentionCount} ${mentionCount === 1 ? "mention" : "mentions"}`}
-                        >
-                          @{mentionCount}
-                        </span>
-                      )}
-                      {count > 0 && (
-                        <span className="shrink-0 bg-unread text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1 tabular-nums">
-                          {count}
-                        </span>
-                      )}
-                    </button>
+                      channel={ch}
+                      isA2A={isA2A}
+                      agentMember={agentMember}
+                      selected={selectedChannel === ch.id}
+                      count={count}
+                      mentionCount={mentionCount}
+                      presence={agentPresence[ch.id]}
+                      onSelect={onSelectChannel}
+                      menuItems={menuItems}
+                    />
                   );
                 })}
               </div>
@@ -446,38 +393,6 @@ export function ChannelSidebar(props: ChannelSidebarProps) {
 /* ------------------------------------------------------------------ */
 /*  Presence dot                                                        */
 /* ------------------------------------------------------------------ */
-
-/**
-* Small status dot shown next to agent DM channel names in the sidebar.
-* - working: amber with a pulse animation (agent is actively generating).
-* - live:   emerald solid (agent is running and available).
-* - idle:   muted gray (agent is paused, stopped, or otherwise unavailable).
-*/
-function PresenceDot({ presence }: { presence: AgentPresence }) {
-  const is = (presence === "live") ? (
-    <span
-      className="relative inline-flex h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400"
-      role="img"
-      aria-label="Agent is live"
-    />
-  ) : presence === "working" ? (
-    <span
-      className="relative inline-flex h-1.5 w-1.5 shrink-0"
-      role="img"
-      aria-label="Agent is working"
-    >
-      <span className="taos-status-pulse absolute inset-0 rounded-full bg-amber-400" />
-      <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-amber-400" />
-    </span>
-  ) : (
-    <span
-      className="relative inline-flex h-1.5 w-1.5 shrink-0 rounded-full bg-shell-text-tertiary"
-      role="img"
-      aria-label="Agent is idle"
-    />
-  );
-  return is;
-}
 
 /* ------------------------------------------------------------------ */
 
@@ -647,6 +562,7 @@ function ArchivedSection({
               const hasAgent = agentId
                 ? archivedAgents.some((a) => a.id === agentId)
                 : false;
+              const canRestore = agentId ? hasAgent : true;
               return (
                 <div
                   key={ch.id}
@@ -713,18 +629,18 @@ function ArchivedSection({
                       onClick={() =>
                         onRestoreArchivedChannel(ch.id, ch.name)
                       }
-                      disabled={!hasAgent}
+                      disabled={!canRestore}
                       aria-label={`Restore archived channel ${ch.name}`}
                       title={
-                        hasAgent
-                          ? "Restore agent"
+                        canRestore
+                          ? (agentId ? "Restore agent" : "Restore chat")
                           : "Agent entry missing — delete only"
                       }
                       style={{
                         background: "none",
                         border: "none",
-                        cursor: hasAgent ? "pointer" : "not-allowed",
-                        color: hasAgent
+                        cursor: canRestore ? "pointer" : "not-allowed",
+                        color: canRestore
                           ? "rgba(52,211,153,0.7)"
                           : "rgba(255,255,255,0.2)",
                         padding: "6px",
@@ -786,6 +702,7 @@ function ArchivedSection({
           const hasAgent = agentId
             ? archivedAgents.some((a) => a.id === agentId)
             : false;
+          const canRestore = agentId ? hasAgent : true;
           return (
             <div
               key={ch.id}
@@ -814,15 +731,15 @@ function ArchivedSection({
                   onClick={() =>
                     onRestoreArchivedChannel(ch.id, ch.name)
                   }
-                  disabled={!hasAgent}
+                  disabled={!canRestore}
                   aria-label={`Restore archived channel ${ch.name}`}
                   title={
-                    hasAgent
-                      ? "Restore agent"
+                    canRestore
+                      ? (agentId ? "Restore agent" : "Restore chat")
                       : "Agent entry missing — delete only"
                   }
                   className={`p-1 rounded transition-colors ${
-                    hasAgent
+                    canRestore
                       ? "text-shell-text-tertiary hover:text-emerald-400 hover:bg-emerald-500/10 cursor-pointer"
                       : "text-shell-text-disabled cursor-not-allowed"
                   }`}

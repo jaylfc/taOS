@@ -1,6 +1,8 @@
 import { toMs } from "./time";
 import { useMemo, useState, useEffect } from "react";
-import { Bot, Globe, Hash, Radio, Users } from "lucide-react";
+import { useMenu } from "@/components/look";
+import type { MenuItem } from "@/components/ContextMenu";
+import { Bot, Globe, Hash, MoreHorizontal, Radio, Users } from "lucide-react";
 import { MessageAvatar } from "./MessageAvatar";
 import { A2aBusSection, type BusChannel } from "./A2aBusPanel";
 import type { Channel, ProjectGroup } from "./types";
@@ -21,6 +23,7 @@ export interface MobileChatListProps {
   onSelectBusChannel: (channel: string) => void;
   /** Agent names (slugs and display names) to classify DMs. If omitted, all DMs stay under Agents for back-compat. */
   agentNames?: string[];
+  menuItems?: (channel: Channel) => MenuItem[];
 }
 
 interface Row {
@@ -43,6 +46,57 @@ function isPeopleDm(channel: Channel, agentNames: string[] | undefined): boolean
   const members = channel.members ?? [];
   const lowerAgents = new Set(agentNames.map((n) => n.toLowerCase()));
   return !members.some((m) => m !== "user" && lowerAgents.has(m.toLowerCase()));
+}
+
+function MobileChatRow({
+  ch, isLast, selected, agentMember, isA2A, count, projectName, nowMs, formatRelativeTime, onSelect, menuItems,
+}: {
+  ch: Channel; isLast: boolean; selected: boolean; agentMember?: string; isA2A: boolean; count: number; projectName?: string;
+  nowMs: number; formatRelativeTime: (ts: number | string, nowMs: number) => string; onSelect: (id: string) => void;
+  menuItems?: (channel: Channel) => MenuItem[];
+}) {
+  const menu = useMenu(() => menuItems?.(ch) ?? []);
+  const hasMenu = Boolean(menuItems);
+  return (
+    <div {...menu.bind} style={{ display: "flex", alignItems: "stretch", borderBottom: isLast ? "none" : "1px solid var(--color-shell-border)" }}>
+      <button
+        type="button"
+        aria-label={`Chat ${ch.name}`}
+        onClick={() => onSelect(ch.id)}
+        style={{
+          display: "flex", alignItems: "center", gap: 12, flex: 1, minWidth: 0, padding: "11px 14px",
+          background: selected ? "var(--color-shell-surface-active)" : "none",
+          border: "none", cursor: "pointer", color: "inherit", textAlign: "left",
+        }}
+      >
+        {agentMember ? (
+          <MessageAvatar size={38} authorId={agentMember} displayName={agentMember} kind="agent" />
+        ) : (
+          <div style={{ width: 38, height: 38, borderRadius: 11, display: "flex", alignItems: "center", justifyContent: "center", background: "var(--color-shell-surface-active)", color: "var(--color-shell-text-secondary)", flexShrink: 0 }}>
+            {isA2A ? <Bot size={18} aria-hidden /> : ch.type === "group" ? <Users size={18} aria-hidden /> : ch.type === "dm-remote" ? <Globe size={18} aria-hidden /> : <Hash size={18} aria-hidden />}
+          </div>
+        )}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+            <span style={{ flex: 1, fontSize: 15, fontWeight: count > 0 ? 700 : 600, color: "var(--color-shell-text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{ch.name}</span>
+            {ch.last_message_at && <span style={{ fontSize: 11, color: "var(--color-shell-text-tertiary)", flexShrink: 0 }}>{formatRelativeTime(ch.last_message_at, nowMs)}</span>}
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 1 }}>
+            <span style={{ flex: 1, fontSize: 13, color: "var(--color-shell-text-secondary)", fontStyle: ch.lastPreview ? "normal" : "italic", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {ch.lastPreview ? (projectName ? `${projectName} · ${ch.lastPreview}` : ch.lastPreview) : "No messages yet"}
+            </span>
+            {count > 0 && <span style={{ background: "var(--color-unread)", color: "white", fontSize: 10, fontWeight: 700, borderRadius: 9999, minWidth: 18, height: 18, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 5px", flexShrink: 0 }}>{count}</span>}
+          </div>
+        </div>
+      </button>
+      {hasMenu && (
+        <button type="button" aria-label={`More actions for ${ch.name}`} aria-haspopup="menu" onClick={(e) => menu.openFrom(e.currentTarget)} style={{ width: 44, minWidth: 44, minHeight: 44, alignSelf: "center", background: "none", border: "none", color: "var(--color-shell-text-tertiary)", cursor: "pointer", display: "grid", placeItems: "center" }}>
+          <MoreHorizontal size={18} aria-hidden />
+        </button>
+      )}
+      {menu.node}
+    </div>
+  );
 }
 
 const FILTERS: { key: FilterKey; label: string; test: (c: Channel, agentNames: string[] | undefined) => boolean }[] = [
@@ -78,6 +132,7 @@ export function MobileChatList(props: MobileChatListProps) {
     busSelected,
     onSelectBusChannel,
     agentNames,
+    menuItems,
   } = props;
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FilterKey>("all");
@@ -233,127 +288,20 @@ export function MobileChatList(props: MobileChatListProps) {
             const agentMember =
               ch.type === "dm" ? (ch.members ?? []).find((m) => m !== "user") : undefined;
             return (
-              <button
+              <MobileChatRow
                 key={ch.id}
-                type="button"
-                aria-label={`Chat ${ch.name}`}
-                onClick={() => onSelectChannel(ch.id)}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 12,
-                  width: "100%",
-                  padding: "11px 14px",
-                  background:
-                    selectedChannel === ch.id ? "var(--color-shell-surface-active)" : "none",
-                  border: "none",
-                  borderBottom:
-                    idx === shown.length - 1 ? "none" : "1px solid var(--color-shell-border)",
-                  cursor: "pointer",
-                  color: "inherit",
-                  textAlign: "left",
-                }}
-              >
-                {agentMember ? (
-                  <MessageAvatar
-                    size={38}
-                    authorId={agentMember}
-                    displayName={agentMember}
-                    kind="agent"
-                  />
-                ) : (
-                  <div
-                    style={{
-                      width: 38,
-                      height: 38,
-                      borderRadius: 11,
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      background: "var(--color-shell-surface-active)",
-                      color: "var(--color-shell-text-secondary)",
-                      flexShrink: 0,
-                    }}
-                  >
-                    {isA2A ? (
-                      <Bot size={18} aria-hidden />
-                    ) : ch.type === "group" ? (
-                      <Users size={18} aria-hidden />
-                    ) : ch.type === "dm-remote" ? (
-                      <Globe size={18} aria-hidden />
-                    ) : (
-                      <Hash size={18} aria-hidden />
-                    )}
-                  </div>
-                )}
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-                    <span
-                      style={{
-                        flex: 1,
-                        fontSize: 15,
-                        fontWeight: count > 0 ? 700 : 600,
-                        color: "var(--color-shell-text)",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {ch.name}
-                    </span>
-                    {ch.last_message_at && (
-                      <span
-                        style={{
-                          fontSize: 11,
-                          color: "var(--color-shell-text-tertiary)",
-                          flexShrink: 0,
-                        }}
-                      >
-                        {formatRelativeTime(ch.last_message_at, nowMs)}
-                      </span>
-                    )}
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 1 }}>
-                    <span
-                      style={{
-                        flex: 1,
-                        fontSize: 13,
-                        color: "var(--color-shell-text-secondary)",
-                        fontStyle: ch.lastPreview ? "normal" : "italic",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {ch.lastPreview
-                        ? projectName
-                          ? `${projectName} · ${ch.lastPreview}`
-                          : ch.lastPreview
-                        : "No messages yet"}
-                    </span>
-                    {count > 0 && (
-                      <span
-                        style={{
-                          background: "var(--color-unread)",
-                          color: "white",
-                          fontSize: 10,
-                          fontWeight: 700,
-                          borderRadius: 9999,
-                          minWidth: 18,
-                          height: 18,
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          padding: "0 5px",
-                          flexShrink: 0,
-                        }}
-                      >
-                        {count}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </button>
+                ch={ch}
+                isLast={idx === shown.length - 1}
+                selected={selectedChannel === ch.id}
+                agentMember={agentMember}
+                isA2A={isA2A}
+                count={count}
+                projectName={projectName}
+                nowMs={nowMs}
+                formatRelativeTime={formatRelativeTime}
+                onSelect={onSelectChannel}
+                menuItems={menuItems}
+              />
             );
           })}
         </div>

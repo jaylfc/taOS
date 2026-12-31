@@ -1,6 +1,6 @@
 /**
  * Thin REST client for Phase 1 chat admin endpoints. Used by
- * ChannelSettingsPanel and AgentContextMenu — the UI layer on top of
+ * ChannelSettingsPanel and chat menus — the UI layer on top of
  * PATCH /api/chat/channels/{id}, POST /members, POST /muted.
  *
  * Errors: every call throws Error(body.error || `HTTP ${status}`) on
@@ -14,6 +14,7 @@ type ChannelPatch = Partial<{
   ephemeral_ttl_seconds: number | null;
   topic: string;
   name: string;
+  archived: boolean;
 }>;
 
 async function _json(r: Response): Promise<unknown> {

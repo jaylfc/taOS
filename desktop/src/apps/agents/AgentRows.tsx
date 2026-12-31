@@ -1,12 +1,14 @@
 import { useState } from "react";
-import { Bot, MessageSquare } from "lucide-react";
-import { GroupHeader, PersonRow, PillButton, useMenu } from "@/components/look";
+import { Bot, MessageSquare, MoreHorizontal } from "lucide-react";
+import { GroupHeader, PersonRow, PillButton, RoundButton, useMenu } from "@/components/look";
 import { type Agent, type GuestAgent } from "./types";
 import { agentName } from "./agent-state";
 import { agentMenu, type AgentActions } from "./agent-menu";
 import { AgentListRow } from "./AgentListRow";
 import type { AgentsData } from "./use-agents-data";
 import { CARD, DANGER_TEXT, QUIET_TEXT } from "./look";
+import { guestMenu } from "../chat/chat-menu";
+import { AgentInfoDialog, type AgentInfo } from "../chat/AgentInfoDialog";
 
 export function NoAgents({ onDeploy }: { onDeploy: () => void }) {
   return (
@@ -127,24 +129,37 @@ export function AgentRows({
 }
 
 function GuestListRow({ guest, onMessage }: { guest: GuestAgent; onMessage?: () => void }) {
+  const [info, setInfo] = useState<AgentInfo | null>(null);
+  const menu = useMenu(() => guestMenu({
+    message: onMessage,
+    agentInfo: () => setInfo({ name: guest.name, guest: true }),
+  }));
   return (
-    <div className="flex min-w-0 items-center gap-2">
-      <PersonRow
-        id={guest.name}
-        name={guest.name}
-        status="Runs outside taOS"
-        color="#64748b"
-        icon={Bot}
-        title={guest.name}
-        onClick={onMessage}
-        disabled={!onMessage}
-        className="flex-1"
-      />
-      {onMessage && (
-        <PillButton icon={MessageSquare} accessibleName={`Message ${guest.name}`} onClick={onMessage}>
-          Message
-        </PillButton>
-      )}
-    </div>
+    <>
+      <div className="flex min-w-0 items-center gap-2" {...menu.bind}>
+        <PersonRow
+          id={guest.name}
+          name={guest.name}
+          status="Runs outside taOS"
+          color="#64748b"
+          icon={Bot}
+          title={guest.name}
+          onClick={onMessage}
+          disabled={!onMessage}
+          className="flex-1"
+        />
+        {onMessage && (
+          <PillButton icon={MessageSquare} accessibleName={`Message ${guest.name}`} onClick={onMessage}>
+            Message
+          </PillButton>
+        )}
+        <RoundButton
+          icon={MoreHorizontal} label={`More actions for ${guest.name}`}
+          aria-haspopup="menu" onClick={(e) => menu.openFrom(e.currentTarget)}
+        />
+      </div>
+      {menu.node}
+      {info && <AgentInfoDialog info={info} onClose={() => setInfo(null)} />}
+    </>
   );
 }
