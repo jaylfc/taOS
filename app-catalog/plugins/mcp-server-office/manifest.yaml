@@ -1,6 +1,7 @@
 id: mcp-server-office
 name: MCP Office Documents
 type: plugin
+category: mcp
 version: 0.1.0
 description: "Read, write, and edit .docx files — agents can create and modify Word documents programmatically"
 homepage: https://github.com/famano/mcp-server-office

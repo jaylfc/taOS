@@ -70,7 +70,7 @@ export function DiscoverPage({ apps, target, phone, onGoto }: {
     { title: "Popular", section: "apps", apps: byStars(apps.filter((a) => (a.stars ?? 0) > 0 && sectionOf(a) === "apps")).slice(0, 6) },
     { title: "Replace your subscriptions", section: "apps", apps: SUBSCRIPTIONS.flatMap((id) => apps.filter((a) => a.id === id)) },
     { title: "Build agents with", section: "agents", apps: byStars(apps.filter((a) => sectionOf(a) === "agents")).slice(0, 6) },
-    { title: "Plugins and tools", section: "plugins", apps: apps.filter((a) => a.type === "plugin" || a.type === "mcp").slice(0, 6) },
+    { title: "Plugins and tools", section: "plugins", apps: apps.filter((a) => sectionOf(a) === "plugins" || sectionOf(a) === "mcp").slice(0, 6) },
   ];
 
   /* A shelf of two kinds offers each kind's own list: neither section holds both. */

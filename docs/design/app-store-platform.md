@@ -68,6 +68,7 @@ Every installable unit — agent framework, model, or service — is defined by 
 id: unique-app-id            # lowercase, hyphens, globally unique
 name: Human Readable Name
 type: agent-framework | model | service | plugin
+category: ""                 # optional Store section grouping; plugins may use "mcp"
 version: 1.0.0               # semver
 description: Short description
 icon: icon.png                # relative to manifest dir, or URL

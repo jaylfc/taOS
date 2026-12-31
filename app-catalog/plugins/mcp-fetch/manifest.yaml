@@ -1,6 +1,7 @@
 id: mcp-fetch
 name: MCP Fetch
 type: plugin
+category: mcp
 version: 0.1.0
 description: "Official MCP HTTP fetch server — retrieve web pages and convert to markdown"
 homepage: https://github.com/modelcontextprotocol/servers

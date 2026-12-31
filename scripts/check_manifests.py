@@ -204,6 +204,35 @@ def lint_model_fields(root: Path) -> tuple[list[str], list[str]]:
     return warnings, errors
 
 
+def lint_plugin_categories(root: Path) -> list[str]:
+    """Plugins may only carry a known Store section category.
+
+    The Store groups plugin entries by ``category``: an empty category
+    keeps the entry under "Plugins", ``mcp`` moves it under "Tool servers".
+    Anything else is a typo or a section that does not exist, so refuse it.
+    """
+    errors: list[str] = []
+    for path in sorted(root.glob("**/manifest.yaml")):
+        try:
+            doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except (yaml.YAMLError, OSError, UnicodeDecodeError) as exc:
+            errors.append(f"{path}: plugin category lint could not read manifest ({type(exc).__name__})")
+            continue
+        if not isinstance(doc, dict):
+            continue
+        if doc.get("type") != "plugin":
+            continue
+        cat = doc.get("category", "")
+        if cat is None:
+            errors.append(f"{path}: 'category:' has no value; the Store leaves such an entry out. Remove the line")
+        elif cat not in ("", "mcp"):
+            errors.append(
+                f"{path}: unknown category for plugin: {cat!r} "
+                "(known: mcp)"
+            )
+    return errors
+
+
 def lint_licenses(root: Path) -> list[str]:
     """Every licence string in every manifest must be on the policy allowlist.
 
@@ -249,6 +278,7 @@ def main(argv: list[str] | None = None) -> int:
     warnings, model_errors = lint_model_fields(root)
     errors.extend(model_errors)
     errors.extend(lint_licenses(root))
+    errors.extend(lint_plugin_categories(root))
     if warnings:
         print(f"{len(warnings)} model capability field warnings", file=sys.stderr)
         if args.verbose:

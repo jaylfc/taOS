@@ -11,6 +11,7 @@ bad manifest does not abort the rest of the catalog.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 import pytest
 import yaml
@@ -268,3 +269,21 @@ def _load_config(tmp_path):
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text("server:\n  host: 127.0.0.1\n")
     return load_config(cfg_path)
+
+
+class TestPluginCategoryRealCatalog:
+    def test_real_catalog_has_mcp_plugins(self, tmp_path):
+        catalog_dir = Path(__file__).resolve().parent.parent / "app-catalog"
+        reg = AppRegistry(catalog_dir=catalog_dir, installed_path=tmp_path / "installed.json")
+        plugins = [a for a in reg.list_available() if a.type == "plugin"]
+        mcp_plugins = [a for a in plugins if a.category == "mcp"]
+
+        assert len(mcp_plugins) >= 40
+        assert all(a.type == "plugin" for a in mcp_plugins)
+        for a in plugins:
+            assert a.category in ("", "mcp"), (a.id, a.category)
+
+        by_id = {a.id: a for a in plugins}
+        assert by_id["mcpo"].category == ""
+        assert by_id["supergateway"].category == ""
+        assert by_id["camoufox"].category == ""

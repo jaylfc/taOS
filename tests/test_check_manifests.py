@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
-from unittest.mock import patch, mock_open
+from unittest.mock import patch
 
 import yaml
 
@@ -308,7 +308,6 @@ def test_binary_manifest_unicode_decode_error(tmp_path: Path) -> None:
     (models_dir / "broken-model" / "manifest.yaml").write_bytes(b"\xff\xfe")
     
     import io
-    import sys
     from contextlib import redirect_stderr
     _stderr = io.StringIO()
     with redirect_stderr(_stderr):
