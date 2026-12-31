@@ -51,7 +51,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # openclaw: latest published npm version (the base bakes openclaw@latest).
+          # openclaw: latest published npm version, stamped into the release
+          # manifest for freshness tracking only. The base-image BAKE does not
+          # use this -- it bakes the version pinned in
+          # app-catalog/agents/openclaw/scripts/install.sh (extracted by the
+          # build job's "Extract openclaw version" step).
           OPENCLAW=$(npm view openclaw version)
           # hermes: the commit pinned in tinyagentos/scripts/install_hermes.sh (HERMES_COMMIT) and the bake step's --commit;
           # keep all three in sync (tests/test_hermes_pin.py enforces it).
@@ -245,8 +249,10 @@ jobs:
             python3 python3-pip python3-venv python3-dev \
             build-essential wget trash-cli
 
-          # Node 22.x via NodeSource (Debian 13 default is older).
-          curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+          # Node 24.x via NodeSource (Debian 13 default is older; upstream
+          # OpenClaw 2026.x requires Node >=24.16 <25 -- its preinstall script
+          # hard-fails on Node 22, so the base image must carry Node 24).
+          curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
           apt-get install -y -qq --no-install-recommends nodejs
 
           # Recycle-bin scaffolding (install.sh Layer 1).

@@ -22,6 +22,11 @@ logger = logging.getLogger(__name__)
 # to it is required — an unbound session has no model and the turn hangs.
 OPENCLAW_SESSION_KEY = "agent:main:main"
 
+# The agent's home INSIDE its container; OpenClaw refuses a session without an
+# absolute folder. It goes into the session request only: ``ACPConfig.cwd`` would
+# also become the folder the controller starts ``incus`` in, on its own machine.
+AGENT_HOME = "/root"
+
 
 def container_name(slug: str) -> str:
     """The LXC container name for an agent slug (matches deployer.py)."""
@@ -59,7 +64,7 @@ async def drive_turn(
         adapter = adapter_factory(cfg, sink)
         await adapter.spawn()
         await adapter.initialize()
-        session_id = await adapter.new_session()
+        session_id = await adapter.new_session(cwd=AGENT_HOME)
         stop_reason = await adapter.prompt(session_id, text, trace_id=trace_id)
         logger.info("openclaw acp turn slug=%s stopReason=%s", slug, stop_reason)
         return stop_reason

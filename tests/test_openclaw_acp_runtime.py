@@ -25,6 +25,7 @@ class _FakeAdapter:
 
     async def new_session(self, *a, **k):
         self.calls.append("new_session")
+        self.session_args = (a, k)
         return "sid-1"
 
     async def prompt(self, sid, text, trace_id=None):
@@ -63,6 +64,9 @@ async def test_drive_turn_binds_session_and_streams_replies():
     # ACP bound to the agent session + launched via incus exec into the container.
     assert a.cfg.session_key == OPENCLAW_SESSION_KEY
     assert a.cfg.command == ["incus", "exec", "taos-agent-kilotest", "--", "openclaw", "acp"]
+    # OpenClaw needs an absolute folder in the container; the local start keeps its own.
+    assert a.session_args == ((), {"cwd": "/root"})
+    assert a.cfg.cwd is None
     # Full lifecycle ran (and the transport was closed).
     assert {"spawn", "initialize", "new_session", "close"} <= set(
         c if isinstance(c, str) else c[0] for c in a.calls

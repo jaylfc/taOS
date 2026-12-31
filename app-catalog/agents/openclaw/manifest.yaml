@@ -15,9 +15,11 @@ install:
   method: script
   script: scripts/install.sh
   note: |
-    Clones openclaw/openclaw into /opt/openclaw and installs with pip.
+    Installs upstream OpenClaw from npm (openclaw@<pinned version>, no fork)
+    into the agent container, after ensuring Node >=24.16 via NodeSource.
     No PyPI package — `openclaw` on PyPI resolves to an unrelated CMDOP
-    plugin. OpenClaw is clone-and-run only.
+    plugin. The pinned version is the single source of truth the weekly
+    base-image bake (.github/workflows/build-agent-images.yml) extracts.
 
 config_schema:
   - name: model
