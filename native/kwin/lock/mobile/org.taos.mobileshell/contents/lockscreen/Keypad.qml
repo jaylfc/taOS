@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The PIN sheet: digits, delete, cancel, and an Unlock button. It only collects digits and reports them;
+// The PIN sheet: digits, delete, cancel, and an Unlock button for when the PIN is not checked by itself. It only collects digits and reports them;
 // it never decides anything. The caller hands the digits to the greeter's authenticator.
 import QtQuick
 import "icons.js" as Icons
@@ -11,6 +11,7 @@ Item {
     property string message: ""
     property bool busy: false
     property bool waiting: false      // the delay after a wrong PIN: digits can be typed, Unlock waits
+    property bool buttonShown: true
     readonly property int maxDigits: 32
     signal submitted(string pin)
     signal cancelled()
@@ -118,6 +119,9 @@ Item {
             }
             Rectangle {
                 objectName: "key-submit"
+                // Its place stays when it is away, so that no key moves under a finger.
+                opacity: pad.buttonShown ? 1 : 0
+                enabled: pad.buttonShown
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: 3 * 66 * pad.u + 2 * 14 * pad.u; height: 48 * pad.u; radius: height / 2
                 readonly property bool ready: pad.pin.length > 0 && !pad.busy && !pad.waiting

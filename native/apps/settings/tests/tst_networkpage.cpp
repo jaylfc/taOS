@@ -6,6 +6,7 @@
 #include <QQuickWindow>
 #include <QElapsedTimer>
 #include <QPointingDevice>
+#include <QScopeGuard>
 
 #include "apphost.h"
 #include "fakebluez.h"
@@ -173,6 +174,7 @@ private Q_SLOTS:
         FakeBluez bz(conn);
         bz.methods[u"Properties.Set"_s] = [&bz](const QDBusMessage &m) { bz.error(m, u"org.bluez.Error.NotAuthorized"_s); };
         QVERIFY(conn.registerService(BZ));
+        const auto gone = qScopeGuard([&] { conn.unregisterService(BZ); }); // also when a check fails: the next test needs the name
         const auto bluetooth = [](QQuickItem *i) { return i->isVisible() && i->property("label").toString() == u"Bluetooth"_s
                                                           && i->property("checked").isValid(); };
         QVERIFY(waitFor([&] { return item(bluetooth) != nullptr && item(bluetooth)->property("checked").toBool(); }, 5000));
@@ -182,7 +184,6 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return bz.called(u"Properties.Set"_s); }, 5000));
         QTest::qWait(500);
         QCOMPARE(item(bluetooth)->property("checked").toBool(), true);
-        conn.unregisterService(BZ);
     }
 
     void an_accepted_bluetooth_change_is_shown()
@@ -190,6 +191,7 @@ private Q_SLOTS:
         QDBusConnection conn = m_bus.connect(u"bzok%1"_s.arg(m_n));
         FakeBluez bz(conn);
         QVERIFY(conn.registerService(BZ));
+        const auto gone = qScopeGuard([&] { conn.unregisterService(BZ); }); // also when a check fails: the next test needs the name
         const auto bluetooth = [](QQuickItem *i) { return i->isVisible() && i->property("label").toString() == u"Bluetooth"_s
                                                           && i->property("checked").isValid(); };
         QVERIFY(waitFor([&] { return item(bluetooth) != nullptr && item(bluetooth)->property("checked").toBool(); }, 5000));
@@ -197,7 +199,6 @@ private Q_SLOTS:
         QTest::qWait(200);
         QTest::mouseClick(m_win, Qt::LeftButton, {}, sw->mapToScene(QPointF(sw->width() / 2, sw->height() / 2)).toPoint());
         QVERIFY(waitFor([&] { return !item(bluetooth)->property("checked").toBool(); }, 5000));
-        conn.unregisterService(BZ);
     }
 
     // A row for each port says how the cable is: the separate connection row is only for what no row says.
@@ -460,6 +461,7 @@ private Q_SLOTS:
         bz.addDevice("01", "Headphones", false, false);
         const QString device = HCI + u"/dev_01"_s;
         QVERIFY(conn.registerService(BZ));
+        const auto gone = qScopeGuard([&] { conn.unregisterService(BZ); }); // also when a check fails: the next test needs the name
         QQuickItem *fl = phonePage(width, false);
         QVERIFY(fl);
         QObject *bt = m_rig->ctx->property("bluetooth").value<QObject *>();
@@ -480,7 +482,6 @@ private Q_SLOTS:
         QTRY_VERIFY2(item(yes) && inWindow(item(yes)), qPrintable(u"kind %1, y %2, contentY %3 of %4, height %5"_s
             .arg(bt->property("requestKind").toInt()).arg(item(yes) ? item(yes)->mapToScene(QPointF(0, 0)).y() : -1)
             .arg(fl->property("contentY").toDouble()).arg(fl->property("contentHeight").toDouble()).arg(fl->height())));
-        conn.unregisterService(BZ);
     }
 
     void the_page_moves_once_at_most_after_a_drag_data() { phone_widths(); }
@@ -538,6 +539,7 @@ private Q_SLOTS:
         bz.addDevice("01", "Headphones", false, false);
         const QString device = HCI + u"/dev_01"_s;
         QVERIFY(conn.registerService(BZ));
+        const auto gone = qScopeGuard([&] { conn.unregisterService(BZ); }); // also when a check fails: the next test needs the name
         QQuickItem *fl = phonePage(width, false);
         QVERIFY(fl);
         QObject *bt = m_rig->ctx->property("bluetooth").value<QObject *>();
@@ -553,7 +555,6 @@ private Q_SLOTS:
                                                     && i->property("variant").toString() == u"primary"_s; };
         QTRY_VERIFY(item(yes) && inWindow(item(yes)));
         QVERIFY2(fl->property("contentY").toDouble() > before, "it was in sight already: this proves nothing");
-        conn.unregisterService(BZ);
     }
 };
 

@@ -106,6 +106,8 @@ jobs:
           native/kwin/tests/test_layout_tools.sh
           native/kwin/tests/test_mobile_session.sh
           native/kwin/tests/test_wallpaper.sh
+          python3 -c 'import dbus, gi' 2>/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-dbus python3-gi dbus-daemon)
+          TAOS_TEST_REQUIRE_DBUS=1 /usr/bin/python3 native/kwin/tests/test_last_window.py
           node native/kwin/tests/test_window_fit.js
       - name: Desktop installer on KWin (fake root)
         run: |
@@ -233,6 +235,9 @@ jobs:
         run: |
           su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_KWIN_TEST_ROOT=/tmp/taos-rot-root \
             timeout 180 python3 native/kwin/tests/window-fit/test_phone_shade_kwin.py'
+      - name: the phone's list of open apps closes with its last app (in a KWin with OpenGL)
+        run: |
+          su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 timeout 180 python3 native/kwin/tests/window-fit/test_last_window_kwin.py'
       - name: OpenGL (llvmpipe) blur and frame screenshots
         run: |
           mkdir -p /tmp/frame-shots && chown tester:tester /tmp/frame-shots

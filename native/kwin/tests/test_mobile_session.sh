@@ -46,6 +46,7 @@ esac"
     # KWin: notes its arguments and environment, then runs the inner program and ends with KWIN_STUB_RC when
     # it does, as the real one ends with --exit-with-session. KWIN_STUB_QUIT=1: ends at once.
     stub "$D/bin/kwin_wayland" "echo \"kwin \$*\" >>'$D/events.log'
+echo \"rights \$(sed -n 's/^Cap\\(Inh\\|Amb\\):[[:space:]]*//p' /proc/self/status | tr '\\n' ' ')\" >>'$D/events.log'
 echo \"config-dirs \$XDG_CONFIG_DIRS\" >>'$D/events.log'
 echo \"data-dirs \$XDG_DATA_DIRS\" >>'$D/events.log'
 [ -z \"\${KWIN_STUB_QUIT:-}\" ] || exit \"\${KWIN_STUB_RC:-0}\"
@@ -67,7 +68,8 @@ stub() { printf '#!/bin/sh\n%s\n' "$2" >"$1"; chmod 755 "$1"; }
 # on to the session and all its children, as systemd does. No session may outlive 20 s here.
 start() {
     # A shell cannot trap an INT that was ignored when it started, and bash ignores it for background jobs.
-    env --default-signal=INT -u TAOS_KWIN_PROFILE PATH="$D/bin:$PATH" HOME="$D/home" XDG_RUNTIME_DIR="$D/run" XDG_CONFIG_DIRS=/etc/xdg \
+    # shellcheck disable=SC2086
+    ${WITH_RIGHT:-} env --default-signal=INT -u TAOS_KWIN_PROFILE KWIN_STUB_QUIT="${KWIN_STUB_QUIT:-}" PATH="$D/bin:$PATH" HOME="$D/home" XDG_RUNTIME_DIR="$D/run" XDG_CONFIG_DIRS=/etc/xdg \
         TAOS_KWIN_PREFIX="$D/prefix" TAOS_KWIN_TEST=1 TAOS_KWIN_GUARD_SETTLE=0.1 TAOS_KWIN_GUARD_CHECK="${CHECK_EVERY:-0.2}" TAOS_KWIN_KILL_AFTER=0.5 \
         timeout -k 2 20 "$D/prefix/bin/taos-kwin-session" "$@" >"$D/out.log" 2>&1 &
     PID=$!
@@ -90,6 +92,33 @@ phone_starts_locked_with_its_own_defaults() {
     stop_and_wait
     has '^kwin .*--lockscreen' && has "^config-dirs $D/prefix/share/profiles/mobile:" \
         && has "^systemctl --user restart taos-screen-guard.service" || return 1
+    clean
+}
+# with_right: sets WITH_RIGHT to what starts a program with CAP_WAKE_ALARM as its child programs inherit it, as systemd's
+# login does on the phone. It needs a user namespace or sudo.
+with_right() {
+    local give="setpriv --inh-caps=+wake_alarm --ambient-caps=+wake_alarm"
+    for WITH_RIGHT in "unshare -Ur $give" "sudo -n $give --reuid=$(id -u) --regid=$(id -g) --init-groups" "$give"; do
+        $WITH_RIGHT grep -Eq '^CapAmb:[[:space:]]*0*8' /proc/self/status 2>/dev/null && return 0
+    done
+    echo "cannot give a program a right here (no user namespace, no sudo)"; return 1
+}
+the_logins_rights_reach_no_program() {
+    local WITH_RIGHT
+    setup; with_right || return 1
+    KWIN_STUB_QUIT=1 session --profile "$1"
+    has '^kwin ' && has '^rights 0000000000000000 0000000000000000 $' || return 1
+    clean
+}
+phone_drops_the_logins_rights() { the_logins_rights_reach_no_program mobile; }
+desktop_drops_the_logins_rights() { the_logins_rights_reach_no_program desktop; }
+rights_that_cannot_be_dropped_do_not_stop_the_session() {
+    local WITH_RIGHT
+    setup; with_right || return 1
+    stub "$D/bin/setpriv" 'exit 1'
+    KWIN_STUB_QUIT=1 session --profile mobile
+    has '^kwin ' && has '^rights 0*8' || return 1
+    grep -q "extra rights stay" "$D/out.log" || { show; return 1; }
     clean
 }
 phone_leaves_config_and_display_alone() {
@@ -479,7 +508,7 @@ phone_runs_wallpaper() {
 }
 
 # All of them, or only those named on the command line.
-[ $# -gt 0 ] || set -- phone_starts_locked_with_its_own_defaults phone_leaves_config_and_display_alone phone_runs_wallpaper guard_runs_before_the_shell \
+[ $# -gt 0 ] || set -- phone_starts_locked_with_its_own_defaults phone_drops_the_logins_rights desktop_drops_the_logins_rights rights_that_cannot_be_dropped_do_not_stop_the_session phone_leaves_config_and_display_alone phone_runs_wallpaper guard_runs_before_the_shell \
     no_guard_means_no_session guard_lost_later_ends_the_session healthy_guard_keeps_the_session two_bad_checks_are_forgiven \
     panel_that_stays_lit_ends_the_session panel_nobody_can_read_ends_the_session guard_that_stands_still_ends_the_session \
     guard_without_health_ends_the_session guard_that_keeps_restarting_ends_the_session old_guard_restarts_are_forgotten \

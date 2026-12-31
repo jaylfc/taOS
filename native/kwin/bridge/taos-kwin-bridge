@@ -80,6 +80,12 @@ LOCKED_MESSAGE = "screen is locked"
 SCREENSHOT_VERBS = ("screenshot", "screenshot-region")
 
 
+# The phone's list of open apps, once its last app is closed (Bridge.check_last_window).
+OVERVIEW_LOOK_MS = 150      # an app may close one window and open the next
+OVERVIEW_CLOSED_MS = 900    # its closing movement is over
+OVERVIEW_LOOKS = 3
+
+
 def screen_locked():
     """True when org.freedesktop.ScreenSaver says the session is locked.
 
@@ -122,6 +128,17 @@ def int_id(uuid):
 
 def log(msg):
     print("taos-kwin-bridge: " + msg, file=sys.stderr, flush=True)
+
+
+def start_command(name, argv):
+    env = {k: v for k, v in os.environ.items() if k not in SCRUB}
+    try:
+        subprocess.Popen(argv, stdin=subprocess.DEVNULL, start_new_session=True, env=env)
+        log("ran %s" % name)
+        return True
+    except OSError as e:
+        log("cannot run %s: %s" % (name, e))
+        return False
 
 
 def signal_wallpaper_pid(pid_file):
@@ -181,6 +198,21 @@ def daemon():
         # belong to another script, and run() on it would start nothing.
         sc.start()
 
+    def overview_open():
+        try:
+            effects = dbus.Interface(bus.get_object("org.kde.KWin", "/Effects"), "org.freedesktop.DBus.Properties")
+            return "overview" in effects.Get("org.kde.kwin.Effects", "activeEffects", timeout=2)
+        except dbus.DBusException as e:
+            log("cannot ask whether the list of open apps is up: %s" % e)
+            return False
+
+    def toggle_overview():
+        try:
+            keys = bus.get_object("org.kde.kglobalaccel", "/component/kwin")
+            keys.invokeShortcut("Overview", dbus_interface="org.kde.kglobalaccel.Component", timeout=2)
+        except dbus.DBusException as e:
+            log("cannot close the list of open apps: %s" % e)
+
     class Bridge(dbus.service.Object):
         def __init__(self):
             super().__init__(dbus.service.BusName(SVC, bus, do_not_queue=True), OPATH)
@@ -189,6 +221,7 @@ def daemon():
             self.seq = 0
             self.waiting = {}
             self.expect = {}   # app id -> deadline: a link was just opened in this app
+            self.windows = 0   # how many windows were open at the last list
             self.reported = False   # the window script has sent its list since it was last loaded
 
         @dbus.service.method(IFACE, in_signature="s", out_signature="")
@@ -204,6 +237,30 @@ def daemon():
             os.replace(tmp, os.path.join(rundir, "windows.json"))
             self.Changed()
             self.check_expected()
+            self.check_last_window()
+
+        # The phone's list of open apps is KWin's Overview. When the last app in it is closed it stays open, and empty: a
+        # black page. Then there is nothing left to choose, so it closes and the home page is there. An app that refuses
+        # to close, or has another window, is still in the list.
+        def check_last_window(self):
+            before = self.windows
+            try:
+                self.windows = len(json.loads(self.state).get("windows", []))
+            except ValueError:
+                return
+            if before and not self.windows and os.environ.get("TAOS_KWIN_PROFILE") == "mobile":
+                GLib.timeout_add(OVERVIEW_LOOK_MS, self.leave_empty_overview, OVERVIEW_LOOKS)
+
+        def leave_empty_overview(self, looks):
+            if self.windows or not overview_open():
+                return False
+            # The shortcut turns it on and off. Looked at again: a person may have been closing it at the same moment.
+            toggle_overview()
+            if looks == OVERVIEW_LOOKS:
+                start_command("home-page", ["taos-launcher", "show"])
+            if looks > 1:
+                GLib.timeout_add(OVERVIEW_CLOSED_MS, self.leave_empty_overview, looks - 1)
+            return False
 
         # Links opened from one app in another (app groups): the opener cannot hand the browser an
         # activation token across the group boundary, so KWin refuses the browser's own request to come
@@ -272,14 +329,7 @@ def daemon():
                 d = os.path.expanduser("~/Pictures/Screenshots")
                 os.makedirs(d, exist_ok=True)
                 argv = argv + ["--output", os.path.join(d, time.strftime("Screenshot_%Y%m%d_%H%M%S.png"))]
-            env = {k: v for k, v in os.environ.items() if k not in SCRUB}
-            try:
-                subprocess.Popen(argv, stdin=subprocess.DEVNULL, start_new_session=True, env=env)
-                log("ran %s" % name)
-                return True
-            except OSError as e:
-                log("cannot run %s: %s" % (name, e))
-                return False
+            return start_command(name, argv)
 
         @dbus.service.method(IFACE, in_signature="sss", out_signature="s",
                              async_callbacks=("ok", "err"))

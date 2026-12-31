@@ -123,22 +123,28 @@ def _find_func(tree, name):
 
 
 def test_run_method_consults_the_lock_check_before_launching():
-    """Inside the dbus Run method, the refusal is evaluated before Popen."""
+    """Inside the dbus Run method, the refusal is evaluated before the command is started."""
     tree = ast.parse(BRIDGE.read_text())
     run = _find_func(tree, "Run")
     assert run is not None, "no Run method found in the bridge"
 
-    refusal_line = popen_line = None
+    starter = _find_func(tree, "start_command")
+    assert starter is not None, "no start_command in the bridge"
+    assert any(isinstance(n, ast.Attribute) and n.attr == "Popen" for n in ast.walk(starter)), \
+        "start_command does not launch anything"
+
+    refusal_line = start_line = None
     for node in ast.walk(run):
         if isinstance(node, ast.Call):
             func = node.func
             if isinstance(func, ast.Name) and func.id == "locked_refusal":
                 refusal_line = node.lineno
-            elif isinstance(func, ast.Attribute) and func.attr == "Popen":
-                popen_line = node.lineno
+            elif isinstance(func, ast.Name) and func.id == "start_command":
+                start_line = node.lineno
+            assert not (isinstance(func, ast.Attribute) and func.attr == "Popen"), "Run starts a command by itself"
     assert refusal_line is not None, "Run does not call locked_refusal"
-    assert popen_line is not None, "Run does not launch a command"
-    assert refusal_line < popen_line, "the lock check must run before Popen"
+    assert start_line is not None, "Run does not launch a command"
+    assert refusal_line < start_line, "the lock check must run before the command is started"
 
 
 def test_locked_message_constant_is_the_clear_error():

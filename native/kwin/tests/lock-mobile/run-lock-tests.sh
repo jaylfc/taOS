@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # run-lock-tests.sh: run tst_lock.qml against the phone lock package with the stub controller.
 # Needs qmltestrunner (Qt 6 declarative tools) and python3; the PR runs it in a Debian 13 container.
-#   LOCK_MUTATE=latch_end|weather_stale|weather_status|retry_at_once|idle_never|no_prompt|relock_ignored   run against a deliberately broken copy (must FAIL)
+#   LOCK_MUTATE=latch_end|weather_stale|weather_status|retry_at_once|idle_never|no_prompt|relock_ignored|
+#               learns_from_wrong|two_refusals|delay_forgets|button_stays_away   run against a deliberately broken copy (must FAIL)
 #   LOCK_SKELETON=1                                      run against an empty LockScreen (the red run)
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -10,7 +11,7 @@ pkg=$here/../../lock/mobile/org.taos.mobileshell
 runner=${QMLTESTRUNNER:-$(command -v qmltestrunner || command -v qmltestrunner6 || echo /usr/lib/qt6/bin/qmltestrunner)}
 work=$(mktemp -d "${TMPDIR:-/tmp}/taos-lock-test.XXXXXX")
 port=17969
-mkdir -p "$work/tests" "$work/lock/mobile"
+mkdir -p "$work/tests" "$work/lock/mobile" "$work/home"
 cp -r "$here" "$work/tests/lock-mobile"
 cp -r "$pkg" "$work/lock/mobile/org.taos.mobileshell"
 ls_qml=$work/lock/mobile/org.taos.mobileshell/contents/lockscreen/LockScreen.qml
@@ -35,6 +36,10 @@ case "${LOCK_MUTATE:-}" in
     idle_never) mutate "running: root.keypadOpen && !root.authBusy" "running: false" || exit 3 ;;
     no_prompt) mutate "!root.auth.hadPrompt" "false" || exit 3 ;;
     relock_ignored) mutate "if (locked) { root.closeKeypad(); root.locked = false }" "" || exit 3 ;;
+    learns_from_wrong) mutate "            if (tried && root._sentByItself) root._autoRefused++" "            pinMemory.pinLength = root._sentLength" || exit 3 ;;
+    two_refusals) mutate "&& _autoRefused < 2" "" || exit 3 ;;
+    delay_forgets) mutate "            Qt.callLater(root.checkByItself)      // a whole PIN typed during the delay" "" || exit 3 ;;
+    button_stays_away) mutate "onTriggered: root._digitsStand = true" "onTriggered: {}" || exit 3 ;;
     *) echo "unknown LOCK_MUTATE" >&2; exit 3 ;;
 esac
 if [ "${LOCK_SKELETON:-}" = 1 ]; then
@@ -55,4 +60,5 @@ while time.monotonic() < end:
     time.sleep(0.1)
 sys.exit(1)
 PY
-QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software "$runner" -input "$work/tests/lock-mobile/tst_lock.qml"
+# HOME: the lock screen keeps the length of the PIN there. The tests read that file back.
+HOME=$work/home QML_XHR_ALLOW_FILE_READ=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software "$runner" -input "$work/tests/lock-mobile/tst_lock.qml"

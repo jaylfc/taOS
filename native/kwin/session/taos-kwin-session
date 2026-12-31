@@ -240,6 +240,15 @@ start) ;;
 esac
 
 # ---- start: before KWin ------------------------------------------------------------------------
+# Some logins hand the session a right of their own (systemd's gives CAP_WAKE_ALARM). Every program would inherit it, and
+# bubblewrap refuses to run with one: no Flatpak app starts and no picture is decoded. A desktop needs none, so all go.
+if [ -z "${TAOS_KWIN_RIGHTS_DROPPED:-}" ] && grep -Eq '^Cap(Inh|Amb):[[:space:]]*0*[1-9a-f]' /proc/self/status; then
+    if setpriv --inh-caps=-all --ambient-caps=-all true 2>/dev/null; then
+        TAOS_KWIN_RIGHTS_DROPPED=1 exec setpriv --inh-caps=-all --ambient-caps=-all "$0" "$@"
+    fi
+    log "the login's extra rights stay (setpriv is missing or refuses): Flatpak apps may not start"
+fi
+unset TAOS_KWIN_RIGHTS_DROPPED
 if [ -z "${TAOS_SESSION_LOGGED:-}" ] && [ "$TEST" != 1 ] && [ -t 1 ]; then
     printf '\033[?25l\033[2J\033[3J\033[H' 2>/dev/null || true
 fi
@@ -315,6 +324,8 @@ mobile || TAOS_KWIN_PREFIX=$PREFIX "$PREFIX/bin/taos-kwin-seed" || log "could no
 # Rebuild the KDE service cache with the menu above (a cache from a login without it lists no apps).
 command -v kbuildsycoca6 >/dev/null 2>&1 && { kbuildsycoca6 --noincremental >/dev/null 2>&1 || log "could not rebuild the KDE service cache"; }
 mobile && backend="$backend --lockscreen"
+# The lock screen keeps the length of the PIN here: nobody else may read it.
+mobile && { mkdir -p "$HOME/.local/state/taos/lock" && chmod 700 "$HOME/.local/state/taos/lock"; }
 log "starting kwin_wayland ($backend)"
 start=$(date +%s)
 # shellcheck disable=SC2086

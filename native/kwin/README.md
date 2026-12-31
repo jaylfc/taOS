@@ -24,11 +24,15 @@ distribution's own `kwin-wayland` package (GPL-2.0-or-later, a dependency, never
 `taos-kwin-session --profile mobile` is the phone's session. It starts locked, opens every app maximised with no title
 bar, and keeps the launcher on screen under the apps as the home screen (`taos-launcher daemon --home`). The bar's taOS
 button runs `taos-home`: `taos-window home` puts the open apps away (they keep running), then the launcher goes back to
-its start. A swipe up from the bottom edge opens KWin's overview. Its KDE defaults
+its start. A swipe up from the bottom edge opens KWin's overview; when the last app in it is closed, `taos-kwin-bridge`
+closes it and shows the home page (`tests/test_last_window.py`). Its KDE defaults
 (`profiles/mobile/`) are read through `XDG_CONFIG_DIRS` and never copied into `~/.config`, because Plasma Mobile uses
 the same account. `taos-screen-guard.service` owns screen off. Any end nobody asked for exits with a failure, so the
 unit that runs it can bring the previous shell back. Only TERM (`systemctl stop`) asks for an end: a hangup of the
 terminal or an interrupt is a failure too.
+
+Both sessions first give up any right the login handed them (systemd's gives `CAP_WAKE_ALARM`): bubblewrap refuses to run
+with one, and then no Flatpak app starts.
 
 At its start the phone session sets the internal panel upright and turns off its automatic rotation (`kscreen-doctor`);
 the desktop session does not touch rotation. `tests/window-fit/test_home_rotation_kwin.py` turns the display in a real KWin
@@ -321,6 +325,9 @@ the lock screen; every other shell file falls back to `org.kde.plasma.mobileshel
 - **Widgets:** weather, agents, alerts, stats and the torch are asked of the controller at `127.0.0.1:6969`. From its source the real
   greeter refuses `http` requests, so on a phone those widgets stay hidden for now; a local data source is planned. The
   clock, keypad and unlock do not depend on them.
+- **The PIN is checked by itself** once it is as long as the last right one. Only that number of digits is kept
+  (`~/.local/state/taos/lock/pin.conf`, readable by the person alone), never the PIN. There is no button then; it is back
+  when the digits stand for 3 s, and after two refusals of this kind, for a PIN that got longer or shorter.
 - **After a wrong PIN** the next attempt starts when PAM's own delay is over (3 s when it names none); digits can be typed
   meanwhile, Unlock waits. PAM is not asked before the keypad is open.
 - **Typed digits** are dropped and the keypad closes after 15 s without a key, and at once when KWin is asked to lock
@@ -349,6 +356,8 @@ same list: the service that opens a link for a sandboxed app looks for the brows
     tests/session/test_taos_power_saver.py  (python3 -m pytest) the screensaver timing rule; old files keep their plan
     tests/session/test_taos_power_repairs.py  (python3 -m pytest) settings changes, two writers, an old service
     tests/session/test_taos_power_beams.py  (python3 -m pytest) which orbs the screensaver shows: words, defaults, bad values
+    native/kwin/tests/test_last_window.py   when the phone's list of open apps closes, on a private bus with a stand-in for KWin
+    native/kwin/tests/window-fit/test_last_window_kwin.py   the same in a real KWin (needs OpenGL)
     native/kwin/tests/test_wallpaper.sh     the wallpaper starts with no monitor (kscreen-doctor then never answers)
     native/kwin/tests/test_static_check.sh  the static check the desktop installer runs (native/kwin/check-static.sh)
     native/kwin/tests/test_mobile_session.sh the phone session end to end with stub programs: locked start, no guard no session, exit codes

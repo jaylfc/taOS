@@ -4,7 +4,8 @@
 //
 // What can unlock: the greeter's `authenticator` reporting success. Nothing else sets `unlocked`.
 // What it sends: GET requests to the local taOS controller for the widgets below (never anything a person
-// typed), and the torch POST. A failed or slow request hides that widget and never touches the keypad.
+// typed), and the torch POST. What it keeps: how many digits the last right PIN had, so that the next one is checked
+// without a button. Never a digit. A failed or slow request hides that widget and never touches the keypad.
 import QtCore
 import Qt.labs.folderlistmodel
 import QtQuick
@@ -34,6 +35,9 @@ Item {
     property int retryMarginMs: 300
     property int idleCloseMs: 15000
     property int answerTimeoutMs: 20000
+    property int buttonAfterMs: 3000          // digits that stand unchecked this long bring the Unlock button back
+    // Its folder is made for this person alone (0700) by taos-kwin-session.
+    property url pinMemoryFile: StandardPaths.writableLocation(StandardPaths.HomeLocation) + "/.local/state/taos/lock/pin.conf"
 
     // ---- state ----------------------------------------------------------------------------------------
     property bool _unlocked: false
@@ -198,13 +202,42 @@ Item {
         root.pinMessage = ""
         pad.clear()
     }
-    function submitPin(pin) {
+    function submitPin(pin, byItself) {
         if (!root.auth || root.authBusy || root.retryWait || pin.length === 0) return
         root.authBusy = true
+        root._sentLength = pin.length
+        root._sentByItself = byItself === true
         root.pinMessage = ""
         pad.clear()                               // the digits leave the pad as they go to respond()
         root.auth.startAuthenticating()
         root.auth.respond(pin)
+    }
+    // Without a button: a PIN is handed over as soon as it has as many digits as the last right one. That number can be
+    // out of date. A shorter new PIN never reaches it, so the button comes back when digits stand unchecked; a longer one
+    // is refused too early, so after two refusals only the button checks, until an unlock has told the new number.
+    Settings { id: pinMemory; location: root.pinMemoryFile; property int pinLength: 0 }
+    readonly property int knownLength: pinMemory.pinLength > 0 && pinMemory.pinLength <= pad.maxDigits ? pinMemory.pinLength : 0
+    property int _autoRefused: 0
+    property int _sentLength: 0
+    property bool _sentByItself: false
+    property bool _digitsStand: false
+    readonly property bool checksByItself: knownLength > 0 && _autoRefused < 2
+    readonly property bool buttonShown: !checksByItself || _digitsStand
+    // Written at once: a changed property alone waits for a timer, and the greeter ends right after the unlock.
+    function rememberLength(n) {
+        pinMemory.setValue("pinLength", n)
+        pinMemory.sync()
+        pinMemory.pinLength = n
+    }
+    function checkByItself() {
+        if (!root.keypadOpen || !root.checksByItself || root.authBusy || root.retryWait || pad.pin.length !== root.knownLength) return
+        root.submitPin(pad.pin, true)
+    }
+    Timer {
+        id: standTimer
+        interval: root.buttonAfterMs
+        running: root.keypadOpen && pad.pin.length > 0 && !root.authBusy && !root.retryWait
+        onTriggered: root._digitsStand = true
     }
     // Typed digits must not wait for the next person. Besides the lock request below, the keypad closes by itself
     // when no key was pressed for a while (well before the panel turns off).
@@ -216,7 +249,10 @@ Item {
     }
     Timer {
         id: retryTimer
-        onTriggered: { if (root.keypadOpen && root.auth) root.auth.startAuthenticating() }
+        onTriggered: {
+            if (root.keypadOpen && root.auth) root.auth.startAuthenticating()
+            Qt.callLater(root.checkByItself)      // a whole PIN typed during the delay
+        }
     }
     Timer {
         interval: root.answerTimeoutMs
@@ -240,6 +276,9 @@ Item {
             // PAM can accept without asking for anything (a blank password under nullok): that is not an unlock.
             if (!root.auth.hadPrompt) { root.pinMessage = "No PIN is set."; return }
             root._unlocked = true
+            if (root._sentLength > 0) root.rememberLength(root._sentLength)
+            root._sentLength = 0
+            root._autoRefused = 0
             if (root.quitOnUnlock) Qt.quit()
         }
         // Arrives just before failed(): how long PAM refuses the next attempt.
@@ -251,6 +290,8 @@ Item {
             if (kind !== undefined && kind !== 0) return
             var tried = root.authBusy             // a cancelled attempt (suspend) fails too, with no PIN sent
             root.authBusy = false
+            if (tried && root._sentByItself) root._autoRefused++
+            root._sentLength = 0
             pad.clear()
             if (tried && root.keypadOpen) {
                 root.pinMessage = "Wrong PIN. Try again."
@@ -791,7 +832,13 @@ Item {
         message: root.pinMessage
         busy: root.authBusy
         waiting: root.retryWait
-        onPinChanged: { if (idleTimer.running) idleTimer.restart() }   // each key press starts the wait again
+        buttonShown: root.buttonShown
+        onPinChanged: {
+            if (idleTimer.running) idleTimer.restart()       // each key press starts the waits again
+            if (standTimer.running) standTimer.restart()
+            if (pin.length === 0) root._digitsStand = false
+            Qt.callLater(root.checkByItself)
+        }
         onSubmitted: function (pin) { root.submitPin(pin) }
         onCancelled: root.closeKeypad()
     }
