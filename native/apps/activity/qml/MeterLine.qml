@@ -9,6 +9,8 @@ import Taos.Style 1.0
 
 Item {
     id: line
+    objectName: machine !== "" ? baseObjectName + "_" + machine : baseObjectName
+    property string baseObjectName: ""
     property string title: ""
     property string detail: ""
     property string note: ""             // the smaller third line
@@ -25,13 +27,16 @@ Item {
     property var cores: []
     property bool card: false
     property bool open: false
+    property string machine: ""          // another machine than the controller: nothing past to draw, no value is "Not known"
+    readonly property string accessibleName: machine !== "" ? qsTr("%1 on %2").arg(title).arg(machine) : title
     readonly property bool hasMore: note !== "" || (card && (sub !== "" || cores.length > 0))
     readonly property string figures: bars.picked !== "" ? bars.picked : sub
+    readonly property bool notKnown: machine !== "" && value === ""
 
     implicitWidth: 320
     implicitHeight: card ? body.implicitHeight + 28 : Math.max(Look.meterRow, body.implicitHeight + Look.space4)
     Accessible.role: Accessible.Grouping
-    Accessible.name: [title, value, sub].filter(function (s) { return s !== "" }).join(", ")
+    Accessible.name: [accessibleName, notKnown ? qsTr("not known") : value, sub].filter(function (s) { return s !== "" }).join(", ")
     Accessible.description: [detail, note, message, hasMore ? (open ? qsTr("Press to show less") : qsTr("Press to show more")) : ""]
                             .filter(function (s) { return s !== "" }).join(". ")
     TouchTarget {}
@@ -71,7 +76,7 @@ Item {
         Column {
             Layout.row: 0; Layout.column: 0
             Layout.preferredWidth: line.card ? -1 : Look.meterName
-            Layout.fillWidth: line.card
+            Layout.fillWidth: line.card || line.machine !== ""
             Layout.alignment: Qt.AlignVCenter
             Row {
                 spacing: Look.space1
@@ -83,16 +88,17 @@ Item {
                        font.pixelSize: Look.line; color: Look.textSecondary }
             TaosText { width: parent.width; visible: text !== "" && line.open; text: line.note
                        wrapMode: Text.Wrap; font.pixelSize: Look.small; color: Look.textTertiary }
-            Legend { visible: line.words.length > 0; words: line.words }
+            Legend { visible: line.machine === "" && line.words.length > 0; words: line.words }
         }
         RowLayout {
             Layout.row: line.card ? 1 : 0; Layout.column: line.card ? 0 : 1
             Layout.columnSpan: line.card ? 2 : 1
-            Layout.fillWidth: true
+            Layout.fillWidth: line.machine === ""
+            visible: line.machine === "" || bars.fits
             spacing: 20
             Sparkline {
                 objectName: "chart"
-                visible: line.message === ""
+                visible: line.message === "" && line.machine === ""
                 Layout.fillWidth: true
                 Layout.preferredHeight: line.card ? Look.coreHeight : Look.chartHeight
                 Layout.minimumWidth: 60
@@ -103,15 +109,17 @@ Item {
                 maxValue: line.maxValue
                 format: line.format
             }
-            TaosText { visible: text !== ""; Layout.fillWidth: true; text: line.message; wrapMode: Text.Wrap
+            TaosText { visible: line.machine === "" && text !== ""; Layout.fillWidth: true; text: line.message; wrapMode: Text.Wrap
                        font.pixelSize: Look.small; color: Look.textTertiary }
-            CoreBars { id: bars; visible: !line.card && line.cores.length > 0 && line.width >= 620; cores: visible ? line.cores : [] }
+            CoreBars { id: bars; readonly property bool fits: !line.card && line.cores.length > 0 && line.width >= (line.machine !== "" ? 480 : 620)
+                       visible: fits; machine: line.machine; cores: visible ? line.cores : [] }
         }
         CoreBars {
             id: cardBars
             Layout.row: 2; Layout.column: 0; Layout.columnSpan: 2
             visible: line.card && line.open && line.cores.length > 0
             maxWidth: line.width - 2 * Look.space4
+            machine: line.machine
             cores: visible ? line.cores : []
         }
         Column {
@@ -120,6 +128,14 @@ Item {
             Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
             TaosText { anchors.right: parent.right; visible: text !== ""; text: line.value; tabular: true
                        font.pixelSize: Look.heading; font.weight: Font.DemiBold }
+            TaosText {
+                objectName: "notKnown"
+                anchors.right: parent.right
+                visible: line.notKnown
+                text: qsTr("Not known")
+                font.pixelSize: Look.small
+                color: Look.textTertiary
+            }
             TaosText { anchors.right: parent.right; visible: !line.card && text !== ""; text: line.figures; tabular: true
                        width: Math.min(implicitWidth, Look.meterValue); horizontalAlignment: Text.AlignRight
                        wrapMode: Text.Wrap; font.pixelSize: Look.small; color: Look.textTertiary }

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-add_library(activity_core STATIC engine.cpp lines.cpp feed.cpp fmt.cpp types.cpp)
+add_library(activity_core STATIC engine.cpp lines.cpp feed.cpp fmt.cpp types.cpp devices.cpp)
 target_link_libraries(activity_core PUBLIC taosqt Qt6::Core Qt6::Qml)
 target_include_directories(activity_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 set_target_properties(activity_core PROPERTIES POSITION_INDEPENDENT_CODE ON)

@@ -13,9 +13,14 @@ Item {
     property int maxWidth: 190
     readonly property int gap: cores.length > 16 ? 1 : 3
     readonly property int barWidth: cores.length ? Math.max(2, Math.min(11, Math.floor((maxWidth - (cores.length - 1) * gap) / cores.length))) : 0
+    property string machine: ""
+    readonly property string accessibleName: machine !== "" ? qsTr("Load of each core on %1").arg(machine) : qsTr("Load of each core")
+    readonly property string accessibleDescription: cores.map(describe).join(". ")
     readonly property string picked: current >= 0 && current < cores.length ? describe(cores[current]) : ""
     function describe(c) {
-        var out = qsTr("core %1: %2 %").arg(c.core).arg(Math.round(c.load_percent || 0))
+        var load = (c.load_percent === undefined || c.load_percent === null) ? null : c.load_percent
+        var out = load === null ? qsTr("core %1: not known").arg(c.core)
+                                : qsTr("core %1: %2 %").arg(c.core).arg(Math.round(load))
         if (c.freq_khz > 0) out += ", " + qsTr("%1 GHz").arg((c.freq_khz / 1000000).toFixed(1))
         return out
     }
@@ -27,8 +32,8 @@ Item {
     Keys.onLeftPressed: step(-1)
     Keys.onRightPressed: step(1)
     Accessible.role: Accessible.List
-    Accessible.name: qsTr("Load of each core")
-    Accessible.description: cores.map(describe).join(". ")
+    Accessible.name: accessibleName
+    Accessible.description: accessibleDescription
     TouchTarget {}
 
     Rectangle {
@@ -44,7 +49,10 @@ Item {
             Rectangle {
                 id: bar
                 required property int index
-                readonly property real load: Math.max(0, Math.min(100, root.cores[index] ? root.cores[index].load_percent || 0 : 0))
+                readonly property real load: {
+                    var v = root.cores[index] ? root.cores[index].load_percent : null
+                    return (v === undefined || v === null) ? 0 : Math.max(0, Math.min(100, v))
+                }
                 width: root.barWidth; height: Look.coreHeight
                 radius: Math.min(4, width / 2)
                 color: Look.control

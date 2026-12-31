@@ -7,9 +7,14 @@ import "Words.js" as Words
 
 Column {
     id: root
-    property var eng
+    property var eng: null           // the controller's own figures and their past
+    property var meterData: null     // or those of another machine: Devices.convert(), nothing past
+    readonly property var source: meterData || eng
+    readonly property var gpus: source.gpus
+    readonly property var history: source.history
+    property string machine: ""
     property bool card: false
-    readonly property var act: eng.activity
+    readonly property var act: source.activity || ({})
     readonly property var cpu: act.cpu || ({})
     readonly property var cores: cpu.cores || []
     readonly property var mem: act.memory || ({})
@@ -20,7 +25,7 @@ Column {
     readonly property var net: act.network || []
     readonly property var zram: act.zram || []
     readonly property var zones: act.thermal || []
-    readonly property var temps: Words.temperatures(zones, eng.gpus.length)
+    readonly property var temps: Words.temperatures(zones, root.gpus.length)
     spacing: card ? Look.space3 : 0
 
     function ghz() {
@@ -29,7 +34,7 @@ Column {
         return max > 0 ? qsTr("%1 GHz").arg((max / 1000000).toFixed(1)) : ""
     }
     function processorName() {
-        var hw = eng.hardware
+        var hw = root.source.hardware || ({})
         var parts = [hw.board || "", Fmt.hardwareLabel("cpu", hw), hw.cpu && hw.cpu.arch ? hw.cpu.arch : ""]
         return Words.join(parts.filter(function (p, i) {
             return p && p !== "CPU" && parts.findIndex(function (q) { return q.toLowerCase() === p.toLowerCase() }) === i
@@ -37,25 +42,25 @@ Column {
     }
 
     MeterLine {
-        objectName: "meter_cpu"
-        width: root.width; card: root.card
-        visible: root.cores.length > 0 || root.cpu.overall_percent !== undefined
+        baseObjectName: "meter_cpu"
+        width: root.width; card: root.card; machine: root.machine
+        visible: root.machine !== "" ? ("cpu" in root.act) : (root.cores.length > 0 || root.cpu.overall_percent !== undefined)
         title: qsTr("Processor")
         detail: Words.join([root.card && root.cores.length ? qsTr("%1 cores").arg(root.cores.length) : root.ghz(),
                             root.temps.cpu === null ? "" : Words.temperature(root.temps.cpu)])
         note: Words.join([root.card ? root.ghz() : "", root.processorName(),
                           root.cpu.load_avg ? qsTr("load %1").arg(root.cpu.load_avg.map(function (v) { return v.toFixed(2) }).join(" ")) : ""])
-        value: root.cpu.overall_percent === undefined ? "" : Words.percent(root.cpu.overall_percent)
-        sub: root.cores.length ? qsTr("all %1 cores").arg(root.cores.length) : ""
+        value: (root.cpu.overall_percent === undefined || root.cpu.overall_percent === null) ? "" : Words.percent(root.cpu.overall_percent)
+        sub: root.cores.length > 1 ? qsTr("all %1 cores").arg(root.cores.length) : ""
         cores: root.cores
-        values: root.eng.history.cpu || []
+        values: root.history.cpu || []
     }
     MeterLine {
-        objectName: "meter_memory"
-        width: root.width; card: root.card
-        visible: root.mem.total_mb > 0
+        baseObjectName: "meter_memory"
+        width: root.width; card: root.card; machine: root.machine
+        visible: root.machine !== "" ? ("memory" in root.act) : root.mem.total_mb > 0
         title: qsTr("Memory")
-        detail: visible ? qsTr("%1 of %2 GB").arg(Words.gb(root.mem.used_mb)).arg(Words.gb(root.mem.total_mb)) : ""
+        detail: root.mem.total_mb > 0 ? qsTr("%1 of %2 GB").arg(Words.gb(root.mem.used_mb)).arg(Words.gb(root.mem.total_mb)) : ""
         note: {
             var parts = []
             if (root.mem.swap_total_mb > 0)
@@ -67,81 +72,126 @@ Column {
             }
             return Words.join(parts)
         }
-        value: root.mem.percent === undefined ? "" : Words.percent(root.mem.percent)
+        value: (root.mem.percent === undefined || root.mem.percent === null) ? "" : Words.percent(root.mem.percent)
         sub: root.mem.swap_used_mb > 0 ? qsTr("%1 swapped").arg(Fmt.mb(root.mem.swap_used_mb)) : ""
-        values: root.eng.history.mem || []
+        values: root.history.mem || []
     }
     Repeater {
-        model: root.eng.gpus.length
+        model: root.gpus.length
         GpuLine {
             required property int index
-            width: root.width; card: root.card
-            eng: root.eng; gpu: root.eng.gpus[index]; total: root.eng.gpus.length
+            width: root.width; card: root.card; machine: root.machine
+            history: root.history; gpu: root.gpus[index]; total: root.gpus.length
             temp: root.temps.gpu
         }
     }
     MeterLine {
-        objectName: "meter_npu"
-        width: root.width; card: root.card
+        baseObjectName: "meter_gpu_none"
+        width: root.width; card: root.card; machine: root.machine
+        visible: root.machine !== "" && ("gpus" in root.act) && (root.act.gpus === null || root.act.gpus === undefined)
+        title: qsTr("Graphics card")
+    }
+    MeterLine {
+        baseObjectName: "meter_npu"
+        width: root.width; card: root.card; machine: root.machine
         visible: !!root.npu.type && root.npu.type !== "none"
         title: qsTr("NPU")
         detail: visible ? Words.join([root.npu.type, root.npu.tops ? qsTr("%1 TOPS").arg(root.npu.tops) : "",
                                       root.temps.npu === null ? "" : Words.temperature(root.temps.npu)]) : ""
         note: root.npu.freq_hz ? qsTr("%1 GHz").arg((root.npu.freq_hz / 1e9).toFixed(2)) : ""
         message: root.npuCores.length ? "" : qsTr("Per-core readings need debugfs access on the controller.")
-        readonly property var samples: root.eng.history.npu || []
-        value: root.npuCores.length && samples.length ? Words.percent(samples[samples.length - 1]) : ""
-        sub: root.npuCores.length ? qsTr("average of %1 cores").arg(root.npuCores.length) : ""
+        readonly property var knownNpuLoads: (root.npuCores && root.npuCores.length) ? root.npuCores.map(function (c) { return c.load_percent }).filter(function (v) { return v !== null && v !== undefined }) : []
+        readonly property var samples: (machine !== "" && knownNpuLoads.length > 0)
+            ? [knownNpuLoads.reduce(function (a, b) { return a + b }, 0) / knownNpuLoads.length]
+            : ((root.history && root.history.npu !== undefined && root.history.npu !== null) ? root.history.npu : [])
+        value: (root.npuCores && root.npuCores.length && samples && samples.length) ? Words.percent(samples[samples.length - 1]) : ""
+        sub: root.npuCores.length > 1 ? qsTr("average of %1 cores").arg(root.npuCores.length) : ""
         cores: root.npuCores
         values: samples
     }
     MeterLine {
-        objectName: "meter_network"
-        width: root.width; card: root.card
-        visible: root.net.length > 0
+        baseObjectName: "meter_network"
+        width: root.width; card: root.card; machine: root.machine
+        visible: root.machine !== "" ? (("network" in root.act) && (root.act.network === null || root.act.network === undefined || root.net.length > 0)) : root.net.length > 0
         title: qsTr("Network")
-        note: root.net.map(function (n) {
-            return qsTr("%1: %2 in, %3 out").arg(n.name).arg(Fmt.netRate(n.rx_bps)).arg(Fmt.netRate(n.tx_bps))
-        }).join("; ")
-        readonly property var rx: root.eng.history.netRx || []
-        readonly property var tx: root.eng.history.netTx || []
-        value: visible && rx.length ? Fmt.netRate(rx[rx.length - 1]) : ""
-        sub: visible && tx.length ? qsTr("%1 out").arg(Fmt.netRate(tx[tx.length - 1])) : ""
-        words: [qsTr("In"), qsTr("Out")]
+        note: root.net.length ? root.net.map(function (n) {
+            var rx = (n.rx_bps === null || n.rx_bps === undefined) ? qsTr("not known") : Fmt.netRate(n.rx_bps)
+            var tx = (n.tx_bps === null || n.tx_bps === undefined) ? qsTr("not known") : Fmt.netRate(n.tx_bps)
+            return qsTr("%1: %2 in, %3 out").arg(n.name).arg(rx).arg(tx)
+        }).join("; ") : ""
+        readonly property var rx: root.history.netRx || []
+        readonly property var tx: root.history.netTx || []
+        readonly property real rxNow: {
+            var sum = 0
+            var any = false
+            for (var i = 0; i < root.net.length; ++i) {
+                var v = root.net[i].rx_bps
+                if (v === null || v === undefined) continue
+                sum += v; any = true
+            }
+            return any ? sum : -1
+        }
+        readonly property real txNow: {
+            var sum = 0
+            var any = false
+            for (var i = 0; i < root.net.length; ++i) {
+                var v = root.net[i].tx_bps
+                if (v === null || v === undefined) continue
+                sum += v; any = true
+            }
+            return any ? sum : -1
+        }
+        value: visible && rx.length ? Fmt.netRate(rx[rx.length - 1])
+            : (visible && rxNow >= 0 ? Fmt.netRate(rxNow) : "")
+        sub: visible && tx.length ? qsTr("%1 out").arg(Fmt.netRate(tx[tx.length - 1]))
+            : (visible && txNow >= 0 ? qsTr("%1 out").arg(Fmt.netRate(txNow)) : "")
+        words: (rx.length || tx.length) ? [qsTr("In"), qsTr("Out")] : []
         values: rx; values2: tx
         chartTitle: qsTr("Network in"); chartTitle2: qsTr("Network out")
         maxValue: 0
         format: function (v) { return Fmt.netRate(v) }
     }
     MeterLine {
-        objectName: "meter_drives"
-        width: root.width; card: root.card
+        baseObjectName: "meter_drives"
+        width: root.width; card: root.card; machine: root.machine
         readonly property bool sized: root.disk.total_gb > 0
-        visible: sized || root.io !== null
+        visible: root.machine !== "" ? (("disk" in root.act) && (root.act.disk === null || root.act.disk === undefined || (root.disk.drives && root.disk.drives.length > 0) || sized)) : (sized || root.io !== null)
         title: qsTr("Drives")
-        note: Words.join([sized ? qsTr("%1 of %2 GB used").arg(root.disk.used_gb).arg(root.disk.total_gb) : "",
-                          root.io ? qsTr("read %1, written %2").arg(Fmt.rate(root.io.read_bps || 0)).arg(Fmt.rate(root.io.write_bps || 0)) : ""])
+        note: {
+            if (root.disk.drives && root.disk.drives.length > 0)
+                return root.disk.drives.map(function (d) { return qsTr("%1: %2 of %3 GB used").arg(d.name).arg(d.used_gb).arg(d.total_gb) }).join("; ")
+            return Words.join([sized ? qsTr("%1 of %2 GB used").arg(root.disk.used_gb).arg(root.disk.total_gb) : "",
+                               root.io ? qsTr("read %1, written %2").arg(Fmt.rate(root.io.read_bps || 0)).arg(Fmt.rate(root.io.write_bps || 0)) : ""])
+        }
         value: sized ? qsTr("%1 % full").arg(Math.round(root.disk.usage_percent)) : ""
         sub: sized ? qsTr("%1 free").arg(root.disk.total_gb - root.disk.used_gb >= 1024
                         ? qsTr("%1 TB").arg(((root.disk.total_gb - root.disk.used_gb) / 1024).toFixed(1))
                         : qsTr("%1 GB").arg(root.disk.total_gb - root.disk.used_gb)) : ""
         words: root.io ? [qsTr("Read"), qsTr("Written")] : []
-        values: root.io ? root.eng.history.diskRead || [] : []
-        values2: root.io ? root.eng.history.diskWrite || [] : []
+        values: root.io ? root.history.diskRead || [] : []
+        values2: root.io ? root.history.diskWrite || [] : []
         chartTitle: qsTr("Drives read"); chartTitle2: qsTr("Drives written")
         maxValue: 0
         format: function (v) { return Fmt.rate(v) }
     }
     MeterLine {
-        objectName: "meter_temperature"
-        width: root.width; card: root.card
-        visible: root.temps.rest.length > 0
+        baseObjectName: "meter_temperature"
+        width: root.width; card: root.card; machine: root.machine
+        visible: root.machine !== "" ? (("thermal" in root.act) && (root.act.thermal === null || root.act.thermal === undefined || root.zones.length > 0)) : root.temps.rest.length > 0
         title: qsTr("Temperatures")
-        detail: root.temps.rest.map(function (z) { return z.name + " " + Words.temperature(z.temp_c) }).join(", ")
-        readonly property real hottest: root.zones.reduce(function (m, z) { return Math.max(m, z.temp_c) }, 0)
-        value: visible ? Math.round(hottest) + " °C" : ""
-        sub: qsTr("hottest")
-        values: root.eng.history.temp || []
+        detail: root.temps.rest.length ? root.temps.rest.map(function (z) { return z.name + " " + Words.temperature(z.temp_c) }).join(", ") : ""
+        readonly property var hottest: {
+            var h = null
+            for (var i = 0; i < root.zones.length; ++i) {
+                var t = root.zones[i].temp_c
+                if (t === null || t === undefined) continue
+                if (h === null || t > h) h = t
+            }
+            return h
+        }
+        value: hottest === null ? "" : Math.round(hottest) + " °C"
+        sub: root.temps.rest.length && hottest !== null ? qsTr("hottest") : ""
+        values: root.history.temp || []
         chartTitle: qsTr("Hottest zone")
         format: function (v) { return Math.round(v) + " °C" }
     }

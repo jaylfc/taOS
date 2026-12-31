@@ -3,6 +3,7 @@
 
 #include <QtQml/qqml.h>
 
+#include "devices.h"
 #include "engine.h"
 #include "feed.h"
 #include "fmt.h"
@@ -18,5 +19,6 @@ void registerTypes()
     qmlRegisterType<ActivityEngine>(uri, 1, 0, "ActivityEngine");
     qmlRegisterType<ModelActivityFeed>(uri, 1, 0, "ModelActivityFeed");
     qmlRegisterSingletonType<Fmt>(uri, 1, 0, "Fmt", [](QQmlEngine *, QJSEngine *) { return new Fmt; });
+    qmlRegisterSingletonType<Devices>(uri, 1, 0, "Devices", [](QQmlEngine *, QJSEngine *) { return new Devices; });
 }
 } // namespace Taos::Activity

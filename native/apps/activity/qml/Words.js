@@ -8,7 +8,10 @@ function percent(v) { return Math.round(v) + " %" }
 function gb(mb) { return (mb / 1024).toFixed(1).replace(/\.0$/, "") }
 
 // A temperature, with a word when it matters, so it is not told by colour alone.
-function temperature(t) { return Math.round(t) + "\u00a0°C" + (t > 70 ? " " + qsTr("hot") : t > 55 ? " " + qsTr("warm") : "") }
+function temperature(t) {
+    if (t === null || t === undefined) return qsTr("not known")
+    return Math.round(t) + "\u00a0°C" + (t > 70 ? " " + qsTr("hot") : t > 55 ? " " + qsTr("warm") : "")
+}
 
 // Zone names are free form. A zone goes into a part's own line only when its name plainly says so; every other
 // zone (and every zone that is not the hottest of its part) stays in the Temperatures line, so none is lost.
@@ -20,17 +23,23 @@ function temperatures(zones, gpuCount) {
     var used = []
     for (var part in picks) {
         var best = null
-        for (var i = 0; i < zones.length; ++i)
-            if (picks[part].test(zones[i].name) && (best === null || zones[i].temp_c > best.temp_c))
-                best = zones[i]
+        for (var i = 0; i < zones.length; ++i) {
+            if (!picks[part].test(zones[i].name)) continue
+            var t = zones[i].temp_c
+            if (t === null || t === undefined) continue
+            if (best === null || t > best.temp_c) best = zones[i]
+        }
         if (best !== null) {
             out[part] = best.temp_c
             used.push(best)
         }
     }
-    for (var z = 0; z < zones.length; ++z)
+    for (var z = 0; z < zones.length; ++z) {
+        var tz = zones[z].temp_c
+        if (tz === null || tz === undefined) continue
         if (used.indexOf(zones[z]) < 0)
             out.rest.push(zones[z])
+    }
     return out
 }
 

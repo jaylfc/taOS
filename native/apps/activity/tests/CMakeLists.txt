@@ -15,6 +15,7 @@ function(activity_test name)
 endfunction()
 
 activity_test(tst_fmt)
+activity_test(tst_devices)
 activity_test(tst_engine)
 activity_test(tst_signin)
 target_link_libraries(tst_signin PRIVATE Qt6::Quick)

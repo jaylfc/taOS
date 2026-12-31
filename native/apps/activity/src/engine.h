@@ -38,6 +38,9 @@ class ActivityEngine : public QObject
     Q_PROPERTY(QVariantMap scheduler READ scheduler NOTIFY dataChanged)
     Q_PROPERTY(QVariantList tasks READ tasks NOTIFY dataChanged)
     Q_PROPERTY(QVariantList workers READ workers NOTIFY dataChanged)
+    Q_PROPERTY(QVariantList devices READ devices NOTIFY devicesChanged)
+    Q_PROPERTY(QString devicesError READ devicesError NOTIFY devicesErrorChanged)
+    Q_PROPERTY(int foldedRevision READ foldedRevision NOTIFY foldedChanged)
     /// The machine the figures on these pages are about.
     Q_PROPERTY(QString controllerLabel READ controllerLabel NOTIFY dataChanged)
     /// The one live line of each section, "" until its data has arrived: models, jobs, devices, programs (and the
@@ -79,6 +82,8 @@ public:
     QVariantMap scheduler() const { return m_scheduler; }
     QVariantList tasks() const { return m_tasks; }
     QVariantList workers() const { return m_workersView; }
+    QVariantList devices() const { return m_devices; }
+    QString devicesError() const { return m_devicesError; }
     QVariantMap history() const { return m_history; }
     int restartPhase() const { return m_restartPhase; }
     QVariantMap restartResult() const { return m_restartResult; }
@@ -87,6 +92,8 @@ public:
     void setPollIntervalMs(int ms) { m_poll.setInterval(ms); Q_EMIT intervalsChanged(); }
     int workersIntervalMs() const { return m_workersTimer.interval(); }
     void setWorkersIntervalMs(int ms) { m_workersTimer.setInterval(ms); Q_EMIT intervalsChanged(); }
+    int devicesIntervalMs() const { return m_devicesTimer.interval(); }
+    void setDevicesIntervalMs(int ms) { m_devicesTimer.setInterval(ms); Q_EMIT intervalsChanged(); }
 
     /// The text of the restart confirmation: exactly what the route restarts.
     Q_INVOKABLE static QString restartSummary();
@@ -98,6 +105,10 @@ public Q_SLOTS:
     /// Where a model event happened, by the name it carries.
     Q_INVOKABLE QString place(const QString &worker) const;
     void refreshWorkers();
+    void fetchDevices();
+    Q_INVOKABLE bool isFolded(const QString &key) const;
+    Q_INVOKABLE void setFolded(const QString &key, bool value);
+    int foldedRevision() const { return m_foldedRevision; }
     /// The Restart AI services action: confirm -> running -> done | error.
     void askRestart();
     void confirmRestart();
@@ -115,6 +126,9 @@ Q_SIGNALS:
     /// One batch finished (for tests and for the busy indicator).
     void batchFinished(bool activityOk);
     void workersFinished(bool ok);
+    void devicesChanged();
+    void devicesErrorChanged();
+    void foldedChanged(const QString &key = {});
 
 private:
     void fetchBatch();
@@ -130,6 +144,7 @@ private:
     QPointer<Client> m_client;
     QTimer m_poll;
     QTimer m_workersTimer;
+    QTimer m_devicesTimer;
     bool m_active = false;
     Phase m_phase = Loading;
     QString m_error;
@@ -140,6 +155,7 @@ private:
     bool m_again = false;
     bool m_activityOk = false;
     bool m_workersInFlight = false;
+    bool m_devicesInFlight = false;
     double m_now = 0;
     QVariantMap m_activity;
     QVariantList m_gpus;
@@ -151,6 +167,9 @@ private:
     QVariantList m_workersRaw;
     QPointer<Taos::Machines> m_machines; // the shared words for machines
     QVariantList m_workersView;
+    QVariantList m_devices;
+    QString m_devicesError;
+    int m_foldedRevision = 0;
     QVariantMap m_history;
     RestartPhase m_restartPhase = RestartIdle;
     QVariantMap m_restartResult;

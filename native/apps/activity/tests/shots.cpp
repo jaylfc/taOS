@@ -9,9 +9,12 @@
 // `FAKE_ACT` environment variable "http://host:port" is only a convention for
 // the caller; the scene may POST fake_activity.py control calls itself with
 // `--act <json>` pairs before it (see the tests README in the parity doc).
+#include <functional>
+
 #include <QGuiApplication>
 #include <QMouseEvent>
 #include <QQmlApplicationEngine>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <QTimer>
 #include <QEventLoop>
@@ -91,11 +94,14 @@ int main(int argc, char *argv[])
     };
     auto call = [&](const char *fn) { QMetaObject::invokeMethod(win, fn); };
     for (const QString &scene : scenes) {
-        const bool phone = scene.startsWith(u"phone"_s);
-        win->resize(phone ? QSize(390, 844)
-                          : scene == u"desktop-tall"_s ? QSize(1240, 1600)
-                          : scene == u"desktop-hd"_s ? QSize(1920, 1080)
-                          : scene == u"desktop-wide"_s ? QSize(3840, 1200) : QSize(1240, 800));
+        const bool phone = scene.startsWith(u"phone"_s) || scene == u"devices-360"_s;
+        win->resize(scene == u"devices-360"_s ? QSize(360, 800)
+                    : scene == u"devices-700"_s ? QSize(700, 900)
+                    : scene == u"devices-1200"_s ? QSize(1200, 900)
+                    : phone ? QSize(390, 844)
+                    : scene == u"desktop-tall"_s ? QSize(1240, 1600)
+                    : scene == u"desktop-hd"_s ? QSize(1920, 1080)
+                    : scene == u"desktop-wide"_s ? QSize(3840, 1200) : QSize(1240, 800));
         if (scene == u"desktop-1280"_s)
             win->resize(1280, 800);
         wait(300);
@@ -108,6 +114,25 @@ int main(int argc, char *argv[])
         for (int i = 0; i < 100 && eng->history().value(u"cpu"_s).toList().size() < 60; ++i)
             wait(250);
         wait(1200);
+        if (scene.startsWith(u"devices-"_s)) {
+            // the other machines are below the controller
+            // (what a Repeater makes is only found through the items, not through findChild)
+            const std::function<QQuickItem *(QQuickItem *, const QString &)> find = [&](QQuickItem *from, const QString &name) -> QQuickItem * {
+                if (from->objectName() == name && from->isVisible())
+                    return from;
+                for (QQuickItem *child : from->childItems())
+                    if (QQuickItem *hit = find(child, name))
+                        return hit;
+                return nullptr;
+            };
+            auto *page = find(win->contentItem(), u"page_now"_s);
+            auto *first = find(win->contentItem(), u"deviceSection_workshop"_s);
+            if (!page || !first)
+                qWarning("no other machine in the picture");
+            if (page && first)
+                page->setProperty("contentY", page->property("contentY").toDouble() + first->mapToItem(page, QPointF()).y() - 16);
+            wait(400);
+        }
         if (scene == u"restart-confirm"_s || scene == u"restart-done"_s || scene == u"restart-error"_s) {
             eng->askRestart();
             if (scene != u"restart-confirm"_s) {
