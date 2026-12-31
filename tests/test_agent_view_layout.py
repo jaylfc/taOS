@@ -22,6 +22,15 @@ async def _put(client, revision, groups, ungrouped):
     )
 
 
+async def _two_owned(view_client):
+    """Register two agents visible to view_client (owner + unclaimed)."""
+    app = view_client._app
+    uid = view_client._test_admin_uid
+    a, _ = await _register_agent(app, display_name="Owner One", handle="@ownerone", user_id=uid)
+    b, _ = await _register_agent(app, display_name="Owner Two", handle="@ownertwo", user_id="")
+    return a, b
+
+
 @pytest.mark.asyncio
 class TestLayout:
     async def test_stale_revision_409_changes_nothing(self, view_client):
@@ -31,8 +40,7 @@ class TestLayout:
         assert "current" in r.json()
 
     async def test_stale_revision_keeps_the_arranged_view(self, view_client):
-        world = await _owned_world(view_client)
-        a, b = world["owner"], world["member"]
+        a, b = await _two_owned(view_client)
         created = await view_client.post("/api/agents/view/groups", json={"name": "G1"})
         gid = _group_id(created.json(), "G1")
         view = await _view(view_client)
@@ -83,21 +91,20 @@ class TestLayout:
             assert r.status_code == 404
 
     async def test_unnamed_agents_keep_their_place(self, view_client):
-        world = await _owned_world(view_client)
+        a, b = await _two_owned(view_client)
         created = await view_client.post(
-            "/api/agents/view/groups", json={"name": "G1", "agents": [world["owner"]]}
+            "/api/agents/view/groups", json={"name": "G1", "agents": [a]}
         )
         g1 = _group_id(created.json(), "G1")
         view = await _view(view_client)
-        r = await _put(view_client, view["revision"], [{"id": g1, "agents": [world["member"]]}], [])
+        r = await _put(view_client, view["revision"], [{"id": g1, "agents": [b]}], [])
         assert r.status_code == 200, r.text
         after = _by_id(r.json())
-        assert after[world["owner"]]["group_id"] == g1
-        assert after[world["member"]]["group_id"] == g1
+        assert after[a]["group_id"] == g1
+        assert after[b]["group_id"] == g1
 
     async def test_unnamed_agent_keeps_a_nonzero_position(self, view_client):
-        world = await _owned_world(view_client)
-        owner = world["owner"]
+        owner, other = await _two_owned(view_client)
         created = await view_client.post(
             "/api/agents/view/groups", json={"name": "G1", "agents": [owner]}
         )
@@ -110,7 +117,7 @@ class TestLayout:
         )
         await store._db.commit()
         view = await _view(view_client)
-        r = await _put(view_client, view["revision"], [{"id": g1, "agents": [world["member"]]}], [])
+        r = await _put(view_client, view["revision"], [{"id": g1, "agents": [other]}], [])
         assert r.status_code == 200, r.text
         kept = _by_id(r.json())[owner]
         assert kept["group_id"] == g1
@@ -130,17 +137,17 @@ class TestLayout:
         assert _by_id(r.json())[owner]["group_id"] is None
 
     async def test_delete_group_keeps_agents(self, view_client):
-        world = await _owned_world(view_client)
+        a, b = await _two_owned(view_client)
         created = await view_client.post(
             "/api/agents/view/groups",
-            json={"name": "G1", "agents": [world["owner"], world["member"]]},
+            json={"name": "G1", "agents": [a, b]},
         )
         gid = _group_id(created.json(), "G1")
         r = await view_client.delete(f"/api/agents/view/groups/{gid}")
         assert r.status_code == 200, r.text
         after = _by_id(r.json())
-        assert after[world["owner"]]["group_id"] is None
-        assert after[world["member"]]["group_id"] is None
+        assert after[a]["group_id"] is None
+        assert after[b]["group_id"] is None
 
 
 @pytest.mark.asyncio
@@ -239,8 +246,7 @@ async def test_equal_positions_sort_by_shown_name_then_id(view_client):
 
 @pytest.mark.asyncio
 async def test_layout_second_write_failure_rolls_back_every_row(view_client, monkeypatch):
-    world = await _owned_world(view_client)
-    a, b = world["owner"], world["member"]
+    a, b = await _two_owned(view_client)
     created = await view_client.post("/api/agents/view/groups", json={"name": "G1", "agents": [a]})
     gid = _group_id(created.json(), "G1")
     store = view_client._app.state.agent_view
@@ -273,8 +279,7 @@ async def test_layout_second_write_failure_rolls_back_every_row(view_client, mon
 
 @pytest.mark.asyncio
 async def test_two_layouts_at_one_revision_one_wins(view_client):
-    world = await _owned_world(view_client)
-    a, b = world["owner"], world["member"]
+    a, b = await _two_owned(view_client)
     view = await _view(view_client)
     rev = view["revision"]
     body_groups = []

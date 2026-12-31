@@ -130,6 +130,7 @@ async def owner_agent_moods(request, owner_id: str, *, is_admin: bool = False) -
     names are preserved without _cap so long names sharing a 48-char prefix stay
     distinct.
     """
+    from tinyagentos.agent_directory import is_my_agent
     from tinyagentos.auth_context import resolve_agent_owner
 
     state = request.app.state
@@ -146,7 +147,7 @@ async def owner_agent_moods(request, owner_id: str, *, is_admin: bool = False) -
             continue
         if name in configured_names:
             agent_owner = await resolve_agent_owner(request, name)
-            if agent_owner != owner_id and not (is_admin and agent_owner is None):
+            if not is_my_agent(agent_owner, owner_id, is_admin=is_admin):
                 continue
         rows[name] = row
     names = list(rows.keys())

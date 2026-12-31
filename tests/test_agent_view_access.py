@@ -118,7 +118,7 @@ class TestIsolation:
             assert r2.status_code == 200, r2.text
             owner_by_id = _by_id(await _view(view_client))
             assert owner_by_id[world["owner"]]["shown_name"] == "Owner Renamed"
-            assert owner_by_id[world["member"]]["shown_name"] == "Member Agent"
+            assert world["member"] not in owner_by_id
 
     async def test_member_cannot_edit_owner_agent(self, view_client):
         app = view_client._app
