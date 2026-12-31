@@ -83,6 +83,7 @@ class MenuController : public QObject {
     Q_PROPERTY(int pinnedCount READ pinnedCount NOTIFY modelsChanged)
     Q_PROPERTY(int allCount READ allCount NOTIFY modelsChanged)
     Q_PROPERTY(QString currentName READ currentName NOTIFY cursorChanged)
+    Q_PROPERTY(bool touch READ touch NOTIFY touchChanged)            // phone style: words for a finger, no key names
     Q_PROPERTY(int recentCount READ recentCount NOTIFY modelsChanged)
 public:
     using Perform = std::function<bool(const taos::search::Result &, int)>;
@@ -125,6 +126,7 @@ public:
     int allCount() const { return m_all.count(); }
     int recentCount() const { return m_recent.count(); }
     QString currentName() const { return currentApp().name; }
+    bool touch() const { return m_style == QLatin1String("phone"); }
     Q_INVOKABLE bool jumpToSection(const QString &title);   // the phone's index rail: first app under a letter or category
     Q_INVOKABLE bool quickAction(const QString &actionId);     // run one action node by id (the text style's gestures)
     MenuNav &nav() { return m_nav; }
@@ -174,6 +176,7 @@ signals:
     void contextChanged();
     void footerChanged();
     void modelsChanged();
+    void touchChanged();
 
 private:
     void reload();

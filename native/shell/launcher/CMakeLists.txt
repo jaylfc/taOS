@@ -106,6 +106,13 @@ qt_add_resources(launcher_test_pointer pointer_test_resources
     BASE ${CMAKE_CURRENT_SOURCE_DIR}
     FILES ${TAOS_LAUNCHER_QML})
 target_link_libraries(launcher_test_pointer PRIVATE taos_common Qt6::Quick Qt6::Qml)
+
+taos_launcher_test(launcher_test_phone_words)
+qt_add_resources(launcher_test_phone_words phone_words_test_resources
+    PREFIX /taos/launcher
+    BASE ${CMAKE_CURRENT_SOURCE_DIR}
+    FILES ${TAOS_LAUNCHER_QML})
+target_link_libraries(launcher_test_phone_words PRIVATE taos_common Qt6::Quick Qt6::Qml)
 # Real QML offscreen blur-panel test for Launcher.qml + Glass.qml.
 taos_launcher_test(launcher_test_glass)
 qt_add_resources(launcher_test_glass glass_test_resources

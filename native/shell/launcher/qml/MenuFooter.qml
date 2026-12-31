@@ -103,9 +103,9 @@ Item {
                     border.width: asking ? Math.max(1, Style.borderWidth) : 0
                     border.color: Style.danger
                     Accessible.role: Accessible.MenuItem
-                    Accessible.name: asking ? qsTr("%1, press Enter again to confirm").arg(title) : title
+                    Accessible.name: asking ? (Launcher.menu.touch ? qsTr("%1, tap again to confirm").arg(title) : qsTr("%1, press Enter again to confirm").arg(title)) : title
                     Text { anchors.left: parent.left; anchors.leftMargin: Style.space(12); anchors.verticalCenter: parent.verticalCenter
-                           text: parent.asking ? qsTr("%1: confirm").arg(parent.title) : parent.title
+                           text: parent.asking ? (Launcher.menu.touch ? qsTr("%1: tap again to confirm").arg(parent.title) : qsTr("%1: confirm").arg(parent.title)) : parent.title
                            color: parent.asking ? Style.danger : Style.text; font.family: Style.fontStack; font.pixelSize: Style.fontSize + 1; Accessible.ignored: true }
                     HoverArea { anchors.fill: parent; onClicked: Launcher.menu.runPower(index); Accessible.ignored: true }
                 }

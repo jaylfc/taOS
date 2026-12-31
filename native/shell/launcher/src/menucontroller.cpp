@@ -163,6 +163,7 @@ void MenuController::syncNav() {
 void MenuController::setLayout(const QString &style) {
     const QString z = QStringLiteral("pinned"), r = QStringLiteral("recent"), al = QStringLiteral("all"), f = QStringLiteral("footer");
     const bool changed = style != m_style;
+    const bool touchBefore = m_style == QLatin1String("phone");
     m_style = style;
     if (style == QLatin1String("anchored")) { m_nav.setOrder({ al, f }); m_nav.setLink(al, z); }                 // list left, pinned grid right
     else if (style == QLatin1String("ring")) { m_nav.setOrder({ z, f }); m_nav.setLink({}, {}); }
@@ -171,7 +172,7 @@ void MenuController::setLayout(const QString &style) {
     else if (style == QLatin1String("text-all")) { m_nav.setOrder({ al }); m_nav.setLink({}, {}); setSort(QStringLiteral("az")); }
     else if (style == QLatin1String("phone")) { m_nav.setOrder({ z, al, f }); m_nav.setLink({}, {}); }
     else { m_nav.setOrder({ z, r, al, f }); m_nav.setLink(z, al); }                                               // centred: pinned left, all apps right
-    if (changed) { m_nav.clear(); reload(); emit cursorChanged(); }
+    if (changed) { m_nav.clear(); reload(); emit cursorChanged(); if (touchBefore != (m_style == QLatin1String("phone"))) emit touchChanged(); }
 }
 
 bool MenuController::jumpToSection(const QString &title) {
@@ -281,7 +282,7 @@ bool MenuController::performNode(const ActionNode &n) {
         if (m_confirmId != n.id) {
             m_confirmId = n.id;
             emit contextChanged();
-            say(QStringLiteral("Press Enter again to confirm: %1").arg(n.title));
+            say(touch() ? QStringLiteral("Tap again to confirm: %1").arg(n.title) : QStringLiteral("Press Enter again to confirm: %1").arg(n.title));
             return false;
         }
         m_confirmId.clear();
@@ -376,7 +377,7 @@ void MenuController::runContext(int i) {
     Action a = m_ctx[i];
     const QString key = QStringLiteral("ctx:") + a.id;
     if (a.confirm) {
-        if (m_confirmId != key) { m_confirmId = key; emit contextChanged(); say(QStringLiteral("Press Enter again to %1 %2").arg(a.label.toLower(), m_ctxApp.name)); return; }
+        if (m_confirmId != key) { m_confirmId = key; emit contextChanged(); say(touch() ? QStringLiteral("Tap again to %1 %2").arg(a.label.toLower(), m_ctxApp.name) : QStringLiteral("Press Enter again to %1 %2").arg(a.label.toLower(), m_ctxApp.name)); return; }
         m_confirmId.clear();
         a.confirm = false;
     }

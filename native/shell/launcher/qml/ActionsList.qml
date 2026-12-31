@@ -30,10 +30,23 @@ Item {
         anchors.right: parent.right
         anchors.rightMargin: Style.space(16)
         y: Style.space(12)
-        text: Launcher.menu.actionPath.length > 0 ? qsTr("Esc: back") : qsTr("Type to filter")
+        text: Launcher.menu.actionPath.length > 0 ? (Launcher.menu.touch ? qsTr("Back") : qsTr("Esc: back")) : qsTr("Type to filter")
         color: Style.textTertiary
         font.family: Style.fontStack
         font.pixelSize: Style.fontSize - 2
+        // Without a keyboard this word is the way back.
+        MouseArea {
+            objectName: "actionsBack"
+            anchors.centerIn: parent
+            width: parent.width + Style.space(32)
+            height: Style.space(48)
+            enabled: Launcher.menu.touch && Launcher.menu.actionPath.length > 0
+            visible: enabled
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Back")
+            Accessible.onPressAction: Launcher.menu.actionsUp()
+            onClicked: Launcher.menu.actionsUp()
+        }
     }
     ListView {
         id: list
@@ -60,7 +73,7 @@ Item {
             width: ListView.view.width
             height: Style.space(48)
             Accessible.role: Accessible.ListItem
-            Accessible.name: isGroup ? qsTr("%1, opens a list").arg(title) : asking ? qsTr("%1, press Enter again to confirm").arg(title) : title
+            Accessible.name: isGroup ? qsTr("%1, opens a list").arg(title) : asking ? (Launcher.menu.touch ? qsTr("%1, tap again to confirm").arg(title) : qsTr("%1, press Enter again to confirm").arg(title)) : title
             Rectangle {
                 anchors.fill: parent
                 anchors.leftMargin: Style.space(4); anchors.rightMargin: Style.space(4)
@@ -76,7 +89,7 @@ Item {
                 anchors.right: chev.left
                 anchors.rightMargin: Style.space(8)
                 anchors.verticalCenter: parent.verticalCenter
-                Text { width: parent.width; text: ad.asking ? qsTr("%1: press Enter again to confirm").arg(ad.title) : ad.title; elide: Text.ElideRight
+                Text { width: parent.width; text: ad.asking ? (Launcher.menu.touch ? qsTr("%1: tap again to confirm").arg(ad.title) : qsTr("%1: press Enter again to confirm").arg(ad.title)) : ad.title; elide: Text.ElideRight
                        color: ad.asking ? Style.danger : Style.text; font.family: Style.fontStack; font.pixelSize: Style.fontSize + 1; font.weight: Font.Medium }
                 Text { width: parent.width; visible: text.length > 0 && !al.plain; text: ad.subtitle; elide: Text.ElideRight; color: Style.textSecondary; font.family: Style.fontStack; font.pixelSize: Style.fontSize - 2 }
             }

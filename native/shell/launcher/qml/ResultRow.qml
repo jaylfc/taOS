@@ -20,6 +20,7 @@ Item {
     required property string locationLabel
     required property string locationKind
     property bool ctrlHeld: false
+    property bool phone: false
 
     readonly property bool selected: index === Launcher.currentIndex
     readonly property real headerH: firstInSection ? 30 : 0
@@ -148,8 +149,8 @@ Item {
             height: hintLabel.implicitHeight
             Text {
                 id: hintLabel
-                text: row.ctrlHeld && row.index < 9 ? qsTr("Ctrl+%1").arg(row.index + 1) : row.hintText
-                color: row.hintText === qsTr("Press Enter to confirm") ? Style.warning : Style.textSecondary
+                text: row.ctrlHeld && row.index < 9 && !row.phone ? qsTr("Ctrl+%1").arg(row.index + 1) : row.hintText
+                color: (row.hintText === qsTr("Press Enter to confirm") || row.hintText === qsTr("Tap again to confirm")) ? Style.warning : Style.textSecondary
                 font.family: "Inter"
                 font.pixelSize: 12
                 font.weight: Font.Medium

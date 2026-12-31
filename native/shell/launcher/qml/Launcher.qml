@@ -159,7 +159,7 @@ FocusScope {
                 inputMethodHints: Qt.ImhNoPredictiveText
                 Accessible.role: Accessible.EditableText
                 Accessible.name: qsTr("Search or ask taOS")
-                Accessible.description: qsTr("Type to search apps, windows, actions and calculate. Arrow keys choose a result, Enter opens it, Tab shows more actions.")
+                Accessible.description: root.phone ? qsTr("Type to search apps, windows, actions and calculate.") : qsTr("Type to search apps, windows, actions and calculate. Arrow keys choose a result, Enter opens it, Tab shows more actions.")
                 onTextChanged: Launcher.setQuery(text)
 
                 Text {
@@ -239,13 +239,14 @@ FocusScope {
 
             Rectangle {
                 id: escHint
+                visible: !root.phone
                 anchors.right: parent.right
                 anchors.rightMargin: 20
                 anchors.verticalCenter: parent.verticalCenter
                 width: escText.implicitWidth + 14
                 height: 22
                 radius: 6
-                opacity: input.text.length > 0 ? 1 : 0
+                opacity: (!root.phone && input.text.length > 0) ? 1 : 0
                 color: Qt.rgba(Style.text.r, Style.text.g, Style.text.b, Style.dark ? 0.10 : 0.07)
                 Behavior on opacity { NumberAnimation { duration: root.dur(120) } }
                 Text {
@@ -326,6 +327,7 @@ FocusScope {
                 delegate: ResultRow {
                     z: 1
                     ctrlHeld: root.ctrlHeld
+                    phone: root.phone
                 }
 
                 footer: Item { width: 1; height: 8 }

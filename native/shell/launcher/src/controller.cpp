@@ -72,7 +72,7 @@ QStringList Controller::actionLabels() const {
 QString Controller::currentHint() const {
     const Row *r = m_model.at(m_cur);
     if (!r || r->r.actions.isEmpty()) return {};
-    if (!m_confirmId.isEmpty() && m_confirmId == r->r.id) return QStringLiteral("Press Enter to confirm");
+    if (!m_confirmId.isEmpty() && m_confirmId == r->r.id) return (m_menuCtl && m_menuCtl->touch()) ? QStringLiteral("Tap again to confirm") : QStringLiteral("Press Enter to confirm");
     return r->r.actions.first().shownHint();
 }
 QString Controller::currentTitle() const { const Row *r = m_model.at(m_cur); return r ? r->r.title : QString(); }
@@ -307,7 +307,7 @@ bool Controller::perform(const Result &r, int ai) {
     if (a.confirm && m_confirmId != r.id) {
         m_confirmId = r.id;
         emit currentChanged();
-        announce(QStringLiteral("Press Enter again to confirm %1").arg(r.title));
+        announce((m_menuCtl && m_menuCtl->touch()) ? QStringLiteral("Tap again to confirm %1").arg(r.title) : QStringLiteral("Press Enter again to confirm %1").arg(r.title));
         return false;
     }
     m_confirmId.clear();
