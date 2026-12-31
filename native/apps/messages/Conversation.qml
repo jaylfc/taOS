@@ -349,7 +349,7 @@ Item {
         property string filename: ""
         property string localPath: ""
         visible: apiUrl !== "" || localPath !== ""
-        color: Qt.rgba(0, 0, 0, 0.84)
+        color: Look.tint(Look.ground, 0.92)
         focus: visible
 
         readonly property string imageSrc: {
@@ -393,7 +393,7 @@ Item {
                 TaosText {
                     Layout.fillWidth: true
                     text: lightbox.filename
-                    color: "#ffffff"
+                    color: Look.text
                     font.pixelSize: Look.bodyLarge
                     font.weight: Font.Medium
                     elide: Text.ElideMiddle

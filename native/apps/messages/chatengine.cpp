@@ -659,6 +659,11 @@ void ChatEngine::attachFiles(const QVariantList &urlsOrPaths)
             setSendError(tr("File not found: %1").arg(fi.fileName().isEmpty() ? localPath : fi.fileName()));
             continue;
         }
+        constexpr qint64 kMaxAttachmentBytes = 100LL * 1024 * 1024;
+        if (fi.size() > kMaxAttachmentBytes) {
+            setSendError(tr("%1 is larger than the 100 MB limit.").arg(fi.fileName()));
+            continue;
+        }
         const QString pendingId = u"att-%1"_s.arg(++m_attachSeq);
         const QString lower = fi.fileName().toLower();
         const bool isImg = lower.endsWith(u".png"_s) || lower.endsWith(u".jpg"_s) || lower.endsWith(u".jpeg"_s)

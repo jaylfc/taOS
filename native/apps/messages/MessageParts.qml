@@ -392,7 +392,7 @@ Column {
                 onClicked: if (imgBox.part) root.engine.requestLightbox(imgBox.part.url || "", imgBox.part.filename || "", imgBox.part.localPath || "")
                 background: Rectangle {
                     radius: 12
-                    color: imgBtn.hovered ? Qt.rgba(0, 0, 0, 0.08) : "transparent"
+                    color: imgBtn.hovered ? Look.hover : "transparent"
                     border.width: imgBtn.visualFocus ? 2 : 0
                     border.color: Look.focusRing
                 }
