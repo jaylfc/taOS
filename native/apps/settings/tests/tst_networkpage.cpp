@@ -251,15 +251,16 @@ private Q_SLOTS:
         QTest::newRow("540") << 540;
         QTest::newRow("393") << 393;
     }
-    /// Fifteen networks in a phone window, the page scrolled as asked; the Flickable, or null.
+    /// Twenty-one networks in a phone window, so that the page is clearly higher than it whatever the font;
+    /// scrolled as asked. The Flickable, or null.
     QQuickItem *phonePage(int width, bool atEnd)
     {
-        for (int i = 0; i < 14; ++i)
-            m_nm->emitSignal(WIFIDEV, WL, "AccessPointAdded", {opath(m_nm->addAp(u"Net %1"_s.arg(i), 60 + i, true))});
+        for (int i = 0; i < 20; ++i)
+            m_nm->emitSignal(WIFIDEV, WL, "AccessPointAdded", {opath(m_nm->addAp(u"Net %1"_s.arg(i), i == 0 ? 95 : 60, true))});
         m_win->resize(width, 1104);
         QQuickItem *fl = item([](QQuickItem *i) { return i->inherits("QQuickFlickable"); });
         const auto range = [&] { return fl->property("contentHeight").toDouble() - fl->height(); };
-        if (!fl || !waitFor([&] { return item([](QQuickItem *i) { return i->property("ssid").toString() == u"Net 13"_s; }) != nullptr && range() > 0; }, 5000))
+        if (!fl || !waitFor([&] { return item([](QQuickItem *i) { return i->property("ssid").toString() == u"Net 19"_s; }) != nullptr && range() > 0; }, 5000))
             return nullptr;
         QTest::qWait(200);
         fl->setProperty("contentY", atEnd ? range() : 0.0);
@@ -298,7 +299,7 @@ private Q_SLOTS:
         QFETCH(int, width);
         QQuickItem *fl = phonePage(width, false);
         QVERIFY(fl);
-        QMetaObject::invokeMethod(m_rig->ctx->property("wifi").value<QObject *>(), "connectTo", Q_ARG(QString, u"Net 13"_s));
+        QMetaObject::invokeMethod(m_rig->ctx->property("wifi").value<QObject *>(), "connectTo", Q_ARG(QString, u"Net 0"_s));
         QVERIFY(waitFor([&] { return pass() != nullptr; }, 5000)); // the strongest: the first one of the list
         pass()->forceActiveFocus();
         QTest::qWait(200);
