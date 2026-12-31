@@ -115,6 +115,17 @@ check "no supervisor for taos-session exists" sh -c '! ls "$0"/supervisor-taos-s
 "$SESSION" stop 2>/dev/null
 rm -f "$T/interim-active"
 
+# 1d. found in the shell's own folder, also when that is not in PATH; never started where it is switched off
+echo run >"$T/mode"; reset
+"$SESSION" start 2>"$T/err1d"
+check "taos-session beside the shell is started" wait_for 10 grep -q "taos-session exited cleanly" "$T/err1d"
+"$SESSION" stop 2>/dev/null
+reset
+TAOS_SHELL_NO_SSO=1 "$SESSION" start 2>"$T/err1d2"
+check "no taos-session where it is switched off" sh -c '! grep -q taos-session "$0" && ! ls "$1"/supervisor-taos-session.pid >/dev/null 2>&1' "$T/err1d2" "$STATE"
+"$SESSION" stop 2>/dev/null
+rm -f "$T/bin/taos-session"
+
 # 2. crash twice, then run: restarts counted, then stop by pidfile
 echo failtwice >"$T/mode"; reset
 "$SESSION" start 2>"$T/err2"
