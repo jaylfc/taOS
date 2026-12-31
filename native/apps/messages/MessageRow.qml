@@ -24,13 +24,16 @@ Item {
     readonly property bool phone: Look.phoneRoom(Window.width)
     readonly property real edge: phone ? 12 : 36
     readonly property real bubbleMax: phone ? 290 : 560
-    readonly property real avail: root.width - edge * 2 - (!own && !phone ? 42 : 0)
+    readonly property real avail: Math.max(44, root.width - edge * 2 - (!own && !phone ? 42 : 0))
     readonly property real textLimit: Math.max(40, Math.min(bubbleMax, avail) - 30)
     readonly property bool showAvatar: !own && !phone && model.groupEnd && !deleted
     readonly property bool showMetaOther: !own && model.groupStart && !deleted
     readonly property bool showMetaOwn: own && model.groupStart && !deleted
     readonly property bool showWorking: !deleted && (model.state === "streaming" || model.state === "pending") && model.parts.length === 0
     readonly property bool showBubble: !deleted && (model.parts.length > 0 || model.isLong || model.content !== "")
+    readonly property var listView: ListView.view
+    readonly property real viewTop: listView ? listView.contentY : -1e9
+    readonly property real viewBottom: listView ? listView.contentY + listView.height : 1e9
 
     HoverHandler { id: hover }
 
@@ -98,33 +101,56 @@ Item {
         }
 
         Item {
+            id: rowContainer
             width: parent.width
-            height: rowBody.implicitHeight + (model.groupStart ? 14 : 4)
+            height: Math.max(root.phone ? Look.minHit : 0, rowBody.implicitHeight + (model.groupStart ? 14 : 4))
+
+            // Copy on phone via long press: full row height (>= Look.minHit) over the bubble column
+            // so the bubble keeps its natural height and empty middle space stays free for jumpToLatest.
+            Item {
+                x: rowBody.x + bubble.x
+                y: 0
+                width: bubble.width
+                height: parent.height
+                TapHandler {
+                    enabled: root.phone && !root.deleted && root.model.content !== ""
+                    acceptedDevices: PointerDevice.TouchScreen
+                    longPressThreshold: 0.5
+                    onLongPressed: root.engine.copyText(root.model.content)
+                }
+            }
 
             // Avatar for last message of an other's run (desktop only), foot level with bubble foot.
-            Avatar {
-                visible: root.showAvatar
+            // Loaded only when shown, and hidden when scrolled past the viewport edge so Shape
+            // glyphs never paint over the header or composer on the software renderer.
+            Loader {
+                id: avatarLoader
+                active: root.showAvatar
+                readonly property real contentTop: root.y + rowContainer.y + y
+                visible: root.showAvatar && (!root.listView || (contentTop >= root.viewTop && contentTop + 32 <= root.viewBottom))
                 x: root.edge
-                y: rowBody.y + rowBody.implicitHeight - 32 - statusBlock.implicitHeight - (statusBlock.visible ? 4 : 0)
-                size: 32
-                filled: true
-                key: root.model.authorId
-                glyph: root.model.authorType === "agent" ? "bot" : ""
-                person: root.model.authorType !== "agent"
-                name: root.model.authorName
+                y: rowBody.y + bubble.y + bubble.height - 32
+                sourceComponent: Avatar {
+                    size: 32
+                    filled: true
+                    key: root.model.authorId
+                    glyph: root.model.authorType === "agent" ? "bot" : ""
+                    person: root.model.authorType !== "agent"
+                    name: root.model.authorName
+                }
             }
 
             Column {
                 id: rowBody
                 y: model.groupStart ? 14 : 4
-                x: root.own ? parent.width - root.edge - bubble.width : (root.phone ? root.edge : root.edge + 42)
-                width: bubble.width
+                x: root.own ? root.edge : (root.phone ? root.edge : root.edge + 42)
+                width: root.avail
                 spacing: 4
 
                 // Run header
                 Item {
                     visible: root.showMetaOther
-                    width: bubble.width
+                    width: parent.width
                     height: visible ? metaOther.implicitHeight : 0
                     Row {
                         id: metaOther
@@ -148,7 +174,7 @@ Item {
                 }
                 Item {
                     visible: root.showMetaOwn
-                    width: bubble.width
+                    width: parent.width
                     height: visible ? metaOwn.implicitHeight : 0
                     Row {
                         id: metaOwn
@@ -171,26 +197,19 @@ Item {
                     id: bubble
                     objectName: "bubble"
                     visible: root.showBubble || root.deleted
+                    x: root.own ? parent.width - width : 0
                     width: root.bubbleWidth
                     radius: 20
                     color: root.deleted ? "transparent" : (root.own ? Look.accent : Look.card)
                     border.width: root.deleted ? 1 : 0
                     border.color: Look.hairline
-                    // A phone long-press lands on the bubble, so it is at least a touch target tall.
-                    implicitHeight: Math.max(Look.minHit, bubbleContent.implicitHeight + 20)
+                    implicitHeight: bubbleContent.implicitHeight + 20
                     height: implicitHeight
-
-                    // Copy on phone via long press.
-                    TapHandler {
-                        enabled: root.phone && !root.deleted && root.model.content !== ""
-                        acceptedDevices: PointerDevice.TouchScreen
-                        longPressThreshold: 0.5
-                        onLongPressed: root.engine.copyText(root.model.content)
-                    }
 
                     Column {
                         id: bubbleContent
-                        x: 15; y: 10
+                        x: 15
+                        anchors.verticalCenter: parent.verticalCenter
                         width: parent.width - 30
                         spacing: 0
 
@@ -218,8 +237,12 @@ Item {
                                 parts: root.model.parts
                                 engine: root.engine
                                 hovered: hover.hovered
+                                onAccent: root.own
                                 ink: root.own ? Look.accentText : Look.text
                                 muteInk: root.own ? Look.tint(Look.accentText, 0.75) : Look.textSecondary
+                                readonly property real partsOriginY: root.y + rowContainer.y + rowBody.y + bubble.y + bubbleContent.y + bodyClip.y
+                                clipTop: root.listView ? root.viewTop - partsOriginY : -1e9
+                                clipBottom: root.listView ? root.viewBottom - partsOriginY : 1e9
                             }
                             Rectangle {
                                 visible: root.collapsedLong
@@ -236,22 +259,26 @@ Item {
                 // Edited marker for later messages of a run (under bubble).
                 TaosText {
                     visible: !root.model.groupStart && root.model.edited && !root.deleted
-                    x: root.own ? bubble.width - implicitWidth - 15 : 15
+                    x: root.own ? parent.width - implicitWidth - 15 : 15
                     text: qsTr("(edited)")
                     font.pixelSize: Look.small
                     color: Look.textTertiary
                 }
 
-                // Status / actions under bubble, on its side.
+                // Status / actions under bubble, on its side (grows left for own messages, never leaves the pane).
                 Column {
                     id: statusBlock
-                    width: bubble.width
+                    objectName: "statusBlock"
+                    width: parent.width
                     spacing: 4
-                    visible: !root.deleted && (moreBtn.visible || workingLine.visible || typingLine.visible || errorLine.visible
-                             || reactionsLine.visible || repliesLine.visible || sendState.visible)
+                    visible: !root.deleted && (root.model.isLong || root.showWorking
+                             || root.model.state === "streaming" || root.model.state === "error"
+                             || root.model.reactionsText !== "" || root.model.replyCount > 0
+                             || root.sending || root.failed)
                     // show more
                     C.AbstractButton {
                         id: moreBtn
+                        x: root.own ? parent.width - width : 0
                         topInset: Look.phoneRoom(Window.width) ? (Look.minHit - 22) / 2 : 0
                         bottomInset: topInset
                         visible: root.model.isLong && !root.deleted
@@ -270,6 +297,9 @@ Item {
                     TaosText {
                         id: workingLine
                         visible: root.showWorking
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        horizontalAlignment: root.own ? Text.AlignRight : Text.AlignLeft
                         text: qsTr("Working...")
                         color: Look.textTertiary; font.pixelSize: Look.small
                         Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
@@ -277,6 +307,9 @@ Item {
                     TaosText {
                         id: typingLine
                         visible: !root.deleted && !root.showWorking && root.model.state === "streaming"
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        horizontalAlignment: root.own ? Text.AlignRight : Text.AlignLeft
                         text: qsTr("Typing...")
                         color: Look.textTertiary; font.pixelSize: Look.small
                         Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
@@ -284,24 +317,38 @@ Item {
                     TaosText {
                         id: errorLine
                         visible: !root.deleted && root.model.state === "error"
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        horizontalAlignment: root.own ? Text.AlignRight : Text.AlignLeft
                         text: qsTr("The reply stopped with an error."); color: Look.danger; font.pixelSize: Look.small
                         Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
                     }
                     TaosText {
                         id: reactionsLine
                         visible: root.model.reactionsText !== "" && !root.deleted
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        horizontalAlignment: root.own ? Text.AlignRight : Text.AlignLeft
                         text: root.model.reactionsText; font.pixelSize: Look.small; color: Look.textSecondary
                     }
                     TaosText {
                         id: repliesLine
                         visible: root.model.replyCount > 0
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        horizontalAlignment: root.own ? Text.AlignRight : Text.AlignLeft
                         text: qsTr("%n replies", "", root.model.replyCount); font.pixelSize: Look.small; color: Look.textSecondary
                     }
                     RowLayout {
                         id: sendState
                         visible: root.sending || root.failed
+                        width: parent.width
                         spacing: 8
                         TaosText {
+                            objectName: "sendErrorText"
+                            Layout.fillWidth: true
+                            horizontalAlignment: root.own ? Text.AlignRight : Text.AlignLeft
+                            wrapMode: Text.Wrap
                             text: root.sending ? qsTr("Sending...") : qsTr("Not sent. %1").arg(root.model.errorText)
                             color: root.failed ? Look.danger : Look.textTertiary; font.pixelSize: Look.small
                             Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
@@ -318,13 +365,15 @@ Item {
             C.AbstractButton {
                 id: copyBtn
                 objectName: "copyMessage"
+                readonly property real contentTop: root.y + rowContainer.y + y
                 visible: !root.phone && !root.deleted && !root.sending && (root.showBubble || root.deleted)
+                         && (!root.listView || (contentTop >= root.viewTop && contentTop + height <= root.viewBottom))
                 opacity: (hover.hovered || activeFocus) ? 1 : 0
                 enabled: true
                 focusPolicy: Qt.StrongFocus
                 hoverEnabled: true
-                x: root.own ? (rowBody.x - 32) : (rowBody.x + bubble.width + 8)
-                y: rowBody.y + (root.showMetaOwn || root.showMetaOther ? 22 : 0) + 6
+                x: root.own ? (rowBody.x + bubble.x - 32) : (rowBody.x + bubble.x + bubble.width + 8)
+                y: rowBody.y + bubble.y + 6
                 width: 24; height: 24
                 Accessible.role: Accessible.Button; Accessible.name: qsTr("Copy message text")
                 onClicked: root.engine.copyText(root.model.content)
