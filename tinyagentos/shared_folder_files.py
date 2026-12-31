@@ -117,10 +117,20 @@ def _write_all(fd: int, data: bytes) -> None:
         view = view[os.write(fd, view):]
 
 
+def _sync_folder(folder: int) -> None:
+    """So the new name is still there after a power cut. Some drives cannot do this for a folder."""
+    try:
+        os.fsync(folder)
+    except OSError as exc:
+        if exc.errno not in (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EBADF):
+            raise
+
+
 def _place(folder: int, temp: str, name: str, overwrite: bool) -> None:
-    """Give the finished temporary file its name in one step."""
+    """Give the finished temporary file its name in one step. The caller has synced the file and syncs the
+    folder. ``atomic_io`` works with paths; here the open folder is used, so no link can lead elsewhere."""
     if overwrite:
-        os.replace(temp, name, src_dir_fd=folder, dst_dir_fd=folder)
+        os.replace(temp, name, src_dir_fd=folder, dst_dir_fd=folder)  # atomic-io-exempt: open folder, not a path; both synced
         return
     try:
         os.link(temp, name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
@@ -129,7 +139,7 @@ def _place(folder: int, temp: str, name: str, overwrite: bool) -> None:
             raise
         # A drive without hard links: claim the name first, then move onto it.
         os.close(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, dir_fd=folder))
-        os.replace(temp, name, src_dir_fd=folder, dst_dir_fd=folder)
+        os.replace(temp, name, src_dir_fd=folder, dst_dir_fd=folder)  # atomic-io-exempt: open folder, not a path; both synced
 
 
 class _FilePart:
@@ -227,6 +237,7 @@ async def receive_upload(request, root: Path, parts: list[str], *,
             await asyncio.to_thread(_place, folder, temp, name, overwrite)
         except (FileExistsError, IsADirectoryError):
             raise UploadRefused(409, f"'{name}' already exists") from None
+        await asyncio.to_thread(_sync_folder, folder)
         return name, size
     except OSError as exc:
         if exc.errno in (errno.ENOSPC, errno.EDQUOT):

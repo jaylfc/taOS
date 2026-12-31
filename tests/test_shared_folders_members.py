@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import asyncio
 import os
+import stat
 from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
 
+from tinyagentos import shared_folder_files
 from shared_folders_world import (
     BASE, add_agent, add_member, add_person, bearer, jwt_client, names, session, upload,
 )
@@ -206,6 +208,22 @@ async def test_upload_replaces_only_when_asked(w):
     said = await upload(w.alice, "plans", "note.txt", b"second", overwrite="true")
     assert said.status_code == 200
     assert (_root(w) / "note.txt").read_bytes() == b"second"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("overwrite", ["false", "true"])
+async def test_an_upload_syncs_the_file_and_then_its_folder(w, monkeypatch, overwrite):
+    """Without the second one the name can be gone after a power cut."""
+    seen, real = [], os.fsync
+
+    def fsync(fd):
+        seen.append(("folder" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file",
+                     (_root(w) / "kept.txt").exists()))
+        return real(fd)
+
+    monkeypatch.setattr(shared_folder_files.os, "fsync", fsync)
+    assert (await upload(w.alice, "plans", "kept.txt", b"x", overwrite=overwrite)).status_code == 200
+    assert seen[-2:] == [("file", False), ("folder", True)]
 
 
 @pytest.mark.asyncio
