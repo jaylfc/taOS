@@ -8,7 +8,9 @@ Item {
     property bool showHeader: true
     property bool plain: false
     property bool showGroup: true
-    readonly property real headH: showHeader ? Style.space(36) : 0
+    property bool touch: false        // the phone: everything is large enough for a finger
+    readonly property real headH: showHeader ? Style.space(touch ? 56 : 36) : 0
+    function showRow(row) { if (row >= 0) list.positionViewAtIndex(row, ListView.Beginning) }
     function ensureVisible() { if (Launcher.menu.zone === "all") list.positionViewAtIndex(Launcher.menu.index, ListView.Contain) }
     Connections { target: Launcher.menu; function onCursorChanged() { aa.ensureVisible() } }
     Component.onCompleted: Launcher.menu.setColumns("all", 1)
@@ -30,8 +32,8 @@ Item {
                 delegate: Rectangle {
                     required property var modelData
                     readonly property bool on: Launcher.menu.sort === modelData.key
-                    width: lab.implicitWidth + Style.space(16)
-                    height: Style.space(24)
+                    width: Math.max(aa.touch ? Style.space(56) : 0, lab.implicitWidth + Style.space(aa.touch ? 28 : 16))
+                    height: Style.space(aa.touch ? 48 : 24)
                     radius: Style.radius(8)
                     color: on ? Style.raised : "transparent"
                     border.width: on ? Math.max(1, Style.borderWidth) : 0
@@ -83,6 +85,7 @@ Item {
                 appId: dl.appId; name: dl.name; icon: dl.icon; hasIcon: dl.hasIcon; group: aa.showGroup ? dl.group : ""
                 locationLabel: dl.locationLabel; locationKind: dl.locationKind
                 plain: aa.plain
+                minHeight: aa.touch ? Style.space(48) : 0
                 selected: Launcher.menu.zone === "all" && Launcher.menu.index === dl.index
                 onActivated: Launcher.menu.activate("all", dl.index)
                 onContextRequested: Launcher.menu.openContextFor("all", dl.index)

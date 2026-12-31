@@ -55,6 +55,9 @@ private:
 class MenuController : public QObject {
     Q_OBJECT
     Q_PROPERTY(QObject *pinned READ pinnedModel CONSTANT)
+    Q_PROPERTY(QObject *dockPins READ dockPinsModel CONSTANT)              // the phone's dock: the first pinned apps
+    Q_PROPERTY(QObject *gridPins READ gridPinsModel CONSTANT)              // the phone's home page: the pinned apps after those
+    Q_PROPERTY(int dockPlaces READ dockPlaces CONSTANT)
     Q_PROPERTY(QObject *recent READ recentModel CONSTANT)
     Q_PROPERTY(QObject *all READ allModel CONSTANT)
     Q_PROPERTY(QObject *actions READ actionModel CONSTANT)
@@ -93,6 +96,10 @@ public:
     taos::search::AppMenu *appMenu() const { return m_apps.get(); }
 
     QObject *pinnedModel() { return &m_pinned; }
+    QObject *dockPinsModel() { return &m_dockPins; }
+    QObject *gridPinsModel() { return &m_gridPins; }
+    static constexpr int kDockPlaces = 4;
+    int dockPlaces() const { return kDockPlaces; }
     QObject *recentModel() { return &m_recent; }
     QObject *allModel() { return &m_all; }
     QObject *actionModel() { return &m_actionModel; }
@@ -126,14 +133,18 @@ public:
     int allCount() const { return m_all.count(); }
     int recentCount() const { return m_recent.count(); }
     QString currentName() const { return currentApp().name; }
-    bool touch() const { return m_style == QLatin1String("phone"); }
+    bool touch() const { return m_style.startsWith(QLatin1String("phone")); }
     Q_INVOKABLE bool jumpToSection(const QString &title);   // the phone's index rail: first app under a letter or category
+    // The row of a letter in the list by letter; a letter without apps gives the next one that has some, after the
+    // last one the last. -1: the list is not by letter, or empty.
+    Q_INVOKABLE int rowForLetter(const QString &letter) const;
+    Q_INVOKABLE bool hasLetter(const QString &letter) const;
     Q_INVOKABLE bool quickAction(const QString &actionId);     // run one action node by id (the text style's gestures)
     MenuNav &nav() { return m_nav; }
     // the app under the cursor, or an empty one
     taos::search::MenuApp currentApp() const;
 
-    // the layout's shape: "centered" | "anchored" | "ring" | "text" | "phone"
+    // the layout's shape: "centered" | "anchored" | "ring" | "text" | "phone" (home page) | "phone-all" (its list of all apps)
     Q_INVOKABLE void setLayout(const QString &style);
     Q_INVOKABLE void setColumns(const QString &zone, int columns);
     Q_INVOKABLE void setSort(const QString &s);
@@ -180,6 +191,7 @@ signals:
 
 private:
     void reload();
+    void splitPins();
     void syncNav();
     void refreshActions();
     bool performApp(const taos::search::MenuApp &a);
@@ -190,6 +202,7 @@ private:
     std::shared_ptr<taos::search::AppMenu> m_apps;
     std::shared_ptr<taos::search::ActionMenu> m_actionsEngine;
     AppListModel m_pinned, m_recent, m_all;
+    AppListModel m_dockPins, m_gridPins;   // m_pinned in two parts, always in step with it
     ActionListModel m_actionModel, m_powerModel;
     MenuNav m_nav;
     Perform m_perform;

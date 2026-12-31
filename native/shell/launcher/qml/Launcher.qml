@@ -11,9 +11,9 @@ FocusScope {
     property real progress: 0
     property bool ctrlHeld: false
     // The style (layout.launcher) is a renderer of the one shared menu: centered, anchored (needs the taskbar), ring or text.
-    // A narrow screen is a phone: the whole screen, whatever the theme says. `--style` forces one (a phone home screen).
-    // The home screen in the mobile profile stays in the phone style even when the output is turned on its side.
-    readonly property bool phone: Launcher.styleOverride === "phone" || (Launcher.styleOverride === "" && (width < 640 || (Launcher.home && Launcher.mobileProfile)))
+    // The phone session (its profile) and a narrow screen: the phone style, the whole screen, whatever the theme says and
+    // however the phone is turned. `--style` forces one (a phone home screen).
+    readonly property bool phone: Launcher.styleOverride === "phone" || (Launcher.styleOverride === "" && (Launcher.mobileProfile || width < 640))
     readonly property string styleName: phone ? "phone"
         : Launcher.styleOverride !== "" ? Launcher.styleOverride
         : Style.launcherPlace === "anchored" ? (Style.dockMode === "taskbar" ? "anchored" : "centered") : Style.launcherPlace
@@ -21,14 +21,20 @@ FocusScope {
     readonly property bool compact: styleName === "anchored"
     readonly property bool fullScreen: styleName === "phone" || styleName === "text"
     readonly property bool menuOn: Launcher.menuMode && Launcher.menuVisible
+    // The phone's home screen: the search field and the page stand on glass over the wallpaper. Lists get a solid ground.
+    readonly property bool homePage: phone && Launcher.home && Launcher.menuMode
+    readonly property bool overWallpaper: homePage && menuOn && !Launcher.actionsMode && !(menuLoader.item && menuLoader.item.allOpen)
+    readonly property real inset: homePage ? Style.space(12) : 0
+    readonly property real bodyY: homePage ? inset + searchH + Style.space(8) : searchH + 1
     readonly property real tbH: Style.taskbarHeight
     readonly property real panelW: fullScreen ? width : compact ? Math.min(menuOn ? 680 : 380, width - 8) : ring ? Math.min(Math.max(menuOn ? 600 : 520, width * 0.4), width - 32) : Math.min(menuOn ? 920 : 720, width - 32)
-    readonly property real searchH: fullScreen ? 64 : compact ? 52 : ring ? 56 : 68
+    readonly property real searchH: homePage ? Style.space(48) : fullScreen ? 64 : compact ? 52 : ring ? 56 : 68
     readonly property real compactH: Math.min(520, height - tbH - 16)
     readonly property real menuH: fullScreen ? height : compact ? Math.min(600, height - tbH - 16) : ring ? Math.min(580, height - 48) : Math.min(700, height - 64)
     readonly property real maxListH: ring ? Math.max(104, height * 0.19) : Math.max(160, Math.min(440, height * 0.5))
     readonly property real listH: Math.min(maxListH, list.contentHeight)
-    readonly property real bodyH: menuOn ? Math.max(0, menuH - searchH - 1 - noticeH)
+    readonly property real bodyH: homePage ? Math.max(0, height - bodyY - noticeH)
+                                  : menuOn ? Math.max(0, menuH - searchH - 1 - noticeH)
                                   : fullScreen ? Math.max(0, height - searchH - 1 - noticeH)
                                   : compact ? Math.max(0, compactH - searchH - 1 - noticeH) : Launcher.actionsOpen ? actions.implicitHeight
                                   : (Launcher.count > 0 ? listH + 8 : (noResults.visible ? 76 : 0))
@@ -72,6 +78,7 @@ FocusScope {
     // a slight dim over the desktop; a click on it closes the launcher
     Rectangle {
         anchors.fill: parent
+        visible: !root.homePage
         color: Style.scrim
         opacity: root.progress * 0.5
     }
@@ -98,19 +105,31 @@ FocusScope {
             NumberAnimation { duration: 230; easing.type: Easing.OutQuint }
         }
 
-        Glass { anchors.fill: parent; frame: !root.fullScreen; radius: root.fullScreen ? 0 : Math.round((22) * Style.radiusScale); kind: root.fullScreen ? "solid" : Style.dockSurface }
+        Glass { visible: !root.overWallpaper; anchors.fill: parent; frame: !root.fullScreen; radius: root.fullScreen ? 0 : Math.round((22) * Style.radiusScale); kind: root.fullScreen ? "solid" : Style.dockSurface }
         MouseArea { anchors.fill: parent; Accessible.ignored: true }   // clicks on the panel do not reach the backdrop
 
         // ------------------------------------------------ search field
         Item {
             id: bar
-            width: parent.width
+            x: root.inset
+            y: root.inset
+            width: parent.width - 2 * root.inset
             height: root.searchH
+
+            Loader {   // the phone's home screen: the field is glass of its own, and all of it takes the tap
+                anchors.fill: parent
+                active: root.homePage
+                sourceComponent: Glass {
+                    radius: height / 2
+                    kind: "translucent"
+                    MouseArea { anchors.fill: parent; onClicked: input.forceActiveFocus(); Accessible.ignored: true }
+                }
+            }
 
             // a magnifier drawn from two shapes so it follows the text colour
             Item {
                 id: glass
-                x: 24
+                x: root.homePage ? 16 : 24
                 anchors.verticalCenter: parent.verticalCenter
                 width: 22; height: 22
                 Accessible.ignored: true
@@ -145,13 +164,13 @@ FocusScope {
                 anchors.right: escHint.left
                 anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
-                height: root.compact ? 28 : 34
+                height: root.homePage ? bar.height : root.compact ? 28 : 34
                 verticalAlignment: TextInput.AlignVCenter
                 color: Style.text
                 selectionColor: Style.selection
                 selectedTextColor: Style.text
                 font.family: root.ring ? Style.fontDataStack : Style.fontStack
-                font.pixelSize: root.ring ? 15 : root.compact ? 17 : 24
+                font.pixelSize: root.ring ? 15 : root.compact || root.homePage ? 17 : 24
                 font.weight: Font.Normal
                 clip: true
                 focus: !Launcher.home
@@ -167,7 +186,7 @@ FocusScope {
                     anchors.fill: parent
                     verticalAlignment: Text.AlignVCenter
                     text: qsTr("Search or ask taOS")
-                    color: Style.textTertiary
+                    color: root.homePage ? Style.text : Style.textTertiary   // on a wallpaper only the full tone is sure to be readable
                     font: input.font
                     Accessible.ignored: true
                 }
@@ -265,6 +284,7 @@ FocusScope {
 
         Rectangle {
             id: rule
+            visible: !root.homePage
             y: root.searchH
             width: parent.width
             height: 1
@@ -276,7 +296,7 @@ FocusScope {
         // ------------------------------------------------ results
         Item {
             id: body
-            y: root.searchH + 1
+            y: root.bodyY
             width: parent.width
             height: root.bodyH
             clip: true
@@ -397,6 +417,7 @@ FocusScope {
             height: root.noticeH
             visible: root.noticeH > 0
             clip: true
+            Rectangle { anchors.fill: parent; visible: root.overWallpaper; color: Style.ground }
             Rectangle { width: parent.width; height: 1; color: Style.hairline }
             Text {
                 anchors.centerIn: parent

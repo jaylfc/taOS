@@ -467,8 +467,19 @@ portal_starts_again_once_the_display_is_known() {
     clean
 }
 
+# The home page lies over the wallpaper: the real supervisor must start it with the phone's own list of parts.
+phone_runs_wallpaper() {
+    setup
+    stub "$D/bin/taos-kwin-wallpaper" 'echo "WALLPAPER" >>"'$D'/events.log"'
+    PATH="$D/bin:$PATH" XDG_RUNTIME_DIR="$D/run" TAOS_SHELL_ENV_FILE="$KWIN_DIR/profiles/mobile/shell.env" \
+        sh "$KWIN_DIR/../shell/taos-shell-session" start >"$D/out.log" 2>&1
+    wait_for '^WALLPAPER' || return 1
+    PATH="$D/bin:$PATH" XDG_RUNTIME_DIR="$D/run" sh "$KWIN_DIR/../shell/taos-shell-session" stop >/dev/null 2>&1
+    clean
+}
+
 # All of them, or only those named on the command line.
-[ $# -gt 0 ] || set -- phone_starts_locked_with_its_own_defaults phone_leaves_config_and_display_alone guard_runs_before_the_shell \
+[ $# -gt 0 ] || set -- phone_starts_locked_with_its_own_defaults phone_leaves_config_and_display_alone phone_runs_wallpaper guard_runs_before_the_shell \
     no_guard_means_no_session guard_lost_later_ends_the_session healthy_guard_keeps_the_session two_bad_checks_are_forgiven \
     panel_that_stays_lit_ends_the_session panel_nobody_can_read_ends_the_session guard_that_stands_still_ends_the_session \
     guard_without_health_ends_the_session guard_that_keeps_restarting_ends_the_session old_guard_restarts_are_forgotten \
