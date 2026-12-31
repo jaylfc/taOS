@@ -5,6 +5,7 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
+#include <QProcess>
 #include <QQuickView>
 #include <QDBusConnection>
 #include <QSocketNotifier>
@@ -36,6 +37,7 @@
 #include "pluginfaces.h"
 #include "dialoghost.h"
 #include "focuskey.h"
+#include "applaunch.h"
 #include "glassregion.h"
 #include "lockwatch.h"
 #include "pairingcontroller.h"
@@ -44,6 +46,11 @@
 #include "menuhost.h"
 #include "nmclient.h"
 #include "network.h"
+#include "phoneshade.h"
+#include "quickhost.h"
+#include "quickswitch.h"
+#include "quicktools.h"
+#include "registerquicksettings.h"
 #include "theme.h"
 #include "thememanager.h"
 #include "workspaces.h"
@@ -252,7 +259,29 @@ int main(int argc, char **argv) {
     o.appMenuUrl = QStringLiteral("qrc:/taos/bar/qml/AppMenuPopup.qml");
     o.host = &menuHost;
     o.dockPresence = &dockPresence;
+    // What the phone's pull-down panel switches; before mgr, whose QML reads it.
+    std::unique_ptr<QuickTools> quickTools;
+    std::unique_ptr<QuickHost> quickHost;
+    std::unique_ptr<AutoRotation> rotation;
+    std::unique_ptr<NightLight> nightLight;
     BarManager mgr(o);
+    if (GlassRegion::isPhoneProfile()) {
+        quickTools = std::make_unique<QuickTools>(QDBusConnection::sessionBus());
+        quickHost = std::make_unique<QuickHost>();
+        quickHost->setCloseMenu([&mgr] { for (QQuickView *v : mgr.bars()) if (PhoneShade *s = mgr.shadeOf(v)) s->close(); });
+        quickHost->setRunCommand([](const QString &program, const QStringList &args) {
+            QProcess p;
+            p.setProgram(program);
+            p.setArguments(args);
+            p.setProcessEnvironment(taos::cleanAppEnvironment(QProcessEnvironment::systemEnvironment()));
+            if (!p.startDetached()) fprintf(stderr, "taos-bar: %s did not start\n", qPrintable(program));
+        });
+        rotation = std::make_unique<AutoRotation>();
+        nightLight = std::make_unique<NightLight>();
+        registerQuickSettings(mgr.engine(), &theme, &themes, &network, &nm, &bluez, &audio, &battery,
+                              &display, &plugins, &brightness, quickTools.get(), &toastSettings, &menuHost,
+                              quickHost.get(), rotation.get(), nightLight.get());
+    }
 
     fprintf(stderr, "taos-bar %s outputs=%s theme=%s/%s source=%s height=%d reduce-motion=%d\n", TAOS_BAR_VERSION,
             qPrintable(mgr.describeOutputs()), qPrintable(theme.id()), qPrintable(theme.variant()),

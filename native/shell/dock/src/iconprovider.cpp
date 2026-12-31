@@ -92,38 +92,24 @@ QPixmap DockIconProvider::requestPixmap(const QString &rawId, QSize *size, const
         return pm;
     }
 
-    if (isBundledTaosIcon(id)) {
-        QPixmap pm = ic.pixmap(want);
-        if (pm.isNull()) { pm = QPixmap(1, 1); pm.fill(Qt::transparent); }
-        if (size) *size = pm.size();
-        return pm;
+    // Survival's own logo goes on the taOS tile, centred at 64%. Any other maker's icon stays as it is: no tile, its own
+    // shape and proportions, transparent around it.
+    const bool onTile = id == QLatin1String("my.taos.survival");
+    const QIcon tile = onTile ? lookupTile(dark) : QIcon();
+    const double part = tile.isNull() ? 1.0 : 0.64;
+    const QSize room(std::max(1, int(std::lround(want.width() * part))), std::max(1, int(std::lround(want.height() * part))));
+    QPixmap out(want);
+    out.fill(Qt::transparent);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    if (!tile.isNull()) p.drawPixmap(QRect(QPoint(0, 0), want), tile.pixmap(want));
+    const QPixmap logo = ic.pixmap(room);
+    if (!logo.isNull()) {
+        const QSize scaled = logo.size().scaled(room, Qt::KeepAspectRatio);
+        p.drawPixmap(QRect(QPoint((want.width() - scaled.width()) / 2, (want.height() - scaled.height()) / 2), scaled), logo);
     }
-
-    // Third-party app (or my.taos.survival): composite its own logo centred at 64% on taos-app-tile.
-    const QIcon tile = lookupTile(dark);
-    if (!tile.isNull()) {
-        QPixmap out(want);
-        out.fill(Qt::transparent);
-        QPainter p(&out);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        const QPixmap tilePm = tile.pixmap(want);
-        p.drawPixmap(QRect(QPoint(0, 0), want), tilePm);
-        const QSize logoWant(std::max(1, int(std::lround(want.width() * 0.64))),
-                             std::max(1, int(std::lround(want.height() * 0.64))));
-        const QPixmap logoPm = ic.pixmap(logoWant);
-        if (!logoPm.isNull()) {
-            const QSize scaled = logoPm.size().scaled(logoWant, Qt::KeepAspectRatio);
-            const QPoint at((want.width() - scaled.width()) / 2, (want.height() - scaled.height()) / 2);
-            p.drawPixmap(QRect(at, scaled), logoPm);
-        }
-        p.end();
-        if (size) *size = out.size();
-        return out;
-    }
-
-    QPixmap pm = ic.pixmap(want);
-    if (pm.isNull()) { pm = QPixmap(1, 1); pm.fill(Qt::transparent); }
-    if (size) *size = pm.size();
-    return pm;
+    p.end();
+    if (size) *size = out.size();
+    return out;
 }

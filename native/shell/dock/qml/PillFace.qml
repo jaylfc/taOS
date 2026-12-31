@@ -70,9 +70,13 @@ Item {
 
     // What the resting pill says, for the dock slot that holds the keyboard and screen reader focus.
     readonly property string spokenRest: hasPill && kind === "rest" ? Pill.restText : ""
+    // The press goes where the words point: Decisions (also when it could not be asked), or Notifications when nothing
+    // waits. A timer is started from the pill's menu, and stands in the open card beside the music.
+    readonly property bool nothingWaits: hasPill && Pill.waiting === 0
     function openRest() {
-        if (hasPill && Pill.decisionsWaiting) Dock.openDecisionsApp()
-        else openCard()
+        if (!hasPill || locked) return
+        if (nothingWaits) Dock.openNotificationsApp()
+        else Dock.openDecisionsApp()
     }
     function activatePrimary() {
         if (!hasPill) return

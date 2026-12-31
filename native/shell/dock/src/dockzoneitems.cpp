@@ -99,6 +99,15 @@ QVector<DockMenuRow> menu(const DockItem &it) {
         sep.kind = DockMenuRow::Separator;
         rows << sep;
     }
+    if (it.itemId == QLatin1String("pill")) {
+        DockMenuRow timer;
+        timer.id = QStringLiteral("pill-timer");
+        timer.text = QObject::tr("Start a timer");
+        rows << timer;
+        DockMenuRow sep;
+        sep.kind = DockMenuRow::Separator;
+        rows << sep;
+    }
     DockMenuRow remove;
     remove.id = it.zone == QLatin1String("metrics") ? (QStringLiteral("metric-hide:") + it.itemId) : QStringLiteral("zone-remove");
     remove.text = it.zone == QLatin1String("metrics") ? QObject::tr("Hide from Dock") : QObject::tr("Remove from Dock");

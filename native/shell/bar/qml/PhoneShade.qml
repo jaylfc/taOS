@@ -9,6 +9,8 @@ Item {
     required property var shade
     required property int barHeight
     property Component content: null        // what the panel shows
+    readonly property bool scrolls: inside.item !== null && inside.item.scrolls === true  // its list takes the finger
+    readonly property bool held: inside.item !== null && inside.item.held === true        // a slider does
     property real shown: 0                  // 0 closed, 1 first step, 2 full: where the panel is drawn now
     readonly property real panelHeight: shown <= 1
         ? shown * shade.stepHeight
@@ -80,7 +82,11 @@ Item {
             anchors.margins: 16
             anchors.bottomMargin: 24
             clip: true
-            Loader { anchors.fill: parent; sourceComponent: root.content }
+            Loader {
+                id: inside
+                anchors.fill: parent
+                sourceComponent: root.content
+            }
         }
         Rectangle {
             objectName: "shadeHandle"

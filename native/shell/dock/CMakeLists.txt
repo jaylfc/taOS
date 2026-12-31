@@ -270,6 +270,108 @@ add_test(NAME test_quicksettings_standalone COMMAND test_quicksettings_standalon
 set_tests_properties(test_quicksettings_standalone PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C.UTF-8" TIMEOUT 120)
 
+qt_add_executable(test_quickswitch ../quicksettings/tests/test_quickswitch.cpp ../quicksettings/tests/fakekwin.h)
+target_link_libraries(test_quickswitch PRIVATE taosquicksettings_core Qt6::Test)
+add_test(NAME test_quickswitch COMMAND test_quickswitch)
+
+# Phone pull-down panel content (QsPhonePanel): real QML with fake engines.
+qt_add_executable(test_phone_panel ../quicksettings/tests/test_phone_panel.cpp tests/fakescreensaver.h ../bar/src/menuhost.cpp ../bar/src/menuhost.h ../bar/tests/fakeaudio.h)
+taos_add_quicksettings_qml(test_phone_panel)
+qt_add_resources(test_phone_panel test_phone_panel_bar_resources
+    PREFIX /taos/bar
+    BASE ${CMAKE_CURRENT_SOURCE_DIR}/../bar
+    FILES
+        ../bar/qml/PhoneBar.qml
+        ../bar/qml/PhoneShade.qml
+        ../bar/qml/Bar.qml
+        ../bar/qml/StatusArea.qml
+        ../bar/qml/Surface.qml
+        ../bar/qml/TickMeter.qml
+        ../bar/qml/Scanlines.qml
+        ../bar/qml/StripBar.qml
+        ../bar/qml/Tray.qml
+        ../bar/qml/BarItem.qml
+        ../bar/qml/BarMenus.qml
+        ../bar/qml/AppMenuList.qml
+        ../bar/qml/AppMenuPopup.qml
+        ../bar/qml/LauncherGlyph.qml
+        ../bar/qml/SystemMenu.qml
+        ../bar/qml/SystemConfirmCard.qml
+        ../bar/qml/SystemForceQuit.qml
+        ../bar/qml/NetworkIcon.qml
+        ../bar/qml/VolumeIcon.qml
+        ../bar/qml/BatteryIcon.qml
+        ../bar/qml/NetMenu.qml
+        ../bar/qml/NetMenuBody.qml
+        ../bar/qml/PanelHeader.qml
+        ../bar/qml/PanelSlider.qml
+        ../bar/qml/ScrollPanel.qml
+        ../bar/qml/SectionLabel.qml
+        ../bar/qml/PanelNote.qml
+        ../bar/qml/Choice.qml
+        ../bar/qml/WifiNetworks.qml
+        ../bar/qml/EthernetPorts.qml
+        ../bar/qml/BluetoothDevices.qml
+        ../bar/qml/AudioChoiceRow.qml
+        ../bar/qml/BtAudioDevice.qml
+        ../bar/qml/AudioProfiles.qml
+        ../bar/qml/AudioInput.qml
+        ../bar/qml/AudioPairing.qml
+        ../bar/qml/DisplayTrial.qml
+        ../bar/qml/DisplayOutput.qml
+        ../bar/qml/MenuPanel.qml
+        ../bar/qml/MenuRow.qml
+        ../bar/qml/MenuSwitch.qml
+        ../bar/qml/PillField.qml
+        ../bar/qml/Spinner.qml
+        ../bar/qml/SignalGlyph.qml
+        ../bar/qml/LockGlyph.qml
+        ../bar/qml/CheckGlyph.qml
+        ../bar/qml/BluetoothGlyph.qml
+        ../bar/qml/AudioMenu.qml
+        ../bar/qml/AudioMenuBody.qml
+        ../bar/qml/DisplayMenu.qml
+        ../bar/qml/DisplayMenuBody.qml
+        ../bar/qml/MonitorGlyph.qml
+        ../bar/qml/DesktopViewGlyph.qml
+        ../bar/qml/ChoiceChip.qml
+        ../bar/qml/SwatchChip.qml
+        ../bar/qml/AppearanceSection.qml
+        ../bar/qml/MenuFrame.qml
+        ../bar/qml/LevelSlider.qml
+        ../bar/qml/ThickSlider.qml
+        ../bar/qml/LevelMeter.qml
+        ../bar/qml/DeviceGlyph.qml
+        ../bar/qml/BtRequestCard.qml
+        ../bar/qml/MenuSegmented.qml
+        ../bar/qml/PillButton.qml
+        ../bar/qml/ErrorNote.qml
+        ../bar/qml/Disclosure.qml
+        ../bar/qml/SwitchRow.qml
+        ../bar/qml/BudBattery.qml
+        ../bar/qml/PluginSection.qml
+        ../bar/qml/PluginStatus.qml
+        ../bar/qml/PluginBattery.qml
+        ../bar/qml/PluginSegmented.qml
+        ../bar/qml/PluginToggle.qml
+        ../bar/qml/PluginRename.qml
+        ../bar/qml/PluginButton.qml
+        ../bar/qml/MuteButton.qml
+        ../bar/qml/Osd.qml
+        ../bar/qml/VolumeWheel.qml)
+target_link_libraries(test_phone_panel PRIVATE
+    taosquicksettings_core taosbar_core taospilld_core taostoasts_core taosplugins_core
+    LayerShellQt::Interface Qt6::Test Qt6::Quick Qt6::Qml Qt6::DBus)
+target_include_directories(test_phone_panel PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../bar/tests
+    ${CMAKE_CURRENT_SOURCE_DIR}/../bar/src)
+target_compile_definitions(test_phone_panel PRIVATE
+    TAOS_BAR_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../bar/qml"
+    TAOS_DBUS_DAEMON="dbus-daemon")
+add_test(NAME test_phone_panel COMMAND test_phone_panel)
+set_tests_properties(test_phone_panel PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C.UTF-8" TIMEOUT 120)
+
 qt_add_executable(test_dockpill tests/test_dockpill.cpp src/dockmanager.cpp src/dockoverlay.cpp src/dockmanager.h src/dockcard.cpp src/dockcard.h ../bar/src/barmanager.cpp ../bar/src/barmanager.h ../bar/src/menuhost.cpp ../bar/src/menuhost.h ../toasts/src/toastmanager.cpp ../toasts/src/toastmanager.h)
 qt_add_resources(test_dockpill dockpill_dock_resources
     PREFIX /taos/dock

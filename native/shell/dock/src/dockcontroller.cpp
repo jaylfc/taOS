@@ -382,6 +382,8 @@ void DockController::invokeRow(const DockMenuRow &r, int row) {
         a.type = DockAction::CloseAll;
         a.key = it->key;
         perform(a);
+    } else if (r.id == QLatin1String("pill-timer")) {
+        if (m_openPillCard) m_openPillCard();
     } else if (r.id == QLatin1String("settings")) {
         openSettings();
     }

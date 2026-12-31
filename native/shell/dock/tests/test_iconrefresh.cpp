@@ -197,7 +197,7 @@ private slots:
                     QVERIFY2(QFileInfo::exists(setsDir + QLatin1Char('/') + s + QLatin1Char('/') + v + QLatin1Char('/') + icon + QStringLiteral(".svg")),
                              qPrintable(s + QLatin1Char('/') + v + QLatin1Char('/') + icon));
         }
-        // Third-party app gets taos-app-tile + its own logo centred at 64%; missing icon gets taos-app-fallback.
+        // Another maker's icon is drawn as it is; a missing icon gets taos-app-fallback.
         const QStringList prevPaths = QIcon::themeSearchPaths();
         QIcon::setThemeSearchPaths({QStringLiteral(TAOS_DOCK_ICONS), data() + QStringLiteral("/icons")});
         DockIconProvider provider(theme);
@@ -207,10 +207,21 @@ private slots:
         QVERIFY(missing.toImage().pixelColor(32, 32).alpha() > 0);   // taos-app-fallback drawn, never blank
         const QPixmap third = provider.requestPixmap(QStringLiteral("taos-second?v=dark"), &sz, QSize(64, 64));
         QCOMPARE(third.size(), QSize(64, 64));
-        // Centre is the third-party logo (blue from earlier test), outer tile edge is the dark tile (not blue).
-        const QImage ti = third.toImage();
-        QVERIFY(is(ti.pixelColor(32, 32), Qt::blue));
-        QVERIFY(ti.pixelColor(6, 32).alpha() > 200 && !is(ti.pixelColor(6, 32), Qt::blue));
+        // The blue icon of the earlier test reaches its own edge: no tile around it, in either variant.
+        for (const char *v : {"dark", "light"}) {
+            const QImage ti = provider.requestPixmap(QStringLiteral("taos-second?v=") + QLatin1String(v), &sz, QSize(64, 64)).toImage();
+            QVERIFY(is(ti.pixelColor(32, 32), Qt::blue));
+            QVERIFY(is(ti.pixelColor(6, 32), Qt::blue));
+        }
+        // An icon that is not square keeps its proportions, and what it leaves free stays transparent.
+        QImage wide(64, 32, QImage::Format_ARGB32);
+        wide.fill(Qt::green);
+        const QString wideFile = data() + QStringLiteral("/wide.png");
+        QVERIFY(wide.save(wideFile));
+        const QImage wi = provider.requestPixmap(wideFile + QStringLiteral("?v=dark"), &sz, QSize(64, 64)).toImage();
+        QVERIFY(is(wi.pixelColor(2, 32), Qt::green));
+        QCOMPARE(wi.pixelColor(32, 4).alpha(), 0);
+        QCOMPARE(wi.pixelColor(32, 60).alpha(), 0);
         // 16871 (3): dark vs light loads from taos-sets/waves/<dark|light>/ (taos-app-tile differs between dark & light).
         const QImage darkTile = provider.requestPixmap(QStringLiteral("taos-app-tile?v=dark"), &sz, QSize(64, 64)).toImage();
         const QImage lightTile = provider.requestPixmap(QStringLiteral("taos-app-tile?v=light"), &sz, QSize(64, 64)).toImage();

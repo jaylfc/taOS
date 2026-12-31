@@ -127,6 +127,33 @@ private slots:
         QVERIFY(60 < shade->stepHeight() / 4);
         QCOMPARE(shade->level(), 1);
     }
+    // Fast to the very end: the panel goes as far as the finger went, not one step from where it began.
+    void aFastLongPullGoesAllTheWay_data() {
+        QTest::addColumn<int>("from");      // the level it begins at
+        QTest::addColumn<double>("to");     // how far the finger takes it
+        QTest::addColumn<int>("back");      // px the finger flicks back at the end
+        QTest::addColumn<int>("level");
+        QTest::newRow("closed, to the foot") << 0 << 1.95 << 0 << 2;
+        QTest::newRow("closed, a little past the first step") << 0 << 1.1 << 0 << 1;
+        QTest::newRow("full, to the bar") << 2 << 0.05 << 0 << 0;
+        QTest::newRow("full, a little up") << 2 << 1.8 << 0 << 1;
+        QTest::newRow("closed, far down and thrown back up") << 0 << 1.9 << 90 << 0;
+    }
+    void aFastLongPullGoesAllTheWay() {
+        QFETCH(int, from);
+        QFETCH(double, to);
+        QFETCH(int, back);
+        QFETCH(int, level);
+        const auto at = [this](double p) { return p <= 1 ? p * shade->stepHeight() : shade->stepHeight() + (p - 1) * (shade->fullHeight() - shade->stepHeight()); };
+        if (from) { shade->openTo(from); QTRY_COMPARE(edge(), Bar + at(from)); }
+        const int way = qRound(at(to) - at(from));
+        const QPoint start(270, from ? 1150 : 40);
+        press(start);
+        drag(start, {0, way}, 6, 8);
+        if (back) drag(start + QPoint(0, way), {0, -back}, 4, 8);
+        release(start + QPoint(0, way - back));
+        QCOMPARE(shade->level(), level);
+    }
     void aFastFingerThatRestsFirstDidNotFlick() {
         press({270, 40});
         drag({270, 40}, {0, 60}, 4, 8);

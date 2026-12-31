@@ -79,15 +79,15 @@ void PhoneShade::end(qreal velocityY) {
     m_touching = false;
     if (!m_following) return;
     m_following = false;
-    int target = m_level;
-    if (std::abs(velocityY) > kFlick) {
-        target += velocityY > 0 ? 1 : -1;
-    } else {
-        const qreal way = std::abs(m_progress - m_level);
-        const int steps = int(way) + (way - int(way) >= kOpenShare ? 1 : 0);
-        target += m_progress > m_level ? steps : -steps;
-    }
-    m_level = qBound(0, target, 2);
+    const bool down = m_progress > m_level;
+    const qreal way = std::abs(m_progress - m_level);
+    int steps = int(way) + (way - int(way) >= kOpenShare ? 1 : 0);
+    // A flick goes one step at least, and never less far than the finger has already pulled. Against the pull it goes back.
+    const bool flick = std::abs(velocityY) > kFlick;
+    const bool onward = way == 0 || (velocityY > 0) == down;
+    if (flick) steps = onward ? qMax(1, steps) : 1;
+    const bool open = flick ? velocityY > 0 : down;
+    m_level = qBound(0, m_level + (open ? steps : -steps), 2);
     m_progress = m_level;
     emit changed();
 }

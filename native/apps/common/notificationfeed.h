@@ -144,7 +144,7 @@ public:
     Q_INVOKABLE QVariantMap targetFor(qint64 id) const;
     /// The same answer for a notification that is not in the list (a history entry).
     Q_INVOKABLE QVariantMap targetOf(const QString &source, const QVariantMap &data) const;
-    /// A request for the shell to open `appId` (logged; the shell handles `openAppRequested`).
+    /// Starts `appId` at the place in `props`; `openAppRequested` says that it was started.
     Q_INVOKABLE void requestOpen(const QString &appId, const QVariantMap &props = {});
     Q_INVOKABLE QVariantMap rowById(qint64 id) const;
 
