@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 
 from tinyagentos.registry_token_check import names_another_agent
 from tinyagentos.routes.decisions import SERVER_RAISED_KEY
+from tinyagentos.tools.shared_folder_tools import execute_shared_folder_attach, execute_shared_folder_detach
 
 logger = logging.getLogger(__name__)
 
@@ -556,6 +557,8 @@ SKILL_IMPLEMENTATIONS = {
     "list_add": _skill_list_add,
     "list_change": _skill_list_change,
     "list_order": _skill_list_order,
+    "shared_folder_attach": execute_shared_folder_attach,
+    "shared_folder_detach": execute_shared_folder_detach,
 }
 
 

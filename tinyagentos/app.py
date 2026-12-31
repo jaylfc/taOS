@@ -137,6 +137,7 @@ from tinyagentos.scheduler.discovery import build_scheduler as build_resource_sc
 from tinyagentos.scheduler.gpu_arbiter import GpuArbiter
 from tinyagentos.secrets import SecretsStore
 from tinyagentos.shared_folders import SharedFolderManager
+from tinyagentos.shared_folder_containers import build_share_containers
 from tinyagentos.skills import SkillStore
 from tinyagentos.store_submissions import StoreSubmissionStore
 from tinyagentos.streaming import StreamingSessionStore
@@ -1073,6 +1074,20 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         from tinyagentos.agent_restore_kept import finish_interrupted_restores
         _create_supervised_task(
             finish_interrupted_restores(app.state, config), app.state._background_tasks
+        )
+
+        # A shared folder's disk devices follow the members after a restart of
+        # the controller (card 4). Beside the start, so it never holds up the
+        # start; a container that is off is brought in line too (amendment 6).
+        _create_supervised_task(
+            app.state.share_containers.reconcile_all(), app.state._background_tasks
+        )
+
+        # Review 2, defect 2: a failed detach is tried again (5s, 30s, 2min,
+        # then every 10min) until incus says the device is gone; the task ends
+        # at shutdown, and after a restart reconcile_all redoes the work.
+        _create_supervised_task(
+            app.state.share_containers.retry_loop(), app.state._background_tasks
         )
 
         # Report (do NOT auto-clean) taOS containers with no backing agent
@@ -2427,6 +2442,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     app.state.capability_map = capability_map_store
     app.state.council_roles = council_role_registry
     app.state.council_members = council_member_store
+    # A shared folder appears inside a container taOS made (N2). Built after
+    # every store it reads is on the state; the engine holds the incus seam and
+    # is started non-blocking at startup by shared_folder_reconcile.
+    app.state.share_containers = build_share_containers(shared_folders, app.state)
 
     # Detect and set container runtime (eager, so tests work without lifespan)
     try:

@@ -5,6 +5,7 @@ import time
 
 from tinyagentos.base_store import BaseStore
 from tinyagentos.skills_lists import LIST_TOOL_DEFAULTS
+from tinyagentos.skills_shared_folders import SHARED_FOLDER_TOOL_DEFAULTS
 
 
 class SkillStore(BaseStore):
@@ -690,10 +691,9 @@ class SkillStore(BaseStore):
                 "install_method": "builtin",
                 "install_target": "tinyagentos.tools.notes_tools",
             },
-
         ]
 
-        for skill in [*defaults, *LIST_TOOL_DEFAULTS]:
+        for skill in [*defaults, *LIST_TOOL_DEFAULTS, *SHARED_FOLDER_TOOL_DEFAULTS]:
             await self._db.execute(
                 """INSERT OR IGNORE INTO skills (id, name, category, description, tool_schema, frameworks,
                    requires_services, install_method, install_target, installed, created_at)

@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS folder_members (
     subfolder TEXT NOT NULL DEFAULT '',
     is_owner INTEGER NOT NULL DEFAULT 0,
     deployed INTEGER NOT NULL DEFAULT 0,
+    detached INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (folder_id, member_type, member_id),
     FOREIGN KEY (folder_id) REFERENCES shared_folders(id) ON DELETE CASCADE
 );
@@ -65,6 +66,15 @@ class SharedFolderManager(FolderMembers, BaseStore):
     async def _post_init(self):
         await self._db.execute("PRAGMA foreign_keys = ON")
         await self._db.commit()
+        # review 2, defect 7: a members table from before the detach record.
+        # The guarded ALTER lives here as well as in shared_folder_upgrade so
+        # the column-migration guard sees it in this file's _post_init; both
+        # are idempotent (PRAGMA check), so whichever runs first wins.
+        async with self._db.execute("PRAGMA table_info(folder_members)") as cursor:
+            columns = {row[1] for row in await cursor.fetchall()}
+        if "detached" not in columns:
+            await self._db.execute(
+                "ALTER TABLE folder_members ADD COLUMN detached INTEGER NOT NULL DEFAULT 0")
         await upgrade_schema(self._db, self._safe_label)
         self.storage_dir.mkdir(parents=True, exist_ok=True)
         for folder in await self._rows("binned_at IS NULL"):

@@ -80,6 +80,16 @@ def register(subparsers) -> None:
     wp.add_argument("username", help="User name of the owner")
     wp.set_defaults(func=_set_owner)
 
+    ap2 = verbs.add_parser("attach", help="Show a shared folder inside a container taOS made")
+    ap2.add_argument("folder_id", help="Folder id")
+    ap2.add_argument("agent", help="The agent whose container gets the folder")
+    ap2.set_defaults(func=_attach)
+
+    ap3 = verbs.add_parser("detach", help="Take a shared folder out of a container taOS made")
+    ap3.add_argument("folder_id", help="Folder id")
+    ap3.add_argument("agent", help="The agent whose container had the folder")
+    ap3.set_defaults(func=_detach)
+
 
 def _folder(ref: str, *rest: str) -> str:
     return "/".join([_BASE, quote(ref, safe=""), *rest])
@@ -167,3 +177,12 @@ def _revoke(args, client):
 
 def _set_owner(args, client):
     return client.put(_folder(args.folder_id, "owner"), body={"username": args.username})
+
+
+def _attach(args, client):
+    return client.post(_folder(args.folder_id, "containers"),
+                       body={"agent": args.agent})
+
+
+def _detach(args, client):
+    return client.delete(_folder(args.folder_id, "containers", quote(args.agent, safe="")))

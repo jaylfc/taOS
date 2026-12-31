@@ -2098,6 +2098,27 @@ shows it as `unavailable`.
 
 Routes, rules and `taosctl` verbs: [`docs/agent-manual/repo/27-shared-folders.md`](agent-manual/repo/27-shared-folders.md).
 
+### A shared folder inside a container (`/api/shared-folders/{id}/containers`)
+
+A folder can be attached into an agent's running container on this computer as
+one plain incus disk device named `nas-<folder id>` (Virtual NAS 2 of 5). The
+container is found by the taOS record and its own project, never by a name from
+the caller; another person's agent is refused. The source path comes only from
+the share's id, resolved again right before the attach, and the share's own
+directory is checked with `lstat` below the real storage path. Rights come only
+from `allows` -- there is no second rule. A member with `change` in one folder
+gets the share read only inside and writes through the API; the answer says so.
+A container on another computer, or one whose `raw.idmap` does not map container
+root to the taOS user, is refused with a clear sentence and nothing is attached;
+the mapping is never changed and a container is never restarted for it. A denied
+or failed detach is loud: the right counts as still there, the owner sees it, the
+controller tries again, and nothing is reported removed before incus says the
+device is gone. Reconcile (on every member change and at the start of the
+controller, without holding up the start) touches only `nas-<number>` devices on
+containers from taOS's own records, one lock per container. The same attach and
+detach logic answers the API, `taosctl shared_folders attach`/`detach` and the
+`shared_folder_attach`/`shared_folder_detach` skill calls.
+
 ## Channel connections (`/api/channel-hub/*`, `/ws/chat/{agent_name}`)
 
 A channel connection belongs to the agent's owner. Connect, disconnect, the web

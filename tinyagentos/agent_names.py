@@ -44,14 +44,15 @@ def names_held_by_archive(config, own_entry_id: str | None = None) -> set[str]:
     return names
 
 
-def containers_of_others(config, slug: str) -> set[str]:
+def containers_of_others(config, slug: str, *, live: bool = True) -> set[str]:
     """Container names that Remove of the live agent *slug* must not touch.
 
     Its display name may be another agent's name (``x-2`` shows as ``x``), and
-    that agent's container is not this one's.
+    that agent's container is not this one's. With ``live=False`` only those of
+    removed agents.
     """
     held: set[str] = set()
-    for agent in config.agents:
+    for agent in config.agents if live else ():
         other = agent.get("name")
         if other and other != slug:
             held.update({f"{_PREFIX}{other}", f"taos-{other}"})
