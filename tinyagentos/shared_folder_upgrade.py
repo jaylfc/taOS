@@ -16,6 +16,9 @@ _COLUMNS = (
     ("shared_folders", "binned_name", "TEXT"),
     ("shared_folders", "binned_at", "REAL"),
     ("folder_access", "moved", "INTEGER NOT NULL DEFAULT 0"),
+    # tsk-22mzqu review 2: a folder taken out of a container by hand stays out
+    # until an attach clears it (defect 7 of the review).
+    ("folder_members", "detached", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 

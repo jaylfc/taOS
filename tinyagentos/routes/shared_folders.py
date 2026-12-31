@@ -7,6 +7,7 @@ exist give the same 404.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 
 from fastapi import APIRouter, Depends, Request
@@ -21,11 +22,38 @@ from tinyagentos.shared_folder_files import (
 from tinyagentos.shared_folders import FolderNameTaken
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 BASE = "/api/shared-folders"
 
 
 def not_found() -> JSONResponse:
     return JSONResponse({"error": "not found"}, status_code=404)
+
+
+async def devices_follow(request: Request, folder_id: int) -> JSONResponse | None:
+    """Bring the containers in line after a change of the folder or its members.
+
+    The change itself stands. None when every container followed; otherwise the
+    answer that says so, with the containers that did not, while the controller
+    tries again by itself.
+    """
+    containers = getattr(request.app.state, "share_containers", None)
+    if containers is None:
+        return None
+    try:
+        behind = [r for r in await containers.reconcile_folder(folder_id)
+                  if r["status"] == "failed"]
+    except Exception:  # noqa: BLE001 - said to the caller, the reason is in the log
+        logger.exception("shared folder %s: the containers did not follow", folder_id)
+        behind = [{"container": None, "error": "see the log of taOS"}]
+    if not behind:
+        return None
+    return JSONResponse({
+        "status": "changed, containers not in line",
+        "error": "The change is done, but not every container followed. taOS tries again by itself.",
+        "still_attached": [r["container"] for r in behind if r["container"]],
+        "reasons": [r.get("error") or "" for r in behind],
+    }, status_code=502)
 
 
 async def who(request: Request) -> Member | None:
@@ -118,6 +146,9 @@ async def create_shared_folder(request: Request, body: CreateFolderRequest,
             agents=list(dict.fromkeys(agents)))
     except (ValueError, FolderNameTaken) as exc:
         return _name_answer(exc)
+    # an agent named here works in it at once; a refusal shows in the member list and is tried again
+    if agents:
+        await devices_follow(request, folder_id)
     return {"id": folder_id, "status": "created"}
 
 
@@ -136,7 +167,9 @@ async def update_shared_folder(request: Request, folder_id: int, body: UpdateFol
         await mgr.rename(folder_id, body.name, body.description)
     except (ValueError, FolderNameTaken) as exc:
         return _name_answer(exc)
-    return {"status": "updated"}
+    # Review 2, defect 4 (replaces card point 3): the device's path becomes the
+    # new name; there is no second link.
+    return await devices_follow(request, folder_id) or {"status": "updated"}
 
 
 @router.delete(BASE + "/{folder_id}")
@@ -146,7 +179,8 @@ async def delete_shared_folder(request: Request, folder_id: int,
     if not await mgr.allows(member, folder_id, "manage"):
         return not_found()
     await mgr.delete_folder(folder_id)
-    return {"status": "deleted"}
+    # Review 2, defect 4: a folder in the bin is not mounted anywhere.
+    return await devices_follow(request, folder_id) or {"status": "deleted"}
 
 
 @router.post(BASE + "/{folder_id}/restore")
@@ -155,7 +189,9 @@ async def restore_shared_folder(request: Request, folder_id: int,
     mgr = request.app.state.shared_folders
     if not await mgr.allows(member, folder_id, "restore"):
         return not_found()
-    return {"status": "restored", "name": await mgr.restore(folder_id)}
+    name = await mgr.restore(folder_id)
+    # Review 2, defect 4: out of the bin, the devices come back in line.
+    return await devices_follow(request, folder_id) or {"status": "restored", "name": name}
 
 
 @router.get(BASE + "/{ref}/files")

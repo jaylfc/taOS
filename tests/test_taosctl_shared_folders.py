@@ -145,3 +145,18 @@ def test_shared_folders_set_owner_hits_correct_endpoint(monkeypatch):
     assert rc == 0
     assert ("PUT", "/api/shared-folders/1/owner") in fake.calls
     assert fake.last_body == {"username": "bob"}
+
+
+def test_shared_folders_attach_hits_containers_endpoint(monkeypatch):
+    fake = _FakeClient()
+    rc = _run(monkeypatch, ["shared_folders", "attach", "1", "alpha"], fake)
+    assert rc == 0
+    assert ("POST", "/api/shared-folders/1/containers") in fake.calls
+    assert fake.last_body == {"agent": "alpha"}
+
+
+def test_shared_folders_detach_hits_containers_endpoint(monkeypatch):
+    fake = _FakeClient()
+    rc = _run(monkeypatch, ["shared_folders", "detach", "1", "alpha"], fake)
+    assert rc == 0
+    assert ("DELETE", "/api/shared-folders/1/containers/alpha") in fake.calls
