@@ -59,6 +59,13 @@ describe("ServiceIcon", () => {
     expect(box).toHaveClass("bg-shell-surface-hover", "rounded-2xl");
   });
 
+  it("keeps the tile for a service the controller has no picture of", () => {
+    const none = { ...baseService, icon: "/static/app-icons/generic-service.svg" };
+    const { container } = render(<ServiceIcon service={none} onClick={mockOnClick} />);
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(container.querySelector("svg")!.parentElement).toHaveClass("bg-shell-surface-hover", "rounded-2xl");
+  });
+
   it("falls back to the generic grid icon when icon is null", () => {
     const noIconService = { ...baseService, icon: null };
     const { container } = render(

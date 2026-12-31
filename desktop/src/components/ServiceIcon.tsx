@@ -2,6 +2,9 @@ import { useState } from "react";
 import { LayoutGrid } from "lucide-react";
 import type { InstalledService } from "@/hooks/use-installed-services";
 
+/** What the controller sends for a service without a picture of its own (routes/apps.py). */
+const NO_PICTURE = "/static/app-icons/generic-service.svg";
+
 interface Props {
   service: InstalledService;
   onClick: () => void;
@@ -13,7 +16,7 @@ interface Props {
  */
 export function ServiceIcon({ service, onClick }: Props) {
   const [imgFailed, setImgFailed] = useState(false);
-  const showImg = service.icon && !imgFailed;
+  const showImg = service.icon && service.icon !== NO_PICTURE && !imgFailed;
 
   return (
     <button
