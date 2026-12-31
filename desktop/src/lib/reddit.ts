@@ -50,8 +50,6 @@ export interface RedditAuthStatus {
 /*  Helpers                                                            */
 /* ------------------------------------------------------------------ */
 
-const EMPTY_LISTING: RedditListing = { posts: [], after: null };
-
 async function fetchJson<T>(url: string, fallback: T, init?: RequestInit): Promise<T> {
   try {
     const headers = new Headers(init?.headers);
@@ -88,6 +86,15 @@ export async function fetchThread(url: string): Promise<RedditThread | null> {
   }
 }
 
+/** A list of posts. A failed request throws: an empty list means that there are no posts. */
+async function readListing(url: string): Promise<RedditListing> {
+  const res = await fetch(url, { headers: { Accept: "application/json" } });
+  if (!res.ok) throw new Error(`Request failed: ${res.status}`);
+  if (!(res.headers.get("content-type") ?? "").includes("application/json")) throw new Error("Expected JSON");
+  const data = await res.json();
+  return { posts: Array.isArray(data?.posts) ? data.posts : [], after: data?.after ?? null };
+}
+
 /**
  * Fetch a listing of posts from a subreddit.
  */
@@ -98,14 +105,7 @@ export async function fetchSubreddit(
 ): Promise<RedditListing> {
   const qs = new URLSearchParams({ name, sort });
   if (after) qs.set("after", after);
-  const data = await fetchJson<RedditListing>(
-    `/api/reddit/subreddit?${qs}`,
-    { ...EMPTY_LISTING },
-  );
-  return {
-    posts: Array.isArray(data.posts) ? data.posts : [],
-    after: data.after ?? null,
-  };
+  return readListing(`/api/reddit/subreddit?${qs}`);
 }
 
 /**
@@ -117,14 +117,7 @@ export async function searchReddit(
 ): Promise<RedditListing> {
   const qs = new URLSearchParams({ q: query });
   if (subreddit) qs.set("subreddit", subreddit);
-  const data = await fetchJson<RedditListing>(
-    `/api/reddit/search?${qs}`,
-    { ...EMPTY_LISTING },
-  );
-  return {
-    posts: Array.isArray(data.posts) ? data.posts : [],
-    after: data.after ?? null,
-  };
+  return readListing(`/api/reddit/search?${qs}`);
 }
 
 /**
@@ -134,14 +127,7 @@ export async function fetchSaved(after?: string): Promise<RedditListing> {
   const qs = new URLSearchParams();
   if (after) qs.set("after", after);
   const query = qs.toString();
-  const data = await fetchJson<RedditListing>(
-    `/api/reddit/saved${query ? `?${query}` : ""}`,
-    { ...EMPTY_LISTING },
-  );
-  return {
-    posts: Array.isArray(data.posts) ? data.posts : [],
-    after: data.after ?? null,
-  };
+  return readListing(`/api/reddit/saved${query ? `?${query}` : ""}`);
 }
 
 /**
