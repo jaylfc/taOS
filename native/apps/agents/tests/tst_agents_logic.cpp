@@ -105,7 +105,7 @@ private Q_SLOTS:
         QCOMPARE(filterLabels(), (QStringList{u"pixel, this computer"_s, u"hearth, Controller"_s, u"ghost-box"_s}));
         m_dir->setGroupByDevice(true);
         QCOMPARE(titles(m_dir->model()).first(), u"Courier"_s);
-        QCOMPARE(m_dir->controllerLabel(), u"hearth, Controller"_s);
+        QTRY_COMPARE(m_dir->controllerLabel(), u"hearth, Controller"_s);
     }
 
     void on_the_controller_it_is_named_and_marked_this_computer()
@@ -113,7 +113,7 @@ private Q_SLOTS:
         sitting(u"hearth"_s, u""_s);
         QTRY_COMPARE(place(u"Researcher"_s), u"hearth, Controller, this computer"_s);
         QCOMPARE(place(u"Courier"_s), u"pixel"_s);
-        QCOMPARE(m_dir->controllerLabel(), u"hearth, Controller, this computer"_s);
+        QTRY_COMPARE(m_dir->controllerLabel(), u"hearth, Controller, this computer"_s);
     }
 
     void a_worker_named_like_the_controller_is_another_machine()
@@ -140,7 +140,7 @@ private Q_SLOTS:
         m_fake->config({{u"sitting"_s, QJsonObject{{u"controller"_s, u"loft"_s}, {u"here"_s, u"pixel"_s}}}});
         m_dir->refresh();
         QTRY_COMPARE(place(u"Researcher"_s), u"loft, Controller"_s);
-        QCOMPARE(m_dir->controllerLabel(), u"loft, Controller"_s);
+        QTRY_COMPARE(m_dir->controllerLabel(), u"loft, Controller"_s);
     }
 
     void an_unreachable_controller_keeps_the_names()
