@@ -30,7 +30,7 @@ class TestMintInstallationToken:
             status_code=201,
             json=MagicMock(return_value={
                 "token": "ghs_test_token_123",
-                "expires_at": "2026-12-31T12:00:00Z",
+                "expires_at": "2099-12-31T12:00:00Z",
             }),
             raise_for_status=MagicMock(),
         ))
@@ -57,7 +57,7 @@ class TestMintInstallationToken:
             status_code=201,
             json=MagicMock(return_value={
                 "token": "ghs_cached_token",
-                "expires_at": "2026-12-31T12:00:00Z",
+                "expires_at": "2099-12-31T12:00:00Z",
             }),
             raise_for_status=MagicMock(),
         ))
@@ -103,7 +103,7 @@ class TestMintInstallationToken:
             status_code=201,
             json=MagicMock(return_value={
                 "token": "ghs_new_token",
-                "expires_at": "2026-12-31T12:00:00Z",
+                "expires_at": "2099-12-31T12:00:00Z",
             }),
             raise_for_status=MagicMock(),
         ))
@@ -178,7 +178,7 @@ class TestGetAgentGitHubToken:
             status_code=201,
             json=MagicMock(return_value={
                 "token": "ghs_agent_token",
-                "expires_at": "2026-12-31T12:00:00Z",
+                "expires_at": "2099-12-31T12:00:00Z",
             }),
             raise_for_status=MagicMock(),
         ))
