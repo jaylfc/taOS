@@ -1308,6 +1308,12 @@ async def get_unread(request: Request):
         if mention_count:
             mentions[cid] = mention_count
         levels[cid] = await ch_store.get_notification_level(caller_id, cid)
+    # An administrator can mute a channel without being in it.
+    for cid, level in (await ch_store.saved_notification_levels(caller_id)).items():
+        if cid not in levels:
+            ch = await ch_store.get_channel(cid)
+            if ch and caller_can_read_channel(request, ch):
+                levels[cid] = level
     return {"unread": visible, "mentions": mentions, "notification_levels": levels}
 
 

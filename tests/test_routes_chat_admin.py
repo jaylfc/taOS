@@ -169,3 +169,111 @@ async def test_muted_add_agent(tmp_path):
         assert r.status_code == 200
         ch = await app.state.chat_channels.get_channel(ch_id)
         assert "tom" in ch["settings"]["muted"]
+
+@pytest.mark.asyncio
+async def test_non_admin_cannot_patch_or_mute(tmp_path):
+    app = _make_app(tmp_path)
+    await app.state.chat_channels.init()
+    await app.state.chat_messages.init()
+    app.state.auth.setup_user("admin", "Test Admin", "", "testpass")
+    code = app.state.auth.add_user_invite("bob", "admin")
+    rec = app.state.auth.complete_invite("bob", code, "Bob", "", "bobpass1")
+    token = app.state.auth.create_session(user_id=rec["id"], long_lived=True)
+    client = AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        cookies={"taos_session": token},
+        event_hooks=csrf_event_hooks(),
+    )
+    async with client:
+        ch_id = await _make_channel(app)
+        r = await client.patch(f"/api/chat/channels/{ch_id}", json={"archived": True})
+        assert r.status_code == 403
+        r = await client.post(f"/api/chat/channels/{ch_id}/muted", json={"action": "add", "slug": "tom"})
+        assert r.status_code == 403
+        r = await client.post(f"/api/chat/channels/{ch_id}/members", json={"action": "add", "slug": "tom"})
+        assert r.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_patch_archived_round_trip(tmp_path):
+    app, client = await _setup_client(tmp_path)
+    async with client:
+        ch_id = await _make_channel(app)
+        await app.state.chat_messages.send_message(
+            channel_id=ch_id, author_id="user", author_type="user",
+            content="hello", content_type="text",
+        )
+
+        r = await client.patch(f"/api/chat/channels/{ch_id}", json={"archived": True})
+        assert r.status_code == 200
+        assert r.json()["ok"] is True
+
+        listed = await client.get("/api/chat/channels?archived=false")
+        ids = [c["id"] for c in listed.json()["channels"]]
+        assert ch_id not in ids
+
+        listed = await client.get("/api/chat/channels?archived=true")
+        ids = [c["id"] for c in listed.json()["channels"]]
+        assert ch_id in ids
+
+        msgs = await client.get(f"/api/chat/channels/{ch_id}/messages")
+        assert msgs.status_code == 200
+        assert len(msgs.json()["messages"]) == 1
+        assert msgs.json()["messages"][0]["content"] == "hello"
+
+        r = await client.patch(f"/api/chat/channels/{ch_id}", json={"archived": False})
+        assert r.status_code == 200
+        listed = await client.get("/api/chat/channels?archived=false")
+        ids = [c["id"] for c in listed.json()["channels"]]
+        assert ch_id in ids
+
+
+@pytest.mark.asyncio
+async def test_patch_archived_rejects_non_bool(tmp_path):
+    app, client = await _setup_client(tmp_path)
+    async with client:
+        ch_id = await _make_channel(app)
+        r = await client.patch(f"/api/chat/channels/{ch_id}", json={"archived": "yes"})
+        assert r.status_code == 400
+        assert "archived" in r.json()["error"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("still_there", [False, True])
+async def test_deleting_a_chat_drops_the_number_of_an_archive_that_is_gone(tmp_path, still_there):
+    app, client = await _setup_client(tmp_path)
+    async with client:
+        ch_id = await _make_channel(app)
+        await app.state.chat_channels.set_settings(ch_id, {"archived": False, "archived_agent_id": "a1"})
+        app.state.config.archived_agents = [{"id": "a1", "name": "tom"}] if still_there else [{"id": "b2"}]
+        r = await client.patch(f"/api/chat/channels/{ch_id}", json={"archived": True})
+        assert r.status_code == 200
+        settings = (await app.state.chat_channels.get_channel(ch_id))["settings"]
+        assert settings["archived"] is True
+        assert settings["archived_agent_id"] == ("a1" if still_there else None)
+
+
+@pytest.mark.asyncio
+async def test_unread_tells_the_level_of_a_channel_without_the_person_in_it(tmp_path):
+    app, client = await _setup_client(tmp_path)
+    async with client:
+        ch_id = await _make_channel(app, members=[])
+        r = await client.put(f"/api/chat/channels/{ch_id}/notification-level", json={"level": "muted"})
+        assert r.status_code == 200
+        body = (await client.get("/api/chat/unread")).json()
+        assert body["notification_levels"][ch_id] == "muted"
+        assert ch_id not in body["unread"]
+
+
+@pytest.mark.asyncio
+async def test_unread_never_names_a_channel_the_person_may_not_read(tmp_path):
+    app, client = await _setup_client(tmp_path)
+    rec = app.state.auth.complete_invite("bob", app.state.auth.add_user_invite("bob", "admin"), "Bob", "", "bobpass1")
+    token = app.state.auth.create_session(user_id=rec["id"], long_lived=True)
+    ch_id = await _make_channel(app, members=["someone-else"], created_by="someone-else")
+    await app.state.chat_channels.set_notification_level(rec["id"], ch_id, "muted")
+    bob = AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                      cookies={"taos_session": token}, event_hooks=csrf_event_hooks())
+    async with client, bob:
+        assert ch_id not in (await bob.get("/api/chat/unread")).json()["notification_levels"]

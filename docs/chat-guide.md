@@ -252,28 +252,35 @@ current channel.
 
 ---
 
-## Agent context menu
+## The menu of a chat
 
-**Quick:** Right-click an agent's name or avatar anywhere in chat to open a
-context menu with per-agent actions.
+**Quick:** Every chat in the list has a menu. Right-click it, press and hold it on
+a phone, or press the button with the three dots.
 
 ### Opening the menu
 
-- **Mouse:** right-click the agent's name or avatar in a message header, the
-  member sidebar, or the thread panel.
-- **Keyboard:** focus a message row and press **Shift+F10**.
+- **Mouse:** right-click the chat, or press the three dots beside it.
+- **Touch:** press and hold the chat, or press the three dots.
+- **Keyboard:** focus the chat and press the menu key or **Shift+F10**.
 
 ### Actions
 
-- **DM** — opens a direct message channel with that agent (or navigates to the
-  existing one).
-- **Mute / unmute** — toggles the agent's muted state in the current channel
-  without opening the settings panel.
-- **Remove from channel** — removes the agent from the member list. Requires
-  channel admin rights.
-- **View agent info** — opens a summary card: slug, framework, container status,
-  model, uptime.
-- **Jump to agent settings** — navigates to that agent's entry in the Agents app.
+- **Open** — shows the chat.
+- **Mute / Unmute** — switches this chat's notifications off and on, for you only.
+  The agent goes on answering. To silence an agent in a channel, use the channel's
+  member list.
+- **Agent info** — name, framework, model and status. For an agent that runs
+  outside taOS it says so.
+- **Agent settings** — opens that agent in the Agents app.
+- **Channel settings** — for channels, administrators only.
+- **Delete chat** — administrators only. taOS asks first. The chat moves to
+  **Archived** with all its messages; restore it there, or delete it for ever.
+
+### Starting a chat
+
+Press **+** in Messages and pick an agent, also one that runs outside taOS. An
+existing chat with it opens again; otherwise a new one starts. New channels are
+made in the same window.
 
 ---
 
@@ -433,7 +440,7 @@ topic.
 | `reactions` | [#reactions](#reactions) |
 | `slash` | [#slash-menu](#slash-menu) |
 | `settings` | [#channel-settings](#channel-settings) |
-| `context` | [#agent-context-menu](#agent-context-menu) |
+| `context` | [#the-menu-of-a-chat](#the-menu-of-a-chat) |
 | `threads` | [#threads](#threads) |
 | `attachments` | [#attachments](#attachments) |
 | `help` | [#help](#help) |

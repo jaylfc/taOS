@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { render, screen, fireEvent, within, act } from "@testing-library/react";
 import { MobileChatList, type MobileChatListProps } from "../MobileChatList";
 import type { Channel } from "../types";
 
@@ -113,6 +113,29 @@ describe("MobileChatList", () => {
     render(<MobileChatList {...props} />);
     fireEvent.click(screen.getByRole("button", { name: "Chat busy" }));
     expect(onSelectChannel).toHaveBeenCalledWith("a");
+  });
+
+  it("long press opens menu and does not select the row", async () => {
+    vi.useFakeTimers();
+    const onSelectChannel = vi.fn();
+    const menuItems = vi.fn(() => [{ id: "open", label: "Open", action: vi.fn() }]);
+    const props = buildProps({ sections: [{ items: [ch({ id: "a", name: "busy" })] }], onSelectChannel, menuItems });
+    render(<MobileChatList {...props} />);
+    const row = screen.getByRole("button", { name: "Chat busy" });
+    fireEvent.pointerDown(row, { pointerType: "touch", clientX: 10, clientY: 10 });
+    await act(async () => { vi.advanceTimersByTime(500); });
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    fireEvent.click(row);
+    expect(onSelectChannel).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it("opens menu from the More button", () => {
+    const menuItems = vi.fn(() => [{ id: "open", label: "Open", action: vi.fn() }]);
+    const props = buildProps({ sections: [{ items: [ch({ id: "a", name: "busy" })] }], menuItems });
+    render(<MobileChatList {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "More actions for busy" }));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
   });
 
   it("bus channel names appear only after Agent activity is opened; no row without bus channels", () => {

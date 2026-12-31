@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { describeChannelParty } from "../channel-party";
+import { describeChannelParty, selfAsUser } from "../channel-party";
 import type { Channel, LiveAgent, ArchivedAgentEntry } from "../types";
 
 describe("describeChannelParty", () => {
@@ -155,5 +155,20 @@ describe("describeChannelParty", () => {
     expect(result.title).toBe("old-bot");
     expect(result.subtitle).toBe("Archived agent");
     expect(result.agent).toBeUndefined();
+  });
+});
+describe("selfAsUser", () => {
+  it("finds the agent of a chat that holds the person's own id", () => {
+    const agent = { name: "tom", display_name: "Tom" } as LiveAgent;
+    const [chat] = selfAsUser([{ id: "c", name: "x", type: "dm", members: ["u1", "tom"] } as Channel], "u1");
+    expect(chat!.members).toEqual(["user", "tom"]);
+    expect(describeChannelParty(chat, [agent]).title).toBe("Tom");
+  });
+
+  it("leaves other lists as they are, and names nobody twice", () => {
+    const list = [{ members: ["user", "tom"] }];
+    expect(selfAsUser(list, "u1")).toBe(list);
+    expect(selfAsUser(list, null)).toBe(list);
+    expect(selfAsUser([{ members: ["user", "u1", "tom"] }], "u1")[0]!.members).toEqual(["user", "tom"]);
   });
 });

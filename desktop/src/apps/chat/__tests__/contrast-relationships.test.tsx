@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import fs from "fs";
 import path from "path";
-import { AgentContextMenu } from "../AgentContextMenu";
+import { ContextMenu } from "@/components/ContextMenu";
 import { ChannelSidebar, type ChannelSidebarProps } from "../ChannelSidebar";
 import { AttachmentGallery } from "../AttachmentGallery";
 import { ChannelSettingsPanel } from "../ChannelSettingsPanel";
@@ -35,29 +35,32 @@ function bgToken(el: HTMLElement, prefix = ""): string {
 }
 
 describe("contrast relationships", () => {
-  /* ---- AgentContextMenu ------------------------------------------ */
-  describe("AgentContextMenu", () => {
+  /* ---- ContextMenu ---------------------------------------------- */
+  describe("ContextMenu", () => {
     it("menu surface, divider, and item hover use different class tokens", () => {
       render(
-        <AgentContextMenu
-          slug="test-agent"
+        <ContextMenu
           x={100}
           y={100}
+          items={[
+            { id: "open", label: "Open", action: () => {} },
+            { id: "sep", label: "", separator: true },
+            { id: "delete", label: "Delete", action: () => {}, danger: true },
+          ]}
           onClose={() => {}}
         />,
       );
       const menu = screen.getByRole("menu");
-      const divider = menu.querySelector(".h-px") as HTMLElement;
-      const item = screen.getByText("DM @test-agent") as HTMLElement;
+      const divider = menu.querySelector('[class*="border-t"]') as HTMLElement;
+      const item = screen.getByRole("menuitem", { name: "Open" }) as HTMLElement;
 
-      const menuSurface = bgToken(menu);
-      const dividerToken = bgToken(divider);
-      const itemHoverToken = bgToken(item, "hover:");
+      expect(menu.className).toContain("border-shell-border-strong");
+      expect(divider.className).toContain("border-shell-border");
+      expect(item.className).toContain("hover:bg-white/8");
 
-      // menu surface != divider != item hover
-      expect(menuSurface).not.toBe(dividerToken);
-      expect(dividerToken).not.toBe(itemHoverToken);
-      expect(menuSurface).not.toBe(itemHoverToken);
+      // menu border, divider border, and item hover are different treatments
+      expect(borderToken(menu)).not.toBe(borderToken(divider));
+      expect(bgToken(item, "hover:")).not.toBe("white/0");
     });
   });
 
@@ -366,7 +369,6 @@ describe("contrast relationships", () => {
 /* ================================================================== */
 
 const CHAT_FILES = [
-  "AgentContextMenu.tsx",
   "ChannelSidebar.tsx",
   "AttachmentGallery.tsx",
   "ChannelSettingsPanel.tsx",

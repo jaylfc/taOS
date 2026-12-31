@@ -25,7 +25,8 @@ const TEXT_FIELD = "input, textarea, select, [contenteditable='true']";
 
 /** One menu for right-click, the menu key and a long press. Spread `bind` on
  *  the thing and render `node`; closing gives the focus back. A text field
- *  keeps the browser's own menu. */
+ *  keeps the browser's own menu. A visible "More" button calls `openFrom`
+ *  with itself: the menu opens under it. */
 export function useMenu(items: () => MenuItem[]) {
   const [open, setOpen] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -103,5 +104,9 @@ export function useMenu(items: () => MenuItem[]) {
   const node = open && (
     <ContextMenu x={open.x} y={open.y} items={open.items} onClose={() => { setOpen(null); opener.current?.focus(); }} />
   );
-  return { bind, node };
+  const openFrom = (button: HTMLElement) => {
+    const box = button.getBoundingClientRect();
+    show(box.left, box.bottom);
+  };
+  return { bind, node, openFrom };
 }

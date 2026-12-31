@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useId } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo, useId } from "react";
 import { restoreArchivedChannel } from "./restore-archived-channel";
 import { answerProvenance } from "@/lib/decision-answer-provenance";
 import {
@@ -21,22 +21,22 @@ import {
   Globe,
   ChevronLeft,
 } from "lucide-react";
-import {
-  Button,
-  Card,
-  CardHeader,
-  CardTitle,
-  CardContent,
-  Input,
-  Label,
-} from "@/components/ui";
+import { Button } from "@/components/ui";
 import { MobileSplitView } from "@/components/mobile/MobileSplitView";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useVisualViewport } from "@/hooks/use-visual-viewport";
+import { requestOpenAgent } from "@/lib/agent-handoff";
 import { copyText } from "@/lib/clipboard";
+import { useAnswerOrder } from "../chat/answer-order";
+import { NewMessageDialog, type Person } from "../chat/NewMessageDialog";
+import { Dialog, PillButton } from "@/components/look";
+import { AgentInfoDialog, type AgentInfo } from "../chat/AgentInfoDialog";
 import { useDropTarget } from "@/shell/dnd/use-drop-target";
 import { ChannelSettingsPanel } from "../chat/ChannelSettingsPanel";
-import { AgentContextMenu } from "../chat/AgentContextMenu";
+import type { MenuItem } from "@/components/ContextMenu";
+import { chatMenu, canManageChannel } from "../chat/chat-menu";
+import { patchChannel } from "@/lib/channel-admin-api";
+import { setNotificationLevel, type NotificationLevel } from "@/lib/chat-notification-api";
 import { type SlashCommandsBySlug } from "../chat/SlashMenu";
 import { type AgentTyping } from "../chat/TypingFooter";
 import { useTypingEmitter } from "@/lib/use-typing-emitter";
@@ -59,7 +59,7 @@ import { applyUnreadTick, channelNavTarget } from "../chat/tick-nav";
 import { detectComposerToken, spliceComposerToken } from "../chat/composer-tokens";
 import { popupKeyAction } from "../chat/popup-keys";
 import { matchEmojiShortcodes, resolveEmojiShortcode } from "../chat/emoji-shortcodes";
-import { describeChannelParty } from "../chat/channel-party";
+import { describeChannelParty, selfAsUser } from "../chat/channel-party";
 import { MessageList, type MessageListHandle } from "../chat/MessageList";
 import { AttachmentGallery } from "../chat/AttachmentGallery";
 import {
@@ -147,6 +147,7 @@ interface LiveAgent {
   framework?: string;
   model?: string;
   status?: string;
+  guest?: boolean;
 }
 
 interface ArchivedAgentEntry {
@@ -1182,12 +1183,15 @@ export function MessagesApp({
   const isMobile = useIsMobile();
   const { keyboardInset } = useVisualViewport();
   const openWindow = useProcessStore((s) => s.openWindow);
-  const openAgentsApp = () => {
+  // inPage: on a phone a window of its own could not see which agent is asked for
+  const openAgentsApp = (inPage = false) => {
     const app = getApp("agents");
-    if (app) openWindow("agents", app.defaultSize);
+    if (app) openWindow("agents", app.defaultSize, undefined, { inPage });
   };
 
-  const [channels, setChannels] = useState<Channel[]>([]);
+  const [listedChannels, setChannels] = useState<Channel[]>([]);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const channels = useMemo(() => selfAsUser(listedChannels, currentUserId), [listedChannels, currentUserId]);
   const [channelsLoaded, setChannelsLoaded] = useState(false);
   const shellFileDropTarget = useDropTarget({
     accept: ["file"],
@@ -1214,7 +1218,8 @@ export function MessagesApp({
       }
     },
   });
-  const [archivedChannels, setArchivedChannels] = useState<Channel[]>([]);
+  const [listedArchived, setArchivedChannels] = useState<Channel[]>([]);
+  const archivedChannels = useMemo(() => selfAsUser(listedArchived, currentUserId), [listedArchived, currentUserId]);
   const [archivedExpanded, setArchivedExpanded] = useState(false);
   // Collapsible sidebar sections, keyed by section label / project id, persisted.
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>(() => {
@@ -1253,14 +1258,12 @@ export function MessagesApp({
   const compare = useCompareMode(); // #137 split-view comparison
   const [showEmoji, setShowEmoji] = useState<{ messageId: string; rect: DOMRect } | null>(null); // message id + anchor
   const [viewingCanvas, setViewingCanvas] = useState<{ url: string; title?: string } | null>(null);
-  const [newChannel, setNewChannel] = useState({ name: "", type: "topic" as "topic" | "group", topic: "" });
+  const [confirmAction, setConfirmAction] = useState<null | { title: string; body: string; confirm: string; danger?: boolean; run: () => Promise<void> }>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [prefillBanner, setPrefillBanner] = useState<{ promptName: string; agentName?: string } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showConnectWizard, setShowConnectWizard] = useState(false);
-  const [contextMenu, setContextMenu] = useState<{ slug: string; x: number; y: number } | null>(null);
-  const [agentInfoPopover, setAgentInfoPopover] = useState<
-    { slug: string; framework: string; model: string; status: string; x: number; y: number } | null
-  >(null);
+  const [agentInfo, setAgentInfo] = useState<AgentInfo | null>(null);
   const [slashCommands, setSlashCommands] = useState<SlashCommandsBySlug>({});
   const [typingHumans, setTypingHumans] = useState<string[]>([]);
   const [typingAgents, setTypingAgents] = useState<AgentTyping[]>([]);
@@ -1303,8 +1306,8 @@ export function MessagesApp({
   // the two are mutually exclusive, see the detection effect).
   const [token, setToken] = useState<{ kind: "channel" | "emoji"; partial: string; atIndex: number } | null>(null);
   const [tokenSel, setTokenSel] = useState(0);
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [currentUserDisplayName, setCurrentUserDisplayName] = useState<string | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const { openThread, openThreadFor, closeThread } = useThreadPanel();
   // Live thread replies: messages whose thread_id matches the open thread,
@@ -1344,16 +1347,23 @@ export function MessagesApp({
   }, [selectedChannel]);
 
   /* ---- fetch channels + unread ---- */
+  const openOrder = useAnswerOrder();
+  const archivedOrder = useAnswerOrder();
+  const levelOrder = useAnswerOrder();
   const fetchChannels = useCallback(async () => {
+    const ask = openOrder.ask();
+    const askLevels = levelOrder.ask();
     try {
-      const qs = scope?.projectId ? `?project_id=${encodeURIComponent(scope.projectId)}` : "";
+      const qs = scope?.projectId
+        ? `?project_id=${encodeURIComponent(scope.projectId)}&archived=false`
+        : "?archived=false";
       const [chRes, unRes] = await Promise.all([
         fetch(`/api/chat/channels${qs}`),
         fetch("/api/chat/unread"),
       ]);
       if (chRes.ok) {
         const data = await chRes.json();
-        setChannels(
+        if (openOrder.take(ask)) setChannels(
           (data.channels ?? []).map((c: Channel) => ({
             ...c,
             lastPreview: c.last_preview ?? c.lastPreview,
@@ -1367,14 +1377,14 @@ export function MessagesApp({
         // caller's notification levels; seed both for a cold-start-correct
         // sidebar (unread_tick frames keep mentions live afterwards).
         setMentions(data.mentions ?? {});
-        setNotificationLevels(data.notification_levels ?? {});
+        if (levelOrder.take(askLevels)) setNotificationLevels(data.notification_levels ?? {});
       }
     } catch {
       /* offline */
     } finally {
       setChannelsLoaded(true);
     }
-  }, [scope?.projectId]);
+  }, [scope?.projectId, openOrder, levelOrder]);
 
   const openFirstChat = useCallback((channelId: string) => {
     backedOutRef.current = false;
@@ -1385,6 +1395,7 @@ export function MessagesApp({
 
   /* ---- fetch archived channels ---- */
   const fetchArchivedChannels = useCallback(async () => {
+    const ask = archivedOrder.ask();
     try {
       const url = scope?.projectId
         ? `/api/chat/channels?archived=true&project_id=${encodeURIComponent(scope.projectId)}`
@@ -1392,7 +1403,7 @@ export function MessagesApp({
       const res = await fetch(url);
       if (res.ok) {
         const data = await res.json();
-        setArchivedChannels(
+        if (archivedOrder.take(ask)) setArchivedChannels(
           (data.channels ?? []).map((c: Channel) => ({
             ...c,
             lastPreview: c.last_preview ?? c.lastPreview,
@@ -1402,7 +1413,8 @@ export function MessagesApp({
     } catch {
       /* offline */
     }
-  }, [scope?.projectId]);
+  }, [scope?.projectId, archivedOrder]);
+  const chatMoved = useCallback(() => { openOrder.forget(); archivedOrder.forget(); }, [openOrder, archivedOrder]);
 
   /* ---- fetch agent lists for author resolution ---- */
   const fetchAgentLists = useCallback(async () => {
@@ -1514,6 +1526,7 @@ export function MessagesApp({
   const handleSelectChannel = useCallback((channelId: string) => {
     backedOutRef.current = false;
     setSelectedChannel(channelId);
+    setBusSelected(null);   // also when that chat was already the chosen one behind the bus channel
   }, []);
 
   const connectWs = useCallback(() => {
@@ -1887,6 +1900,85 @@ export function MessagesApp({
     setBusSelected(channel);
   }, []);
 
+  const archiveChat = useCallback((channel: Channel) => {
+    const label = channel.name || "Untitled";
+    setActionError(null);
+    setConfirmAction({
+      title: "Delete chat",
+      body: `Delete the chat “${label}”? It moves to Archived with all its messages, and you can restore it there.`,
+      confirm: "Delete chat",
+      danger: true,
+      run: async () => {
+        try {
+          await patchChannel(channel.id, { archived: true });
+          chatMoved();
+          const remaining = channelsRef.current.filter((c) => c.id !== channel.id && !c.settings?.archived);
+          const next = remaining[0]?.id ?? null;
+          setChannels((all) => all.filter((c) => c.id !== channel.id));
+          if (selectedChannelRef.current === channel.id) {
+            selectedChannelRef.current = next;
+            setSelectedChannel(isMobile ? null : next);
+            if (next && !isMobile) {
+              writeLastChannel(scope?.projectId ?? "", next);
+            }
+          }
+          await Promise.all([fetchChannels(), fetchArchivedChannels()]);
+        } catch (e) {
+          setActionError(e instanceof Error ? e.message : "Could not delete this chat.");
+        }
+      },
+    });
+  }, [fetchChannels, fetchArchivedChannels, chatMoved, scope?.projectId, isMobile]);
+
+  const setChatNotifications = useCallback(async (channelId: string, level: NotificationLevel) => {
+    setActionError(null);
+    try {
+      const saved = await setNotificationLevel(channelId, level);
+      levelOrder.forget();
+      setNotificationLevels((all) => ({ ...all, [channelId]: saved }));
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "Could not change the notifications of this chat.");
+    }
+  }, [levelOrder]);
+
+  const channelMenuItems = useCallback((channel: Channel): MenuItem[] => {
+    const agentMember = channel.type === "dm" ? (channel.members ?? []).find((m) => m !== "user") : undefined;
+    const agent = agentMember ? liveAgents.find((a) => a.name === agentMember) : undefined;
+    const isAgentDm = Boolean(agent && !agent.guest);
+    const isGuestDm = Boolean(agent?.guest);
+    return chatMenu({
+      open: () => handleSelectChannel(channel.id),
+      mute: () => { void setChatNotifications(channel.id, "muted"); },
+      unmute: () => { void setChatNotifications(channel.id, "all"); },
+      agentInfo: isAgentDm || isGuestDm ? () => {
+        if (agent) {
+          setAgentInfo({
+            name: agentMember!,
+            framework: agent.framework,
+            model: agent.model,
+            status: agent.status,
+            guest: Boolean(agent.guest),
+          });
+        } else {
+          setAgentInfo({ name: agentMember!, guest: true });
+        }
+      } : undefined,
+      agentSettings: isAgentDm ? (() => {
+        const slug = agentMember!;
+        return () => {
+          requestOpenAgent(slug);
+          openAgentsApp(true);
+        };
+      })() : undefined,
+      channelSettings: (channel.type !== "dm" && isAdmin) ? () => { handleSelectChannel(channel.id); handleOpenSettings(); } : undefined,
+      archiveChat: isAdmin ? () => { void archiveChat(channel); } : undefined,
+    }, {
+      muted: notificationLevels[channel.id] === "muted",
+      canArchive: isAdmin && canManageChannel(channel),
+      isAgentDm,
+    });
+  }, [liveAgents, handleSelectChannel, notificationLevels, setChatNotifications, archiveChat, isAdmin]);
+
   /* ---- fetch project list for sidebar grouping (standalone mode only) ---- */
   useEffect(() => {
     if (scope?.projectId) return;
@@ -1903,6 +1995,7 @@ export function MessagesApp({
         if (u?.user?.id) {
           setCurrentUserId(u.user.id);
           setCurrentUserDisplayName(u.user.full_name || u.user.username || u.user.id);
+          setIsAdmin(Boolean(u.user.is_admin));
         }
       })
       .catch(() => {});
@@ -2371,57 +2464,125 @@ export function MessagesApp({
     setShowEmoji(null);
   };
 
+  /** The chat exists now: it opens also when the list cannot be read again. */
+  const openCreated = useCallback(async (chat: Channel) => {
+    openOrder.forget();
+    await fetchChannels();
+    setChannels((all) => (all.some((c) => c.id === chat.id) ? all : [chat, ...all]));
+    handleSelectChannel(chat.id);
+  }, [fetchChannels, handleSelectChannel, openOrder]);
+
+  const openDm = useCallback(async ({ name: slug, kind }: Person): Promise<boolean> => {
+    setActionError(null);
+    const existing = channels.find((ch) =>
+      ch.type === "dm"
+      && (ch.project_id ?? "") === (scope?.projectId ?? "")
+      && (ch.members || []).length === 2
+      && (ch.members || []).includes("user")
+      && (ch.members || []).includes(slug)
+    );
+    if (existing) {
+      handleSelectChannel(existing.id);
+      return true;
+    }
+    try {
+      const project = scope?.projectId ? { project_id: scope.projectId } : {};
+      // a member may start a chat with an agent that is theirs or shared with them; the channel route is the administrator's
+      const [url, chat] = kind === "agent"
+        ? [`/api/chat/agents/${encodeURIComponent(slug)}/conversations`, project]
+        : ["/api/chat/channels", { name: slug, type: "dm", members: ["user", slug], description: "", topic: "", ...project }];
+      const r = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(chat),
+      });
+      if (!r.ok) {
+        const err = await r.json().catch(() => ({}));
+        throw new Error((err as { error?: string }).error || `Could not start chat (${r.status})`);
+      }
+      const created = await r.json();
+      await openCreated({ id: created.conversation?.id ?? created.id, name: slug, type: "dm", members: ["user", slug], ...project });
+      return true;
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "Could not start chat.";
+      setActionError(message);
+      return false;
+    }
+  }, [channels, openCreated, handleSelectChannel, scope?.projectId]);
+
   /* ---- create channel ---- */
-  const createChannel = async () => {
-    if (!newChannel.name.trim()) return;
+  const createChannel = async (name: string, type: "topic" | "group", topic: string) => {
+    if (!name) return;
+    setActionError(null);
     try {
       const res = await fetch("/api/chat/channels", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: newChannel.name.trim(),
-          type: newChannel.type,
-          topic: newChannel.topic.trim() || undefined,
+          name,
+          type,
+          topic: topic || undefined,
           ...(scope?.projectId ? { project_id: scope.projectId } : {}),
         }),
       });
       if (res.ok) {
         const ch = await res.json();
-        await fetchChannels();
-        handleSelectChannel(ch.id);
+        await openCreated({ id: ch.id, name, type, topic, members: ["user"], ...(scope?.projectId ? { project_id: scope.projectId } : {}) });
         setShowCreate(false);
-        setNewChannel({ name: "", type: "topic", topic: "" });
+      } else {
+        const err: { error?: string } = await res.json().catch(() => ({}));
+        setActionError(err.error ?? `Could not create the channel (${res.status})`);
       }
     } catch {
-      /* ignore */
+      setActionError("Could not create the channel. taOS does not answer.");
     }
   };
 
   /* ---- archived channel actions ---- */
-  const handleRestoreArchivedChannel = useCallback(async (channelId: string, channelName: string) => {
-    await restoreArchivedChannel(channelName, {
-      agentId: archivedChannels.find((c) => c.id === channelId)?.settings?.archived_agent_id,
-      agents: archivedAgents,
-      reload: [fetchChannels, fetchArchivedChannels, fetchAgentLists],
-    });
-  }, [archivedChannels, archivedAgents, fetchChannels, fetchArchivedChannels, fetchAgentLists]);
-
-  const handleDeleteArchivedChannel = useCallback(async (channelId: string) => {
-    if (!window.confirm("Permanently delete this chat? All messages are erased. This cannot be undone.")) return;
-    try {
-      const res = await fetch(`/api/chat/channels/${channelId}`, { method: "DELETE" });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        window.alert(`Delete failed: ${(err as { error?: string }).error ?? res.status}`);
-        return;
-      }
-      // Remove from local state + refetch
-      setArchivedChannels((prev) => prev.filter((c) => c.id !== channelId));
-      if (selectedChannel === channelId) setSelectedChannel(null);
-    } catch (e) {
-      window.alert(`Network error: ${String(e)}`);
+  const handleRestoreArchivedChannel = useCallback((channelId: string, channelName: string) => {
+    const agentId = archivedChannels.find((c) => c.id === channelId)?.settings?.archived_agent_id;
+    setActionError(null);
+    const run = async () => {
+      const err = await restoreArchivedChannel({
+        channelId,
+        agentId,
+        agents: archivedAgents,
+        reload: [() => { chatMoved(); return fetchChannels(); }, fetchArchivedChannels, fetchAgentLists],
+      });
+      if (err) setActionError(err);
+    };
+    if (agentId) {
+      setConfirmAction({ title: "Restore agent", body: `Restore the agent for "${channelName}"?`, confirm: "Restore", run });
+      return;
     }
-  }, [selectedChannel, fetchArchivedChannels]);
+    void run();
+  }, [archivedChannels, archivedAgents, fetchChannels, fetchArchivedChannels, chatMoved, fetchAgentLists]);
+
+  const handleDeleteArchivedChannel = useCallback((channelId: string) => {
+    setActionError(null);
+    setConfirmAction({
+      title: "Delete chat for ever",
+      body: "Permanently delete this chat? All messages are erased. This cannot be undone.",
+      confirm: "Delete for ever",
+      danger: true,
+      run: async () => {
+        try {
+          const res = await fetch(`/api/chat/channels/${channelId}`, { method: "DELETE" });
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            setActionError((err as { error?: string }).error ?? `Could not delete chat (${res.status})`);
+            return;
+          }
+          archivedOrder.forget();
+          setArchivedChannels((prev) => prev.filter((c) => c.id !== channelId));
+          if (selectedChannel === channelId) setSelectedChannel(null);
+          await fetchArchivedChannels();
+        } catch (e) {
+          setActionError(e instanceof Error ? e.message : "Could not delete chat.");
+        }
+      },
+    });
+  }, [selectedChannel, archivedOrder, fetchArchivedChannels]);
 
   /* ---- overflow menu handlers ---- */
   const handleEdit = (msgId: string) => {
@@ -2462,14 +2623,21 @@ export function MessagesApp({
     }
   };
 
-  const handleDelete = async (msgId: string) => {
+  const handleDelete = (msgId: string) => {
     setOverflowMenu(null);
-    if (!window.confirm("Delete this message?")) return;
-    try {
-      await apiDeleteMessage(msgId);
-    } catch (e) {
-      setSendError((e as Error).message);
-    }
+    setConfirmAction({
+      title: "Delete message",
+      body: "Delete this message?",
+      confirm: "Delete",
+      danger: true,
+      run: async () => {
+        try {
+          await apiDeleteMessage(msgId);
+        } catch (e) {
+          setSendError((e as Error).message);
+        }
+      },
+    });
   };
 
   const handleCopyLink = async (msgId: string) => {
@@ -2828,7 +2996,7 @@ export function MessagesApp({
       onToggleProjectChannel={(projectId) =>
         setProjectChannelExpanded((prev) => ({ ...prev, [projectId]: !(prev[projectId] !== false) }))
       }
-      onOpenAgentsApp={openAgentsApp}
+      onOpenAgentsApp={() => openAgentsApp()}
       onRestoreArchivedChannel={handleRestoreArchivedChannel}
       onDeleteArchivedChannel={handleDeleteArchivedChannel}
       bus={bus}
@@ -2836,6 +3004,7 @@ export function MessagesApp({
       onSelectBusChannel={selectBusChannel}
       formatRelativeTime={relativeTime}
       agentPresence={agentPresence}
+      menuItems={channelMenuItems}
     />
   );
 
@@ -3391,78 +3560,26 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
         />
       )}
 
-      {/* ---- Agent Context Menu ---- */}
-      {contextMenu && (
-        <AgentContextMenu
-          slug={contextMenu.slug}
-          channelId={selectedChannel ?? undefined}
-          channelType={currentChannel?.type}
-          isMuted={currentChannel?.settings?.muted?.includes(contextMenu.slug) ?? false}
-          x={contextMenu.x}
-          y={contextMenu.y}
-          onClose={() => setContextMenu(null)}
-          onDm={async (slug) => {
-            const existing = channels.find((ch) =>
-              ch.type === "dm"
-              && (ch.members || []).length === 2
-              && (ch.members || []).includes("user")
-              && (ch.members || []).includes(slug)
-            );
-            if (existing) {
-              handleSelectChannel(existing.id);
-            } else {
-              const r = await fetch("/api/chat/channels", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  name: slug, type: "dm",
-                  members: ["user", slug],
-                  description: "",
-                  topic: "",
-                }),
-              });
-              if (r.ok) {
-                const created = await r.json();
-                await fetchChannels();
-                handleSelectChannel(created.id);
-              }
-            }
-            setContextMenu(null);
-          }}
-          onViewInfo={(slug) => {
-            const agent = liveAgents.find((a) => a.name === slug);
-            if (agent) {
-              setAgentInfoPopover({
-                slug,
-                framework: agent.framework || "unknown",
-                model: agent.model || "unknown",
-                status: agent.status || "unknown",
-                x: contextMenu.x,
-                y: contextMenu.y,
-              });
-            }
-            setContextMenu(null);
-          }}
-          onJumpToSettings={(slug) => {
-            window.dispatchEvent(new CustomEvent("taos:open-agent", { detail: { slug } }));
-            setContextMenu(null);
-          }}
-        />
-      )}
 
-      {/* ---- Agent Info Popover ---- */}
-      {agentInfoPopover && (
-        <div
-          role="dialog"
-          aria-label={`Agent info for @${agentInfoPopover.slug}`}
-          className="fixed z-50 bg-shell-surface border border-shell-border rounded-lg shadow-xl p-3 text-xs min-w-[200px]"
-          style={{ top: agentInfoPopover.y, left: agentInfoPopover.x }}
-          onMouseLeave={() => setAgentInfoPopover(null)}
+      {agentInfo && <AgentInfoDialog info={agentInfo} onClose={() => setAgentInfo(null)} />}
+      {confirmAction && (
+        <Dialog
+          title={confirmAction.title}
+          onClose={() => setConfirmAction(null)}
+          actions={<>
+            <PillButton onClick={() => setConfirmAction(null)}>Cancel</PillButton>
+            <PillButton variant="primary" danger={confirmAction.danger} onClick={async () => { const run = confirmAction.run; setConfirmAction(null); await run(); }}>{confirmAction.confirm}</PillButton>
+          </>}
         >
-          <div className="font-semibold text-sm mb-1">@{agentInfoPopover.slug}</div>
-          <div className="opacity-70">Framework: {agentInfoPopover.framework}</div>
-          <div className="opacity-70">Model: {agentInfoPopover.model}</div>
-          <div className="opacity-70">Status: {agentInfoPopover.status}</div>
+          <p className="m-0 text-sm text-shell-text-secondary">{confirmAction.body}</p>
+        </Dialog>
+      )}
+      {actionError && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[10003] max-w-[90vw] rounded-xl border border-red-500/30 bg-shell-bg px-4 py-2 text-sm text-shell-danger shadow-xl" role="alert">
+          <div className="flex items-center gap-3">
+            <span>{actionError}</span>
+            <button type="button" className="min-h-[44px] min-w-[44px] text-shell-text-secondary" aria-label="Dismiss error" onClick={() => setActionError(null)}>×</button>
+          </div>
         </div>
       )}
 
@@ -3503,124 +3620,13 @@ className="shrink-0 p-0.5 rounded hover:bg-shell-surface-active transition-color
         </div>
       )}
 
-      {/* ---- Create Channel — bottom sheet on mobile, centred modal on desktop ---- */}
       {showCreate && (
-        isMobile ? (
-          <div
-            className="fixed inset-0 z-50"
-            onClick={() => setShowCreate(false)}
-            role="dialog"
-            aria-modal="true"
-            aria-label="New channel"
-          >
-            <div
-              className="absolute bottom-0 left-0 right-0 bg-shell-bg border-t border-shell-border rounded-t-2xl p-4 space-y-3"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-sm font-semibold">New Channel</span>
-                <Button variant="ghost" size="icon" onClick={() => setShowCreate(false)} className="h-7 w-7" aria-label="Close">
-                  <X size={15} />
-                </Button>
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="new-channel-name-mobile" className="block uppercase tracking-wider">Name</Label>
-                <Input
-                  id="new-channel-name-mobile"
-                  value={newChannel.name}
-                  onChange={(e) => setNewChannel((s) => ({ ...s, name: e.target.value }))}
-                  placeholder="general"
-                  aria-label="Channel name"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="new-channel-type-mobile" className="block uppercase tracking-wider">Type</Label>
-                <select
-                  id="new-channel-type-mobile"
-                  value={newChannel.type}
-                  onChange={(e) => setNewChannel((s) => ({ ...s, type: e.target.value as "topic" | "group" }))}
-                  className="w-full bg-shell-subtle border border-shell-border rounded-lg px-3 py-2 text-sm text-shell-text outline-none focus:border-accent-line"
-                  aria-label="Channel type"
-                >
-                  <option value="topic">Topic</option>
-                  <option value="group">Group</option>
-                </select>
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="new-channel-topic-mobile" className="block uppercase tracking-wider">Topic</Label>
-                <Input
-                  id="new-channel-topic-mobile"
-                  value={newChannel.topic}
-                  onChange={(e) => setNewChannel((s) => ({ ...s, topic: e.target.value }))}
-                  placeholder="What's this channel about?"
-                  aria-label="Channel topic"
-                />
-              </div>
-              <Button onClick={createChannel} disabled={!newChannel.name.trim()} className="w-full">
-                Create Channel
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="absolute inset-0 bg-shell-scrim flex items-center justify-center z-50 p-4">
-            <Card className="w-full max-w-[380px] max-h-full flex flex-col shadow-2xl bg-shell-bg">
-              <CardHeader className="flex flex-row items-center justify-between gap-2 p-0 px-4 py-3 border-b border-shell-border">
-                <CardTitle className="text-sm font-medium">New Channel</CardTitle>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setShowCreate(false)}
-                  className="h-7 w-7"
-                  aria-label="Close"
-                >
-                  <X size={15} />
-                </Button>
-              </CardHeader>
-              <CardContent className="p-4 pt-4 space-y-3">
-                <div className="space-y-1">
-                  <Label htmlFor="new-channel-name" className="block uppercase tracking-wider">Name</Label>
-                  <Input
-                    id="new-channel-name"
-                    value={newChannel.name}
-                    onChange={(e) => setNewChannel((s) => ({ ...s, name: e.target.value }))}
-                    placeholder="general"
-                    aria-label="Channel name"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="new-channel-type" className="block uppercase tracking-wider">Type</Label>
-                  <select
-                    id="new-channel-type"
-                    value={newChannel.type}
-                    onChange={(e) => setNewChannel((s) => ({ ...s, type: e.target.value as "topic" | "group" }))}
-                    className="w-full bg-shell-subtle border border-shell-border rounded-lg px-3 py-2 text-sm text-shell-text outline-none focus:border-accent-line"
-                    aria-label="Channel type"
-                  >
-                    <option value="topic">Topic</option>
-                    <option value="group">Group</option>
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="new-channel-topic" className="block uppercase tracking-wider">Topic</Label>
-                  <Input
-                    id="new-channel-topic"
-                    value={newChannel.topic}
-                    onChange={(e) => setNewChannel((s) => ({ ...s, topic: e.target.value }))}
-                    placeholder="What's this channel about?"
-                    aria-label="Channel topic"
-                  />
-                </div>
-                <Button
-                  onClick={createChannel}
-                  disabled={!newChannel.name.trim()}
-                  className="w-full"
-                >
-                  Create Channel
-                </Button>
-              </CardContent>
-            </Card>
-          </div>
-        )
+        <NewMessageDialog
+          onClose={() => setShowCreate(false)}
+          isAdmin={isAdmin}
+          onOpenDm={openDm}
+          onCreateChannel={createChannel}
+        />
       )}
 
       {/* ---- Connect Session Wizard ---- */}

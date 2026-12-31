@@ -160,23 +160,21 @@ afterEach(() => {
 describe("restoring an archived chat's agent", () => {
   async function restore(answer: Record<string, unknown>) {
     const fetched = serve(answer);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
     render(<MessagesApp windowId="t" />);
     fireEvent.click(await screen.findByRole("button", { name: "restore-old" }));
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
     const lists = () => fetched.mock.calls.filter(([u]) => u === "/api/agents/archived").length;
     await waitFor(() => expect(lists()).toBeGreaterThan(1));
     await new Promise((r) => setTimeout(r, 20));
-    return alert;
   }
 
   it("shows the server's warning", async () => {
-    const alert = await restore({ success: true, warning: WARNING });
-    expect(alert.mock.calls).toEqual([[WARNING]]);
+    await restore({ success: true, warning: WARNING });
+    expect(screen.getByRole("alert")).toHaveTextContent(WARNING);
   });
 
   it("says nothing extra without one", async () => {
-    const alert = await restore({ success: true });
-    expect(alert).not.toHaveBeenCalled();
+    await restore({ success: true });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
