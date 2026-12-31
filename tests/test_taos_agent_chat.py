@@ -172,9 +172,9 @@ async def test_chat_hermes_without_secret_returns_503(client, app, monkeypatch):
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_chat_opencode_binary_not_found_returns_install_instructions(client, app, monkeypatch):
-    """When opencode genuinely isn't installed anywhere, the error tells the
-    user to install it -- not a vague "unavailable" message."""
+async def test_chat_without_an_engine_starts_the_setup_and_says_so(client, app, monkeypatch):
+    """When opencode isn't there, taOS fetches it itself: the chat says so at
+    once and never asks the person to install anything."""
     from tinyagentos.opencode_runtime import OpenCodeBinaryNotFoundError
 
     await client.patch("/api/taos-agent/settings", json={"model": "gpt-4o"})
@@ -193,9 +193,9 @@ async def test_chat_opencode_binary_not_found_returns_install_instructions(clien
         json={"messages": [{"role": "user", "content": "Hello"}]},
     )
     assert resp.status_code == 503
-    error = resp.json().get("error", "")
-    assert "install" in error.lower()
-    assert "opencode.ai/install" in error
+    assert (resp.json()["code"], resp.json()["engine"]["state"]) == ("engine_missing", "downloading")
+    assert "getting ready" in resp.json()["error"]
+    assert (await client.get("/api/taos-agent/engine")).json()["engine"]["state"] in ("downloading", "failed")
 
 
 @pytest.mark.asyncio

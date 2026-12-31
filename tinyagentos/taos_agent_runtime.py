@@ -444,6 +444,7 @@ async def _ensure_taos_opencode_server_locked(app_state, model: str) -> OpenCode
             model_ids=permitted_models,
             taos_api_base_url=taos_api_base_url,
             taos_api_credential=taos_api_credential,
+            data_dir=data_dir,
         )
         server = OpenCodeServer(cfg)
         servers[model] = server
@@ -461,6 +462,10 @@ async def _ensure_taos_opencode_server_locked(app_state, model: str) -> OpenCode
     # SQLite migration that can take a couple of minutes; a short deadline would
     # spuriously time out the very first taOS-agent chat.
     await server.ensure_running(deadline_s=180.0)
+    own_folder = getattr(app_state, "data_dir", None)
+    if own_folder:
+        from tinyagentos.opencode_engine import note_engine_healthy
+        await asyncio.to_thread(note_engine_healthy, own_folder)
     return server
 
 

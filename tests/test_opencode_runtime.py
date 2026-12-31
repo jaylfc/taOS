@@ -329,7 +329,7 @@ async def test_ensure_running_raises_binary_not_found_error(tmp_path, monkeypatc
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_create_subprocess)
     monkeypatch.setattr(
-        "tinyagentos.opencode_runtime.resolve_opencode_binary", lambda: None
+        "tinyagentos.opencode_runtime.resolve_opencode_binary", lambda data_dir=None: None
     )
 
     with pytest.raises(OpenCodeBinaryNotFoundError):
