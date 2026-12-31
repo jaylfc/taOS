@@ -156,11 +156,9 @@ describe("fetchSubreddit", () => {
     expect(called).toContain("sort=hot");
   });
 
-  it("returns empty listing on network error", async () => {
+  it("throws on network error", async () => {
     globalThis.fetch = mockFetchFail();
-    const result = await fetchSubreddit("LocalLLaMA");
-    expect(result.posts).toEqual([]);
-    expect(result.after).toBeNull();
+    await expect(fetchSubreddit("LocalLLaMA")).rejects.toThrow();
   });
 });
 
@@ -199,11 +197,9 @@ describe("searchReddit", () => {
     expect(called).not.toContain("subreddit=");
   });
 
-  it("returns empty listing on error", async () => {
+  it("throws on error", async () => {
     globalThis.fetch = mockFetchFail();
-    const result = await searchReddit("test");
-    expect(result.posts).toEqual([]);
-    expect(result.after).toBeNull();
+    await expect(searchReddit("test")).rejects.toThrow();
   });
 });
 
@@ -226,11 +222,9 @@ describe("fetchSaved", () => {
     expect(called).toContain("after=t3_cursor");
   });
 
-  it("returns empty listing on error", async () => {
+  it("throws on error", async () => {
     globalThis.fetch = mockFetchFail();
-    const result = await fetchSaved();
-    expect(result.posts).toEqual([]);
-    expect(result.after).toBeNull();
+    await expect(fetchSaved()).rejects.toThrow();
   });
 });
 

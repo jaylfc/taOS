@@ -59,7 +59,7 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
             input.current?.focus();
           }}
           className={cn(
-            "flex size-7 shrink-0 items-center justify-center rounded-full text-shell-text/70 hover:bg-shell-surface-hover max-md:size-10",
+            "flex size-7 shrink-0 items-center justify-center rounded-full text-shell-text/70 hover:bg-shell-surface-hover max-md:size-11",
             FOCUS_INSET,
             clearButtonClassName,
           )}

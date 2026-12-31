@@ -141,22 +141,18 @@ describe("fetchSubreddit", () => {
     expect(url).toContain("after=t3_cursor");
   });
 
-  it("returns empty listing on non-ok response", async () => {
+  it("throws on non-ok response", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: false,
       status: 500,
     });
 
-    const result = await fetchSubreddit("rust");
-    expect(result.posts).toEqual([]);
-    expect(result.after).toBeNull();
+    await expect(fetchSubreddit("rust")).rejects.toThrow();
   });
 
-  it("returns empty listing on network error", async () => {
+  it("throws on network error", async () => {
     global.fetch = vi.fn().mockRejectedValue(new Error("offline"));
-    const result = await fetchSubreddit("rust");
-    expect(result.posts).toEqual([]);
-    expect(result.after).toBeNull();
+    await expect(fetchSubreddit("rust")).rejects.toThrow();
   });
 
   it("returns empty posts when data.posts is not an array", async () => {
@@ -226,21 +222,18 @@ describe("searchReddit", () => {
     expect(url).toContain("subreddit=typescript");
   });
 
-  it("returns empty listing on non-ok response", async () => {
+  it("throws on non-ok response", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: false,
       status: 500,
     });
 
-    const result = await searchReddit("test");
-    expect(result.posts).toEqual([]);
-    expect(result.after).toBeNull();
+    await expect(searchReddit("test")).rejects.toThrow();
   });
 
-  it("returns empty listing on network error", async () => {
+  it("throws on network error", async () => {
     global.fetch = vi.fn().mockRejectedValue(new Error("offline"));
-    const result = await searchReddit("test");
-    expect(result.posts).toEqual([]);
+    await expect(searchReddit("test")).rejects.toThrow();
   });
 });
 
@@ -298,21 +291,18 @@ describe("fetchSaved", () => {
     expect(url).toContain("after=t3_cursor");
   });
 
-  it("returns empty listing on non-ok response", async () => {
+  it("throws on non-ok response", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: false,
       status: 401,
     });
 
-    const result = await fetchSaved();
-    expect(result.posts).toEqual([]);
-    expect(result.after).toBeNull();
+    await expect(fetchSaved()).rejects.toThrow();
   });
 
-  it("returns empty listing on network error", async () => {
+  it("throws on network error", async () => {
     global.fetch = vi.fn().mockRejectedValue(new Error("offline"));
-    const result = await fetchSaved();
-    expect(result.posts).toEqual([]);
+    await expect(fetchSaved()).rejects.toThrow();
   });
 });
 
