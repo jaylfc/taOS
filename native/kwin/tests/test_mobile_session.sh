@@ -431,6 +431,26 @@ services_know_the_app_folders() {
     clean
 }
 
+# D-Bus asks for the portal once and waits: a portal that is stopped then must be started again by the session.
+portal_starts_again_once_the_display_is_known() {
+    local handed stop reset start
+    setup
+    stub "$D/bin/dbus-update-activation-environment" "echo handed >>'$D/events.log'"
+    stub "$D/prefix/bin/taos-kwin-session-inner" "TAOS_KWIN_TEST=0 exec '$D/prefix/bin/taos-kwin-session' inner"
+    run_until_shell desktop || return 1
+    stop_and_wait
+    handed=$(grep -n '^handed' "$D/events.log" | head -n 1 | cut -d: -f1)
+    stop=$(grep -n '^systemctl --user stop xdg-desktop-portal.service' "$D/events.log" | head -n 1 | cut -d: -f1)
+    reset=$(grep -n '^systemctl --user reset-failed .*xdg-desktop-portal-gtk.service' "$D/events.log" | head -n 1 | cut -d: -f1)
+    start=$(grep -n '^systemctl --user start --no-block xdg-desktop-portal.service' "$D/events.log" | head -n 1 | cut -d: -f1)
+    [ -n "$handed" ] && [ -n "$stop" ] && [ -n "$reset" ] && [ -n "$start" ] || { show; return 1; }
+    [ "$handed" -lt "$stop" ] && [ "$stop" -lt "$reset" ] && [ "$reset" -lt "$start" ] || { show; return 1; }
+    # the portal waits for its helpers, and D-Bus still waits for the first ones
+    has '^systemctl --user start --no-block xdg-desktop-portal-gtk.service' \
+        && has '^systemctl --user start --no-block plasma-xdg-desktop-portal-kde.service' || { show; return 1; }
+    clean
+}
+
 # All of them, or only those named on the command line.
 [ $# -gt 0 ] || set -- phone_starts_locked_with_its_own_defaults phone_leaves_config_and_display_alone guard_runs_before_the_shell \
     no_guard_means_no_session guard_lost_later_ends_the_session healthy_guard_keeps_the_session two_bad_checks_are_forgiven \
@@ -443,7 +463,7 @@ services_know_the_app_folders() {
     launcher_is_the_home_screen keyboard_tool_is_not_started_as_the_sign_in lock_settings_cannot_be_overridden home_button_puts_the_apps_away_then_resets_home logout_brings_the_previous_shell_back \
     desktop_is_unchanged desktop_end_with_status_0_stays_0 shell_is_told_the_profile \
     mobile_locks_internal_panel_rotation mobile_locks_panel_rotation_by_name_when_type_is_string desktop_does_not_touch_rotation hanging_kscreen_doctor_does_not_hold_mobile_session \
-    apps_from_flathub_have_their_icons services_know_the_app_folders
+    apps_from_flathub_have_their_icons services_know_the_app_folders portal_starts_again_once_the_display_is_known
 for t; do
     check "$t" "$t"
 done
