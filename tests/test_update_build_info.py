@@ -4,6 +4,7 @@ import subprocess
 from types import SimpleNamespace
 
 import tinyagentos.routes.settings as s
+from tinyagentos import __version__
 
 
 def _g(cwd, *a):
@@ -92,7 +93,7 @@ def test_same_version_different_builds(tmp_path, monkeypatch):
     assert cur["date"] != new["date"] or cur["commit"] != new["commit"]
     assert new["changes"] == 1
     # old fields still present
-    assert res["current_version"] == "1.0.0-beta.59"
+    assert res["current_version"] == __version__
     assert res["has_updates"] is True
 
 
