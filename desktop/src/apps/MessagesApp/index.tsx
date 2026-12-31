@@ -1349,8 +1349,10 @@ export function MessagesApp({
   /* ---- fetch channels + unread ---- */
   const openOrder = useAnswerOrder();
   const archivedOrder = useAnswerOrder();
+  const levelOrder = useAnswerOrder();
   const fetchChannels = useCallback(async () => {
     const ask = openOrder.ask();
+    const askLevels = levelOrder.ask();
     try {
       const qs = scope?.projectId
         ? `?project_id=${encodeURIComponent(scope.projectId)}&archived=false`
@@ -1375,14 +1377,14 @@ export function MessagesApp({
         // caller's notification levels; seed both for a cold-start-correct
         // sidebar (unread_tick frames keep mentions live afterwards).
         setMentions(data.mentions ?? {});
-        setNotificationLevels(data.notification_levels ?? {});
+        if (levelOrder.take(askLevels)) setNotificationLevels(data.notification_levels ?? {});
       }
     } catch {
       /* offline */
     } finally {
       setChannelsLoaded(true);
     }
-  }, [scope?.projectId, openOrder]);
+  }, [scope?.projectId, openOrder, levelOrder]);
 
   const openFirstChat = useCallback((channelId: string) => {
     backedOutRef.current = false;
@@ -1910,9 +1912,9 @@ export function MessagesApp({
         try {
           await patchChannel(channel.id, { archived: true });
           chatMoved();
-          const remaining = channels.filter((c) => c.id !== channel.id && !c.settings?.archived);
+          const remaining = channelsRef.current.filter((c) => c.id !== channel.id && !c.settings?.archived);
           const next = remaining[0]?.id ?? null;
-          setChannels(remaining);
+          setChannels((all) => all.filter((c) => c.id !== channel.id));
           if (selectedChannelRef.current === channel.id) {
             selectedChannelRef.current = next;
             setSelectedChannel(isMobile ? null : next);
@@ -1926,17 +1928,18 @@ export function MessagesApp({
         }
       },
     });
-  }, [channels, fetchChannels, fetchArchivedChannels, chatMoved, scope?.projectId, isMobile]);
+  }, [fetchChannels, fetchArchivedChannels, chatMoved, scope?.projectId, isMobile]);
 
   const setChatNotifications = useCallback(async (channelId: string, level: NotificationLevel) => {
     setActionError(null);
     try {
       const saved = await setNotificationLevel(channelId, level);
+      levelOrder.forget();
       setNotificationLevels((all) => ({ ...all, [channelId]: saved }));
     } catch (e) {
       setActionError(e instanceof Error ? e.message : "Could not change the notifications of this chat.");
     }
-  }, []);
+  }, [levelOrder]);
 
   const channelMenuItems = useCallback((channel: Channel): MenuItem[] => {
     const agentMember = channel.type === "dm" ? (channel.members ?? []).find((m) => m !== "user") : undefined;
@@ -2463,10 +2466,11 @@ export function MessagesApp({
 
   /** The chat exists now: it opens also when the list cannot be read again. */
   const openCreated = useCallback(async (chat: Channel) => {
+    openOrder.forget();
     await fetchChannels();
     setChannels((all) => (all.some((c) => c.id === chat.id) ? all : [chat, ...all]));
     handleSelectChannel(chat.id);
-  }, [fetchChannels, handleSelectChannel]);
+  }, [fetchChannels, handleSelectChannel, openOrder]);
 
   const openDm = useCallback(async ({ name: slug, kind }: Person): Promise<boolean> => {
     setActionError(null);
@@ -2569,14 +2573,16 @@ export function MessagesApp({
             setActionError((err as { error?: string }).error ?? `Could not delete chat (${res.status})`);
             return;
           }
+          archivedOrder.forget();
           setArchivedChannels((prev) => prev.filter((c) => c.id !== channelId));
           if (selectedChannel === channelId) setSelectedChannel(null);
+          await fetchArchivedChannels();
         } catch (e) {
           setActionError(e instanceof Error ? e.message : "Could not delete chat.");
         }
       },
     });
-  }, [selectedChannel, fetchArchivedChannels]);
+  }, [selectedChannel, archivedOrder, fetchArchivedChannels]);
 
   /* ---- overflow menu handlers ---- */
   const handleEdit = (msgId: string) => {

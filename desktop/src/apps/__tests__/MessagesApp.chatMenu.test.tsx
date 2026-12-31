@@ -53,8 +53,8 @@ vi.mock("@/registry/app-registry", () => ({
 }));
 
 vi.mock("../chat/MessageList", () => ({
-  MessageList: ({ hideHeader, pinnedPopoverOpen }: { hideHeader?: boolean; pinnedPopoverOpen?: boolean }) => (
-    <div data-testid="message-list" data-hide-header={String(!!hideHeader)} data-pin-open={String(!!pinnedPopoverOpen)} />
+  MessageList: ({ hideHeader, pinnedPopoverOpen, selectedChannel }: { hideHeader?: boolean; pinnedPopoverOpen?: boolean; selectedChannel?: string | null }) => (
+    <div data-testid="message-list" data-chat={selectedChannel ?? ""} data-hide-header={String(!!hideHeader)} data-pin-open={String(!!pinnedPopoverOpen)} />
   ),
 }));
 
@@ -178,6 +178,10 @@ function hold(fits: (url: string, init?: RequestInit) => boolean): () => void {
   return go;
 }
 
+/** The page asks again a second after it gets the focus. */
+const asked = (start: string) =>
+  waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).startsWith(start))).toBe(true), { timeout: 4000 });
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -244,12 +248,41 @@ describe.each([["desktop", false], ["phone", true]])("the menu of a chat on the 
     await openMenu();
     const go = hold((url) => url.startsWith("/api/chat/channels?archived=false"));
     fireEvent.focus(window);
-    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).startsWith("/api/chat/channels?archived=false"))).toBe(true), { timeout: 4000 }); // the refresh waits a second for more of the same
+    await asked("/api/chat/channels?archived=false");
     pick("Delete chat");
     fireEvent.click(within(screen.getByRole("dialog", { name: "Delete chat" })).getByRole("button", { name: "Delete chat" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "More actions for Tom" })).toBeNull());
     await act(async () => { go(); await new Promise((r) => setTimeout(r, 20)); });
     expect(screen.queryByRole("button", { name: "More actions for Tom" })).toBeNull();
+  });
+
+  it("keeps a chat that came while the question was open", async () => {
+    await openMenu();
+    pick("Delete chat");
+    const real = globalThis.fetch;
+    let lists = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (!url.startsWith("/api/chat/channels?archived=false")) return real(url, init);
+      if (++lists > 1) throw new TypeError("Failed to fetch");
+      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ channels: [TOM, TEAM, { ...TEAM, id: "c3", name: "Late" }] }) };
+    }));
+    fireEvent.focus(window);
+    await screen.findByRole("button", { name: "More actions for Late" }, { timeout: 4000 });
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Delete chat" })).getByRole("button", { name: "Delete chat" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "More actions for Tom" })).toBeNull());
+    expect(screen.getByRole("button", { name: "More actions for Late" })).toBeTruthy();
+  });
+
+  it("keeps Unmute when older settings come late", async () => {
+    const sent = await openMenu();
+    const go = hold((url) => url === "/api/chat/unread");
+    fireEvent.focus(window);
+    await asked("/api/chat/unread");
+    pick("Mute");
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await act(async () => { go(); await new Promise((done) => setTimeout(done, 20)); });
+    fireEvent.click(screen.getByRole("button", { name: "More actions for Tom" }));
+    expect(screen.getByRole("menuitem", { name: "Unmute" })).toBeInTheDocument();
   });
 
   it("lets someone who is no administrator mute, but not delete", async () => {
@@ -366,6 +399,24 @@ describe("a new message", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "New message" })).toBeNull());
     expect((await screen.findAllByText(name)).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: `More actions for ${name}` })).toBeTruthy();
+    expect(screen.getByTestId("message-list").dataset.chat).toBe(name === "ann" ? "c9" : "c8");
+  });
+
+  it("keeps the new chat when a list asked for before it comes late", async () => {
+    await start({}, { projectId: "p1" });
+    const go = hold((url) => url.startsWith("/api/chat/channels?"));
+    fireEvent.focus(window);
+    await asked("/api/chat/channels?");
+    const second = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/chat/channels?")) throw new TypeError("Failed to fetch");
+      return second(url, init);
+    }));
+    fireEvent.click(screen.getByRole("button", { name: /^ann/ }));
+    await waitFor(() => expect(screen.getByTestId("message-list").dataset.chat).toBe("c9"));
+    await act(async () => { go(); await new Promise((done) => setTimeout(done, 20)); });
+    expect(screen.getByRole("button", { name: "More actions for ann" })).toBeTruthy();
+    expect(screen.getByTestId("message-list").dataset.chat).toBe("c9");
   });
 
   it("takes an old refusal away at the next try", async () => {
