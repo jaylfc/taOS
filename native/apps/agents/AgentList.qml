@@ -58,6 +58,19 @@ ListView {
         onObjectRemoved: list.recount()
     }
 
+    // The menu of a row: open it, write to it, and what its own page offers.
+    function openMenu(name, row, point) {
+        const opts = [{ id: "open", text: qsTr("Open"), glyph: "sliders" }]
+        if (dir.canMessage)
+            opts.push({ id: "message", text: qsTr("Message"), glyph: "message" })
+        for (const act of dir.agent(name).actions || [])
+            opts.push({ id: act, text: Tone.actionLabel(act), glyph: Tone.actionGlyph(act), danger: act === "stop" })
+        menu.agent = name
+        menu.row = row
+        menu.options = opts.map(o => Object.assign({ enabled: true, reason: "" }, o))
+        menu.openAt(row, point)
+    }
+
     clip: true
     model: dir.model
     currentIndex: -1
@@ -122,6 +135,55 @@ ListView {
             deviceReach: cell.deviceReach
             selected: list.selected === cell.name
             onClicked: { list.currentIndex = cell.index; list.chosen(cell.name) }
+            // no click follows a press and hold, and a list that starts to scroll takes the press away
+            onPressAndHold: list.openMenu(cell.name, line, Qt.point(pressX, pressY))
+            Keys.onMenuPressed: list.openMenu(cell.name, line, null)
+            Keys.onPressed: (e) => {
+                if (e.key === Qt.Key_F10 && (e.modifiers & Qt.ShiftModifier)) { list.openMenu(cell.name, line, null); e.accepted = true }
+            }
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad   // a finger has no buttons: every tap would count
+                onTapped: (point) => list.openMenu(cell.name, line, point.position)
+            }
         }
+    }
+
+    MoveMenu {
+        id: menu
+        objectName: "agentMenu"
+        property string agent: ""
+        property Item row: null
+        property string next: ""          // done when the menu is gone: while it fades it would take the focus away again
+        function focusRow() { if (row) row.forceActiveFocus(Qt.TabFocusReason) }
+        parent: list
+        margins: sheet ? 0 : 8
+        heading: sheet && agent !== "" ? list.dir.agent(agent).title || agent : ""
+        sheet: Look.phoneRoom(list.Window.width)
+        function run(id) {
+            if (id === "open") { list.chosen(agent); return }
+            if (Tone.needsConfirm(id)) { confirm.action = id; confirm.open(); return }
+            focusRow()
+            if (id === "message") list.dir.messageAgent(agent)
+            else list.dir.act(agent, id)
+        }
+        onChosen: (id) => { if (visible) next = id; else run(id) }
+        onClosed: {
+            const id = next
+            next = ""
+            if (id === "") focusRow(); else run(id)
+        }
+    }
+    ConfirmSheet {
+        id: confirm
+        objectName: "agentConfirm"
+        property string action: ""
+        title: qsTr("%1 %2?").arg(Tone.actionLabel(action)).arg(menu.agent !== "" ? list.dir.agent(menu.agent).title || menu.agent : "")
+        detail: action === "stop" ? qsTr("Its container shuts down and it stops answering until you start it again.")
+                                  : qsTr("Work in progress may be interrupted.")
+        confirmText: Tone.actionLabel(action)
+        destructive: true
+        onClosed: menu.focusRow()
+        onAccepted: { list.dir.act(menu.agent, action); close() }
     }
 }

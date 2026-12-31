@@ -54,6 +54,8 @@ void ChatEngine::readState()
     for (const QString &name : names)
         if (sectionOrder(name) < 3 || name == u"Remote"_s) // only sections the app has
             m_collapsed.insert(name);
+    if (!settings.value(u"archivedOpen"_s, false).toBool())
+        m_collapsed.insert(u"Archived"_s); // closed until the person opens it
     rebuildChannels();
 }
 
@@ -63,6 +65,7 @@ void ChatEngine::writeState()
         return;
     QSettings settings(m_stateFile, QSettings::IniFormat);
     QStringList names(m_collapsed.begin(), m_collapsed.end());
+    settings.setValue(u"archivedOpen"_s, !names.removeAll(u"Archived"_s));
     std::sort(names.begin(), names.end());
     settings.setValue(u"closedSections"_s, names);
 }

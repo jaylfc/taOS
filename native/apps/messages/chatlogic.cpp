@@ -137,6 +137,8 @@ int sectionOrder(const QString &section)
         return 1;
     if (section == u"Direct Messages"_s)
         return 2;
+    if (section == u"Archived"_s)
+        return 4;
     return 3;
 }
 

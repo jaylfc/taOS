@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 find_package(Qt6 6.8 REQUIRED COMPONENTS Qml Quick QuickControls2 Gui)
 
-set(MESSAGES_QML Main.qml ChannelList.qml Conversation.qml MessageRow.qml MessageParts.qml Composer.qml Switcher.qml MIcon.qml MEmpty.qml)
+set(MESSAGES_QML Main.qml ChannelList.qml ChatRowMenu.qml AgentInfoSheet.qml Conversation.qml MessageRow.qml MessageParts.qml Composer.qml Switcher.qml MIcon.qml MEmpty.qml)
 set(MESSAGES_CPP chatlogic.cpp chatlogic.h chatmodels.cpp chatmodels.h chatengine.cpp chatengine.h
-    chathistory.cpp chatpeople.cpp messagemerge.cpp)
+    chatactions.cpp chathistory.cpp chatpeople.cpp messagemerge.cpp)
 
 # The engine and its models, linked into the app and into the tests.
 add_library(taos_messages_engine OBJECT ${MESSAGES_CPP})
 target_include_directories(taos_messages_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(taos_messages_engine PUBLIC taosqt Qt6::Core Qt6::Gui Qt6::Qml)
+target_link_libraries(taos_messages_engine PUBLIC taosqt taos_applaunch Qt6::Core Qt6::Gui Qt6::Qml)
 set_target_properties(taos_messages_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 taos_add_native_app(
@@ -17,7 +17,7 @@ taos_add_native_app(
   COMMENT "Chat with your agents and channels"
   CATEGORIES Network InstantMessaging
   QML_MAIN Main.qml
-  QML_FILES ChannelList.qml Conversation.qml MessageRow.qml MessageParts.qml Composer.qml Switcher.qml MIcon.qml MEmpty.qml
+  QML_FILES ChannelList.qml ChatRowMenu.qml AgentInfoSheet.qml Conversation.qml MessageRow.qml MessageParts.qml Composer.qml Switcher.qml MIcon.qml MEmpty.qml
   LIBS Qt6::Quick Qt6::QuickControls2)
 taos_apps_use_common(taos-messages)
 target_link_libraries(taos-messages PRIVATE taos_messages_engine)
@@ -135,3 +135,15 @@ add_test(NAME apps_tst_people COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${
          XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/cfg_people
          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_people>)
 set_tests_properties(apps_tst_people PROPERTIES TIMEOUT 300)
+
+# The menu of a row: every way to open it, what it does, what a refusal says.
+add_executable(tst_row_menu tests/tst_row_menu.cpp)
+target_link_libraries(tst_row_menu PRIVATE taos_messages_engine taosqt Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml)
+target_include_directories(tst_row_menu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../tests)
+target_compile_definitions(tst_row_menu PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_chat_controller.py")
+taos_apps_use_common(tst_row_menu)
+qt_add_resources(tst_row_menu "tst_row_menu_qml" PREFIX "/my.taos.messages" BASE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${_abs})
+add_test(NAME apps_tst_row_menu COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_row_menu
+         XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/cfg_row_menu
+         QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_row_menu>)
+set_tests_properties(apps_tst_row_menu PROPERTIES TIMEOUT 300)

@@ -129,3 +129,15 @@ Transport facts the engine is built on:
 
 83 rows: 55 in the first cut (of which 6 do more than the web app), 25 later, 3 not applicable.
 Rows marked "first cut (display); X later" count as first cut; the later part is listed in the next commits.
+
+## Menu of a row
+
+Right click, press and hold, the Menu key and Shift+F10 open it, on a phone as a sheet from the bottom.
+
+- Open; Mute or Unmute (the person's own notifications, never the agent).
+- A chat with an agent: Agent info, Agent settings (the Agents app on that agent).
+- Delete chat, for the administrator, not for a project's or the agents' own channel: it asks first, then the chat
+  moves to "Archived" at the end of the list with all its messages. There it can be read, restored (with its agent, when
+  both were archived together) or deleted for ever.
+
+A controller that is too old to archive a chat answers "ok" and does nothing; the app looks at the list and says so.

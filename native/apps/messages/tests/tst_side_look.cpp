@@ -157,7 +157,7 @@ private Q_SLOTS:
             QQuickItem *hh = header(u"Channels"_s);
             return hh && !hh->property("open").toBool();
         }));
-        QVERIFY(person(u"ch-build"_s) == nullptr);
+        QVERIFY(waitFor([&] { return person(u"ch-build"_s) == nullptr; })); // the row goes with the next frame
         QVERIFY(person(u"ch-general"_s) != nullptr);
     }
     void a_closed_section_stays_closed_in_a_new_window()
@@ -205,7 +205,7 @@ private Q_SLOTS:
             QQuickItem *hh = header(u"Channels"_s);
             return hh && !hh->property("open").toBool();
         }));
-        QVERIFY(person(u"ch-build"_s) == nullptr);
+        QVERIFY(waitFor([&] { return person(u"ch-build"_s) == nullptr; })); // the row goes with the next frame
 
         QQuickItem *search = findItem(m_win->contentItem(), [](QQuickItem *i) { return i->objectName() == u"sideSearch"_s; });
         QVERIFY(search);
@@ -217,7 +217,7 @@ private Q_SLOTS:
         layout();
         clickItem(header(u"Channels"_s));
         QVERIFY(waitFor([&] { return m_list->property("count").toInt() == 9; }));
-        QVERIFY(person(u"ch-build"_s) != nullptr);
+        QVERIFY(waitFor([&] { return person(u"ch-build"_s) != nullptr; })); // a new row is drawn with the next frame
     }
     void nothing_found_is_said()
     {

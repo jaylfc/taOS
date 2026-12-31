@@ -48,7 +48,7 @@ Item {
             readonly property real padLeft: phone ? 12 : 36
             readonly property real padBottom: phone ? 12 : 14
             readonly property bool topicOrGroup: root.engine.selectedType === "topic" || root.engine.selectedType === "group"
-            readonly property bool agentDm: !topicOrGroup && root.engine.selectedSection === "Agents-DMs"
+            readonly property bool agentDm: !topicOrGroup && root.engine.selectedIsAgent
             implicitHeight: content.implicitHeight + padTop + padBottom
             RowLayout {
                 id: content
@@ -302,7 +302,26 @@ Item {
             id: composer
             Layout.fillWidth: true
             engine: root.engine
-            visible: true
+            visible: !root.engine.selectedArchived
+        }
+        RowLayout {
+            objectName: "archivedStrip"
+            Layout.fillWidth: true
+            Layout.margins: Look.space3
+            visible: root.engine.selectedArchived
+            spacing: Look.space3
+            TaosText {
+                Layout.fillWidth: true
+                text: qsTr("This chat is in Archived. Restore it to write in it.")
+                color: Look.textSecondary; font.pixelSize: Look.small; wrapMode: Text.Wrap
+                Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
+            }
+            TaosButton {
+                objectName: "archivedRestore"
+                visible: root.engine.isAdmin
+                text: qsTr("Restore")
+                onClicked: root.engine.restoreChannel(root.engine.selectedId)
+            }
         }
     }
 
