@@ -11,7 +11,7 @@ const APPS = [
   { ...base, id: "gitea", name: "Gitea", type: "service", category: "dev-tool", description: "Git at home", stars: 5 },
   { ...base, id: "searx", name: "SearX", type: "service", description: "Private search" },
   { ...base, id: "oldtool", name: "OldTool", type: "service", category: "dev-tool", description: "Old", hardware_tiers: { nowhere: "full" } },
-  { ...base, id: "oldsvc", name: "OldService", type: "service", description: "Older", hardware_tiers: { nowhere: "full" } },
+  { ...base, id: "oldsvc", name: "OldService", type: "service", category: "infrastructure", description: "Older", hardware_tiers: { nowhere: "full" } },
   { ...base, id: "big", name: "BigModel", type: "model", description: "Big", hardware_tiers: { "x86-cuda-12gb": "full" } },
   { ...base, id: "plug", name: "Plug", type: "plugin", description: "A plugin" },
   { ...base, id: "srv", name: "ToolSrv", type: "mcp", description: "A server" },
@@ -135,7 +135,7 @@ describe("lists", () => {
   it("keeps the chip of a kind that only has incompatible apps (5FA-), and narrows those too (5FBC)", async () => {
     window.localStorage.setItem("taos.store.filter.anon.default", JSON.stringify({ devices: ["local"], backends: [] }));
     await open("Apps");
-    fireEvent.click(screen.getByRole("button", { name: "Dev Tools" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tools" }));
     fireEvent.click(screen.getByRole("button", { name: /show .*won't run/i }));
     expect(screen.getByRole("button", { name: "OldTool" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "OldService" })).toBeNull();

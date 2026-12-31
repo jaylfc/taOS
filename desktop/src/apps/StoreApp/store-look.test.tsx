@@ -9,7 +9,7 @@ import { StoreApp } from "./index";
 
 const APPS = [
   { id: "gitea", name: "Gitea", type: "service", category: "dev-tool", version: "1.2", description: "Git at home", installed: false, repo: "go-gitea/gitea", variants: [{ id: "a", name: "Small" }, { id: "b", name: "Large" }] },
-  { id: "searx", name: "SearX", type: "service", version: "1", description: "Private search", installed: true },
+  { id: "searx", name: "SearX", type: "service", category: "infrastructure", version: "1", description: "Private search", installed: true },
 ];
 const TARGETS = [
   { name: "local", label: "Controller", type: "local" },
@@ -55,14 +55,14 @@ describe("Store sections", () => {
   it("has the native sections in order, then Yours", async () => {
     await open("Discover");
     const names = within(screen.getByRole("navigation", { name: "Store sections" })).getAllByRole("button").map((b) => b.getAttribute("aria-label"));
-    expect(names).toEqual(["Discover", "Apps", "Agents", "Models", "MCP Servers", "Plugins", "Themes", "Studios", "Installed", "Updates"]);
+    expect(names).toEqual(["Discover", "Apps", "Agents", "Models", "Tool servers", "Studios", "Plugins", "Themes", "Installed", "Updates"]);
     expect(screen.getByRole("heading", { name: "Yours" })).toBeInTheDocument();
     expect(nav("Discover").getAttribute("aria-current")).toBe("page");
   });
 
   it("narrows Apps to developer tools", async () => {
     await open();
-    fireEvent.click(screen.getByRole("button", { name: "Dev Tools" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tools" }));
     expect(screen.getByRole("button", { name: "Gitea" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "SearX" })).toBeNull();
   });

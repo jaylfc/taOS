@@ -10,10 +10,12 @@ import { StoreSide } from "./StoreSide";
 import { StorePages } from "./StorePages";
 import { DeviceFilter } from "./DeviceSheet";
 import { DetailPage } from "./DetailPage";
-import { SECTIONS, type SectionId } from "./sections";
+import { SECTIONS, type SectionId, resolveSection } from "./sections";
 import type { OptionalEntry } from "./ListPage";
 
 export interface StoreProps {
+  /** The section to open with, also under a name it had before. */
+  section?: string;
   apps: CatalogApp[];
   loading: boolean;
   installTargets: InstallTarget[];
@@ -41,7 +43,7 @@ export function StoreShell(props: StoreProps & { phone?: boolean }) {
     apps, installTargets, onInstall, onUninstall = () => {}, runtimeHosts = {}, compatMap,
     latest = {}, agentList = [], recommendedFramework = "", offline = false, phone = false,
   } = props;
-  const [section, setSection] = useState<SectionId>("discover");
+  const [section, setSection] = useState<SectionId>(() => resolveSection(props.section) ?? "discover");
   const [query, setQuery] = useState("");
   const [opened, setOpened] = useState<{ id: string; target: string } | null>(null);
   const restore = useRef(false);
