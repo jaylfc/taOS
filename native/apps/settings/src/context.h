@@ -26,6 +26,7 @@
 #include "toastsettings.h"
 #include "updatepage.h"
 #include "updateplan.h"
+#include "defaultapps.h"
 
 namespace TaosSettings {
 
@@ -64,6 +65,7 @@ class SettingsContext : public QObject {
     Q_PROPERTY(QObject *nav READ navObject CONSTANT)
     Q_PROPERTY(QObject *themes READ themesObject CONSTANT)
     Q_PROPERTY(QObject *dock READ dockObject CONSTANT)
+    Q_PROPERTY(QObject *defaults READ defaultsObject CONSTANT)
     Q_PROPERTY(QObject *notifications READ notificationsObject CONSTANT)
     Q_PROPERTY(bool toastsInstalled READ toastsInstalled CONSTANT)
     Q_PROPERTY(QObject *desktop READ desktopObject CONSTANT)
@@ -90,6 +92,7 @@ public:
     Navigator *nav() { return &m_nav; }
     ThemeManager *themes() { return m_themes.get(); }
     DockSettings *dock() { return &m_dock; }
+    DefaultApps *defaults() { return &m_defaults; }
     ToastSettings *notifications() { return &m_notifications; }
     bool toastsInstalled() const;
     DesktopSettings *desktop() { return &m_desktop; }
@@ -113,6 +116,7 @@ public:
     QObject *navObject() { return &m_nav; }
     QObject *themesObject() { return m_themes.get(); }
     QObject *dockObject() { return &m_dock; }
+    QObject *defaultsObject() { return &m_defaults; }
     QObject *notificationsObject() { return &m_notifications; }
     QObject *desktopObject() { return &m_desktop; }
     QObject *frameObject() { return &m_frame; }
@@ -148,6 +152,7 @@ private:
     Style m_style;
     std::unique_ptr<ThemeManager> m_themes;
     DockSettings m_dock;
+    DefaultApps m_defaults;
     ToastSettings m_notifications;
     DesktopSettings m_desktop;
     FrameSettings m_frame;
