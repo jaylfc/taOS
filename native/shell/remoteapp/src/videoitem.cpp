@@ -3,6 +3,8 @@
 #include "keys.h"
 #include "stream.h"
 
+#include <QDBusConnection>
+#include <QDBusMessage>
 #include <QGuiApplication>
 #include <QInputMethod>
 #include <QQuickWindow>
@@ -306,11 +308,14 @@ void VideoItem::setTyping(bool on) {
         QGuiApplication::inputMethod()->update(Qt::ImQueryAll);
         QGuiApplication::inputMethod()->show();
     } else {
-        // hide() alone leaves the phone's keyboard up: it goes when the field loses the focus.
         QGuiApplication::inputMethod()->hide();
-        setFocus(false);
-        QTimer::singleShot(200, this, [this] { if (!m_typing) forceActiveFocus(); });
     }
+    // Qt 6.11 with text-input-v3 never tells the compositor that the field is done, so squeekboard
+    // would stay. Where it runs it is told directly; elsewhere nobody listens.
+    QDBusMessage m = QDBusMessage::createMethodCall("sm.puri.OSK0", "/sm/puri/OSK0", "sm.puri.OSK0", "SetVisible");
+    m.setAutoStartService(false);
+    m << on;
+    QDBusConnection::sessionBus().send(m);
     emit typingChanged();
 }
 
