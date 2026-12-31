@@ -5,7 +5,7 @@ import { useStoreData } from "./use-store-data";
 
 export { AppCard } from "./AppCard";
 
-export function StoreApp({ windowId: _windowId }: { windowId: string }) {
+export function StoreApp({ windowId: _windowId, section }: { windowId: string; section?: string }) {
   const isMobile = useIsMobile();
   const data = useStoreData();
   const props: StoreProps = {
@@ -26,6 +26,7 @@ export function StoreApp({ windowId: _windowId }: { windowId: string }) {
     recommendedFramework: data.recommendedFramework,
     offline: data.offline,
     onRetry: data.retry,
+    section,
   };
   return isMobile ? <MobileStore {...props} /> : <StoreShell {...props} />;
 }

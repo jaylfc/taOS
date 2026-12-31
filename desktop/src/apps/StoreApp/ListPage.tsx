@@ -6,7 +6,7 @@ import { RowGrid } from "./AppRow";
 import { TaosAppsSection } from "./TaosAppsSection";
 import { ImportAppButton } from "./ImportAppButton";
 import { IncompatibleToggle } from "./IncompatibleToggle";
-import { APP_CHIPS, SECTIONS, sectionOf, type SectionId } from "./sections";
+import { APP_CHIPS, SECTIONS, chipOf, sectionOf, type SectionId } from "./sections";
 
 export interface OptionalEntry { id: string; version: string; installed: boolean; update_available: boolean }
 
@@ -50,16 +50,18 @@ export function ListPage({ section, query, apps, incompatible, optional, target,
 }) {
   const [chip, setChip] = useState("all");
   const meta = SECTIONS.find((s) => s.id === section)!;
-  const isOf = (types: string[]) => (a: CatalogApp) => types.includes(a.type) || types.includes(a.category ?? "");
-  const chips = section === "apps" && !query ? APP_CHIPS.filter((c) => [...apps, ...incompatible].some(isOf(c.types))) : [];
+  const chips = section === "apps" && !query ? APP_CHIPS.filter((c) => [...apps, ...incompatible].some((a) => chipOf(a) === c.id)) : [];
   const picked = chips.find((c) => c.id === chip);
-  const rows = picked ? apps.filter(isOf(picked.types)) : apps;
-  const unfit = picked ? incompatible.filter(isOf(picked.types)) : incompatible;
+  const rows = picked ? apps.filter((a) => chipOf(a) === picked.id) : apps;
+  const unfit = picked ? incompatible.filter((a) => chipOf(a) === picked.id) : incompatible;
   const core = section === "updates" ? optional.filter((e) => e.installed && e.update_available) : [];
   const rowProps = { target, canRemove: !phone && section !== "discover", showVersion: section === "updates" };
-  // Installed is grouped by kind, everything else is one list.
-  const groups: Array<[string, CatalogApp[]]> = section === "installed" && !query
-    ? SECTIONS.map((s) => [s.label, rows.filter((a) => sectionOf(a) === s.id)] as [string, CatalogApp[]]).filter(([, list]) => list.length > 0)
+  // Installed is grouped by section and Apps by category, everything else is one list.
+  const named = (list: Array<{ id: string; label: string }>, of: (a: CatalogApp) => string) =>
+    list.map((g) => [g.label, rows.filter((a) => of(a) === g.id)] as [string, CatalogApp[]]).filter(([, l]) => l.length > 0);
+  const groups: Array<[string, CatalogApp[]]> = query ? [["", rows]]
+    : section === "installed" ? named(SECTIONS, sectionOf)
+    : section === "apps" && !picked ? named(APP_CHIPS, chipOf)
     : [["", rows]];
 
   return (
@@ -93,7 +95,7 @@ export function ListPage({ section, query, apps, incompatible, optional, target,
       ) : (
         groups.map(([label, list]) => (
           <section key={label || "all"} aria-label={label || meta.label}>
-            {label && <h3 className="m-0 pt-2 text-[13px] font-semibold text-shell-text/70">{label}</h3>}
+            {label && <h3 className="m-0 pt-2 text-base font-semibold text-shell-text">{label}</h3>}
             <RowGrid apps={list} {...rowProps} />
           </section>
         ))

@@ -30,7 +30,7 @@ export function StoreSide({ apps, current, query, onQuery, onGoto, controller, t
       <nav aria-label="Store sections" className="flex flex-col gap-0.5">
         {SECTIONS.map((s, i) => (
           <div key={s.id} className="flex flex-col">
-            {s.library && !SECTIONS[i - 1]?.library && <h3 className="m-0 px-2.5 pb-1 pt-3.5 text-[13px] font-semibold text-shell-text/70">Yours</h3>}
+            {s.group && SECTIONS[i - 1]?.group !== s.group && <h3 className="m-0 px-2.5 pb-1 pt-3.5 text-[13px] font-semibold text-shell-text/70">{s.group}</h3>}
             <SideItem icon={s.icon} label={s.label} count={count(s.id)} selected={current === s.id} onClick={() => onGoto(s.id)} />
           </div>
         ))}

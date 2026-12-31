@@ -8,7 +8,7 @@ import { StudiosView } from "./StudiosView";
 import { LoadingRows } from "./LoadingRows";
 import { hasUnknownHardwareDevice } from "./filter";
 import { useStoreFiltering } from "./use-store-filtering";
-import type { SectionId } from "./sections";
+import { SECTIONS, type SectionId } from "./sections";
 import type { StoreProps } from "./StoreShell";
 
 /** The filters and the page of the chosen section. */
@@ -26,6 +26,9 @@ export function StorePages({ section, query, phone, target, listTarget, onGoto, 
   });
   // Themes and Studios are not catalogue lists; a search on them looks through the whole catalogue.
   const shown: SectionId = query && (section === "discover" || section === "studios") ? "apps" : section;
+
+  // A phone has no side column: the heading a section stands under is said on its page.
+  const group = phone && !query ? SECTIONS.find((s) => s.id === shown)?.group : undefined;
 
   return (
     <div className="mx-auto flex w-full max-w-[2200px] flex-col gap-4 px-9 py-6 max-md:px-4 max-md:py-2">
@@ -55,6 +58,7 @@ export function StorePages({ section, query, phone, target, listTarget, onGoto, 
           />
         </div>
       )}
+      {group && <p className="-mb-3.5 mt-0 text-[13px] font-semibold text-shell-text/70">{group}</p>}
       {loading ? (
         <LoadingRows />
       ) : shown === "themes" ? (
