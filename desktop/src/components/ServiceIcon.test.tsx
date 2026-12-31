@@ -49,6 +49,23 @@ describe("ServiceIcon", () => {
     expect(img).toHaveAttribute("src", "https://example.com/icon.png");
   });
 
+  it("shows the maker's icon with nothing behind it, and a tile only for the stand-in", () => {
+    render(<ServiceIcon service={baseService} onClick={mockOnClick} />);
+    const img = screen.getByRole("img", { name: /test app/i });
+    const box = img.parentElement!;
+    expect(box.className).not.toMatch(/\bbg-|rounded/);
+    expect(img).toHaveClass("w-full", "h-full", "object-contain");
+    fireEvent.error(img);
+    expect(box).toHaveClass("bg-shell-surface-hover", "rounded-2xl");
+  });
+
+  it("keeps the tile for a service the controller has no picture of", () => {
+    const none = { ...baseService, icon: "/static/app-icons/generic-service.svg" };
+    const { container } = render(<ServiceIcon service={none} onClick={mockOnClick} />);
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(container.querySelector("svg")!.parentElement).toHaveClass("bg-shell-surface-hover", "rounded-2xl");
+  });
+
   it("falls back to the generic grid icon when icon is null", () => {
     const noIconService = { ...baseService, icon: null };
     const { container } = render(
