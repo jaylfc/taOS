@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "decoder.h"
+#include <chrono>
 #include <cstring>
+#include <thread>
 
 bool Decoder::open(bool hevc, int width, int height, bool hardware, Out out) {
     close();
@@ -24,6 +26,7 @@ bool Decoder::open(bool hevc, int width, int height, bool hardware, Out out) {
         if (avcodec_open2(m_c, codec, nullptr) == 0) {
             m_name = codec->name;
             m_p = av_packet_alloc();
+            m_in = m_given = 0;
             return true;
         }
         avcodec_free_context(&m_c);
@@ -42,6 +45,7 @@ bool Decoder::drain() {
         const int r = avcodec_receive_frame(m_c, f.get());
         if (r == AVERROR(EAGAIN) || r == AVERROR_EOF) return true;
         if (r < 0) return false;
+        ++m_given;
         if (f->format == AV_PIX_FMT_NV12 || f->format == AV_PIX_FMT_YUV420P || f->format == AV_PIX_FMT_YUVJ420P) m_out(std::move(f));
     }
 }
@@ -56,5 +60,15 @@ bool Decoder::decode(const uint8_t *data, int size, int64_t pts) {
         r = avcodec_send_packet(m_c, m_p);
     }
     av_packet_unref(m_p);
-    return r == 0 && drain();
+    if (r != 0 || !drain()) return false;
+    ++m_in;
+    // The chip needs a few milliseconds. Without this wait a picture would only be
+    // fetched when the next one arrives: one picture late, always.
+    const int before = m_given;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(12);
+    while (m_hw && m_given < m_in && m_given == before && std::chrono::steady_clock::now() < end) {
+        std::this_thread::sleep_for(std::chrono::microseconds(500));
+        if (!drain()) return false;
+    }
+    return true;
 }

@@ -30,4 +30,5 @@ private:
     Out m_out;
     std::string m_name;
     bool m_hw = false;
+    int m_in = 0, m_given = 0;
 };
