@@ -26,13 +26,13 @@ jobs:
               qt6-qtbase-dev qt6-qtbase-private-dev qt6-qtdeclarative-dev qt6-qtshadertools-dev
             ./fetch-moonlight.sh /tmp/ml
             cmake -S . -B /tmp/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_DIR=/tmp/ml
-            cmake --build /tmp/b
+            cmake --build /tmp/b --target all decbench
             ctest --test-dir /tmp/b --output-on-failure
-            strip /tmp/b/taos-remote-app
+            strip /tmp/b/taos-remote-app /tmp/b/decbench
             QT_QPA_PLATFORM=offscreen /tmp/b/taos-remote-app --config /tmp/c --make-key | grep -q "BEGIN CERTIFICATE"
             test "$(stat -c %a /tmp/c/client.key)" = 600
             mkdir -p /w/out
-            cp /tmp/b/taos-remote-app /w/out/
+            cp /tmp/b/taos-remote-app /tmp/b/decbench /w/out/
             ldd /w/out/taos-remote-app > /w/out/libs.txt
             apk list --installed 2>/dev/null | grep -E "^(qt6-qt|ffmpeg-libavcodec)" >> /w/out/libs.txt'
           tar -C out -czf taos-remote-app-aarch64.tar.gz .
