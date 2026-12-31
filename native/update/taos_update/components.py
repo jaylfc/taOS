@@ -12,6 +12,7 @@ _HEAD, _BR, _WD = "taos-kwin-bridge", "taos-kwin-wallpaper", "taos-window-sessio
 # every value found in the history of native/kwin/**/shell.env, the released branches included
 SHIPPED = frozenset(" ".join(v.split()) for v in (
     f"{_HEAD} taos-bar taos-launcher",
+    f"{_HEAD} {_BR} taos-bar taos-launcher",
     f"{_HEAD} {_BR} taos-bar taos-dock taos-launcher {_WD}",
     f"{_HEAD} {_BR} taos-bar taos-dock taos-launcher taos-power {_WD}",
     f"{_HEAD} {_BR} taos-bar taos-dock taos-launcher taos-power taos-desktop-icons {_WD}",
