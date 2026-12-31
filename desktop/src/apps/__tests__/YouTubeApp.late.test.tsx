@@ -73,6 +73,48 @@ it("a late download answer leaves the timer of the next video alone", async () =
   expect(yt.getDownloadStatus).toHaveBeenCalledWith("b");
 });
 
+it("a download that ends after Back is in the list and in the count", async () => {
+  render(<YouTubeApp windowId="w1" />);
+  yt.getDownloadStatus.mockResolvedValue({ status: "downloading" });
+  await screen.findByRole("button", { name: "Open First" });
+  vi.useFakeTimers();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Open First" })); });
+  const late = later<unknown>();
+  yt.getDownloadStatus.mockResolvedValue({ status: "complete" });
+  kb.getItem.mockReturnValueOnce(late.promise);
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+  await back();
+  expect(screen.getByRole("button", { name: /^Downloaded/ })).not.toHaveTextContent("1");
+  await late.answer({ ...A, media_path: "/media/a.mp4" });
+  expect(screen.getByRole("button", { name: /^Downloaded/ })).toHaveTextContent("1");
+  expect(screen.queryByRole("heading", { name: "First" })).toBeNull();
+});
+
+it("a video found downloaded when it is opened is so in the list too", async () => {
+  kb.getItem.mockResolvedValue({ ...A, media_path: "/media/a.mp4" });
+  render(<YouTubeApp windowId="w1" />);
+  await open("First");
+  await back();
+  expect(screen.getByRole("button", { name: /^Downloaded/ })).toHaveTextContent("1");
+});
+
+it("the question stays until the video is deleted, and asks once", async () => {
+  const late = later<boolean>();
+  kb.deleteItem.mockReturnValueOnce(late.promise);
+  render(<YouTubeApp windowId="w1" />);
+  fireEvent.contextMenu(await screen.findByRole("button", { name: "Open First" }));
+  await act(async () => { fireEvent.click(await screen.findByRole("menuitem", { name: /Delete/ })); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Delete video" })); });
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Deleting" })).toBeDisabled();
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  await late.answer(true);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open First" })).toBeNull();
+  expect(kb.deleteItem).toHaveBeenCalledTimes(1);
+});
+
 it("a re-ingest that ends after Back does not open the video again", async () => {
   const late = later<null>();
   yt.ingestVideo.mockReturnValueOnce(late.promise);

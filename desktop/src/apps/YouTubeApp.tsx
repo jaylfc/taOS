@@ -99,6 +99,7 @@ export function YouTubeApp({ windowId: _windowId }: { windowId: string }) {
   const [reingesting, setReingesting] = useState(false);
   const [reingestError, setReingestError] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<KnowledgeItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const listReq = useRef(0);
@@ -143,9 +144,6 @@ export function YouTubeApp({ windowId: _windowId }: { windowId: string }) {
     }
   }, [detailItem?.id]);
 
-  const selectedIdRef = useRef<string | null>(null);
-  useEffect(() => { selectedIdRef.current = selectedId; }, [selectedId]);
-
   const startDownloadPoll = useCallback((itemId: string) => {
     if (downloadPoll.current) { clearInterval(downloadPoll.current); downloadPoll.current = null; }
     // The server forgets a download when it restarts and then says "idle"; one such answer can also be a lost request.
@@ -163,9 +161,10 @@ export function YouTubeApp({ windowId: _windowId }: { windowId: string }) {
         downloadPoll.current = null;
         if (ds.status === "complete") {
           const full = await getItem(itemId);
-          if (full && selectedIdRef.current === itemId) {
-            setDetailItem((cur) => (cur?.id === itemId ? full : cur));
+          if (full) {
+            // the list hears of it also when the person has gone on
             setItems((prev) => prev.map((i) => (i.id === full.id ? full : i)));
+            setDetailItem((cur) => (cur?.id === itemId ? full : cur));
           }
         } else {
           setDownloadError("The download did not finish. Try again.");
@@ -200,6 +199,7 @@ export function YouTubeApp({ windowId: _windowId }: { windowId: string }) {
       if (req !== detailReq.current) return;
       if (full) {
         setDetailItem(full);
+        setItems((prev) => prev.map((i) => (i.id === full.id ? full : i)));
         const fullSegs = (full.metadata as { transcript_segments?: TranscriptSegment[] } | null)?.transcript_segments;
         if (Array.isArray(fullSegs) && fullSegs.length > 0) setTranscript(fullSegs);
       }
@@ -291,7 +291,8 @@ export function YouTubeApp({ windowId: _windowId }: { windowId: string }) {
   const confirmDelete = useCallback(async () => {
     if (!pendingDelete) return;
     const item = pendingDelete;
-    const ok = await deleteItem(item.id);
+    setDeleting(true);
+    const ok = await deleteItem(item.id).finally(() => setDeleting(false));
     if (!ok) {
       setDeleteError("Could not delete this video. Try again.");
       return;
@@ -429,10 +430,10 @@ export function YouTubeApp({ windowId: _windowId }: { windowId: string }) {
         </div>
       )}
       {pendingDelete && (
-        <Dialog title="Delete this video?" onClose={() => { setPendingDelete(null); setDeleteError(null); }} actions={
+        <Dialog title="Delete this video?" busy={deleting} onClose={() => { setPendingDelete(null); setDeleteError(null); }} actions={
           <>
-            <PillButton onClick={() => { setPendingDelete(null); setDeleteError(null); }}>Cancel</PillButton>
-            <PillButton danger onClick={() => void confirmDelete()}>Delete video</PillButton>
+            <PillButton disabled={deleting} onClick={() => { setPendingDelete(null); setDeleteError(null); }}>Cancel</PillButton>
+            <PillButton danger disabled={deleting} onClick={() => void confirmDelete()}>{deleting ? "Deleting" : "Delete video"}</PillButton>
           </>
         }>
           <p className="m-0">This removes it from your library. This cannot be undone.</p>
