@@ -15,6 +15,8 @@ class NmClient;
 class PluginFaces;
 class QuickHost;
 class QuickTools;
+class AutoRotation;
+class NightLight;
 class Theme;
 class ThemeManager;
 class ToastSettings;
@@ -22,4 +24,5 @@ class ToastSettings;
 void registerQuickSettings(QQmlEngine *engine, Theme *theme, ThemeManager *themes, Network *network,
                            NmClient *nm, BluezClient *bluez, Audio *audio, Battery *battery,
                            DisplayController *display, PluginFaces *plugins, Brightness *brightness,
-                           QuickTools *session, ToastSettings *notify, MenuHost *menuHost, QuickHost *host);
+                           QuickTools *session, ToastSettings *notify, MenuHost *menuHost, QuickHost *host,
+                           AutoRotation *rotation = nullptr, NightLight *nightLight = nullptr);

@@ -12,5 +12,7 @@ function(taos_add_quicksettings_qml target)
             ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/qml/QsTile.qml
             ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/qml/QsAction.qml
             ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/qml/QsGlyph.qml
-            ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/qml/QsFoot.qml)
+            ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/qml/QsFoot.qml
+            ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/qml/QsPhoneTile.qml
+            ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/qml/QsPhonePanel.qml)
 endfunction()
