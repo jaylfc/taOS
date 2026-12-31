@@ -178,6 +178,16 @@ def test_bundle_without_one_of_our_apps_fails(tmp_path):
     assert "opt/taos/apps/bin/taos-cluster" in r.stderr
 
 
+def test_the_installer_stages_every_program_without_a_window():
+    """install-apps.sh only skips a program it does not find, and install-desktop.sh decides what it can find."""
+    native = Path(__file__).resolve().parent.parent / "native"
+    loop = next(x for x in (native / "apps/install-apps.sh").read_text().splitlines() if x.startswith("for name in taos-webapp "))
+    wanted = set(loop.removeprefix("for name in ").removesuffix("; do").split())
+    line = next(x for x in (native / "install-desktop.sh").read_text().splitlines() if x.startswith("app_names="))
+    staged = set(line.rsplit(")", 1)[1].rstrip('"').split())
+    assert wanted and wanted <= staged, f"install-desktop.sh does not stage {sorted(wanted - staged)}"
+
+
 def test_ci_checks_the_packed_bundle():
     workflow = (REPO / ".github" / "workflows" / "native.yml").read_text()
     assert '"$RUNNER_TEMP"/bundle/taos-desktop-session_*.deb' in workflow
