@@ -45,7 +45,7 @@ const EXTRA_SCOPE_LABELS: Record<string, string> = {
 export function plainScopeLabel(scope: string): string {
   const fromProject = projectScopeLabel(scope);
   if (fromProject !== scope) return fromProject;
-  return EXTRA_SCOPE_LABELS[scope] ?? scope.replaceAll("_", " ");
+  return EXTRA_SCOPE_LABELS[scope] ?? scope.replace(/_/g, " ");
 }
 
 export function EarlierDetail({ item }: { item: EarlierItem }) {
