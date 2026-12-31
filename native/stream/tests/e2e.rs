@@ -462,6 +462,39 @@ fn kill9_while_attached_also_stops_the_capture_child() {
     );
 }
 
+/// The engine dies in the moment the capture starts, before or while it is
+/// written into the restore record: the stub kills it with its first command.
+#[cfg(feature = "media")]
+#[test]
+fn a_capture_never_outlives_an_engine_killed_right_at_its_start() {
+    let Some(rig) = Rig::new("kill9start", 1) else {
+        return;
+    };
+    let before = rig.outputs();
+    let up = rig.start(&[]).unwrap();
+    let port = port_of(up["url"].as_str().unwrap());
+    let creds = pair(&rig, port, "Phone");
+    fs::write(
+        rig.root.join("bin/stub-capture"),
+        format!(
+            "#!/bin/bash\nkill -KILL $PPID\necho $$ > {}/capture.pid\nwhile true; do sleep 0.1; done\n",
+            rig.root.display()
+        ),
+    )
+    .unwrap();
+    let sup = rig.supervisor_pid();
+    let mut c = ws_try(port, &creds).unwrap();
+    assert_eq!(c.recv(3000).unwrap()["t"], "hello");
+    c.send(&json!({"t": "attach"})).unwrap();
+    assert!(wait_until(10, || !pid_alive(sup)), "the engine was killed");
+    assert!(wait_until(30, || rig.outputs() == before && !rig.state_exists()));
+    // It may have been ended before it could even write its number.
+    std::thread::sleep(Duration::from_millis(500));
+    if let Some(cap) = rig.capture_pid() {
+        assert!(!pid_alive(cap), "a capture without an owner: {cap}");
+    }
+}
+
 #[cfg(feature = "media")]
 #[test]
 fn stop_while_attached_stops_the_capture_child() {

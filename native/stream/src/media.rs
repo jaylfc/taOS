@@ -27,6 +27,8 @@ pub struct Params {
     pub fps: u32,
     pub output: String,
     pub capture_bin: String,
+    /// `taos_cast::tied::OWN`; a test names the real binary here.
+    pub own_bin: String,
     pub choice: Choice,
     pub audio: bool,
     pub lan_ip: IpAddr,
@@ -91,10 +93,11 @@ mod real {
     use gstreamer_sdp as gst_sdp;
     use gstreamer_webrtc as gst_webrtc;
     use std::io::{BufReader, Read};
-    use std::process::{Child, Command, Stdio};
+    use std::process::{Child, Stdio};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Once};
     use std::thread::JoinHandle;
+    use taos_cast::tied;
 
     pub const ENABLED: bool = true;
 
@@ -242,8 +245,10 @@ mod real {
     }
 
     impl CaptureChild {
-        pub fn spawn(bin: &str, args: &[String]) -> Result<CaptureChild, String> {
-            let child = Command::new(bin)
+        /// Tied to the calling thread (`taos_cast::tied`): the session thread
+        /// owns the `Media` and with it this child. `own` is `tied::OWN`.
+        pub fn spawn(own: &str, bin: &str, args: &[String]) -> Result<CaptureChild, String> {
+            let child = tied::command(own, bin)?
                 .args(args)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
@@ -359,7 +364,8 @@ mod real {
             pipeline
                 .set_state(gst::State::Playing)
                 .map_err(|e| format!("cannot start the pipeline: {e}"))?;
-            let mut child = CaptureChild::spawn(&p.capture_bin, &capture::args(&p.output, p.fps))?;
+            let mut child =
+                CaptureChild::spawn(&p.own_bin, &p.capture_bin, &capture::args(&p.output, p.fps))?;
             track(child.pid())?; // on error `child` is dropped, which kills it
             let stdout = child.take_stdout().ok_or("capture stdout")?;
             let stop = Arc::new(AtomicBool::new(false));

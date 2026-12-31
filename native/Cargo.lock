@@ -2410,6 +2410,7 @@ dependencies = [
 name = "taos-cast"
 version = "0.1.0"
 dependencies = [
+ "rustix",
  "serde",
  "serde_json",
  "signal-hook",
