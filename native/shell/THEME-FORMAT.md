@@ -113,7 +113,7 @@ A person's choices live in `appearance.json` under `options.<theme id>.<key>`.
 
 ## Tools and exit codes
 
-`taos-theme list | get | set <theme> [--mode ..] | wallpapers | set-wallpaper <id>|theme | set-buttons | options | option | validate <file or folder> | export`
+`taos-theme list | get | set <theme> [--mode ..] | palettes | set-palette <id>|theme | wallpapers | set-wallpaper <id>|theme | set-buttons | options | option | validate <file or folder> | export`
 
 Exit codes: 0 done or valid; 1 refused (unknown theme, unknown option or choice, invalid theme, cannot save);
 2 wrong usage; 3 a file given to `validate` cannot be read. `validate` prints one line per problem and a count.

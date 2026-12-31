@@ -270,7 +270,7 @@ QList<Cmd> catalog() {
              {QStringLiteral("power off"), QStringLiteral("turn off")}, QStringLiteral("systemctl"), {QStringLiteral("systemctl"), QStringLiteral("poweroff")}, true);
     v << cmd(QStringLiteral("suspend"), QStringLiteral("Sleep"), QStringLiteral("Suspend to memory"), QStringLiteral("system-suspend"),
              {QStringLiteral("suspend")}, QStringLiteral("systemctl"), {QStringLiteral("systemctl"), QStringLiteral("suspend")});
-    // Appearance, through taos-theme (ids are the shipped themes).
+    // Appearance, through taos-theme (ids are the shipped palettes).
     const QString th = QStringLiteral("taos-theme");
     v << cmd(QStringLiteral("theme-dark"), QStringLiteral("Dark mode"), QStringLiteral("Switch the appearance to dark"), QStringLiteral("weather-clear-night"),
              {QStringLiteral("theme"), QStringLiteral("appearance"), QStringLiteral("night")}, th, {th, QStringLiteral("set"), QStringLiteral("--mode"), QStringLiteral("dark")});
@@ -278,11 +278,12 @@ QList<Cmd> catalog() {
              {QStringLiteral("theme"), QStringLiteral("appearance"), QStringLiteral("day")}, th, {th, QStringLiteral("set"), QStringLiteral("--mode"), QStringLiteral("light")});
     v << cmd(QStringLiteral("theme-auto"), QStringLiteral("Automatic light and dark"), QStringLiteral("Follow the time of day"), QStringLiteral("preferences-desktop-theme"),
              {QStringLiteral("theme"), QStringLiteral("appearance"), QStringLiteral("auto")}, th, {th, QStringLiteral("set"), QStringLiteral("--mode"), QStringLiteral("auto")});
-    const QList<QPair<QString, QString>> themes = { {QStringLiteral("graphite"), QStringLiteral("Graphite")}, {QStringLiteral("graphite-ice"), QStringLiteral("Graphite Ice")},
-                                                    {QStringLiteral("graphite-warm"), QStringLiteral("Graphite Warm")} };
-    for (const auto &t : themes)
-        v << cmd(QStringLiteral("theme-") + t.first, QStringLiteral("Theme: ") + t.second, QStringLiteral("Change the colour theme"), QStringLiteral("preferences-desktop-theme"),
-                 {QStringLiteral("theme"), QStringLiteral("colour"), QStringLiteral("color")}, th, {th, QStringLiteral("set"), t.first});
+    const QList<QPair<QString, QString>> palettes = { {QStringLiteral("theme"), QStringLiteral("Theme's own colours")}, {QStringLiteral("graphite"), QStringLiteral("Graphite")},
+                                                      {QStringLiteral("graphite-ice"), QStringLiteral("Graphite + Ice")}, {QStringLiteral("graphite-mono"), QStringLiteral("Graphite + Mono")},
+                                                      {QStringLiteral("graphite-warm"), QStringLiteral("Graphite + Warm")} };
+    for (const auto &p : palettes)
+        v << cmd(QStringLiteral("palette-") + p.first, QStringLiteral("Palette: ") + p.second, QStringLiteral("Change the colours, not the theme"), QStringLiteral("preferences-desktop-theme"),
+                 {QStringLiteral("theme"), QStringLiteral("colour"), QStringLiteral("color")}, th, {th, QStringLiteral("set-palette"), p.first});
     // Dock, through `taos-dock set position <bottom|left|right>` and `taos-dock set autohide <true|false>`.
     const QString dk = QStringLiteral("taos-dock");
     for (const QString &p : { QStringLiteral("bottom"), QStringLiteral("left"), QStringLiteral("right") })

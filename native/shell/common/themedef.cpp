@@ -321,6 +321,31 @@ ThemeDef applyOptions(const ThemeDef &def, const QMap<QString, QString> &chosen,
     return out;
 }
 
+ThemeDef applyPalette(const ThemeDef &theme, const PaletteDef &palette) {
+    ThemeDef out = theme;
+    out.colors.clear();
+    out.swatches.clear();
+    out.variants.clear();
+    for (const QString &v : palette.variants) {
+        if (!palette.colors.contains(v)) continue;
+        out.variants << v;
+        const TokenSet ts = palette.colors.value(v);   // complete: the parser fills attention and accentDim
+        out.colors.insert(v, ts);
+        if (palette.swatches.contains(v)) out.swatches.insert(v, palette.swatches.value(v));
+        else out.swatches.insert(v, {ts[ThemeTokens::Ground], ts[ThemeTokens::Surface], ts[ThemeTokens::Accent]});
+    }
+    if (out.variants.isEmpty()) {
+        out.variants = theme.variants;
+        out.colors = theme.colors;
+        out.swatches = theme.swatches;
+    }
+    return out;
+}
+
+bool isLegacyPaletteId(const QString &id) {
+    return id == QLatin1String("graphite-ice") || id == QLatin1String("graphite-mono") || id == QLatin1String("graphite-warm");
+}
+
 ThemeParse parseTheme(const QJsonObject &doc, const QString &expectedId, const QString &source) {
     ThemeParse r;
     ThemeDef &d = r.def;

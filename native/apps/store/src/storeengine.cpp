@@ -58,8 +58,8 @@ ThemesService::~ThemesService() = default;
 
 QString ThemesService::originOf(const QString &id) const
 {
-    static const QStringList shipped = {u"graphite"_s, u"graphite-ice"_s, u"graphite-warm"_s};
-    return shipped.contains(id) ? tr("Built in") : tr("Yours");
+    const ThemeDef *d = m_mgr->catalog().find(id);
+    return d && d->builtin ? tr("Built in") : tr("Yours");
 }
 
 QVariantList ThemesService::themes() const

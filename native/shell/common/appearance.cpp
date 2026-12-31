@@ -45,9 +45,17 @@ static bool parse(const QByteArray &data, const QString &path, Appearance *out, 
         if (error) *error = QStringLiteral("%1 is not a JSON object").arg(path);
         return false;
     }
-    const QString theme = d.object().value(QStringLiteral("theme")).toString();
+    QString theme = d.object().value(QStringLiteral("theme")).toString();
     const QString mode = d.object().value(QStringLiteral("mode")).toString();
+    QString palette = d.object().value(QStringLiteral("palette")).toString();
+    // Old files stored a colour set as the theme id.
+    const QString legacyTheme = isLegacyPaletteId(theme) ? theme : QString();
+    if (!legacyTheme.isEmpty()) {
+        if (palette.isEmpty()) palette = legacyTheme;
+        theme = QStringLiteral("graphite");
+    }
     if (validThemeId(theme)) out->theme = theme;
+    if (validThemeId(palette)) out->palette = palette;
     if (validMode(mode)) out->mode = mode;
     const QString side = d.object().value(QStringLiteral("windowButtons")).toString();
     if (validButtonSide(side)) out->windowButtons = side;
@@ -55,16 +63,21 @@ static bool parse(const QByteArray &data, const QString &path, Appearance *out, 
     const QJsonObject opts = d.object().value(QStringLiteral("options")).toObject();
     for (auto t = opts.begin(); t != opts.end(); ++t) {
         if (!validThemeId(t.key())) continue;
+        // What showed with the old colour set stays: its choices win over those made earlier for graphite.
+        if (!legacyTheme.isEmpty() && t.key() == QLatin1String("graphite") && opts.contains(legacyTheme)) continue;
+        const QString key = t.key() == legacyTheme ? QStringLiteral("graphite") : t.key();
         const QJsonObject m = t.value().toObject();
         for (auto k = m.begin(); k != m.end(); ++k)
             if (idRe.match(k.key()).hasMatch() && idRe.match(k.value().toString()).hasMatch())
-                out->options[t.key()].insert(k.key(), k.value().toString());
+                out->options[key].insert(k.key(), k.value().toString());
     }
     const QJsonObject wps = d.object().value(QStringLiteral("wallpaper")).toObject();
     for (auto t = wps.begin(); t != wps.end(); ++t) {
         const QString wid = t.value().toString();
-        if (validThemeId(t.key()) && validThemeId(wid))
-            out->wallpaper.insert(t.key(), wid);
+        if (validThemeId(t.key()) && validThemeId(wid)) {
+            if (!legacyTheme.isEmpty() && t.key() == QLatin1String("graphite") && wps.contains(legacyTheme)) continue;
+            out->wallpaper.insert(t.key() == legacyTheme ? QStringLiteral("graphite") : t.key(), wid);
+        }
     }
     const QString lock = d.object().value(QStringLiteral("lockWallpaper")).toString();
     if (validThemeId(lock)) out->lockWallpaper = lock;   // an id, never a path
@@ -110,6 +123,7 @@ bool write(const QString &path, const Appearance &a, QString *error, bool worldR
     }
     QJsonObject o;
     o.insert(QStringLiteral("theme"), a.theme);
+    if (validThemeId(a.palette)) o.insert(QStringLiteral("palette"), a.palette);
     o.insert(QStringLiteral("mode"), a.mode);
     if (validButtonSide(a.windowButtons)) o.insert(QStringLiteral("windowButtons"), a.windowButtons);
     QJsonObject opts;

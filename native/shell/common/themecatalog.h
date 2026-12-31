@@ -4,6 +4,7 @@
 #include <QStringList>
 #include <QVector>
 
+#include "appearance.h"
 #include "themedef.h"
 
 // The themes a person can choose from. Sources, first match wins per id:
@@ -30,12 +31,18 @@ public:
     // `extraDirs` come before `dirs`' user and system entries; the built-in directory is always first.
     void scan(const QStringList &dirs, const QString &builtin = builtinDir());
     const QVector<ThemeDef> &themes() const { return m_themes; }
+    const QVector<PaletteDef> &palettes() const { return m_palettes; }
     const QVector<Refused> &refused() const { return m_refused; }
     const ThemeDef *find(const QString &id) const;
+    const PaletteDef *findPalette(const QString &id) const;
+    // The theme as this person sees it: with the choices made inside it and the palette laid over it. Everything that
+    // reads a colour starts here. An unknown palette leaves the theme's own colours and is named in `notes`.
+    ThemeDef shown(const ThemeDef &theme, const Appearance &a, QStringList *notes = nullptr) const;
     // The theme to show for a saved id: it, else the default, else any theme at all.
     const ThemeDef *resolve(const QString &id) const;
 
 private:
     QVector<ThemeDef> m_themes;
+    QVector<PaletteDef> m_palettes;
     QVector<Refused> m_refused;
 };

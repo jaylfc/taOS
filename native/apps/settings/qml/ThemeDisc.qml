@@ -7,13 +7,14 @@ import Taos.Apps 1.0
 FocusScope {
     id: disc
     property var theme: ({ name: "", description: "", swatches: ["transparent", "transparent", "transparent"], current: false })
+    property string kind: ""   // read out before the name when a page has more than one row of discs
     signal chose()
-    width: 64
+    width: 72   // "Workbench" in one piece, also in the heavier letters of the one in use
     implicitHeight: 44 + label.implicitHeight
     height: implicitHeight
     activeFocusOnTab: true
     Accessible.role: Accessible.RadioButton
-    Accessible.name: theme.name
+    Accessible.name: kind ? kind + ": " + theme.name : theme.name
     Accessible.description: theme.description
     Accessible.checked: theme.current
     Accessible.onPressAction: chose()
@@ -57,8 +58,8 @@ FocusScope {
         width: parent.width
         text: disc.theme.name
         horizontalAlignment: Text.AlignHCenter
-        wrapMode: Text.Wrap
-        maximumLineCount: 2
+        wrapMode: Text.WordWrap
+        maximumLineCount: 3
         elide: Text.ElideRight
         font.pixelSize: Look.small
         font.weight: disc.theme.current ? Font.DemiBold : Font.Normal

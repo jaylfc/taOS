@@ -25,10 +25,8 @@ private slots:
         TestHome h;
         QString o, e;
         QCOMPARE(run({"list"}, &o, &e), 0);
-        QVERIFY(o.contains("graphite-ice"));
-        QVERIFY(o.contains("Graphite + Ice"));
-        QVERIFY(o.contains("Graphite Mono"));
-        QVERIFY(o.contains("Warm Graphite"));
+        QVERIFY(o.contains("taOS"));
+        QVERIFY2(!o.contains("graphite-"), "colour sets are palettes, not themes");
         QVERIFY(!o.contains("taos-default"));
         QVERIFY(o.startsWith("* graphite "));  // the default is marked current
     }
@@ -37,11 +35,9 @@ private slots:
         QString o, e;
         QCOMPARE(run({"list", "--json"}, &o, &e), 0);
         const QJsonObject r = QJsonDocument::fromJson(o.toUtf8()).object();
-        QCOMPARE(r["themes"].toArray().size(), 4);
-        const QJsonObject t1 = r["themes"].toArray()[1].toObject();
-        QCOMPARE(t1["id"].toString(), QStringLiteral("graphite-ice"));
-        const QJsonObject t2 = r["themes"].toArray()[2].toObject();
-        QCOMPARE(t2["id"].toString(), QStringLiteral("graphite-mono"));
+        QCOMPARE(r["themes"].toArray().size(), 1);
+        const QJsonObject t1 = r["themes"].toArray()[0].toObject();
+        QCOMPARE(t1["id"].toString(), QStringLiteral("graphite"));
         QCOMPARE(t1["swatches"].toObject()["dark"].toArray().size(), 3);
         QCOMPARE(r["current"].toObject()["theme"].toString(), QStringLiteral("graphite"));
         QVERIFY(r["refused"].toArray().isEmpty());
@@ -94,29 +90,41 @@ private slots:
         QString o, e;
         QCOMPARE(run({"get"}, &o, &e), 0);
         QCOMPARE(o, QStringLiteral("graphite dark\n"));
-        QCOMPARE(run({"set", "graphite-ice", "--mode", "auto"}, &o, &e), 0);
-        QCOMPARE(o, QStringLiteral("Theme: Graphite + Ice, auto\n"));
-        QCOMPARE(run({"get"}, &o, &e), 0);
-        QCOMPARE(o, QStringLiteral("graphite-ice auto\n"));
+        QCOMPARE(run({"set-palette", "graphite-ice"}, &o, &e), 0);
         QCOMPARE(run({"get", "--json"}, &o, &e), 0);
-        QCOMPARE(QJsonDocument::fromJson(o.toUtf8()).object()["theme"].toString(), QStringLiteral("graphite-ice"));
+        QJsonObject g = QJsonDocument::fromJson(o.toUtf8()).object();
+        QCOMPARE(g["theme"].toString(), QStringLiteral("graphite"));
+        QCOMPARE(g["palette"].toString(), QStringLiteral("graphite-ice"));
+        // legacy: set graphite-ice keeps working and sets the palette
+        QCOMPARE(run({"set", "graphite-ice", "--mode", "auto"}, &o, &e), 0);
+        QCOMPARE(run({"get", "--json"}, &o, &e), 0);
+        g = QJsonDocument::fromJson(o.toUtf8()).object();
+        QCOMPARE(g["theme"].toString(), QStringLiteral("graphite"));
+        QCOMPARE(g["palette"].toString(), QStringLiteral("graphite-ice"));
+        QCOMPARE(g["mode"].toString(), QStringLiteral("auto"));
         // Theme only: the mode stays. Mode only: the theme stays.
         QCOMPARE(run({"set", "graphite-warm"}, &o, &e), 0);
-        QCOMPARE(run({"get"}, &o, &e), 0);
-        QCOMPARE(o, QStringLiteral("graphite-warm auto\n"));
+        QCOMPARE(run({"get", "--json"}, &o, &e), 0);
+        g = QJsonDocument::fromJson(o.toUtf8()).object();
+        QCOMPARE(g["theme"].toString(), QStringLiteral("graphite"));
+        QCOMPARE(g["palette"].toString(), QStringLiteral("graphite-warm"));
+        QCOMPARE(g["mode"].toString(), QStringLiteral("auto"));
         QCOMPARE(run({"set", "--mode", "light"}, &o, &e), 0);
-        QCOMPARE(run({"get"}, &o, &e), 0);
-        QCOMPARE(o, QStringLiteral("graphite-warm light\n"));
+        QCOMPARE(run({"get", "--json"}, &o, &e), 0);
+        g = QJsonDocument::fromJson(o.toUtf8()).object();
+        QCOMPARE(g["mode"].toString(), QStringLiteral("light"));
         Appearance a;
         QVERIFY(AppearanceFile::read(h.appearance(), &a));
-        QCOMPARE(a.theme, QStringLiteral("graphite-warm"));
+        QCOMPARE(a.theme, QStringLiteral("graphite"));
+        QCOMPARE(a.palette, QStringLiteral("graphite-warm"));
     }
     void setUnknownThemeFailsAndChangesNothing() {
         TestHome h;
         QString o, e;
         QCOMPARE(run({"set", "taos-default"}, &o, &e), 1);
         QVERIFY(e.contains("no theme called 'taos-default'"));
-        QVERIFY(e.contains("graphite-warm"));
+        QVERIFY(e.contains("Installed: graphite\n"));
+        QCOMPARE(run({"set-palette", "no-such"}, &o, &e), 1);
         QVERIFY(!QFileInfo::exists(h.appearance()));
     }
     void badUsage() {
@@ -155,7 +163,26 @@ private slots:
         QCOMPARE(p.exitCode(), 0);
         p.start(TAOS_THEME_BIN, {"get"});
         QVERIFY(p.waitForFinished(10000));
-        QCOMPARE(QString::fromUtf8(p.readAllStandardOutput()), QStringLiteral("graphite-ice light\n"));
+        QCOMPARE(QString::fromUtf8(p.readAllStandardOutput()), QStringLiteral("graphite light\n"));
+        p.start(TAOS_THEME_BIN, {"palettes"});
+        QVERIFY(p.waitForFinished(10000));
+        QVERIFY(QString::fromUtf8(p.readAllStandardOutput()).contains("* graphite-ice"));
+    }
+    void theGraphitePaletteOverAnotherThemeIsWhatGetReports() {
+        TestHome h;
+        writeTheme(h.userThemes(), "loud", goodTheme("loud", "#FF6600"));
+        QString o, e;
+        QCOMPARE(run({"set", "loud"}, &o, &e), 0);
+        QCOMPARE(run({"export", "foot"}, &o, &e), 0);
+        const QString own = o;
+        QCOMPARE(run({"set-palette", "graphite"}, &o, &e), 0);
+        QCOMPARE(run({"export", "foot"}, &o, &e), 0);
+        QVERIFY2(o != own, "other programs get the palette's colours too");
+        QVERIFY(o.contains("\ncolor=ff21242b\n"));
+        QCOMPARE(run({"get", "--json"}, &o, &e), 0);
+        const QJsonObject g = QJsonDocument::fromJson(o.toUtf8()).object();
+        QCOMPARE(g["theme"].toString(), QStringLiteral("loud"));
+        QCOMPARE(g["palette"].toString(), QStringLiteral("graphite"));
     }
 
     void wallpapersAndSetWallpaper() {

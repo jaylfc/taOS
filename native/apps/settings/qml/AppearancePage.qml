@@ -72,11 +72,11 @@ PageFrame {
     SettingGroup {
         SettingRow {
             settingId: "appearance.theme"
-            title: qsTr("Colours")
+            title: qsTr("Theme")
             Flow {
                 id: discs
                 Layout.fillWidth: parent.stackedRow
-                Layout.preferredWidth: Math.min(page.themes.themes.length * 68, 320)
+                Layout.preferredWidth: Math.min(page.themes.themes.length * 76, 320)
                 spacing: 4
                 Repeater {
                     model: page.themes.themes
@@ -84,6 +84,25 @@ PageFrame {
                         required property var modelData
                         theme: modelData
                         onChose: if (page.themes.setTheme(modelData.id)) Settings.announce(page, qsTr("Theme: %1").arg(modelData.name))
+                    }
+                }
+            }
+        }
+        SettingRow {
+            settingId: "appearance.palette"
+            title: qsTr("Palette")
+            Flow {
+                id: palettes
+                Layout.fillWidth: parent.stackedRow
+                Layout.preferredWidth: Math.min(page.themes.palettes.length * 76, 420)
+                spacing: 4
+                Repeater {
+                    model: page.themes.palettes
+                    delegate: ThemeDisc {
+                        required property var modelData
+                        theme: modelData
+                        kind: qsTr("Palette")
+                        onChose: if (page.themes.setPalette(modelData.id)) Settings.announce(page, qsTr("Palette: %1").arg(modelData.name))
                     }
                 }
             }

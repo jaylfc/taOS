@@ -26,9 +26,12 @@ class ThemeManager : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString themeId READ themeId NOTIFY appearanceChanged)
     Q_PROPERTY(QString themeName READ themeName NOTIFY appearanceChanged)
+    Q_PROPERTY(QString paletteId READ paletteId NOTIFY appearanceChanged)
+    Q_PROPERTY(QString paletteName READ paletteName NOTIFY appearanceChanged)
     Q_PROPERTY(QString mode READ mode NOTIFY appearanceChanged)
     Q_PROPERTY(QString variant READ variant NOTIFY appearanceChanged)
     Q_PROPERTY(QVariantList themes READ themes NOTIFY themesChanged)
+    Q_PROPERTY(QVariantList palettes READ palettes NOTIFY themesChanged)
     Q_PROPERTY(QVariantList modes READ modes NOTIFY appearanceChanged)
     Q_PROPERTY(QString description READ description NOTIFY appearanceChanged)
     Q_PROPERTY(QString windowButtons READ windowButtons NOTIFY appearanceChanged)
@@ -72,11 +75,14 @@ public:
 
     QString themeId() const { return m_shownId; }
     QString themeName() const;
+    QString paletteId() const { return m_app.palette; }
+    QString paletteName() const;
     QString mode() const { return m_app.mode; }
     QString variant() const { return m_variant; }
     QString description() const;
     const Appearance &requested() const { return m_app; }
     QVariantList themes() const;     // [{id,name,description,swatches:[css,css,css],current}]
+    QVariantList palettes() const;   // [{id,name,description,swatches,current}], "" = the theme's own colours
     QVariantList modes() const;      // [{id,label,current}] dark, light, auto
     // One entry per picture: [{id,picture,title,preview,current}]. `picture` is the id with the taOS name; `id` is the
     // version (with or without the name) that choosing it sets, the same version as the one showing now.
@@ -106,8 +112,9 @@ public:
     // "Theme: Graphite + Ice, dark" (auto: "Theme: Graphite, auto, light now").
     QString announcementText() const;
 
-    // Picker actions: apply live and save. False (with `error`) when the theme is unknown or the file cannot be written.
+    // Picker actions: apply live and save. False (with `error`) when the theme or palette is unknown or the file cannot be written.
     Q_INVOKABLE bool setTheme(const QString &id);
+    Q_INVOKABLE bool setPalette(const QString &id);
     Q_INVOKABLE bool setMode(const QString &mode);
     // The side of the window buttons: "left", "right" or "theme" (follow the theme's windowButtons). Live and saved.
     Q_INVOKABLE bool setWindowButtons(const QString &choice);

@@ -138,7 +138,7 @@ Catalog *Catalog::withBuiltins(QObject *parent)
     };
     group = tr("This desktop");
     sec(u"appearance", tr("Appearance"), u"appearance", u"AppearancePage.qml",
-        {tr("theme"), tr("dark"), tr("light"), tr("colour"), tr("color"), tr("motion"), tr("animation"), tr("wallpaper"), tr("background")});
+        {tr("theme"), tr("dark"), tr("light"), tr("colour"), tr("color"), tr("motion"), tr("animation"), tr("wallpaper"), tr("background"), tr("palette")});
     sec(u"display", tr("Displays"), u"display", u"DisplayPage.qml",
         {tr("screen"), tr("monitor"), tr("resolution"), tr("refresh"), tr("scale"), tr("size")});
     sec(u"dock", tr("Dock"), u"dock", u"DockPage.qml", {tr("launcher"), tr("taskbar"), tr("icons")});
@@ -171,8 +171,10 @@ Catalog *Catalog::withBuiltins(QObject *parent)
     };
     set(u"appearance.mode", u"appearance", tr("Appearance"), tr("Dark, light, or follow the time of day."),
         {tr("dark mode"), tr("light mode"), tr("auto"), tr("night")});
-    set(u"appearance.theme", u"appearance", tr("Theme"), tr("The colours of taOS and its apps."),
-        {tr("graphite"), tr("colours"), tr("palette"), tr("accent")});
+    set(u"appearance.theme", u"appearance", tr("Theme"), tr("The shape of taOS and its apps: fonts, corners, buttons and layout."),
+        {tr("graphite"), tr("shape"), tr("layout"), tr("fonts")});
+    set(u"appearance.palette", u"appearance", tr("Palette"), tr("The colours of taOS and its apps."),
+        {tr("colours"), tr("colors"), tr("accent"), tr("palette"), tr("ice"), tr("mono"), tr("warm")});
     set(u"appearance.wallpaper", u"appearance", tr("Wallpaper"), tr("The picture behind your windows and on the lock screen."),
         {tr("background"), tr("picture"), tr("desktop"), tr("lock screen")});
     set(u"appearance.wallpaperName", u"appearance", tr("taOS name on the wallpaper"), tr("Show the picture with or without the taOS name."),

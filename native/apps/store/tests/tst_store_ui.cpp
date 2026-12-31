@@ -516,15 +516,27 @@ private Q_SLOTS:
     void themes_are_applied_from_the_store()
     {
         open(true);
+        // a second theme, installed while the Store is open: the shipped one under another id
+        QFile shipped(u":/taos/themes/graphite/theme.json"_s);
+        QVERIFY(shipped.open(QIODevice::ReadOnly));
+        QJsonObject mine = QJsonDocument::fromJson(shipped.readAll()).object();
+        mine[u"id"_s] = u"my-theme"_s;
+        mine[u"name"_s] = u"My theme"_s;
+        const QString dir = qEnvironmentVariable("XDG_DATA_HOME") + u"/taos/themes/my-theme"_s;
+        QVERIFY(QDir().mkpath(dir));
+        QFile put(dir + u"/theme.json"_s);
+        QVERIFY(put.open(QIODevice::WriteOnly));
+        put.write(QJsonDocument(mine).toJson());
+        put.close();
         go(u"themes"_s);
-        QVERIFY(waitFor([this] { return byName(m_win, u"theme-graphite-ice"_s) != nullptr; }));
-        auto *apply = byName(m_win, u"apply-graphite-ice"_s);
+        QVERIFY(waitFor([this] { return byName(m_win, u"theme-my-theme"_s) != nullptr; }));
+        auto *apply = byName(m_win, u"apply-my-theme"_s);
         QVERIFY(apply && apply->isVisible());
         click(apply);
         QFile f(qEnvironmentVariable("XDG_CONFIG_HOME") + u"/taos/appearance.json"_s);
         QVERIFY(waitFor([&] { return f.open(QIODevice::ReadOnly) && (f.close(), true); }));
         f.open(QIODevice::ReadOnly);
-        QCOMPARE(QJsonDocument::fromJson(f.readAll()).object()[u"theme"_s].toString(), u"graphite-ice"_s);
+        QCOMPARE(QJsonDocument::fromJson(f.readAll()).object()[u"theme"_s].toString(), u"my-theme"_s);
     }
 
     void search_finds_across_kinds_and_escape_clears()

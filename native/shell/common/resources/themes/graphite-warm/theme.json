@@ -1,6 +1,6 @@
 {
   "id": "graphite-warm",
-  "name": "Warm Graphite",
+  "name": "Graphite + Warm",
   "description": "Warm-tinted graphite with an amber accent.",
   "variants": [
     "dark",

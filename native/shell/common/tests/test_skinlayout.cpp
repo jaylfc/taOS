@@ -46,7 +46,7 @@ private slots:
         TestHome h;
         ThemeCatalog c;
         c.scan(ThemeCatalog::standardDirs(true));
-        for (const char *id : {"graphite", "graphite-ice", "graphite-warm"}) {
+        for (const char *id : {"graphite"}) {
             QVERIFY(c.find(id));
             QVERIFY2(c.find(id)->skin == Skin(), id);
             QVERIFY2(c.find(id)->layout == LayoutSpec(), id);
