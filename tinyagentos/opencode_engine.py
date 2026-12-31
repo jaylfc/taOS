@@ -116,20 +116,10 @@ def _extract_opencode(archive_path: Path, target: Path) -> None:
         src = tf.extractfile(member)
         if src is None:
             raise ValueError("damaged archive: cannot read opencode member")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_name(f".{target.name}.tmp-{os.getpid()}-{time.time_ns()}")
-        try:
-            with src:
-                data = src.read()
-            atomic_write_bytes(tmp, data, mode=0o700)
-            os.replace(tmp, target)
-            os.chmod(target, 0o700)
-        finally:
-            if tmp.exists():
-                try:
-                    tmp.unlink()
-                except OSError:
-                    pass
+        with src:
+            data = src.read()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_bytes(target, data, mode=0o700)
     for p in (target.parent, target.parent.parent, target.parent.parent.parent):
         try:
             p.chmod(0o700)
