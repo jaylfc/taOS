@@ -5,8 +5,8 @@
 class Theme;
 
 // image://dockicon/<name or absolute path>[?v=dark|light]:
-// - bundled taOS Waves icons (my.taos.* except survival, user-trash, taos-app-fallback, taos-app-tile): drawn directly
-// - third-party apps (and my.taos.survival): their own logo centred at 64% on taos-app-tile (dark or light)
+// - taOS's own icons and every other maker's icon: drawn as they are, transparent around them, never on a tile
+// - my.taos.survival: its own logo centred at 64% on taos-app-tile (dark or light)
 // - missing icon: taos-app-fallback.svg (never a letter)
 class DockIconProvider : public QQuickImageProvider {
 public:

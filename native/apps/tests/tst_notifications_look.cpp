@@ -11,6 +11,7 @@
 #include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QTemporaryDir>
 
 using namespace Qt::StringLiterals;
 
@@ -284,6 +285,8 @@ class TstNotificationsLook : public QObject
         QVERIFY(menuIsOpen(false));
     }
 
+    QTemporaryDir m_apps;
+
 private Q_SLOTS:
     void initTestCase()
     {
@@ -293,6 +296,16 @@ private Q_SLOTS:
         m_fake->reseed();
         m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.test"_s);
         QVERIFY(m_host->waitSignedIn());
+        // Stand-ins for the apps a notification can open: a press starts the real program.
+        QVERIFY(m_apps.isValid());
+        for (const char *a : {"agents", "cluster", "decisions", "projects", "settings", "store"}) {
+            QFile f(m_apps.filePath(u"taos-"_s + QLatin1String(a)));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("#!/bin/sh\n");
+            f.close();
+            QVERIFY(f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        }
+        qputenv("PATH", QFile::encodeName(m_apps.path()) + ':' + qgetenv("PATH"));
     }
     void cleanupTestCase()
     {

@@ -187,6 +187,7 @@ public:
     Q_INVOKABLE void invokePath(const QVariantList &path);
     Q_INVOKABLE void closeMenu();
     Q_INVOKABLE void openDecisionsApp();   // the resting pill, when something waits
+    Q_INVOKABLE void openNotificationsApp();   // the resting pill, when nothing does
     Q_INVOKABLE void openSettings();        // Customise the dock
     Q_INVOKABLE void setPointerInside(bool inside);
     QString hoveredZone() const { return m_hoveredZone; }
@@ -296,6 +297,7 @@ private:
     bool m_statusBtOn = false, m_statusBatteryPresent = false;
     int m_pillWidthPx = 166;
     bool m_pillExpanded = false;
+    std::function<void()> m_openPillCard;   // the pill's menu: music and timer
     int m_pillHeightPx = 64;  // while expanded
     DockMetrics *m_metrics = nullptr;
     bool m_agentsCompact = false;

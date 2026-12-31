@@ -44,6 +44,8 @@ case $SELF in
     /*) ;;
     *) SELF=$(cd "$(dirname "$SELF")" && pwd)/$(basename "$SELF") ;;
 esac
+# Started through a link (/usr/local/bin/taos-shell-session): the other programs lie beside the script, not the link.
+SELF=$(readlink -f "$SELF" 2>/dev/null || printf '%s' "$SELF")
 SELF_DIR=$(dirname "$SELF")
 
 COMPONENTS=${TAOS_SHELL_COMPONENTS:-taos-bar taos-overview taos-dock taos-frame}
@@ -195,6 +197,8 @@ supervise() {
             break
         fi
         started=$(date +%s)
+        # an update may have moved the program since the last start
+        found=$(find_bin "$name") && [ -n "$found" ] && bin=$found
         # shellcheck disable=SC2046
         set -f
         # shellcheck disable=SC2086

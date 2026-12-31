@@ -3,8 +3,10 @@
 // list, read, archive, filters, live updates, consent approve and deny with the
 // exact paths and bodies, sign-in code, decisions answer, note, history.
 #include "apphost.h"
+#include "notificationfeed.h"
 
 #include <QQmlProperty>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 
 using namespace Qt::StringLiterals;
@@ -108,6 +110,8 @@ class TstAppsUi : public QObject
         QTest::qWait(100);
     }
 
+    QTemporaryDir m_apps;
+
 private Q_SLOTS:
     void initTestCase()
     {
@@ -116,6 +120,16 @@ private Q_SLOTS:
         m_fake->reseed();
         m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.test"_s);
         QVERIFY(m_host->waitSignedIn());
+        // Stand-ins for the apps a notification can open: a press starts the real program.
+        QVERIFY(m_apps.isValid());
+        for (const char *a : {"agents", "cluster", "decisions", "projects", "settings", "store"}) {
+            QFile f(m_apps.filePath(u"taos-"_s + QLatin1String(a)));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("#!/bin/sh\n");
+            f.close();
+            QVERIFY(f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        }
+        qputenv("PATH", QFile::encodeName(m_apps.path()) + ':' + qgetenv("PATH"));
     }
     void cleanupTestCase()
     {
@@ -389,6 +403,58 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return rows(feed) == 6; }));
         QMetaObject::invokeMethod(feed, "clearAll");
         QVERIFY(waitFor([&] { return feed->property("totalCount").toInt() == 3; }));  // the two consent rows and the sign-in row stay
+    }
+
+    // A press on a notification STARTS the app it names, at the right place, and says "Opening ..." only then.
+    void notifications_a_press_starts_the_app_it_is_about_data()
+    {
+        QTest::addColumn<QString>("source");
+        QTest::addColumn<QJsonObject>("data");
+        QTest::addColumn<QString>("program");
+        QTest::addColumn<QStringList>("args");
+        const QJsonObject file{{u"kind"_s, u"project_file"_s}, {u"project_id"_s, u"p 1"_s}, {u"path"_s, u"a b/c.md"_s}};
+        QTest::newRow("update") << u"system.update"_s << QJsonObject{} << u"taos-settings"_s << QStringList{u"--section=updates"_s};
+        QTest::newRow("disk") << u"disk_quota"_s << QJsonObject{} << u"taos-settings"_s << QStringList{u"--section=about"_s};
+        QTest::newRow("machine") << u"worker.join"_s << QJsonObject{} << u"taos-cluster"_s << QStringList{};
+        QTest::newRow("training") << u"training.complete"_s << QJsonObject{} << u"taos-agents"_s << QStringList{};
+        QTest::newRow("installed") << u"app.installed"_s << QJsonObject{} << u"taos-store"_s << QStringList{};
+        QTest::newRow("file") << u"other"_s << QJsonObject{{u"target"_s, file}} << u"taos-projects"_s
+                              << QStringList{u"--project=p 1"_s, u"--tab=files"_s, u"--file=a b/c.md"_s};
+        QTest::newRow("not installed") << u"app.failed"_s << QJsonObject{} << QString() << QStringList{};
+    }
+    void notifications_a_press_starts_the_app_it_is_about()
+    {
+        QFETCH(QString, source);
+        QFETCH(QJsonObject, data);
+        QFETCH(QString, program);
+        QFETCH(QStringList, args);
+        QTemporaryDir bin;
+        const QString record = bin.filePath(u"args"_s);
+        if (!program.isEmpty()) {
+            QFile f(bin.filePath(program));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("#!/bin/sh\n{ echo started; for a; do echo \"$a\"; done; } >" + QFile::encodeName(record) + ".new\n/bin/mv "
+                    + QFile::encodeName(record) + ".new " + QFile::encodeName(record) + "\n");
+            f.close();
+            f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        }
+        const QByteArray path = qgetenv("PATH"), bus = qgetenv("DBUS_SESSION_BUS_ADDRESS");
+        const auto back = qScopeGuard([&] { qputenv("PATH", path); qputenv("DBUS_SESSION_BUS_ADDRESS", bus); });
+        qputenv("PATH", QFile::encodeName(bin.path()));   // nothing else: an app that is not installed must not be found
+        qputenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/taos-apps-test");
+        Taos::Apps::NotificationFeed feed;
+        QSignalSpy opened(&feed, &Taos::Apps::NotificationFeed::openAppRequested);
+        QSignalSpy failed(&feed, &Taos::Apps::NotificationFeed::actionFailed);
+        const Taos::Apps::OpenTarget t = Taos::Apps::routeFor(source, data);
+        QVERIFY(t.valid());
+        feed.requestOpen(t.app, t.props);
+        QCOMPARE(opened.size(), program.isEmpty() ? 0 : 1);
+        QCOMPARE(failed.size(), program.isEmpty() ? 1 : 0);
+        if (program.isEmpty()) { QCOMPARE(failed.first().first().toString(), u"Could not open Store."_s); return; }
+        QVERIFY(waitFor([&] { return QFile::exists(record); }, 5000));
+        QFile r(record);
+        QVERIFY(r.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(r.readAll()).split(u'\n', Qt::SkipEmptyParts), QStringList{u"started"_s} + args);
     }
 
     // The click must START Decisions, not only say so: a stand-in on PATH records what it was run with.
