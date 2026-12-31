@@ -25,6 +25,7 @@ Decoration {
 
     readonly property bool maxed: decoration.client.maximized
     readonly property bool active: decoration.client.active
+    readonly property int tiledSides: maxed ? 0 : (decoration.client.adjacentScreenEdges || 0)
     readonly property real px: maxed ? 0 : padding.left
     readonly property real py: maxed ? 0 : padding.top
     readonly property real winW: width - (maxed ? 0 : padding.left + padding.right)
@@ -135,26 +136,6 @@ Decoration {
         }
     }
 
-    // ---- accent border: outside the content, no pointer events ----
-    Rectangle {
-        id: accentBorder
-        visible: !root.maxed
-        enabled: false
-        readonly property color frameInk: root.lightScheme ? Qt.rgba(0x18/255, 0x18/255, 0x1A/255, 1) : Qt.rgba(0xF2/255, 0xF2/255, 0xF4/255, 1)
-        readonly property color baseColor: root.accentAvailable ? root.accentColor : frameInk
-        readonly property int bodyTop: root.isGlassFrame ? 0 : root.titleHeight
-        // Islands leaves the program its own square corners: a rounder line would break off at each of them.
-        readonly property int corner: root.isGlassFrame ? 24 : 0
-        x: root.px - 2
-        y: root.py + bodyTop - 2
-        width: root.winW + 4
-        height: root.winH - bodyTop + 4
-        radius: root.maxed ? 0 : corner + 2
-        color: "transparent"
-        border.width: 2
-        border.color: Qt.rgba(baseColor.r, baseColor.g, baseColor.b, root.active ? 1.0 : 0.55)
-    }
-
     // ---- KWin title area (window coordinates: top 3 px resize, every row below moves) ----
     Item {
         id: titleRect
@@ -168,6 +149,29 @@ Decoration {
         id: styleLoader
         anchors.fill: parent
         onLoaded: blurLoader.syncBlur()
+    }
+
+    // ---- accent border: outside the window, no pointer events ----
+    // A tiled window has a panel or no screen beyond some of its sides: there the line lies on the frame, so it
+    // comes after the frame's own drawing.
+    Rectangle {
+        id: accentBorder
+        visible: !root.maxed
+        enabled: false
+        readonly property color frameInk: root.lightScheme ? Qt.rgba(0x18/255, 0x18/255, 0x1A/255, 1) : Qt.rgba(0xF2/255, 0xF2/255, 0xF4/255, 1)
+        readonly property color baseColor: root.accentAvailable ? root.accentColor : frameInk
+        readonly property int bodyTop: root.isGlassFrame ? 0 : root.titleHeight
+        // Islands leaves the program its own square corners: a rounder line would break off at each of them.
+        readonly property int corner: root.isGlassFrame ? 24 : 0
+        function out(side) { return root.isGlassFrame && (root.tiledSides & side) ? 0 : 2 }
+        x: root.px - out(Qt.LeftEdge)
+        y: root.py + bodyTop - out(Qt.TopEdge)
+        width: root.winW + out(Qt.LeftEdge) + out(Qt.RightEdge)
+        height: root.winH - bodyTop + out(Qt.TopEdge) + out(Qt.BottomEdge)
+        radius: root.maxed ? 0 : corner + 2
+        color: "transparent"
+        border.width: 2
+        border.color: Qt.rgba(baseColor.r, baseColor.g, baseColor.b, root.active ? 1.0 : 0.55)
     }
 
     // ---- optional C++ GlassRegion blur shape (never a hard import so frame loads without it) ----

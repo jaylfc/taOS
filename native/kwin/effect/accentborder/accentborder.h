@@ -6,6 +6,8 @@
 #include <effect/effect.h>
 #include <opengl/glshader.h>
 
+#include <QVector4D>
+
 #include <memory>
 
 class AccentSource;
@@ -30,7 +32,7 @@ public:
 
 private:
     static bool bordered(const EffectWindow *w);
-    static qreal radius(const EffectWindow *w);
+    static QVector4D corners(const EffectWindow *w);
     static void repaint(const QRectF &frame);
     void watch(EffectWindow *w);
     void repaintAll();
@@ -40,7 +42,7 @@ private:
     std::unique_ptr<GLShader> m_shader;
     bool m_shaderTried = false;
     int m_box = -1;
-    int m_round = -1;
+    int m_corners = -1;
     int m_line = -1;
     int m_colour = -1;
 };

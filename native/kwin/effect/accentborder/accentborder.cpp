@@ -3,6 +3,8 @@
 
 #include "accentsource.h"
 
+#include <core/colorspace.h>
+#include <core/rendertarget.h>
 #include <core/renderviewport.h>
 #include <effect/effecthandler.h>
 #include <effect/effectwindow.h>
@@ -14,6 +16,7 @@
 #include <window.h>
 
 #include <QVector2D>
+#include <QVector3D>
 #include <QVector4D>
 #include <array>
 #include <cmath>
@@ -34,6 +37,16 @@ QRectF scaled(const QRectF &r, qreal s)
 bool sameEdge(qreal a, qreal b)
 {
     return std::abs(a - b) <= 2;
+}
+
+// The sides of the window that lie at the edge of the place windows have: beyond it is a panel or no screen at all.
+struct Sides { bool left, top, right, bottom; };
+
+Sides atEdge(const EffectWindow *w)
+{
+    const QRectF area = effects->clientArea(MaximizeArea, w), frame = w->frameGeometry();
+    return {sameEdge(frame.left(), area.left()), sameEdge(frame.top(), area.top()),
+            sameEdge(frame.right(), area.right()), sameEdge(frame.bottom(), area.bottom())};
 }
 } // namespace
 
@@ -98,23 +111,24 @@ bool AccentBorderEffect::bordered(const EffectWindow *w)
     // Panels, the dock and the like: KWin only knows a few of them by name and calls the others normal windows.
     if (w->window() && w->window()->inherits("KWin::LayerShellV1Window"))
         return false;
-    const QRectF area = effects->clientArea(MaximizeArea, w), frame = w->frameGeometry();
-    return !(sameEdge(frame.left(), area.left()) && sameEdge(frame.right(), area.right())
-             && sameEdge(frame.top(), area.top()) && sameEdge(frame.bottom(), area.bottom()));
+    const Sides edge = atEdge(w);
+    return !(edge.left && edge.top && edge.right && edge.bottom);
 }
 
-// KWin does not tell how a program rounds its corners. If the pixel in the corner is solid they are square, and
-// programs drop theirs when the window is tiled.
-qreal AccentBorderEffect::radius(const EffectWindow *w)
+// KWin does not tell how a program rounds its corners, and a tiled window may keep some of them round. A corner whose
+// pixel is solid is square, and so is one in the corner of the screen. In the order of the shader: right bottom,
+// right top, left bottom, left top.
+QVector4D AccentBorderEffect::corners(const EffectWindow *w)
 {
-    const QRectF area = effects->clientArea(MaximizeArea, w), frame = w->frameGeometry();
-    const bool tiled = sameEdge(frame.left(), area.left()) || sameEdge(frame.right(), area.right())
-        || sameEdge(frame.top(), area.top()) || sameEdge(frame.bottom(), area.bottom());
-    if (tiled)
-        return 0;
+    const Sides edge = atEdge(w);
     const SurfaceItem *surface = w->windowItem()->surfaceItem();
-    // the surface may be larger than the window (shadow): the corner of the window in the surface's own measure
-    return surface && surface->opaque().contains((-surface->position()).toPoint()) ? 0 : Round;
+    // the surface may be larger than the window (shadow): the window in the surface's own measure
+    const QRect in = surface ? QRectF(-surface->position(), w->frameGeometry().size()).toRect() : QRect();
+    const auto round = [&](const QPoint &pixel, bool screenCorner) -> float {
+        return screenCorner || (surface && surface->opaque().contains(pixel)) ? 0 : Round;
+    };
+    return {round(in.bottomRight(), edge.right && edge.bottom), round(in.topRight(), edge.right && edge.top),
+            round(in.bottomLeft(), edge.left && edge.bottom), round(in.topLeft(), edge.left && edge.top)};
 }
 
 bool AccentBorderEffect::isActive() const
@@ -139,13 +153,16 @@ bool AccentBorderEffect::loadShader()
     code += modern ? "in vec2 texcoord0;\nout vec4 result;\n" : "varying vec2 texcoord0;\n#define result gl_FragColor\n";
     code += R"(
 uniform vec4 box;      // middle and half size of the window
-uniform float corner;
+uniform vec4 corners;  // right bottom, right top, left bottom, left top
 uniform float line;
 uniform vec4 colour;   // premultiplied
 void main()
 {
-    vec2 q = abs(texcoord0 - box.xy) - box.zw + vec2(corner);
-    float away = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - corner;
+    vec2 p = texcoord0 - box.xy;
+    vec2 side = p.x > 0.0 ? corners.xy : corners.zw;
+    float corner = p.y > 0.0 ? side.x : side.y;
+    vec2 q = abs(p) - box.zw + vec2(corner);
+    float away = corner > 0.0 ? length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - corner : max(q.x, q.y);
     float a = clamp(away + 0.5, 0.0, 1.0) * clamp(line - away + 0.5, 0.0, 1.0);
     result = colour * a;
 }
@@ -157,7 +174,7 @@ void main()
         return false;
     }
     m_box = m_shader->uniformLocation("box");
-    m_round = m_shader->uniformLocation("corner");
+    m_corners = m_shader->uniformLocation("corners");
     m_line = m_shader->uniformLocation("line");
     m_colour = m_shader->uniformLocation("colour");
     return true;
@@ -187,15 +204,21 @@ void AccentBorderEffect::paintWindow(const RenderTarget &renderTarget, const Ren
     if (region.isEmpty())
         return;
     const qreal scale = viewport.scale();
-    const QRectF box = scaled(frame, scale), quad = scaled(all, scale);
+    // where nothing of the window's surroundings can be seen the line lies on the window
+    const Sides edge = atEdge(w);
+    const QRectF body = frame.adjusted(edge.left ? Line : 0, edge.top ? Line : 0, edge.right ? -Line : 0, edge.bottom ? -Line : 0);
+    const QRectF box = scaled(body, scale), quad = scaled(all, scale);
+    // The picture is not always plain sRGB: KWin dims a screen without a backlight of its own in here, and HDR.
+    const QVector3D colour = ColorDescription::sRGB.mapTo(QVector3D(accent.redF(), accent.greenF(), accent.blueF()),
+                                                          renderTarget.colorDescription(), RenderingIntent::Perceptual);
     const float strength = data.opacity() * (effects->activeWindow() == w ? 1 : Behind);
 
     ShaderBinder binder(m_shader.get());
     m_shader->setUniform(GLShader::Mat4Uniform::ModelViewProjectionMatrix, viewport.projectionMatrix());
     m_shader->setUniform(m_box, QVector4D(box.center().x(), box.center().y(), box.width() / 2, box.height() / 2));
-    m_shader->setUniform(m_round, float(radius(w) * scale));
+    m_shader->setUniform(m_corners, corners(w) * float(scale));
     m_shader->setUniform(m_line, float(Line * scale));
-    m_shader->setUniform(m_colour, QVector4D(accent.redF(), accent.greenF(), accent.blueF(), 1) * strength);
+    m_shader->setUniform(m_colour, QVector4D(colour, 1) * strength);
 
     const auto corner = [](const QPointF &p) { return GLVertex2D{QVector2D(p), QVector2D(p)}; };
     const std::array vertices{corner(quad.topLeft()), corner(quad.bottomLeft()), corner(quad.topRight()),

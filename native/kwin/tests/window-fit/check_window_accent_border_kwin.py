@@ -215,6 +215,27 @@ def run_two_windows(root, shots_dir, style, scheme, palette, expected_accent):
     finally:
         desk.s.close()
 
+def run_tiled(root, shots_dir):
+    """Beyond the edge is a panel or no screen: there the line lies on the glass. Between two windows it stays outside."""
+    app_json = os.path.join(root, "cfg", "appearance-tiled.json")
+    write_appearance(app_json, "graphite", "dark")
+    desk = start_desk(root, "glass", "dark", app_json)
+    try:
+        start_wallpaper(desk, "dark")
+        desk.window("half", "700x460")
+        w = tile(desk, "half", "slotWindowQuickTileLeft")
+        desk.pointer.click(w["x"] + 350, w["y"] + 200)
+        time.sleep(0.6)
+        img = capture_workspace(desk.s)
+        save_crop(img, shots_dir, "accent-glass-tiled.png")
+        x, y, r, b = w["x"], w["y"], w["x"] + w["w"], w["y"] + w["h"]
+        for px, py, name in [(x + 200, y, "top"), (x + 200, y + 1, "top"), (x, y + 200, "left"), (x + 1, y + 200, "left"),
+                             (x + 200, b - 1, "bottom"), (r, y + 200, "right"), (r + 1, y + 200, "right")]:
+            if not near(img.getpixel((px, py)), MINT, 12):
+                raise AssertionError(f"tiled {name}: got {img.getpixel((px, py))} at {(px, py)}")
+    finally:
+        desk.s.close()
+
 def run_palette_change(root, shots_dir, style="glass", scheme="dark"):
     app_json = os.path.join(root, "cfg", "appearance-change.json")
     write_appearance(app_json, "graphite", "dark")
@@ -325,6 +346,7 @@ def main():
             ("islands_light_mint", lambda: run_two_windows(root, shots_dir, "islands", "light", "graphite", (0x0D,0x7F,0x68))),
             ("glass_dark_ice", lambda: run_two_windows(root, shots_dir, "glass", "dark", "graphite-ice", ICE)),
             ("islands_dark_ice", lambda: run_two_windows(root, shots_dir, "islands", "dark", "graphite-ice", ICE)),
+            ("glass_tiled", lambda: run_tiled(root, shots_dir)),
             ("palette_change_live", lambda: run_palette_change(root, shots_dir, "glass", "dark")),
             ("pale_accent_falls_back_to_ink", lambda: run_pale_accent_fallback(root, shots_dir)),
         ]
