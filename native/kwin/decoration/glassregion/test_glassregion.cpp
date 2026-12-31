@@ -6,10 +6,12 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QRegion>
+#include <QSaveFile>
 #include <QTemporaryDir>
 #include <QUrl>
 #include <QtTest>
 
+#include "accentsource.h"
 #include "glassregion.h"
 #include "iconcheck.h"
 
@@ -28,6 +30,28 @@ static bool writeFile(const QString &path, const QByteArray &content) {
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
     return f.write(content) == content.size();
 }
+
+// A home of its own for one test, and the choice saved the way taOS does it: written beside, then renamed.
+struct AccentHome {
+    QTemporaryDir dir;
+    AccentHome() {
+        QDir().mkpath(dir.path() + "/.config/taos");
+        qputenv("HOME", dir.path().toUtf8());
+        qputenv("XDG_CONFIG_HOME", (dir.path() + "/.config").toUtf8());
+        qputenv("XDG_DATA_HOME", (dir.path() + "/.local/share").toUtf8());
+        qputenv("TAOS_APPEARANCE", file().toUtf8());
+        qputenv("TAOS_SYSTEM_APPEARANCE", (dir.path() + "/etc/taos/appearance.json").toUtf8());
+        qputenv("TAOS_THEME_DIR", (dir.path() + "/themes").toUtf8());
+        qputenv("TAOS_SYSTEM_THEME_DIR", (dir.path() + "/sys-themes").toUtf8());
+    }
+    QString file() const { return dir.path() + "/.config/taos/appearance.json"; }
+    void save(const QByteArray &json) {
+        QSaveFile f(file());
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(json);
+        QVERIFY(f.commit());
+    }
+};
 
 class TestGlassRegion : public QObject {
     Q_OBJECT
@@ -137,6 +161,163 @@ private slots:
         QCOMPARE(r.boundingRect(), QRect(0, 0, 80, 40));
         QVERIFY(!r.contains(QPoint(0, 0)));
         QVERIFY(r.contains(QPoint(40, 20)));
+    }
+
+    void accentDefaultsToGraphiteDark() {
+        QTemporaryDir home;
+        QVERIFY(home.isValid());
+        qputenv("HOME", home.path().toUtf8());
+        qputenv("XDG_CONFIG_HOME", (home.path() + "/.config").toUtf8());
+        qputenv("XDG_DATA_HOME", (home.path() + "/.local/share").toUtf8());
+        qputenv("TAOS_APPEARANCE", (home.path() + "/.config/taos/appearance.json").toUtf8());
+        qputenv("TAOS_SYSTEM_APPEARANCE", (home.path() + "/etc/taos/appearance.json").toUtf8());
+        qputenv("TAOS_THEME_DIR", (home.path() + "/themes").toUtf8());
+        qputenv("TAOS_SYSTEM_THEME_DIR", (home.path() + "/sys-themes").toUtf8());
+
+        GlassRegion gr;
+        // default graphite dark accent
+        QCOMPARE(gr.accent().name(QColor::HexArgb).toUpper(), QStringLiteral("#FF4FD8B4"));
+    }
+
+    void accentFollowsPaletteAndMode() {
+        QTemporaryDir home;
+        QVERIFY(home.isValid());
+        const QString cfg = home.path() + "/.config/taos";
+        QVERIFY(QDir().mkpath(cfg));
+        qputenv("HOME", home.path().toUtf8());
+        qputenv("XDG_CONFIG_HOME", (home.path() + "/.config").toUtf8());
+        qputenv("XDG_DATA_HOME", (home.path() + "/.local/share").toUtf8());
+        qputenv("TAOS_APPEARANCE", (cfg + "/appearance.json").toUtf8());
+        qputenv("TAOS_SYSTEM_APPEARANCE", (home.path() + "/etc/taos/appearance.json").toUtf8());
+        qputenv("TAOS_THEME_DIR", (home.path() + "/themes").toUtf8());
+        qputenv("TAOS_SYSTEM_THEME_DIR", (home.path() + "/sys-themes").toUtf8());
+        QVERIFY(writeFile(cfg + "/appearance.json",
+            "{\"theme\":\"graphite-ice\",\"mode\":\"light\"}"));
+
+        GlassRegion gr;
+        QCOMPARE(gr.accent().name(QColor::HexArgb).toUpper(), QStringLiteral("#FF1F5FD1"));
+    }
+
+    void accentIsThatOfThePaletteOverAnyTheme() {
+        AccentHome h;
+        h.save("{\"theme\":\"graphite\",\"palette\":\"graphite-ice\",\"mode\":\"dark\"}");
+        GlassRegion gr;
+        QCOMPARE(gr.accent().name().toUpper(), QStringLiteral("#7FB2FF"));
+        QSignalSpy spy(&gr, &GlassRegion::accentChanged);
+        h.save("{\"theme\":\"graphite\",\"mode\":\"dark\"}");
+        QVERIFY(spy.wait(2000));
+        QCOMPARE(gr.accent().name().toUpper(), QStringLiteral("#4FD8B4"));
+    }
+
+    void everyWindowAsksTheSameSource() {
+        AccentHome h;
+        h.save("{\"theme\":\"graphite\",\"mode\":\"dark\"}");
+        GlassRegion one, two;
+        QCOMPARE(AccentSource::shared().use_count(), 3L);   // the two windows and this call
+        QSignalSpy a(&one, &GlassRegion::accentChanged), b(&two, &GlassRegion::accentChanged);
+        h.save("{\"theme\":\"graphite\",\"mode\":\"light\"}");
+        QVERIFY(a.wait(2000));
+        QCOMPARE(a.count(), 1);
+        QCOMPARE(b.count(), 1);
+        QCOMPARE(one.accent(), two.accent());
+    }
+
+    void automaticModeTurnsWithTheClock() {
+        AccentHome h;
+        h.save("{\"theme\":\"graphite\",\"palette\":\"graphite-ice\",\"mode\":\"auto\"}");
+        AccentSource s;
+        QCOMPARE(s.colorAt(QDateTime(QDate(2026, 12, 31), QTime(12, 0))).name().toUpper(), QStringLiteral("#1F5FD1"));
+        QCOMPARE(s.colorAt(QDateTime(QDate(2026, 12, 31), QTime(23, 0))).name().toUpper(), QStringLiteral("#7FB2FF"));
+    }
+
+    void accentFallsBackOnBrokenFile() {
+        QTemporaryDir home;
+        QVERIFY(home.isValid());
+        const QString cfg = home.path() + "/.config/taos";
+        const QString etc = home.path() + "/etc/taos";
+        QVERIFY(QDir().mkpath(cfg));
+        QVERIFY(QDir().mkpath(etc));
+        qputenv("HOME", home.path().toUtf8());
+        qputenv("XDG_CONFIG_HOME", (home.path() + "/.config").toUtf8());
+        qputenv("XDG_DATA_HOME", (home.path() + "/.local/share").toUtf8());
+        qputenv("TAOS_APPEARANCE", (cfg + "/appearance.json").toUtf8());
+        qputenv("TAOS_SYSTEM_APPEARANCE", (etc + "/appearance.json").toUtf8());
+        qputenv("TAOS_THEME_DIR", (home.path() + "/themes").toUtf8());
+        qputenv("TAOS_SYSTEM_THEME_DIR", (home.path() + "/sys-themes").toUtf8());
+        // system file is valid and different; a broken user file must not fall through to it
+        QVERIFY(writeFile(etc + "/appearance.json",
+            "{\"theme\":\"graphite-ice\",\"mode\":\"light\"}"));
+        QVERIFY(writeFile(cfg + "/appearance.json", "{not json"));
+
+        GlassRegion gr;
+        // broken user appearance keeps default graphite dark, not the system file
+        QCOMPARE(gr.accent().name(QColor::HexArgb).toUpper(), QStringLiteral("#FF4FD8B4"));
+        QVERIFY(gr.accent().isValid());
+    }
+
+    void accentFallsBackToInkWhenContrastTooLow() {
+        QTemporaryDir home;
+        QVERIFY(home.isValid());
+        const QString cfg = home.path() + "/.config/taos";
+        const QString themeDir = home.path() + "/themes/pale/theme.json";
+        QVERIFY(QDir().mkpath(cfg));
+        QVERIFY(QDir().mkpath(QFileInfo(themeDir).absolutePath()));
+        qputenv("HOME", home.path().toUtf8());
+        qputenv("XDG_CONFIG_HOME", (home.path() + "/.config").toUtf8());
+        qputenv("XDG_DATA_HOME", (home.path() + "/.local/share").toUtf8());
+        qputenv("TAOS_APPEARANCE", (cfg + "/appearance.json").toUtf8());
+        qputenv("TAOS_SYSTEM_APPEARANCE", (home.path() + "/etc/taos/appearance.json").toUtf8());
+        qputenv("TAOS_THEME_DIR", (home.path() + "/themes").toUtf8());
+        qputenv("TAOS_SYSTEM_THEME_DIR", (home.path() + "/sys-themes").toUtf8());
+        // pale accent on light glass -> low contrast, should fall back to ink (dark text)
+        const QByteArray theme = "{"
+            "\"id\":\"pale\",\"name\":\"Pale\",\"description\":\"d\",\"variants\":[\"light\"],"
+            "\"colors\":{\"light\":{"
+            "\"ground\":\"#EBEBEC\",\"surface\":\"#F5F5F6\",\"raised\":\"#FAFAFA\","
+            "\"stroke\":\"#00000017\",\"hairline\":\"#00000017\","
+            "\"text\":\"#161617\",\"textSecondary\":\"#55555A\",\"textTertiary\":\"#606065\","
+            "\"accent\":\"#E8E8E8\",\"accentText\":\"#161617\","
+            "\"warning\":\"#8A5E00\",\"danger\":\"#B3392F\",\"ok\":\"#2B7650\","
+            "\"series1\":\"#161617B3\",\"series2\":\"#16161759\","
+            "\"selection\":\"#0000001A\",\"focusRing\":\"#161617\","
+            "\"live\":\"#0D7F68\",\"track\":\"#0000000F\",\"scrollbar\":\"#00000038\""
+            "}}}";
+        QVERIFY(writeFile(themeDir, theme));
+        QVERIFY(writeFile(cfg + "/appearance.json",
+            "{\"theme\":\"pale\",\"mode\":\"light\"}"));
+
+        GlassRegion gr;
+        // falls back to ink (text) because accent is too close to light glass
+        QCOMPARE(gr.accent().name(QColor::HexArgb).toUpper(), QStringLiteral("#FF161617"));
+    }
+
+    void accentFollowsFileReplacedByRename() {
+        QTemporaryDir home;
+        QVERIFY(home.isValid());
+        const QString cfg = home.path() + "/.config/taos";
+        QVERIFY(QDir().mkpath(cfg));
+        qputenv("HOME", home.path().toUtf8());
+        qputenv("XDG_CONFIG_HOME", (home.path() + "/.config").toUtf8());
+        qputenv("XDG_DATA_HOME", (home.path() + "/.local/share").toUtf8());
+        qputenv("TAOS_APPEARANCE", (cfg + "/appearance.json").toUtf8());
+        qputenv("TAOS_SYSTEM_APPEARANCE", (home.path() + "/etc/taos/appearance.json").toUtf8());
+        qputenv("TAOS_THEME_DIR", (home.path() + "/themes").toUtf8());
+        qputenv("TAOS_SYSTEM_THEME_DIR", (home.path() + "/sys-themes").toUtf8());
+        QVERIFY(writeFile(cfg + "/appearance.json",
+            "{\"theme\":\"graphite\",\"mode\":\"dark\"}"));
+
+        GlassRegion gr;
+        QCOMPARE(gr.accent().name(QColor::HexArgb).toUpper(), QStringLiteral("#FF4FD8B4"));
+
+        QSignalSpy spy(&gr, &GlassRegion::accentChanged);
+        // replace by rename (like atomic save)
+        const QString tmp = cfg + "/appearance.json.tmp";
+        QVERIFY(writeFile(tmp, "{\"theme\":\"graphite-warm\",\"mode\":\"dark\"}"));
+        QVERIFY(QFile::remove(cfg + "/appearance.json"));
+        QVERIFY(QFile::rename(tmp, cfg + "/appearance.json"));
+
+        QVERIFY(spy.wait(2000));
+        QCOMPARE(gr.accent().name(QColor::HexArgb).toUpper(), QStringLiteral("#FFE8B26A"));
     }
 
     void mainQmlLoadsBothStylesAndPopulatesDecorationMask() {

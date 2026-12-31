@@ -208,6 +208,8 @@ jobs:
           mkdir -p /tmp/frame-shots && chown tester:tester /tmp/frame-shots
           su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_KWIN_QML_DIR=/tmp/kwin-qml TAOS_FRAME_SHOTS_DIR=/tmp/frame-shots \
             python3 native/kwin/tests/window-fit/check_window_frames_blur_kwin.py'
+          su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_KWIN_QML_DIR=/tmp/kwin-qml TAOS_FRAME_SHOTS_DIR=/tmp/frame-shots \
+            python3 native/kwin/tests/window-fit/check_window_accent_border_kwin.py'
       - name: wallpaper screen-change reload in real KWin, lock contrast and lock screen QML tests
         run: |
           su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 python3 native/kwin/tests/window-fit/test_wallpaper_screens_kwin.py'

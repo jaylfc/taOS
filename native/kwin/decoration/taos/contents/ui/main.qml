@@ -35,6 +35,9 @@ Decoration {
 
     // Exposed to KWin's Aurorae Decoration::updateBlur as a real QRegion (or null when plugin absent).
     property var decorationMask: blurLoader.item ? blurLoader.item.region : null
+    property color accentColor: (blurLoader.item && blurLoader.item.accent && blurLoader.item.accent.a > 0)
+        ? blurLoader.item.accent : Qt.rgba(0, 0, 0, 0)
+    property bool accentAvailable: blurLoader.item && blurLoader.item.accent && blurLoader.item.accent.a > 0
 
     function parseStyle(raw) {
         var s = String(raw || "islands").toLowerCase();
@@ -130,6 +133,26 @@ Decoration {
             border.color: Qt.rgba(0, 0, 0, (root.active ? 0.05 : 0.025) * k * k)
             radius: baseR + i
         }
+    }
+
+    // ---- accent border: outside the content, no pointer events ----
+    Rectangle {
+        id: accentBorder
+        visible: !root.maxed
+        enabled: false
+        readonly property color frameInk: root.lightScheme ? Qt.rgba(0x18/255, 0x18/255, 0x1A/255, 1) : Qt.rgba(0xF2/255, 0xF2/255, 0xF4/255, 1)
+        readonly property color baseColor: root.accentAvailable ? root.accentColor : frameInk
+        readonly property int bodyTop: root.isGlassFrame ? 0 : root.titleHeight
+        // Islands leaves the program its own square corners: a rounder line would break off at each of them.
+        readonly property int corner: root.isGlassFrame ? 24 : 0
+        x: root.px - 2
+        y: root.py + bodyTop - 2
+        width: root.winW + 4
+        height: root.winH - bodyTop + 4
+        radius: root.maxed ? 0 : corner + 2
+        color: "transparent"
+        border.width: 2
+        border.color: Qt.rgba(baseColor.r, baseColor.g, baseColor.b, root.active ? 1.0 : 0.55)
     }
 
     // ---- KWin title area (window coordinates: top 3 px resize, every row below moves) ----
