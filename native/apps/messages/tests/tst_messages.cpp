@@ -347,6 +347,76 @@ private Q_SLOTS:
             if (!r.header && r.type != u"dm"_s) left << r.id;
         QCOMPARE(left, (QStringList{u"ch-general"_s})); // unread 2; build-room read, hidden
     }
+    void engine_empty_chat_sorts_by_creation_time()
+    {
+        QJsonArray chans;
+        const double now = double(QDateTime::currentSecsSinceEpoch());
+        // 17 older chats with messages
+        for (int i = 0; i < 17; ++i) {
+            chans.append(QJsonObject{{u"id"_s, u"ch-%1"_s.arg(i)}, {u"name"_s, u"old-%1"_s.arg(i, 2, 10, QChar(u'0'))},
+                                     {u"type"_s, u"topic"_s}, {u"members"_s, QJsonArray{u"user"_s}},
+                                     {u"created_at"_s, now - 10000 + i}, {u"last_message_at"_s, now - 10000 + i},
+                                     {u"last_preview"_s, u"hi"_s}, {u"settings"_s, QJsonObject{}}});
+        }
+        // a new empty chat, made now, no last_message_at
+        chans.append(QJsonObject{{u"id"_s, u"ch-new"_s}, {u"name"_s, u"new-empty"_s}, {u"type"_s, u"topic"_s},
+                                 {u"members"_s, QJsonArray{u"user"_s}}, {u"created_at"_s, now},
+                                 {u"last_preview"_s, u""_s}, {u"settings"_s, QJsonObject{}}});
+        control({{u"channels"_s, chans}, {u"agents"_s, QJsonArray{}}, {u"unread"_s, QJsonObject{}}});
+        ChatEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return e.channelsLoaded(); }));
+        QStringList names;
+        for (const ChannelRow &r : e.channelModel()->rows())
+            if (!r.header)
+                names << r.id;
+        QCOMPARE(names.first(), u"ch-new"_s);
+    }
+    void engine_old_empty_chat_keeps_place()
+    {
+        const double now = double(QDateTime::currentSecsSinceEpoch());
+        QJsonArray chans;
+        chans.append(QJsonObject{{u"id"_s, u"ch-newer"_s}, {u"name"_s, u"newer"_s}, {u"type"_s, u"topic"_s},
+                                 {u"members"_s, QJsonArray{u"user"_s}}, {u"created_at"_s, now - 100},
+                                 {u"last_message_at"_s, now - 100}, {u"settings"_s, QJsonObject{}}});
+        // old empty chat: created long ago, no last_message_at
+        chans.append(QJsonObject{{u"id"_s, u"ch-empty"_s}, {u"name"_s, u"empty"_s}, {u"type"_s, u"topic"_s},
+                                 {u"members"_s, QJsonArray{u"user"_s}}, {u"created_at"_s, now - 200},
+                                 {u"settings"_s, QJsonObject{}}});
+        chans.append(QJsonObject{{u"id"_s, u"ch-older"_s}, {u"name"_s, u"older"_s}, {u"type"_s, u"topic"_s},
+                                 {u"members"_s, QJsonArray{u"user"_s}}, {u"created_at"_s, now - 300},
+                                 {u"last_message_at"_s, now - 300}, {u"settings"_s, QJsonObject{}}});
+        control({{u"channels"_s, chans}, {u"agents"_s, QJsonArray{}}, {u"unread"_s, QJsonObject{}}});
+        ChatEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return e.channelsLoaded(); }));
+        QStringList ids;
+        for (const ChannelRow &r : e.channelModel()->rows())
+            if (!r.header)
+                ids << r.id;
+        QCOMPARE(ids, (QStringList{u"ch-newer"_s, u"ch-empty"_s, u"ch-older"_s}));
+    }
+    void engine_no_time_chat_has_place_no_crash()
+    {
+        const double now = double(QDateTime::currentSecsSinceEpoch());
+        QJsonArray chans;
+        chans.append(QJsonObject{{u"id"_s, u"ch-old"_s}, {u"name"_s, u"old"_s}, {u"type"_s, u"topic"_s},
+                                 {u"members"_s, QJsonArray{u"user"_s}}, {u"created_at"_s, now - 1000},
+                                 {u"last_message_at"_s, now - 1000}, {u"settings"_s, QJsonObject{}}});
+        // no last_message_at and no created_at
+        chans.append(QJsonObject{{u"id"_s, u"ch-notime"_s}, {u"name"_s, u"notime"_s}, {u"type"_s, u"topic"_s},
+                                 {u"members"_s, QJsonArray{u"user"_s}}, {u"settings"_s, QJsonObject{}}});
+        control({{u"channels"_s, chans}, {u"agents"_s, QJsonArray{}}, {u"unread"_s, QJsonObject{}}});
+        ChatEngine e;
+        e.setRunning(true);
+        QVERIFY(waitFor([&] { return e.channelsLoaded(); }));
+        QStringList ids;
+        for (const ChannelRow &r : e.channelModel()->rows())
+            if (!r.header)
+                ids << r.id;
+        QCOMPARE(ids.size(), 2);
+        QCOMPARE(ids.last(), u"ch-notime"_s); // nothing says that it is new: it stays below
+    }
     void engine_opens_conversation_marks_read_and_joins()
     {
         ChatEngine e;

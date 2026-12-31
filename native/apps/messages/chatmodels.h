@@ -56,7 +56,7 @@ public:
     /// Changes only the rows that differ: a press, the focus and the scroll position outlive a new message.
     void setRows(const QList<ChannelRow> &rows);
     const QList<ChannelRow> &rows() const { return m_rows; }
-    int indexOfChannel(const QString &id) const;
+    Q_INVOKABLE int indexOfChannel(const QString &id) const;
     /// Re-emit whenText for every row (the clock ticked).
     Q_INVOKABLE void refreshTimes();
 
