@@ -50,6 +50,7 @@ from tinyagentos.claude_code_runtime import ClaudeCodeBinaryNotFoundError, Claud
 from tinyagentos.hermes_runtime import hermes_api_url
 from tinyagentos.kilo_runtime import KiloBinaryNotFoundError, KiloKeyMissingError
 from tinyagentos.opencode_runtime import OpenCodeBinaryNotFoundError
+from tinyagentos.taos_agent_engine_api import engine_missing_response, engine_state_payload, trigger_engine_repair
 from tinyagentos.person_guards import require_human_admin
 from tinyagentos.picoclaw_runtime import PicoClawBinaryNotFoundError
 from tinyagentos.taos_agent_cli_harnesses import (
@@ -201,6 +202,16 @@ def _framework_view(state) -> dict:
         "framework_reason": decision.reason if isinstance(decision, FrameworkDecision) else None,
         "device_class": decision.device_class if isinstance(decision, FrameworkDecision) else None,
     }
+
+
+@router.get("/api/taos-agent/engine")
+async def get_taos_agent_engine(request: Request):
+    return JSONResponse(await asyncio.to_thread(engine_state_payload, request.app.state))
+
+
+@router.post("/api/taos-agent/engine/repair", dependencies=[Depends(require_human_admin)])
+async def repair_taos_agent_engine(request: Request):
+    return JSONResponse(trigger_engine_repair(request.app.state))
 
 
 async def _reprovision_picoclaw_if_active(state) -> bool:
@@ -670,19 +681,8 @@ async def chat(request: Request, body: ChatRequest):
     try:
         server = None if (use_picoclaw or use_claude_code or use_hermes or use_cli) else await ensure_taos_opencode_server(request.app.state, model)
     except OpenCodeBinaryNotFoundError as exc:
-        # The binary genuinely isn't reachable (not on PATH, not at the
-        # installer's default location) — a clear install instruction, not a
-        # generic "unavailable" message.
         logger.error("taos-agent: opencode binary not found: %s", exc)
-        return JSONResponse(
-            {
-                "error": (
-                    "opencode is not installed. Install it with: "
-                    "curl -fsSL https://opencode.ai/install | bash — then restart taOS."
-                )
-            },
-            status_code=503,
-        )
+        return JSONResponse(engine_missing_response(request.app.state), status_code=503)
     except Exception as exc:
         # opencode was found but failed to start (or some other runtime
         # error) — surface the real cause instead of masking it behind a
