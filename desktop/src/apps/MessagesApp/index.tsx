@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useId } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo, useId } from "react";
 import { restoreArchivedChannel } from "./restore-archived-channel";
 import { answerProvenance } from "@/lib/decision-answer-provenance";
 import {
@@ -58,7 +58,7 @@ import { applyUnreadTick, channelNavTarget } from "../chat/tick-nav";
 import { detectComposerToken, spliceComposerToken } from "../chat/composer-tokens";
 import { popupKeyAction } from "../chat/popup-keys";
 import { matchEmojiShortcodes, resolveEmojiShortcode } from "../chat/emoji-shortcodes";
-import { describeChannelParty } from "../chat/channel-party";
+import { describeChannelParty, selfAsUser } from "../chat/channel-party";
 import { MessageList, type MessageListHandle } from "../chat/MessageList";
 import { AttachmentGallery } from "../chat/AttachmentGallery";
 import {
@@ -1188,7 +1188,9 @@ export function MessagesApp({
     if (app) openWindow("agents", app.defaultSize, undefined, { inPage });
   };
 
-  const [channels, setChannels] = useState<Channel[]>([]);
+  const [listedChannels, setChannels] = useState<Channel[]>([]);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const channels = useMemo(() => selfAsUser(listedChannels, currentUserId), [listedChannels, currentUserId]);
   const [channelsLoaded, setChannelsLoaded] = useState(false);
   const shellFileDropTarget = useDropTarget({
     accept: ["file"],
@@ -1215,7 +1217,8 @@ export function MessagesApp({
       }
     },
   });
-  const [archivedChannels, setArchivedChannels] = useState<Channel[]>([]);
+  const [listedArchived, setArchivedChannels] = useState<Channel[]>([]);
+  const archivedChannels = useMemo(() => selfAsUser(listedArchived, currentUserId), [listedArchived, currentUserId]);
   const [archivedExpanded, setArchivedExpanded] = useState(false);
   // Collapsible sidebar sections, keyed by section label / project id, persisted.
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>(() => {
@@ -1302,7 +1305,6 @@ export function MessagesApp({
   // the two are mutually exclusive, see the detection effect).
   const [token, setToken] = useState<{ kind: "channel" | "emoji"; partial: string; atIndex: number } | null>(null);
   const [tokenSel, setTokenSel] = useState(0);
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [currentUserDisplayName, setCurrentUserDisplayName] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -1516,6 +1518,7 @@ export function MessagesApp({
   const handleSelectChannel = useCallback((channelId: string) => {
     backedOutRef.current = false;
     setSelectedChannel(channelId);
+    setBusSelected(null);   // also when that chat was already the chosen one behind the bus channel
   }, []);
 
   const connectWs = useCallback(() => {
@@ -1919,6 +1922,7 @@ export function MessagesApp({
   }, [channels, fetchChannels, fetchArchivedChannels, scope?.projectId, isMobile]);
 
   const setChatNotifications = useCallback(async (channelId: string, level: NotificationLevel) => {
+    setActionError(null);
     try {
       const saved = await setNotificationLevel(channelId, level);
       setNotificationLevels((all) => ({ ...all, [channelId]: saved }));
@@ -1927,11 +1931,8 @@ export function MessagesApp({
     }
   }, []);
 
-  // old chats hold "user", newer ones the person's id
-  const isMe = useCallback((member: string) => member === "user" || member === currentUserId, [currentUserId]);
-
   const channelMenuItems = useCallback((channel: Channel): MenuItem[] => {
-    const agentMember = channel.type === "dm" ? (channel.members ?? []).find((m) => !isMe(m)) : undefined;
+    const agentMember = channel.type === "dm" ? (channel.members ?? []).find((m) => m !== "user") : undefined;
     const agent = agentMember ? liveAgents.find((a) => a.name === agentMember) : undefined;
     const isAgentDm = Boolean(agent && !agent.guest);
     const isGuestDm = Boolean(agent?.guest);
@@ -1966,7 +1967,7 @@ export function MessagesApp({
       canArchive: isAdmin && canManageChannel(channel),
       isAgentDm,
     });
-  }, [liveAgents, handleSelectChannel, notificationLevels, setChatNotifications, archiveChat, isAdmin, isMe]);
+  }, [liveAgents, handleSelectChannel, notificationLevels, setChatNotifications, archiveChat, isAdmin]);
 
   /* ---- fetch project list for sidebar grouping (standalone mode only) ---- */
   useEffect(() => {
@@ -2454,10 +2455,12 @@ export function MessagesApp({
   };
 
   const openDm = useCallback(async ({ name: slug, kind }: Person): Promise<boolean> => {
+    setActionError(null);
     const existing = channels.find((ch) =>
       ch.type === "dm"
+      && (ch.project_id ?? "") === (scope?.projectId ?? "")
       && (ch.members || []).length === 2
-      && (ch.members || []).some(isMe)
+      && (ch.members || []).includes("user")
       && (ch.members || []).includes(slug)
     );
     if (existing) {
@@ -2488,11 +2491,12 @@ export function MessagesApp({
       setActionError(message);
       return false;
     }
-  }, [channels, fetchChannels, handleSelectChannel, isMe, scope?.projectId]);
+  }, [channels, fetchChannels, handleSelectChannel, scope?.projectId]);
 
   /* ---- create channel ---- */
   const createChannel = async (name: string, type: "topic" | "group", topic: string) => {
     if (!name) return;
+    setActionError(null);
     try {
       const res = await fetch("/api/chat/channels", {
         method: "POST",

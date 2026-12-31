@@ -169,4 +169,23 @@ describe("Agents app — outside agents", () => {
     act(() => requestOpenAgent("ada"));
     expect(await screen.findByRole("heading", { name: "Ada" })).toBeInTheDocument();
   });
+
+  it("does not let an older answer close the agent that was just opened", async () => {
+    const mock = serve([guest, normal]);
+    const answer = mock.getMockImplementation()!;
+    let late: (r: Response) => void = () => {};
+    let first = true;
+    mock.mockImplementation((url: string, init?: RequestInit) => {
+      if (first && url === "/api/agents?include_guests=1") {
+        first = false;
+        return new Promise<Response>((r) => { late = r; });
+      }
+      return answer(url, init);
+    });
+    render(<AgentsApp windowId="w" />);
+    act(() => requestOpenAgent("ada"));
+    await screen.findByRole("heading", { name: "Ada" });
+    await act(async () => { late(await json([guest])); });
+    expect(screen.getByRole("heading", { name: "Ada" })).toBeInTheDocument();
+  });
 });

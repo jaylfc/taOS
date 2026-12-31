@@ -131,7 +131,7 @@ const TOM = { id: "c1", name: "Tom", type: "dm", members: ["user", "tom"], setti
 const TEAM = { id: "c2", name: "Team", type: "group", members: ["user", "tom"], settings: {} };
 
 /** The routes as tinyagentos/routes/chat.py, chat_admin.py and auth.py answer them. */
-function serve({ admin = true, level = "all", refuse = "", tom = TOM } = {}) {
+function serve({ admin = true, level = "all", refuse = "", tom = TOM as typeof TOM & { project_id?: string } } = {}) {
   const sent: string[] = [];
   let open = [tom, TEAM];
   let archived: object[] = [];
@@ -155,6 +155,7 @@ function serve({ admin = true, level = "all", refuse = "", tom = TOM } = {}) {
     if (url.includes("archived=true")) return say({ channels: archived });
     if (url.startsWith("/api/chat/channels?")) return say({ channels: open });
     if (url === "/auth/me" || url.includes("/auth/")) return say({ user: { id: "u1", username: "sam", is_admin: admin } });
+    if (url.startsWith("/api/projects")) return say({ items: [{ id: "p1", name: "Garden", slug: "garden", status: "active" }] });
     if (url.startsWith("/api/agents")) return say(url.includes("archived") ? []  : [
       { name: "tom", framework: "hermes", model: "small", status: "running" }, { name: "ann" }, { name: "neon", guest: true },
     ]);
@@ -261,7 +262,7 @@ describe("a new message", () => {
     vi.mocked(useIsMobile).mockReturnValue(false);
     const sent = serve(options);
     render(<MessagesApp windowId="t" scope={scope as never} />);
-    if (!scope) await screen.findByRole("button", { name: "More actions for Tom" });
+    if (!scope) await screen.findByRole("button", { name: "More actions for Team" });
     fireEvent.click((await screen.findAllByRole("button", { name: /new (message|channel|chat)/i }))[0]!);
     await screen.findByRole("button", { name: /^ann/ });
     return sent;
@@ -297,5 +298,31 @@ describe("a new message", () => {
     const sent = await start({}, { projectId: "p1" });
     fireEvent.click(screen.getByRole("button", { name: /^ann/ }));
     await waitFor(() => expect(chats(sent)).toEqual(['POST /api/chat/agents/ann/conversations {"project_id":"p1"}']));
+  });
+
+  it("does not take the chat of a project for the one outside it", async () => {
+    const sent = await start({ tom: { ...TOM, project_id: "p1" } });
+    fireEvent.click(screen.getByRole("button", { name: /^tom/ }));
+    await waitFor(() => expect(chats(sent)).toEqual(["POST /api/chat/agents/tom/conversations {}"]));
+  });
+
+  it("makes one channel for two quick presses", async () => {
+    const sent = await start();
+    fireEvent.change(screen.getByRole("textbox", { name: "Channel name" }), { target: { value: "plans" } });
+    const create = screen.getByRole("button", { name: "Create channel" });
+    fireEvent.click(create);
+    fireEvent.click(create);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New message" })).toBeNull());
+    expect(chats(sent)).toHaveLength(1);
+  });
+
+  it("takes an old refusal away at the next try", async () => {
+    const options = { refuse: "Not allowed" };
+    const sent = await start(options);
+    fireEvent.click(screen.getByRole("button", { name: /^ann/ }));
+    await waitFor(() => expect(screen.getAllByText("Not allowed").length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByRole("button", { name: /^tom/ }));
+    await waitFor(() => expect(screen.queryByText("Not allowed")).toBeNull());
+    expect(chats(sent)).toHaveLength(1);
   });
 });

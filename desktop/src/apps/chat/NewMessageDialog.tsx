@@ -27,17 +27,18 @@ export function NewMessageDialog({
   const pending = useRef(false);
   const [opening, setOpening] = useState(false);
 
-  const choose = async (person: Person) => {
+  const once = async (run: () => Promise<void>) => {
     if (pending.current) return;
     pending.current = true;
     setOpening(true);
     try {
-      if (await onOpenDm(person)) onClose();
+      await run();
     } finally {
       pending.current = false;
       setOpening(false);
     }
   };
+  const choose = (person: Person) => once(async () => { if (await onOpenDm(person)) onClose(); });
 
   useEffect(() => {
     let cancelled = false;
@@ -99,7 +100,7 @@ export function NewMessageDialog({
           <Label htmlFor="new-channel-topic" className="block uppercase tracking-wider">Topic</Label>
           <Input id="new-channel-topic" value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="What is this channel about?" aria-label="Channel topic" />
         </div>
-        <PillButton variant="primary" onClick={() => { void onCreateChannel(name.trim(), type, topic.trim()); }} disabled={!name.trim()}>Create channel</PillButton>
+        <PillButton variant="primary" onClick={() => { void once(async () => { await onCreateChannel(name.trim(), type, topic.trim()); }); }} disabled={!name.trim() || opening}>Create channel</PillButton>
       </div>}
     </div>
   );

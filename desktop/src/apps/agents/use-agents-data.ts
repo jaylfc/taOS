@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { fetchLatestFrameworks, LatestVersion } from "@/lib/framework-api";
 import { fetchTaosAgentConfig } from "@/lib/taos-agent-api";
 import { useRefreshOnFocus } from "@/hooks/use-refresh-on-focus";
@@ -37,7 +37,11 @@ export function useAgentsData() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [ownsAgent, setOwnsAgent] = useState(false);
 
+  // several reads can run at once: an answer older than the one on screen is dropped
+  const asked = useRef(0);
+  const shown = useRef(0);
   const fetchAgents = useCallback(async () => {
+    const at = ++asked.current;
     try {
       const [res, live] = await Promise.all([
         fetch("/api/agents?include_guests=1"),
@@ -45,7 +49,9 @@ export function useAgentsData() {
       ]);
       const isJson = (res.headers.get("content-type") ?? "").includes("application/json");
       const data = res.ok && isJson ? await res.json() : null;
+      if (at < shown.current) return;
       if (Array.isArray(data)) {
+        shown.current = at;
         const rows = data as Record<string, unknown>[];
         setGuests(
           rows
@@ -90,6 +96,7 @@ export function useAgentsData() {
         return;
       }
     } catch { /* fall through */ }
+    if (at < shown.current) return;
     // Unknown is not empty: keep the list from before and say what happened.
     setFailed(true);
     setLoading(false);
