@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ThemesPanel } from "../ThemesPanel";
 import { ThemesPage } from "../../StoreApp/ThemesPage";
-import { builtinConfig, keepTheme, previewTheme, useThemeStore } from "@/stores/theme-store";
+import { builtinConfig, chooseTheme, previewTheme, useThemeStore } from "@/stores/theme-store";
 
 const MINE = { theme_id: "mine", name: "Mine", config: { tokens: { "--color-accent": "rgb(1, 2, 3)" }, structure: {}, effects: [], requires: [] } };
 let saves: { id: string; answer: (status: number) => Promise<void> }[];
@@ -11,7 +11,7 @@ let themes: "ok" | "held" | "down";
 beforeEach(async () => {
   saves = [];
   themes = "ok";
-  useThemeStore.setState({ activeThemeId: "graphite-dark", scheme: "dark", wallpaperIdByTheme: {} });
+  useThemeStore.setState({ activeThemeId: "taos", activePalette: "own", activeScheme: "dark", scheme: "dark", wallpaperIdByTheme: {} });
   vi.stubGlobal("fetch", vi.fn((_: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method !== "PUT") {
       if (themes === "down") return Promise.resolve(new Response("{}", { status: 500 }));
@@ -24,12 +24,12 @@ beforeEach(async () => {
     }));
   }));
   // a saved theme to start from, on the page as after start-up
-  void keepTheme("graphite-dark");
+  void chooseTheme("graphite-dark");
   await lastSave().answer(200);
 });
 afterEach(async () => {
   cleanup();
-  const done = keepTheme("graphite-dark");
+  const done = chooseTheme("graphite-dark");
   await saves[saves.length - 1]!.answer(200);
   await done;
   vi.unstubAllGlobals();
@@ -70,7 +70,7 @@ describe("Settings: looking at another theme after a Keep that failed", () => {
     expect(alert()).toHaveTextContent(/shown on this screen but not saved/i);
     expect(bar()).toBeInTheDocument();
     press("Revert");
-    expect(inUse()).toBe("graphite-dark");
+    expect(inUse()).toBe("taos");
     expect(accent()).toBe(saved());
     expect(alert()).toBeNull();
   });
@@ -87,19 +87,19 @@ describe("Settings: looking at another theme after a Keep that failed", () => {
     press("Keep");
     await lastSave().answer(403);
     press("Revert");
-    expect(inUse()).toBe("graphite-dark");
+    expect(inUse()).toBe("taos");
     expect(accent()).toBe(saved());
   });
 
   it("after a colour that was not saved, too", async () => {
     await show(<ThemesPanel />);
-    fireEvent.click(screen.getByRole("radio", { name: "Ice" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Graphite + Ice" }));
     await lastSave().answer(403);
     pick("Mine");
     press("Keep");
     await lastSave().answer(403);
     press("Revert");
-    expect(inUse()).toBe("graphite-dark");
+    expect(inUse()).toBe("taos");
     expect(accent()).toBe(saved());
   });
 });
@@ -109,7 +109,7 @@ describe("Store", () => {
     await show(<ThemesPage query="" />);
     apply("taOS Indigo");
     await lastSave().answer(403);
-    act(() => previewTheme(MINE.config, null));
+    act(() => previewTheme("mine", MINE.config));
     expect(alert()).toHaveTextContent("taOS Indigo could not be saved");
     expect(alert()).not.toHaveTextContent("is on for now");
   });
@@ -126,13 +126,13 @@ describe("Store", () => {
     store.unmount();
     await show(<ThemesPanel />);
     press("Revert");
-    expect(inUse()).toBe("graphite-dark");
+    expect(inUse()).toBe("taos");
     expect(accent()).toBe(saved());
   });
 
   it.each(["held", "down"] as const)("an installed theme in use is the way back though the list is %s", async (how) => {
-    previewTheme(MINE.config, null);
-    void keepTheme("mine", MINE.config);
+    previewTheme("mine", MINE.config);
+    void chooseTheme("mine", MINE.config);
     await lastSave().answer(200);
     themes = how;
     const store = await show(<ThemesPage query="" />);
@@ -161,7 +161,7 @@ describe("a second choice while the first save is still on its way", () => {
     await saves[1]!.answer(403);
     store.unmount();
     await goBack();
-    expect(inUse()).toBe("graphite-dark");
+    expect(inUse()).toBe("taos");
     expect(accent()).toBe(saved());
   });
 
@@ -181,7 +181,7 @@ describe("a second choice while the first save is still on its way", () => {
     await saves[1]!.answer(403);
     await saves[2]!.answer(403);
     press("Revert");
-    expect(inUse()).toBe("graphite-dark");
+    expect(inUse()).toBe("taos");
     expect(accent()).toBe(saved());
   });
 
@@ -220,7 +220,7 @@ describe("Go back while an older save is still unanswered", () => {
   it("and it was refused too: the saved theme stays", async () => {
     await goneBack();
     await saves[1]!.answer(403);
-    expect(inUse()).toBe("graphite-dark");
+    expect(inUse()).toBe("taos");
     expect(accent()).toBe(saved());
   });
 });

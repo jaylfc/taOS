@@ -19,7 +19,7 @@ describe("ThemesPanel", () => {
     expect(document.documentElement.style.getPropertyValue("--color-accent")).toBe("#00aaff");
     expect(screen.getByRole("button", { name: /keep/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /revert/i }));
-    expect(document.documentElement.style.getPropertyValue("--color-accent")).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--color-accent")).toBe("#4fd8b4");
   });
 
   it("shows built-in taOS Dark and taOS Light even when server returns empty list", async () => {

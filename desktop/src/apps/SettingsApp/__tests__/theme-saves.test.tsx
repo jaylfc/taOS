@@ -11,7 +11,7 @@ let saves: { id: string; answer: (status: number) => Promise<void> }[];
 beforeEach(() => {
   root.removeAttribute("style");
   saves = [];
-  useThemeStore.setState({ activeThemeId: "graphite-dark", scheme: "dark", wallpaperIdByTheme: {} });
+  useThemeStore.setState({ activeThemeId: "taos", activePalette: "own", activeScheme: "dark", wallpaperIdByTheme: {} });
   useThemeStore.getState().setWallpaper("fjord");
   vi.stubGlobal("fetch", vi.fn((_: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method !== "PUT") return Promise.resolve(new Response("[]"));
@@ -32,7 +32,7 @@ describe("only the last choice's save decides about the warning", () => {
   beforeEach(() => {
     render(<ThemesPanel />);
     pick("Light");
-    pick("Ice");
+    pick("Graphite + Ice");
     expect(saves.map((s) => s.id)).toEqual(["graphite-light", "graphite-ice-light"]);
   });
 
@@ -67,7 +67,7 @@ describe("Keep in More themes", () => {
     press("Revert");
     expect(bar()).toBeNull();
     expect(alert()).toBeNull();
-    expect(useThemeStore.getState()).toMatchObject({ activeThemeId: "graphite-dark", wallpaperId: "fjord" });
+    expect(useThemeStore.getState()).toMatchObject({ activeThemeId: "taos", wallpaperId: "fjord" });
   });
   it("not saved, then Keep again and saved: the warning and the bar go", async () => {
     await saves[0]!.answer(500);
@@ -85,7 +85,7 @@ describe("Keep in More themes", () => {
     expect(bar()).toBeInTheDocument();
   });
   it("a colour chosen before the answer comes: no warning about the theme", async () => {
-    pick("Ice");
+    pick("Graphite + Ice");
     await saves[1]!.answer(200);
     await saves[0]!.answer(403);
     expect(alert()).toBeNull();

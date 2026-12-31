@@ -4,7 +4,7 @@ import { PillButton, useMenu } from "@/components/look";
 import type { ThemeConfig } from "@/theme/theme-config";
 import { BUILTIN_THEMES } from "@/theme/builtin-themes";
 import { COLOUR_SETS, parseColourThemeId } from "@/theme/colour-sets";
-import { useThemeStore, previewTheme, revertPreview, onThemeKept, builtinConfig } from "@/stores/theme-store";
+import { useThemeStore, previewTheme, revertPreview, onThemeKept, builtinConfig, chooseTheme, themeInUseConfig } from "@/stores/theme-store";
 import { useTaosAgentStore } from "@/stores/taos-agent-store";
 import { Loading, Nothing, Problem, Spot } from "./parts";
 import { useRead } from "./use-read";
@@ -65,30 +65,34 @@ export function MoreThemes({ saving, previewId, onPreview }: { saving: ThemeSave
   // the colour sets are the circles above, not here
   const themes = [...(BUILTIN_THEMES as InstalledTheme[]), ...(data ?? []).filter((t) => !BUILTIN_IDS.has(t.theme_id))]
     .filter((t) => !parseColourThemeId(t.theme_id));
+  // taOS sits at the front of the theme list
+  const taos: InstalledTheme = { theme_id: "taos", name: "taOS", builtin: true, config: builtinConfig("default")! };
+  const list = [taos, ...themes];
 
   // a Keep that was not saved keeps its bar, also after the page was left
   const failed = saving.unsaved === "more" ? saving.failed : null;
   const shown = previewId ?? failed?.id ?? null;
   // Go back returns to the theme in use: not to be had before the list is read
-  const inUse = builtinConfig(activeThemeId) ?? themes.find((t) => t.theme_id === activeThemeId)?.config;
+  const inUse = (activeThemeId === "taos" ? builtinConfig("default") : builtinConfig(activeThemeId)) ?? themes.find((t) => t.theme_id === activeThemeId)?.config;
   const waiting = !inUse && data === null;
 
   const select = (theme: InstalledTheme) => {
     preview.current += 1;
     // the one that was not saved keeps its way back
     if (theme.theme_id === failed?.id) saving.showUnsaved();
-    else previewTheme(theme.config, inUse ?? null);
+    else previewTheme(theme.theme_id, theme.config, inUse ?? null);
     onPreview(theme.theme_id);
   };
   // the bar stays until the theme is saved, so Keep can be pressed again
   const keep = async () => {
-    const config = themes.find((t) => t.theme_id === shown)?.config ?? failed?.cfg;
+    // not from the failed save: that one has the palette mixed in
+    const config = list.find((t) => t.theme_id === shown)?.config ?? (shown === activeThemeId ? themeInUseConfig() : null);
     if (!shown || !config) return;
     const mine = preview.current;
     setAsking(mine);
     onPreview(shown);
     keepingHere.current = true;
-    const answer = saving.save(shown, config);
+    const answer = chooseTheme(shown, config);
     keepingHere.current = false;
     const saved = await answer;
     setAsking((n) => (n === mine ? null : n));
@@ -112,7 +116,7 @@ export function MoreThemes({ saving, previewId, onPreview }: { saving: ThemeSave
   return (
     <Spot id="appearance.more" className="mb-7">
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <h3 className="m-0 flex-1 text-[15px] font-semibold">More themes</h3>
+        <h3 className="m-0 flex-1 text-[15px] font-semibold">Theme</h3>
         <PillButton icon={Sparkles} onClick={openPanel} accessibleName="Ask the assistant to design a theme">Ask the assistant</PillButton>
       </div>
       {unread && (
@@ -122,13 +126,13 @@ export function MoreThemes({ saving, previewId, onPreview }: { saving: ThemeSave
       )}
       {waiting && !unread && <Loading />}
       {saving.unsaved === "more" && <Problem>{saving.warning}</Problem>}
-      <div role="group" aria-label="More themes" className="grid grid-cols-2 gap-3 @xl:grid-cols-3">
-        {themes.map((theme) => (
+      <div role="group" aria-label="Theme" className="grid grid-cols-2 gap-3 @xl:grid-cols-3">
+        {list.map((theme) => (
           <ThemeTile key={theme.theme_id} theme={theme} active={theme.theme_id === activeThemeId} previewing={theme.theme_id === shown} off={waiting}
             onPreview={() => select(theme)} />
         ))}
       </div>
-      {themes.length === 0 && <Nothing>No themes installed yet.</Nothing>}
+      {list.length === 0 && <Nothing>No themes installed yet.</Nothing>}
       {shown && (
         <div role="region" aria-label="Theme preview controls" className="sticky bottom-3 mt-4 flex flex-wrap items-center gap-3 rounded-[20px] bg-shell-bg px-[18px] py-3 shadow-lg ring-1 ring-shell-border-strong">
           <span role="status" className="min-w-0 flex-1 text-sm">This is a preview. Keep this theme?</span>

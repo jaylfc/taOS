@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Palette } from "lucide-react";
 import { PillButton } from "@/components/look";
-import { builtinConfig, keepTheme, previewTheme, useThemeStore, useUnsavedTheme } from "@/stores/theme-store";
+import { builtinConfig, chooseTheme, previewTheme, useThemeStore, useUnsavedTheme } from "@/stores/theme-store";
 import { BUILTIN_THEMES } from "@/theme/builtin-themes";
 import type { ThemeConfig } from "@/theme/theme-config";
 
@@ -14,7 +14,7 @@ export function ThemesPage({ query }: { query: string }) {
   const active = useThemeStore((s) => s.activeThemeId);
   // the theme that is on the page but whose save failed: it keeps its Apply,
   // also after this page was left
-  const unsaved = useUnsavedTheme((s) => s.unsaved?.id ?? null);
+  const unsaved = useUnsavedTheme((s) => (s.unsaved?.kind === "theme" ? s.unsaved.id : null));
 
   const covered = useUnsavedTheme((s) => s.covered);
 
@@ -28,16 +28,17 @@ export function ThemesPage({ query }: { query: string }) {
   }, []);
 
   const builtin = new Set(BUILTIN_THEMES.map((t) => t.theme_id));
-  const themes: Theme[] = [...BUILTIN_THEMES, ...installed.filter((t) => !builtin.has(t.theme_id))];
+  const taos: Theme = { theme_id: "taos", name: "taOS", config: builtinConfig("default") ?? BUILTIN_THEMES[0]!.config };
+  const themes: Theme[] = [taos, ...BUILTIN_THEMES, ...installed.filter((t) => !builtin.has(t.theme_id))];
   const q = query.toLowerCase();
   const rows = themes.filter((t) => t.name.toLowerCase().includes(q));
   const failed = themes.find((t) => t.theme_id === unsaved);
   const apply = (t: Theme) => {
     // one that was not saved is on the page already, and its way back with it
     if (t.theme_id !== unsaved) {
-      previewTheme(t.config, builtinConfig(active) ?? themes.find((x) => x.theme_id === active)?.config ?? null);
+      previewTheme(t.theme_id, t.config);
     }
-    void keepTheme(t.theme_id, t.config);
+    void chooseTheme(t.theme_id, t.config);
   };
 
   return (
@@ -66,7 +67,7 @@ export function ThemesPage({ query }: { query: string }) {
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate text-[15px] font-semibold text-shell-text">{t.name}</span>
-                  <span className="text-[13px] text-shell-text/70">{builtin.has(t.theme_id) ? "Built in" : "Installed"}</span>
+                  <span className="text-[13px] text-shell-text/70">{t.theme_id === "taos" || builtin.has(t.theme_id) ? "Built in" : "Installed"}</span>
                 </span>
                 {t.theme_id === active && t.theme_id !== unsaved ? (
                   <span role="status" aria-label={`${t.name} in use`} className="px-2 text-[13px] font-semibold text-shell-hue-green">In use</span>

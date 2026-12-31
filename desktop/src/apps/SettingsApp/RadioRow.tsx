@@ -10,14 +10,17 @@ interface Props<T extends { id: string; label: string }> {
   render: (option: T, chosen: boolean) => ReactNode;
   className: string;
   optionClass: string;
+  disabled?: boolean;
+  describedBy?: string;
 }
 
 export function RadioRow<T extends { id: string; label: string }>({
-  label, testId, options, value, onPick, render, className, optionClass,
+  label, testId, options, value, onPick, render, className, optionClass, disabled, describedBy,
 }: Props<T>) {
   const stop = Math.max(0, options.findIndex((o) => o.id === value));
 
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, at: number) => {
+    if (disabled) return;
     const step: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
     let next: number;
     if (e.key in step) next = (at + step[e.key]! + options.length) % options.length;
@@ -30,18 +33,19 @@ export function RadioRow<T extends { id: string; label: string }>({
   };
 
   return (
-    <div role="radiogroup" aria-label={label} data-testid={testId} className={className}>
+    <div role="radiogroup" aria-label={label} aria-disabled={disabled || undefined} aria-describedby={describedBy} data-testid={testId} className={className}>
       {options.map((option, at) => (
         <button
           key={option.id}
           type="button"
           role="radio"
           aria-checked={option.id === value}
+          aria-disabled={disabled || undefined}
           tabIndex={at === stop ? 0 : -1}
           data-testid={`${testId}-${option.id}`}
-          onClick={() => onPick(option.id)}
+          onClick={() => { if (!disabled) onPick(option.id); }}
           onKeyDown={(e) => onKeyDown(e, at)}
-          className={`${optionClass} outline-none focus-visible:ring-2 focus-visible:ring-accent`}
+          className={`${optionClass} outline-none focus-visible:ring-2 focus-visible:ring-accent ${disabled ? "cursor-not-allowed opacity-60" : ""}`}
         >
           {render(option, option.id === value)}
         </button>

@@ -1,11 +1,12 @@
 /** Which wallpaper goes with a theme that is chosen, and the one to put back. */
 import type { ThemeConfig } from "@/theme/theme-config";
 import { BUILTIN_THEMES } from "@/theme/builtin-themes";
-import { colourThemeId, parseColourThemeId, resolveColourTheme } from "@/theme/colour-sets";
+import { resolveColourTheme } from "@/theme/colour-sets";
 import { useThemeStore, wallpaperFields, DEFAULT_WP } from "@/stores/theme-store";
+import { rememberedWallpaper, withWallpaper } from "@/stores/wallpaper-memory";
 
 // Apply the right wallpaper to the live desktop when the user actively SWITCHES
-// to a theme (keepTheme). This is symmetric: switching away from a theme that
+// to a theme (chooseTheme). This is symmetric: switching away from a theme that
 // set its own wallpaper (e.g. Indigo -> neural-live) back to Dark/Light must not
 // leave neural-live stuck. Resolution order:
 //   1. a wallpaper the user explicitly picked for the target theme, else
@@ -20,11 +21,15 @@ import { useThemeStore, wallpaperFields, DEFAULT_WP } from "@/stores/theme-store
 // Re-applying the theme default on boot would override a wallpaper the user
 // later picked while on the theme, which is exactly the "wallpaper always
 // resets" report in #1603 -- so the user's persisted pick now wins.
-export function applyThemeDefaultWallpaper(themeId: string, cfg: ThemeConfig) {
+export function applyThemeDefaultWallpaper(themeId: string, cfg: ThemeConfig, leaving?: string) {
   const state = useThemeStore.getState();
   // Explicit user choice for this theme always wins, else the theme's declared
   // default, else the global default (never the previous theme's wallpaper).
-  const remembered = state.wallpaperIdByTheme[themeId];
+  const remembered = rememberedWallpaper(state.wallpaperIdByTheme, themeId, state.activePalette);
+  // taOS has no wallpaper of its own: with nothing remembered it only takes away
+  // the one that came with the theme before it.
+  const cameWithTheme = state.wallpaperId === (state.themeDefaultWallpaperId[leaving ?? ""] ?? builtinConfig(leaving ?? "")?.defaultWallpaperId);
+  if (themeId === "taos" && !remembered && !cameWithTheme) return;
   const target = remembered ?? cfg.defaultWallpaperId ?? DEFAULT_WP.id;
   if (!target) return; // no positive reason to change the wallpaper
   if (target === state.wallpaperId) return; // already showing it
@@ -44,40 +49,35 @@ export function applyThemeDefaultWallpaper(themeId: string, cfg: ThemeConfig) {
   }
 }
 
-// Colour sets share one wallpaper: going from one to another leaves it alone.
-// The choice is remembered whenever a set is left (under all three ids of the
-// set), so that coming back from another theme can bring it back. LAST is for a
-// set that never had one of its own.
-const LAST = "colour-set:last";
 // Pictures from the web are in no list, so their fields are kept as they were.
-const webPictures = new Map<string, ReturnType<typeof wallpaperFields>>();
-
-export function rememberWebPicture() {
-  const s = useThemeStore.getState();
-  if (!s.getWallpapers().some((w) => w.id === s.wallpaperId)) webPictures.set(s.wallpaperId, shownWallpaper());
+const WEB_KEY = "taos-wallpaper-web";
+function loadWebPictures(): Map<string, ReturnType<typeof wallpaperFields>> {
+  try {
+    const raw = localStorage.getItem(WEB_KEY);
+    if (raw) return new Map(Object.entries(JSON.parse(raw) as Record<string, ReturnType<typeof wallpaperFields>>));
+  } catch { /* best-effort */ }
+  return new Map();
+}
+const webPictures = loadWebPictures();
+function saveWebPictures() {
+  try { localStorage.setItem(WEB_KEY, JSON.stringify(Object.fromEntries(webPictures))); } catch { /* best-effort */ }
 }
 
-export function rememberColourWallpaper(leaving: string) {
-  const from = parseColourThemeId(leaving);
-  if (!from) return;
+function rememberWebPicture() {
   const s = useThemeStore.getState();
-  const id = s.wallpaperId;
-  const ids = (["dark", "light", "auto"] as const).map((c) => colourThemeId(from.set, c));
-  useThemeStore.setState({
-    wallpaperIdByTheme: { ...s.wallpaperIdByTheme, ...Object.fromEntries([...ids, LAST].map((k) => [k, id])) },
-  });
+  if (!s.getWallpapers().some((w) => w.id === s.wallpaperId)) {
+    webPictures.set(s.wallpaperId, shownWallpaper());
+    saveWebPictures();
+  }
 }
 
-export function bringBackColourWallpaper(themeId: string, leaving: string) {
+/** Notes the wallpaper shown for the theme that is being left, unless it only
+ *  came with that theme. */
+export function rememberWallpaperOf(leaving: string, palette: string) {
+  rememberWebPicture();
   const s = useThemeStore.getState();
-  const known = s.wallpaperIdByTheme[themeId] ?? s.wallpaperIdByTheme[LAST];
-  // nothing remembered (after a reload): only the other theme's own wallpaper goes
-  const own = s.themeDefaultWallpaperId[leaving] ?? builtinConfig(leaving)?.defaultWallpaperId;
-  const target = known ?? (s.wallpaperId === own ? DEFAULT_WP.id : s.wallpaperId);
-  if (target === s.wallpaperId) return;
-  const wp = s.getWallpapers().find((w) => w.id === target);
-  const fields = wp ? wallpaperFields(wp, target) : webPictures.get(target);
-  if (fields) useThemeStore.setState(fields);
+  if (s.wallpaperId === (s.themeDefaultWallpaperId[leaving] ?? builtinConfig(leaving)?.defaultWallpaperId)) return;
+  useThemeStore.setState({ wallpaperIdByTheme: withWallpaper(s.wallpaperIdByTheme, leaving, palette, s.wallpaperId) });
 }
 
 export const shownWallpaper = () => {

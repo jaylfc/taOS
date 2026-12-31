@@ -1,9 +1,10 @@
 /** Appearance, the theme part: Dark / Light / Follow the day as pictures, and
- *  the four colour sets as circles. */
+ *  the palette and theme choices. */
 import { type ReactNode } from "react";
 import { Check } from "lucide-react";
-import { useThemeStore } from "@/stores/theme-store";
-import { COLOUR_SETS, colourThemeId, parseColourThemeId, type SchemeChoice } from "@/theme/colour-sets";
+import { themeInUseConfig, useThemeStore, choosePalette, chooseScheme, useThemeReadError } from "@/stores/theme-store";
+import type { SchemeChoice } from "@/theme/colour-sets";
+import { paletteSwatch } from "@/theme/palette-swatch";
 import { Group, Problem, Row, Spot } from "./parts";
 import { RadioRow } from "./RadioRow";
 import { SchemePicture } from "./SchemePicture";
@@ -15,6 +16,16 @@ const SCHEMES: { id: SchemeChoice; label: string }[] = [
   { id: "auto", label: "Follow the day" },
 ];
 
+const PALETTES: { id: string; label: string }[] = [
+  { id: "own", label: "Theme's own colours" },
+  { id: "graphite", label: "Graphite" },
+  { id: "graphite-ice", label: "Graphite + Ice" },
+  { id: "graphite-mono", label: "Graphite + Mono" },
+  { id: "graphite-warm", label: "Graphite + Warm" },
+];
+
+const halves = ([ground, accent]: readonly [string, string]) => `linear-gradient(135deg, ${ground} 50%, ${accent} 50%)`;
+
 export function AppearanceChoice({ saving, onChoose, between, children }: {
   saving: ThemeSave;
   onChoose: () => void;
@@ -24,13 +35,24 @@ export function AppearanceChoice({ saving, onChoose, between, children }: {
   children?: ReactNode;
 }) {
   const activeThemeId = useThemeStore((s) => s.activeThemeId);
-  const scheme = useThemeStore((s) => s.scheme);
-  const chosen = parseColourThemeId(activeThemeId);
-  const set = chosen?.set ?? COLOUR_SETS[0]!.id;
+  const activePalette = useThemeStore((s) => s.activePalette);
+  const activeScheme = useThemeStore((s) => s.activeScheme);
+  const readError = useThemeReadError((s) => s.message);
+  const isTaos = activeThemeId === "taos";
+  const ownPalette = activePalette === "own";
+  const switchedOff = !isTaos && ownPalette;
 
-  const choose = (nextSet: string, choice: SchemeChoice) => {
+  const chosenScheme = isTaos || !ownPalette ? (activeScheme as SchemeChoice) : null;
+  const chosenPalette = activePalette;
+
+  const handleScheme = (id: SchemeChoice) => {
+    if (switchedOff) return;
     onChoose();
-    void saving.save(colourThemeId(nextSet, choice));
+    void chooseScheme(id);
+  };
+  const handlePalette = (id: string) => {
+    onChoose();
+    void choosePalette(id);
   };
 
   return (
@@ -40,46 +62,51 @@ export function AppearanceChoice({ saving, onChoose, between, children }: {
           label="Light or dark"
           testId="appearance-scheme"
           options={SCHEMES}
-          value={chosen?.choice ?? null}
-          onPick={(choice) => choose(set, choice)}
+          value={chosenScheme}
+          onPick={(id) => handleScheme(id as SchemeChoice)}
           className="grid grid-cols-3 gap-3 @xl:gap-8"
           optionClass="flex min-w-0 flex-col items-center gap-3 rounded-2xl"
+          disabled={switchedOff}
+          describedBy={switchedOff ? "scheme-disabled-hint" : undefined}
           render={(option, on) => (
             <>
-              <SchemePicture set={set} choice={option.id} chosen={on} />
-              <span className={`flex items-center gap-1.5 text-center text-[13px] font-semibold ${on ? "text-accent-strong" : ""}`}>
+              <SchemePicture set={activePalette === "own" ? "graphite" : activePalette} choice={option.id} chosen={on} disabled={switchedOff} />
+              <span className={`flex items-center gap-1.5 text-center text-[13px] font-semibold ${switchedOff ? "text-shell-text/50" : on ? "text-accent-strong" : ""}`}>
                 {on && <Check size={15} aria-hidden="true" className="shrink-0" />}
                 {option.label}
               </span>
             </>
           )}
         />
+        {switchedOff && (
+          <p id="scheme-disabled-hint" className="mt-2 text-sm text-shell-text/70">This theme has its own colours. Choose a palette to use light or dark.</p>
+        )}
       </Spot>
-      {saving.unsaved === "colours" && <Problem>{saving.warning}</Problem>}
       {between}
-      <Group label="Theme">
-        <Row title="Colours" hint="For the whole web desktop" setting="appearance.theme">
+      <Group label="Colours">
+        <Row title="Palette" hint="For the whole web desktop" setting="appearance.theme">
           <RadioRow
-            label="Colours"
-            testId="appearance-colours"
-            options={COLOUR_SETS}
-            value={chosen?.set ?? null}
-            onPick={(id) => choose(id, chosen?.choice ?? scheme)}
-            className="flex flex-wrap justify-end"
-            optionClass="flex w-16 flex-col items-center gap-1.5 rounded-xl py-1.5"
+            label="Palette"
+            testId="appearance-palette"
+            options={PALETTES}
+            value={chosenPalette}
+            onPick={(id) => handlePalette(id)}
+            className="grid min-w-0 grid-cols-[repeat(5,minmax(0,4rem))] gap-1 @xl:gap-2"
+            optionClass="flex min-w-0 flex-col items-center gap-1.5 rounded-xl py-1.5 min-h-[44px]"
             render={(option, on) => (
               <>
                 <span
                   aria-hidden="true"
                   className={`size-[30px] rounded-full border border-solid border-shell-border-strong ${on ? "ring-2 ring-accent ring-offset-2 ring-offset-shell-bg" : ""}`}
-                  // the set's own ground and accent, straight from the data
-                  style={{ background: `linear-gradient(135deg, ${option.data.swatches.dark[0]} 50%, ${option.data.swatches.dark[2]} 50%)` }}
+                  style={{ background: halves(paletteSwatch(option.id, activeThemeId, themeInUseConfig())) }}
                 />
                 <span className={`text-xs ${on ? "font-semibold" : "text-shell-text/70"}`}>{option.label}</span>
               </>
             )}
           />
         </Row>
+        {readError && <p role="alert" className="m-0 text-sm text-warning-text">{readError}</p>}
+        {saving.unsaved === "colours" && <Problem>{saving.warning}</Problem>}
         {children}
       </Group>
     </>

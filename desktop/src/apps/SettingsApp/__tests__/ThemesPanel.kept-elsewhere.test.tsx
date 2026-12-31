@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, act } from "@testing-library/react";
 import { ThemesPanel } from "../ThemesPanel";
-import { keepTheme } from "@/stores/theme-store";
+import { chooseTheme } from "@/stores/theme-store";
 import { BUILTIN_THEMES } from "@/theme/builtin-themes";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -13,7 +13,7 @@ describe("ThemesPanel", () => {
     render(<ThemesPanel />);
     fireEvent.click(await screen.findByRole("button", { name: "Preview taOS Light theme" }));
     expect(screen.getByRole("button", { name: /keep/i })).toBeInTheDocument();
-    await act(async () => { await keepTheme("indigo"); });
+    await act(async () => { await chooseTheme("indigo"); });
     expect(screen.queryByRole("button", { name: /keep/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /revert/i })).toBeNull();
   });
@@ -23,7 +23,7 @@ describe("ThemesPanel", () => {
     render(<ThemesPanel />);
     fireEvent.click(await screen.findByRole("button", { name: "Preview taOS Light theme" }));
     const shown = BUILTIN_THEMES.find((t) => t.name === "taOS Light")!;
-    await act(async () => { await keepTheme(shown.theme_id); });
+    await act(async () => { await chooseTheme(shown.theme_id); });
     expect(screen.queryByRole("button", { name: /keep/i })).toBeNull();
   });
 
@@ -37,7 +37,7 @@ describe("ThemesPanel", () => {
     expect(await screen.findByText(/not saved/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Keep" })).toBeEnabled();
     refuse = false;
-    await act(async () => { await keepTheme("indigo"); });
+    await act(async () => { await chooseTheme("indigo"); });
     expect(screen.queryByRole("button", { name: "Keep" })).toBeNull();
     expect(screen.queryByText(/not saved/i)).toBeNull();
   });
