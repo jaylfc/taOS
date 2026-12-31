@@ -11,7 +11,7 @@ namespace Taos::Store {
 
 QStringList sectionIds()
 {
-    return {u"discover"_s, u"apps"_s, u"webapps"_s, u"models"_s, u"themes"_s, u"plugins"_s, u"installed"_s, u"updates"_s};
+    return {u"discover"_s, u"apps"_s, u"agents"_s, u"models"_s, u"mcp"_s, u"studios"_s, u"plugins"_s, u"themes"_s, u"installed"_s, u"updates"_s};
 }
 
 QString sizeText(double mb)
@@ -36,6 +36,8 @@ QString kindOfType(const QString &type)
         return u"mcp"_s;
     if (type == u"webapp"_s)
         return u"webapp"_s;
+    if (type == u"studio"_s)
+        return u"studio"_s;
     return u"app"_s;
 }
 
@@ -43,10 +45,14 @@ QString sectionOfKind(const QString &kind)
 {
     if (kind == u"model"_s)
         return u"models"_s;
-    if (kind == u"plugin"_s || kind == u"mcp"_s)
+    if (kind == u"plugin"_s)
         return u"plugins"_s;
-    if (kind == u"webapp"_s)
-        return u"webapps"_s;
+    if (kind == u"mcp"_s)
+        return u"mcp"_s;
+    if (kind == u"agent"_s)
+        return u"agents"_s;
+    if (kind == u"studio"_s)
+        return u"studios"_s;
     return u"apps"_s;
 }
 
@@ -244,7 +250,9 @@ QVariantMap normalizeContainerAppEntry(const QJsonObject &o)
     e[u"publisher"_s] = o.value(u"publisher"_s).toString();
     e[u"canUpdate"_s] = o.value(u"can_update"_s).toBool();
     // "apt" and "debian" name where it comes from, not which version it is
-    if (!e.value(u"version"_s).toString().isEmpty() && !e.value(u"version"_s).toString().at(0).isDigit())
+    const QString ver = e.value(u"version"_s).toString();
+    e[u"sourceVersion"_s] = ver;
+    if (!ver.isEmpty() && !ver.at(0).isDigit())
         e[u"version"_s] = QString();
     e[u"windowAppId"_s] = o.value(u"window_app_id"_s).toString();
     // the group this app suggests ({name, display_name}); the install picker offers it, and the engine makes it on first use
@@ -558,15 +566,40 @@ int Catalog::score(const QVariantMap &e, const QStringList &words)
     return total;
 }
 
-static QString chipKey(const QVariantMap &e)
+// The chips of Apps and the category words that belong to each, the same as in the web Store (sections.ts, APP_CHIPS)
+// plus the words of the desktop programs and web apps. A word nobody knows counts as a tool.
+struct AppChip { const char *id; const char *label; QStringList words; };
+static const QList<AppChip> &appChips()
 {
-    const QString kind = e.value(u"kind"_s).toString();
-    if (kind == u"agent"_s)
+    static const QList<AppChip> chips = {
+        {"graphics", QT_TRANSLATE_NOOP("QObject", "Graphics"), {u"graphics"_s, u"image-gen"_s, u"video-gen"_s, u"image-runtime"_s}},
+        {"office", QT_TRANSLATE_NOOP("QObject", "Office"), {u"office"_s, u"productivity"_s}},
+        {"games", QT_TRANSLATE_NOOP("QObject", "Games"), {u"game"_s, u"games"_s}},
+        {"internet", QT_TRANSLATE_NOOP("QObject", "Internet"),
+         {u"internet"_s, u"network"_s, u"search"_s, u"infrastructure"_s, u"ai-app"_s, u"webbrowser"_s, u"communication"_s, u"social"_s, u"maps"_s}},
+        {"sound-and-video", QT_TRANSLATE_NOOP("QObject", "Sound and video"),
+         {u"audio"_s, u"video"_s, u"audiovideo"_s, u"media"_s, u"music"_s, u"voice"_s, u"asr-runtime"_s, u"tts-runtime"_s}},
+        {"home", QT_TRANSLATE_NOOP("QObject", "Home"), {u"home"_s}},
+        {"education", QT_TRANSLATE_NOOP("QObject", "Education"), {u"education"_s}},
+        {"tools", QT_TRANSLATE_NOOP("QObject", "Tools"), {}},
+    };
+    return chips;
+}
+
+static QString chipKey(const QVariantMap &e, const QString &sec)
+{
+    const QString category = e.value(u"category"_s).toString();
+    const QString type = e.value(u"type"_s).toString();
+    if (sec == u"apps"_s) {
+        for (const QString &word : {category.toLower(), type.toLower()})
+            for (const AppChip &chip : appChips())
+                if (chip.words.contains(word))
+                    return QString::fromLatin1(chip.id);
+        return u"tools"_s;
+    }
+    if (e.value(u"kind"_s).toString() == u"agent"_s)
         return u"agent-framework"_s;
-    QString c = e.value(u"category"_s).toString();
-    if (c.isEmpty())
-        c = e.value(u"type"_s).toString();
-    return c;
+    return category.isEmpty() ? type : category;
 }
 
 // "agents" and "mcp" are lenses over the kinds; every other section is the entry's own.
@@ -576,6 +609,10 @@ static bool inSection(const QVariantMap &e, const QString &sec)
         return e.value(u"kind"_s).toString() == u"agent"_s;
     if (sec == u"mcp"_s)
         return e.value(u"kind"_s).toString() == u"mcp"_s;
+    if (sec == u"webapps"_s)
+        return e.value(u"kind"_s).toString() == u"webapp"_s;
+    if (sec == u"studios"_s)
+        return e.value(u"kind"_s).toString() == u"studio"_s;
     return e.value(u"section"_s).toString() == sec;
 }
 
@@ -596,7 +633,7 @@ QVariantList Catalog::section(const QString &sec, const QString &query, const QS
         } else if (!inSection(e, sec)) {
             continue;
         }
-        if (!chip.isEmpty() && chip != u"all"_s && chipKey(e) != chip)
+        if (!chip.isEmpty() && chip != u"all"_s && chipKey(e, sec) != chip)
             continue;
         const int sc = score(e, words);
         if (sc <= 0)
@@ -643,9 +680,17 @@ QVariantList Catalog::chips(const QString &sec) const
         if (!inSection(e, sec))
             continue;
         ++total;
-        const QString k = chipKey(e);
+        const QString k = chipKey(e, sec);
         if (!k.isEmpty())
             counts[k]++;
+    }
+    if (sec == u"apps"_s) {
+        QVariantList out;
+        out << QVariantMap{{u"id"_s, u"all"_s}, {u"label"_s, QObject::tr("All")}, {u"count"_s, total}};
+        for (const AppChip &chip : appChips())
+            if (const int n = counts.value(QString::fromLatin1(chip.id)); n > 0)
+                out << QVariantMap{{u"id"_s, QString::fromLatin1(chip.id)}, {u"label"_s, QObject::tr(chip.label)}, {u"count"_s, n}};
+        return out;
     }
     QList<QPair<QString, int>> sorted;
     for (auto it = counts.cbegin(); it != counts.cend(); ++it)
@@ -751,7 +796,7 @@ QVariantMap Catalog::discoverPage() const
     shelf(u"subscriptions"_s, QObject::tr("Replace your subscriptions"), u"compact"_s, u"apps"_s, subs, 8, 3);
     QVariantList web = section(u"webapps"_s);
     std::stable_partition(web.begin(), web.end(), [](const QVariant &v) { return v.toMap().value(u"id"_s).toString() == u"youtube"_s; });
-    shelf(u"webapps"_s, QObject::tr("Web apps"), u"compact"_s, u"webapps"_s, web, 6);
+    shelf(u"webapps"_s, QObject::tr("Web apps"), u"compact"_s, u"apps"_s, web, 6);
     shelf(u"agents"_s, QObject::tr("Build agents with"), u"cards"_s, u"agents"_s, byStars(section(u"agents"_s)), 6);
     QVariantList models;
     for (const QVariant &v : section(u"models"_s))

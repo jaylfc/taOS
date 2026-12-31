@@ -177,7 +177,7 @@ Item {
                                      accessibleName: qsTr("Open %1").arg(modelData.name) }
                     }
                 }
-                PillButton { text: qsTr("Manage in Web apps"); big: true; compact: true; onClicked: page.gotoSection("webapps") }
+                PillButton { text: qsTr("Manage in Apps"); big: true; compact: true; onClicked: page.gotoSection("apps") }
             }
 
             Item { Layout.preferredHeight: Look.space5 }

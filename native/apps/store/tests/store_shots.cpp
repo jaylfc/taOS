@@ -222,8 +222,10 @@ private Q_SLOTS:
             shot(u"search-none"_s);
             page(u"discover"_s, {}, u"note"_s);
             shot(u"search"_s);
-            page(u"webapps"_s);
-            shot(u"webapps"_s);
+            for (const char *sec : {"agents", "mcp", "plugins"}) {
+                page(QString::fromLatin1(sec));
+                shot(QString::fromLatin1(sec));
+            }
             page(u"themes"_s);
             shot(u"themes"_s);
             open("[]", {{u"install_delay_ms"_s, 12000}});
