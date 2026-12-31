@@ -30,6 +30,7 @@ export function sectionOf(app: CatalogApp): SectionId {
   if (of("agent-framework")) return "agents";
   if (of("model") || of("llm-runtime")) return "models";
   if (app.type === "mcp") return "mcp";
+  if (app.type === "plugin" && app.category === "mcp") return "mcp";
   if (app.type === "plugin") return "plugins";
   return "apps";
 }

@@ -445,3 +445,32 @@ class TestDockerInstallRecordsRuntimeLocation:
 
         loc = await app.state.installed_apps.get_runtime_location("searxng")
         assert loc is None
+
+
+@pytest.mark.asyncio
+class TestRealCatalogPluginCategoryRoute:
+    @pytest_asyncio.fixture
+    async def real_catalog_client(self, tmp_data_dir):
+        app = create_app(data_dir=tmp_data_dir)
+        store = app.state.metrics
+        if store._db is not None:
+            await store.close()
+        await store.init()
+        await app.state.qmd_client.init()
+        app.state.auth.setup_user("admin", "Test Admin", "", "testpass")
+        _rec = app.state.auth.find_user("admin")
+        _token = app.state.auth.create_session(user_id=_rec["id"] if _rec else "", long_lived=True)
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test", cookies={"taos_session": _token}, event_hooks=csrf_event_hooks()) as c:
+            yield c
+        await store.close()
+        await app.state.qmd_client.close()
+        await app.state.http_client.aclose()
+
+    async def test_playwright_mcp_category_in_catalog(self, real_catalog_client):
+        resp = await real_catalog_client.get("/api/store/catalog")
+        assert resp.status_code == 200
+        rows = resp.json()
+        playwright = next(a for a in rows if a["id"] == "playwright-mcp")
+        assert playwright["type"] == "plugin"
+        assert playwright["category"] == "mcp"

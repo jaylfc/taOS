@@ -1,6 +1,7 @@
 id: mcp-pandoc
 name: MCP Pandoc
 type: plugin
+category: mcp
 version: 0.1.0
 description: "Document format conversion for agents — convert between markdown, docx, odt, pptx, pdf, html, and 30+ formats via pandoc"
 homepage: https://github.com/vivekVells/mcp-pandoc

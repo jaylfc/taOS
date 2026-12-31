@@ -1,6 +1,7 @@
 id: engram
 name: Engram
 type: plugin
+category: mcp
 version: 0.1.0
 description: "Persistent memory for AI agents using SQLite and FTS5 full-text search"
 homepage: https://github.com/nicepkg/engram

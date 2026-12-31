@@ -1,6 +1,7 @@
 id: dbhub
 name: DBHub
 type: plugin
+category: mcp
 version: 0.1.0
 description: "Zero-dependency database MCP server for Postgres, MySQL, and SQLite"
 homepage: https://github.com/bytebase/dbhub

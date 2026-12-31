@@ -1,6 +1,7 @@
 id: playwriter
 name: Playwriter
 type: plugin
+category: mcp
 version: 1.0.0
 description: "Let agents control your Chrome browser — your logins, extensions, and cookies already there. Full Playwright API via MCP."
 homepage: https://github.com/remorses/playwriter

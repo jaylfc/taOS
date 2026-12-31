@@ -127,11 +127,11 @@ export const MOCK_APPS: CatalogApp[] = [
   { id: "qwen3-1.7b",name: "Qwen3 1.7B",type: "model", version: "3.0.0", description: "Fast, fits comfortably in 8GB RAM", installed: false, compat: "green" },
   { id: "qwen3-8b",  name: "Qwen3 8B",  type: "model", version: "3.0.0", description: "Most capable local model for 16GB devices", installed: false, compat: "yellow" },
   // MCP Servers
-  { id: "mcp-pandoc",       name: "MCP Pandoc",      type: "mcp", version: "0.1.0", description: "Document format conversion -- markdown, docx, pdf, 30+ formats", installed: false, compat: "green" },
-  { id: "mcp-server-office",name: "MCP Office Docs", type: "mcp", version: "0.1.0", description: "Read, write, and edit .docx files programmatically", installed: false, compat: "green" },
-  { id: "playwright-mcp",   name: "Playwright MCP",  type: "mcp", version: "1.0.0", description: "Browser automation for agents via Playwright", installed: false, compat: "green" },
-  { id: "github-mcp-server",name: "GitHub MCP",      type: "mcp", version: "1.0.0", description: "Issues, PRs, repos, search -- official GitHub MCP", installed: false, compat: "green" },
-  { id: "mcp-memory",       name: "MCP Memory",      type: "mcp", version: "1.0.0", description: "Knowledge graph memory for persistent context", installed: false, compat: "green" },
+  { id: "mcp-pandoc",       name: "MCP Pandoc",      type: "plugin", category: "mcp", version: "0.1.0", description: "Document format conversion -- markdown, docx, pdf, 30+ formats", installed: false, compat: "green" },
+  { id: "mcp-server-office",name: "MCP Office Docs", type: "plugin", category: "mcp", version: "0.1.0", description: "Read, write, and edit .docx files programmatically", installed: false, compat: "green" },
+  { id: "playwright-mcp",   name: "Playwright MCP",  type: "plugin", category: "mcp", version: "1.0.0", description: "Browser automation for agents via Playwright", installed: false, compat: "green" },
+  { id: "github-mcp-server",name: "GitHub MCP",      type: "plugin", category: "mcp", version: "1.0.0", description: "Issues, PRs, repos, search -- official GitHub MCP", installed: false, compat: "green" },
+  { id: "mcp-memory",       name: "MCP Memory",      type: "plugin", category: "mcp", version: "1.0.0", description: "Knowledge graph memory for persistent context", installed: false, compat: "green" },
   // Plugins
   { id: "web-search",          name: "Web Search",       type: "plugin", version: "0.3.0", description: "Search the web via SearXNG or Perplexica", installed: false, compat: "green" },
   { id: "image-generation-tool",name: "Image Generation", type: "plugin", version: "0.1.0", description: "Generate images via Stable Diffusion", installed: false, compat: "green" },

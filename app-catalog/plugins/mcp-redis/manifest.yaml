@@ -1,6 +1,7 @@
 id: mcp-redis
 name: MCP Redis
 type: plugin
+category: mcp
 version: 0.1.0
 description: "Official Redis MCP server for cache and data structure operations"
 homepage: https://github.com/redis/mcp-redis
