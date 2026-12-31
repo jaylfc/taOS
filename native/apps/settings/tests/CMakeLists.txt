@@ -65,6 +65,18 @@ add_test(NAME settings_gpuplacementpage COMMAND ${CMAKE_COMMAND} -E env QT_QPA_P
          XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_gpu $<TARGET_FILE:tst_gpuplacementpage>)
 set_tests_properties(settings_gpuplacementpage PROPERTIES TIMEOUT 300)
 
+# Software update "Update everything" card: the plan against a fake controller.
+taos_settings_test(tst_updateplan)
+target_include_directories(tst_updateplan PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../tests)
+target_compile_definitions(tst_updateplan PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/fake_plan_controller.py")
+add_test(NAME settings_updateplan COMMAND ${CMAKE_COMMAND} -E env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
+         XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_updateplan $<TARGET_FILE:tst_updateplan>)
+set_tests_properties(settings_updateplan PROPERTIES TIMEOUT 120)
+# Its pictures: plan_shots <outdir>
+taos_settings_test(plan_shots)
+target_include_directories(plan_shots PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../tests)
+target_compile_definitions(plan_shots PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/fake_plan_controller.py")
+
 # Settings > Controller against the fake controller.
 taos_settings_test(tst_controllerpage)
 target_include_directories(tst_controllerpage PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../tests)

@@ -32,6 +32,8 @@ PageFrame {
     onViewChanged: { confirmBack = false; Settings.announce(page, headline) }
     Component.onCompleted: up.refresh()
 
+    EverythingCard { shown: page.visible }
+
     // the result of the last action stays until the next one
     Rectangle {
         objectName: "updateOutcome"
@@ -152,7 +154,7 @@ PageFrame {
 
     SettingGroup {
         visible: page.view !== "missing"
-        heading: qsTr("This computer")
+        heading: qsTr("This desktop")
         SettingRow {
             settingId: "updates.version"
             BodyText { text: page.up.installed; color: Look.textSecondary; wrapMode: Text.NoWrap; textFormat: Text.PlainText }

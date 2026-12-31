@@ -25,6 +25,7 @@
 #include "thememanager.h"
 #include "toastsettings.h"
 #include "updatepage.h"
+#include "updateplan.h"
 
 namespace TaosSettings {
 
@@ -79,6 +80,7 @@ class SettingsContext : public QObject {
     Q_PROPERTY(QObject *about READ aboutObject CONSTANT)
     Q_PROPERTY(QObject *gpu READ gpuObject CONSTANT)
     Q_PROPERTY(QObject *updates READ updatesObject CONSTANT)
+    Q_PROPERTY(QObject *updatePlan READ updatePlanObject CONSTANT)
     Q_PROPERTY(QVariantList shortcuts READ shortcuts CONSTANT)
 public:
     explicit SettingsContext(const Options &o, QObject *parent = nullptr);
@@ -102,6 +104,7 @@ public:
     AboutInfo *about() { return &m_about; }
     GpuPage *gpu() { return &m_gpu; }
     UpdatePage *updates() { return &m_updates; }
+    UpdatePlan *updatePlan() { return &m_updatePlan; }
     Theme *theme() { return &m_theme; }
     Style *style() { return &m_style; }
     QVariantList shortcuts() const;
@@ -126,6 +129,7 @@ public:
     QObject *aboutObject() { return &m_about; }
     QObject *gpuObject() { return &m_gpu; }
     QObject *updatesObject() { return &m_updates; }
+    QObject *updatePlanObject() { return &m_updatePlan; }
 
     // The page that is showing asks for the engines it needs, and lets go when it is hidden.
     // What the desktop would look like in one variant ("dark"|"light") with the theme, options and wallpaper chosen now:
@@ -164,6 +168,7 @@ private:
     AboutInfo m_about;
     GpuPage m_gpu;   // Graphics cards & memory (its client is the app's default one)
     UpdatePage m_updates;
+    UpdatePlan m_updatePlan;   // Software update for all machines on the controller
     bool m_dbus;
 };
 
