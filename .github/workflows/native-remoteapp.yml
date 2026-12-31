@@ -23,7 +23,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/w" -w /w/native/shell/remoteapp alpine:3.24 sh -euc '
             apk add --no-cache build-base cmake samurai pkgconf git openssl-dev expat-dev opus-dev pulseaudio-dev ffmpeg-dev \
-              qt6-qtbase-dev qt6-qtdeclarative-dev qt6-qtshadertools-dev
+              qt6-qtbase-dev qt6-qtbase-private-dev qt6-qtdeclarative-dev qt6-qtshadertools-dev
             ./fetch-moonlight.sh /tmp/ml
             cmake -S . -B /tmp/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_DIR=/tmp/ml
             cmake --build /tmp/b
