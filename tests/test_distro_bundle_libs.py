@@ -51,7 +51,7 @@ def build(tmp_path):
     library(lib / "libQt6Core.so.6", "qtcore", rpath)
     library(lib / "libLayerShellQtInterface.so.6", "layershell", rpath)
     library(lib / "libtaosqt.so.0", "taosqt", rpath)
-    for plugin in ("platforms/libqwayland.so", "wayland-shell-integration/liblayer-shell.so"):
+    for plugin in ("platforms/libqwayland.so", "wayland-shell-integration/liblayer-shell.so", "sqldrivers/libqsqlite.so"):
         library(prefix / "plugins" / plugin, "plugin", rpath)
     for module in ("Controls", "Layouts", "Window", "Shapes"):
         (prefix / "qml" / "QtQuick" / module).mkdir(parents=True)

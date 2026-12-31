@@ -50,4 +50,17 @@ set(TAOS_STORE_QML ${TAOS_STORE_QML} PARENT_SCOPE)
 add_test(NAME store_binary_has_no_owner_env
          COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/../../shell/appgroups/tests/check-no-owner-env.sh $<TARGET_FILE:taos-store>
                  TAOS_APPGROUPS_OWNER_DIR TAOS_APPGROUPS_BIN)
+
+
+# Reads the catalogues of Flathub and Debian and writes the Store's search index. The Store starts it beside itself.
+find_package(Qt6 6.8 REQUIRED COMPONENTS Sql)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(YAML REQUIRED IMPORTED_TARGET yaml-0.1)
+find_package(ZLIB REQUIRED)
+add_executable(taos-store-index src/systemapps/indexer_main.cpp src/systemapps/indexer_parse.cpp
+               src/systemapps/indexer_debian.cpp src/systemapps/indexer_util.cpp src/systemapps/indexer_write.cpp
+               src/systemapps/searchfold.cpp src/systemapps/cataloguefiles.cpp)
+qt_add_resources(taos-store-index "taos-store-index_maps" PREFIX "/taos-store-index" BASE ${CMAKE_CURRENT_SOURCE_DIR}/catalog
+                 FILES ${CMAKE_CURRENT_SOURCE_DIR}/catalog/own-ids.json ${CMAKE_CURRENT_SOURCE_DIR}/catalog/same-app.json)
+target_link_libraries(taos-store-index PRIVATE Qt6::Core Qt6::Sql PkgConfig::YAML ZLIB::ZLIB)
 add_subdirectory(tests)

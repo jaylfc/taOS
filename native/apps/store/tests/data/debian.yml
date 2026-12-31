@@ -1,0 +1,115 @@
+---
+File: DEP-11
+Version: '1.0'
+Origin: debian
+---
+Type: desktop-application
+ID: org.gimp.GIMP.desktop
+Package: gimp
+Name:
+  C: GIMP
+Summary:
+  C: GNU image editor
+Description:
+  C: "<p>Edit images with GIMP. <b>Bold</b> text.</p>"
+ProjectLicense: GPL-3.0-or-later
+Url:
+  homepage: https://www.gimp.org/
+Icon:
+  cached:
+    - name: gimp_gimp.png
+Categories:
+  - Graphics
+Keywords:
+  C:
+    - photo
+    - retouch
+---
+Type: desktop-application
+ID: com.example.Both.desktop
+Package: bothapp
+Name:
+  C: BothApp
+Summary:
+  C: Lives in both stores debian
+Description:
+  C: "<p>Same appstream id in both (debian).</p>"
+ProjectLicense: MIT
+Url:
+  homepage: https://example.com/both-deb
+Icon:
+  cached:
+    - name: bothapp_bothapp.png
+Categories:
+  - Utility
+---
+Type: desktop-application
+ID: org.example.DebOnly.desktop
+Package: deblonly
+Name:
+  C: DebOnly
+Summary:
+  C: Only in debian
+Description:
+  C: "<p>Debian only app.</p>"
+ProjectLicense: GPL-2.0+
+Url:
+  homepage: https://example.com/debonly
+Icon:
+  cached:
+    - name: deblonly_deblonly.png
+Categories:
+  - Education
+---
+Type: desktop-application
+ID: com.other.Clash.desktop
+Package: clashy-deb
+Name:
+  C: Clashy
+Summary:
+  C: Debian clash name different id
+Description:
+  C: "<p>Same name different id.</p>"
+ProjectLicense: MIT
+Url:
+  homepage: https://example.com/clashd
+Icon:
+  cached:
+    - name: clash_clash.png
+Categories:
+  - Network
+---
+Type: console-application
+ID: org.example.ConsoleDeb.desktop
+Package: consoledeb
+Name:
+  C: ConsoleDeb
+Summary:
+  C: Console on debian
+---
+Type: desktop-application
+ID: org.example.Broken
+Package: brokenapp
+Summary:
+  C: Broken entry missing name
+ProjectLicense: MIT
+Categories:
+  - Utility
+---
+Type: desktop-application
+ID: org.example.HtmlDesc.desktop
+Package: htmldesc
+Name:
+  C: HtmlDesc
+Summary:
+  C: Has html description
+Description:
+  C: "<p>Hello <a href=\"http://evil\">world</a> &amp; <em>friends</em>.</p><ul><li>one</li></ul>"
+ProjectLicense: GPL-3.0
+Url:
+  homepage: https://example.com/html
+Icon:
+  cached:
+    - name: html_html.png
+Categories:
+  - Office

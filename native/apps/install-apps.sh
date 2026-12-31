@@ -94,7 +94,8 @@ fi
 # Command line tools of the apps: the binary and the same wrapper (so the Qt environment is set), no launcher entry.
 #   taos-webapp   the web apps engine: web app instances launch as `taos-webapp launch <id>` from their .desktop files
 #   taos-session  the desktop's shared taOS sign-in: status, login (password on stdin), logout
-for name in taos-webapp taos-survival-cli taos-session; do
+#   taos-store-index  builds the Store's search index; the Store starts it from its own directory
+for name in taos-webapp taos-survival-cli taos-session taos-store-index; do
     src=$(first_exe "$name")
     if [ -z "$src" ]; then
         echo "install-apps: $name not found under: $(printf %s "$bin_dirs" | tr "\n" " ") (skipped)" >&2

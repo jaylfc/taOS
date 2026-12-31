@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<components version="0.16">
+  <component type="desktop-application">
+    <id>org.gimp.GIMP</id>
+    <name>GIMP</name>
+    <summary>Image editor for photos</summary>
+    <description><p>Edit photos and images.</p></description>
+    <project_license>GPL-3.0-or-later</project_license>
+    <url type="homepage">https://www.gimp.org/</url>
+    <icon type="cached">org.gimp.GIMP.png</icon>
+    <categories><category>Graphics</category></categories>
+    <keywords><keyword>photo</keyword><keyword>editor</keyword></keywords>
+    <content_rating type="oars-1.1"><content_attribute id="social-info">mild</content_attribute></content_rating>
+    <releases><release version="2.10.38"/></releases>
+  </component>
+  <component type="desktop-application">
+    <id>org.inkscape.Inkscape</id>
+    <name>Inkscape</name>
+    <summary>Vector drawing tool</summary>
+    <description><p>Draw vector graphics.</p></description>
+    <project_license>GPL-2.0-only</project_license>
+    <url type="homepage">https://inkscape.org/</url>
+    <icon type="cached">org.inkscape.Inkscape.png</icon>
+    <categories><category>Graphics</category></categories>
+    <keywords><keyword>vector</keyword></keywords>
+    <content_rating type="oars-1.1"/>
+    <releases><release version="1.4"/></releases>
+  </component>
+  <component type="desktop-application">
+    <id>com.example.Both</id>
+    <name>BothApp</name>
+    <summary>Lives in both stores</summary>
+    <description><p>Same appstream id in both.</p></description>
+    <project_license>MIT</project_license>
+    <url type="homepage">https://example.com/both</url>
+    <icon type="cached">com.example.Both.png</icon>
+    <categories><category>Utility</category></categories>
+    <keywords><keyword>both</keyword></keywords>
+    <content_rating type="oars-1.1"/>
+    <releases><release version="2.0"/></releases>
+  </component>
+  <component type="desktop-application">
+    <id>com.example.NameClash</id>
+    <name>Clashy</name>
+    <summary>Flathub clash name</summary>
+    <description><p>Same name different id.</p></description>
+    <project_license>MIT</project_license>
+    <url type="homepage">https://example.com/clashf</url>
+    <icon type="cached">com.example.NameClash.png</icon>
+    <categories><category>Network</category></categories>
+    <content_rating type="oars-1.1"/>
+    <releases><release version="1.0"/></releases>
+  </component>
+  <component type="console-application">
+    <id>org.example.ConsoleTool</id>
+    <name>ConsoleTool</name>
+    <summary>A console thing</summary>
+    <description><p>Not desktop.</p></description>
+    <project_license>MIT</project_license>
+    <categories><category>Utility</category></categories>
+  </component>
+  <component type="desktop-application">
+    <id>com.example.Proprietary</id>
+    <name>PayApp</name>
+    <summary>Needs money</summary>
+    <description><p>Proprietary app.</p></description>
+    <project_license>LicenseRef-proprietary=https://example.com/eula</project_license>
+    <url type="homepage">https://example.com/pay</url>
+    <icon type="cached">com.example.Proprietary.png</icon>
+    <categories><category>Office</category></categories>
+    <content_rating type="oars-1.1"/>
+    <releases><release version="3.1"/></releases>
+  </component>
+</components>

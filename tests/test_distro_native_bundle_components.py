@@ -29,7 +29,8 @@ def _stand_in(path: Path) -> None:
     path.chmod(0o755)
 
 
-def _bundle(tmp_path: Path, pieces: list[str], *, with_kwin_qml: bool = True, with_effect: bool = True) -> Path:
+def _bundle(tmp_path: Path, pieces: list[str], *, with_kwin_qml: bool = True, with_effect: bool = True,
+            with_store_index: bool = True, with_sqlite: bool = True) -> Path:
     """Install the given shell pieces with the real installer and pack the root with the real packer."""
     shell, apps, kwin_qml, root, out = (tmp_path / n for n in ("shell", "apps", "kwin-qml", "root", "out"))
     for d in (shell, apps, root / "usr" / "bin"):
@@ -38,6 +39,8 @@ def _bundle(tmp_path: Path, pieces: list[str], *, with_kwin_qml: bool = True, wi
         _stand_in(shell / name)
     for name in APPS:
         _stand_in(apps / name)
+    if with_store_index:
+        _stand_in(apps / "taos-store-index")
     _stand_in(root / "usr" / "bin" / "spectacle")
     install_cmd = ["sh", NATIVE / "install-desktop.sh", "--root", root, "--shell-build", shell, "--apps-build", apps]
     if with_kwin_qml:
@@ -52,8 +55,11 @@ def _bundle(tmp_path: Path, pieces: list[str], *, with_kwin_qml: bool = True, wi
         plugins.mkdir(parents=True)
         _stand_in(plugins / "taos_accent_border.so")
         install_cmd.extend(["--kwin-effect-dir", tmp_path / "effects"])
+    commands = [install_cmd]
+    if with_sqlite:  # the installer takes it from Qt, which is not there in this test
+        commands.append(["install", "-D", "-m", "755", apps / APPS[0], root / "opt/taos/qt/plugins/sqldrivers/libqsqlite.so"])
     for command in (
-        install_cmd,
+        *commands,
         ["sh", NATIVE / "ci" / "build-native-bundle.sh", "--root", root, "--out", out],
     ):
         r = subprocess.run([str(c) for c in command], capture_output=True, text=True, umask=0o022)
@@ -85,6 +91,15 @@ def test_bundle_without_the_overview_desktop_fails(tmp_path):
     assert r.returncode == 1, r.stdout + r.stderr
     assert "opt/taos/shell/bin/taos-overview-desktop" in r.stderr
     assert "usr/local/bin/taos-overview-desktop" in r.stderr
+
+
+def test_bundle_without_the_stores_search_is_refused(tmp_path):
+    """The Store starts without them, and then finds no program of Flathub or Debian."""
+    for part, lacks in (("with_store_index", "opt/taos/apps/bin/taos-store-index"),
+                        ("with_sqlite", "opt/taos/qt/plugins/sqldrivers/libqsqlite.so")):
+        r = _check(_bundle(tmp_path / part, [*PIECES, "taos-overview-desktop"], **{part: False}))
+        assert r.returncode == 1, r.stdout + r.stderr
+        assert r.stderr.strip() == f"check-bundle-components: the bundle lacks {lacks}"
 
 
 def test_programs_built_for_tests_stay_out_of_the_bundle(tmp_path):
@@ -161,6 +176,16 @@ def test_bundle_without_one_of_our_apps_fails(tmp_path):
     r = subprocess.run(["python3", str(CHECK), str(root)], capture_output=True, text=True)
     assert r.returncode == 1, r.stdout + r.stderr
     assert "opt/taos/apps/bin/taos-cluster" in r.stderr
+
+
+def test_the_installer_stages_every_program_without_a_window():
+    """install-apps.sh only skips a program it does not find, and install-desktop.sh decides what it can find."""
+    native = Path(__file__).resolve().parent.parent / "native"
+    loop = next(x for x in (native / "apps/install-apps.sh").read_text().splitlines() if x.startswith("for name in taos-webapp "))
+    wanted = set(loop.removeprefix("for name in ").removesuffix("; do").split())
+    line = next(x for x in (native / "install-desktop.sh").read_text().splitlines() if x.startswith("app_names="))
+    staged = set(line.rsplit(")", 1)[1].rstrip('"').split())
+    assert wanted and wanted <= staged, f"install-desktop.sh does not stage {sorted(wanted - staged)}"
 
 
 def test_ci_checks_the_packed_bundle():

@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<components version="0.8" origin="flathub">
+  <component type="desktop-application">
+    <id>app.drey.Damask</id>
+    <name xml:lang="ar">Damask</name>
+    <name xml:lang="bg">Damask</name>
+    <name>Damask</name>
+    <name xml:lang="de">Damask</name>
+    <summary xml:lang="ar">خلفيات تلقائية من الإنترنت</summary>
+    <summary>Automatic wallpapers from the web</summary>
+    <summary xml:lang="de">Automatische Hintergrundbilder aus dem Internet</summary>
+    <description xml:lang="ar"><p>وصف عربي</p></description>
+    <description><p>Find beautiful wallpapers.</p><ul><li>Many sources</li></ul></description>
+    <project_license>GPL-3.0-or-later</project_license>
+    <url type="homepage">https://gitlab.gnome.org/subpop/damask</url>
+    <icon type="cached" width="128" height="128">app.drey.Damask.png</icon>
+    <icon type="cached" width="64" height="64">app.drey.Damask.png</icon>
+    <categories><category>Utility</category></categories>
+    <keywords><keyword xml:lang="de">Hintergrund</keyword><keyword>wallpaper</keyword><keyword>background</keyword></keywords>
+    <content_rating type="oars-1.1"/>
+    <releases><release version="0.2.2" timestamp="1714521600"/></releases>
+  </component>
+
+  <component type="desktop-application">
+    <id>org.kde.krita</id>
+    <name xml:lang="ca">Krita</name>
+    <name>Krita</name>
+    <name xml:lang="zh-CN">Krita</name>
+    <summary xml:lang="ca">Pintura digital</summary>
+    <summary>Digital painting program</summary>
+    <description><p>Create art.</p></description>
+    <project_license>GPL-3.0-only</project_license>
+    <url type="homepage">https://krita.org/</url>
+    <icon type="cached" width="128" height="128">org.kde.krita.png</icon>
+    <icon type="cached" width="64" height="64">org.kde.krita.png</icon>
+    <categories><category>Graphics</category><category>2DGraphics</category></categories>
+    <keywords><keyword>paint</keyword></keywords>
+    <content_rating type="oars-1.1"><content_attribute id="social-info">moderate</content_attribute></content_rating>
+    <releases><release version="5.2.9"/></releases>
+    <custom>
+      <value key="flathub::verification::verified">true</value>
+      <value key="flathub::verification::method">website</value>
+    </custom>
+    <bundle type="flatpak" runtime="org.kde.Platform/x86_64/6.8" sdk="org.kde.Sdk/x86_64/6.8">app/org.kde.krita/x86_64/stable</bundle>
+  </component>
+
+  <component type="desktop-application">
+    <id>org.example.Mobile</id>
+    <name>MobileApp</name>
+    <summary>Works on phones</summary>
+    <description><p>A phone app.</p></description>
+    <project_license>MIT</project_license>
+    <url type="homepage">https://example.com/mobile</url>
+    <icon type="cached" width="64" height="64">org.example.Mobile.png</icon>
+    <categories><category>Utility</category><category>Office</category></categories>
+    <releases><release version="1.0"/></releases>
+    <recommends>
+      <control>pointing</control>
+      <control>keyboard</control>
+      <control>touch</control>
+      <display_length compare="ge">360</display_length>
+      <display_length compare="le">2000</display_length>
+    </recommends>
+  </component>
+
+  <component type="desktop">
+    <id>org.example.Legacy.desktop</id>
+    <name>Legacy App</name>
+    <summary>Old type component</summary>
+    <description><p>Legacy.</p></description>
+    <project_license>LicenseRef-proprietary=https://example.com/eula</project_license>
+    <icon type="cached" width="64" height="64">org.example.Legacy.png</icon>
+    <categories><category>Game</category></categories>
+    <releases><release version="0.1"/></releases>
+  </component>
+
+  <component type="desktop-application">
+    <id>com.example.NonFree</id>
+    <name>NonFree App</name>
+    <summary>Non free</summary>
+    <description><p>Proprietary by marker.</p></description>
+    <project_license>Proprietary</project_license>
+    <categories><category>Utility</category></categories>
+    <releases><release version="1"/></releases>
+  </component>
+</components>
