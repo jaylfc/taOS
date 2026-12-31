@@ -12,6 +12,9 @@
 #include <QJsonDocument>
 #include <QProcess>
 
+#include <optional>
+#include <utility>
+
 #include "applaunch.h"
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -171,6 +174,17 @@ StoreEngine::StoreEngine(QObject *parent) : QObject(parent)
 
 StoreEngine::~StoreEngine() = default;
 
+static std::optional<SystemAppsModel::Places> &systemAppsPlaces()
+{
+    static std::optional<SystemAppsModel::Places> places;
+    return places;
+}
+
+void StoreEngine::useSystemApps(const SystemAppsModel::Places &places)
+{
+    systemAppsPlaces() = places;
+}
+
 void StoreEngine::setWebappOptions(const TaosWebapp::Options &o)
 {
     delete m_web;
@@ -307,6 +321,18 @@ void StoreEngine::setRunning(bool on)
         loadBuiltinWebapps();
         loadBundledCatalog();
         loadContainerApps();
+        if (!m_sys && systemAppsPlaces()) {
+            m_sys = std::make_unique<SystemAppsModel>(*systemAppsPlaces());
+            // the chips and the numbers beside them depend on whether these programs are here
+            connect(m_sys.get(), &SystemAppsModel::stateChanged, this, [this, was = false]() mutable {
+                if (std::exchange(was, m_sys->usable()) != m_sys->usable())
+                    bump();
+            });
+            connect(m_sys.get(), &SystemAppsModel::lookedUp, this, [this](const QVariantMap &entry) {
+                m_sysDetail.insert(entry.value(u"id"_s).toString(), entry);
+                bump();
+            });
+        }
         refresh();
     } else {
         m_poll.stop();
@@ -466,6 +492,8 @@ void StoreEngine::removeDesktopPlugin(const QString &id)
 
 void StoreEngine::refresh()
 {
+    if (m_sys)
+        m_sys->refresh();
     Taos::Client *c = client();
     if (!c)
         return;
@@ -556,12 +584,22 @@ QVariantList StoreEngine::list(const QString &section, const QString &query, con
     return m_cat.section(section, query, chip);
 }
 
+QVariantList StoreEngine::chips(const QString &section) const
+{
+    // with Flathub and Debian every category has something, and nobody has counted how much
+    if (section == u"apps"_s && m_sys && m_sys->usable())
+        return Catalog::allAppChips();
+    return m_cat.chips(section);
+}
+
 int StoreEngine::count(const QString &section) const
 {
     if (section == u"installed"_s)
         return installedRows().size();
     if (section == u"themes"_s)
         return m_themes->themes().size();
+    if (section == u"apps"_s && m_sys && m_sys->usable())
+        return 0;   // not counted: no number is shown
     return m_cat.count(section);
 }
 
@@ -569,6 +607,13 @@ void StoreEngine::loadDetail(const QString &id)
 {
     if (m_detail.contains(id) || !client())
         return;
+    if (!m_cat.has(id) && m_sys && !m_sysDetail.contains(id)) {
+        if (const QVariantMap e = m_sys->find(id); !e.isEmpty()) {
+            m_sysDetail.insert(id, e);   // the list may move on while its page is open
+            return;
+        }
+        m_sys->lookUp(id);
+    }
     if (!m_cat.has(id)) {
         m_detailWanted.insert(id);   // asked for before the catalogue arrived (`taos-store --app <id>`): fetched when it does
         return;
@@ -587,7 +632,7 @@ QVariantMap StoreEngine::app(const QString &id) const
 {
     QVariantMap e = m_cat.entry(id);
     if (e.isEmpty())
-        return e;
+        return m_sys ? m_sysDetail.value(id, m_sys->find(id)) : e;
     const QVariantMap d = m_detail.value(id);
     if (!d.isEmpty()) {
         e[u"homepage"_s] = d.value(u"homepage"_s).toString();

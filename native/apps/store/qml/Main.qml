@@ -65,7 +65,7 @@ TaosWindow {
     }
 
     Shortcut { sequences: ["Ctrl+F", "/"]; onActivated: {
-            if (win.narrow) win.detailId = ""   // the narrow search is on the list pages
+            if (win.narrow) win.detailId = "";   // the narrow search is on the list pages
             (win.narrow ? header.searchItem : side.searchItem).forceActiveFocus(Qt.ShortcutFocusReason)
         }
     }

@@ -31,6 +31,13 @@ in a thread of its own, so the window never waits for the disk.
 - Debian: apt brings the catalogue with its normal refresh, because the `appstream` package asks for
   it. The Store only looks whether it is there.
 
+`SystemAppsModel` (`src/systemappsmodel.h`) is what the pages show: the programs below the Store's own
+entries on Apps and in the search, 60 at a time, the next ones when the page nears its end.
+`qml/SystemAppsList.qml` keeps only the rows near the window alive. Only the program itself switches
+this on (`StoreEngine::useSystemApps()` in `main.cpp`), so no test reads or fetches the catalogues of
+the computer it runs on. The page of such a program shows what it is and where it comes from.
+Installing from there is not built yet, and the page says so.
+
 The words of a catalogue are plain data, so a page shows them as plain text, never as rich text. Markup
 is taken out, lengths are limited, an icon must lie in the folder of the icons, and only `http` and
 `https` home pages are kept.

@@ -9,6 +9,7 @@
 
 #include "apphost.h"
 #include "glass.h"
+#include "index_test_util.h"
 #include "storeengine.h"
 #include "taosqt/qmlapp.h"
 #include "theme.h"
@@ -200,6 +201,64 @@ private Q_SLOTS:
         delete m_fake;
     }
 
+    // The programs of Flathub and Debian: a made-up catalogue, the real build program.
+    void systemApps()
+    {
+        static const char *const names[][3] = {
+            {"Paper Lantern", "Draw and paint with brushes that feel like paper", "Graphics"}, {"Tide Notes", "Notes that stay on your computer", "Office"},
+            {"Night Train", "A quiet puzzle about timetables", "Game"}, {"Copper Wire", "Chat with people on your own network", "Network"},
+            {"Slow Radio", "Listen to stations from everywhere and keep the ones you like best", "AudioVideo"}, {"Star Atlas", "Learn the night sky", "Education"}};
+        IndexTest::Computer pc;
+        QByteArray all;
+        for (int n = 0; n < 600; ++n) {
+            const auto &a = names[n % 6];
+            const QByteArray no = n < 6 ? QByteArray() : " " + QByteArray::number(n / 6 + 1);
+            all += IndexTest::component("org.example.App" + QByteArray::number(n), a[0] + no,
+                                        QByteArray("<summary>") + a[1] + "</summary><description><p>" + a[1] + ". Made up for this picture.</p></description><project_license>GPL-3.0-or-later</project_license><categories><category>"
+                                            + a[2] + "</category></categories><releases><release version=\"2." + QByteArray::number(n % 9) + "\"/></releases>");
+        }
+        IndexTest::write(pc.flathubFile(), IndexTest::catalogue(all));
+        IndexTest::script(pc.dir.filePath(u"bin/flatpak"_s), "exit 1\n");
+        qputenv("PATH", QFile::encodeName(pc.dir.filePath(u"bin"_s)) + ":" + qgetenv("PATH"));
+        Taos::Store::SystemAppsModel::Places p;
+        p.given = true;
+        p.index = pc.index();
+        p.stamp = pc.dir.filePath(u"cache/store/refreshed"_s);
+        p.indexer = QStringLiteral(TAOS_STORE_INDEXER);
+        p.flatpakRoots = QStringList{pc.flatpak()};
+        Taos::Store::StoreEngine::useSystemApps(p);
+        const QString variant = qEnvironmentVariable("TAOS_THEME_VARIANT", u"dark"_s);
+        for (const QString &s : qEnvironmentVariable("STORE_SHOTS_SIZES", u"1240x800"_s).split(u',')) {
+            m_size = QSize(s.section(u'x', 0, 0).toInt(), s.section(u'x', 1).toInt());
+            m_tag = variant + u'-' + s;
+            open();
+            QObject *sys = engine()->property("systemApps").value<QObject *>();
+            QVERIFY(sys);
+            page(u"apps"_s);
+            QVERIFY(waitFor([&] { return sys->property("count").toInt() > 0; }, 20000));
+            QQuickItem *list = nullptr;   // it comes after the Store's own rows
+            QVERIFY(waitFor([&] {
+                list = findItem(m_win->contentItem(), [](QQuickItem *i) { return i->objectName() == u"system-apps-apps"_s && i->isVisible(); });
+                if (!list) for (QQuickItem *i : findItems(m_win->contentItem(), [](QQuickItem *i) { return i->isVisible() && i->inherits("QQuickFlickable"); }))
+                    if (i->property("contentHeight").toReal() > i->height()) i->setProperty("contentY", i->property("contentHeight").toReal() - i->height());
+                return list != nullptr;
+            }, 20000));
+            QQuickItem *flick = list;
+            while (flick && !flick->inherits("QQuickFlickable")) flick = flick->parentItem();
+            QVERIFY(flick);
+            flick->setProperty("contentY", list->mapToItem(flick->property("contentItem").value<QQuickItem *>(), QPointF()).y() - 220);
+            shot(u"system-list"_s);
+            QQuickItem *row = findItem(list, [](QQuickItem *i) { return i->objectName().startsWith(u"sysrow-"_s) && i->isVisible(); });
+            QVERIFY(row);
+            const QString first = row->objectName().mid(7);
+            page(u"discover"_s, {}, u"lantern"_s);
+            QVERIFY(waitFor([&] { return !sys->property("busy").toBool() && sys->property("count").toInt() > 0; }));
+            shot(u"system-search"_s);
+            page(u"apps"_s, first);
+            QVERIFY(waitFor([&] { return findItem(m_win->contentItem(), [](QQuickItem *i) { return i->isVisible() && i->property("text").toString().startsWith(u"Copper Wire"_s) && i->property("font").value<QFont>().pixelSize() > 18; }) != nullptr; }));
+            shot(u"system-detail"_s);
+        }
+    }
     void pictures()
     {
         const char *installed = "[{'id':'desk-sample','name':'Sample','group':'default','installed_version':'1.0','licence_accepted':{'accepted_at':'2026-01-01T00:00:00Z'}}]";

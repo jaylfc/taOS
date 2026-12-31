@@ -23,8 +23,9 @@ Item {
                                        : e.kind === "mcp" ? qsTr("Tool server") : qsTr("App")
     readonly property string category: e.categoryLabel ? e.categoryLabel : ""
     property string variant: ""
-    onAppIdChanged: { variant = ""; engine.loadDetail(appId); scroll.contentItem.contentY = 0 }
+    onAppIdChanged: { looking.restart(); variant = ""; engine.loadDetail(appId); scroll.contentItem.contentY = 0 }
     Component.onCompleted: engine.loadDetail(appId)
+    Timer { id: looking; interval: 1000; running: true }   // a program of Flathub or Debian is looked up first
     Keys.onEscapePressed: page.back()
 
     MoveToGroupDialog { id: mover; engine: page.engine }
@@ -62,7 +63,7 @@ Item {
             }
 
             TaosText {
-                visible: !page.known
+                visible: !page.known && !looking.running
                 text: qsTr("That app is not in the catalogue."); color: Look.textSecondary
             }
 
@@ -72,6 +73,14 @@ Item {
                 engine: page.engine
                 entry: page.e
                 pick: page.variant
+            }
+            TaosText {
+                visible: page.e.kind === "sysapp"
+                objectName: "installLater"
+                Layout.fillWidth: true; wrapMode: Text.Wrap
+                text: qsTr("Installing from here comes with a later update.")
+                color: Look.textSecondary
+                Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
             }
             // ---- consent (Docker, or a licence the controller asks you to accept)
             ConsentBlock { engine: page.engine; e: page.e; st: page.st; appId: page.appId; Layout.fillWidth: true }

@@ -15,6 +15,7 @@
 #include "taosqt/session.h"
 #include "containerappsservice.h"
 #include "pluginregistry.h"
+#include "systemappsmodel.h"
 #include "webappsservice.h"
 
 class ThemeManager;
@@ -72,9 +73,13 @@ class StoreEngine : public QObject {
     Q_PROPERTY(QString statusText READ statusText NOTIFY stateChanged)
     /// Creating an app group (a new container, so it takes a while): {state: idle|creating|failed, name, text}.
     Q_PROPERTY(QVariantMap groupWork READ groupWork NOTIFY revisionChanged)
+    /// The programs of Flathub and Debian (SystemAppsModel), null where they are switched off.
+    Q_PROPERTY(QObject *systemApps READ systemAppsObject NOTIFY runningChanged)
 public:
     explicit StoreEngine(QObject *parent = nullptr);
     ~StoreEngine() override;
+    /// Off until the program asks for them: a test must never fetch a catalogue or read this computer's own.
+    static void useSystemApps(const SystemAppsModel::Places &places = {});
     /// For tests: a client without a session, a private web apps engine and private theme folders.
     void setClientForTest(Taos::Client *c) { m_client = c; }
     void setWebappOptions(const TaosWebapp::Options &o);
@@ -96,6 +101,8 @@ public:
     QString profileId() const { return m_profile; }
     QObject *webappsObject() { return m_web; }
     QObject *themesObject() { return m_themes.get(); }
+    QObject *systemAppsObject() { return m_sys.get(); }
+    SystemAppsModel *systemApps() { return m_sys.get(); }
     WebAppsService *web() { return m_web; }
     ThemesService *themesService() { return m_themes.get(); }
     QVariantList sections() const;
@@ -115,7 +122,7 @@ public:
     PluginRegistry *pluginRegistry() { return m_plugins.get(); }
     /// Entries of a section for a search text and a chip. "discover" returns groups, see discover().
     Q_INVOKABLE QVariantList list(const QString &section, const QString &query = {}, const QString &chip = {}) const;
-    Q_INVOKABLE QVariantList chips(const QString &section) const { return m_cat.chips(section); }
+    Q_INVOKABLE QVariantList chips(const QString &section) const;
     Q_INVOKABLE QVariantList discover() const { return m_cat.discover(); }
     /// {hero, shelves:[{id,title,style,section,items,total}]}, see Catalog::discoverPage.
     Q_INVOKABLE QVariantMap discoverPage() const { return m_cat.discoverPage(); }
@@ -213,6 +220,8 @@ private:
     ContainerAppsService *m_capps = nullptr;
     std::unique_ptr<PluginRegistry> m_plugins;
     std::unique_ptr<ThemesService> m_themes;
+    std::unique_ptr<SystemAppsModel> m_sys;
+    QHash<QString, QVariantMap> m_sysDetail;       ///< Flathub and Debian programs a page was opened for
     QHash<QString, Inst> m_inst;
     QVariantList m_groups;
     QHash<QString, QJsonObject> m_capInfo;         ///< taos-appgroups list: group, installed_version, licence_accepted

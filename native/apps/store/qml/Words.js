@@ -12,6 +12,7 @@ function line(e) {
 function source(e, webApp, controller) {
     if (!e) return ""
     if (e.kind === "webapp") return webApp
+    if (e.kind === "sysapp") return e.sourceLabel
     if (e.kind === "containerapp") return String(e.sourceVersion).toLowerCase() === "debian" ? "Debian" : String(e.publisher || "").trim()
     return e.kind === "app" || e.kind === "agent" ? controller : ""
 }

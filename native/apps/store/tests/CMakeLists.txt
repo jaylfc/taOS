@@ -36,6 +36,10 @@ taos_store_test(tst_store_logic)
 taos_store_test(tst_store_ui)
 taos_store_test(tst_store_touch)
 taos_store_test(tst_store_pills)
+# the programs of Flathub and Debian in the window
+taos_store_test(tst_store_sysapps)
+target_compile_definitions(tst_store_sysapps PRIVATE TAOS_STORE_INDEXER="$<TARGET_FILE:taos-store-index>" TAOS_STORE_DIR="${STORE_DIR}")
+add_dependencies(tst_store_sysapps taos-store-index)
 # the new look: its own catalogue files (TAOS_STORE_CATALOG_DIR), the Store's cover pictures
 taos_store_test(tst_store_look)
 file(GLOB _covers ${STORE_DIR}/assets/covers/*)
@@ -48,7 +52,8 @@ target_link_libraries(store_shots PRIVATE taosqt taos_common Qt6::Test Qt6::Quic
 target_include_directories(store_shots PRIVATE ${CMAKE_SOURCE_DIR}/tests ${STORE_DIR}/src)
 target_compile_definitions(store_shots PRIVATE FAKE_APPS_PY="${FAKE_STORE_PY}" FAKE_BROWSER="${FAKE_BROWSER_SH}"
   FAKE_APPGROUPS="${CMAKE_CURRENT_SOURCE_DIR}/fake_appgroups.sh" WEBAPPS_JSON="${STORE_DIR}/catalog/webapps.json"
-  SNAPSHOT_JSON="${STORE_DIR}/catalog/snapshot.json")
+  SNAPSHOT_JSON="${STORE_DIR}/catalog/snapshot.json" TAOS_STORE_INDEXER="$<TARGET_FILE:taos-store-index>" TAOS_STORE_DIR="${STORE_DIR}")
+add_dependencies(store_shots taos-store-index)
 taos_apps_use_common(store_shots)
 set(_shot_qml)
 foreach(f ${TAOS_STORE_QML})

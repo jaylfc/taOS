@@ -19,16 +19,18 @@ export TAOS_APPGROUPS_OWNER_DIR=$H/rt/taos TAOS_APPEARANCE_MIRROR_DIR=$H/mirror
 export TAOS_SYSTEM_APPEARANCE=$H/etc-appearance.json TAOS_SYSTEM_THEME_DIR=$H/system-themes
 export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=${QT_QUICK_BACKEND:-software} TAOS_THEME=graphite
 unset TAOS_APPEARANCE TAOS_THEME_DIR
-for variant in dark light; do
+# WHICH=systemApps draws only the programs of Flathub and Debian; both run by default, each in its own process
+WHICH=${WHICH:-"pictures systemApps"}
+for variant in dark light; do for what in $WHICH; do
   desk=; phone=
   for s in $SIZES; do
     if [ "${s%x*}" -lt 500 ]; then phone+=${phone:+,}$s; else desk+=${desk:+,}$s; fi
   done
   if [ -n "$desk" ]; then
-    TAOS_THEME_VARIANT=$variant TAOS_PHONE_CHROME=0 STORE_SHOTS_DIR=$OUT STORE_SHOTS_SIZES=$desk "$BIN" pictures >"$OUT/$variant-desktop.log" 2>&1 || echo "$variant desktop failed, see $OUT/$variant-desktop.log"
+    TAOS_THEME_VARIANT=$variant TAOS_PHONE_CHROME=0 STORE_SHOTS_DIR=$OUT STORE_SHOTS_SIZES=$desk "$BIN" $what >"$OUT/$variant-$what-desktop.log" 2>&1 || echo "$variant desktop failed, see $OUT/$variant-$what-desktop.log"
   fi
   if [ -n "$phone" ]; then
-    TAOS_THEME_VARIANT=$variant TAOS_PHONE_CHROME=1 STORE_SHOTS_DIR=$OUT STORE_SHOTS_SIZES=$phone "$BIN" pictures >"$OUT/$variant-phone.log" 2>&1 || echo "$variant phone failed, see $OUT/$variant-phone.log"
+    TAOS_THEME_VARIANT=$variant TAOS_PHONE_CHROME=1 STORE_SHOTS_DIR=$OUT STORE_SHOTS_SIZES=$phone "$BIN" $what >"$OUT/$variant-$what-phone.log" 2>&1 || echo "$variant phone failed, see $OUT/$variant-$what-phone.log"
   fi
-done
+done; done
 ls "$OUT"/*.png | wc -l

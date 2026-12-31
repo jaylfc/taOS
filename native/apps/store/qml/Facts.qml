@@ -9,11 +9,13 @@ Flow {
     readonly property bool local: entry.kind === "containerapp" || entry.kind === "desktopplugin" || entry.kind === "webapp"
     readonly property string memory: entry.ramText ? entry.ramText : ""
     readonly property string space: entry.sizeText ? entry.sizeText : ""
-    readonly property string runs: entry.kind === undefined ? "" : local ? qsTr("This computer") : qsTr("Controller")
+    readonly property string runs: entry.kind === undefined || entry.kind === "sysapp" ? "" : local ? qsTr("This computer") : qsTr("Controller")
     readonly property string version: (entry.installedVersion ? entry.installedVersion : entry.version ? entry.version : "")
     readonly property string licence: entry.license ? entry.license : ""
     readonly property string stars: entry.stars > 0 ? Number(entry.stars).toLocaleString(Qt.locale("en_GB"), "f", 0) : ""
+    readonly property string source: entry.kind === "sysapp" ? entry.sourceLabel : ""
     readonly property var facts: [
+        { id: "source", name: qsTr("From"), value: source },
         { id: "memory", name: qsTr("Memory"), value: memory },
         { id: "space", name: qsTr("Space"), value: space },
         { id: "runs", name: qsTr("Runs on"), value: runs },

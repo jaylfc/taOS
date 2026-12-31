@@ -87,6 +87,8 @@ public:
     QVariantList section(const QString &section, const QString &query = {}, const QString &chip = {}) const;
     /// Category chips of a section: [{id,label,count}], largest first, "all" first.
     QVariantList chips(const QString &section) const;
+    /// Every chip of Apps, without numbers.
+    static QVariantList allAppChips();
     /// Search across every kind.
     QVariantList search(const QString &query) const;
     /// Discover: [{id,title,items}] groups.

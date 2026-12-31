@@ -9,6 +9,7 @@
 int main(int argc, char *argv[])
 {
     Taos::Store::registerStoreQmlTypes();
+    Taos::Store::StoreEngine::useSystemApps();
     return Taos::runQmlApp(argc, argv, {QStringLiteral("my.taos.store"), QStringLiteral("Store"), QStringLiteral("0.1")},
                            QUrl(QStringLiteral("qrc:/my.taos.store/Main.qml")));
 }
