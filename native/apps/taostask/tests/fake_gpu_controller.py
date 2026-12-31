@@ -13,6 +13,9 @@ import sys
 import threading
 import urllib.parse
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../testing'))
+from fake_controller import end_with_parent  # tsk-rq3vxj: shared, defined once
+
 FIXTURE_PATH = pathlib.Path(__file__).resolve().parent / "fixtures" / "image_swap_cycle.json"
 
 
@@ -282,6 +285,7 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 def main() -> None:
+    end_with_parent()  # tsk-rq3vxj: end with the test that started us
     srv = Server(("127.0.0.1", 0), Handler)
     port = srv.server_address[1]
     sys.stdout.write(f"LISTENING {port}\n")

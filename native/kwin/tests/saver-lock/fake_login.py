@@ -10,6 +10,9 @@ import dbus.service
 from dbus.mainloop.glib import DBusGMainLoop
 from gi.repository import GLib
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../testing'))
+from fake_controller import end_with_parent  # tsk-rq3vxj: shared, defined once
+
 NAME, MANAGER = "org.freedesktop.login1", "org.freedesktop.login1.Manager"
 SESSION = "org.freedesktop.login1.Session"
 AT = "/org/freedesktop/login1/session/_1"
@@ -47,6 +50,7 @@ class Session(dbus.service.Object):
 
 
 def main():
+    end_with_parent()  # tsk-rq3vxj: end with the test that started us
     DBusGMainLoop(set_as_default=True)
     bus = dbus.bus.BusConnection(os.environ["DBUS_SYSTEM_BUS_ADDRESS"])
     name = dbus.service.BusName(NAME, bus)

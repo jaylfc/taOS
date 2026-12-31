@@ -3,6 +3,9 @@ import json, os, sys, threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../testing'))
+from fake_controller import end_with_parent  # tsk-rq3vxj: shared, defined once
+
 STATE = {
     "prefs": {"home": None, "tempUnit": "C", "windUnit": "kmh"},
     "search": [],
@@ -84,6 +87,7 @@ class Threaded(HTTPServer):
             self.shutdown_request(request)
 
 if __name__ == "__main__":
+    end_with_parent()  # tsk-rq3vxj: end with the test that started us
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 0
     srv = Threaded(("127.0.0.1", port), H)
     print(srv.server_port, flush=True)

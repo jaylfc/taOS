@@ -121,6 +121,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends python3-pytest python3-yaml
           python3 -m pytest tests/test_distro_*.py -q -p no:cacheprovider --noconftest
+      - name: "Test fakes end with their parent (tsk-rq3vxj: no orphaned stand-in servers)"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pytest
+          python3 -m pytest native/testing/test_fake_ends_with_parent.py -q -p no:cacheprovider
 
   kwin-glassregion:
     # Build the KWin decoration blur QML module against Debian 13's system Qt (the exact Qt KWin 6.3.6 uses).

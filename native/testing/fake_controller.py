@@ -36,12 +36,14 @@ Test controls (no auth), all under /__fake/:
 Run: fake_controller.py [--port 0]; prints `LISTENING <port>` on stdout.
 """
 import argparse
+import ctypes
 import http.cookies
 import json
 import os
 import queue
 import secrets
 import select
+import signal
 import sys
 import threading
 import time
@@ -52,6 +54,29 @@ import fake_calendar  # noqa: E402
 import fake_memory  # noqa: E402
 import fake_providers  # noqa: E402
 import fake_transfers  # noqa: E402
+
+# tsk-rq3vxj: a fake that outlives its test becomes an orphan. The Qt harness ends it in a
+# destructor that does not run when the test is killed or times out, and a shell script's trap
+# does not run on SIGKILL, so the process is left running (about 140 of them, ~2 GB, found
+# 31 Dec). The kernel can do it instead: PR_SET_PDEATHSIG makes the parent's death send this
+# process a signal. PDEATHSIG fires when the THREAD that started the process ends, so the
+# starter must be the thread whose end means the test is over (the Qt harness starts it from
+# the main thread; a shell starts it in the background of the same shell, which lives as long
+# as the script). The parent may already be gone by the time prctl runs, so the ppid is read
+# before and compared after: a change means we were orphaned in between, and we leave at once.
+PR_SET_PDEATHSIG = 1
+
+
+def end_with_parent(sig=signal.SIGTERM):
+    """Ask the kernel to end this process when its parent dies. Call first in main()."""
+    libc = ctypes.CDLL(None, use_errno=True)  # glibc and musl
+    before = os.getppid()
+    if libc.prctl(PR_SET_PDEATHSIG, sig, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "prctl(PR_SET_PDEATHSIG) failed")
+    # The parent may have died between reading the ppid and setting the signal. If it did, we
+    # are already an orphan and no signal is coming: leave now rather than run on forever.
+    if os.getppid() != before:
+        os._exit(0)
 
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "taos-client", "tests", "fixtures")
 USER, PASSWORD = "alex", "hunter2-secret-pw"
@@ -442,6 +467,7 @@ class H(BaseHTTPRequestHandler):
 
 
 def main():
+    end_with_parent()  # tsk-rq3vxj: first thing, so a killed or timed-out test cannot orphan us
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=0)
     a = ap.parse_args()

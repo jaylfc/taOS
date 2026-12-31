@@ -12,6 +12,8 @@ answers unpaired, "denied" answers approval_denied. "@FILE" reads the mode from 
 and writes one line to FILE.asked for each."""
 import asyncio, json, os, sys, urllib.request
 
+from fake_controller import end_with_parent  # tsk-rq3vxj: shared, defined once
+
 sock, base = sys.argv[1], sys.argv[2]
 mode = sys.argv[3] if len(sys.argv) > 3 else ""
 mode_file = mode[1:] if mode.startswith("@") else ""
@@ -65,6 +67,7 @@ async def handle(reader, writer):
 
 
 async def main():
+    end_with_parent()  # tsk-rq3vxj: end with the test that started us
     if os.path.exists(sock):
         os.unlink(sock)
     await asyncio.start_unix_server(handle, path=sock)
