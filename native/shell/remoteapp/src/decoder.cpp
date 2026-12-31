@@ -2,7 +2,7 @@
 #include "decoder.h"
 #include <chrono>
 #include <cstring>
-#include <thread>
+#include <utility>
 
 bool Decoder::open(bool hevc, int width, int height, bool hardware, Out out) {
     close();
@@ -27,6 +27,8 @@ bool Decoder::open(bool hevc, int width, int height, bool hardware, Out out) {
             m_name = codec->name;
             m_p = av_packet_alloc();
             m_in = m_given = 0;
+            m_quit = m_bad = false;
+            if (m_hw) m_fetch = std::thread([this] { fetch(); });
             return true;
         }
         avcodec_free_context(&m_c);
@@ -34,7 +36,22 @@ bool Decoder::open(bool hevc, int width, int height, bool hardware, Out out) {
     return false;
 }
 
+void Decoder::fetch() {
+    std::unique_lock l(m_lock);
+    while (!m_quit) {
+        if (m_given >= m_in) { m_wake.wait(l); continue; }
+        if (!drain()) { m_bad = true; m_given = m_in; }
+        // Some pictures never come out (after an error); do not run hot for them.
+        m_wake.wait_for(l, std::chrono::milliseconds(1));
+    }
+}
+
 void Decoder::close() {
+    if (m_fetch.joinable()) {
+        { std::lock_guard l(m_lock); m_quit = true; }
+        m_wake.notify_all();
+        m_fetch.join();
+    }
     av_packet_free(&m_p);
     avcodec_free_context(&m_c);
 }
@@ -51,6 +68,7 @@ bool Decoder::drain() {
 }
 
 bool Decoder::decode(const uint8_t *data, int size, int64_t pts) {
+    std::lock_guard l(m_lock);
     if (!m_c || av_new_packet(m_p, size) < 0) return false;
     std::memcpy(m_p->data, data, size_t(size));
     m_p->pts = m_p->dts = pts;
@@ -60,15 +78,13 @@ bool Decoder::decode(const uint8_t *data, int size, int64_t pts) {
         r = avcodec_send_packet(m_c, m_p);
     }
     av_packet_unref(m_p);
-    if (r != 0 || !drain()) return false;
+    if (r != 0) return false;
     ++m_in;
-    // The chip needs a few milliseconds. Without this wait a picture would only be
-    // fetched when the next one arrives: one picture late, always.
-    const int before = m_given;
-    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(12);
-    while (m_hw && m_given < m_in && m_given == before && std::chrono::steady_clock::now() < end) {
-        std::this_thread::sleep_for(std::chrono::microseconds(500));
-        if (!drain()) return false;
+    if (m_hw) {
+        // Never wait for more than a few: the count would drift after a lost picture.
+        if (m_in - m_given > 8) m_given = m_in - 8;
+        m_wake.notify_one();
+        return !std::exchange(m_bad, false);
     }
-    return true;
+    return drain();
 }
