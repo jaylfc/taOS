@@ -3,9 +3,8 @@ from __future__ import annotations
 
 import os
 
-from tinyagentos import opencode_engine
+from tinyagentos import opencode_engine, opencode_runtime
 from tinyagentos.opencode_engine import engine_state
-from tinyagentos.opencode_runtime import resolve_opencode_binary
 from tinyagentos.taos_agent_runtime import FRAMEWORK_OPENCODE, system_agent_framework
 
 
@@ -14,6 +13,9 @@ _SENTENCES = {
                "Check the internet connection, then press Repair.",
     "room": "There is not enough free space to set up the agent. Free at least 600 MB, then press Repair.",
     "damaged": "The agent's download was damaged. Press Repair to fetch it again.",
+    "access": "taOS is not allowed to write into its own data folder, so the agent could not be set up. "
+              "Repair the folder's rights, then press Repair.",
+    "broken": "The agent's program was fetched but does not start on this computer. The log of taOS says why.",
     "unsupported": "taOS cannot set up the agent on this kind of computer.",
 }
 
@@ -36,7 +38,7 @@ def start_engine_if_used(app_state) -> None:
 
 def _program_here(app_state) -> bool:
     """Whether a chat would find a program to start now."""
-    found = resolve_opencode_binary(getattr(app_state, "data_dir", None))
+    found = opencode_runtime.resolve_opencode_binary(getattr(app_state, "data_dir", None))
     return bool(found) and os.access(found, os.X_OK)
 
 

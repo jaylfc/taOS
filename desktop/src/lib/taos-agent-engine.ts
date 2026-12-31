@@ -55,7 +55,7 @@ export async function waitForAgentEngine(onChange: (e: AgentEngine) => void): Pr
 
 /** After a failure: tells every change until the returned function is called. */
 export function watchFailedEngine(onChange: (e: AgentEngine) => void): () => void {
-  const timer = setInterval(() => void fetchAgentEngine().then((e) => e && e.engine.state !== "failed" && onChange(e)), AFTER_FAILURE_MS);
+  const timer = setInterval(() => void fetchAgentEngine().then((e) => e && onChange(e)), AFTER_FAILURE_MS);
   return () => clearInterval(timer);
 }
 

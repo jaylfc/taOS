@@ -31,7 +31,7 @@ def on_path(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(("says", "taken"), [
     ("1.19.6", True), ("v1.4.0", True), ("opencode 1.2.3", True), ("2.7.0", False), ("opencode v2.0.1", False),
-    ("no number", True),   # not known to be wrong: as before
+    ("no number", False),
 ])
 def test_a_copy_on_path_is_taken_only_when_it_can_work(tmp_path, on_path, says, taken):
     program = on_path(says)
@@ -46,8 +46,36 @@ def test_taos_own_copy_comes_first(tmp_path, on_path):
     assert ocr.resolve_opencode_binary(tmp_path) != str(own)
 
 
+def _asked(program) -> int:
+    return program.with_name("opencode.runs").read_text().count("x")
+
+
 def test_the_version_is_asked_once(tmp_path, on_path):
+    program = on_path("1.19.6")
+    for _ in range(3):
+        assert ocr.resolve_opencode_binary(tmp_path) == str(program)
+    assert _asked(program) == 1
+
+
+def test_no_answer_is_asked_again_later(tmp_path, on_path, monkeypatch):
     program = on_path("no number")
     for _ in range(3):
-        ocr.resolve_opencode_binary(tmp_path)
-    assert (tmp_path / "bin" / "opencode.runs").read_text().count("x") == 1, program
+        assert ocr.resolve_opencode_binary(tmp_path) is None
+    assert _asked(program) == 1           # not at every look of the chat
+    monkeypatch.setattr(ocr, "_ASK_AGAIN_AFTER", 0.0)
+    ocr._VERSION_CACHE.clear()
+    ocr.resolve_opencode_binary(tmp_path)
+    ocr.resolve_opencode_binary(tmp_path)
+    assert _asked(program) == 3
+
+
+@pytest.mark.parametrize("content", [b"\x7fELF not for this machine", b"#!/bin/sh\necho 1.19.6\nexit 3\n"])
+def test_a_program_that_does_not_run_is_not_taken(tmp_path, on_path, content):
+    program = on_path("1.19.6")
+    program.write_bytes(content)
+    assert ocr.resolve_opencode_binary(tmp_path) is None
+    monkey = pytest.MonkeyPatch()
+    with monkey.context() as m:
+        m.setattr(ocr, "_opencode_candidate_paths", lambda: [program])
+        m.setattr(ocr.shutil, "which", lambda _name: None)
+        assert ocr.resolve_opencode_binary(tmp_path) is None

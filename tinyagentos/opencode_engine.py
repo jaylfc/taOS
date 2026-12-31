@@ -6,10 +6,12 @@ into the address or the path. The download runs in the background, never in a ch
 from __future__ import annotations
 
 import asyncio
+import errno
 import logging
 import os
 import platform
 import shutil
+import subprocess
 import tarfile
 import time
 from pathlib import Path
@@ -21,13 +23,16 @@ from tinyagentos.task_utils import _create_supervised_task
 logger = logging.getLogger(__name__)
 
 VERSION = "1.19.6"
-_ASSET_BY_MACHINE = {
-    "x86_64": ("opencode-linux-x64-baseline.tar.gz", "8443113b3f3dfebf8b0fa91c4377e5519a62b9231732d9344a5df001e4a852b3"),
-    "aarch64": ("opencode-linux-arm64.tar.gz", "5b68c1f4c5e75b4134e664cc8f36d634d64208d4fcfe5bcf3b48bab699c2dbac"),
+_ASSETS = {     # a program made for one C library does not start on a system with the other (Alpine has musl)
+    ("x86_64", "glibc"): ("opencode-linux-x64-baseline.tar.gz", "8443113b3f3dfebf8b0fa91c4377e5519a62b9231732d9344a5df001e4a852b3"),
+    ("aarch64", "glibc"): ("opencode-linux-arm64.tar.gz", "5b68c1f4c5e75b4134e664cc8f36d634d64208d4fcfe5bcf3b48bab699c2dbac"),
+    ("x86_64", "musl"): ("opencode-linux-x64-baseline-musl.tar.gz", "bc6b0d702163d859161ee8e43ea3f16d1bd43b305ac7ce17742eb01ba72489f3"),
+    ("aarch64", "musl"): ("opencode-linux-arm64-musl.tar.gz", "45407388777dfc1894591c9727c169f202ad92c75757038950630a0fbb12ca97"),
 }
 _MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
 _MIN_FREE_BYTES = 600 * 1024 * 1024
 _RETRY_DELAYS = (60, 300, 1800, 21600)
+_FIRST_RUN_SECONDS = 60   # a busy small computer reads 170 MB from a slow card first
 _STALLED_AFTER = 60.0     # seconds without a byte: the download is given up and tried again later
 
 _state: dict = {"state": "idle", "reason": None, "percent": None, "next_retry_at": 0.0, "attempt": 0}
@@ -50,10 +55,15 @@ def _reset_state_for_tests() -> None:
     _lock_obj = _inflight = _wake = None
 
 
+def _libc() -> str:
+    """Python says "glibc" by name; for musl it depends on its version what it says."""
+    return "glibc" if platform.libc_ver()[0] == "glibc" else "musl"
+
+
 def _asset_for_machine() -> tuple[str, str] | None:
     if platform.system() != "Linux":
-        return None                      # the programs below are Linux programs
-    return _ASSET_BY_MACHINE.get(platform.machine())
+        return None                      # the programs above are Linux programs
+    return _ASSETS.get((platform.machine(), _libc()))
 
 
 def _download_url() -> str | None:
@@ -70,12 +80,38 @@ def _expected_sha256() -> str | None:
 
 def engine_path(data_dir: Path | str) -> Path:
     """The machine is part of the name: a data folder moved to another one fetches its own."""
-    build = f"{VERSION}-{platform.system()}-{platform.machine()}".lower()
+    build = f"{VERSION}-{platform.system()}-{platform.machine()}-{_libc()}".lower()
     return Path(data_dir) / "engines" / "opencode" / build / "opencode"
 
 
 def _usable(target: Path) -> bool:
-    return target.is_file() and os.access(target, os.X_OK)
+    """Only a program that has run once is ever put there. A folder taOS may not enter holds none."""
+    try:
+        return target.is_file() and os.access(target, os.X_OK)
+    except OSError:
+        return False
+
+
+def _starts(program: Path) -> bool:
+    for attempt in range(10):
+        try:
+            done = subprocess.run([str(program), "--version"], capture_output=True, text=True, timeout=_FIRST_RUN_SECONDS)
+            break
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            # another program that taOS starts in this very moment can still hold the file open for writing
+            if getattr(exc, "errno", None) == errno.ETXTBSY and attempt < 9:
+                time.sleep(0.2)
+                continue
+            logger.warning("the agent's program does not start: %s", exc)
+            return False
+    if done.returncode != 0 or VERSION not in done.stdout:
+        logger.warning("the agent's program ended with %s: %s", done.returncode, (done.stderr or done.stdout)[-300:])
+        return False
+    return True
+
+
+class _DoesNotStart(RuntimeError):
+    pass
 
 
 def _free_bytes(path: Path) -> int:
@@ -95,6 +131,10 @@ def _set_state(state: str, *, reason: str | None = None, percent: int | None = N
 def _fail_reason(exc: Exception) -> str:
     msg = str(exc).lower()
     name = type(exc).__name__.lower()
+    if isinstance(exc, _DoesNotStart):
+        return "broken"
+    if isinstance(exc, PermissionError):
+        return "access"
     if isinstance(exc, (tarfile.TarError, ValueError)) or "sha256" in msg or "damaged" in msg or "member" in msg:
         return "damaged"
     if "no space" in msg or "not enough free space" in msg or (isinstance(exc, OSError) and getattr(exc, "errno", None) == 28):
@@ -124,7 +164,14 @@ def _extract_opencode(archive_path: Path, target: Path) -> None:
         with src:
             data = src.read()
     target.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_bytes(target, data, mode=0o700)
+    trial = target.with_name("opencode.new")
+    try:
+        atomic_write_bytes(trial, data, mode=0o700)
+        if not _starts(trial):
+            raise _DoesNotStart("the program does not start on this computer")
+        os.replace(trial, target)
+    finally:
+        trial.unlink(missing_ok=True)
     for p in (target.parent, target.parent.parent, target.parent.parent.parent):
         try:
             p.chmod(0o700)
@@ -141,7 +188,7 @@ async def _fetch(url: str, dest: Path, sha: str) -> None:
         heard = time.monotonic()
         _state["percent"] = max(0, min(100, int(downloaded * 100 / total) if total else 0))
 
-    task = asyncio.ensure_future(download_file(url, dest, sha, on_progress=on_progress))
+    task = asyncio.ensure_future(download_file(url, dest, sha, on_progress=on_progress, max_bytes=_MAX_DOWNLOAD_BYTES))
     try:
         while not (await asyncio.wait({task}, timeout=max(0.0, heard + _STALLED_AFTER - time.monotonic())))[0]:
             if time.monotonic() - heard >= _STALLED_AFTER:
@@ -189,8 +236,6 @@ async def ensure_engine(data_dir: Path | str) -> Path:
                     target.parent.mkdir(parents=True, exist_ok=True)
                     _set_state("downloading", percent=0)
                     await _fetch(url, archive_tmp, sha)
-                    if archive_tmp.stat().st_size > _MAX_DOWNLOAD_BYTES:
-                        raise ValueError("damaged archive: too large")
                     await asyncio.to_thread(_extract_opencode, archive_tmp, target)
                     _set_state("ready")
                     if not fut.done():
@@ -241,7 +286,10 @@ async def note_answer(app_state, server) -> None:
     """``server`` answered. Another program than taOS's own copy (TAOS_OPENCODE_BIN) proves nothing about that copy."""
     data_dir = getattr(app_state, "data_dir", None)
     if data_dir and getattr(server, "program", None) == str(engine_path(data_dir)):
-        await asyncio.to_thread(note_engine_healthy, data_dir)
+        try:
+            await asyncio.to_thread(note_engine_healthy, data_dir)
+        except OSError:                      # tidying up is no reason to refuse a chat that works
+            logger.warning("old versions of the agent's program could not be removed", exc_info=True)
 
 
 async def _keep_trying(data_dir: Path | str) -> None:
@@ -252,8 +300,8 @@ async def _keep_trying(data_dir: Path | str) -> None:
             await ensure_engine(data_dir)
             return
         except Exception:                    # logged and put into the state by ensure_engine
-            if _state["reason"] == "unsupported":
-                return
+            if _state["reason"] in ("unsupported", "broken"):
+                return                       # the same download again would change nothing; Repair still tries
         try:
             await asyncio.wait_for(_wake.wait(), max(1.0, _state["next_retry_at"] - time.monotonic()))
         except asyncio.TimeoutError:

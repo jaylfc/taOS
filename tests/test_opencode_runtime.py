@@ -239,6 +239,7 @@ class TestResolveOpencodeBinary:
 
         monkeypatch.delenv("TAOS_OPENCODE_BIN", raising=False)
         monkeypatch.setattr(ocr.shutil, "which", lambda name: "/usr/local/bin/opencode")
+        monkeypatch.setattr(ocr, "_version_is_1x", lambda path: True)
         assert ocr.resolve_opencode_binary() == "/usr/local/bin/opencode"
 
     def test_env_override_wins(self, tmp_path, monkeypatch):
@@ -260,7 +261,7 @@ class TestResolveOpencodeBinary:
         opencode_dir = fake_home / ".opencode" / "bin"
         opencode_dir.mkdir(parents=True)
         binary = opencode_dir / "opencode"
-        binary.write_text("#!/bin/sh\n")
+        binary.write_text("#!/bin/sh\necho 1.19.6\n")
         binary.chmod(0o755)
 
         monkeypatch.delenv("TAOS_OPENCODE_BIN", raising=False)
@@ -277,7 +278,7 @@ class TestResolveOpencodeBinary:
 
         system_bin = tmp_path / "usr" / "local" / "bin" / "opencode"
         system_bin.parent.mkdir(parents=True)
-        system_bin.write_text("#!/bin/sh\n")
+        system_bin.write_text("#!/bin/sh\necho 1.19.6\n")
         system_bin.chmod(0o755)
 
         monkeypatch.delenv("TAOS_OPENCODE_BIN", raising=False)

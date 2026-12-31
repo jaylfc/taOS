@@ -65,8 +65,12 @@ async def download_file(
     on_progress: ProgressCallback | None = None,
     proxy: str | None = None,
     trust_env: bool | None = None,
+    max_bytes: int | None = None,
 ) -> Path:
     """Download a file with optional SHA256 verification.
+
+    ``max_bytes`` ends a download that announces or sends more than that; the
+    part already written is removed and ``ValueError`` raised.
 
     ``on_progress`` is called periodically with (downloaded_bytes,
     total_bytes). total_bytes is 0 when the server didn't send a
@@ -139,9 +143,14 @@ async def download_file(
 
             resp.raise_for_status()
             total = int(resp.headers.get("content-length") or 0)
+            if max_bytes is not None and total > max_bytes:
+                raise ValueError(f"download too large: {total} bytes announced, {max_bytes} allowed")
 
             with open(dest, "wb") as f:
                 async for chunk in resp.aiter_bytes(chunk_size=65536):
+                    if max_bytes is not None and downloaded + len(chunk) > max_bytes:
+                        dest.unlink(missing_ok=True)
+                        raise ValueError(f"download too large: more than {max_bytes} bytes")
                     f.write(chunk)
                     sha.update(chunk)
                     downloaded += len(chunk)

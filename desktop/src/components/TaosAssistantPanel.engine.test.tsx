@@ -7,13 +7,15 @@ vi.mock("./TaosAssistantSettings", () => ({ TaosAssistantSettings: () => null })
 
 const GETTING_READY = "The agent is getting ready. This happens once and takes a minute or two.";
 const NO_NET = "The agent could not be set up because the download did not work. Check the internet connection, then press Repair.";
+const NO_ROOM = "There is not enough free space to set up the agent. Free at least 600 MB, then press Repair.";
 
 let state: "idle" | "downloading" | "ready" | "failed";
 let repairStatus: number;
 let startFails: boolean;
+let failMessage: string;
 let sent: { messages: { role: string; content: string }[] }[];
 
-const said = () => (state === "downloading" ? GETTING_READY : state === "failed" ? NO_NET : "");
+const said = () => (state === "downloading" ? GETTING_READY : state === "failed" ? failMessage : "");
 const engine = () => ({ state, reason: state === "failed" ? "network" : null, percent: state === "downloading" ? 40 : null });
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -45,6 +47,7 @@ describe("the taOS Agent's one-time setup in the chat", () => {
     state = "downloading";
     repairStatus = 200;
     startFails = false;
+    failMessage = NO_NET;
     sent = [];
     vi.stubGlobal("fetch", vi.fn(server));
     Element.prototype.scrollIntoView = vi.fn();
@@ -109,6 +112,16 @@ describe("the taOS Agent's one-time setup in the chat", () => {
     state = "ready";
     await wait(10_100);
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows the new reason when the next try fails in another way", async () => {
+    state = "failed";
+    render(<TaosAssistantPanel />);
+    await wait(10);
+    expect(screen.getByRole("alert")).toHaveTextContent(NO_NET);
+    failMessage = NO_ROOM;
+    await wait(10_100);
+    expect(screen.getByRole("alert")).toHaveTextContent(NO_ROOM);
   });
 
   it("says that a message was not delivered when the agent does not start twice", async () => {

@@ -4,6 +4,8 @@
 - When the setup fails, the chat says why in plain words (no internet, no room, damaged download) and has a Repair button. taOS also tries again by itself.
 - Each message to the taOS Agent reaches it once; it used to arrive twice.
 - A download that stops halfway is given up after a minute without data and tried again later; before, the agent could stay on "getting ready" for ever. When a later try works, the failure message goes away by itself.
+- It also works on Alpine Linux, which needs its own build of the program. taOS starts the program once before it says that the agent is ready.
+- A data folder that taOS may not write into, or a program that does not start, is named in the chat; taOS itself starts all the same.
 - On a Mac, or when a data folder moves to a computer with another processor, taOS no longer tries to run the wrong program and says that it cannot set up the agent there.
 - If you pointed taOS at your own copy of the agent's program, a failed download no longer shows as a broken agent.
 - When the agent does not start after the setup, the chat says that your message was not delivered.

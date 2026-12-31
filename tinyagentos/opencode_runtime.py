@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -76,34 +77,36 @@ def _opencode_candidate_paths() -> list[Path]:
     return candidates
 
 
-_VERSION_CACHE: dict[tuple[str, int], bool | None] = {}
+_VERSION_CACHE: dict[tuple[str, int], tuple[bool | None, float]] = {}
+_ASK_AGAIN_AFTER = 60.0     # seconds: a program that gave no answer is not asked at every look of the chat
 
 
 def _version_is_1x(binary: str | Path) -> bool | None:
-    """Return True for 1.x, False for other parsed major, None when unknown."""
+    """True for 1.x, False for another major, None when it does not say (asked again after a minute)."""
     path = Path(binary)
     try:
         st = path.stat()
     except OSError:
         return None
     key = (str(path), int(st.st_mtime_ns))
-    if key in _VERSION_CACHE:
-        return _VERSION_CACHE[key]
+    known, until = _VERSION_CACHE.get(key, (None, 0.0))
+    if time.monotonic() < until:
+        return known
     verdict: bool | None = None
     try:
         proc = subprocess.run(
             [str(path), "--version"],
             capture_output=True,
             text=True,
-            timeout=5,
+            timeout=15,
         )
         out = ((proc.stdout or "") + (proc.stderr or "")).strip()
         m = re.search(r"v?(\d+)\.", out)
-        if m:
+        if m and proc.returncode == 0:
             verdict = m.group(1) == "1"
     except Exception:
         verdict = None
-    _VERSION_CACHE[key] = verdict
+    _VERSION_CACHE[key] = (verdict, float("inf") if verdict is not None else time.monotonic() + _ASK_AGAIN_AFTER)
     return verdict
 
 
@@ -117,7 +120,7 @@ def resolve_opencode_binary(data_dir: Path | str | None = None) -> str | None:
       4. The service user's own ``~/.opencode/bin/opencode``.
       5. Root-controlled locations: standard system paths + ``/root/.opencode``.
 
-    3 to 5 are accepted only when ``<binary> --version`` reports
+    3 to 5 are accepted only when ``<binary> --version`` runs and reports
     a 1.x release (cached by path + mtime).
 
     Returns the resolved path, or ``None`` if opencode isn't installed
@@ -133,21 +136,16 @@ def resolve_opencode_binary(data_dir: Path | str | None = None) -> str | None:
         )
 
     if data_dir is not None:
-        managed = engine_path(data_dir)   # its checksum was checked, no need to ask its version
+        managed = engine_path(data_dir)   # it has run once before it was put there
         if _is_executable(managed):
             return str(managed)
 
     found = shutil.which("opencode")
-    if found:
-        verdict = _version_is_1x(found)
-        # Reject explicit 2.x; keep legacy/unknown behavior.
-        if verdict is not False:
-            return found
+    if found and _version_is_1x(found):
+        return found
     for candidate in _opencode_candidate_paths():
-        if _is_executable(candidate):
-            verdict = _version_is_1x(candidate)
-            if verdict is not False:
-                return str(candidate)
+        if _is_executable(candidate) and _version_is_1x(candidate):
+            return str(candidate)
     return None
 
 
