@@ -297,6 +297,9 @@ time, so patching the module attribute AFTER `create_app` does nothing.
   The `apps-musl-aarch64` job compiles the same app trees in `alpine:edge` on an arm64 runner,
   because the phone runs postmarketOS (musl, aarch64): include what you use, since musl does not
   pull in the headers glibc includes transitively (`timeval` needs `<sys/time.h>`).
+- The player for apps of other computers (`native/shell/remoteapp`) is not part of that build. It has its own job,
+  `.github/workflows/native-remoteapp.yml`, in `alpine:3.24` on arm64: that image has the Qt version of the phone, and
+  the player uses private Qt headers, so the versions must match.
 - Every test in `native/qt/tests` gets the label `foundation` by itself. The standalone Activity
   and Settings builds list those tests without building them, so their run leaves the label out
   (`build-activity:foundation` in the workflow). A new shared test needs nothing in the workflow.

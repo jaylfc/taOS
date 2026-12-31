@@ -6,7 +6,7 @@ Window {
     id: win
     width: 540; height: 1136
     visible: true
-    color: "#101114"
+    color: Theme.ground
     title: appTitle
     property int streamState: 0      // Stream::State
     property string message: ""
@@ -55,8 +55,8 @@ Window {
                 c.beginPath()
                 c.moveTo(1, 1); c.lineTo(1, 20); c.lineTo(6, 16); c.lineTo(9.5, 24)
                 c.lineTo(13, 22.5); c.lineTo(9.5, 15); c.lineTo(16, 14.5); c.closePath()
-                c.fillStyle = "white"; c.fill()
-                c.lineWidth = 1.5; c.strokeStyle = "#101114"; c.stroke()
+                c.fillStyle = Theme.codePaper; c.fill()
+                c.lineWidth = 1.5; c.strokeStyle = Theme.shadow; c.stroke()
             }
         }
 
@@ -64,16 +64,19 @@ Window {
             anchors.centerIn: parent
             spacing: 14
             visible: win.streamState !== 1
-            Text { anchors.horizontalCenter: parent.horizontalCenter; text: appTitle; color: "white"; font.pixelSize: 24; font.weight: Font.DemiBold }
+            Text { anchors.horizontalCenter: parent.horizontalCenter; text: appTitle; color: Theme.text; font.pixelSize: 24; font.weight: Font.DemiBold }
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Math.min(stage.width - 48, 420)
                 horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
                 text: win.message !== "" ? win.message : "Opening on " + machineName + "..."
-                color: "#c9ccd3"; font.pixelSize: 16
+                color: Theme.textSecondary; font.pixelSize: 16
             }
             Tool { anchors.horizontalCenter: parent.horizontalCenter; visible: win.streamState === 3; label: "Try again"; onTapped: win.retry() }
         }
+
+        // A tap beside the open panel closes it and goes no further.
+        MouseArea { anchors.fill: parent; visible: tools.open; onPressed: tools.open = false }
 
         Item {
             id: tools
@@ -95,10 +98,10 @@ Window {
 
             Rectangle {
                 anchors.fill: parent; radius: 26
-                color: "#23262d"; border.color: "#5b606c"; border.width: 1
+                color: Theme.raised; border.color: Theme.stroke; border.width: 1
                 Grid {
                     anchors.centerIn: parent; columns: 3; spacing: 4
-                    Repeater { model: 9; Rectangle { width: 4; height: 4; radius: 2; color: "white" } }
+                    Repeater { model: 9; Rectangle { width: 4; height: 4; radius: 2; color: Theme.text } }
                 }
             }
             MouseArea {
@@ -122,7 +125,7 @@ Window {
             visible: tools.open
             width: Math.min(stage.width - 16, flow.implicitWidth + 24, 372)
             height: flow.height + 24
-            radius: 18; color: "#23262d"; border.color: "#5b606c"; border.width: 1
+            radius: 18; color: Theme.raised; border.color: Theme.stroke; border.width: 1
             x: Math.max(8, Math.min(tools.x + tools.width - width, tools.endX - width - 8))
             y: tools.y > height + 16 ? tools.y - height - 8 : tools.y + tools.height + 8
             MouseArea { anchors.fill: parent }

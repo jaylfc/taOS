@@ -2,6 +2,8 @@
 // taos-remote-app <machine> <app>: an app of another computer, in a window of its own here.
 #include "delay.h"
 #include "stream.h"
+#include "theme.h"
+#include "thememanager.h"
 #include "videoitem.h"
 
 #include <QCommandLineParser>
@@ -106,7 +108,16 @@ int main(int argc, char **argv) {
     app.setDesktopFileName("taos-remote-" + a[0] + "-" + a[1]);
     app.setApplicationDisplayName(c.title);
 
+    Theme theme;
+    ThemeManager::Options look;
+    look.pinnedTheme = qEnvironmentVariable("TAOS_THEME");
+    look.pinnedVariant = qEnvironmentVariable("TAOS_THEME_VARIANT");
+    ThemeManager themes(&theme, look);
+    QString wrong;
+    if (!themes.start(&wrong)) return fail("theme: " + wrong);
+
     QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty("Theme", &theme);
     engine.rootContext()->setContextProperty("appTitle", c.title);
     engine.rootContext()->setContextProperty("machineName", c.machine);
     engine.rootContext()->setContextProperty("startTurned", turned);

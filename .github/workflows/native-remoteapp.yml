@@ -5,10 +5,10 @@ name: native remote app
 on:
   push:
     branches: [native, feat/native-remoteapp]
-    paths: ['native/shell/remoteapp/**', '.github/workflows/native-remoteapp.yml']
+    paths: ['native/shell/remoteapp/**', 'native/shell/common/**', '.github/workflows/native-remoteapp.yml']
   pull_request:
     branches: [native]
-    paths: ['native/shell/remoteapp/**', '.github/workflows/native-remoteapp.yml']
+    paths: ['native/shell/remoteapp/**', 'native/shell/common/**', '.github/workflows/native-remoteapp.yml']
 
 permissions:
   contents: read
