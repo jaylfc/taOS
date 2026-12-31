@@ -348,7 +348,7 @@ jobs:
         if: steps.touch.outputs.run == 'true'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq incus incus-tools
+          sudo apt-get install -y -qq incus   # Ubuntu 26.04 has no incus-tools
           # the container's root is this user: root may map to that one id
           echo "root:$(id -u):1" | sudo tee -a /etc/subuid
           echo "root:$(id -g):1" | sudo tee -a /etc/subgid
