@@ -13,44 +13,14 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from tinyagentos.auth_context import can_access_agent
-from tinyagentos.shared_folder_directory import Member, caller
+from tinyagentos.shared_folder_directory import Member
 from tinyagentos.shared_folder_files import (
     UploadRefused, list_dir, open_file, receive_upload, split_path,
 )
+from tinyagentos.shared_folder_http import BASE, devices_follow, may_add_agent, not_found, who
 from tinyagentos.shared_folders import FolderNameTaken
 
 router = APIRouter()
-BASE = "/api/shared-folders"
-
-
-def not_found() -> JSONResponse:
-    return JSONResponse({"error": "not found"}, status_code=404)
-
-
-async def who(request: Request) -> Member | None:
-    """The caller. An agent that speaks of another agent is treated as nobody."""
-    await request.app.state.shared_folders.bind()
-    member = await caller(request)
-    named = request.query_params.get("agent_name")
-    if member is not None and member.kind == "agent" and named is not None:
-        directory = request.app.state.shared_folders.directory
-        if await directory.agent_id_for(named) != member.id:
-            return None
-    return member
-
-
-async def may_add_agent(request: Request, member: Member | None, ref: str,
-                        agent_id: str | None) -> bool:
-    """Only somebody who controls an agent puts it into a folder.
-
-    What is checked is *agent_id*, the agent that is added: another agent may have the text *ref* as its name.
-    """
-    if member is None or member.kind != "person":
-        return False
-    if agent_id is None:
-        return await can_access_agent(request, ref)
-    return await can_access_agent(request, agent_id, exact=True)
 
 
 def _names_another(request: Request, member: Member | None) -> bool:
@@ -118,7 +88,9 @@ async def create_shared_folder(request: Request, body: CreateFolderRequest,
             agents=list(dict.fromkeys(agents)))
     except (ValueError, FolderNameTaken) as exc:
         return _name_answer(exc)
-    return {"id": folder_id, "status": "created"}
+    # an agent named here works in it at once
+    behind = await devices_follow(request, folder_id) if agents else None
+    return behind or {"id": folder_id, "status": "created"}
 
 
 @router.get(BASE + "/bin")
@@ -136,7 +108,9 @@ async def update_shared_folder(request: Request, folder_id: int, body: UpdateFol
         await mgr.rename(folder_id, body.name, body.description)
     except (ValueError, FolderNameTaken) as exc:
         return _name_answer(exc)
-    return {"status": "updated"}
+    # Review 2, defect 4 (replaces card point 3): the device's path becomes the
+    # new name; there is no second link.
+    return await devices_follow(request, folder_id) or {"status": "updated"}
 
 
 @router.delete(BASE + "/{folder_id}")
@@ -146,7 +120,8 @@ async def delete_shared_folder(request: Request, folder_id: int,
     if not await mgr.allows(member, folder_id, "manage"):
         return not_found()
     await mgr.delete_folder(folder_id)
-    return {"status": "deleted"}
+    # Review 2, defect 4: a folder in the bin is not mounted anywhere.
+    return await devices_follow(request, folder_id) or {"status": "deleted"}
 
 
 @router.post(BASE + "/{folder_id}/restore")
@@ -155,7 +130,9 @@ async def restore_shared_folder(request: Request, folder_id: int,
     mgr = request.app.state.shared_folders
     if not await mgr.allows(member, folder_id, "restore"):
         return not_found()
-    return {"status": "restored", "name": await mgr.restore(folder_id)}
+    name = await mgr.restore(folder_id)
+    # Review 2, defect 4: out of the bin, the devices come back in line.
+    return await devices_follow(request, folder_id) or {"status": "restored", "name": name}
 
 
 @router.get(BASE + "/{ref}/files")

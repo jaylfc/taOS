@@ -762,18 +762,16 @@ class AgentRegistryStore(BaseStore):
 
     def __init__(self, db_path: Path):
         super().__init__(db_path)
-        # Serializes set_reporting's cycle-check-then-write so two concurrent
-        # org edits (A->B and B->A) can't both pass the cycle guard and then
-        # both write a persisted cycle. The shared aiosqlite connection yields
-        # on every await inside the check, so the read chain and the write must
-        # be held together. Created at construction (not in init()) so it always
-        # exists before any caller, independent of init ordering.
+        # Serializes set_reporting's cycle-check-then-write: the connection yields on
+        # every await, so two org edits (A->B and B->A) could both pass the check.
+        # Created here, not in init(), so it exists before any caller.
         self._reporting_lock = asyncio.Lock()
         # Serialises every write-through-self._db sequence so a concurrent
         # rollback from one coroutine cannot discard another coroutine's
         # uncommitted writes.  The shared aiosqlite connection yields on every
         # await, so two writers can interleave inside the same open transaction.
         self._write_lock = asyncio.Lock()
+        self.on_status_change = None   # async (canonical_id), after every set_status
 
     async def init(self) -> None:
         await super().init()
@@ -1539,7 +1537,10 @@ class AgentRegistryStore(BaseStore):
                     f"lifecycle transition conflict: {canonical_id!r} is no longer "
                     f"in state {before_status!r}"
                 )
-            return await self.get(canonical_id)  # type: ignore[return-value]
+            updated = await self.get(canonical_id)
+        if self.on_status_change is not None:
+            await self.on_status_change(canonical_id)
+        return updated  # type: ignore[return-value]
 
     async def revert_activation(self, canonical_id: str) -> bool:
         """Put an identity a consent approve just activated back to ``pending``.

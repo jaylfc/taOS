@@ -293,6 +293,87 @@ jobs:
       - name: Run sparkle bats suite
         run: bats tests/sparkle_tests.bats
 
+  # The incus part of the shared-folder-in-a-container card (tsk-22mzqu) runs
+  # for real here, not only against the stand-in CLI the unit tests inject.
+  # GitHub's ubuntu runners support nested unprivileged containers, so a real
+  # incus daemon and a real container are available. The proof (review 2):
+  #   - the runner joins the incus-admin group and pytest runs through
+  #     `sg incus-admin -c`, so the socket the daemon listens on is reachable
+  #     (before, init ran as root and the tests ran as a user who could not
+  #     open the socket, so every test skipped and the job was green without
+  #     proving anything);
+  #   - TAOS_REQUIRE_INCUS=1 turns a skip into a failure, so the job can never
+  #     go green by skipping again;
+  #   - the tests drive the engine itself: attach writable, demote to view and
+  #     the writing stops, remove and the device is gone; and a file written by
+  #     container root lands on the host as the taOS user, never as uid 0
+  #     (amendment 1).
+  # Review 2: the proof runs only when what it proves changes - the shared
+  # folder modules, the containers module the engine drives, or the proof test.
+  shared-folder-incus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0
+
+      - name: Does this change touch it
+        id: touch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ -n "$BASE_REF" ] && git diff --quiet "origin/${BASE_REF}...HEAD" -- \
+              'tinyagentos/shared_folder*' 'tinyagentos/containers' 'tests/test_shared_folder_incus.py' \
+              '.github/workflows/ci.yml'; then
+            echo "Nothing the proof looks at changed."
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up uv
+        if: steps.touch.outputs.run == 'true'
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        if: steps.touch.outputs.run == 'true'
+        run: uv sync --frozen --python 3.12
+
+      # The same incus bring-up the agent-image build uses (build-agent-images.yml):
+      # a real daemon, nested unprivileged containers.
+      - name: Install incus
+        if: steps.touch.outputs.run == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq incus   # Ubuntu 26.04 has no incus-tools
+          # the container's root is this user: root may map to that one id
+          echo "root:$(id -u):1" | sudo tee -a /etc/subuid
+          echo "root:$(id -g):1" | sudo tee -a /etc/subgid
+          sudo systemctl restart incus
+          sudo incus admin init --auto
+          # Review 2: the tests must be able to TALK to that daemon. The runner
+          # user joins incus-admin; pytest runs through `sg incus-admin -c`.
+          sudo usermod -aG incus-admin "$USER"
+          sudo chmod g+rw /var/lib/incus/unix.socket || true
+
+      - name: Disable AppArmor profiles that block nested container ops
+        if: steps.touch.outputs.run == 'true'
+        run: |
+          sudo systemctl stop apparmor.service || true
+          sudo aa-teardown || true
+
+      # Run as the runner user so the container's raw.idmap maps container root
+      # to THIS uid (the taOS user), exactly what the engine's pre-check demands.
+      # TAOS_REQUIRE_INCUS=1: a skip is a failure, never a silent green.
+      - name: Run the real-incus shared folder proof
+        if: steps.touch.outputs.run == 'true'
+        run: |
+          sg incus-admin -c "TAOS_REQUIRE_INCUS=1 uv run --no-sync pytest \
+            tests/test_shared_folder_incus.py -v --no-header -rs"
+
   lint:
     runs-on: ubuntu-latest
     steps:

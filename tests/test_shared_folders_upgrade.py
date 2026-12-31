@@ -136,6 +136,46 @@ async def test_a_name_nobody_had_is_not_given_to_a_later_agent(tmp_data_dir):
 
 
 @pytest.mark.asyncio
+async def test_an_old_database_gains_the_detached_column(tmp_data_dir):
+    """Review 2, defect 7: a folder_members table from before the detach record.
+
+    The upgrade adds the column with default 0, so every member counts as
+    attached until the owner takes the folder out by hand; nothing else about
+    the old rows changes.
+    """
+    await _old_install(tmp_data_dir)
+    # A members table from before the detach record: everything but `detached`.
+    db = sqlite3.connect(tmp_data_dir / "shared_folders.db")
+    db.executescript("""
+CREATE TABLE IF NOT EXISTS folder_members (
+    folder_id INTEGER NOT NULL,
+    member_type TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    permission TEXT NOT NULL DEFAULT 'view',
+    subfolder TEXT NOT NULL DEFAULT '',
+    is_owner INTEGER NOT NULL DEFAULT 0,
+    deployed INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (folder_id, member_type, member_id),
+    FOREIGN KEY (folder_id) REFERENCES shared_folders(id) ON DELETE CASCADE
+);
+""")
+    db.commit()
+    db.close()
+    app = create_app(data_dir=tmp_data_dir)
+    async with app.router.lifespan_context(app):
+        app.state._startup_complete = True
+        store = app.state.shared_folders
+        rows = await store.members(1)
+        assert rows and all(row["detached"] is False for row in rows)
+        agent_id = next(r["member_id"] for r in rows if r["member_type"] == "agent")
+        await store.set_detached(1, "agent", agent_id, True)
+        assert (await store.member_row(1, "agent", agent_id))["detached"] is True
+        # a permission change writes the row back and keeps the detach record
+        await store.set_member(1, "agent", agent_id, "view")
+        assert (await store.member_row(1, "agent", agent_id))["detached"] is True
+
+
+@pytest.mark.asyncio
 async def test_a_grant_waits_for_an_agent_whose_identity_is_not_registered_yet(tmp_data_dir, monkeypatch):
     ids = await _old_install(tmp_data_dir)
     config = yaml.safe_load((tmp_data_dir / "config.yaml").read_text())

@@ -98,6 +98,7 @@ def register_all_routers(app):
     from tinyagentos.routes.desktop_control import router as desktop_control_router  # noqa: F401
     from tinyagentos.routes.cast import router as cast_router  # noqa: F401
     from tinyagentos.routes.shared_folders import router as shared_folders_router  # noqa: F401
+    from tinyagentos.routes.shared_folder_containers import router as shared_folder_containers_router  # noqa: F401
     from tinyagentos.routes.providers import router as providers_router  # noqa: F401
     from tinyagentos.routes.channel_hub import router as channel_hub_router_routes  # noqa: F401
     from tinyagentos.routes.search import router as search_router  # noqa: F401
@@ -360,6 +361,7 @@ def register_all_routers(app):
 
     _mount(app, 'tinyagentos.routes.shared_folders', _csrf)
     _mount(app, 'tinyagentos.routes.shared_folder_members', _csrf)
+    _mount(app, 'tinyagentos.routes.shared_folder_containers', _csrf)
 
     _mount(app, 'tinyagentos.routes.providers', _csrf)
 
