@@ -121,6 +121,28 @@ def t_full_size(root):
         desk.s.close()
 
 
+def t_at_the_edge(root):
+    """Tiled: beyond the edge is a panel or no screen, so there the line lies on the window; it goes all the way round."""
+    desk = start(root)
+    try:
+        start_wallpaper(desk, "dark")
+        own_bar(desk, "half", 200, 150, 700, 420)
+        w = tile(desk, "half", "slotWindowQuickTileLeft")
+        assert w["w"] < w["area"][2] and w["h"] == w["area"][3], ("not tiled", w)
+        desk.pointer.click(w["x"] + 300, w["y"] + 200)
+        img = picture(desk, "effect-tiled")
+        x, y, r, b = w["x"], w["y"], w["x"] + w["w"], w["y"] + w["h"]
+        for side, spots in {"top": [(x + 200, y), (x + 200, y + 1)], "left": [(x, y + 200), (x + 1, y + 200)],
+                            "bottom": [(x + 200, b - 1), (x + 200, b - 2)], "right": [(r, y + 200), (r + 1, y + 200)],
+                            "corner of the screen": [(x, y), (x + 1, b - 1)]}.items():
+            for at in spots:
+                assert far(img.getpixel(at), MINT) < 12, (side, at, img.getpixel(at))
+        for at in ((x + 200, y + 3), (x + 3, y + 200), (x + 200, b - 4), (r + 3, y + 200)):
+            assert far(img.getpixel(at), MINT) > 40, ("wider than two pixels", at, img.getpixel(at))
+    finally:
+        desk.s.close()
+
+
 def t_no_trail(root):
     desk = start(root)
     try:
@@ -202,7 +224,8 @@ def main():
         ("two windows, OpenGL ES", lambda r: t_two_windows(r, "O2ES")),
         ("two windows, OpenGL", lambda r: t_two_windows(r, "O2")),
         ("two windows, light", lambda r: t_two_windows(r, "O2", "light")),
-        ("maximised and full screen", t_full_size), ("no trail", t_no_trail), ("others have none", t_others_have_none),
+        ("maximised and full screen", t_full_size), ("at the edge", t_at_the_edge),
+        ("no trail", t_no_trail), ("others have none", t_others_have_none),
         ("effect missing", t_missing), ("effect for another KWin", t_built_for_another_kwin),
     ]
     failed = 0

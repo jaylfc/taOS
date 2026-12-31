@@ -167,8 +167,8 @@ private Q_SLOTS:
             if (m(v).value(u"name"_s) == u"llama3"_s && m(v).value(u"host"_s) == u"pc"_s)
                 found = true;
         QVERIFY(found);
-        // local rows default to "controller"
-        QCOMPARE(m(e.loadedModels().at(0)).value(u"host"_s).toString(), u"controller"_s);
+        // local rows default to "controller"; they come with a request of their own, which can end after the workers'
+        QTRY_COMPARE_WITH_TIMEOUT(m(e.loadedModels().at(0)).value(u"host"_s).toString(), u"controller"_s, 5000);
     }
 
     void sectionLinesAreEmptyUntilTheirDataArrived()
