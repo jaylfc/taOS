@@ -187,6 +187,10 @@ class WorkerInfo:
     # worker-reported age). Readers compare it with a freshness bound; an old
     # sample reads as unknown, never as the last value or as zero.
     gpu_devices_sampled_at: float | None = None
+    # Unified device stats (tsk-6c6fyh): kept in memory only, replaced each
+    # heartbeat, gone when the worker is removed.
+    stats: dict | None = None
+    stats_sampled_at: float | None = None
 
 
 @dataclass

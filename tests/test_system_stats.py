@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 from unittest.mock import MagicMock, patch
 
+
 import pytest
 
 
@@ -440,9 +441,8 @@ class TestGetNpuFrequency:
 
 class TestGetCpuPerCore:
     @patch("tinyagentos.system_stats.Path")
-    @patch("tinyagentos.system_stats.psutil")
-    def test_no_cpufreq_dir(self, mock_psutil, mock_path_cls):
-        mock_psutil.cpu_percent.return_value = [5.0]
+    @patch("tinyagentos.system_stats.cpu_loads", return_value=[5.0])
+    def test_no_cpufreq_dir(self, _loads, mock_path_cls):
 
         base = MagicMock()
         base.exists.return_value = False
@@ -456,9 +456,8 @@ class TestGetCpuPerCore:
         assert "freq_khz" not in result[0]
 
     @patch("tinyagentos.system_stats.Path")
-    @patch("tinyagentos.system_stats.psutil")
-    def test_cpufreq_read_error(self, mock_psutil, mock_path_cls):
-        mock_psutil.cpu_percent.return_value = [5.0]
+    @patch("tinyagentos.system_stats.cpu_loads", return_value=[5.0])
+    def test_cpufreq_read_error(self, _loads, mock_path_cls):
 
         base = MagicMock()
         base.exists.return_value = True
@@ -826,8 +825,8 @@ class TestGetNetworkRates:
         result = get_network_rates()
         assert len(result) == 1
         assert result[0]["name"] == "eth0"
-        assert result[0]["rx_bps"] == 0
-        assert result[0]["tx_bps"] == 0
+        assert result[0]["rx_bps"] is None   # nothing to compare with yet
+        assert result[0]["tx_bps"] is None
         assert result[0]["rx_total"] == 1000000
         assert result[0]["tx_total"] == 2000000
 

@@ -97,7 +97,7 @@ Old installs keep their old ports automatically. Users never need to change port
 - **Cluster**: pair machines into the compute mesh with a six-digit code; Devices tab unpairs.
 - **Memory**: agent memory: sessions and settings.
 - **Settings**: look, dock, network, updates, accounts, backup; search finds any.
-- **Activity**: load of the controller, models in memory, jobs, devices, health.
+- **Activity**: controller load (all machines: `/api/activity/devices`), models in memory, jobs, devices, health.
 - **Decisions**: your inbox for agent approvals and questions.
 - **Observatory**: watch the agent fleet; pause or throttle work lanes.
 - **Render**: `taosctl gpu render` (`gpu_render`).
