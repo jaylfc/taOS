@@ -694,6 +694,77 @@ private Q_SLOTS:
         QVERIFY(err && waitFor([&] { return err->isVisible(); }));
         m_fake->config({{u"fail"_s, QJsonValue()}});
     }
+    void ui_agent_avatar_colour_matches_across_list_header_and_transcript()
+    {
+        control({{u"seed"_s, true}});
+        QQuickWindow *w = m_host->load(u"qrc:/my.taos.messages/Main.qml"_s);
+        QVERIFY(w);
+        w->resize(1200, 900);
+        auto *eng = w->findChild<ChatEngine *>(u"engine"_s);
+        QVERIFY(eng);
+        QVERIFY(waitFor([&] { return eng->channelsLoaded() && eng->live(); }));
+
+        auto findAvatar = [](QQuickItem *scope) {
+            return findItem(scope, [](QQuickItem *i) {
+                return i->isVisible() && i->property("filled").isValid() && i->property("filled").toBool()
+                    && i->property("key").isValid();
+            });
+        };
+
+        auto checkAgent = [&](const QString &channelId, const QString &agentId) {
+            // 1. Channel list avatar
+            QQuickItem *listRow = findItem(w->contentItem(), [&](QQuickItem *i) {
+                return i->objectName() == u"channel_"_s + channelId && i->isVisible();
+            });
+            QVERIFY2(listRow, qPrintable(u"missing list row for "_s + channelId));
+            QQuickItem *listAvatar = findAvatar(listRow);
+            QVERIFY(listAvatar);
+            const QString listKey = listAvatar->property("key").toString();
+            const QColor listColor = listAvatar->property("color").value<QColor>();
+            QCOMPARE(listKey, agentId);
+
+            // 2. DM conversation header avatar
+            eng->openChannel(channelId);
+            QVERIFY(waitFor([&] { return eng->selectedId() == channelId && !eng->messagesLoading(); }));
+            QQuickItem *headerAvatar = findItem(w->contentItem(), [](QQuickItem *i) {
+                return i->objectName() == u"headerAvatar"_s && i->isVisible();
+            });
+            QVERIFY(headerAvatar);
+            QCOMPARE(headerAvatar->property("key").toString(), agentId);
+            QCOMPARE(headerAvatar->property("color").value<QColor>(), listColor);
+
+            // 3. Group transcript avatar (ch-general has runs from both alpha and beta)
+            eng->openChannel(u"ch-general"_s);
+            QVERIFY(waitFor([&] { return eng->selectedId() == u"ch-general"_s && !eng->messagesLoading(); }));
+            QTest::qWait(300);
+            QQuickItem *view = findItem(w->contentItem(), [](QQuickItem *i) { return i->objectName() == u"transcript"_s; });
+            QVERIFY(view);
+            auto *content = view->property("contentItem").value<QQuickItem *>();
+            QVERIFY(content);
+            QQuickItem *txAvatar = nullptr;
+            for (QQuickItem *row : content->childItems()) {
+                if (row->objectName() != u"messageRow"_s || !row->isVisible())
+                    continue;
+                const int idx = row->property("index").toInt();
+                auto *model = eng->messageModel();
+                if (!model || idx < 0 || idx >= model->rowCount())
+                    continue;
+                if (model->data(model->index(idx), MessageModel::AuthorIdRole).toString() != agentId)
+                    continue;
+                QQuickItem *a = findAvatar(row);
+                if (a) {
+                    txAvatar = a;
+                    break;
+                }
+            }
+            QVERIFY2(txAvatar, qPrintable(u"missing transcript avatar for "_s + agentId));
+            QCOMPARE(txAvatar->property("key").toString(), agentId);
+            QCOMPARE(txAvatar->property("color").value<QColor>(), listColor);
+        };
+
+        checkAgent(u"ch-alpha"_s, u"alpha"_s);
+        checkAgent(u"ch-beta"_s, u"beta"_s);
+    }
 };
 
 QTEST_MAIN(TstMessages)

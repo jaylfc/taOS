@@ -292,6 +292,13 @@ bool ChatEngine::selectedIsAgent() const
     return std::any_of(m_channelRows.cbegin(), m_channelRows.cend(),
                        [this](const ChannelRow &r) { return r.id == m_selected && !r.agent.isEmpty(); });
 }
+QString ChatEngine::selectedAgent() const
+{
+    for (const ChannelRow &r : m_channelRows)
+        if (r.id == m_selected)
+            return r.agent;
+    return QString();
+}
 QString ChatEngine::selectedType() const { return channelJson(m_selected).value(u"type"_s).toString(); }
 QString ChatEngine::selectedTopic() const
 {

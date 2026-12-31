@@ -180,7 +180,7 @@ SideList {
                 name: row.model.name
                 status: row.model.lastLine
                 time: row.model.whenText
-                personKey: row.model.channelId
+                personKey: row.model.agent !== "" ? row.model.agent : row.model.channelId
                 selected: row.model.channelId === root.engine.selectedId
                 newCount: selected ? 0 : row.model.unread
                 glyph: row.model.type === "topic" || row.model.type === "group" ? "users"
