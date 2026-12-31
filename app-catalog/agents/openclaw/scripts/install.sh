@@ -1,42 +1,55 @@
 #!/usr/bin/env bash
-# install.sh — openclaw agent runtime installer
-# Runs once inside a fresh Debian bookworm LXC container.
+# install.sh - openclaw agent runtime installer
+# Runs once inside a fresh Debian trixie (13) LXC container.
 # Idempotent: safe to re-run on an already-provisioned container.
 #
-# Installs UPSTREAM OpenClaw from npm (openclaw@0.2.0) — no fork. taOS drives
-# the agent over ACP (tinyagentos/openclaw_acp_runtime), so the legacy
+# Installs UPSTREAM OpenClaw from npm (openclaw@2026.12.24), no fork. taOS
+# drives the agent over ACP (tinyagentos/openclaw_acp_runtime), so the legacy
 # taos-bridge channel is no longer installed/needed.
 set -euo pipefail
 
 # The pre-built taos-openclaw-base image warms Node + system deps + a recent
-# openclaw. We still always install openclaw@0.2.0 from npm (the base image's
-# baked version may lag) and re-write per-deploy config/env + the systemd unit.
-# See tinyagentos/agent_image.py and .github/workflows/build-agent-images.yml.
+# openclaw. We still always install the pinned version from npm (the base
+# image's baked version may lag) and re-write per-deploy config/env + the
+# systemd unit. See tinyagentos/agent_image.py and
+# .github/workflows/build-agent-images.yml (the bake step extracts this same
+# version from this file -- single source of truth).
 TAOS_BASE_IMAGE_PRESENT="${TAOS_BASE_IMAGE_PRESENT:-0}"
-echo "[openclaw] installing upstream OpenClaw (openclaw@0.2.0 from npm)"
+
+# Pinned upstream OpenClaw version: 2026.12.24 (current published release,
+# requires Node >=24.16 <25). The old 0.2.0 pin was never published on npm (it
+# 404s; the weekly base-image bake has been red since July because of it).
+# .github/workflows/build-agent-images.yml extracts the version from the LITERAL
+# `openclaw@<version>` token on the npm install line below (single source of
+# truth), so keep that literal intact -- do not replace it with a shell variable.
+echo "[openclaw] installing upstream OpenClaw (openclaw@2026.12.24 from npm)"
 
 # ---------------------------------------------------------------------------
-# 1. Node >= 22.19 via NodeSource (upstream OpenClaw's minimum; Debian default
-#    is too old). Also ensure 'git' — OpenClaw has a git-URL transitive dep
-#    (libsignal via @whiskeysockets/baileys) that npm fetches at install time.
+# 1. Node >= 24.16 via NodeSource (upstream OpenClaw 2026.x engines requirement:
+#    ">=24.16.0 <25 || >=26.1.0"; Debian 13's default nodejs is far older).
+#    Also ensure 'git' - OpenClaw has a git-URL transitive dep (libsignal via
+#    @whiskeysockets/baileys) that npm fetches at install time.
 #
-#    Checked the FULL version, not just major: Node 22.0–22.18 satisfies a
-#    major-only "== 22" guard but is too old for OpenClaw and only fails later.
-#    Run unconditionally — a base image with an older baked Node must be
-#    upgraded too (the check is a no-op when Node is already current).
+#    Checked the FULL version, not just major: a Node 24.0-24.15 satisfies a
+#    major-only ">= 24" guard but is below OpenClaw's floor and only fails
+#    later at npm install time. Run unconditionally -- a base image with an
+#    older baked Node (e.g. 22.x) must be upgraded too (the check is a no-op
+#    when Node is already current).
 # ---------------------------------------------------------------------------
 _node_ok() {
   command -v node >/dev/null 2>&1 || return 1
   local v maj min
-  v=$(node -v | sed 's/^v//')      # e.g. 22.22.3
+  v=$(node -v | sed 's/^v//')      # e.g. 24.16.0
   maj=${v%%.*}
   min=${v#*.}; min=${min%%.*}
-  [ "$maj" -gt 22 ] && return 0
-  [ "$maj" -eq 22 ] && [ "$min" -ge 19 ] && return 0
+  # 25.x and 26.0 are refused by OpenClaw too: >=24.16 <25, or >=26.1
+  [ "$maj" -gt 26 ] && return 0
+  [ "$maj" -eq 26 ] && [ "$min" -ge 1 ] && return 0
+  [ "$maj" -eq 24 ] && [ "$min" -ge 16 ] && return 0
   return 1
 }
 if ! _node_ok; then
-  echo "[openclaw] installing Node >=22.19 via NodeSource apt repo (direct)"
+  echo "[openclaw] installing Node >=24.16 via NodeSource apt repo (direct)"
   _fetch_and_verify() {
     local url="$1"
     local expected="$2"
@@ -61,31 +74,34 @@ if ! _node_ok; then
   _fetch_and_verify "https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key" \
     "b42e0321dabdc24e892115da705cf061167eac12a317f23d329862d0aa0a271d" \
     /tmp/nodesource.gpg
-  gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg /tmp/nodesource.gpg
-  echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" \
+  gpg --batch --yes --dearmor -o /etc/apt/keyrings/nodesource.gpg /tmp/nodesource.gpg
+  echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_24.x nodistro main" \
     > /etc/apt/sources.list.d/nodesource.list
   DEBIAN_FRONTEND=noninteractive apt-get update -qq
-  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nodejs
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades --no-install-recommends "nodejs=24.*"
 fi
 if ! command -v git >/dev/null 2>&1; then
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git
 fi
 
 # ----------------------------------------------------------------------
-# 2. Install upstream OpenClaw from npm (latest by default — NO fork).
-# The published `openclaw` package ships ready-to-run; we always pull
-# @latest so deploys and updates track upstream OpenClaw. We install even
-# when the pre-built base image is present (its baked openclaw may be an
-# older/forked build) — the npm install is the source of truth for the
-# binary version. Requires Node 22.19+ (installed above / in the base image).
-# taOS drives the agent over ACP (openclaw_acp_runtime), so no fork bridge
-# is needed.
+# 2. Install upstream OpenClaw from npm at the pinned version (NO fork).
+# The published `openclaw` package ships ready-to-run; the version is pinned as
+# a LITERAL `openclaw@2026.12.24` on the install line below so the weekly
+# base-image bake (.github/workflows/build-agent-images.yml) and
+# tests/test_build_agent_images_workflow.py can extract it (single source of
+# truth). We install even when the pre-built base image is present (its baked
+# openclaw may lag) - the npm install is the source of truth for the binary
+# version. Requires Node >=24.16 (installed above / in the base image).
+# taOS drives the agent over ACP (openclaw_acp_runtime), so no fork bridge is
+# needed.
 # ----------------------------------------------------------------------
 
-echo "[openclaw] installing openclaw@0.2.0 from npm (upstream)"
-if ! npm install -g --unsafe-perm openclaw@0.2.0; then
-  echo "[openclaw] FATAL: 'npm install -g openclaw@0.2.0' failed"
+echo "[openclaw] installing openclaw@2026.12.24 from npm (upstream)"
+if ! npm install -g --unsafe-perm openclaw@2026.12.24; then
+  echo "[openclaw] FATAL: 'npm install -g openclaw@2026.12.24' failed"
   echo "[openclaw] check network connectivity to the npm registry from inside this container."
+  echo "[openclaw] and that Node >=24.16 is present (openclaw engines: >=24.16.0 <25 || >=26.1.0)."
   exit 1
 fi
 
