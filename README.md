@@ -366,7 +366,7 @@ The embedding backend (`qmd.service`, port 7832) provides an Ollama-compatible e
 Click on any agent to enter their "virtual computer", a tablet-like interface with app icons: Messages, Memory, Files, Tasks, Channels, Logs. Browse their conversations, search their knowledge, manage their files. Like logging into their personal device.
 
 ### Shared Folders
-Create shared file spaces for agents, groups, and departments. The design team shares mockups, the research team shares documents. Per-agent access control.
+Create shared file spaces for people and agents. The design team shares mockups, the research team shares documents. Each folder has members who may view or change it, optionally change in one sub-folder only, and a removed folder goes to a bin it can be restored from.
 
 ### Agent Management
 - **Communication Channels**. Telegram, Discord, Slack, Matrix, web chat, email, webhooks (Easy/Advanced setup)

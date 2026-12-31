@@ -7,6 +7,7 @@ from fastapi import APIRouter, Request
 
 from tinyagentos.auth_context import can_access_agent, is_human_admin
 from tinyagentos.session_turns import stamp_turn
+from tinyagentos.shared_folder_directory import Member, caller
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -98,15 +99,24 @@ async def _find_messages(
     return newest[:limit]
 
 
-async def _find_folders(store, agent_names: list[str] | None) -> list[dict]:
-    """All shared folders, or those any of *agent_names* has been given."""
+async def _find_folders(request: Request, agent_names: list[str] | None) -> list[dict]:
+    """The folders the rights function gives this caller.
+
+    An admin (*agent_names* None) is told of every folder they manage. Anyone
+    else finds the folders they are a member of, and those of their own agents.
+    """
+    store = request.app.state.shared_folders
+    await store.bind()
+    member = await caller(request)
+    found = {folder["id"]: folder for folder in await store.list_for(member)}
     if agent_names is None:
-        return await store.list_folders()
-    found: dict[int, dict] = {}
-    for name in agent_names:
-        for folder in await store.list_folders(agent_name=name):
-            found[folder["id"]] = folder
-    return sorted(found.values(), key=lambda f: f["name"])
+        found.update({f["id"]: f for f in await store.list_for(member, "manage")})
+    for name in agent_names or []:
+        agent_id = await store.directory.agent_id_for(name)
+        if agent_id:
+            for folder in await store.list_for(Member("agent", agent_id)):
+                found[folder["id"]] = folder
+    return sorted(found.values(), key=lambda folder: folder["name"])
 
 
 @router.get("/api/search")
@@ -115,7 +125,7 @@ async def global_search(request: Request, q: str = "", limit: int = 5):
 
     An admin searches everything. Anyone else gets their own agents (and agents
     shared with them), messages of their own agents, and the shared folders
-    their own agents have access to. Catalog apps are the same for everybody.
+    they or their own agents are members of. Catalog apps are the same for everybody.
     """
     if not q or len(q) < 2:
         return {"results": [], "query": q}
@@ -194,7 +204,7 @@ async def global_search(request: Request, q: str = "", limit: int = 5):
 
     # 4. Shared folders
     try:
-        folders = await _find_folders(request.app.state.shared_folders, own_agents)
+        folders = await _find_folders(request, own_agents)
         for folder in folders:
             if query in folder.get("name", "").lower() or query in folder.get("description", "").lower():
                 results.append({

@@ -156,7 +156,7 @@ test "$(git grep -hoE 'class +\w+\(BaseStore[,)]' -- tinyagentos | wc -l)" = "$(
 | 59 | RoutineStore | `tinyagentos/projects/routines_store.py` | false | true | false | No `user_id`. Project-scoped routines. |
 | 60 | SecretsStore | `tinyagentos/secrets.py` | false | true | false | No `user_id`. System secrets — **credential-bearing**. |
 | 61 | SharedDocsStore | `tinyagentos/notes/shared_docs_store.py` | true | true | false | `owner_user_id TEXT NOT NULL` + explicit `shared_doc_members` table. Hybrid: per-user ownership + cross-user sharing. |
-| 62 | SharedFolderManager | `tinyagentos/shared_folders.py` | false | true | false | No `user_id`. System folder sharing config. |
+| 62 | SharedFolderManager | `tinyagentos/shared_folders.py` | false | true | false | Members by person or agent id in `folder_members`; rights come from `allows`. |
 | 63 | SkillStore | `tinyagentos/skills.py` | false | true | false | No `user_id`. System skill catalog. |
 | 64 | SongStore | `tinyagentos/music_songs.py` | false | true | false | No `user_id`. System music catalog. |
 | 65 | StoreSubmissionStore | `tinyagentos/store_submissions.py` | false | true | false | No `user_id`. Store app submission queue. |

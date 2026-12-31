@@ -1,5 +1,7 @@
 import pytest
 
+from shared_folders_world import register_configured_agent
+
 
 class TestSharedFoldersRoutes:
     @pytest.mark.asyncio
@@ -28,6 +30,7 @@ class TestSharedFoldersRoutes:
 
     @pytest.mark.asyncio
     async def test_grant_access(self, client):
+        await register_configured_agent(client._transport.app)
         resp = await client.post("/api/shared-folders", json={"name": "access-test"})
         folder_id = resp.json()["id"]
         resp = await client.post(f"/api/shared-folders/{folder_id}/access", json={

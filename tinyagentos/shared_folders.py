@@ -1,10 +1,19 @@
 from __future__ import annotations
 
-import shutil
+import logging
+import secrets
+import sqlite3
 import time
 from pathlib import Path
 
 from tinyagentos.base_store import BaseStore
+from tinyagentos.shared_folder_directory import Member, SharedFolderDirectory
+from tinyagentos.shared_folder_files import split_path
+from tinyagentos.shared_folder_members import FolderMembers
+from tinyagentos.shared_folder_upgrade import bind_members, upgrade_schema
+from tinyagentos.workspace_trash import get_trash_dir, list_trash_items, move_to_trash, restore_trash_item
+
+logger = logging.getLogger(__name__)
 
 FOLDERS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS shared_folders (
@@ -22,20 +31,62 @@ CREATE TABLE IF NOT EXISTS folder_access (
     PRIMARY KEY (folder_id, agent_name),
     FOREIGN KEY (folder_id) REFERENCES shared_folders(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS folder_members (
+    folder_id INTEGER NOT NULL,
+    member_type TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    permission TEXT NOT NULL DEFAULT 'view',
+    subfolder TEXT NOT NULL DEFAULT '',
+    is_owner INTEGER NOT NULL DEFAULT 0,
+    deployed INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (folder_id, member_type, member_id),
+    FOREIGN KEY (folder_id) REFERENCES shared_folders(id) ON DELETE CASCADE
+);
 """
 
+_TRASH_SCOPE = "shared-folders"
+_FIELDS = "id, name, description, owner_type, owner_name, disk_dir, binned_name, binned_at"
 
-class SharedFolderManager(BaseStore):
+
+class FolderNameTaken(Exception):
+    pass
+
+
+class SharedFolderManager(FolderMembers, BaseStore):
+    """Shared folders. ``allows`` is the one answer to who may do what."""
+
     SCHEMA = FOLDERS_SCHEMA
 
     def __init__(self, db_path: Path, storage_dir: Path):
         super().__init__(db_path)
         self.storage_dir = storage_dir
+        #: who exists (shared_folder_directory); without it nobody has access
+        self.directory = None
 
     async def _post_init(self):
         await self._db.execute("PRAGMA foreign_keys = ON")
         await self._db.commit()
+        await upgrade_schema(self._db, self._safe_label)
         self.storage_dir.mkdir(parents=True, exist_ok=True)
+        for folder in await self._rows("binned_at IS NULL"):
+            if not self.folder_path(folder).exists():
+                self.folder_path(folder).mkdir()
+
+    def attach(self, state) -> None:
+        """Read people and agents from the running app's *state*."""
+        self.directory = SharedFolderDirectory(state)
+
+    async def bind(self) -> None:
+        """Finish an update: owners for old folders, ids for old agent names.
+
+        A failure leaves the rest for the next call and gives nobody anything.
+        """
+        if self.directory is None:
+            return
+        try:
+            await bind_members(self, self.directory)
+        except Exception:
+            logger.exception("shared folder members could not be matched; will retry")
 
     @staticmethod
     def _safe_label(label: str) -> str:
@@ -51,109 +102,180 @@ class SharedFolderManager(BaseStore):
         # splits on "/", so a Windows-style "..\evil" would otherwise survive
         # as a literal name. Doing it here makes the guard platform-independent.
         safe = Path(str(label).replace("\\", "/")).name
-        if not safe or safe in (".", ".."):
+        if not safe or safe in (".", "..") or "\x00" in safe:
             raise ValueError(f"invalid shared-folder name: {label!r}")
         return safe
 
+    def _new_name(self, name: str) -> str:
+        safe = self._safe_label(name)
+        if safe.isdigit():  # a number in an address means a folder id
+            raise ValueError(f"a shared-folder name cannot be only digits: {name!r}")
+        return safe
+
+    async def _rows(self, where: str = "1", args: tuple = ()) -> list[dict]:
+        sql = f"SELECT {_FIELDS} FROM shared_folders WHERE {where} ORDER BY name"
+        async with self._db.execute(sql, args) as cursor:
+            keys = [column[0] for column in cursor.description]
+            return [dict(zip(keys, row)) for row in await cursor.fetchall()]
+
+    async def get(self, folder_id: int) -> dict | None:
+        if not -2**63 <= folder_id < 2**63:  # more than the database can hold
+            return None
+        rows = await self._rows("id = ?", (folder_id,))
+        return rows[0] if rows else None
+
+    def folder_path(self, folder: dict) -> Path:
+        """The folder on disk, found through its row and never through its name."""
+        return self.storage_dir / folder["disk_dir"]
+
+    async def allows(self, member: Member | None, folder_id: int, action: str,
+                     path: str = "") -> bool:
+        """May *member* do *action* at *path* in this folder?
+
+        ``view`` reads anywhere in the folder. ``change`` writes into the
+        directory *path*: anywhere, or only inside the member's one sub-folder.
+        ``manage`` (members, name, removing) is for owners and admins, who are
+        people. ``restore`` is ``manage`` for a folder in the bin; the other
+        three apply only to a folder that is not.
+        """
+        if member is None or self.directory is None or not await self.directory.is_live(member):
+            return False
+        folder = await self.get(folder_id)
+        if folder is None or (folder["binned_at"] is not None) != (action == "restore"):
+            return False
+        if action in ("manage", "restore"):
+            if member.kind != "person":
+                return False
+            row = await self.member_row(folder_id, member.kind, member.id)
+            return self.directory.is_admin(member) or bool(row and row["is_owner"])
+        parts = split_path(path)
+        if parts is None or action not in ("view", "change"):
+            return False
+        rows = await self.rights(folder_id, member)
+        if action == "view":
+            return bool(rows)
+        return any(row["permission"] == "change"
+                   and (inside := split_path(row["subfolder"])) is not None
+                   and parts[:len(inside)] == inside for row in rows)
+
+    async def find(self, member: Member | None, ref: str) -> dict | None:
+        """The folder *ref* (a name, or an id) that *member* may view."""
+        candidates = await self._rows("name = ? AND binned_at IS NULL", (ref,))
+        if ref.isascii() and ref.isdigit() and len(ref) < 19:
+            candidates += await self._rows("id = ?", (int(ref),))
+        for folder in candidates:
+            if await self.allows(member, folder["id"], "view"):
+                return folder
+        return None
+
+    async def list_for(self, member: Member | None, action: str = "view") -> list[dict]:
+        """Every folder on which *member* may do *action*."""
+        listed = []
+        for folder in await self._rows():
+            if await self.allows(member, folder["id"], action):
+                row = next(iter(await self.rights(folder["id"], member)), None)
+                listed.append({
+                    "id": folder["id"],
+                    "name": folder["binned_name"] or folder["name"],
+                    "description": folder["description"],
+                    "owner_type": folder["owner_type"], "owner_name": folder["owner_name"],
+                    "permission": row["permission"] if row else None,
+                    "subfolder": row["subfolder"] if row else "",
+                    "owner": bool(row and row["is_owner"]),
+                    "binned_at": folder["binned_at"],
+                })
+        return listed
+
     async def create_folder(self, name: str, description: str = "",
-                            owner_type: str = "global", owner_name: str = "",
+                            owner_id: str | None = None,
                             agents: list[str] | None = None) -> int:
-        now = time.time()
-        # Sanitize before it reaches both the DB and the filesystem so the two
-        # stay consistent and the physical mkdir cannot escape storage_dir.
-        name = self._safe_label(name)
-        cursor = await self._db.execute(
-            "INSERT INTO shared_folders (name, description, owner_type, owner_name, created_at) VALUES (?, ?, ?, ?, ?)",
-            (name, description, owner_type, owner_name, now))
-        folder_id = cursor.lastrowid
-        if agents:
-            for agent in agents:
-                await self._db.execute(
-                    "INSERT INTO folder_access (folder_id, agent_name, permission) VALUES (?, ?, 'readwrite')",
-                    (folder_id, agent))
-        await self._db.commit()
-        # Create physical directory
-        (self.storage_dir / name).mkdir(exist_ok=True)
-        return folder_id
+        """Create a folder owned by the person *owner_id*; *agents* are registry ids."""
+        name = self._new_name(name)
 
-    async def list_folders(self, agent_name: str | None = None) -> list[dict]:
-        if agent_name:
-            async with self._db.execute("""
-                SELECT f.id, f.name, f.description, f.owner_type, f.owner_name, fa.permission
-                FROM shared_folders f
-                JOIN folder_access fa ON fa.folder_id = f.id
-                WHERE fa.agent_name = ?
-                ORDER BY f.name
-            """, (agent_name,)) as cursor:
-                return [{"id": r[0], "name": r[1], "description": r[2], "owner_type": r[3],
-                         "owner_name": r[4], "permission": r[5]} for r in await cursor.fetchall()]
-        async with self._db.execute("SELECT id, name, description, owner_type, owner_name FROM shared_folders ORDER BY name") as cursor:
-            return [{"id": r[0], "name": r[1], "description": r[2], "owner_type": r[3], "owner_name": r[4]} for r in await cursor.fetchall()]
+        async def work():
+            cursor = await self._db.execute(
+                "INSERT INTO shared_folders (name, description, owner_type, owner_name, created_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (name, description, "user" if owner_id else "global", owner_id or "", time.time()))
+            folder_id = cursor.lastrowid
+            disk = name
+            while (self.storage_dir / disk).exists() or await self._rows("disk_dir = ?", (disk,)):
+                disk = f"share~{folder_id}~{secrets.token_hex(3)}"
+            await self._db.execute(
+                "UPDATE shared_folders SET disk_dir = ? WHERE id = ?", (disk, folder_id))
+            if owner_id:
+                await self.put_member(folder_id, "person", owner_id, "change", owner=True)
+            for agent_id in agents or []:
+                await self.put_member(folder_id, "agent", agent_id, "change")
+            (self.storage_dir / disk).mkdir()
+            return folder_id
 
-    async def _one_folder(self, where: str, value) -> dict | None:
-        async with self._db.execute(
-            f"SELECT id, name, description, owner_type, owner_name FROM shared_folders WHERE {where} = ?",
-            (value,)) as cursor:
-            r = await cursor.fetchone()
-        return None if r is None else {
-            "id": r[0], "name": r[1], "description": r[2], "owner_type": r[3], "owner_name": r[4]}
+        try:
+            return await self._immediate_write(work, what="shared folder create")
+        except sqlite3.IntegrityError as exc:
+            raise FolderNameTaken(name) from exc
 
-    async def get_folder(self, folder_id: int) -> dict | None:
-        return await self._one_folder("id", folder_id)
+    async def rename(self, folder_id: int, name: str | None = None,
+                     description: str | None = None) -> None:
+        """Change the name or description. Members, id and files stay."""
+        name = None if name is None else self._new_name(name)
 
-    async def get_folder_by_name(self, name: str) -> dict | None:
-        return await self._one_folder("name", name)
+        async def work():
+            await self._db.execute(
+                "UPDATE shared_folders SET name = COALESCE(?, name), "
+                "description = COALESCE(?, description) WHERE id = ?",
+                (name, description, folder_id))
 
-    async def access_by_folder(self) -> dict[int, dict[str, str]]:
-        """``{folder id: {agent name: permission}}`` for every grant."""
-        out: dict[int, dict[str, str]] = {}
-        async with self._db.execute("SELECT folder_id, agent_name, permission FROM folder_access") as cursor:
-            for folder_id, agent, permission in await cursor.fetchall():
-                out.setdefault(folder_id, {})[agent] = permission
-        return out
+        try:
+            await self._immediate_write(work, what="shared folder rename")
+        except sqlite3.IntegrityError as exc:
+            raise FolderNameTaken(name) from exc
 
-    async def set_owner(self, folder_id: int, user_id: str) -> None:
-        await self._db.execute(
-            "UPDATE shared_folders SET owner_type = 'user', owner_name = ? WHERE id = ?",
-            (user_id, folder_id))
-        await self._db.commit()
+    def _trash_dir(self) -> Path:
+        return get_trash_dir(self.storage_dir.parent, _TRASH_SCOPE)
 
     async def delete_folder(self, folder_id: int) -> bool:
-        async with self._db.execute("SELECT name FROM shared_folders WHERE id = ?", (folder_id,)) as cursor:
-            row = await cursor.fetchone()
-        if not row:
+        """Move a folder to the bin with its files, members and name."""
+        folder = await self.get(folder_id)
+        if folder is None or folder["binned_at"] is not None:
             return False
-        # Re-sanitize the stored name before an rmtree: defends any legacy row
-        # that predates the create-time guard.
-        folder_path = self.storage_dir / self._safe_label(row[0])
-        if folder_path.exists():
-            shutil.rmtree(folder_path)
-        await self._db.execute("DELETE FROM shared_folders WHERE id = ?", (folder_id,))
-        await self._db.commit()
+
+        async def work():
+            # the name is free for others while the folder is in the bin
+            await self._db.execute(
+                "UPDATE shared_folders SET binned_name = name, name = '/bin/' || id, "
+                "binned_at = ? WHERE id = ? AND binned_at IS NULL", (time.time(), folder_id))
+
+        await self._immediate_write(work, what="shared folder bin")
+        if self.folder_path(folder).exists():
+            move_to_trash(self._trash_dir(), self.folder_path(folder), folder["disk_dir"])
         return True
 
-    def list_files(self, folder_name: str) -> list[dict]:
-        folder_path = self.storage_dir / self._safe_label(folder_name)
-        if not folder_path.exists():
-            return []
-        files = []
-        for f in sorted(folder_path.iterdir()):
-            if f.is_file():
-                files.append({
-                    "name": f.name,
-                    "size_mb": round(f.stat().st_size / (1024 * 1024), 4),
-                    "modified": f.stat().st_mtime,
-                })
-        return files
+    async def restore(self, folder_id: int) -> str | None:
+        """Bring a folder back from the bin; returns the name it has now."""
+        folder = await self.get(folder_id)
+        if folder is None or folder["binned_at"] is None:
+            return None
+        if not self.folder_path(folder).exists():
+            trash = self._trash_dir()
+            for item in list_trash_items(trash):
+                if item.get("original_path") == folder["disk_dir"]:
+                    restore_trash_item(trash, self.storage_dir, item["id"])
+                    break
+            else:
+                self.folder_path(folder).mkdir()
 
-    async def grant_access(self, folder_id: int, agent_name: str, permission: str = "readwrite"):
-        await self._db.execute(
-            "INSERT OR REPLACE INTO folder_access (folder_id, agent_name, permission) VALUES (?, ?, ?)",
-            (folder_id, agent_name, permission))
-        await self._db.commit()
+        async def work():
+            current = await self.get(folder_id)
+            if current["binned_at"] is None:  # restored while we were on our way
+                return current["name"]
+            name, number = folder["binned_name"], 1
+            while await self._rows("name = ?", (name,)):
+                number += 1
+                name = f"{folder['binned_name']}-{number}"
+            await self._db.execute(
+                "UPDATE shared_folders SET name = ?, binned_name = NULL, binned_at = NULL "
+                "WHERE id = ?", (name, folder_id))
+            return name
 
-    async def revoke_access(self, folder_id: int, agent_name: str):
-        await self._db.execute(
-            "DELETE FROM folder_access WHERE folder_id = ? AND agent_name = ?",
-            (folder_id, agent_name))
-        await self._db.commit()
+        return await self._immediate_write(work, what="shared folder restore")
