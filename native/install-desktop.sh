@@ -161,7 +161,7 @@ done
 # (and LayerShellQt, and the foundation library libtaosqt) by absolute build paths; here every such library is
 # copied under the system tree and every installed binary gets a RUNPATH relative to itself:
 #   /opt/taos/qt/{lib,plugins,qml}   Qt, LayerShellQt, icu and the plugins and QML modules the shell and apps load
-#   /opt/taos/apps/lib               libtaosqt (and libzim, libxapian through --apps-lib)
+#   /opt/taos/apps/lib               libtaosqt (and the libraries of --apps-lib: libzim, libyaml)
 # shell pieces: $ORIGIN/../../qt/lib; apps: $ORIGIN/../lib:$ORIGIN/../../qt/lib.
 shell_runpath='$ORIGIN/../../qt/lib'
 apps_runpath='$ORIGIN/../lib:$ORIGIN/../../qt/lib'

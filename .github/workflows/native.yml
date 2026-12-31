@@ -540,7 +540,7 @@ jobs:
           # its source goes into bundle/sources/ and is published with the bundle
           sh native/ci/bundle-distro-libs.sh --libs "$RUNNER_TEMP/apps-lib" \
             --licences "$stage/opt/taos/apps/licenses" --sources "$RUNNER_TEMP/bundle/sources" \
-            /usr/lib/x86_64-linux-gnu/libzim.so.8
+            /usr/lib/x86_64-linux-gnu/libzim.so.8 /usr/lib/x86_64-linux-gnu/libyaml-0.so.2
           sh native/install-desktop.sh --root "$stage" \
             --shell-build build-shell --kwin-qml-dir "$RUNNER_TEMP/kwin-qml" --kwin-effect-dir "$RUNNER_TEMP/kwin-effects" \
             --apps-lib "$RUNNER_TEMP/apps-lib" \

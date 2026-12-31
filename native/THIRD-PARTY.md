@@ -49,6 +49,9 @@ attached to every release that carries the bundle; `/opt/taos/apps/licenses` hol
 and `SOURCES.txt`, which names those archives. libxapian (GPL-2.0-or-later), libzstd and liblzma come from Debian's own
 packages: they are not carried and not linked in statically.
 
+It also carries libyaml (`libyaml-0.so.2`, MIT), which `taos-store-index` reads the Debian catalogue with, in the same
+folder and with its copyright file beside the others.
+
 ## Artwork, fonts, sounds, wallpapers
 
 * Icons: the SVG application icons under `apps/icons/` and `apps/settings/icons/` were drawn for taOS from
