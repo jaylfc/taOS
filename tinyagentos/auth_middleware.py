@@ -1548,12 +1548,12 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
                         # Desktop paths: the native agent only. Elsewhere a token we
                         # signed goes to the route (registry_jwt_candidate, route 403s).
-                        if is_desktop_path:
-                            return JSONResponse({"detail": "forbidden"}, status_code=403)
-                        elif _is_agent_render_path(request.method, path) and request.cookies.get("taos_session"):
+                        if _is_agent_render_path(request.method, path) and request.cookies.get("taos_session"):
                             pass  # preserve session fallback on shared /api/gpu-queue/jobs routes
                         elif is_forged_registry_token(request, presented):
                             return JSONResponse({"detail": "invalid or malformed registry token"}, status_code=401)
+                        elif is_desktop_path:
+                            return JSONResponse({"detail": "forbidden"}, status_code=403)
                         else:
                             request.state.user_id = None
                             request.state.is_admin = False

@@ -70,3 +70,12 @@ async def test_a_forged_token_opens_no_route(client, app, tmp_path):
     assert not bad, "\n".join(f"{v} {k}" for k, v in bad.items())
     await app.state.contacts_store.close()
     await app.state.agent_model_keys.close()
+
+
+@pytest.mark.asyncio
+async def test_a_forged_token_on_a_desktop_path_is_called_invalid(client, app):
+    """401 like everywhere else; 403 is for a token we signed that may not steer the desktop."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        for token in (_forged("mira"), "not-a-token"):
+            r = await c.post("/api/desktop/command", json={}, headers={"Authorization": f"Bearer {token}"})
+            assert r.status_code == 401, (token[:12], r.status_code, r.text)

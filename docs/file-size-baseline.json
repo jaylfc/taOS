@@ -132,7 +132,7 @@
   "tests/test_atomic_create.py": 510,
   "tests/test_auth.py": 1737,
   "tests/test_auth_broker.py": 648,
-  "tests/test_auth_middleware.py": 1785,
+  "tests/test_auth_middleware.py": 1784,
   "tests/test_auth_pin.py": 1106,
   "tests/test_auth_requests.py": 2701,
   "tests/test_backup_export.py": 695,
