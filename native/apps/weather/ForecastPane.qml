@@ -194,6 +194,7 @@ Flickable {
                 spacing: 8
                 Segmented {
                     objectName: "tempUnitSegment"
+                    pill: true
                     accessibleName: qsTr("Temperature unit")
                     currentId: pane.engine ? pane.engine.tempUnit : "C"
                     model: [
@@ -204,6 +205,7 @@ Flickable {
                 }
                 Segmented {
                     objectName: "windUnitSegment"
+                    pill: true
                     accessibleName: qsTr("Wind speed unit")
                     currentId: pane.engine ? pane.engine.windUnit : "kmh"
                     model: [

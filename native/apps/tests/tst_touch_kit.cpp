@@ -43,6 +43,7 @@ const App kApps[] = {
     {"store", "store/tests/tst_store_touch.cpp", ""},
     {"survival", "", "no walk written yet: it needs libzim and zlib to build"},
     {"taostask", "taostask/tests/tst_taostask_touch.cpp", ""},
+    {"weather", "weather/tests/tst_weather_touch.cpp", ""},
 };
 
 const char *kScene = "Item { anchors.fill: parent\n"
