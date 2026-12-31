@@ -219,8 +219,3 @@ async def upload_to_shared_folder(request: Request, ref: str, path: str = "",
     except OSError:  # a link or a file where a directory was asked for
         return not_found()
     return {"status": "uploaded", "name": name, "size": size}
-
-
-from tinyagentos.routes.shared_folder_members import router as _members_router  # noqa: E402
-
-router.include_router(_members_router)
