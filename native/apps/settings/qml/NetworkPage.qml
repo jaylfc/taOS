@@ -11,6 +11,7 @@ PageFrame {
     readonly property var bt: Settings.bluetooth
     // Scanning and pairing run only while this page is on screen.
     readonly property bool shown: visible && Window.window && Window.window.visible
+    question: request.visible ? request : null
     onShownChanged: Settings.setNetworkActive(shown)
     Component.onCompleted: Settings.setNetworkActive(shown)
     Component.onDestruction: Settings.setNetworkActive(false)
