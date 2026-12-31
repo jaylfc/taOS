@@ -21,8 +21,8 @@ Library group Installed, Updates. Cards install through `POST /api/store/install
 Consent steps in the web app: the **licence gate** (HTTP 412 `needs_license_acceptance`, `SI:1035,1046`, dialog
 `LicenseAcceptDialog.tsx`) and, for userspace apps, **permission consent** (`PermissionConsent.tsx`,
 `POST /api/userspace-apps/{id}/permissions`, `U:374`). The web Store has **no Docker consent step** and no
-"web app" kind. The native sections follow the task brief (Discover, Apps, Web apps, Models, Themes, Plugins,
-Installed, Updates); Agents, Services, Dev Tools and MCP map into Apps (by category chip) and Plugins.
+"web app" kind. The native sections follow the task brief (Discover, Apps with the web apps in it, Agents, Models, Tool servers, Themes, Plugins,
+Installed, Updates); Services and Dev Tools map into Apps (by category chip).
 
 ## Catalogue, search, detail
 
@@ -79,8 +79,8 @@ Installed, Updates); Agents, Services, Dev Tools and MCP map into Apps (by categ
 | Feature | Where | Status |
 |---|---|---|
 | Built-in web app catalogue (YouTube, YouTube Music, WhatsApp Web, Telegram Web, Discord, X, GitHub, Google Maps) | `native/apps/store/catalog/webapps.json`, merged with the controller's entries; a controller entry of type `webapp` with the same id wins | first cut |
-| Add from the catalogue, "Add any website" dialog (live address check, optional name, icon) | Store > Web apps, `taos-webapp add` | first cut |
-| Your web apps: Open, Rename, Clone (keeps the sign-in), Clear data, Remove, storage used, last used | Store > Web apps and Settings > Apps | first cut |
+| Add from the catalogue, "Add any website" dialog (live address check, optional name, icon) | Store > Apps, `taos-webapp add` | first cut |
+| Your web apps: Open, Rename, Clone (keeps the sign-in), Clear data, Remove, storage used, last used | Store > Apps and Settings > Apps | first cut |
 | Native WebEngine window backend | interface `BrowserBackend` only | later |
 | Controller-side catalogue entries | see "Proposed server change" | proposal |
 

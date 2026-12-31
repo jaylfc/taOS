@@ -9,7 +9,7 @@ Column {
     id: root
     property var app
     property var engine
-    readonly property bool inCatalogue: app.section !== "webapps" && app.section !== "themes"
+    readonly property bool inCatalogue: app.section !== "themes"
 
     StatusBanner {
         objectName: "statusLine"

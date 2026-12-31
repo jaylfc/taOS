@@ -18,10 +18,12 @@ Item {
     property int step: 48
     property int limit: step
     signal openDetail(string id)
+    signal addWebsite()
     readonly property var chips: visible && engine.revision >= 0 ? engine.chips(section) : []
     readonly property var rows: visible && engine.revision >= 0 ? engine.list(section, query, chip) : []
     readonly property bool phone: width < Look.storeHeroSplit
     readonly property real gutter: phone ? Look.storeGutterPhone : Look.storeGutter
+    readonly property bool appsPage: section === "apps"
     onSectionChanged: { chip = "all"; limit = step }
     onChipChanged: limit = step
     onQueryChanged: limit = step
@@ -53,6 +55,17 @@ Item {
                         color: Look.textSecondary; font.pixelSize: Look.body; font.features: { "tnum": 1 }
                         Layout.alignment: Qt.AlignBottom; Layout.bottomMargin: 3
                     }
+                    Item { Layout.fillWidth: true }
+                    TaosButton {
+                        visible: page.appsPage
+                        objectName: "addWebsiteButton"
+                        text: qsTr("Add website")
+                        glyph: "plus"
+                        variant: "primary"
+                        accessibleName: qsTr("Add any website as a web app")
+                        Layout.alignment: Qt.AlignBottom
+                        onClicked: page.addWebsite()
+                    }
                 }
                 TaosText {
                     visible: page.blurb !== ""
@@ -62,7 +75,7 @@ Item {
                 Flow {
                     Layout.fillWidth: true; Layout.topMargin: Look.space1
                     spacing: Look.space2
-                    visible: page.chips.length > 2
+                    visible: page.chips.length > 1
                     Repeater {
                         model: chipsStable.value
                         delegate: Pill {
@@ -75,11 +88,14 @@ Item {
                 }
             }
 
+            NoBrowserBanner { web: page.engine.webapps; Layout.fillWidth: true; visible: page.appsPage && web && !web.browserAvailable }
+            WebAppInstances { visible: page.appsPage && mine.length > 0; engine: page.engine; query: page.query; Layout.fillWidth: true }
+
             CompactGrid {
                 visible: page.rows.length > 0
                 objectName: "list-" + page.section
                 Layout.fillWidth: true; Layout.preferredHeight: visible ? implicitHeight : 0
-                engine: page.engine; items: visible ? page.rows : []; maxItems: page.limit; tag: "row"
+                engine: page.engine; showSource: page.appsPage || page.section === "search"; items: visible ? page.rows : []; maxItems: page.limit; tag: "row"
                 onOpenDetail: (id) => page.openDetail(id)
             }
             PillButton {

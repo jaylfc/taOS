@@ -188,7 +188,7 @@ private Q_SLOTS:
         QCOMPARE(c.entry(u"mus"_s)[u"licenseClass"_s].toString(), u"non-commercial"_s);
         QCOMPARE(c.entry(u"oc"_s)[u"kind"_s].toString(), u"agent"_s);
         QCOMPARE(c.entry(u"p"_s)[u"section"_s].toString(), u"plugins"_s);
-        QCOMPARE(c.entry(u"m"_s)[u"section"_s].toString(), u"plugins"_s);
+        QCOMPARE(c.entry(u"m"_s)[u"section"_s].toString(), u"mcp"_s);
         QVERIFY(c.entry(u"upd"_s)[u"updateAvailable"_s].toBool());
         QVERIFY(!c.entry(u"gone"_s)[u"updateAvailable"_s].toBool());                 // an update only counts for what is installed
         QCOMPARE(ids(c.section(u"updates"_s)), (QStringList{u"Upd"_s.toLower()}));
@@ -484,9 +484,9 @@ private Q_SLOTS:
         }));
         QVERIFY(m_e->isAdmin());
         QVERIFY(ids(m_e->list(u"apps"_s)).contains(u"searxng"_s));
-        QVERIFY(ids(m_e->list(u"apps"_s)).contains(u"openclaw"_s));       // agent frameworks live in Apps
+        QVERIFY(ids(m_e->list(u"agents"_s)).contains(u"openclaw"_s));      // agent frameworks have their own section
         QVERIFY(ids(m_e->list(u"plugins"_s)).contains(u"web-search"_s));
-        QVERIFY(ids(m_e->list(u"plugins"_s)).contains(u"mcp-memory"_s));
+        QVERIFY(ids(m_e->list(u"mcp"_s)).contains(u"mcp-memory"_s));          // tool servers have their own section
         QCOMPARE(ids(m_e->list(u"models"_s)), (QStringList{u"flux-dev-gguf"_s, u"gemma-3-1b"_s, u"qwen3-8b"_s}));
         QCOMPARE(m_e->app(u"gemma-3-1b"_s)[u"fit"_s].toString(), u"green"_s);
         QCOMPARE(m_e->app(u"qwen3-8b"_s)[u"fit"_s].toString(), u"yellow"_s);
@@ -519,9 +519,9 @@ private Q_SLOTS:
         QVERIFY(waitFor([this] { return m_e->errorKind() == u"forbidden"_s; }));
         QVERIFY(!m_e->loaded());
         QVERIFY(!m_e->errorText().isEmpty());
-        QVERIFY(ids(m_e->list(u"webapps"_s)).contains(u"youtube"_s));
+        QVERIFY(ids(m_e->list(u"apps"_s)).contains(u"youtube"_s));
         QVERIFY(m_e->count(u"themes"_s) >= 1);  // the taOS theme; the colour sets are palettes in Settings
-        QVERIFY(m_e->list(u"apps"_s).isEmpty());
+        QVERIFY(!ids(m_e->list(u"apps"_s)).contains(u"searxng"_s));   // server catalogue did not load
     }
 
     // ---- install state machine ---------------------------------------------------------------------------
@@ -978,6 +978,38 @@ private Q_SLOTS:
         QCOMPARE(ids(c.section(u"mcp"_s)), (QStringList{u"mcp-memory"_s}));
         QCOMPARE(c.count(u"agents"_s), 1);
         QCOMPARE(c.chips(u"agents"_s).first().toMap()[u"count"_s].toInt(), 1);
+    }
+
+    void every_category_of_an_app_has_its_chip()
+    {
+        // the words the controller's catalogue, the desktop programs and the web apps really use
+        const QList<QPair<QString, QString>> cases = {
+            {u"voice"_s, u"sound-and-video"_s}, {u"music"_s, u"sound-and-video"_s}, {u"asr-runtime"_s, u"sound-and-video"_s},
+            {u"tts-runtime"_s, u"sound-and-video"_s}, {u"AudioVideo"_s, u"sound-and-video"_s}, {u"media"_s, u"sound-and-video"_s},
+            {u"image-gen"_s, u"graphics"_s}, {u"video-gen"_s, u"graphics"_s}, {u"image-runtime"_s, u"graphics"_s}, {u"Graphics"_s, u"graphics"_s},
+            {u"productivity"_s, u"office"_s}, {u"home"_s, u"home"_s}, {u"infrastructure"_s, u"internet"_s}, {u"ai-app"_s, u"internet"_s},
+            {u"Network"_s, u"internet"_s}, {u"WebBrowser"_s, u"internet"_s}, {u"communication"_s, u"internet"_s}, {u"maps"_s, u"internet"_s},
+            {u"dev-tool"_s, u"tools"_s}, {u"monitoring"_s, u"tools"_s}, {u"automation"_s, u"tools"_s}, {u"vector-db"_s, u"tools"_s},
+            {u"IDE"_s, u"tools"_s}, {u"utilities"_s, u"tools"_s}, {u"webui"_s, u"tools"_s}, {u"mystery"_s, u"tools"_s}, {QString(), u"tools"_s}};
+        for (const auto &[category, chip] : cases) {
+            Catalog c;
+            c.setServer(QJsonArray{server(u"one"_s, u"service"_s, {{u"category"_s, category}})});
+            const QVariantList chips = c.chips(u"apps"_s);
+            QCOMPARE(chips.size(), 2);   // All and the one that is not empty
+            QCOMPARE(chips.first().toMap()[u"id"_s].toString(), u"all"_s);
+            QVERIFY2(chips.last().toMap()[u"id"_s].toString() == chip, qPrintable(category + u" -> "_s + chips.last().toMap()[u"id"_s].toString()));
+            QCOMPARE(ids(c.section(u"apps"_s, {}, chip)), QStringList{u"one"_s});
+        }
+    }
+
+    void studios_come_with_the_first_studio()
+    {
+        Catalog c;
+        c.setServer(QJsonArray{server(u"known"_s, u"service"_s)});
+        QCOMPARE(c.count(u"studios"_s), 0);
+        c.setServer(QJsonArray{server(u"mystudio"_s, u"studio"_s)});
+        QCOMPARE(ids(c.section(u"studios"_s)), QStringList{u"mystudio"_s});
+        QVERIFY(c.section(u"apps"_s).isEmpty());
     }
 
     void the_saved_catalogue_loads_from_a_folder_and_the_sidebar_hides_empty_sections()

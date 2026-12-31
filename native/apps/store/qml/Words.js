@@ -7,3 +7,11 @@ function line(e) {
     if (!e) return ""
     return String(e.summary || e.tagline || e.description || "").replace(/\s*\n\s*/g, " ").trim()
 }
+
+// Where an app of the list comes from, for the small line below; empty when nothing is known.
+function source(e, webApp, controller) {
+    if (!e) return ""
+    if (e.kind === "webapp") return webApp
+    if (e.kind === "containerapp") return String(e.sourceVersion).toLowerCase() === "debian" ? "Debian" : String(e.publisher || "").trim()
+    return e.kind === "app" || e.kind === "agent" ? controller : ""
+}

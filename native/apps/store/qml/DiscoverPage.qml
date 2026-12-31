@@ -65,7 +65,7 @@ Item {
                 Layout.alignment: Qt.AlignHCenter; Layout.topMargin: 80
                 glyph: "inbox"
                 title: qsTr("Nothing to show yet")
-                detail: qsTr("The catalogue is empty. Add a website from Web apps, or connect this device to a controller and try again.")
+                detail: qsTr("The catalogue is empty. Add a website from Apps, or connect this device to a controller and try again.")
             }
 
             DiscoverHero {

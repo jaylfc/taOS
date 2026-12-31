@@ -8,6 +8,7 @@ Item {
     id: root
     property var engine
     property var items: []
+    property bool showSource: false   // a small line says where each app comes from
     property int maxItems: 1000
     property string tag: "row"
     signal openDetail(string id)
@@ -41,6 +42,7 @@ Item {
                 height: implicitHeight
                 objectName: root.tag + "-" + modelData.id
                 engine: root.engine
+                showSource: root.showSource
                 entry: modelData
                 ruled: index >= root.columns
                 onOpen: root.openDetail(modelData.id)

@@ -79,7 +79,7 @@ Item {
                     function go() {
                         if (modelData.isHeader) return
                         if (modelData.source === "catalog") page.openDetail(modelData.id)
-                        else if (modelData.source === "webapp") page.gotoSection("webapps")
+                        else if (modelData.source === "webapp") page.gotoSection("apps")
                         else page.gotoSection("themes")
                     }
                     onClicked: go()
