@@ -202,6 +202,15 @@ class Farm:
             await asyncio.sleep(0.02)
         raise AssertionError(f"{name} never got to {states}: {row}")
 
+    async def until_installed(self) -> None:
+        """The controller has the new version on disk. The row says "updating" before the install begins."""
+        await self.until("controller", "updating")
+        for _ in range(250):
+            if self.applied:    # _apply runs in one go: seen from here it is finished
+                return
+            await asyncio.sleep(0.02)
+        raise AssertionError("the controller was never told to install")
+
     async def until_plan(self, *states: str) -> dict:
         plan = None
         for _ in range(250):

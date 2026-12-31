@@ -183,6 +183,11 @@ async def test_a_failure_tells_the_person_and_the_answer_retires_it(farm_factory
             rows = rows if isinstance(rows, list) else rows.get("notifications", rows.get("items", []))
             return [r for r in rows if r.get("source") == "updates.plan"]
 
+        for _ in range(100):    # the row says "failed" a moment before the notice is written
+            if await notices():
+                break
+            await asyncio.sleep(0.02)
+        await farm.quiet()
         assert len(await notices()) == 1
         await farm.client.post("/api/updates/plan/stop", json={})
         assert await notices() == []
@@ -225,7 +230,7 @@ async def test_the_target_stays_what_it_was_at_the_start(farm_factory, repo):
     async with farm_factory() as farm:
         one = await farm.worker("one")
         await farm.press()
-        await farm.until("controller", "updating")
+        await farm.until_installed()
         repo.commit("released meanwhile")
         await farm.restart()
         assert (await one.order())["commit"] == repo.target
@@ -236,7 +241,7 @@ async def test_a_plan_from_a_restored_backup_does_not_go_on(farm_factory, repo, 
     async with farm_factory() as farm:
         one = await farm.worker("one")
         await farm.press()
-        await farm.until("controller", "updating")
+        await farm.until_installed()
         await farm.stop()
         import sqlite3
 
