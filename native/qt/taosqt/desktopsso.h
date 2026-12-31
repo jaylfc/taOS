@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
 #include <QByteArray>
+#include <QFileSystemWatcher>
 #include <QObject>
 #include <QString>
 #include <QTimer>
@@ -35,6 +36,9 @@ public:
     /// `taos-session acquire` (an ssh login, say) is "cli", so one never revokes the other.
     /// One request now. Emits finished().
     void acquire();
+    /// Wait mode (a phone): a missing socket or an unpaired node is asked again, with growing pauses and at
+    /// once when the socket appears. Set before run().
+    void setWait(bool wait) { m_wait = wait; }
     /// Acquire, then keep the session current until stop().
     void run();
     /// Stop renewing. Does not sign out: that is `taos-session logout`.
@@ -46,6 +50,9 @@ Q_SIGNALS:
 
 private:
     void tick();
+    void waitAgain();
+    void stopWaiting();
+    void watchSocket();
     QByteArray request(const QByteArray &line, bool *reached);
 
     QString m_socket;
@@ -54,6 +61,11 @@ private:
     QByteArray m_ours;
     QString m_kind;
     QTimer m_timer;
+    bool m_wait = false;
+    bool m_asking = false;
+    int m_pause = 0;              // which of the growing pauses comes next
+    QTimer m_retry;               // runs only while it waits
+    QFileSystemWatcher m_watcher; // the socket's folder, or its parent while there is no such folder
     int m_renewMs = 0;
     qint64 m_dueAt = 0;
 };

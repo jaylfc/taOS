@@ -286,10 +286,26 @@ launcher_is_the_home_screen() {
       case " $TAOS_SHELL_COMPONENTS " in *" taos-launcher "*) ;; *) echo "no launcher: $TAOS_SHELL_COMPONENTS"; exit 1 ;; esac
       [ "$TAOS_SHELL_ARGS_TAOS_LAUNCHER" = --home ] || { echo "launcher args: $TAOS_SHELL_ARGS_TAOS_LAUNCHER"; exit 1; } )
 }
-# A phone has a program called taos-session too: its keyboard and theme tool. The real supervisor must not start it.
-keyboard_tool_is_not_started_as_the_sign_in() {
+# The phone's shared sign-in client may sit in the same folder as taos-shell-session, with an older program of the
+# same name first on PATH. The real supervisor must start the one in the folder, with `sso --wait`, and never the other.
+phone_starts_the_shared_sign_in_from_its_own_folder() {
     setup
-    stub "$D/bin/taos-session" 'exit 2'
+    mkdir -p "$D/script"
+    cp "$KWIN_DIR/../shell/taos-shell-session" "$D/script/taos-shell-session"
+    chmod 755 "$D/script/taos-shell-session"
+    stub "$D/script/taos-session" 'echo "RIGHT taos-session $*" >>"'$D'/events.log"'
+    rm "$D/guard-up"   # the stub's systemctl says "active" to every question, also to "does another service sign in?"
+    stub "$D/bin/taos-session" 'echo "WRONG taos-session $*" >>"'$D'/events.log"'
+    PATH="$D/bin:$PATH" XDG_RUNTIME_DIR="$D/run" TAOS_SHELL_ENV_FILE="$KWIN_DIR/profiles/mobile/shell.env" \
+        "$D/script/taos-shell-session" start >"$D/out.log" 2>&1
+    wait_for '^RIGHT taos-session sso --wait' || return 1
+    ! grep -q '^WRONG' "$D/events.log" || { echo "the wrong client was started"; show; return 1; }
+    PATH="$D/bin:$PATH" XDG_RUNTIME_DIR="$D/run" "$D/script/taos-shell-session" stop >/dev/null 2>&1
+    clean
+}
+# With no client anywhere, the session starts as before (no sign-in component).
+phone_with_no_session_client_starts_as_before() {
+    setup
     PATH="$D/bin:$PATH" XDG_RUNTIME_DIR="$D/run" TAOS_SHELL_ENV_FILE="$KWIN_DIR/profiles/mobile/shell.env" \
         sh "$KWIN_DIR/../shell/taos-shell-session" status >"$D/out.log" 2>&1
     grep -q taos-launcher "$D/out.log" || { echo "no component list"; show; return 1; }
@@ -440,7 +456,7 @@ services_know_the_app_folders() {
     old_watcher_told_to_stop_leaves_the_second_shell_alone asked_stop_is_a_clean_end hangup_brings_the_previous_shell_back \
     hangup_before_kwin_brings_the_previous_shell_back stop_with_a_hangup_is_a_clean_end \
     phone_end_nobody_asked_for_is_a_failure phone_keeps_kwins_own_error_code unknown_profile_is_refused \
-    launcher_is_the_home_screen keyboard_tool_is_not_started_as_the_sign_in lock_settings_cannot_be_overridden home_button_puts_the_apps_away_then_resets_home logout_brings_the_previous_shell_back \
+    launcher_is_the_home_screen phone_starts_the_shared_sign_in_from_its_own_folder phone_with_no_session_client_starts_as_before lock_settings_cannot_be_overridden home_button_puts_the_apps_away_then_resets_home logout_brings_the_previous_shell_back \
     desktop_is_unchanged desktop_end_with_status_0_stays_0 shell_is_told_the_profile \
     mobile_locks_internal_panel_rotation mobile_locks_panel_rotation_by_name_when_type_is_string desktop_does_not_touch_rotation hanging_kscreen_doctor_does_not_hold_mobile_session \
     apps_from_flathub_have_their_icons services_know_the_app_folders

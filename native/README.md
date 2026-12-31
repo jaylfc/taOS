@@ -670,7 +670,9 @@ service (`tinyagentos/worker/node_signin.py`), and its answer names the hub the 
 keeps asking every 30 s so the person is signed in by itself once the owner approves. A final refusal
 (`approval_denied`, `approver_mismatch`, or `not_opted_in` when the person turned sign-in from this machine
 off) and an unpaired node (`unpaired`) are like no socket: nothing is stored, nothing says "waiting", the
-service exits and the sign-in form is the way in. Code: `qt/taosqt/desktopsso.*`, `qt/taosqt/desktopsession.*`; tests:
+service exits and the sign-in form is the way in. A phone runs `taos-session sso --wait` (mobile profile): there no
+socket and an unpaired node do not end the service, it asks again after 2, 5, 10, 30 and then every 60 s
+(`TAOS_SSO_RETRY_MS` sets the longest pause) and at once when the socket appears. Code: `qt/taosqt/desktopsso.*`, `qt/taosqt/desktopsession.*`; tests:
 `qt/tests/tst_sessioncli.cpp` with `testing/fake_sso.py` (modes `node`, `pending`, `unpaired`, `denied`).
 
 ## Installing an update on a running desktop (order, and what to do if the screen goes black)

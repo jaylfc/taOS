@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "taosqt/desktopsso.h"
 
+#include <iterator>
+
 #include <QDateTime>
 #include <QEventLoop>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalSocket>
@@ -23,6 +26,18 @@ DesktopSso::DesktopSso(const QString &socketPath, const QUrl &baseUrl, DesktopSe
 {
     m_timer.setInterval(5000);
     connect(&m_timer, &QTimer::timeout, this, &DesktopSso::tick);
+    m_retry.setSingleShot(true);
+    connect(&m_retry, &QTimer::timeout, this, &DesktopSso::acquire);
+    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] {
+        if (!m_retry.isActive())
+            return; // signed in, or asking right now
+        watchSocket();
+        if (!QFile::exists(m_socket))
+            return;
+        m_pause = 0; // the service may need a moment after its socket is there: short pauses again
+        m_retry.stop();
+        acquire();
+    });
 }
 
 // One line out, one line back. A nested event loop keeps the caller's own servers (tests) alive.
@@ -55,9 +70,15 @@ QByteArray DesktopSso::request(const QByteArray &line, bool *reached)
 
 void DesktopSso::acquire()
 {
+    if (m_asking)
+        return; // the request runs its own event loop, so a timer can come in here
+    m_asking = true;
     connect(this, &DesktopSso::finished, this, [this](Result r) {
         if (r == Unlinked || r == Unpaired || r == Refused) m_dueAt = QDateTime::currentMSecsSinceEpoch() + 600000;
         else if (r != Issued) m_dueAt = QDateTime::currentMSecsSinceEpoch() + 30000;
+        m_asking = false;
+        if (m_wait)
+            r == NoSocket || r == Unpaired ? waitAgain() : stopWaiting();
     }, Qt::SingleShotConnection);
     if (m_store->signedOut()) {
         Q_EMIT finished(SignedOut);
@@ -137,11 +158,45 @@ void DesktopSso::run()
     acquire();
 }
 
+void DesktopSso::waitAgain()
+{
+    // TAOS_SSO_RETRY_MS is the longest pause (one minute); the first ones are shorter: 2, 5, 10 and 30 s.
+    static constexpr int parts[] = {30, 12, 6, 2, 1};
+    bool ok = false;
+    const int set = qEnvironmentVariableIntValue("TAOS_SSO_RETRY_MS", &ok);
+    const int longest = ok && set > 0 ? set : 60000;
+    m_timer.stop(); // it wakes every 5 s: not while there is nobody to ask
+    m_retry.start(longest / parts[m_pause]);
+    m_pause = qMin(m_pause + 1, int(std::size(parts)) - 1);
+    watchSocket();
+}
+
+void DesktopSso::stopWaiting()
+{
+    m_pause = 0;
+    m_retry.stop();
+    if (!m_timer.isActive())
+        m_timer.start();
+}
+
+void DesktopSso::watchSocket()
+{
+    const QString folder = QFileInfo(m_socket).absolutePath();
+    const QString want = QFileInfo::exists(folder) ? folder : QFileInfo(folder).absolutePath();
+    const QStringList now = m_watcher.directories();
+    if (now == QStringList{want})
+        return;
+    if (!now.isEmpty())
+        m_watcher.removePaths(now);
+    m_watcher.addPath(want);
+}
+
 void DesktopSso::stop()
 {
     // Stopping the service is not a sign-out: restarting the shell pieces must not sign anyone out. Logging out
     // (`taos-session logout`, the launcher's Log out) revokes at the controller and removes the file.
     m_timer.stop();
+    m_retry.stop();
 }
 
 } // namespace Taos
