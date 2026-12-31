@@ -12,9 +12,6 @@ from pathlib import Path
 
 from .config import Config, UpdateError
 
-REPOSITORY = "jaylfc/taOS"
-REF = "refs/heads/native"
-IDENTITY = f"https://github.com/{REPOSITORY}/.github/workflows/native.yml@{REF}"
 ISSUER = "https://token.actions.githubusercontent.com"
 PREDICATE = "https://slsa.dev/provenance/v1"
 
@@ -25,9 +22,9 @@ class Unverified(UpdateError):
 
 def command(cfg: Config, bundle: Path, subject: Path) -> list:
     return [cfg.cosign, "verify-blob-attestation", "--new-bundle-format", "--bundle", str(bundle),
-            "--trusted-root", str(cfg.trusted_root), "--certificate-identity", IDENTITY,
-            "--certificate-oidc-issuer", ISSUER, "--certificate-github-workflow-repository", REPOSITORY,
-            "--certificate-github-workflow-ref", REF, "--certificate-github-workflow-trigger", "push",
+            "--trusted-root", str(cfg.trusted_root), "--certificate-identity", cfg.origin.identity,
+            "--certificate-oidc-issuer", ISSUER, "--certificate-github-workflow-repository", cfg.origin.repository,
+            "--certificate-github-workflow-ref", cfg.origin.ref, "--certificate-github-workflow-trigger", cfg.origin.trigger,
             "--type", "slsaprovenance1", str(subject)]
 
 

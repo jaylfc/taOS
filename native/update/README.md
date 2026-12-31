@@ -11,6 +11,10 @@ Only a build our CI attested: `update-manifest.json` with a GitHub build attesta
 `verify.py` itself because cosign 2.5.0 does not enforce `--type`. A build number at or below the installed one
 is never offered or installed. There is no unsigned install.
 
+The expected origin (repository, ref, workflow, trigger, download address and tag prefix) is one frozen value in
+`config.py` (`Origin`, with the desktop as `DESKTOP`). `verify.py` reads it from the config, so a different origin
+needs a different `Origin` value, not a change to the checks.
+
 ## Modules
 
 | File | Job |
