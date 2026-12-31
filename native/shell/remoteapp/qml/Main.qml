@@ -78,10 +78,15 @@ Window {
             property bool open: false
             property bool awake: true
             property bool placed: false
+            property real wantX: 0
+            property real wantY: 0
+            // The part of the picture the keyboard leaves free.
+            readonly property real endX: win.turned ? Math.min(stage.width, stage.slide + win.height) : stage.width
+            readonly property real endY: win.turned ? stage.height : Math.min(stage.height, stage.slide + win.height)
             function wake() { awake = true; sleep.restart() }
             width: 52; height: 52
-            x: placed ? Math.max(8, Math.min(x, stage.width - width - 8)) : stage.width - width - 12
-            y: placed ? Math.max(8, Math.min(y, stage.height - height - 8)) : stage.height * 0.62
+            x: Math.max(8, Math.min(placed ? wantX : stage.width, endX - width - 12))
+            y: Math.max(8, Math.min(placed ? wantY : stage.height * 0.62, endY - height - 12))
             opacity: open || awake ? 0.95 : 0.35
             Behavior on opacity { NumberAnimation { duration: 250 } }
             Timer { id: sleep; interval: 3000; running: true; onTriggered: tools.awake = false }
@@ -96,11 +101,17 @@ Window {
             }
             MouseArea {
                 anchors.fill: parent
-                drag.target: tools; drag.threshold: 8
-                drag.minimumX: 8; drag.maximumX: stage.width - tools.width - 8
-                drag.minimumY: 8; drag.maximumY: stage.height - tools.height - 8
-                onPressed: { tools.x = tools.x; tools.y = tools.y; tools.wake() }
-                onClicked: { tools.open = !tools.open; tools.wake() }
+                property point from
+                property bool moving: false
+                onPressed: m => { from = Qt.point(m.x, m.y); moving = false; tools.wake() }
+                onPositionChanged: m => {
+                    const dx = m.x - from.x, dy = m.y - from.y
+                    if (!moving && Math.hypot(dx, dy) < 8) return
+                    if (!moving) { tools.wantX = tools.x; tools.wantY = tools.y; tools.placed = true; moving = true }
+                    tools.wantX = Math.max(8, Math.min(tools.x + dx, tools.endX - tools.width - 12))
+                    tools.wantY = Math.max(8, Math.min(tools.y + dy, tools.endY - tools.height - 12))
+                }
+                onReleased: { if (!moving) tools.open = !tools.open; tools.wake() }
             }
         }
 
@@ -110,7 +121,7 @@ Window {
             width: Math.min(stage.width - 16, flow.implicitWidth + 24, 372)
             height: flow.height + 24
             radius: 18; color: "#23262d"; border.color: "#5b606c"; border.width: 1
-            x: Math.max(8, Math.min(tools.x + tools.width - width, stage.width - width - 8))
+            x: Math.max(8, Math.min(tools.x + tools.width - width, tools.endX - width - 8))
             y: tools.y > height + 16 ? tools.y - height - 8 : tools.y + tools.height + 8
             MouseArea { anchors.fill: parent }
             Flow {
