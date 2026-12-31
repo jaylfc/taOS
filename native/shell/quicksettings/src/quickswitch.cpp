@@ -17,6 +17,7 @@ namespace {
 constexpr int kTimeoutMs = 5000;
 constexpr int kLookMs = 100;    // KWin takes a change over a moment later
 constexpr int kLooks = 20;
+constexpr int kTellAgain = 5;   // looks without the change after which the other program is told once more
 bool hasProgram(const QString &name) { return !QStandardPaths::findExecutable(name).isEmpty(); }
 } // namespace
 
@@ -82,7 +83,10 @@ void QuickSwitch::look(int triesLeft) {
     read([this, triesLeft](State state) {
         if (state == State(m_wanted)) finish(state, true);
         else if (triesLeft <= 1) finish(state, false);
-        else QTimer::singleShot(kLookMs, this, [this, triesLeft] { look(triesLeft - 1); });
+        else {
+            if ((triesLeft - 1) % kTellAgain == 0) tellAgain();
+            QTimer::singleShot(kLookMs, this, [this, triesLeft] { look(triesLeft - 1); });
+        }
     });
 }
 
@@ -125,6 +129,14 @@ void NightLight::write(bool on, const std::function<void(bool)> &done) {
     if (!on) { active(); return; }
     // on means warm now, not from sunset on
     put({u"Mode"_s, u"Constant"_s}, [active, done](bool ok, const QByteArray &) { if (ok) active(); else done(false); });
+}
+
+void NightLight::tellAgain() {
+    // {"NightColor": ["Active", "Mode"]}, each name as its bytes: what kwriteconfig6 --notify sends. Calling that again
+    // would send nothing, because the file already says so.
+    m_run(u"busctl"_s, {u"--user"_s, u"emit"_s, u"/kwinrc"_s, u"org.kde.kconfig.notify"_s, u"ConfigChanged"_s, u"a{saay}"_s,
+                        u"1"_s, u"NightColor"_s, u"2"_s, u"6"_s, u"65"_s, u"99"_s, u"116"_s, u"105"_s, u"118"_s, u"101"_s,
+                        u"4"_s, u"77"_s, u"111"_s, u"100"_s, u"101"_s}, [](bool, const QByteArray &) {});
 }
 
 QString AutoRotation::defaultFile() {

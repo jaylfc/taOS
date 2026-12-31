@@ -92,7 +92,7 @@ def tap_night_light(s, hand):
         want = not night_light(s, "enabled")
         hand.touch_down(150, BAR + 145)
         hand.touch_up()
-        end = time.monotonic() + 4
+        end = time.monotonic() + 10
         while night_light(s, "enabled") != want:
             if time.monotonic() > end:
                 raise RuntimeError("the tile did not switch the night light %s\n%s" % ("on" if want else "off", s.read("bar")[-800:]))
@@ -104,9 +104,11 @@ def tap_night_light(s, hand):
             time.sleep(0.008)
         time.sleep(0.2)
         hand.touch_up()
-        time.sleep(0.8)
-        if one(s, "taos-bar")[3] != BAR:
-            raise RuntimeError("a pull up did not close the full panel")
+        end = time.monotonic() + 8
+        while one(s, "taos-bar")[3] != BAR:
+            if time.monotonic() > end:
+                raise RuntimeError("a pull up did not close the full panel")
+            time.sleep(0.1)
 
 
 def main():

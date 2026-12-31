@@ -40,6 +40,7 @@ protected:
     QuickSwitch(Runner run, HasProgram has, const Words &words, QObject *parent);
     virtual void read(const std::function<void(State)> &done) = 0;
     virtual void write(bool on, const std::function<void(bool ok)> &done) = 0;
+    virtual void tellAgain() {}   // the change is written, but the other program does not show it yet
 
     Runner m_run;
     HasProgram m_has;
@@ -58,7 +59,8 @@ private:
 };
 
 // The night light of KWin. Its interface on the bus can only be read; it is switched in kwinrc, and KWin hears of that
-// through the notification `kwriteconfig6 --notify` sends (KWin's own `reconfigure` does not reach it).
+// through the notification `kwriteconfig6 --notify` sends (KWin's own `reconfigure` does not reach it). A busy KWin can
+// miss that one and would then never change, so it is sent again while the change does not show.
 class NightLight : public QuickSwitch {
     Q_OBJECT
 public:
@@ -66,6 +68,7 @@ public:
 protected:
     void read(const std::function<void(State)> &done) override;
     void write(bool on, const std::function<void(bool)> &done) override;
+    void tellAgain() override;
 };
 
 // Whether the phone's own screen turns by itself. Set with kscreen-doctor, which also ends well when it did not

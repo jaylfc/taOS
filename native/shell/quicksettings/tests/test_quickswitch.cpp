@@ -32,6 +32,30 @@ private slots:
         QVERIFY(!kwin.night && !n.on() && n.errorText().isEmpty());
         QCOMPARE(kwin.writes.size(), 3);   // on (two lines) and off once, not every tap
     }
+    void aNotificationKwinMissedIsSentAgain() {
+        kwin.missesOne = true;
+        NightLight n(kwin.runner(this), all);
+        n.refresh();
+        QTRY_VERIFY(n.available());
+        QSignalSpy said(&n, &QuickSwitch::announcement);
+        for (const bool on : {true, false}) {
+            n.set(on);
+            QTRY_COMPARE(said.count(), on ? 1 : 2);
+            QCOMPARE(kwin.night, on);
+            QCOMPARE(n.on(), on);
+            QVERIFY(n.errorText().isEmpty());
+        }
+        QCOMPARE(kwin.told, 2);
+    }
+    void aKwinThatHeardIsNotToldTwice() {
+        NightLight n(kwin.runner(this), all);
+        n.refresh();
+        QTRY_VERIFY(n.available());
+        n.set(true);
+        QTRY_VERIFY(kwin.night && n.on());
+        QTest::qWait(50);
+        QCOMPARE(kwin.told, 0);
+    }
     void aTapDuringALookIsNotLost() {
         AutoRotation r(kwin.file, kwin.runner(this), all);
         r.refresh();
