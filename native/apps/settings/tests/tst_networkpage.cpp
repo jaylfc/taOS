@@ -242,6 +242,98 @@ private Q_SLOTS:
             QVERIFY(sw->isEnabled());
         }
     }
+
+    // ---- the on-screen keyboard makes the window lower (1104 -> 788 on the phone) ------------------
+
+    void phone_widths()
+    {
+        QTest::addColumn<int>("width");
+        QTest::newRow("540") << 540;
+        QTest::newRow("393") << 393;
+    }
+    /// Fifteen networks in a phone window, the page scrolled as asked; the Flickable, or null.
+    QQuickItem *phonePage(int width, bool atEnd)
+    {
+        for (int i = 0; i < 14; ++i)
+            m_nm->emitSignal(WIFIDEV, WL, "AccessPointAdded", {opath(m_nm->addAp(u"Net %1"_s.arg(i), 60 + i, true))});
+        m_win->resize(width, 1104);
+        QQuickItem *fl = item([](QQuickItem *i) { return i->inherits("QQuickFlickable"); });
+        const auto range = [&] { return fl->property("contentHeight").toDouble() - fl->height(); };
+        if (!fl || !waitFor([&] { return item([](QQuickItem *i) { return i->property("ssid").toString() == u"Net 13"_s; }) != nullptr && range() > 0; }, 5000))
+            return nullptr;
+        QTest::qWait(200);
+        fl->setProperty("contentY", atEnd ? range() : 0.0);
+        return fl;
+    }
+    bool inWindow(QQuickItem *i) const
+    {
+        const double top = i->mapToScene(QPointF(0, 0)).y();
+        return top >= 0 && top + i->height() <= m_win->height();
+    }
+
+    void the_password_stays_above_the_keyboard_data() { phone_widths(); }
+    void the_password_stays_above_the_keyboard()
+    {
+        QFETCH(int, width);
+        QQuickItem *fl = phonePage(width, true);
+        QVERIFY(fl);
+        QQuickItem *f = ask(); // Neighbour: the weakest, so the last one of the list
+        QVERIFY(f);
+        fl->setProperty("contentY", fl->property("contentHeight").toDouble() - fl->height());
+        f->forceActiveFocus();
+        QTest::qWait(100);
+        QVERIFY2(inWindow(f), "not even without the keyboard");
+        QVERIFY2(f->mapToScene(QPointF(0, f->height())).y() > 788, "the keyboard would not cover it: this proves nothing");
+        m_win->resize(width, 788);
+        QTRY_VERIFY2(inWindow(f), qPrintable(QString::number(f->mapToScene(QPointF(0, 0)).y())));
+        QVERIFY(f->hasActiveFocus());
+        m_win->resize(width, 1104);
+        QTest::qWait(200);
+        const double y = fl->property("contentY").toDouble();
+        QVERIFY(y >= 0 && y <= fl->property("contentHeight").toDouble() - fl->height() + 1);
+    }
+    void a_field_that_is_in_sight_does_not_move_the_page_data() { phone_widths(); }
+    void a_field_that_is_in_sight_does_not_move_the_page()
+    {
+        QFETCH(int, width);
+        QQuickItem *fl = phonePage(width, false);
+        QVERIFY(fl);
+        QMetaObject::invokeMethod(m_rig->ctx->property("wifi").value<QObject *>(), "connectTo", Q_ARG(QString, u"Net 13"_s));
+        QVERIFY(waitFor([&] { return pass() != nullptr; }, 5000)); // the strongest: the first one of the list
+        pass()->forceActiveFocus();
+        QTest::qWait(200);
+        const double before = fl->property("contentY").toDouble();
+        QVERIFY2(pass()->mapToScene(QPointF(0, pass()->height())).y() < 740, "not near the top");
+        m_win->resize(width, 788);
+        QTest::qWait(300);
+        QCOMPARE(fl->property("contentY").toDouble(), before);
+    }
+    void a_pairing_question_comes_into_sight_data() { phone_widths(); }
+    void a_pairing_question_comes_into_sight()
+    {
+        QFETCH(int, width);
+        QDBusConnection conn = m_bus.connect(u"bzask%1"_s.arg(m_n));
+        FakeBluez bz(conn);
+        bz.addDevice("01", "Headphones", false, false);
+        const QString device = HCI + u"/dev_01"_s;
+        QVERIFY(conn.registerService(BZ));
+        QQuickItem *fl = phonePage(width, false);
+        QVERIFY(fl);
+        QObject *bt = m_rig->ctx->property("bluetooth").value<QObject *>();
+        QVERIFY(bt);
+        QVERIFY(waitFor([&] { return bt->property("powered").toBool(); }, 5000));
+        const double before = fl->property("contentY").toDouble();
+        QVERIFY(waitFor([&] {
+            if (bt->property("requestKind").toInt() == 0)
+                QMetaObject::invokeMethod(bt, "pair", Q_ARG(QString, device));
+            return bt->property("requestKind").toInt() != 0;
+        }, 5000));
+        const auto yes = [](QQuickItem *i) { return i->isVisible() && i->property("text").toString() == u"Pair"_s
+                                                    && i->property("variant").toString() == u"primary"_s; };
+        QTRY_VERIFY(item(yes) && inWindow(item(yes)));
+        QVERIFY2(fl->property("contentY").toDouble() > before, "it was in sight already: this proves nothing");
+        conn.unregisterService(BZ);
+    }
 };
 
 int main(int argc, char *argv[])

@@ -9,6 +9,8 @@ import Taos.Style 1.0
 // The one page frame: a centred column with the page's title and its groups as children. `phase` is "ready",
 // "loading", "empty" or "error" (the groups give way to the message, with Try again for an error). Deep links:
 // reveal(id) scrolls the row or group with that settingId into view. Escape leaves the page.
+// The field being typed in stays in sight when the on-screen keyboard takes a part of the window; so does `question`,
+// what a page asks by itself (a pairing code).
 FocusScope {
     id: page
     property string sectionId: ""
@@ -16,6 +18,8 @@ FocusScope {
     property string phase: "ready"
     property string message: ""
     property bool canRetry: true
+    property Item question: null
+    readonly property Item inSight: typedIn(Window.activeFocusItem) || question
     readonly property int gutter: sv.availableWidth < 460 ? 16 : 24
     readonly property int contentWidth: col.width
     default property alias content: col.data
@@ -39,6 +43,28 @@ FocusScope {
         const p = it.mapToItem(col, 0, 0)
         const fl = sv.contentItem
         fl.contentY = Math.max(0, Math.min(fl.contentHeight - fl.height, p.y - 24))
+    }
+    function typedIn(item) {   // the text field that has the focus, when it is on this page
+        if (!item || item.inputMethodHints === undefined) return null
+        for (let p = item; p; p = p.parent)
+            if (p === col) return item
+        return null
+    }
+    function keepInSight() {
+        const fl = sv.contentItem
+        if (!inSight || !inSight.visible || fl.dragging) return
+        const room = 24, top = inSight.mapToItem(col, 0, 0).y, bottom = top + inSight.height
+        let y = Math.max(fl.contentY, bottom + room - fl.height)
+        if (top - room < y) y = top - room
+        y = Math.max(0, Math.min(fl.contentHeight - fl.height, y))
+        if (y !== fl.contentY) fl.contentY = y
+    }
+    onInSightChanged: keepInSight()
+    Connections { target: page.inSight; function onHeightChanged() { page.keepInSight() } }
+    Connections {
+        target: sv.contentItem   // the visible part (its height follows the window) and what is in it
+        function onHeightChanged() { page.keepInSight() }
+        function onContentHeightChanged() { page.keepInSight() }
     }
     Connections {
         target: Settings.nav
