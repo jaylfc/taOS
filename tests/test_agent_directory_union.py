@@ -17,8 +17,6 @@ Covers design sections 2, 4, 9 of one-agent-list-20261223.md plus Jay's
 """
 from __future__ import annotations
 
-import hashlib
-from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -27,8 +25,17 @@ pytest_plugins = ["test_agent_directory"]
 from test_agent_directory import _member_client, _register_agent
 
 
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+async def _dump_db_rows(db) -> dict[str, list[tuple]]:
+    """WAL-safe snapshot of every table's rows in *db*."""
+    async with db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+    ) as cur:
+        tables = [r[0] for r in await cur.fetchall()]
+    snap: dict[str, list[tuple]] = {}
+    for t in tables:
+        async with db.execute(f'SELECT * FROM "{t}"') as cur:
+            snap[t] = sorted(tuple(r) for r in await cur.fetchall())
+    return snap
 
 
 async def _seed_union_fixture(app, admin_uid: str, member_uid: str):
@@ -141,10 +148,8 @@ async def test_admin_union_own_plus_unclaimed_and_hides_other_owners(directory_c
         [lbl_id],
     )
 
-    reg_db = Path(app.state.agent_registry.db_path)
-    view_db = Path(app.state.agent_view.db_path)
-    reg_before = _sha256(reg_db)
-    view_before = _sha256(view_db)
+    reg_before = await _dump_db_rows(app.state.agent_registry._db)
+    view_before = await _dump_db_rows(app.state.agent_view._db)
 
     with patch("tinyagentos.agent_directory._last_seen", new=AsyncMock(return_value={})):
         resp = await directory_client.get("/api/agents/directory")
@@ -198,9 +203,9 @@ async def test_admin_union_own_plus_unclaimed_and_hides_other_owners(directory_c
     assert noreg["deployed"] is True
     assert noreg["name"] == "cfg-noreg"
 
-    # Strictly read-only: DB files byte-identical
-    assert _sha256(reg_db) == reg_before
-    assert _sha256(view_db) == view_before
+    # Strictly read-only (WAL-safe row comparison across every table)
+    assert await _dump_db_rows(app.state.agent_registry._db) == reg_before
+    assert await _dump_db_rows(app.state.agent_view._db) == view_before
 
 
 @pytest.mark.asyncio

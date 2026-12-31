@@ -41,12 +41,13 @@ async def _read_registry_all(app_state: Any):
     return all_rows, sponsorships
 
 
-def _read_config(app_state: Any, include: set[str]):
+def _read_config(app_state: Any):
+    """Always read both config.agents and archived_agents so removed agents are marked archived."""
     cfg = getattr(app_state, "config", None)
     if cfg is None:
         return None, None
     agents = list(getattr(cfg, "agents", None) or [])
-    archived = list(getattr(cfg, "archived_agents", None) or []) if "archived" in include else []
+    archived = list(getattr(cfg, "archived_agents", None) or [])
     return agents, archived
 
 
@@ -61,26 +62,29 @@ def _build_candidates(
 ) -> tuple[list[dict], int]:
     """Read-only union of ALL registry rows and config.agents joined strictly by canonical id.
 
-    Joins against every registry row (including revoked/archived/suspended)
-    BEFORE filtering by status so a config agent whose registry identity is
-    revoked or archived keeps its real owner and canonical id instead of
-    falling through as an unclaimed ``config:<id>``.
-
-    For human callers, deployed config agents are ALWAYS included under their
-    canonical id with their real status so an owner never loses sight of a
-    running container (``include=`` governs non-deployed rows only). Agent
-    callers always see active rows only.
-
-    A config entry carrying ``registry_canonical_id`` when the registry is
-    unreadable or has no matching row has an UNKNOWN owner (not unclaimed) and
-    is omitted fail-closed, never rewritten to ``config:<id>``. Dangling ids
-    when the registry IS readable are counted in ``unresolved_count`` (reported
-    to admins only) rather than poisoning ``incomplete``.
+    Joins against every registry row (including revoked/archived/suspended) and
+    ``archived_agents`` BEFORE filtering by status:
+    - An entry moved to ``archived_agents`` (and absent from ``config.agents``)
+      has status ``archived`` even when its registry row remained ``active``.
+    - For human callers, deployed config agents are ALWAYS included under their
+      canonical id with their real status (``include=`` governs non-deployed rows).
+    - A config entry carrying ``registry_canonical_id`` when the registry is
+      unreadable or has no matching row has an UNKNOWN owner and is omitted
+      fail-closed, never rewritten to ``config:<id>``.
     """
     cfg_by_cid: dict[str, dict] = {}
     for a in cfg_agents or []:
         if isinstance(a, dict) and a.get("registry_canonical_id"):
             cfg_by_cid[str(a["registry_canonical_id"])] = a
+
+    arch_by_cid: dict[str, dict] = {}
+    for arch in cfg_archived or []:
+        if not isinstance(arch, dict):
+            continue
+        orig = arch.get("original") if isinstance(arch.get("original"), dict) else {}
+        ocid = str(orig.get("registry_canonical_id") or "").strip()
+        if ocid:
+            arch_by_cid[ocid] = arch
 
     all_rec_by_cid: dict[str, dict] = {
         str(rec["canonical_id"]): rec for rec in (all_records or [])
@@ -96,11 +100,21 @@ def _build_candidates(
         cfg = cfg_by_cid.get(cid)
         deployed = cfg is not None
         status = str(rec.get("status") or "active")
+
+        # Removal moves config into archived_agents while leaving the registry
+        # row active: mark as archived before status filtering and keep the
+        # archived config name + registry owner.
+        if not deployed and cid in arch_by_cid:
+            arch = arch_by_cid[cid]
+            orig = arch.get("original") if isinstance(arch.get("original"), dict) else {}
+            cfg = {**orig, "name": orig.get("name") or arch.get("archived_slug") or cid}
+            status = "archived"
+
         if not (is_human and deployed) and status not in allowed_statuses:
             continue
         owner = str(
             rec.get("user_id")
-            or (cfg.get("owner_user_id") or cfg.get("user_id") if cfg else "")
+            or ((cfg.get("owner_user_id") or cfg.get("user_id")) if cfg else "")
             or ""
         ).strip()
         candidates.append({
@@ -120,11 +134,6 @@ def _build_candidates(
             continue
         linked = str(a.get("registry_canonical_id") or "").strip()
         if linked:
-            # Linked config agents NEVER become "config:<id>". If the registry
-            # row existed (any status), it was already handled above; if the
-            # registry was unreadable, "registry" is already in incomplete; if
-            # the registry was readable but the row does not exist, fail closed
-            # and count it in unresolved_count without blocking layout saves.
             if all_records is not None and linked not in seen_cids:
                 unresolved_count += 1
                 _warn_dangling_once(linked, "active")
@@ -157,34 +166,11 @@ def _build_candidates(
         orig = arch.get("original") if isinstance(arch.get("original"), dict) else {}
         orig_cid = str(orig.get("registry_canonical_id") or "").strip()
         if orig_cid:
-            rec = all_rec_by_cid.get(orig_cid)
-            if rec is None:
-                if all_records is not None:
-                    unresolved_count += 1
-                    _warn_dangling_once(orig_cid, "archived")
-                continue
-            if orig_cid in seen_cids:
-                if any(c["canonical_id"] == orig_cid for c in candidates):
-                    continue
-                if "archived" not in allowed_statuses:
-                    continue
-                owner = str(
-                    rec.get("user_id")
-                    or orig.get("owner_user_id")
-                    or orig.get("user_id")
-                    or ""
-                ).strip()
-                candidates.append({
-                    "id": orig_cid,
-                    "canonical_id": orig_cid,
-                    "owner": owner,
-                    "rec": rec,
-                    "cfg": {**orig, "name": orig.get("name") or arch.get("archived_slug") or orig_cid},
-                    "deployed": False,
-                    "status": "archived",
-                    "projects": sponsorships.get(orig_cid, []),
-                    "created_ts": str(rec.get("created_ts") or ""),
-                })
+            # Linked archived entries whose registry row exists were already
+            # processed in the all_records loop above.
+            if orig_cid not in all_rec_by_cid and all_records is not None:
+                unresolved_count += 1
+                _warn_dangling_once(orig_cid, "archived")
             continue
         arch_id = str(
             arch.get("id") or arch.get("archived_slug") or orig.get("id") or orig.get("name") or ""

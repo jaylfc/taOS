@@ -17,7 +17,6 @@ from tinyagentos.auth_context import CurrentUser
 from tinyagentos.routes.agent_view_auth import (
     _clean_colour_or_400,
     _clean_or_400,
-    _directory,
     _directory_with_status,
     _get_store,
     _owner,
@@ -132,8 +131,13 @@ async def patch_agent(
 ):
     """Rename (shown_name), colour, hide/show, or set one agent's labels."""
     user_id = await _owner(request, user)
-    by_id, visible = await _directory(request, user)
+    by_id, visible, incomplete = await _directory_with_status(request, user)
     if agent_id not in visible or agent_id not in by_id:
+        if incomplete:
+            raise HTTPException(
+                status_code=503,
+                detail="agent list is incomplete; try again",
+            )
         raise HTTPException(status_code=404, detail="not found")
     fields: dict = {}
     if body.shown_name is not None:

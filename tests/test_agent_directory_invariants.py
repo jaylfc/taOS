@@ -79,7 +79,7 @@ async def test_p6_view_page_says_incomplete(directory_client):
     app, a, m = await _world(directory_client)
     with patch.object(app.state.agent_registry, "list_all", new=AsyncMock(side_effect=RuntimeError("x"))), patch(LS, new=AsyncMock(return_value={})):
         r = await directory_client.get("/api/agents/view")
-    assert r.status_code != 200 or r.json().get("incomplete"), (r.status_code, list(r.json()))
+    assert r.status_code == 200 and r.json().get("incomplete"), (r.status_code, r.text)
 
 
 @pytest.mark.asyncio
@@ -187,3 +187,68 @@ async def test_q3_suspended_agent_is_not_lost_and_keeps_its_colour(directory_cli
     await reg._db.commit()
     after = {r["id"]: r["colour"] for r in (await _get(directory_client))["agents"]}
     assert {k: after[k] for k in (c1, c2)} == {k: before[k] for k in (c1, c2)}
+
+
+@pytest.mark.asyncio
+async def test_r1_real_remove_route_archives_agent_in_directory(directory_client, monkeypatch):
+    from fakes.remove_agent import every_agent_has_a_container
+
+    app, a, m = await _world(directory_client)
+    cid, _ = await _register_agent(app, display_name="Remove Bot", handle="@rembot", user_id=a)
+    app.state.config.agents = [
+        {"id": "rembot", "name": "rembot", "status": "stopped", "owner_user_id": a, "registry_canonical_id": cid}
+    ]
+    every_agent_has_a_container(monkeypatch, app)
+    r_del = await directory_client.delete("/api/agents/rembot")
+    assert r_del.status_code == 200, (r_del.status_code, r_del.text)
+
+    default_rows = {r["id"]: r for r in (await _get(directory_client))["agents"]}
+    assert cid not in default_rows, default_rows
+
+    arch_rows = {r["id"]: r for r in (await _get(directory_client, "?include=archived"))["agents"]}
+    assert cid in arch_rows, arch_rows
+    assert arch_rows[cid]["status"] == "archived"
+    assert arch_rows[cid]["name"] == "rembot"
+
+
+@pytest.mark.asyncio
+async def test_r2_inactive_row_gets_no_handle_activity(directory_client):
+    import time
+
+    app, a, m = await _world(directory_client)
+    c_old, _ = await _register_agent(app, display_name="Old Bot", handle="@sharedh", user_id=a)
+    await app.state.agent_registry.revoke(c_old)
+    c_new, _ = await _register_agent(app, display_name="New Bot", handle="@sharedh", user_id=a)
+
+    d = await _get(directory_client, "?include=revoked", seen={"sharedh": time.time()})
+    states = {r["id"]: r["state"] for r in d["agents"]}
+    assert states[c_new] == "online"
+    assert states[c_old] == "offline"
+
+
+@pytest.mark.asyncio
+async def test_r3_explicit_colour_on_include_only_row_does_not_move_active_colours(directory_client):
+    app, a, m = await _world(directory_client)
+    c1, _ = await _register_agent(app, display_name="Bot One", handle="@botone", user_id=a)
+    c2, _ = await _register_agent(app, display_name="Bot Two", handle="@bottwo", user_id=a)
+    c_rev, _ = await _register_agent(app, display_name="Bot Rev", handle="@botrev", user_id=a)
+    await app.state.agent_registry.revoke(c_rev)
+
+    before = {r["id"]: r["colour"] for r in (await _get(directory_client))["agents"]}
+    # Pick c1's exact default colour as an explicit override on the revoked row.
+    await app.state.agent_view.patch_agent(a, c_rev, {"colour": before[c1]}, None)
+
+    after = {r["id"]: r["colour"] for r in (await _get(directory_client, "?include=revoked"))["agents"]}
+    assert after[c1] == before[c1]
+    assert after[c2] == before[c2]
+
+
+@pytest.mark.asyncio
+async def test_r4_patch_override_and_group_create_503_when_incomplete(directory_client):
+    app, a, m = await _world(directory_client)
+    cid, _ = await _register_agent(app, display_name="Missing Bot", handle="@missbot", user_id=a)
+    with patch.object(app.state.agent_registry, "list_all", new=AsyncMock(side_effect=RuntimeError("x"))), patch(LS, new=AsyncMock(return_value={})):
+        r_patch = await directory_client.patch(f"/api/agents/view/agents/{cid}", json={"shown_name": "X"})
+        r_grp = await directory_client.post("/api/agents/view/groups", json={"name": "G", "agents": [cid]})
+    assert r_patch.status_code == 503, (r_patch.status_code, r_patch.text)
+    assert r_grp.status_code == 503, (r_grp.status_code, r_grp.text)

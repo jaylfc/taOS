@@ -7,6 +7,7 @@ view overrides for signed-in human callers only.
 """
 from __future__ import annotations
 
+import asyncio
 from collections import Counter
 import hashlib
 import logging
@@ -16,6 +17,7 @@ from typing import Any
 from fastapi import HTTPException, Request
 
 from tinyagentos.a2a_bus_access import _bus_read_headers, _controller_service_token
+from tinyagentos.agent_avatars import avatar_hash
 from tinyagentos.agent_directory_join import (
     _build_candidates,
     _read_config,
@@ -41,39 +43,48 @@ DEFAULT_COLOUR_PALETTE: tuple[str, ...] = (
 )
 
 
-def _assign_colours(ordered_ids: list[str], explicit: dict[str, str]) -> dict[str, str]:
+def _assign_colours(
+    ordered_ids: list[str],
+    explicit: dict[str, str],
+    *,
+    secondary_ids: list[str] | None = None,
+) -> dict[str, str]:
     """Assign deterministic colours in caller-supplied order so joining never shifts older agents.
 
-    *ordered_ids* must already be ordered by join date (``created_ts``, then
-    canonical id) with active and suspended agents first so adding a newer
-    agent, suspending/reactivating, or toggling ``?include=`` never changes an
-    existing agent's colour.
+    *ordered_ids* (active + suspended, oldest first) is assigned completely
+    before *secondary_ids* (include-only revoked/archived rows) are even
+    considered, so an explicit colour chosen on an include-only row never
+    shifts any active or suspended agent's default colour.
     """
     palette = DEFAULT_COLOUR_PALETTE
     n = len(palette)
     assigned: dict[str, str] = {}
     counts: dict[str, int] = {c: 0 for c in palette}
 
-    for cid in ordered_ids:
-        chosen = str(explicit.get(cid) or "").strip().lower()
-        if chosen:
-            assigned[cid] = chosen
-            if chosen in counts:
-                counts[chosen] += 1
+    def _run_group(group: list[str]) -> None:
+        for cid in group:
+            chosen = str(explicit.get(cid) or "").strip().lower()
+            if chosen:
+                assigned[cid] = chosen
+                if chosen in counts:
+                    counts[chosen] += 1
+        for cid in group:
+            if cid in assigned:
+                continue
+            pref = int.from_bytes(hashlib.sha256(cid.encode("utf-8")).digest()[:4], "big") % n
+            min_count = min(counts.values())
+            picked = palette[pref]
+            for offset in range(n):
+                cand = palette[(pref + offset) % n]
+                if counts[cand] == min_count:
+                    picked = cand
+                    break
+            assigned[cid] = picked
+            counts[picked] += 1
 
-    for cid in ordered_ids:
-        if cid in assigned:
-            continue
-        pref = int.from_bytes(hashlib.sha256(cid.encode("utf-8")).digest()[:4], "big") % n
-        min_count = min(counts.values())
-        picked = palette[pref]
-        for offset in range(n):
-            cand = palette[(pref + offset) % n]
-            if counts[cand] == min_count:
-                picked = cand
-                break
-        assigned[cid] = picked
-        counts[picked] += 1
+    _run_group(ordered_ids)
+    if secondary_ids:
+        _run_group(secondary_ids)
     return assigned
 
 
@@ -143,10 +154,6 @@ async def build_agent_directory(
     reachable_projects: set[str] | None,
 ) -> dict:
     """Build the unified GET /api/agents/directory payload without mutating any store."""
-    # Agent callers always receive active agents only (?include= is ignored).
-    # Human callers see active and suspended agents by default (so a suspended
-    # agent can be found and reactivated); pending/rejected stay out unless
-    # deployed; revoked/archived are added via ?include=.
     is_human = caller_agent_id is None
     effective_include = set(include) if is_human else set()
     allowed_statuses = {"active", "suspended"} if is_human else {"active"}
@@ -166,7 +173,7 @@ async def build_agent_directory(
         incomplete.append("registry")
 
     try:
-        cfg_agents, cfg_archived = _read_config(request.app.state, effective_include)
+        cfg_agents, cfg_archived = _read_config(request.app.state)
         if cfg_agents is None:
             incomplete.append("config")
     except Exception as exc:
@@ -229,7 +236,8 @@ async def build_agent_directory(
         reachable = reachable_projects
 
     try:
-        headers = _bus_read_headers(_controller_service_token(request))
+        svc_tok = await asyncio.to_thread(_controller_service_token, request)
+        headers = _bus_read_headers(svc_tok)
         seen_map = await _last_seen(request.app.state, headers)
     except Exception:
         seen_map = {}
@@ -254,9 +262,9 @@ async def build_agent_directory(
                 logger.warning("agent directory: agent_view unreadable: %s", exc)
                 incomplete.append("view")
 
-    # Stable colours: order by join date (created_ts, then id) with active and
-    # suspended agents in the first group so adding a newer agent, suspending /
-    # reactivating, or toggling ?include= never moves an existing agent's colour.
+    # Stable colours: primary (active + suspended) assigned completely before
+    # secondary (include-only) so joining, suspend/resume, or explicit colours
+    # on include-only rows never move an existing active agent's colour.
     assigned_colours: dict[str, str] = {}
     if is_human:
         ordered_primary = sorted(
@@ -267,17 +275,18 @@ async def build_agent_directory(
             (c for c in visible if c["status"] not in ("active", "suspended")),
             key=lambda c: (c.get("created_ts") or "", c["canonical_id"]),
         )
-        colour_order = [c["canonical_id"] for c in (*ordered_primary, *ordered_other)]
         assigned_colours = _assign_colours(
-            colour_order,
+            [c["canonical_id"] for c in ordered_primary],
             {cid: str(vr.get("colour") or "") for cid, vr in view_rows.items()},
+            secondary_ids=[c["canonical_id"] for c in ordered_other],
         )
 
-    # Count normalised names across all candidates so display_name is only used
-    # for last_seen lookup when no other row shares that key (as display_name,
-    # handle, or config name).
+    # Count normalised names across active candidates only so handle/name/
+    # display_name activity attaches exclusively to the active row holding it.
     name_key_counts: Counter[str] = Counter()
     for c in candidates:
+        if c["status"] != "active":
+            continue
         rec = c["rec"]
         cfg = c["cfg"] or {}
         row_keys = {
@@ -301,10 +310,16 @@ async def build_agent_directory(
         if reachable is not None:
             projects = [pid for pid in projects if pid in reachable]
 
-        lookup_keys = [cid, handle]
-        dn_key = _key(display_name)
-        if dn_key and name_key_counts[dn_key] == 1:
-            lookup_keys.append(display_name)
+        lookup_keys = [cid]
+        if c["status"] == "active":
+            if handle:
+                lookup_keys.append(handle)
+            dn_key = _key(display_name)
+            if dn_key and name_key_counts[dn_key] == 1:
+                lookup_keys.append(display_name)
+            nm_key = _key(name)
+            if nm_key and name_key_counts[nm_key] == 1:
+                lookup_keys.append(name)
         last_seen = _lookup_last_seen(seen_map, *lookup_keys)
         if c["deployed"]:
             state = str(cfg.get("status") or "offline")
@@ -314,6 +329,9 @@ async def build_agent_directory(
         same_owner_or_self = is_human or (
             cid == caller_agent_id or (bool(agent_owner) and c["owner"] == agent_owner)
         )
+
+        avatar_key = name or handle.lstrip("@") or display_name
+        pic = await asyncio.to_thread(avatar_hash, avatar_key) if avatar_key else None
 
         row: dict[str, Any] = {
             "id": cid,
@@ -331,7 +349,7 @@ async def build_agent_directory(
             "framework": str(cfg.get("framework") or rec.get("framework") or ""),
             "origin": str(rec.get("origin") or ("taos-deployed" if c["deployed"] else "")),
             "deployed": c["deployed"],
-            "picture": str(cfg.get("avatar_hash") or rec.get("picture") or ""),
+            "picture": pic or "",
             "actions": _actions_for(c["deployed"], is_human=is_human, status=c["status"]),
         }
         if same_owner_or_self:
