@@ -1,0 +1,47 @@
+name: native remote app
+
+# taos-remote-app for the phone (aarch64, musl). Alpine 3.24 has the Qt (6.11.1) and the FFmpeg 8.1 the phone has;
+# the program uses Qt's private rendering headers, so the Qt version has to match.
+on:
+  push:
+    branches: [native, feat/native-remoteapp]
+    paths: ['native/shell/remoteapp/**', 'native/shell/common/**', '.github/workflows/native-remoteapp.yml']
+  pull_request:
+    branches: [native]
+    paths: ['native/shell/remoteapp/**', 'native/shell/common/**', '.github/workflows/native-remoteapp.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  phone:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: Build and test in alpine:3.24
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w/native/shell/remoteapp alpine:3.24 sh -euc '
+            apk add --no-cache build-base cmake samurai pkgconf git openssl-dev expat-dev opus-dev pulseaudio-dev ffmpeg-dev \
+              qt6-qtbase-dev qt6-qtbase-private-dev qt6-qtdeclarative-dev qt6-qtshadertools-dev wayland-dev
+            ./fetch-moonlight.sh /tmp/ml
+            cmake -S . -B /tmp/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DMOONLIGHT_DIR=/tmp/ml
+            cmake --build /tmp/b --target all decbench
+            ctest --test-dir /tmp/b --output-on-failure
+            strip /tmp/b/taos-remote-app /tmp/b/decbench
+            QT_QPA_PLATFORM=offscreen /tmp/b/taos-remote-app --config /tmp/c --make-key | grep -q "BEGIN CERTIFICATE"
+            test "$(stat -c %a /tmp/c/client.key)" = 600
+            mkdir -p /w/out
+            cp /tmp/b/taos-remote-app /tmp/b/decbench sway/* /w/out/
+            # a mouse for the invisible session on the phone, a test tool that is not installed
+            v=../frame/tests/vptool x=wlr-virtual-pointer-unstable-v1
+            wayland-scanner client-header $v/$x.xml /tmp/$x-client-protocol.h
+            wayland-scanner private-code $v/$x.xml /tmp/$x.c
+            cc -O2 -I/tmp -o /w/out/vptool $v/vptool.c /tmp/$x.c -lwayland-client
+            ldd /w/out/taos-remote-app > /w/out/libs.txt
+            apk list --installed 2>/dev/null | grep -E "^(qt6-qt|ffmpeg-libavcodec)" >> /w/out/libs.txt'
+          tar -C out -czf taos-remote-app-aarch64.tar.gz .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: taos-remote-app-aarch64
+          path: taos-remote-app-aarch64.tar.gz

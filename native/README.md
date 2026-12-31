@@ -536,6 +536,15 @@ On a phone the group picker (`GroupPicker.qml`, the install card and Move to gro
 field or group row and the small button under it, computed from their heights, so their 44 px reaches do not
 overlap. `group_picker_reaches` (`tst_store_touch.cpp`) holds the gaps and runs the touch walk's measure on the card.
 
+## Apps of other computers (`native/shell/remoteapp`, `taos-remote-app`)
+
+An app that runs on another computer of the cluster, in a window of its own on this device: `taos-remote-app
+<machine> <app>` plays the picture of the streaming engine there and sends touch, pointer and keys back. No pairing
+page and no PIN: both sides know the other's certificate beforehand. Files, gestures and the build are in
+[`shell/remoteapp/README.md`](shell/remoteapp/README.md). It has a CMake project of its own, because it needs
+moonlight-common-c and FFmpeg, and a CI job of its own (`.github/workflows/native-remoteapp.yml`) that builds it for
+the phone.
+
 ## Shared app kit (`native/apps/common`, QML module `Taos.Apps`)
 
 Every first-party app draws from the same parts, so a fix here reaches all of them.

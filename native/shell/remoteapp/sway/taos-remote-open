@@ -1,0 +1,15 @@
+#!/bin/sh
+# taos-remote-open <machine> <app>: open the remote app on a workspace of its own in the
+# phone's sway session, or show it when it is open. Runs as the session's user.
+set -eu
+case "$1$2" in *[!A-Za-z0-9._-]*) echo "that is not a name" >&2; exit 2 ;; esac
+ws="app-remote-$1-$2"
+swaymsg workspace "$ws" >/dev/null
+exec 9>"${XDG_RUNTIME_DIR:?}/taos-remote-$1-$2.lock"
+flock -n 9 || exit 0
+QT_QPA_PLATFORM=wayland QT_WAYLAND_TEXT_INPUT_PROTOCOL=zwp_text_input_v3 \
+  /usr/local/bin/taos-remote-app "$1" "$2" >"$XDG_RUNTIME_DIR/taos-remote-$1-$2.log" 2>&1 || true
+# Closed: back home, but only when its empty workspace is still the one on screen.
+if swaymsg -t get_workspaces -r | tr -d ' \n' | grep -q "\"name\":\"$ws\"[^{}]*\"focused\":true"; then
+  swaymsg workspace 1 >/dev/null
+fi

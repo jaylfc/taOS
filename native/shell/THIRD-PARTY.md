@@ -12,6 +12,14 @@ Link-time dependencies, all LGPL-3.0 and dynamically linked:
 | LayerShellQt | LGPL-3.0-or-later | layer-shell surfaces |
 | Qt DBus, Qt Network, Qt Quick Shapes and Effects | LGPL-3.0 | login screen (AccountsService, greetd socket, drawing) |
 
+`remoteapp/` (`taos-remote-app`) is GPL-3.0-or-later and links, besides Qt:
+
+| Component | Licence | Use |
+|---|---|---|
+| [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c), with ENet (MIT) and nanors (MIT) | GPL-3.0 | the Moonlight stream; built in statically from the commit in `remoteapp/moonlight.ref`, fetched at build time |
+| FFmpeg (libavcodec, libavutil) | LGPL-2.1-or-later, or GPL when the distribution builds it so | decoding |
+| Opus, PulseAudio client library, OpenSSL | BSD-3-Clause, LGPL-2.1-or-later, Apache-2.0 | sound, this device's certificate |
+
 Data (not shipped): the weather text the login screen shows comes from
 [Open-Meteo](https://open-meteo.com), fetched by `weather/taos-weather-cache`
 only when the owner opts in. Open-Meteo data is offered under CC BY 4.0; the
