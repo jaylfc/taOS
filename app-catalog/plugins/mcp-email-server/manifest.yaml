@@ -1,6 +1,7 @@
 id: mcp-email-server
 name: MCP Email Server
 type: plugin
+category: mcp
 version: 0.1.0
 description: "IMAP and SMTP email integration for agents"
 homepage: https://github.com/ergut/mcp-email-server

@@ -75,6 +75,7 @@ def seed():
         entry("openclaw", "OpenClaw", type="agent-framework", description="Full-featured agent with multi-channel support", install_method="pip"),
         entry("smolagents", "SmolAgents", type="agent-framework", description="Code-based agents", install_method="pip", installed=True),
         entry("web-search", "Web Search", type="plugin", description="Search the web via SearXNG", install_method="pip"),
+        entry("playwright-mcp", "Playwright MCP", type="plugin", category="mcp", description="Browser automation tools", install_method="pip"),
         entry("mcp-memory", "MCP Memory", type="mcp", description="Knowledge graph memory", install_method="pip"),
         entry("qwen3-8b", "Qwen3 8B", type="model", description="Most capable local model for 16GB devices", install_method="download",
               tiers={"cpu-only": "limited"},
@@ -101,8 +102,10 @@ def listed():
     if fc.state.get("catalog_file"):
         with open(fc.state["catalog_file"]) as f:
             entries = [dict(e, installed=False, state="not_installed") for e in json.load(f)["entries"]]
+    hide = fc.state.get("hide_type")
     for e in entries:
-        if e.get("type") == fc.state.get("hide_type"):
+        kind = "mcp" if e.get("type") == "mcp" or (e.get("type") == "plugin" and e.get("category") == "mcp") else e.get("type")
+        if hide and (e.get("type") == hide or kind == hide):
             continue
         e = dict(e)
         e.update(fc.state.get("patch", {}).get(e["id"], {}))

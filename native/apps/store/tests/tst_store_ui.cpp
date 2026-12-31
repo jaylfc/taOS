@@ -656,6 +656,20 @@ private Q_SLOTS:
         QVERIFY(!byName(m_win, u"row-searxng"_s) || !byName(m_win, u"row-searxng"_s)->isVisible());
     }
 
+    void tool_servers_page_shows_row_opens_detail_and_remove_when_installed()
+    {
+        open(true);
+        QVERIFY(waitFor([this] { return m_win->property("engine").value<QObject *>()->property("loaded").toBool(); }));
+        go(u"mcp"_s);
+        QVERIFY(waitFor([this] { return byName(m_win, u"row-playwright-mcp"_s) != nullptr; }));
+        QVERIFY2(!byName(m_win, u"row-web-search"_s), "plugin must not appear on Tool servers page");
+        click(byName(m_win, u"row-playwright-mcp"_s));
+        QVERIFY(waitFor([this] { return m_win->property("detailId").toString() == u"playwright-mcp"_s; }));
+        QVERIFY(waitFor([this] { return byAccessible(m_win, u"Install Playwright MCP"_s) != nullptr; }));
+        click(byAccessible(m_win, u"Install Playwright MCP"_s));
+        QVERIFY(waitFor([this] { return byAccessible(m_win, u"Remove Playwright MCP"_s) != nullptr; }, 10000));
+    }
+
     // The same class of fault the owner saw between two shelves: fixed heights against content that grows with the window.
     // Every page, at phone to ultra-wide sizes: no two texts or cards overlap, nothing leaves its card.
     void no_text_or_card_overlaps_or_is_clipped_at_any_size()

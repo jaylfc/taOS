@@ -32,8 +32,8 @@ QVariantMap normalizeDesktopPluginEntry(const QJsonObject &o);
 /// "1.2 GB", "350 MB", "" for 0.
 QString sizeText(double mb);
 
-/// kind of a controller `type`: app, agent, model, plugin, mcp, webapp.
-QString kindOfType(const QString &type);
+/// kind of a catalogue entry: type `plugin` with category `mcp` is a tool server; type `mcp` too. Everything else follows the type.
+QString kindOf(const QString &type, const QString &category);
 QString sectionOfKind(const QString &kind);
 
 /// Hardware fit of `hardware_tiers` on `profileId`, as the server's _build_app_items decides

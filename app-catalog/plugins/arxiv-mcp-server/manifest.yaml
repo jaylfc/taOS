@@ -1,6 +1,7 @@
 id: arxiv-mcp-server
 name: arXiv MCP Server
 type: plugin
+category: mcp
 version: 0.1.0
 description: "Search and analyze arXiv research papers"
 homepage: https://github.com/blazickjp/arxiv-mcp-server

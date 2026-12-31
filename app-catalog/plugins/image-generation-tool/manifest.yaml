@@ -1,6 +1,7 @@
 id: image-generation-tool
 name: Image Generation Tool
 type: plugin
+category: mcp
 version: 0.1.0
 description: "MCP tool for agents to generate images via Stable Diffusion on the local NPU/GPU"
 homepage: https://github.com/jaylfc/tinyagentos

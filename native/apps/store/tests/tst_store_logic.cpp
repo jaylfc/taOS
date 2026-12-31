@@ -980,6 +980,107 @@ private Q_SLOTS:
         QCOMPARE(c.chips(u"agents"_s).first().toMap()[u"count"_s].toInt(), 1);
     }
 
+    void tool_servers_real_shape_land_in_mcp_section()
+    {
+        Catalog c;
+        c.setServer(QJsonArray{
+            server(u"playwright-mcp"_s, u"plugin"_s, {{u"category"_s, u"mcp"_s}, {u"name"_s, u"Playwright MCP"_s}}),
+            server(u"mcpo"_s, u"plugin"_s, {{u"name"_s, u"MCPO"_s}}),
+            server(u"web-search"_s, u"plugin"_s, {{u"name"_s, u"Web Search"_s}})});
+        QCOMPARE(ids(c.section(u"mcp"_s)), (QStringList{u"playwright-mcp"_s}));
+        QCOMPARE(ids(c.section(u"plugins"_s)), (QStringList{u"mcpo"_s, u"web-search"_s}));
+        QCOMPARE(c.count(u"mcp"_s), 1);
+        QCOMPARE(c.count(u"plugins"_s), 2);
+        QCOMPARE(c.entry(u"playwright-mcp"_s)[u"kind"_s].toString(), u"mcp"_s);
+        QCOMPARE(c.entry(u"playwright-mcp"_s)[u"section"_s].toString(), u"mcp"_s);
+        QCOMPARE(c.entry(u"playwright-mcp"_s)[u"type"_s].toString(), u"plugin"_s);   // type sent/kept is plugin
+        QCOMPARE(c.entry(u"mcpo"_s)[u"kind"_s].toString(), u"plugin"_s);
+        QCOMPARE(ids(c.search(u"playwright"_s)), (QStringList{u"playwright-mcp"_s}));
+        c.markInstalled(u"playwright-mcp"_s, true);
+        int n = 0;
+        for (const QVariant &v : c.section(u"installed"_s))
+            if (v.toMap()[u"id"_s].toString() == u"playwright-mcp"_s)
+                ++n;
+        QCOMPARE(n, 1);
+        // type mcp still works as before
+        Catalog legacy;
+        legacy.setServer(QJsonArray{server(u"old-mcp"_s, u"mcp"_s, {{u"name"_s, u"Old MCP"_s}})});
+        QCOMPARE(legacy.entry(u"old-mcp"_s)[u"kind"_s].toString(), u"mcp"_s);
+        QCOMPARE(ids(legacy.section(u"mcp"_s)), (QStringList{u"old-mcp"_s}));
+    }
+
+    void old_controller_without_category_uses_builtin_knowledge()
+    {
+        Catalog c;
+        c.setBuiltinWebapps(builtinWebapps());
+        c.setSnapshot(QJsonArray{server(u"playwright-mcp"_s, u"plugin"_s, {{u"category"_s, u"mcp"_s}, {u"name"_s, u"Playwright MCP"_s}}),
+                                 server(u"web-search"_s, u"plugin"_s, {{u"name"_s, u"Web Search"_s}})});
+        c.setServer(QJsonArray{server(u"playwright-mcp"_s, u"plugin"_s, {{u"name"_s, u"Playwright MCP"_s}}),   // no category
+                               server(u"web-search"_s, u"plugin"_s, {{u"name"_s, u"Web Search"_s}})});
+        QCOMPARE(c.entry(u"playwright-mcp"_s)[u"kind"_s].toString(), u"mcp"_s);
+        QCOMPARE(ids(c.section(u"mcp"_s)), (QStringList{u"playwright-mcp"_s}));
+        QCOMPARE(ids(c.section(u"plugins"_s)), (QStringList{u"web-search"_s}));
+        QVERIFY(!c.usingSnapshot());
+    }
+
+    void snapshot_catalogue_marks_tool_servers_as_mcp()
+    {
+        QFile f(QStringLiteral(SNAPSHOT_JSON));
+        QVERIFY2(f.open(QIODevice::ReadOnly), qPrintable(f.fileName()));
+        const QJsonArray entries = QJsonDocument::fromJson(f.readAll()).object().value(u"entries"_s).toArray();
+        int mcp = 0;
+        bool hasPlugin = false;
+        for (const QJsonValue &v : entries) {
+            const QJsonObject o = v.toObject();
+            const QString kind = kindOf(o.value(u"type"_s).toString(), o.value(u"category"_s).toString());
+            if (kind == u"mcp"_s)
+                ++mcp;
+            if (kind == u"plugin"_s)
+                hasPlugin = true;
+        }
+        QVERIFY2(mcp >= 40, qPrintable(QStringLiteral("mcp entries=%1").arg(mcp)));
+        QVERIFY(hasPlugin);
+    }
+
+    void tool_server_install_and_remove_send_same_requests_as_plugin()
+    {
+        start(true);
+        loaded();
+        m_e->install(u"playwright-mcp"_s);
+        QVERIFY(waitFor([&] { return stateOf(u"playwright-mcp"_s) == u"installed"_s; }, 8000));
+        const QJsonArray installs = m_fake->callsTo(u"/api/store/install-v2"_s);
+        QCOMPARE(installs.size(), 1);
+        const QJsonObject ib = installs[0].toObject()[u"body"_s].toObject();
+        QCOMPARE(ib[u"app_id"_s].toString(), u"playwright-mcp"_s);
+        QCOMPARE(ib[u"target_remote"_s].toString(), u"local"_s);
+        QVERIFY(!ib.contains(u"variant_id"_s));
+
+        m_e->dismiss(u"playwright-mcp"_s);
+        m_e->remove(u"playwright-mcp"_s);
+        QVERIFY(waitFor([&] { return stateOf(u"playwright-mcp"_s) == u"idle"_s; }));
+        const QJsonArray uninstalls = m_fake->callsTo(u"/api/store/uninstall"_s);
+        QCOMPARE(uninstalls.size(), 1);
+        const QJsonObject ub = uninstalls[0].toObject()[u"body"_s].toObject();
+        QCOMPARE(ub[u"app_id"_s].toString(), u"playwright-mcp"_s);
+        QCOMPARE(ub.keys(), (QStringList{u"app_id"_s}));
+
+        // compare to a regular plugin
+        m_fake->config({{u"store"_s, u"seed"_s}, {u"admin"_s, true}});
+        start(true);
+        loaded();
+        m_e->install(u"web-search"_s);
+        QVERIFY(waitFor([&] { return stateOf(u"web-search"_s) == u"installed"_s; }, 8000));
+        const QJsonObject pb = m_fake->callsTo(u"/api/store/install-v2"_s).last().toObject()[u"body"_s].toObject();
+        QCOMPARE(pb[u"app_id"_s].toString(), u"web-search"_s);
+        QCOMPARE(pb[u"target_remote"_s].toString(), u"local"_s);
+        QCOMPARE(pb.keys(), ib.keys());
+        m_e->dismiss(u"web-search"_s);
+        m_e->remove(u"web-search"_s);
+        QVERIFY(waitFor([&] { return stateOf(u"web-search"_s) == u"idle"_s; }));
+        const QJsonObject pub = m_fake->callsTo(u"/api/store/uninstall"_s).last().toObject()[u"body"_s].toObject();
+        QCOMPARE(pub.keys(), ub.keys());
+    }
+
     void every_category_of_an_app_has_its_chip()
     {
         // the words the controller's catalogue, the desktop programs and the web apps really use
