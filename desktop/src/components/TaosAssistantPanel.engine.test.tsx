@@ -10,6 +10,7 @@ const NO_NET = "The agent could not be set up because the download did not work.
 
 let state: "idle" | "downloading" | "ready" | "failed";
 let repairStatus: number;
+let startFails: boolean;
 let sent: { messages: { role: string; content: string }[] }[];
 
 const said = () => (state === "downloading" ? GETTING_READY : state === "failed" ? NO_NET : "");
@@ -25,7 +26,7 @@ async function server(url: string, init?: RequestInit): Promise<Response> {
   }
   if (url === "/api/taos-agent/chat") {
     sent.push(JSON.parse(String(init?.body)));
-    if (state !== "ready") return json({ error: said(), code: "engine_missing", engine: engine() }, 503);
+    if (state !== "ready" || startFails) return json({ error: said(), code: "engine_missing", engine: engine() }, 503);
     return new Response('{"delta":"Hello from the agent"}\n');
   }
   return json({ model: "m1" });
@@ -43,6 +44,7 @@ describe("the taOS Agent's one-time setup in the chat", () => {
     vi.useFakeTimers();
     state = "downloading";
     repairStatus = 200;
+    startFails = false;
     sent = [];
     vi.stubGlobal("fetch", vi.fn(server));
     Element.prototype.scrollIntoView = vi.fn();
@@ -95,6 +97,29 @@ describe("the taOS Agent's one-time setup in the chat", () => {
     state = "ready";
     await wait(2100);
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("clears the failure when taOS got it by itself later", async () => {
+    state = "failed";
+    render(<TaosAssistantPanel />);
+    await wait(10);
+    expect(screen.getByRole("alert")).toHaveTextContent(NO_NET);
+    await wait(10_100);
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    state = "ready";
+    await wait(10_100);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says that a message was not delivered when the agent does not start twice", async () => {
+    state = "ready";
+    startFails = true;
+    render(<TaosAssistantPanel />);
+    await wait(10);
+    await write("hi");
+    expect(sent).toHaveLength(2);
+    expect(useTaosAgentStore.getState().messages.at(-1)?.content).toContain("Your message was not delivered");
+    expect(useTaosAgentStore.getState().streaming).toBe(false);
   });
 
   it("tells someone who is not an administrator who can repair it", async () => {

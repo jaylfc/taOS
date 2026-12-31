@@ -5,6 +5,8 @@ export interface AgentEngine {
 }
 
 const EVERY_MS = 2000;
+/** taOS tries again by itself after a failure; this often the panel looks whether that worked. */
+const AFTER_FAILURE_MS = 10_000;
 const LOST: AgentEngine = {
   engine: { state: "failed", reason: "network", percent: null },
   message: "taOS did not answer while the agent was getting ready. Please send your message again.",
@@ -49,6 +51,12 @@ export async function waitForAgentEngine(onChange: (e: AgentEngine) => void): Pr
   }
   onChange(LOST);
   return LOST;
+}
+
+/** After a failure: tells every change until the returned function is called. */
+export function watchFailedEngine(onChange: (e: AgentEngine) => void): () => void {
+  const timer = setInterval(() => void fetchAgentEngine().then((e) => e && e.engine.state !== "failed" && onChange(e)), AFTER_FAILURE_MS);
+  return () => clearInterval(timer);
 }
 
 /** null: it is running. Otherwise the sentence to show. */

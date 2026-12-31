@@ -28,6 +28,7 @@ _ASSET_BY_MACHINE = {
 _MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
 _MIN_FREE_BYTES = 600 * 1024 * 1024
 _RETRY_DELAYS = (60, 300, 1800, 21600)
+_STALLED_AFTER = 60.0     # seconds without a byte: the download is given up and tried again later
 
 _state: dict = {"state": "idle", "reason": None, "percent": None, "next_retry_at": 0.0, "attempt": 0}
 _lock_obj: asyncio.Lock | None = None
@@ -50,6 +51,8 @@ def _reset_state_for_tests() -> None:
 
 
 def _asset_for_machine() -> tuple[str, str] | None:
+    if platform.system() != "Linux":
+        return None                      # the programs below are Linux programs
     return _ASSET_BY_MACHINE.get(platform.machine())
 
 
@@ -66,7 +69,9 @@ def _expected_sha256() -> str | None:
 
 
 def engine_path(data_dir: Path | str) -> Path:
-    return Path(data_dir) / "engines" / "opencode" / VERSION / "opencode"
+    """The machine is part of the name: a data folder moved to another one fetches its own."""
+    build = f"{VERSION}-{platform.system()}-{platform.machine()}".lower()
+    return Path(data_dir) / "engines" / "opencode" / build / "opencode"
 
 
 def _usable(target: Path) -> bool:
@@ -127,6 +132,27 @@ def _extract_opencode(archive_path: Path, target: Path) -> None:
             pass
 
 
+async def _fetch(url: str, dest: Path, sha: str) -> None:
+    """The download, given up when nothing arrives any more. A slow line may take its time."""
+    heard = time.monotonic()
+
+    def on_progress(downloaded: int, total: int) -> None:
+        nonlocal heard
+        heard = time.monotonic()
+        _state["percent"] = max(0, min(100, int(downloaded * 100 / total) if total else 0))
+
+    task = asyncio.ensure_future(download_file(url, dest, sha, on_progress=on_progress))
+    try:
+        while not (await asyncio.wait({task}, timeout=max(0.0, heard + _STALLED_AFTER - time.monotonic())))[0]:
+            if time.monotonic() - heard >= _STALLED_AFTER:
+                raise TimeoutError("the download stopped")
+        task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
 async def ensure_engine(data_dir: Path | str) -> Path:
     data_dir = Path(data_dir)
     target = engine_path(data_dir)
@@ -162,12 +188,7 @@ async def ensure_engine(data_dir: Path | str) -> Path:
                     _check_free_space(target)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     _set_state("downloading", percent=0)
-
-                    def on_progress(downloaded: int, total: int) -> None:
-                        pct = int(downloaded * 100 / total) if total else 0
-                        _state["percent"] = max(0, min(100, pct))
-
-                    await download_file(url, archive_tmp, sha, on_progress=on_progress)
+                    await _fetch(url, archive_tmp, sha)
                     if archive_tmp.stat().st_size > _MAX_DOWNLOAD_BYTES:
                         raise ValueError("damaged archive: too large")
                     await asyncio.to_thread(_extract_opencode, archive_tmp, target)
@@ -206,13 +227,21 @@ def _schedule_retry() -> None:
 
 
 def note_engine_healthy(data_dir: Path | str) -> None:
-    """The agent answered: only now the folders of other versions may go."""
+    """taOS's own copy answered: only now the folders of other versions may go."""
     _set_state("ready")
     if not _usable(engine_path(data_dir)):
         return
-    for child in engine_path(data_dir).parent.parent.iterdir():
-        if child.is_dir() and not child.is_symlink() and child.name != VERSION:
+    current = engine_path(data_dir).parent
+    for child in current.parent.iterdir():
+        if child.is_dir() and not child.is_symlink() and child.name != current.name:
             shutil.rmtree(child, ignore_errors=True)
+
+
+async def note_answer(app_state, server) -> None:
+    """``server`` answered. Another program than taOS's own copy (TAOS_OPENCODE_BIN) proves nothing about that copy."""
+    data_dir = getattr(app_state, "data_dir", None)
+    if data_dir and getattr(server, "program", None) == str(engine_path(data_dir)):
+        await asyncio.to_thread(note_engine_healthy, data_dir)
 
 
 async def _keep_trying(data_dir: Path | str) -> None:

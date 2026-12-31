@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { fetchAgentEngine, repairAgentEngine, waitForAgentEngine, type AgentEngine } from "@/lib/taos-agent-engine";
+import { fetchAgentEngine, repairAgentEngine, waitForAgentEngine, watchFailedEngine, type AgentEngine } from "@/lib/taos-agent-engine";
 
 /** Above the chat: how far the agent's one-time setup is, or what went wrong and a Repair button. */
 export function TaosAgentEngineNotice({
@@ -12,6 +12,7 @@ export function TaosAgentEngineNotice({
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const state = engine?.engine.state;
+  const triesAgain = state === "failed" && engine?.engine.reason !== "unsupported";
 
   useEffect(() => {
     if (state !== "downloading") return;
@@ -21,6 +22,8 @@ export function TaosAgentEngineNotice({
       on = false;
     };
   }, [state, onChange]);
+
+  useEffect(() => (triesAgain ? watchFailedEngine(onChange) : undefined), [triesAgain, onChange]);
 
   if (!engine) return null;
   if (state === "downloading") {

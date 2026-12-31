@@ -37,6 +37,7 @@ from pathlib import Path
 
 from tinyagentos import kilo_runtime as _kilo_runtime
 from tinyagentos.controller_address import own_base_url
+from tinyagentos.opencode_engine import note_answer
 from tinyagentos.opencode_runtime import OpenCodeServer, OpenCodeServerConfig
 
 logger = logging.getLogger(__name__)
@@ -462,10 +463,7 @@ async def _ensure_taos_opencode_server_locked(app_state, model: str) -> OpenCode
     # SQLite migration that can take a couple of minutes; a short deadline would
     # spuriously time out the very first taOS-agent chat.
     await server.ensure_running(deadline_s=180.0)
-    own_folder = getattr(app_state, "data_dir", None)
-    if own_folder:
-        from tinyagentos.opencode_engine import note_engine_healthy
-        await asyncio.to_thread(note_engine_healthy, own_folder)
+    await note_answer(app_state, server)
     return server
 
 

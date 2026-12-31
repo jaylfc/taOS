@@ -125,7 +125,10 @@ export function TaosAssistantPanelInner({ embedded = false }: { embedded?: boole
           // The first download: the message waits and goes out by itself.
           const after = missing.engine.state === "downloading" ? await waitForAgentEngine(setEngine) : missing;
           if (after.engine.state === "ready" && !resent) return doSend(text, attachments_at_send, true);
-          appendDelta(`\n\n_${after.message}_`);
+          const said = after.engine.state === "ready"
+            ? "Your message was not delivered because the agent did not start. Please send it again."
+            : after.message;
+          appendDelta(`\n\n_${said}_`);
           return;
         }
         appendDelta(`\n\n_Error: ${errText}_`);

@@ -112,7 +112,7 @@ def resolve_opencode_binary(data_dir: Path | str | None = None) -> str | None:
 
     Checks, in order (trusted locations only):
       1. ``TAOS_OPENCODE_BIN`` env var -- explicit operator override.
-      2. taOS-managed engine at ``<data_dir>/engines/opencode/<version>/opencode``.
+      2. taOS-managed engine at ``<data_dir>/engines/opencode/<version and machine>/opencode``.
       3. ``shutil.which("opencode")`` -- covers PATH already containing it.
       4. The service user's own ``~/.opencode/bin/opencode``.
       5. Root-controlled locations: standard system paths + ``/root/.opencode``.
@@ -257,6 +257,9 @@ class OpenCodeServer:
         """HTTP base URL of the running server."""
         return f"http://127.0.0.1:{self._cfg.port}"
 
+    #: What the last start ran; None before it.
+    program: str | None = None
+
     def is_running(self) -> bool:
         """True if the server process exists and has not yet exited."""
         return self._proc is not None and self._proc.returncode is None
@@ -313,7 +316,11 @@ class OpenCodeServer:
         binary = self._cfg.binary
         if binary == "opencode":
             # In a thread: the version check runs the program once.
-            binary = await asyncio.to_thread(resolve_opencode_binary, self._cfg.data_dir) or binary
+            found = await asyncio.to_thread(resolve_opencode_binary, self._cfg.data_dir)
+            if found is None:       # also when PATH has one that cannot work: never start that
+                raise OpenCodeBinaryNotFoundError("no opencode that taOS can use")
+            binary = found
+        self.program = binary
 
         try:
             self._proc = await asyncio.create_subprocess_exec(

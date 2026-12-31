@@ -206,7 +206,7 @@ def _framework_view(state) -> dict:
 
 @router.get("/api/taos-agent/engine")
 async def get_taos_agent_engine(request: Request):
-    return JSONResponse(engine_state_payload(request.app.state))
+    return JSONResponse(await asyncio.to_thread(engine_state_payload, request.app.state))
 
 
 @router.post("/api/taos-agent/engine/repair", dependencies=[Depends(require_human_admin)])
