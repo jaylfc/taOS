@@ -6,7 +6,7 @@ use std::fs;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use taos_cast::cli::{self, Cmd, StartArgs};
-use taos_cast::{codeview, engine, restore, state, supervise, sway};
+use taos_cast::{codeview, engine, restore, state, supervise, sway, tied};
 
 fn emit(json_mode: bool, v: Value, human: &str) {
     if json_mode {
@@ -189,6 +189,9 @@ fn do_pair(j: bool) -> Result<(), String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == tied::ARG) {
+        fail(false, &tied::run(&args[1..]));
+    }
     let cli = match cli::parse(&args) {
         Ok(c) => c,
         Err(e) => fail(
