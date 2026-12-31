@@ -414,47 +414,58 @@ private Q_SLOTS:
     }
     void a_failed_message_offers_retry_and_discard()
     {
-        m_win->resize(1200, 900);
-        openChannel(u"ch-general"_s);
-        // Fail a very short own message so status + Retry + Discard are wider than the bubble.
-        m_fake->post("/__fake/chat", QJsonObject{{u"fail_send"_s, u"ok"_s}});
-        auto clearFail = qScopeGuard([&] { m_fake->post("/__fake/chat", QJsonObject{{u"fail_send"_s, QString()}}); });
-        m_engine->send(u"ok"_s);
-        QQuickItem *failedRow = nullptr;
-        QQuickItem *retryBtn = nullptr;
-        QQuickItem *discardBtn = nullptr;
-        QVERIFY(waitFor([&] {
-            for (QQuickItem *r : rows()) {
-                QQuickItem *rt = findItem(r, [](QQuickItem *i) { return i->objectName() == u"retrySend"_s && i->isVisible(); });
-                QQuickItem *ds = findItem(r, [](QQuickItem *i) { return i->objectName() == u"discardSend"_s && i->isVisible(); });
-                if (rt && ds) {
-                    failedRow = r;
-                    retryBtn = rt;
-                    discardBtn = ds;
-                    return true;
+        const QString shotDir = qEnvironmentVariable("TAOS_FAILED_SHOT_DIR");
+        auto checkFailed = [&](bool phone, const QSize &size, const QString &shotName) {
+            if (phone)
+                loadWindow(true);
+            m_win->resize(size);
+            openChannel(u"ch-general"_s);
+            // Fail a very short own message so status + Retry + Discard are wider than the bubble.
+            m_fake->post("/__fake/chat", QJsonObject{{u"fail_send"_s, u"ok"_s}});
+            auto clearFail = qScopeGuard([&] { m_fake->post("/__fake/chat", QJsonObject{{u"fail_send"_s, QString()}}); });
+            m_engine->send(u"ok"_s);
+            QQuickItem *failedRow = nullptr;
+            QQuickItem *retryBtn = nullptr;
+            QQuickItem *discardBtn = nullptr;
+            QVERIFY(waitFor([&] {
+                for (QQuickItem *r : rows()) {
+                    QQuickItem *rt = findItem(r, [](QQuickItem *i) { return i->objectName() == u"retrySend"_s && i->isVisible(); });
+                    QQuickItem *ds = findItem(r, [](QQuickItem *i) { return i->objectName() == u"discardSend"_s && i->isVisible(); });
+                    if (rt && ds) {
+                        failedRow = r;
+                        retryBtn = rt;
+                        discardBtn = ds;
+                        return true;
+                    }
                 }
+                return false;
+            }));
+            QTest::qWait(200);
+            QVERIFY(failedRow->property("own").toBool());
+            QQuickItem *errText = findItem(failedRow, [](QQuickItem *i) { return i->objectName() == u"sendErrorText"_s && i->isVisible(); });
+            QQuickItem *b = bubbleOf(failedRow);
+            QVERIFY(errText);
+            QVERIFY(b);
+            const qreal paneLeft = sceneX(m_view);
+            const qreal paneRight = paneLeft + m_view->width();
+            for (QQuickItem *it : {b, errText, retryBtn, discardBtn}) {
+                const qreal l = sceneX(it);
+                const qreal r = l + it->width();
+                QVERIFY2(l >= paneLeft - 0.5 && r <= paneRight + 0.5,
+                         qPrintable(QStringLiteral("%1 (%2..%3) leaves pane (%4..%5)")
+                                        .arg(it->objectName()).arg(l).arg(r).arg(paneLeft).arg(paneRight)));
             }
-            return false;
-        }));
-        QVERIFY(failedRow->property("own").toBool());
-        QQuickItem *errText = findItem(failedRow, [](QQuickItem *i) { return i->objectName() == u"sendErrorText"_s && i->isVisible(); });
-        QQuickItem *b = bubbleOf(failedRow);
-        QVERIFY(errText);
-        QVERIFY(b);
-        const qreal paneLeft = sceneX(m_view);
-        const qreal paneRight = paneLeft + m_view->width();
-        for (QQuickItem *it : {b, errText, retryBtn, discardBtn}) {
-            const qreal l = sceneX(it);
-            const qreal r = l + it->width();
-            QVERIFY2(l >= paneLeft - 0.5 && r <= paneRight + 0.5,
-                     qPrintable(QStringLiteral("%1 (%2..%3) leaves pane (%4..%5)")
-                                    .arg(it->objectName()).arg(l).arg(r).arg(paneLeft).arg(paneRight)));
-        }
-        // Discard stands at the right, aligned with the own bubble's right edge.
-        const qreal bubbleRight = sceneX(b) + b->width();
-        const qreal discardRight = sceneX(discardBtn) + discardBtn->width();
-        QVERIFY2(qAbs(discardRight - bubbleRight) <= 4,
-                 qPrintable(QStringLiteral("discardRight=%1 bubbleRight=%2").arg(discardRight).arg(bubbleRight)));
+            // Discard stands at the right, aligned with the own bubble's right edge.
+            const qreal bubbleRight = sceneX(b) + b->width();
+            const qreal discardRight = sceneX(discardBtn) + discardBtn->width();
+            QVERIFY2(qAbs(discardRight - bubbleRight) <= 4,
+                     qPrintable(QStringLiteral("discardRight=%1 bubbleRight=%2").arg(discardRight).arg(bubbleRight)));
+            if (!shotDir.isEmpty())
+                m_win->grabWindow().save(shotDir + u"/"_s + shotName);
+        };
+        auto restoreDesktop = qScopeGuard([this] { loadWindow(false); });
+        checkFailed(false, QSize(1000, 680), u"failed-send-desktop.png"_s);
+        checkFailed(true, QSize(390, 844), u"failed-send-phone.png"_s);
     }
     void the_copy_button_can_be_reached_with_tab_and_copies()
     {
@@ -496,6 +507,40 @@ private Q_SLOTS:
         }
         QVERIFY(sawOwn);
         QVERIFY(sawOther);
+    }
+    void nothing_in_the_transcript_draws_above_its_top_edge()
+    {
+        // In a phone window on ch-alpha, the earlier message with a Thinking disclosure arrow
+        // is scrolled above the top of the transcript. No visible Shape glyph in the transcript
+        // may stand above the transcript's top edge (which would paint over the header/back button).
+        auto restoreDesktop = qScopeGuard([this] { loadWindow(false); });
+        loadWindow(true);
+        m_win->resize(390, 844);
+        openChannel(u"ch-alpha"_s);
+        QVERIFY(m_view->isVisible());
+        const qreal viewTop = sceneY(m_view);
+        const qreal viewBottom = viewTop + m_view->height();
+        int hiddenAbove = 0;
+        const auto *content = m_view->property("contentItem").value<QQuickItem *>();
+        QVERIFY(content);
+        const auto shapes = findItems(const_cast<QQuickItem *>(content), [](QQuickItem *i) {
+            return i->inherits("QQuickShape");
+        });
+        for (QQuickItem *s : shapes) {
+            const qreal top = sceneY(s);
+            const qreal bottom = top + s->height() * s->scale();
+            if (top < viewTop - 1.0) {
+                QVERIFY2(!s->isVisible(),
+                         qPrintable(QStringLiteral("Shape at %1..%2 is still visible above transcript top %3")
+                                        .arg(top).arg(bottom).arg(viewTop)));
+                ++hiddenAbove;
+            } else if (bottom > viewBottom + 1.0) {
+                QVERIFY2(!s->isVisible(),
+                         qPrintable(QStringLiteral("Shape at %1..%2 is still visible below transcript bottom %3")
+                                        .arg(top).arg(bottom).arg(viewBottom)));
+            }
+        }
+        QVERIFY2(hiddenAbove > 0, "expected at least one scrolled-above Shape (e.g. Thinking arrow) to be hidden");
     }
     void no_qml_warnings_on_the_page()
     {

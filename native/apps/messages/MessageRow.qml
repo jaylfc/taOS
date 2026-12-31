@@ -31,6 +31,9 @@ Item {
     readonly property bool showMetaOwn: own && model.groupStart && !deleted
     readonly property bool showWorking: !deleted && (model.state === "streaming" || model.state === "pending") && model.parts.length === 0
     readonly property bool showBubble: !deleted && (model.parts.length > 0 || model.isLong || model.content !== "")
+    readonly property var listView: ListView.view
+    readonly property real viewTop: listView ? listView.contentY : -1e9
+    readonly property real viewBottom: listView ? listView.contentY + listView.height : 1e9
 
     HoverHandler { id: hover }
 
@@ -98,6 +101,7 @@ Item {
         }
 
         Item {
+            id: rowContainer
             width: parent.width
             height: Math.max(root.phone ? Look.minHit : 0, rowBody.implicitHeight + (model.groupStart ? 14 : 4))
 
@@ -117,11 +121,13 @@ Item {
             }
 
             // Avatar for last message of an other's run (desktop only), foot level with bubble foot.
-            // Loaded only when shown so hidden rows never instantiate an avatar glyph.
+            // Loaded only when shown, and hidden when scrolled past the viewport edge so Shape
+            // glyphs never paint over the header or composer on the software renderer.
             Loader {
                 id: avatarLoader
                 active: root.showAvatar
-                visible: root.showAvatar
+                readonly property real contentTop: root.y + rowContainer.y + y
+                visible: root.showAvatar && (!root.listView || (contentTop >= root.viewTop && contentTop + 32 <= root.viewBottom))
                 x: root.edge
                 y: rowBody.y + bubble.y + bubble.height - 32
                 sourceComponent: Avatar {
@@ -234,6 +240,9 @@ Item {
                                 onAccent: root.own
                                 ink: root.own ? Look.accentText : Look.text
                                 muteInk: root.own ? Look.tint(Look.accentText, 0.75) : Look.textSecondary
+                                readonly property real partsOriginY: root.y + rowContainer.y + rowBody.y + bubble.y + bubbleContent.y + bodyClip.y
+                                clipTop: root.listView ? root.viewTop - partsOriginY : -1e9
+                                clipBottom: root.listView ? root.viewBottom - partsOriginY : 1e9
                             }
                             Rectangle {
                                 visible: root.collapsedLong
@@ -356,7 +365,9 @@ Item {
             C.AbstractButton {
                 id: copyBtn
                 objectName: "copyMessage"
+                readonly property real contentTop: root.y + rowContainer.y + y
                 visible: !root.phone && !root.deleted && !root.sending && (root.showBubble || root.deleted)
+                         && (!root.listView || (contentTop >= root.viewTop && contentTop + height <= root.viewBottom))
                 opacity: (hover.hovered || activeFocus) ? 1 : 0
                 enabled: true
                 focusPolicy: Qt.StrongFocus

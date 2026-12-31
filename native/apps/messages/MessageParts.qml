@@ -17,6 +17,8 @@ Column {
     property color ink: Look.text
     property color muteInk: Look.textSecondary
     property real limit: 0
+    property real clipTop: -1e9
+    property real clipBottom: 1e9
     // Bumped when a part's measure changes. The width below reads the loaders
     // imperatively, so this is what makes that binding run again. Deferred so
     // the bump is not a binding loop back into the part that just measured.
@@ -178,7 +180,11 @@ Column {
                 onClicked: root.engine.copyText(cb.part.text)
                 background: Rectangle { radius: 5; color: ccb.hovered ? Look.raised : (root.onAccent ? Look.tint(Look.accentText, 0.18) : Look.field)
                     border.width: ccb.visualFocus ? 2 : 1; border.color: ccb.visualFocus ? Look.focusRing : Look.hairline }
-                contentItem: MIcon { anchors.centerIn: parent; name: "copy"; size: 13; color: root.muteInk }
+                contentItem: MIcon {
+                    anchors.centerIn: parent; name: "copy"; size: 13; color: root.muteInk
+                    readonly property real itemTop: (cb.parent ? cb.parent.y : 0) + ccb.y
+                    visible: itemTop >= root.clipTop && itemTop + ccb.height <= root.clipBottom
+                }
             }
         }
     }
@@ -207,7 +213,14 @@ Column {
                     border.width: tb.visualFocus ? 2 : 0; border.color: Look.focusRing }
                 contentItem: Row {
                     spacing: 6
-                    Glyph { anchors.verticalCenter: parent.verticalCenter; name: tk.open ? "chevron-down" : "chevron-right"; size: 12; color: root.muteInk }
+                    Glyph {
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: tk.open ? "chevron-down" : "chevron-right"
+                        size: 12
+                        color: root.muteInk
+                        readonly property real itemTop: (tk.parent ? tk.parent.y : 0) + tb.y
+                        visible: itemTop >= root.clipTop && itemTop + tb.height <= root.clipBottom
+                    }
                     TaosText { id: tt; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Thinking"); font.pixelSize: Look.small
                                font.weight: Font.DemiBold; color: root.muteInk }
                 }
