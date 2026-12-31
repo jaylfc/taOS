@@ -112,6 +112,7 @@ private slots:
     void nothingStaysPressedWhenTheNetworkGoes() {
         QTest::touchEvent(&w, dev).press(0, {100, 200});
         QTest::touchEvent(&w, dev).move(0, QPoint(180, 200));
+        QTRY_COMPARE(r->ev.join(' '), "pos 1+ pos");  // Qt hands a movement on with the next frame
         v->releaseAll();
         QCOMPARE(r->all(), "pos 1+ pos 1-");
         QTest::touchEvent(&w, dev).release(0, {180, 200});

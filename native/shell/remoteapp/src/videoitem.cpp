@@ -297,9 +297,16 @@ void VideoItem::setTyping(bool on) {
     if (on == m_typing) return;
     m_typing = on;
     setFlag(ItemAcceptsInputMethod, on);
-    forceActiveFocus();
-    QGuiApplication::inputMethod()->update(Qt::ImQueryAll);
-    on ? QGuiApplication::inputMethod()->show() : QGuiApplication::inputMethod()->hide();
+    if (on) {
+        forceActiveFocus();
+        QGuiApplication::inputMethod()->update(Qt::ImQueryAll);
+        QGuiApplication::inputMethod()->show();
+    } else {
+        // hide() alone leaves the phone's keyboard up: it goes when the field loses the focus.
+        QGuiApplication::inputMethod()->hide();
+        setFocus(false);
+        QTimer::singleShot(200, this, [this] { if (!m_typing) forceActiveFocus(); });
+    }
     emit typingChanged();
 }
 

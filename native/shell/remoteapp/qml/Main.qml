@@ -28,7 +28,9 @@ Window {
         height: win.turned ? win.width : win.fullHeight
         // The keyboard covers the lower part: slide so that the pointer stays in sight.
         readonly property real pointerDown: win.turned ? video.pointer.x : video.pointer.y
-        readonly property real slide: Math.max(0, Math.min(win.fullHeight - win.height, pointerDown + 90 - win.height))
+        readonly property real slide: tools.open ? held : slideNow()
+        property real held: 0   // still while the panel is open
+        function slideNow() { return Math.max(0, Math.min(win.fullHeight - win.height, pointerDown + 90 - win.height)) }
         x: (win.width - width) / 2
         y: (win.fullHeight - height) / 2 - slide
         rotation: win.turned ? 90 : 0
@@ -111,7 +113,7 @@ Window {
                     tools.wantX = Math.max(8, Math.min(tools.x + dx, tools.endX - tools.width - 12))
                     tools.wantY = Math.max(8, Math.min(tools.y + dy, tools.endY - tools.height - 12))
                 }
-                onReleased: { if (!moving) tools.open = !tools.open; tools.wake() }
+                onReleased: { if (!moving) { stage.held = stage.slideNow(); tools.open = !tools.open }; tools.wake() }
             }
         }
 
