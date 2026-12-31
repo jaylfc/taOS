@@ -1,0 +1,2 @@
+- Fixed the phone's top bar at a larger display scale: icons no longer lie on top of each other. When there is little room beside the camera hole, the sound icon goes first and then the number beside the battery; taOS button, network, battery and clock always stay.
+- The room the bar keeps free for the camera hole now has the same size on the glass at every scale, also when you change the scale while it runs.

@@ -3,7 +3,7 @@
 """Phone home screen and bar survive output rotation in a real KWin.
 
 Starts taos-bar and taos-launcher --home on a virtual output, rotates the
-output (and toggles the panel off/on between turns) and checks after each step
+output (and toggles the panel off/on between turns), changes its scale and checks after each step
 that both layer surfaces exist at the output's current size. A control confirms
 the same check fails when the launcher is stopped.
 
@@ -52,6 +52,7 @@ class Session:
             "TAOS_KWIN_PREFIX": os.path.join(root, "opt/taos/kwin"),
             "TAOS_KWIN_PROFILE": "mobile",
             "TAOS_THEME_VARIANT": "dark",
+            "TAOS_BAR_SAFE_AREA": "94,0,54",
         }
         for k in ("QT_PLUGIN_PATH", "QML2_IMPORT_PATH", "QML_IMPORT_PATH", "LD_LIBRARY_PATH", "XDG_DATA_DIRS", "XDG_CONFIG_DIRS"):
             v = os.environ.get(k)
@@ -134,6 +135,21 @@ class Session:
                               env=dict(self.env, QT_QPA_PLATFORM="wayland"),
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1.0)
+
+    def scale(self, scale):
+        subprocess.check_call(["kscreen-doctor", "output.%s.scale.%s" % (self.output_name(), scale)],
+                              env=dict(self.env, QT_QPA_PLATFORM="wayland"),
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def expect_safe_area(self, scale, left, right):
+        """The bar's last word on the room beside the camera hole: the same size on the glass at every scale."""
+        want = "safe area %d,0,%d at scale %.2f" % (left, right, scale)
+
+        def said():
+            lines = [line for line in self.read("bar").splitlines() if "safe area " in line]
+            return bool(lines) and lines[-1].endswith(want)
+        self.until(said, "bar line '%s'" % want, 15)
+        print("ok  " + want)
 
     def panel(self, enable):
         name = self.output_name()
@@ -254,6 +270,12 @@ def main():
             bar_s, out = expect_surface(s, "taos-bar", label, full_height=False)
             launcher_s, _ = expect_surface(s, "taos-launcher", label, full_height=True)
             print("ok  %s bar=%sx%s launcher=%sx%s out=%sx%s" % (label, bar_s["w"], bar_s["h"], launcher_s["w"], launcher_s["h"], out.get("w"), out.get("h")))
+
+        # The bar is told its room at scale 2; a change of scale while it runs must not change it on the glass.
+        # (KWin's virtual output starts at scale 1, whatever --scale says.)
+        for scale, left, right in ((1, 188, 108), (2, 94, 54), (2.75, 68, 39), (1.5, 125, 72), (2, 94, 54)):
+            s.scale(scale)
+            s.expect_safe_area(scale, left, right)
 
         # Control: with the launcher stopped the same check fails.
         launcher.terminate()

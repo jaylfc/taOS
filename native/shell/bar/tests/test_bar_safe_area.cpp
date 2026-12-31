@@ -105,6 +105,26 @@ class TestBarSafeArea : public QObject {
         return view;
     }
 
+    QQuickView *loadAt(const QVariantMap &props, int width) {
+        auto *view = new QQuickView(&engine, nullptr);
+        view->setResizeMode(QQuickView::SizeRootObjectToView);
+        view->setInitialProperties(props);
+        view->setSource(QUrl::fromLocalFile(QStringLiteral(TAOS_BAR_QML_DIR "/Bar.qml")));
+        if (view->status() != QQuickView::Ready) {
+            for (const auto &e : view->errors())
+                qWarning() << e.toString();
+            delete view;
+            return nullptr;
+        }
+        view->resize(width, int(view->rootObject()->height()));
+        view->show();
+        if (!QTest::qWaitForWindowExposed(view)) {
+            delete view;
+            return nullptr;
+        }
+        return view;
+    }
+
 private slots:
     void initTestCase() { registerSingletons(); }
 
@@ -173,6 +193,91 @@ private slots:
         auto *taos = find(root, QStringLiteral("taosButton"), true);
         QVERIFY(taos);
         QCOMPARE(rectInRoot(taos, root).x(), 8.0);  // sidePadding - 4
+        QVERIFY(find(root, QStringLiteral("batteryPercent"), true));
+        QVERIFY(find(root, QStringLiteral("audioItem"), true));
+        delete view;
+    }
+
+    void desktopProfileAt540Unchanged() {
+        auto *view = loadAt({{"barHeight", 40}, {"outputName", QString()}, {"phoneProfile", false}}, 540);
+        QVERIFY(view);
+        auto *root = view->rootObject();
+        QVERIFY(root);
+        QTRY_COMPARE_WITH_TIMEOUT(int(root->width()), 540, 2000);
+        QVERIFY(find(root, QStringLiteral("taosButton"), true));
+        QVERIFY(find(root, QStringLiteral("launcherButton"), true));
+        QVERIFY(find(root, QStringLiteral("desktopViewItem"), true));
+        QVERIFY(find(root, QStringLiteral("displayItem"), true));
+        QVERIFY(find(root, QStringLiteral("networkItem"), true));
+        QVERIFY(find(root, QStringLiteral("audioItem"), true));
+        QVERIFY(find(root, QStringLiteral("batteryItem"), true));
+        QVERIFY(find(root, QStringLiteral("batteryPercent"), true));
+        QVERIFY(find(root, QStringLiteral("clockButton"), true));
+        QCOMPARE(root->height(), 40);
+        delete view;
+    }
+
+    void noOverlapAtPhoneWidths() {
+        for (int width : {360, 393, 540}) {
+            auto *view = loadAt({{"barHeight", 40}, {"outputName", QString()}, {"safeAreaLeft", 94}, {"safeAreaRight", 54},
+                               {"phoneProfile", true}, {"focusedAppName", QStringLiteral("A program with a very long name")}}, width);
+            QVERIFY(view);
+            auto *root = view->rootObject();
+            QVERIFY(root);
+            QTRY_COMPARE_WITH_TIMEOUT(int(root->width()), width, 2000);
+            QList<QRectF> places;
+            QStringList names;
+            const QStringList wanted = {QStringLiteral("taosButton"), QStringLiteral("networkItem"),
+                                        QStringLiteral("audioItem"), QStringLiteral("batteryItem"),
+                                        QStringLiteral("clockButton")};
+            for (const QString &name : wanted) {
+                auto *item = find(root, name, true);
+                if (!item) continue;
+                const QRectF r = rectInRoot(item, root);
+                QVERIFY2(r.left() >= 94, qPrintable(QStringLiteral("%1 left %2 at %3").arg(name).arg(r.left()).arg(width)));
+                QVERIFY2(r.right() <= root->width() - 54, qPrintable(QStringLiteral("%1 right %2 at %3").arg(name).arg(r.right()).arg(width)));
+                for (int i = 0; i < places.size(); ++i)
+                    QVERIFY2(!places.at(i).intersects(r), qPrintable(QStringLiteral("%1 overlaps %2 at %3 wide").arg(name, names.at(i)).arg(width)));
+                places << r;
+                names << name;
+            }
+            for (const char *name : {"taosButton", "networkItem", "batteryItem", "clockButton"})
+                QVERIFY2(find(root, QString::fromLatin1(name), true), qPrintable(QStringLiteral("%1 missing at %2").arg(QLatin1String(name)).arg(width)));
+            const QRect hole(45, 21, 26, 26);
+            for (const QString &name : names)
+                QVERIFY2(!rectInRoot(find(root, name, true), root).toRect().intersects(hole),
+                         qPrintable(QStringLiteral("%1 in hole at %2").arg(name).arg(width)));
+            delete view;
+        }
+    }
+
+    void narrowWidthDropsLeastImportantFirst() {
+        for (int width : {360, 393}) {
+            auto *view = loadAt({{"barHeight", 40}, {"outputName", QString()}, {"safeAreaLeft", 94}, {"safeAreaRight", 54},
+                               {"phoneProfile", true}, {"focusedAppName", QStringLiteral("A program with a very long name")}}, width);
+            QVERIFY(view);
+            auto *root = view->rootObject();
+            QVERIFY(root);
+            QTRY_COMPARE_WITH_TIMEOUT(int(root->width()), width, 2000);
+            QVERIFY2(find(root, QStringLiteral("taosButton"), true), qPrintable(QString::number(width)));
+            QVERIFY2(find(root, QStringLiteral("networkItem"), true), qPrintable(QString::number(width)));
+            QVERIFY2(find(root, QStringLiteral("batteryItem"), true), qPrintable(QString::number(width)));
+            QVERIFY2(find(root, QStringLiteral("clockButton"), true), qPrintable(QString::number(width)));
+            QVERIFY2(!find(root, QStringLiteral("audioItem"), true), qPrintable(QStringLiteral("audio should drop first at %1").arg(width)));
+            delete view;
+        }
+    }
+
+    void phone540KeepsBatteryPercent() {
+        auto *view = loadAt({{"barHeight", 40}, {"outputName", QString()}, {"safeAreaLeft", 94}, {"safeAreaRight", 54},
+                           {"phoneProfile", true}, {"focusedAppName", QStringLiteral("A program with a very long name")}}, 540);
+        QVERIFY(view);
+        auto *root = view->rootObject();
+        QVERIFY(root);
+        QTRY_COMPARE_WITH_TIMEOUT(int(root->width()), 540, 2000);
+        QVERIFY2(find(root, QStringLiteral("batteryItem"), true), "battery stays at 540");
+        QVERIFY2(find(root, QStringLiteral("batteryPercent"), true), "battery percent visible at 540 like today");
+        QVERIFY2(find(root, QStringLiteral("audioItem"), true), "audio fits at 540");
         delete view;
     }
 
@@ -184,6 +289,49 @@ private slots:
         }
         QVERIFY(BarManager::parseSafeArea(QStringLiteral("94, 0,54"), &area));
         QCOMPARE(area, QMargins(94, 0, 54, 0));
+    }
+
+    void safeAreaAcceptsScaleAndConverts() {
+        QMargins area;
+        qreal refScale = 0;
+        for (const char *bad : {"1,2,3,4,5", "94,0,54,0", "94,0,54,-1", "94,0,54,nan", "94,0,54,9", "94,0,54,abc"})
+            QVERIFY2(!BarManager::parseSafeArea(QString::fromLatin1(bad), &area, &refScale), bad);
+        QVERIFY(BarManager::parseSafeArea(QStringLiteral("94,0,54"), &area, &refScale));
+        QCOMPARE(area, QMargins(94, 0, 54, 0));
+        QCOMPARE(refScale, 2.0);
+        QVERIFY(BarManager::parseSafeArea(QStringLiteral("94,0,54,2"), &area, &refScale));
+        QCOMPARE(refScale, 2.0);
+        const QMargins at2 = BarManager::scaleSafeArea(area, refScale, 2.0);
+        const QMargins at275 = BarManager::scaleSafeArea(area, refScale, 2.75);
+        QCOMPARE(at2, QMargins(94, 0, 54, 0));
+        QCOMPARE(at275.left(), qRound(94.0 * 2.0 / 2.75));
+        QCOMPARE(at275.right(), qRound(54.0 * 2.0 / 2.75));
+        QVERIFY(qAbs(qRound(at2.left() * 2.0) - qRound(at275.left() * 2.75)) <= 2);
+        QVERIFY(qAbs(qRound(at2.right() * 2.0) - qRound(at275.right() * 2.75)) <= 2);
+    }
+
+    // The order in which things go is fixed: never sound without the battery's number, and what went stays away.
+    void narrowerNeverBringsSomethingBack() {
+        auto *view = loadAt({{"barHeight", 40}, {"outputName", QString()}, {"safeAreaLeft", 94}, {"safeAreaRight", 54},
+                             {"phoneProfile", true}}, 540);
+        QVERIFY(view);
+        auto *root = view->rootObject();
+        bool audio = true, percent = true, sawPercentAlone = false;
+        for (int width = 540; width >= 360; width -= 4) {
+            view->resize(width, view->height());
+            QTRY_COMPARE_WITH_TIMEOUT(int(root->width()), width, 2000);
+            const bool a = find(root, QStringLiteral("audioItem"), true), p = find(root, QStringLiteral("batteryPercent"), true);
+            QVERIFY2(!a || p, qPrintable(QStringLiteral("sound without the battery's number at %1").arg(width)));
+            QVERIFY2((audio || !a) && (percent || !p), qPrintable(QStringLiteral("something came back at %1").arg(width)));
+            sawPercentAlone = sawPercentAlone || (p && !a);
+            audio = a;
+            percent = p;
+            QTRY_VERIFY2_WITH_TIMEOUT(rectInRoot(find(root, QStringLiteral("taosButton"), true), root).right()
+                                      <= rectInRoot(find(root, QStringLiteral("networkItem"), true), root).left(), qPrintable(QString::number(width)), 2000);
+        }
+        QVERIFY(sawPercentAlone);
+        QVERIFY(!audio && !percent);
+        delete view;
     }
 };
 

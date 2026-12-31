@@ -21,12 +21,16 @@ class BarManager : public QObject {
 public:
     QQmlEngine *engine() { return &m_engine; }  // for other windows of this process (singletons belong to one engine)
     // "left,top,right", each a whole number from 0 to 400. Anything else: false, *area stays as it was.
-    static bool parseSafeArea(const QString &text, QMargins *area);
+    // With refScale a fourth value is allowed: the scale of the screen the three were measured at, 0.5 to 8 (default 2).
+    static bool parseSafeArea(const QString &text, QMargins *area, qreal *refScale = nullptr);
+    // The same physical room on the glass at a different logical scale.
+    static QMargins scaleSafeArea(const QMargins &area, qreal refScale, qreal screenScale);
 
     struct Options {
         int height = 40;          // used when heightPinned (--height), else the theme's layout.barHeight
         bool heightPinned = false;
         QMargins safeArea;        // room for a camera hole and round corners; bottom unused
+        qreal safeAreaRefScale = 2.0; // logical scale the safeArea values were measured at
         Theme *theme = nullptr;   // layout and skin: which surfaces exist, where, how tall
         QString trayUrl;
         QString onlyOutput;  // empty: every output
@@ -65,6 +69,8 @@ private:
     void removeScreen(QScreen *s);
     void resyncScreen(QScreen *s);
     void handleSurfaceLost(QScreen *s);
+    void applySafeArea(QQuickView *v);   // the room of Options::safeArea, converted to the real scale of this window
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void configureSurface(QQuickView *v, QScreen *s, int height, bool atBottom, bool reserve, const char *scope);
     void updateSurfaceBlur(QQuickView *v, const QString &surfaceKind, int radius = 0);
     void syncAllBlurs();

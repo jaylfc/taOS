@@ -44,17 +44,50 @@ int BarManager::barHeight() const {
     return h;
 }
 
-bool BarManager::parseSafeArea(const QString &text, QMargins *area) {
+bool BarManager::parseSafeArea(const QString &text, QMargins *area, qreal *refScale) {
     const QStringList parts = text.split(QLatin1Char(','));
-    if (parts.size() != 3) return false;
+    if (parts.size() != 3 && !(refScale && parts.size() == 4)) return false;
     int v[3];
     for (int i = 0; i < 3; ++i) {
         bool ok = false;
         v[i] = parts.at(i).trimmed().toInt(&ok);
         if (!ok || v[i] < 0 || v[i] > 400) return false;
     }
+    qreal scale = 2.0;
+    if (parts.size() == 4) {
+        bool ok = false;
+        scale = parts.at(3).trimmed().toDouble(&ok);
+        if (!ok || !(scale >= 0.5 && scale <= 8.0)) return false;
+    }
     *area = QMargins(v[0], v[1], v[2], 0);
+    if (refScale) *refScale = scale;
     return true;
+}
+
+QMargins BarManager::scaleSafeArea(const QMargins &area, qreal refScale, qreal screenScale) {
+    if (refScale <= 0 || screenScale <= 0) return area;
+    const qreal f = refScale / screenScale;
+    return QMargins(qRound(area.left() * f), qRound(area.top() * f), qRound(area.right() * f), 0);
+}
+
+// The scale is asked of the window, not of its screen: on Wayland a screen only knows whole numbers (3 for 2.75), and
+// the window learns the true one a moment after it is shown and at every change (DevicePixelRatioChange).
+void BarManager::applySafeArea(QQuickView *v) {
+    QObject *root = v->rootObject();
+    if (!root || m_o.safeArea.isNull()) return;
+    const qreal scale = v->devicePixelRatio();
+    const QMargins safe = scaleSafeArea(m_o.safeArea, m_o.safeAreaRefScale, scale);
+    if (safe == QMargins(root->property("safeAreaLeft").toInt(), root->property("safeAreaTop").toInt(), root->property("safeAreaRight").toInt(), 0)) return;
+    root->setProperty("safeAreaLeft", safe.left());
+    root->setProperty("safeAreaTop", safe.top());
+    root->setProperty("safeAreaRight", safe.right());
+    fprintf(stderr, "taos-bar: safe area %d,%d,%d at scale %.2f\n", safe.left(), safe.top(), safe.right(), scale);
+}
+
+bool BarManager::eventFilter(QObject *watched, QEvent *event) {
+    if (event->type() == QEvent::DevicePixelRatioChange)
+        if (auto *v = qobject_cast<QQuickView *>(watched)) applySafeArea(v);
+    return QObject::eventFilter(watched, event);
 }
 
 static bool bottomEdge(const Theme *t) { return t && t->barEdge() == QLatin1String("bottom"); }
@@ -355,9 +388,6 @@ void BarManager::addScreen(QScreen *s) {
     v->setInitialProperties({{QStringLiteral("barHeight"), barH},
                              {QStringLiteral("barEdge"), atBottom ? QStringLiteral("bottom") : QStringLiteral("top")},
                              {QStringLiteral("outputName"), s->name()},
-                             {QStringLiteral("safeAreaLeft"), m_o.safeArea.left()},
-                             {QStringLiteral("safeAreaTop"), m_o.safeArea.top()},
-                             {QStringLiteral("safeAreaRight"), m_o.safeArea.right()},
                              {QStringLiteral("phoneProfile"), GlassRegion::isPhoneProfile()}});
     v->setSource(QUrl(m_o.qmlUrl));
     if (v->status() != QQuickView::Ready) {
@@ -366,6 +396,8 @@ void BarManager::addScreen(QScreen *s) {
         return;
     }
     v->create();  // platform window must exist before LayerShellQt can configure it
+    applySafeArea(v);
+    v->installEventFilter(this);
     configureSurface(v, s, barH, atBottom, true, "taos-bar");
     if (!LayerShellQt::Window::get(v) && !m_warnedOutputs.contains(s))
         { m_warnedOutputs.insert(s); fprintf(stderr, "taos-bar: layer shell is not available on output %s (not a layer-shell compositor?)\n", qPrintable(s->name())); }
@@ -397,6 +429,7 @@ void BarManager::resyncScreen(QScreen *s) {
     if (!s) return;
     if (QQuickView *v = m_views.value(s)) {
         const int barH = barHeight();
+        applySafeArea(v);
         configureSurface(v, s, barH, bottomEdge(m_o.theme), true, "taos-bar");
         updateSurfaceBlur(v, m_o.theme ? m_o.theme->barSurface() : QStringLiteral("translucent"), 0);
     }
