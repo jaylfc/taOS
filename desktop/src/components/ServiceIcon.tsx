@@ -8,9 +8,8 @@ interface Props {
 }
 
 /**
- * Launchpad-style icon tile for an installed service.
- * Matches the LaunchpadIcon sizing and shape (w-14 h-14 rounded-2xl).
- * Falls back to a generic grid icon if the image URL 404s.
+ * An installed service in the Launchpad: its maker's own icon, as large as taOS's tiles and with nothing behind it.
+ * Without a picture, or when it does not load, a taOS tile with a grid stands in.
  */
 export function ServiceIcon({ service, onClick }: Props) {
   const [imgFailed, setImgFailed] = useState(false);
@@ -22,12 +21,12 @@ export function ServiceIcon({ service, onClick }: Props) {
       className="flex flex-col items-center gap-2 p-3 rounded-xl hover:bg-white/5 transition-colors"
       aria-label={`Open ${service.display_name}`}
     >
-      <div className="w-14 h-14 rounded-2xl bg-shell-surface-hover flex items-center justify-center overflow-hidden">
+      <div className={`w-14 h-14 flex items-center justify-center ${showImg ? "" : "rounded-2xl bg-shell-surface-hover"}`}>
         {showImg ? (
           <img
             src={service.icon!}
             alt={service.display_name}
-            className="w-8 h-8 object-contain text-shell-text"
+            className="w-full h-full object-contain"
             onError={() => setImgFailed(true)}
           />
         ) : (
