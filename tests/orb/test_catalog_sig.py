@@ -9,8 +9,7 @@ import stat
 import sys
 from pathlib import Path
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
-from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from tinyagentos.orb.frames import OrbError
@@ -228,11 +227,11 @@ def test_verify_catalog_not_json_object_raises_orberror(keys_dict, test_key):
 def test_verify_catalog_expires_valid_iso_accepted(keys_dict, test_key):
     """expires valid ISO 8601 -> accepted."""
     private_key, _, _ = test_key
-    catalog_bytes = b'{"serial": 1, "expires": "2027-01-01T00:00:00+00:00"}'
+    catalog_bytes = b'{"serial": 1, "expires": "2099-01-01T00:00:00+00:00"}'
     sig_bytes = sign_catalog(private_key, catalog_bytes)
     result = catalog_sig.verify_catalog(catalog_bytes, sig_bytes, keys_dict)
     assert result["serial"] == 1
-    assert result["expires"] == "2027-01-01T00:00:00+00:00"
+    assert result["expires"] == "2099-01-01T00:00:00+00:00"
 
 
 def test_verify_catalog_expires_past_still_accepted(keys_dict, test_key):
