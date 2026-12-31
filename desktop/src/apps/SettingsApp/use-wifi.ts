@@ -138,6 +138,32 @@ export function useWifi() {
     }
   };
 
+  const handleForget = async (ssid: string) => {
+    setStatus(`Forgetting ${ssid}...`);
+    setError(null);
+    try {
+      const res = await fetch("/api/hardware/wifi/forget", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ ssid }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        const msg = body?.error ? `Forget failed: ${body.error}` : `Forget failed (${res.status})`;
+        setError(msg);
+        setStatus(null);
+        return;
+      }
+      setStatus(null);
+      take()();
+      await loadWithTimeout();
+    } catch {
+      setError("Could not reach taOS.");
+      setStatus(null);
+    }
+  };
+
   const handleJoinClick = (ssid: string, secured: boolean) => {
     if (secured) {
       setConnectingSsid(ssid);
@@ -261,6 +287,7 @@ export function useWifi() {
     joinButtonRefs,
     handleToggleWifi,
     handleDisconnect,
+    handleForget,
     handleJoinClick,
     handleConnect,
     handlePasswordKeyDown,

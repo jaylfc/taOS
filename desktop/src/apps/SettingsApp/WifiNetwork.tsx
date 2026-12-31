@@ -1,4 +1,4 @@
-import { Copy, Eye, EyeOff, Lock, LogIn, LogOut, Wifi as WifiIcon } from "lucide-react";
+import { Copy, Eye, EyeOff, Lock, LogIn, LogOut, Trash2, Wifi as WifiIcon } from "lucide-react";
 import { PillButton, RoundButton } from "@/components/look";
 import { copyText } from "@/lib/clipboard";
 import { Input, Row } from "./parts";
@@ -33,12 +33,13 @@ function PasswordLine({ ap, wifi, errorId }: { ap: AccessPoint; wifi: WifiState;
   );
 }
 
-export function WifiNetwork({ ap, wifi, index }: { ap: AccessPoint; wifi: WifiState; index: number }) {
+export function WifiNetwork({ ap, wifi, index, onDisconnect, onForget }: {
+  ap: AccessPoint; wifi: WifiState; index: number; onDisconnect: () => void; onForget: () => void;
+}) {
   const { connectingSsid, submitting, disconnecting, joinButtonRefs } = wifi;
   const connecting = connectingSsid === ap.ssid;
   const name = ap.ssid || "Hidden network";
   const join = () => wifi.handleJoinClick(ap.ssid, ap.secured);
-  const leave = () => void wifi.handleDisconnect(ap.iface ?? wifi.getIface());
   const word = connecting && ap.secured && submitting ? "Connecting" : connecting && !ap.secured ? "Joining" : "Join";
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-2">
@@ -53,10 +54,12 @@ export function WifiNetwork({ ap, wifi, index }: { ap: AccessPoint; wifi: WifiSt
         )}
         menu={() => [
           ap.active
-            ? { label: "Disconnect", icon: <LogOut size={14} />, action: leave, disabled: connecting || disconnecting }
+            ? { label: "Disconnect", icon: <LogOut size={14} />, action: onDisconnect, disabled: connecting || disconnecting }
             : ap.key_mgmt === "enterprise"
               ? undefined
               : { label: "Join", icon: <LogIn size={14} />, action: join, disabled: connecting },
+          // only the connected one is known to be saved: the list says nothing about the others
+          ap.active ? { label: "Forget this network", icon: <Trash2 size={14} />, action: onForget, danger: true, disabled: connecting || disconnecting } : undefined,
           { label: "Copy name", icon: <Copy size={14} />, action: () => void copyText(name) },
         ].filter((item): item is NonNullable<typeof item> => item !== undefined)}
       >
@@ -64,7 +67,7 @@ export function WifiNetwork({ ap, wifi, index }: { ap: AccessPoint; wifi: WifiSt
         {ap.key_mgmt === "enterprise" && !ap.active ? (
           <span className="text-shell-text/70">Enterprise network, not supported yet</span>
         ) : ap.active ? (
-          <PillButton onClick={leave} disabled={connecting || disconnecting} accessibleName={`Disconnect from ${ap.ssid || "this network"}`}>Disconnect</PillButton>
+          <PillButton onClick={onDisconnect} disabled={connecting || disconnecting} accessibleName={`Disconnect from ${ap.ssid || "this network"}`}>Disconnect</PillButton>
         ) : (
           <PillButton
             ref={(el) => {

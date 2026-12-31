@@ -61,6 +61,7 @@ it("Wi-Fi: a check asked before Disconnect does not bring back what it saw", asy
   render(<WifiPanel />);
   await act(() => vi.advanceTimersByTimeAsync(10_000));
   fireEvent.click(screen.getByRole("button", { name: /Disconnect from Home/i }));
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
   await act(() => vi.advanceTimersByTimeAsync(0));
   await act(async () => { late(json(state("Ghost"))); });
   expect(screen.queryByText("Ghost")).toBeNull();

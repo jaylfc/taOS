@@ -10,6 +10,12 @@ function json(obj: unknown, status = 200) {
   });
 }
 
+// Whose Bluetooth it is stands in BluetoothPanel.names.test.tsx; here every request is one of Bluetooth itself.
+vi.mock("@/lib/machines", async (original) => ({
+  ...(await original<typeof import("@/lib/machines")>()),
+  useComputers: () => ({ here: null, controller: null }),
+}));
+
 describe("BluetoothPanel", () => {
   afterEach(() => vi.restoreAllMocks());
 
@@ -38,7 +44,7 @@ describe("BluetoothPanel", () => {
       json({ available: false, adapters: [], devices: [] })
     );
     render(<BluetoothPanel />);
-    expect(await screen.findByText("Bluetooth controls need BlueZ, which is not running on this device.")).toBeInTheDocument();
+    expect(await screen.findByText("Bluetooth controls need BlueZ, which is not running on the controller.")).toBeInTheDocument();
   });
 
   it("adapters empty text", async () => {

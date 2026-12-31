@@ -92,6 +92,8 @@ describe("a save that failed", () => {
     const sw = await main().findByRole("switch", { name });
     expect(sw).toBeChecked();
     fireEvent.click(sw);
+    // only turning Wi-Fi off asks first
+    if (name === "Wi-Fi") fireEvent.click(await screen.findByRole("button", { name: "Turn off" }));
     await waitFor(() => expect(calls.some((c) => `${c.method} ${c.url}` === route)).toBe(true), { timeout: 2000 });
     expect((await main().findAllByRole("alert")).length).toBeGreaterThan(0);
     await waitFor(() => expect(main().getByRole("switch", { name })).toBeChecked());

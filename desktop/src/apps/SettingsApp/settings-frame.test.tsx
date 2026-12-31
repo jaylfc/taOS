@@ -201,8 +201,10 @@ describe("an idle window", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
     const before = calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-    // Wi-Fi and Bluetooth are read every 10 seconds, as before
-    expect(calls.length - before, page.id).toBe(page.id === "network" ? 12 : 0);
+    // Wi-Fi and Bluetooth are read every 10 seconds, the name of their machine every 30
+    const later = calls.slice(before).map((c) => c.url);
+    const names = later.filter((url) => url === "/api/cluster/this-computer").length;
+    expect([later.length - names, names], page.id).toEqual(page.id === "network" ? [12, 2] : [0, 0]);
     unmount();
   });
 });
