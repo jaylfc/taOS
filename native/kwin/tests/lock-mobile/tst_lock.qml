@@ -243,6 +243,9 @@ TestCase {
         press(s.lock, right)
         mouseClick(one(s.lock, "key-submit"))
         tryCompare(s.lock, "unlocked", true)
+        // The greeter ends after an unlock. Left alive, its settings would write the old length again half a second later.
+        s.lock.destroy()
+        wait(20)
     }
     function test_the_pin_is_checked_by_itself_after_one_unlock() {
         var file = newMemory(), first = strict("2580", file)
