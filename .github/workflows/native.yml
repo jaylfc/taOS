@@ -146,6 +146,18 @@ jobs:
           name: kwin-glassregion-qml
           path: ${{ runner.temp }}/kwin-qml
           if-no-files-found: error
+      - name: Build and stage the accent border effect
+        run: |
+          apt-get install -y --no-install-recommends kwin-dev libepoxy-dev pkg-config extra-cmake-modules
+          cmake -S native/kwin/effect/accentborder -B build-accentborder -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-accentborder --parallel 2
+          cmake --install build-accentborder --prefix "$RUNNER_TEMP/kwin-effects" --component taos
+      - name: Upload the accent border effect
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: kwin-effects
+          path: ${{ runner.temp }}/kwin-effects
+          if-no-files-found: error
 
   kwin-window-fit:
     # The window rule against the KWin the desktop ships (Debian trixie, KWin 6), on virtual outputs.
@@ -172,6 +184,13 @@ jobs:
           ctest --test-dir /tmp/build-glassregion --output-on-failure
           cmake --install /tmp/build-glassregion --prefix /tmp/kwin-qml
           chmod -R a+rX /tmp/kwin-qml
+      - name: Build the accent border effect against Debian's KWin
+        run: |
+          apt-get install -y --no-install-recommends kwin-dev libepoxy-dev pkg-config extra-cmake-modules
+          cmake -S native/kwin/effect/accentborder -B /tmp/build-accentborder -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/build-accentborder --parallel 2
+          cmake --install /tmp/build-accentborder --prefix /tmp/kwin-effects --component taos
+          chmod -R a+rX /tmp/kwin-effects
       - name: window-fit in a real KWin
         # as an ordinary user, as a session runs. Docker's seccomp profile leaves no namespaces for Chromium's
         # sandbox, so this test run alone starts Chromium without it.
@@ -210,6 +229,8 @@ jobs:
             python3 native/kwin/tests/window-fit/check_window_frames_blur_kwin.py'
           su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_KWIN_QML_DIR=/tmp/kwin-qml TAOS_FRAME_SHOTS_DIR=/tmp/frame-shots \
             python3 native/kwin/tests/window-fit/check_window_accent_border_kwin.py'
+          su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 TAOS_KWIN_QML_DIR=/tmp/kwin-qml TAOS_KWIN_EFFECT_DIR=/tmp/kwin-effects TAOS_FRAME_SHOTS_DIR=/tmp/frame-shots \
+            python3 native/kwin/tests/window-fit/check_window_accent_border_effect_kwin.py'
       - name: wallpaper screen-change reload in real KWin, lock contrast and lock screen QML tests
         run: |
           su tester -c 'TAOS_TEST_REQUIRE_KWIN=1 python3 native/kwin/tests/window-fit/test_wallpaper_screens_kwin.py'
@@ -434,6 +455,11 @@ jobs:
         with:
           name: kwin-glassregion-qml
           path: ${{ runner.temp }}/kwin-qml
+      - name: Download the accent border effect (built against Debian 13's KWin)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: kwin-effects
+          path: ${{ runner.temp }}/kwin-effects
       - uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809  # v4.2.4
         with:
           path: |
@@ -482,7 +508,7 @@ jobs:
             --licences "$stage/opt/taos/apps/licenses" --sources "$RUNNER_TEMP/bundle/sources" \
             /usr/lib/x86_64-linux-gnu/libzim.so.8
           sh native/install-desktop.sh --root "$stage" \
-            --shell-build build-shell --kwin-qml-dir "$RUNNER_TEMP/kwin-qml" \
+            --shell-build build-shell --kwin-qml-dir "$RUNNER_TEMP/kwin-qml" --kwin-effect-dir "$RUNNER_TEMP/kwin-effects" \
             --apps-lib "$RUNNER_TEMP/apps-lib" \
             --apps-build build-apps --apps-build build-activity --apps-build build-settings
           # the bundle packer reads the staged root and writes the archive, checksum and manifest

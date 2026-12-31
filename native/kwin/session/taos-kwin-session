@@ -267,6 +267,7 @@ export XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE MOZ_ENABLE_WAYLA
 # KWin and the KDE tools use the system Qt: never the shell's private Qt.
 unset LD_LIBRARY_PATH QT_PLUGIN_PATH QML_IMPORT_PATH QT_WAYLAND_SHELL_INTEGRATION
 KWIN_QML_DIR=${TAOS_KWIN_QML_DIR:-/opt/taos/shell/kwin-qml}
+KWIN_EFFECT_DIR=${TAOS_KWIN_EFFECT_DIR:-/opt/taos/shell/kwin-effects}
 if [ -r "$KWIN_QML_DIR/org/taos/kwin/glassregion/qt-abi" ]; then
     plugin_abi=$(head -n 1 "$KWIN_QML_DIR/org/taos/kwin/glassregion/qt-abi" | tr -d '[:space:]')
     sys_qt=$(dpkg-query -W -f='${Version}\n' libqt6core6t64 2>/dev/null | sed -n 's/^\([0-9]*\.[0-9]*\).*/\1/p' | head -n 1)
@@ -279,6 +280,11 @@ if [ -r "$KWIN_QML_DIR/org/taos/kwin/glassregion/qt-abi" ]; then
     else
         log "skipping $KWIN_QML_DIR (built for Qt ${plugin_abi:-unknown}, system Qt is ${sys_qt:-unknown}); frames load without blur"
     fi
+fi
+# Our KWin effects. KWin itself refuses one that was built for another version of it.
+if [ -d "$KWIN_EFFECT_DIR/kwin/effects/plugins" ]; then
+    QT_PLUGIN_PATH=$KWIN_EFFECT_DIR
+    export QT_PLUGIN_PATH
 fi
 # Prefer Mesa (the display GPU is Intel; the NVIDIA cards are compute only).
 [ -r /usr/share/glvnd/egl_vendor.d/50_mesa.json ] && __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json \

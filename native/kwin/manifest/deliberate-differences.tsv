@@ -60,3 +60,4 @@ share/kwin/decorations/taos/contents/ui/AppIcon.qml	added	tsk-hppksc: optional L
 share/kwin/decorations/taos/contents/ui/IconCheckBridge.qml	added	tsk-hppksc: optional Loader bridge to IconCheck of org.taos.kwin.glassregion: a letter for an app icon that draws nothing
 lib/taos_window_location.py	added	tsk-kbe3dp: the bridge says where every window runs, read from the window's process
 share/defaults/auroraerc	added	tsk-47jcf2: the window frame a new desktop starts with (Islands); Settings writes the choice of the person into ~/.config/auroraerc
+share/defaults/kwinrc	changed	tsk-mkanjt: switches on the line in the accent colour around windows with their own title bar

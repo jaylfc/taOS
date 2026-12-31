@@ -14,10 +14,7 @@ REPO = Path(__file__).resolve().parents[1]
 NATIVE = REPO / "native"
 CHECK = NATIVE / "ci" / "check-bundle-components.py"
 
-PIECES = (
-    "taos-bar taos-dock taos-window taos-display taos-theme taos-launcher taos-search taos-notifyd "
-    "taos-pilld taos-appgroups taos-desktop-icons taos-toasts taos-saver-host taos-piece-host"
-).split()
+PIECES = ["taos-bar", "taos-dock", "taos-window", "taos-display", "taos-theme", "taos-launcher", "taos-search", "taos-notifyd", "taos-pilld", "taos-appgroups", "taos-desktop-icons", "taos-toasts", "taos-saver-host", "taos-piece-host"]
 # One desktop file per app of ours; its Exec line names the program the apps build makes.
 APPS = sorted(
     line.removeprefix("Exec=").split()[0]
@@ -32,7 +29,7 @@ def _stand_in(path: Path) -> None:
     path.chmod(0o755)
 
 
-def _bundle(tmp_path: Path, pieces: list[str], *, with_kwin_qml: bool = True) -> Path:
+def _bundle(tmp_path: Path, pieces: list[str], *, with_kwin_qml: bool = True, with_effect: bool = True) -> Path:
     """Install the given shell pieces with the real installer and pack the root with the real packer."""
     shell, apps, kwin_qml, root, out = (tmp_path / n for n in ("shell", "apps", "kwin-qml", "root", "out"))
     for d in (shell, apps, root / "usr" / "bin"):
@@ -50,6 +47,11 @@ def _bundle(tmp_path: Path, pieces: list[str], *, with_kwin_qml: bool = True) ->
         (mod / "qt-abi").write_text("6.8\n")
         _stand_in(mod / "libtaosglassregionplugin.so")
         install_cmd.extend(["--kwin-qml-dir", kwin_qml])
+    if with_effect:
+        plugins = tmp_path / "effects" / "kwin" / "effects" / "plugins"
+        plugins.mkdir(parents=True)
+        _stand_in(plugins / "taos_accent_border.so")
+        install_cmd.extend(["--kwin-effect-dir", tmp_path / "effects"])
     for command in (
         install_cmd,
         ["sh", NATIVE / "ci" / "build-native-bundle.sh", "--root", root, "--out", out],
@@ -145,6 +147,12 @@ def test_bundle_without_kwin_glassregion_qml_fails(tmp_path):
     r = _check(_bundle(tmp_path, [*PIECES, "taos-overview-desktop"], with_kwin_qml=False))
     assert r.returncode == 1, r.stdout + r.stderr
     assert "opt/taos/shell/kwin-qml/org/taos/kwin/glassregion/qmldir" in r.stderr
+
+
+def test_bundle_without_the_accent_border_effect_fails(tmp_path):
+    r = _check(_bundle(tmp_path, [*PIECES, "taos-overview-desktop"], with_effect=False))
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "opt/taos/shell/kwin-effects/kwin/effects/plugins/taos_accent_border.so" in r.stderr
 
 
 def test_bundle_without_one_of_our_apps_fails(tmp_path):

@@ -48,6 +48,7 @@ shell_build=""
 apps_builds=""   # one directory per line: a name with a space stays whole
 apps_libs=""
 kwin_qml_dir=""
+kwin_effect_dir=""
 check_only=0
 with_notifyd=0   # 1 = add, 0 = leave as it is, -1 = remove
 while [ $# -gt 0 ]; do
@@ -60,6 +61,7 @@ ${2:?}"; shift 2 ;;
         --apps-lib) apps_libs="$apps_libs
 ${2:?}"; shift 2 ;;
         --kwin-qml-dir) kwin_qml_dir=${2:?}; shift 2 ;;
+        --kwin-effect-dir) kwin_effect_dir=${2:?}; shift 2 ;;
         --check-only) check_only=1; shift ;;
         --with-notifyd) with_notifyd=1; shift ;;
         --without-notifyd) with_notifyd=-1; shift ;;
@@ -86,6 +88,7 @@ kwin_dir=$R/opt/taos/kwin
 shell_env=$R/etc/taos/shell.env
 shell_bin=$R/opt/taos/shell/bin
 kwin_qml_dest=$R/opt/taos/shell/kwin-qml
+kwin_effect_dest=$R/opt/taos/shell/kwin-effects
 apps_dir=$R/opt/taos/apps
 themes_dir=$R/usr/share/taos/themes
 sound_dir=$R/usr/local/share/sounds/taos   # the bar and Settings look here; the native bundle carries usr/local/share
@@ -455,6 +458,17 @@ if [ -n "$kwin_qml_dir" ]; then
         put "$kwin_qml_dir/$f" "$kwin_qml_dest/$f" "$mode"
     done
     echo "installed KWin QML modules to $kwin_qml_dest"
+fi
+
+if [ -n "$kwin_effect_dir" ]; then
+    [ -d "$kwin_effect_dir" ] || die "--kwin-effect-dir $kwin_effect_dir is not a directory"
+    ( cd "$kwin_effect_dir" && find . -type f ) | while IFS= read -r f; do
+        mkdir -p "$kwin_effect_dest/$(dirname "$f")"
+        mode=0644
+        case $f in *.so|*.so.*) mode=0755 ;; esac
+        put "$kwin_effect_dir/$f" "$kwin_effect_dest/$f" "$mode"
+    done
+    echo "installed KWin effect plugins to $kwin_effect_dest"
 fi
 
 ( cd "$apps_dir/bin" 2>/dev/null && md5sum -- * 2>/dev/null ) >"$stage/apps-before" || true
