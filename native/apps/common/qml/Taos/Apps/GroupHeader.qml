@@ -10,6 +10,8 @@ C.AbstractButton {
     id: root
     property string title: ""
     property int count: 0
+    property string countText: ""
+    readonly property string displayedCount: countText !== "" ? countText : String(count)
     property bool open: true
     property color groupColor: Look.textSecondary
     readonly property bool touch: Look.phoneRoom(Window.width)
@@ -21,7 +23,7 @@ C.AbstractButton {
     focusPolicy: Qt.StrongFocus
     text: title
     Accessible.role: Accessible.Heading
-    Accessible.name: title + ", " + count
+    Accessible.name: title + ", " + displayedCount
     Accessible.description: open ? qsTr("Open. Press to close.") : qsTr("Closed. Press to open.")
     Accessible.onPressAction: clicked()
     Keys.onReturnPressed: clicked()
@@ -64,7 +66,7 @@ C.AbstractButton {
             anchors.right: parent.right
             anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
-            text: String(root.count)
+            text: root.displayedCount
             tabular: true
             font.pixelSize: Look.small
             font.weight: Font.Medium

@@ -48,7 +48,7 @@ controller would not also hold, apart from unsent text and a short optimistic ov
 
 | Spec item | Status | Notes |
 |---|---|---|
-| Three tabs (Pending (N), Archive, Withdrawn) with real tab semantics | done | waiting is the list beside one question; Earlier decisions is one Segmented (Answered, Withdrawn). Withdrawn is fetched only while that page is open. `--tab=pending` leaves the earlier page |
+| Three tabs (Pending (N), Archive, Withdrawn) with real tab semantics | done | waiting is the list beside one question; Answered section counts all answered decisions, shows the newest five, and offers a "Show all (N)" row to open Earlier decisions (Segmented: Answered, Withdrawn). Search looks through all loaded answered and withdrawn decisions. Both Earlier lists load further pages of 200 on scroll so history never ends silently. `--tab=pending` leaves the earlier page |
 | Header, pending badge, "paused" tag | done | |
 | Access requests section (chip, framework, claim, quoted reason, scope chips, consent) | done | `GET /api/agents/auth-requests?status=pending` |
 | Scope requests section (chip, project, name and id, reason, one checkbox per scope, required deny reason, effective binding) | done | `GET /api/agents/scope-requests?status=pending`; legend "Scopes to grant", labels "Grant {scope}" |
