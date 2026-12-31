@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 
-from tinyagentos import opencode_engine, opencode_runtime
+from tinyagentos import opencode_engine, opencode_runtime, taos_agent_runtime
 from tinyagentos.opencode_engine import engine_state
 from tinyagentos.taos_agent_runtime import FRAMEWORK_OPENCODE, system_agent_framework
 
@@ -35,6 +35,12 @@ def start_engine_if_used(app_state) -> None:
     """At the controller's start. A controller whose agent runs on something else fetches nothing."""
     if system_agent_framework(app_state) == FRAMEWORK_OPENCODE:
         opencode_engine.start_engine_background(app_state)
+
+
+async def choose_agent_and_start_its_engine(app_state) -> None:
+    """At the controller's start, once the Secrets store is readable: which harness, then the program it needs."""
+    await taos_agent_runtime.redecide_after_secrets_open(app_state)
+    start_engine_if_used(app_state)
 
 
 def _program_here(app_state) -> bool:
