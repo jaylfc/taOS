@@ -59,6 +59,16 @@ export function hardwareLabel(kind: "cpu" | "gpu" | "npu", hw: HwShape | undefin
 
 const trim = (n: number, digits: number) => String(Number(n.toFixed(digits)));
 
+/** Processor, cores and memory of a machine, as far as they are known. */
+export function machineLine(hw: HwShape & { ram_mb?: number }): string {
+  const processor = hardwareLabel("cpu", hw);
+  return join([
+    processor !== "CPU" && processor,
+    hw.cpu?.cores && `${hw.cpu.cores} cores`,
+    hw.ram_mb && `${Math.round(hw.ram_mb / 1024)} GB memory`,
+  ]);
+}
+
 /** Bytes a second on a drive. */
 export function formatRate(bps: number): string {
   if (bps < 1024) return `${Math.round(bps)} B/s`;
@@ -91,4 +101,4 @@ export const percent = (v: number) => `${Math.round(v)} %`;
 export const temperature = (t: number) =>
   `${Math.round(t)}\u00a0\u00b0C${t > 70 ? " hot" : t > 55 ? " warm" : ""}`;
 
-export const join = (parts: Array<string | false | null | undefined>) => parts.filter(Boolean).join(", ");
+export const join = (parts: Array<string | false | 0 | null | undefined>) => parts.filter(Boolean).join(", ");

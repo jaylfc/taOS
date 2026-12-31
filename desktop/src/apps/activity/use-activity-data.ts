@@ -5,7 +5,7 @@ import { useOnBackendRecovered } from "@/hooks/use-on-backend-recovered";
 import type { ClusterWorker } from "@/lib/cluster";
 import { addSample } from "./history";
 import { mergeLoaded } from "./loaded-models";
-import type { ActivityData, Failure, History, LoadedModel, SchedulerStats, SchedulerTask } from "./types";
+import type { ActivityData, ActivityDevice, Failure, History, LoadedModel, SchedulerStats, SchedulerTask } from "./types";
 
 const JSON_GET = { headers: { Accept: "application/json" } };
 
@@ -92,8 +92,50 @@ function useTasks(active: { current: number }) {
   return { tasks, tasksFailed, read };
 }
 
+/** The other machines of the cluster. An older controller has no such route:
+ *  then there are none, and that is no fault. */
+function useOthers() {
+  const [others, setOthers] = useState<ActivityDevice[]>([]);
+  const [othersFailed, setFailed] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const read = useSide(
+    () => "/api/activity/devices",
+    (b) => {
+      const list = (b as { devices?: unknown } | null)?.devices;
+      return Array.isArray(list) ? (list as ActivityDevice[]) : undefined;
+    },
+    (list, status) => {
+      setFailed(!list && status !== 404);
+      if (list) setOthers(list.filter((d) => d.role !== "controller"));
+      else if (status === 404) setOthers([]);
+    },
+  );
+  useEffect(() => {
+    const seen = () => { if (!document.hidden) void read(); };
+    seen();
+    const interval = setInterval(seen, 5000);
+    document.addEventListener("visibilitychange", seen);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", seen);
+    };
+  }, [read]);
+  useEffect(() => {
+    let gone = false;
+    void (async () => {
+      try {
+        const me = await body(await fetch("/auth/me", { credentials: "include" }));
+        if (!gone) setIsAdmin(me?.user?.is_admin === true);
+      } catch { /* not known: nothing is said that only an administrator can act on */ }
+    })();
+    return () => { gone = true; };
+  }, []);
+  return { others, othersFailed, isAdmin, readOthers: read };
+}
+
 /** All of the app's polling, once. The pages only show what is here. */
 export function useActivityData() {
+  const { others, othersFailed, isAdmin, readOthers } = useOthers();
   const [data, setData] = useState<ActivityData | null>(null);
   const [history, setHistory] = useState<History>({});
   const [local, setLocal] = useState<LoadedModel[] | null>(null);
@@ -211,6 +253,7 @@ export function useActivityData() {
     models: unheard && !merged.length ? null : merged,
     /** The list is built from both: it is old when either could not be read. */
     modelsFailed: localFailed || workersFailed,
+    others, othersFailed, isAdmin, readOthers,
     scheduler, noScheduler, tasks, workers, workersFailed, fetchData, fetchCluster,
     /** The job counts or the job list could not be read again. */
     jobsFailed: statsFailed || tasksFailed,
