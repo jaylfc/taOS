@@ -26,8 +26,8 @@ function arrows(e: KeyboardEvent<HTMLElement>) {
 }
 
 /** The side column: the five sections, each with one live line. */
-export function SideNav({ page, lines, controller, menu, onChoose }: {
-  page: Page; lines: Lines; controller: string; menu: Menu; onChoose: (p: Page) => void;
+export function SideNav({ page, lines, machines, menu, onChoose }: {
+  page: Page; lines: Lines; machines: string; menu: Menu; onChoose: (p: Page) => void;
 }) {
   return (
     <SideList title="Activity" className="w-[300px] max-md:w-full">
@@ -35,7 +35,7 @@ export function SideNav({ page, lines, controller, menu, onChoose }: {
         {SECTIONS.map((s) => (
           <PersonRow
             key={s.page} id={s.page} name={s.name} color={s.tone} icon={s.icon}
-            status={s.page === "now" ? `Everything on ${controller}` : lines[s.page].long}
+            status={s.page === "now" ? machines : lines[s.page].long}
             selected={page === s.page}
             onKeyDown={arrows}
             {...menu.bind(() => [{ label: `Open ${s.name}`, action: () => onChoose(s.page) }])}

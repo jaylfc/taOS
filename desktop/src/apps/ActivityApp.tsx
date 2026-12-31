@@ -6,6 +6,7 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useComputers, type MachineRow } from "@/lib/machines";
 import { AiStackRecovery } from "./ActivityApp.aiStack";
 import { SystemHealthCard } from "./ActivityApp.systemHealth";
+import { DeviceSections } from "./activity/DeviceSections";
 import { DevicesPage } from "./activity/DevicesPage";
 import { gigabytes, join } from "./activity/format";
 import { JobsPage } from "./activity/JobsPage";
@@ -83,6 +84,7 @@ export function ActivityApp({ windowId }: { windowId: string }) {
   const refresh = () => {
     void fetchData();
     void fetchCluster();
+    void activity.readOthers();
   };
 
   // one recovery for both headers: a resize must not lose an open dialog
@@ -149,6 +151,9 @@ export function ActivityApp({ windowId }: { windowId: string }) {
           <>
             {header}
             <Meters data={data} history={activity.history} card={compact} menu={menu} />
+            {activity.others.length > 0 && (
+              <DeviceSections devices={activity.others} failed={activity.othersFailed} isAdmin={activity.isAdmin} menu={menu} />
+            )}
             {compact && <PhoneRows lines={lines} onChoose={setPage} />}
             {!compact && (
               <NowLists models={activity.models ?? []} modelsFailed={activity.modelsFailed} tasks={activity.tasks} tasksOld={activity.jobsFailed}
@@ -169,7 +174,7 @@ export function ActivityApp({ windowId }: { windowId: string }) {
         if (e.key === "Escape" && compact && page !== "now" && !e.defaultPrevented) back();
       }}
     >
-      {!compact && <SideNav page={page} lines={lines} controller={controller} menu={menu} onChoose={setPage} />}
+      {!compact && <SideNav page={page} lines={lines} machines={activity.others.length ? "Every machine" : `Everything on ${controller}`} menu={menu} onChoose={setPage} />}
       <main data-focus-home tabIndex={-1} className="@container min-w-0 flex-1 overflow-y-auto outline-none">
         <div className={compact ? "flex flex-col gap-3 p-4" : "mx-auto flex max-w-[2200px] flex-col gap-5 px-6 py-6 @3xl:px-9"}>
           {data && failure && (
