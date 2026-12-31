@@ -69,3 +69,18 @@ class Pointer:
         time.sleep(0.05)
         self.button(False, which)
         time.sleep(0.5)
+
+    # One finger, in the same coordinates as move().
+    def touch_down(self, x, y):
+        self._touch(4, struct.pack("=Iii", 0, int(x * 256), int(y * 256)))
+
+    def touch_move(self, x, y):
+        self._touch(5, struct.pack("=Iii", 0, int(x * 256), int(y * 256)))
+
+    def touch_up(self):
+        self._touch(6, struct.pack("=I", 0))
+
+    def _touch(self, opcode, payload):
+        self.wl.send(self.fake, opcode, payload)
+        self.wl.send(self.fake, 8)
+        self.wl.roundtrip()

@@ -6,6 +6,7 @@
 #include <QtTest>
 
 #include "barmanager.h"
+#include "barstandins.h"
 #include "theme.h"
 #include "thememanager.h"
 
@@ -31,11 +32,6 @@ class TestBarSafeArea : public QObject {
     std::unique_ptr<ThemeManager> themes;
     QJSValue menuHost;
 
-    static QVariantMap trayIcon(const QString &id) {
-        return {{"id", id}, {"name", id}, {"description", QString()}, {"icon", QString()}, {"symbolic", false},
-                {"attention", false}, {"hasMenu", false}, {"itemIsMenu", false}};
-    }
-
     void registerSingletons() {
         ThemeManager::Options opts;
         opts.reduceMotion = true;
@@ -44,41 +40,7 @@ class TestBarSafeArea : public QObject {
         QVERIFY2(themes->start(&err), qPrintable(err));
         qmlRegisterSingletonInstance("Taos.Bar", 1, 0, "Theme", &theme);
 
-        auto jsObj = [&](const QVariantMap &props, const QStringList &methods = {}) {
-            return [props, methods](QQmlEngine *, QJSEngine *js) {
-                QJSValue o = js->newObject();
-                for (auto it = props.cbegin(); it != props.cend(); ++it)
-                    o.setProperty(it.key(), js->toScriptValue(it.value()));
-                for (const QString &m : methods)
-                    o.setProperty(m, js->evaluate(QStringLiteral("(function(){})")));
-                return o;
-            };
-        };
-
-        qmlRegisterSingletonType("Taos.Bar", 1, 0, "DockPresence",
-                                 jsObj({{"activeOutputs", QVariantList()}}));
-        qmlRegisterSingletonType("Taos.Bar", 1, 0, "DesktopView",
-                                 jsObj({{"overview", false}}, QStringList{"toggle"}));
-        qmlRegisterSingletonType("Taos.Bar", 1, 0, "Launcher",
-                                 jsObj({}, QStringList{"launch"}));
-        qmlRegisterSingletonType("Taos.Bar", 1, 0, "Network",
-                                 jsObj({{"description", QString("Network")}, {"kind", 0}, {"strength", 3}}));
-        qmlRegisterSingletonType("Taos.Bar", 1, 0, "Audio",
-                                 jsObj({{"description", QString("Audio")}, {"level", 50}, {"hasOutput", true},
-                                        {"muted", false}, {"percent", 50}}));
-        qmlRegisterSingletonType("Taos.Bar", 1, 0, "Battery",
-                                 jsObj({{"present", true}, {"description", QString("Battery")}, {"percent", 100},
-                                        {"charging", false}}));
-        qmlRegisterSingletonType("Taos.Bar", 1, 0, "Clock",
-                                 jsObj({{"date", QString("Mon 1 Jan")}, {"time", QString("12:00")}}));
-        qmlRegisterSingletonType("Taos.Bar", 1, 0, "Display",
-                                 jsObj({{"outputs", QVariantList{QVariantMap{{"name", "DSI-1"}}}}}));
-        qmlRegisterSingletonType("Taos.Bar", 1, 0, "StatusIcons",
-                                 jsObj({{"items", QVariantList{trayIcon("one"), trayIcon("two")}}}));
-        qmlRegisterSingletonType("Taos.Bar", 1, 0, "Workspaces",
-                                 jsObj({{"list", QVariantList()}}));
-        qmlRegisterSingletonType("Taos.Bar", 1, 0, "SystemMenu",
-                                 jsObj({{"canOpenHomePanel", false}}));
+        registerBarStandIns(false);
         qmlRegisterSingletonType("Taos.Bar", 1, 0, "MenuHost", [this](QQmlEngine *, QJSEngine *js) {
             menuHost = js->evaluate(QStringLiteral("({opened: 0, openSystem() { this.opened++ }})"));
             return menuHost;

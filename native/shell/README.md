@@ -6,7 +6,7 @@ untouched by this directory.
 
 | Component | State |
 |---|---|
-| `bar/` : `taos-bar`, the status bar | version 0 (this README) |
+| `bar/` : `taos-bar`, the status bar | version 0 (this README); on the phone with a panel to pull down (`PhoneBar.qml`, `PhoneShade.qml`, `phoneshade.h`) |
 | `greeter/` : `taos-greeter`, the login screen (a greetd greeter) | version 0 (section below) |
 | `overview/` : `taos-overview`, the Alt+Tab window switcher and the workspace overview | version 0 (section below) |
 | `weather/` : `taos-weather-cache` and its systemd units | opt-in weather for the login screen |

@@ -243,6 +243,7 @@ int main(int argc, char **argv) {
     o.trayUrl = QStringLiteral("qrc:/taos/bar/qml/Tray.qml");
     o.onlyOutput = p.value(optOutput);
     o.qmlUrl = QStringLiteral("qrc:/taos/bar/qml/Bar.qml");
+    o.phoneQmlUrl = QStringLiteral("qrc:/taos/bar/qml/PhoneBar.qml");
     o.networkMenuUrl = QStringLiteral("qrc:/taos/bar/qml/NetMenu.qml");
     o.audioMenuUrl = QStringLiteral("qrc:/taos/bar/qml/AudioMenu.qml");
     o.displayMenuUrl = QStringLiteral("qrc:/taos/bar/qml/DisplayMenu.qml");
@@ -257,6 +258,8 @@ int main(int argc, char **argv) {
             qPrintable(mgr.describeOutputs()), qPrintable(theme.id()), qPrintable(theme.variant()),
             qPrintable(theme.source()), height, int(theme.reduceMotion()));
     QObject::connect(&audio, &Audio::flash, &mgr, &BarManager::showOsd);
+    mgr.setLocked(lockWatch.locked());
+    QObject::connect(&lockWatch, &Taos::Pairing::LockWatch::lockedChanged, &mgr, &BarManager::setLocked);
     mgr.start();
     if (shell) shell->attach(&mgr);
     if (haveSway) {

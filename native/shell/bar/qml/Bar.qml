@@ -17,6 +17,7 @@ Item {
     // The phone's bar holds the taOS button, network, sound, battery and clock, and always in this form: between the
     // camera hole and the round corner there is no room for more. The display is in Settings.
     property bool phoneProfile: false
+    property var shade: null                // the phone's pull-down panel (PhoneShade), only from PhoneBar.qml
     readonly property bool strip: Theme.barStyle === "strip" && !phoneProfile
     readonly property string clockPlace: phoneProfile ? "right" : Theme.clockPlace
     // Network, sound and battery move into the dock's status island only while the floating dock is shown on this screen.
@@ -72,7 +73,10 @@ Item {
             interactive: true
             accessibleName: qsTr("taOS menu")
             accessibleHint: qsTr("Opens the taOS system menu")
-            onActivated: MenuHost.openSystem(root.outputName, taosButton.mapToItem(null, 0, 0).x)
+            onActivated: {
+                if (root.shade && root.shade.open) root.shade.close()  // the first press only puts the panel away
+                else MenuHost.openSystem(root.outputName, taosButton.mapToItem(null, 0, 0).x)
+            }
             Rectangle {
                 objectName: "taosMark"
                 width: 14
@@ -209,7 +213,10 @@ Item {
             interactive: typeof SystemMenu !== "undefined" && SystemMenu !== null && SystemMenu.canOpenHomePanel
             accessibleName: qsTr("Date and time: %1 %2").arg(Clock.date).arg(Clock.time)
             accessibleHint: qsTr("Opens the home panel")
-            onActivated: SystemMenu.openHomePanel(root.outputName)
+            onActivated: {
+                if (root.shade) root.shade.close()
+                SystemMenu.openHomePanel(root.outputName)
+            }
             spacing: 8
             Text {
                 visible: !root.phoneProfile
