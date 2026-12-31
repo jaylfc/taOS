@@ -106,6 +106,25 @@ export async function listItems(params?: ListItemsParams): Promise<{ items: Know
   return { items: Array.isArray(data.items) ? data.items : [], count: data.count ?? 0 };
 }
 
+export async function listItemsStrict(params?: ListItemsParams): Promise<{ items: KnowledgeItem[]; count: number }> {
+  const qs = new URLSearchParams();
+  if (params?.source_type) qs.set("source_type", params.source_type);
+  if (params?.status) qs.set("status", params.status);
+  if (params?.category) qs.set("category", params.category);
+  if (params?.limit != null) qs.set("limit", String(params.limit));
+  if (params?.offset != null) qs.set("offset", String(params.offset));
+  const query = qs.toString();
+  const url = `/api/knowledge/items${query ? `?${query}` : ""}`;
+  const headers = new Headers();
+  headers.set("Accept", "application/json");
+  const res = await fetch(url, { headers });
+  if (!res.ok) throw new Error(`Could not load videos (${res.status})`);
+  const ct = res.headers.get("content-type") ?? "";
+  if (!ct.includes("application/json")) throw new Error("Could not load videos");
+  const data = await res.json() as { items: KnowledgeItem[]; count: number };
+  return { items: Array.isArray(data.items) ? data.items : [], count: typeof data.count === "number" ? data.count : 0 };
+}
+
 export async function getItem(id: string): Promise<KnowledgeItem | null> {
   try {
     const res = await fetch(`/api/knowledge/items/${encodeURIComponent(id)}`, {
