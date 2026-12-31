@@ -169,7 +169,7 @@ def control(self, verb, path):
             reset_act()
         for k in ("admin", "gpus", "workers", "restart_body", "restart_status", "fail_activity", "history_delay_ms",
                   "omit", "activity_status", "activity_delay_ms", "empty", "active",
-                  "extra_worker"):
+                  "extra_worker", "devices_only_controller", "devices_status", "devices_404", "devices_delay_ms"):
             if k in b:
                 A[k] = b[k]
         if "add_event" in b:
@@ -230,6 +230,100 @@ def r_get(self, path, q):
         if A["active"] is not None:
             d["active"] = A["active"]
         return self.send_json(d)
+    if path == "/api/activity/devices":
+        status = A.get("devices_status", A.get("activity_devices_status", 200))
+        delay = A.get("devices_delay_ms", A.get("activity_devices_delay_ms", 0))
+        if delay:
+            time.sleep(delay / 1000.0)
+        if A.get("devices_404") or A.get("activity_devices_404"):
+            return self.send_json({"detail": "Not Found"}, 404)
+        if status != 200:
+            return self.send_json({"detail": "devices broken"}, status)
+        admin = bool(A.get("admin", True))
+        now = time.time()
+        two_gpus_hw = [
+            {"type": "nvidia", "model": "NVIDIA GeForce RTX 3090", "vram_mb": 24576},
+            {"type": "intel", "model": "Intel UHD Graphics 770", "vram_mb": None},
+        ]
+        two_gpus_stats = [
+            {"index": 0, "model": "NVIDIA GeForce RTX 3090", "type": "nvidia", "load": 41,
+             "vram": {"percent": 62.5, "used_mb": 15360, "total_mb": 24576},
+             "temperature": 70, "watts": 200},
+            {"index": 1, "model": "Intel UHD Graphics 770", "type": "intel", "load": None,
+             "vram": {"percent": None, "used_mb": None, "total_mb": None},
+             "temperature": None, "watts": None},
+        ]
+        controller_stats = {
+            "cpu": {"cores": [{"core": 0, "load_percent": 10.0, "freq_khz": 1800000}, {"core": 1, "load_percent": 20.0, "freq_khz": 1800000}], "load_avg": [0.5, 0.4, 0.3],
+                    "overall_percent": 10.0},
+            "memory": {"total_mb": 16384, "used_mb": 4096, "available_mb": 12288, "percent": 25.0,
+                       "swap_total_mb": 2048, "swap_used_mb": 256, "swap_percent": 12.5},
+            "npu": {"cores": [{"core": 0, "load_percent": 20}], "freq_hz": 1000000000, "type": "rknpu", "tops": 6},
+            "gpus": two_gpus_stats,
+            "thermal": [{"name": "soc", "temp_c": 50.0}],
+            "disk": [{"name": "/", "used": 100000000000, "total": 200000000000}],
+            "network": [{"name": "eth0", "rx_bps": 1200000.0, "tx_bps": 90000.0, "rx_total": 1, "tx_total": 1}],
+        }
+        all_null_stats = {
+            "cpu": None,
+            "memory": None,
+            "npu": None,
+            "gpus": None,
+            "thermal": None,
+            "disk": None,
+            "network": None,
+        }
+        devices = []
+        devices.append({
+            "id": "local", "name": "controller", "role": "controller", "online": True,
+            "updated_at": now, "age_seconds": 0.0,
+            "hardware": {"board": "Controller Board", "cpu": {"model": "AMD Ryzen", "arch": "x86_64", "cores": 8}, "ram_mb": 16384,
+                         "gpu": {"type": "nvidia", "model": "NVIDIA GeForce RTX 3090", "vram_mb": 24576},
+                         "gpus": two_gpus_hw, "npu": {"type": "rknpu", "tops": 6}},
+            "stats": controller_stats,
+        })
+        if A.get("devices_only_controller"):
+            return self.send_json({"devices": devices})
+        # worker with two cards
+        devices.append({
+            "id": "workshop", "name": "workshop", "role": "worker", "online": True,
+            "updated_at": now, "age_seconds": 5.0,
+            "hardware": ({} if not admin else {"cpu": {"model": "AMD Ryzen 9 5950X @ 3.4GHz", "cores": 16}, "ram_mb": 65536,
+                                                "gpus": two_gpus_hw, "npu": {"type": "rknpu", "tops": 6}}),
+            "stats": (None if not admin else {
+                "cpu": {"cores": [{"core": 0, "load_percent": 30.0, "freq_khz": 3400000}, {"core": 1, "load_percent": None, "freq_khz": None}], "load_avg": [1.0, 0.5, 0.2], "overall_percent": 33.0},
+                "memory": {"total_mb": 65536, "used_mb": 32768, "available_mb": 32768, "percent": 50.0, "swap_total_mb": 0, "swap_used_mb": 0, "swap_percent": 0.0},
+                "npu": {"cores": [{"core": 0, "load_percent": 10.0}], "freq_hz": 1000000000, "type": "rknpu", "tops": 6},
+                "gpus": two_gpus_stats,
+                "thermal": [{"name": "cpu", "temp_c": 55.0}, {"name": "gpu", "temp_c": 70.0}],
+                "disk": [{"name": "/", "used": 100000000000, "total": 400000000000}, {"name": "/data", "used": 500000000000, "total": 800000000000}],
+                "network": [{"name": "eth0", "rx_bps": 1250000.0, "tx_bps": 125000.0, "rx_total": 5, "tx_total": 6}],
+            }),
+        })
+        # offline worker with last figures
+        devices.append({
+            "id": "nas", "name": "nas", "role": "worker", "online": False,
+            "updated_at": now - 120, "age_seconds": 120.0,
+            "hardware": ({} if not admin else {"cpu": {"model": "Intel Core i5", "cores": 4}, "ram_mb": 32768,
+                                                "gpus": two_gpus_hw, "npu": {"type": "rknpu", "tops": 6}}),
+            "stats": (None if not admin else controller_stats),
+        })
+        # worker with stats null
+        devices.append({
+            "id": "empty", "name": "empty", "role": "worker", "online": True,
+            "updated_at": now, "age_seconds": 2.0,
+            "hardware": ({} if not admin else {"cpu": {"model": "Intel Core i3", "cores": 4}, "ram_mb": 8192, "gpus": [], "npu": {"type": "none"}}),
+            "stats": None,
+        })
+        # worker where every part is null
+        devices.append({
+            "id": "nullbox", "name": "nullbox", "role": "worker", "online": True,
+            "updated_at": now, "age_seconds": 2.0,
+            "hardware": ({} if not admin else {"cpu": {"model": "Mystery CPU", "cores": 2}, "ram_mb": 4096, "gpus": [], "npu": {"type": "none"}}),
+            "stats": (None if not admin else all_null_stats),
+        })
+        return self.send_json({"devices": devices})
+
     if path == "/api/cluster/workers":
         if A["workers"] == "reduced":
             return self.send_json(WORKERS_REDUCED)

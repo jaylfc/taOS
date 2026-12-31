@@ -30,6 +30,7 @@ that open with Back (Esc works too).
 | Now page: "In memory now" (size, what each does) and "Working on" (running jobs), hidden when empty | done |
 | Models page: loaded models (purpose, host, backend, memory, graphics memory) and the model activity feed (live state, filters, refresh, 200 cap) | done |
 | Jobs page: counters, what the scheduler can run on (current and potential), the last 8 jobs | done |
+| Now, below the controller: a section for every other machine with its figures (each graphics card on its own, "Not known" where there is no reading), how old they are, Offline, fold away and remembered; the same on the phone | done |
 | Devices page: workers (tier, state, hardware, backends, current and potential capabilities), refresh, link to add a worker | done |
 | Programs page: PID, user, name, CPU %, memory | done |
 | Model activity over the session cookie; local token shows "Sign in to see model activity" | done (tested fake and real) |

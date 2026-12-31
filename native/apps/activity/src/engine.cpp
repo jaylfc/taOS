@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "engine.h"
 
+#include <QDir>
 #include <QJsonArray>
+#include <QSettings>
+#include <QStandardPaths>
 #include <cmath>
 
 #include "fmt.h"
@@ -39,8 +42,10 @@ ActivityEngine::ActivityEngine(QObject *parent) : QObject(parent)
 {
     m_poll.setInterval(kPollMs);
     m_workersTimer.setInterval(kWorkersMs);
+    m_devicesTimer.setInterval(5000);
     connect(&m_poll, &QTimer::timeout, this, &ActivityEngine::fetchBatch);
     connect(&m_workersTimer, &QTimer::timeout, this, &ActivityEngine::refreshWorkers);
+    connect(&m_devicesTimer, &QTimer::timeout, this, &ActivityEngine::fetchDevices);
 }
 
 ActivityEngine::~ActivityEngine() = default;
@@ -78,10 +83,13 @@ void ActivityEngine::setActive(bool on)
     if (on) {
         m_poll.start();
         m_workersTimer.start();
+        m_devicesTimer.start();
         refresh(); // visible again (or first show): do not wait a full interval
+        fetchDevices();
     } else {
         m_poll.stop();
         m_workersTimer.stop();
+        m_devicesTimer.stop();
     }
     Q_EMIT activeChanged();
 }
@@ -90,6 +98,7 @@ void ActivityEngine::refresh()
 {
     fetchBatch();
     refreshWorkers();
+    fetchDevices();
 }
 
 void ActivityEngine::setPhase(Phase p)
@@ -246,6 +255,75 @@ void ActivityEngine::refreshWorkers()
         Q_EMIT refreshingChanged();
         Q_EMIT workersFinished(ok);
     });
+}
+
+void ActivityEngine::fetchDevices()
+{
+    Client *c = client();
+    if (!c || m_devicesInFlight)
+        return;
+    m_devicesInFlight = true;
+    c->http(u"GET"_s, u"/api/activity/devices"_s)->then(this, [this](const Result &r) {
+        m_devicesInFlight = false;
+        if (r.ok() && r.value.isObject()) {
+            const QVariantList next = r.value.toObject().value(u"devices"_s).toArray().toVariantList();
+            const bool changed = (next != m_devices);
+            if (changed) {
+                m_devices = next;
+                Q_EMIT devicesChanged();
+            }
+            if (!m_devicesError.isEmpty()) {
+                m_devicesError.clear();
+                Q_EMIT devicesErrorChanged();
+            }
+            return;
+        }
+        const int status = r.error.httpStatus();
+        if (status == 404) {
+            // older controller: no error, fall back to single-machine page
+            if (!m_devices.isEmpty() || !m_devicesError.isEmpty()) {
+                m_devices.clear();
+                m_devicesError.clear();
+                Q_EMIT devicesChanged();
+                Q_EMIT devicesErrorChanged();
+            }
+            return;
+        }
+        // keep last devices on error
+        if (m_devicesError.isEmpty()) {
+            m_devicesError = tr("The figures of the other machines could not be refreshed.");
+            Q_EMIT devicesErrorChanged();
+        }
+    });
+}
+
+bool ActivityEngine::isFolded(const QString &key) const
+{
+    if (key.isEmpty())
+        return false;
+    QSettings s(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + u"/taos/activity.ini"_s, QSettings::IniFormat);
+    const QStringList list = s.value(u"folded"_s).toStringList();
+    return list.contains(key);
+}
+
+void ActivityEngine::setFolded(const QString &key, bool value)
+{
+    if (key.isEmpty())
+        return;
+    const QString path = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + u"/taos/activity.ini"_s;
+    QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + u"/taos"_s);
+    QSettings s(path, QSettings::IniFormat);
+    QStringList list = s.value(u"folded"_s).toStringList();
+    if (value) {
+        if (!list.contains(key))
+            list << key;
+    } else {
+        list.removeAll(key);
+    }
+    s.setValue(u"folded"_s, list);
+    s.sync();
+    ++m_foldedRevision;
+    Q_EMIT foldedChanged(key);
 }
 
 QString ActivityEngine::controllerLabel() const

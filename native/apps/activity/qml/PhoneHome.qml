@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The phone's first page: title, one line, the meters as cards, then the sections as rows.
+// The phone's first page: title, one line, the meters as cards, the other machines, then the sections as rows.
 import QtQuick
 import QtQuick.Layouts
 import Taos.Apps 1.0
@@ -42,6 +42,7 @@ PageScroll {
     }
     ControllerLine { eng: root.eng; Layout.fillWidth: true; Layout.leftMargin: Look.space1 }
     Meters { eng: root.eng; card: true; Layout.fillWidth: true }
+    MachineSections { eng: root.eng; admin: root.admin }
     Panel {
         gap: 0
         inset: Look.space1

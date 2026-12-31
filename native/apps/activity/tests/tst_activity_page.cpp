@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The Activity window against the fake controller: the side rows, the meter lines, the pages and the phone layout.
 // Loaded from the QML sources with the same context the app builds.
+#include <QAccessible>
 #include <QDir>
+#include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QtQml/qqml.h>
+#include <QSignalSpy>
 #include <QtTest>
 
 #include "engine.h"
@@ -67,6 +70,12 @@ class TstActivityPage : public QObject
     {
         QQuickItem *i = item(name);
         return i ? i->property(p).toString() : u"<no "_s + name + u">"_s;
+    }
+    /// What a screen reader says for it.
+    QString spoken(const QString &name) const
+    {
+        QAccessibleInterface *a = QAccessible::queryAccessibleInterface(item(name));
+        return a ? a->text(QAccessible::Name) : QString();
     }
     void press(const QString &name)
     {
@@ -345,6 +354,218 @@ private Q_SLOTS:
             QTest::qWait(300);
             QVERIFY2(!item(u"deviceName_longdeskname"_s)->property("truncated").toBool(), qPrintable(QString::number(width)));
         }
+    }
+
+    void a_machine_can_be_folded_away_and_stays_so()
+    {
+        signIn();
+        open(1240, 800);
+        loaded();
+        const QString button = u"foldButton_workshop"_s;
+        QTRY_VERIFY(item(u"meter_memory_workshop"_s));
+        QCOMPARE(prop(button, "accessibleName"), u"Hide the figures of workshop"_s);
+        press(button);
+        QTRY_VERIFY(!item(u"meter_memory_workshop"_s));
+        QCOMPARE(prop(button, "accessibleName"), u"Show the figures of workshop"_s);
+        QVERIFY(item(u"meter_memory_nas"_s)); // only this one
+        open(1240, 800);
+        loaded();
+        QTRY_VERIFY(item(button));
+        QVERIFY(!item(u"meter_memory_workshop"_s));
+        press(button);
+        QTRY_VERIFY(item(u"meter_memory_workshop"_s));
+    }
+
+    // The controller's own page is the one of before: what a card holds, and the figure is spoken.
+    void the_controllers_own_lines_keep_their_figures()
+    {
+        signIn();
+        open(1240, 800);
+        loaded();
+        QTRY_VERIFY(item(u"meter_gpu0"_s));
+        QCOMPARE(prop(u"meter_gpu0"_s, "sub"), u"1.6 of 4 GB"_s);
+        QVERIFY(item(u"meter_memory"_s)->findChild<QQuickItem *>(u"chart"_s)->isVisible());
+        QVERIFY2(spoken(u"meter_memory"_s).startsWith(u"Memory, "_s + prop(u"meter_memory"_s, "value")), qPrintable(spoken(u"meter_memory"_s)));
+        QCOMPARE(spoken(u"meter_memory_workshop"_s), u"Memory on workshop, 50 %"_s);
+        QVERIFY2(spoken(u"meter_memory_nullbox"_s).startsWith(u"Memory on nullbox, not known"_s), qPrintable(spoken(u"meter_memory_nullbox"_s)));
+    }
+
+    // There are no past readings of another machine: no empty chart. Its cards say what they hold.
+    void another_machine_has_no_empty_charts()
+    {
+        signIn();
+        open(1240, 800);
+        loaded();
+        QTRY_VERIFY(item(u"meter_memory_workshop"_s));
+        for (const QString &name : {u"meter_cpu_workshop"_s, u"meter_memory_workshop"_s, u"meter_gpu0_workshop"_s, u"meter_npu_workshop"_s,
+                                    u"meter_network_workshop"_s, u"meter_drives_workshop"_s})
+            QVERIFY2(!item(name)->findChild<QQuickItem *>(u"chart"_s)->isVisible(), qPrintable(name));
+        QCOMPARE(prop(u"meter_gpu0_workshop"_s, "sub"), u"15 of 24 GB"_s);
+        QCOMPARE(prop(u"meter_npu_workshop"_s, "sub"), QString()); // one core: nothing to take an average of
+        QVERIFY(prop(u"meter_gpu0_workshop"_s, "detail").contains(u"200\u00a0W"_s));
+    }
+
+    // New figures every few seconds: what a person opened stays open, the keyboard stays where it is.
+    void new_figures_do_not_build_the_sections_again()
+    {
+        signIn();
+        open(1240, 800);
+        loaded();
+        QTRY_VERIFY(item(u"meter_cpu_workshop"_s));
+        QPointer<QQuickItem> line = item(u"meter_cpu_workshop"_s);
+        line->setProperty("open", true);
+        line->forceActiveFocus();
+        QSignalSpy changed(m_activity, &ActivityEngine::devicesChanged);
+        m_activity->fetchDevices();
+        QTRY_VERIFY(!changed.isEmpty());
+        QVERIFY(line);
+        QCOMPARE(item(u"meter_cpu_workshop"_s), line.data());
+        QVERIFY(line->property("open").toBool());
+        QVERIFY(line->hasActiveFocus());
+    }
+
+    void a_phone_shows_the_other_machines_on_its_first_page()
+    {
+        signIn();
+        for (const int width : {390, 360}) {
+            open(width, 800);
+            loaded();
+            QTRY_VERIFY(item(u"meter_memory_workshop"_s));
+            QVERIFY(!item(u"deviceSection_local"_s));
+            for (const QString &name : {u"deviceSection_workshop"_s, u"meter_drives_workshop"_s, u"foldButton_workshop"_s}) {
+                QQuickItem *it = item(name);
+                QVERIFY2(it->mapToScene(QPointF(it->width(), 0)).x() <= width, qPrintable(name));
+            }
+        }
+    }
+
+    void other_device_sections_show_real_figures()
+    {
+        signIn();
+        open(1240, 800);
+        loaded();
+        QTRY_VERIFY(item(u"page_now"_s));
+        QTRY_VERIFY(item(u"meter_memory_workshop"_s));
+        QCOMPARE(prop(u"meter_memory_workshop"_s, "value"), u"50 %"_s);
+        QCOMPARE(prop(u"meter_cpu_workshop"_s, "value"), u"33 %"_s);
+        QVERIFY(prop(u"meter_network_workshop"_s, "note").contains(u"eth0"_s));
+        QVERIFY(prop(u"meter_network_workshop"_s, "note").contains(u"in"_s));
+        QVERIFY2(!prop(u"meter_network_workshop"_s, "value").isEmpty(), "network in value should be aggregated");
+        QVERIFY(prop(u"meter_drives_workshop"_s, "note").contains(u"/data"_s));
+        QVERIFY(prop(u"meter_drives_workshop"_s, "note").contains(u"used"_s));
+        QCOMPARE(prop(u"meter_gpu0_workshop"_s, "value"), u"41 %"_s);
+        QCOMPARE(prop(u"meter_gpu1_workshop"_s, "value"), QString());
+        QVERIFY(item(u"deviceSection_workshop"_s));
+        QVERIFY(!item(u"deviceSection_local"_s)); // controller not shown again
+        QQuickItem *cpu = item(u"meter_cpu_workshop"_s);
+        QVERIFY(cpu);
+        QQuickItem *bars = nullptr;
+        for (QQuickItem *c : cpu->findChildren<QQuickItem *>()) if (c->objectName() == u"coreBars"_s && c->property("cores").toList().size() > 0) { bars = c; break; }
+        QVERIFY(bars);
+        QVERIFY(bars->property("accessibleName").toString().contains(u"on workshop"_s));
+        QVERIFY(bars->property("accessibleDescription").toString().contains(u"not known"_s));
+    }
+
+    void null_device_parts_show_not_known()
+    {
+        signIn();
+        open(1240, 800);
+        loaded();
+        QTRY_VERIFY(item(u"meter_cpu_nullbox"_s));
+        const QStringList names{u"meter_cpu_nullbox"_s, u"meter_memory_nullbox"_s, u"meter_network_nullbox"_s,
+                                u"meter_drives_nullbox"_s, u"meter_temperature_nullbox"_s, u"meter_gpu_none_nullbox"_s};
+        for (const QString &name : names) {
+            QQuickItem *it = item(name);
+            QVERIFY2(it, qPrintable(name));
+            QCOMPARE(it->property("value").toString(), QString());
+            QCOMPARE(it->property("notKnown").toBool(), true);
+            QQuickItem *nk = it->findChild<QQuickItem *>(u"notKnown"_s);
+            QVERIFY2(nk && nk->isVisible(), qPrintable(name + u" notKnown text"_s));
+            QQuickItem *chart = it->findChild<QQuickItem *>(u"chart"_s);
+            QVERIFY2(chart, qPrintable(name + u" chart"_s));
+            QCOMPARE(chart->isVisible(), false);
+        }
+    }
+
+    void offline_device_keeps_last_seen_and_figures()
+    {
+        signIn();
+        open(1240, 800);
+        loaded();
+        QTRY_VERIFY(item(u"meter_memory_nas"_s));
+        QCOMPARE(prop(u"meter_memory_nas"_s, "value"), u"25 %"_s);
+        QQuickItem *section = item(u"deviceSection_nas"_s);
+        QVERIFY(section);
+        QCOMPARE(section->findChild<QQuickItem *>(u"machineLine"_s)->property("text").toString(),
+                 u"Intel Core i5, 4 cores, 32 GB memory, figures from 2 min ago"_s);
+    }
+
+    void no_extra_machine_means_no_device_sections()
+    {
+        m_fake->act({{u"devices_only_controller"_s, true}});
+        signIn();
+        open(1240, 800);
+        loaded();
+        QTRY_VERIFY(item(u"page_now"_s));
+        QVERIFY(item(u"meter_cpu"_s));
+        QVERIFY(!item(u"meter_cpu_workshop"_s));
+    }
+
+    void device_error_is_shown_once_and_sections_kept()
+    {
+        signIn();
+        open(1240, 800);
+        loaded();
+        QTRY_VERIFY(item(u"meter_memory_workshop"_s));
+        m_fake->act({{u"devices_status"_s, 500}});
+        QTRY_VERIFY_WITH_TIMEOUT(prop(u"devicesError"_s, "visible") == u"true"_s, 10000);
+        QVERIFY(item(u"meter_memory_workshop"_s));
+        QCOMPARE(prop(u"devicesError"_s, "text"), u"The figures of the other machines could not be refreshed."_s);
+    }
+
+    void now_lists_come_after_device_sections()
+    {
+        signIn();
+        open(1240, 800);
+        loaded();
+        QTRY_VERIFY(item(u"page_now"_s));
+        QQuickItem *page = item(u"page_now"_s);
+        QVERIFY(page);
+        QQuickItem *workshop = item(u"deviceSection_workshop"_s);
+        QVERIFY(workshop);
+        QQuickItem *nowList = item(u"inMemory"_s);
+        QVERIFY(nowList);
+        const QPoint listPos = nowList->mapToItem(page, QPointF(0, 0)).toPoint();
+        const QPoint workshopPos = workshop->mapToItem(page, QPointF(0, 0)).toPoint();
+        QVERIFY2(listPos.y() > workshopPos.y(), "NowLists should appear after device sections");
+    }
+
+    void null_core_load_shows_not_known()
+    {
+        signIn();
+        open(1240, 800);
+        loaded();
+        QTRY_VERIFY(item(u"meter_cpu_workshop"_s));
+        QQuickItem *cpu = item(u"meter_cpu_workshop"_s);
+        QVERIFY(cpu);
+        QQuickItem *bars = nullptr;
+        for (QQuickItem *c : cpu->findChildren<QQuickItem *>()) if (c->objectName() == u"coreBars"_s && c->property("cores").toList().size() > 0) { bars = c; break; }
+        QVERIFY(bars);
+        const QString desc = bars->property("accessibleDescription").toString();
+        QVERIFY2(desc.contains(u"not known"_s), qPrintable(desc));
+        QVERIFY2(!desc.contains(u"core 1: 0 %"_s), qPrintable(desc));
+    }
+
+    void npu_device_shows_known_reading()
+    {
+        signIn();
+        open(1240, 800);
+        loaded();
+        QTRY_VERIFY(item(u"meter_npu_workshop"_s));
+        QCOMPARE(item(u"meter_npu_workshop"_s)->property("notKnown").toBool(), false);
+        QVERIFY2(!prop(u"meter_npu_workshop"_s, "value").isEmpty(), "NPU value should be shown");
+        QQuickItem *nk = item(u"meter_npu_workshop"_s)->findChild<QQuickItem *>(u"notKnown"_s);
+        QVERIFY2(!nk || !nk->isVisible(), "Not known should not be visible");
     }
 };
 

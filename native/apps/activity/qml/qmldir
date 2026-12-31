@@ -3,7 +3,9 @@ ControllerHeader 1.0 ControllerHeader.qml
 ControllerLine 1.0 ControllerLine.qml
 CoreBars 1.0 CoreBars.qml
 DeviceCard 1.0 DeviceCard.qml
+DeviceSection 1.0 DeviceSection.qml
 DevicesPage 1.0 DevicesPage.qml
+MachineSections 1.0 MachineSections.qml
 Glass 1.0 Glass.qml
 GlassButton 1.0 GlassButton.qml
 GpuLine 1.0 GpuLine.qml
