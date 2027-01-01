@@ -93,6 +93,21 @@ def test_only_a_pushed_merge_on_native_is_attested(repo, event, ref, where, want
     assert done.stdout.strip() == f"attest={want}", done.stderr
 
 
+def test_a_push_to_native_that_stays_unsigned_says_so_on_the_run(repo):
+    """A squash merge has one parent: the bundle is published, but no desktop can install it. Never silently."""
+    def ask(head, event="push", ref="refs/heads/native"):
+        return tool("attestable", "--repo", str(repo), "--commit", head, "--event", event, "--ref", ref)
+
+    merged = git(repo, "rev-parse", "HEAD")
+    squashed = commit(repo, {"native/b": "2"}, "squashed (#1)")
+    done = ask(squashed)
+    assert done.returncode == 0 and done.stdout.strip() == "attest=false"     # stdout is the step's output file
+    assert done.stderr.startswith("::warning title=This build is not signed::") and squashed[:9] in done.stderr
+    assert "merge commit" in done.stderr
+    assert "::warning" not in ask(merged).stderr
+    assert "::warning" not in ask(squashed, event="workflow_dispatch").stderr
+
+
 def test_the_manifest_reaches_the_rolling_release_last(tmp_path):
     bundle = release_dir(tmp_path)
     (bundle / "update-manifest.json").write_text(json.dumps(

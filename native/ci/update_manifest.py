@@ -96,6 +96,11 @@ def attestable(args):
     parents = git(args.repo, "rev-list", "--parents", "-n", "1", args.commit).split()[1:]
     ok = args.event == "push" and args.ref == "refs/heads/native" and len(parents) >= 2
     print(f"attest={'true' if ok else 'false'}")
+    if not ok and args.event == "push" and args.ref == "refs/heads/native":
+        # stderr: stdout is the step's output file. Without this a squash merge ends as a green, unsigned build.
+        print(f"::warning title=This build is not signed::{args.commit[:9]} is not a merge commit, so no desktop "
+              "will be offered it. Merge pull requests to native with a merge commit, not squashed or rebased.",
+              file=sys.stderr)
 
 
 def main(argv=None):
