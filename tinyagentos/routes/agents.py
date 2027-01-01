@@ -38,8 +38,8 @@ from tinyagentos.config import (
 )
 from tinyagentos.llm_gateway.cutover import llm_gateway_live_port, llm_gateway_models_check
 from tinyagentos.notification_recipient import person_of_request
+from tinyagentos.agent_registration import persist_registered_agent
 from tinyagentos.routes import agent_archive, agent_deploy, agent_import
-from tinyagentos.routes.agent_register import persist_registered_agent
 
 logger = logging.getLogger(__name__)
 
@@ -193,7 +193,7 @@ def _public_agent(agent: dict) -> dict:
     so a response carrying it lets the reader act as the agent. No UI reads it
     and an import re-mints it, so no caller loses anything.
     """
-    return {k: v for k, v in agent.items() if k != "llm_key"}
+    return {k: v for k, v in agent.items() if k not in ("llm_key", "view_rekey_from")}
 
 
 async def _require_agent_access(

@@ -12,12 +12,13 @@ status) is never touched, so a second run changes nothing. A row with an empty
 owner, as deploys wrote before they recorded the deployer, is given the
 install owner.
 
-After ``config.yaml`` is saved, ``rekey_config_agent_views`` moves any
-``agent_view`` and label rows still stored under ``config:<id or name>`` (or a
-replaced dangling canonical id) to the agent's saved ``registry_canonical_id``.
-Running it on every start makes view migration self-healing if a previous run
-failed to rekey, and running it only after the config save succeeds ensures a
-failed save never leaves views pointing at an unsaved id.
+When a dangling ``registry_canonical_id`` is replaced, the old id is recorded
+on the config entry itself under ``view_rekey_from`` before ``config.yaml`` is
+saved. After the config save succeeds, ``rekey_config_agent_views`` moves any
+``agent_view`` and label rows still stored under ``view_rekey_from``,
+``config:<id>``, or ``config:<name>`` (when that name is nobody's config id) to
+the agent's saved ``registry_canonical_id``, clearing ``view_rekey_from`` only
+after rekey succeeds.
 """
 
 from __future__ import annotations
@@ -27,9 +28,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-async def assign_ownerless_agents(
-    config, registry, auth_mgr, *, rekey_map: dict[str, str] | None = None,
-) -> list[str]:
+async def assign_ownerless_agents(config, registry, auth_mgr) -> list[str]:
     """Return the names of the agents assigned to the install owner."""
     owner = auth_mgr.get_primary_user() if auth_mgr is not None else None
     if not owner or not owner.get("id"):
@@ -62,8 +61,11 @@ async def assign_ownerless_agents(
             logger.exception("agent_owner migration: could not register %r", name)
             continue
         new_cid = row["canonical_id"]
-        if cid and rekey_map is not None:
-            rekey_map[str(cid)] = new_cid
+        if cid:
+            pending = [str(x) for x in (agent.get("view_rekey_from") or []) if x]
+            if str(cid) not in pending:
+                pending.append(str(cid))
+            agent["view_rekey_from"] = pending
         agent["registry_canonical_id"] = new_cid
         assigned.append(name)
         logger.warning(
@@ -73,35 +75,76 @@ async def assign_ownerless_agents(
     return assigned
 
 
-async def rekey_config_agent_views(
-    config, view_store, extra_rekeys: dict[str, str] | None = None,
-) -> int:
-    """Move any legacy ``config:<id>`` (or replaced) view rows to each agent's canonical id.
+async def rekey_config_agent_views(config, view_store) -> bool:
+    """Move legacy view rows to each agent's canonical id.
 
-    Cheap on every startup: ``rekey_agent`` does a single read and returns 0
-    without writing when no legacy rows exist.
+    Order:
+    1. Persisted ``view_rekey_from`` ids on each linked agent (removed only
+       once ``rekey_agent`` succeeds so failures retry on the next start).
+    2. ``config:<id>`` for every linked agent.
+    3. ``config:<name>`` for every linked agent whose ``name`` is not any
+       agent's config ``id``.
+
+    Returns True when any ``view_rekey_from`` list changed and config should
+    be saved again.
     """
     if view_store is None or getattr(view_store, "_db", None) is None:
-        return 0
-    pairs: list[tuple[str, str]] = []
-    if extra_rekeys:
-        pairs.extend(extra_rekeys.items())
+        return False
+
+    linked: list[tuple[dict, str]] = []
+    all_config_ids: set[str] = set()
     for agent in config.agents:
         if not isinstance(agent, dict):
             continue
+        aid = str(agent.get("id") or "").strip()
+        if aid:
+            all_config_ids.add(aid)
         cid = str(agent.get("registry_canonical_id") or "").strip()
-        if not cid:
+        if cid:
+            linked.append((agent, cid))
+
+    dirty = False
+    for agent, cid in linked:
+        pending = [str(x) for x in (agent.get("view_rekey_from") or []) if x]
+        if not pending:
             continue
-        for key in (agent.get("id"), agent.get("name")):
-            val = str(key or "").strip()
-            if val:
-                pairs.append((f"config:{val}", cid))
-    total = 0
+        remaining: list[str] = []
+        for old_id in dict.fromkeys(pending):
+            try:
+                moved = await view_store.rekey_agent(old_id, cid)
+                if moved:
+                    logger.info(
+                        "agent_owner migration: rekeyed agent_view %r -> %r for %d user(s)",
+                        old_id, cid, moved,
+                    )
+            except Exception:  # noqa: BLE001 - keep in view_rekey_from for next start
+                logger.exception(
+                    "agent_owner migration: could not rekey agent_view %r -> %r",
+                    old_id, cid,
+                )
+                remaining.append(old_id)
+        if remaining != pending:
+            dirty = True
+            if remaining:
+                agent["view_rekey_from"] = remaining
+            else:
+                agent.pop("view_rekey_from", None)
+
+    # Second pass: all config:<id> pairs before any config:<name> pair.
+    pairs: list[tuple[str, str]] = []
+    for agent, cid in linked:
+        aid = str(agent.get("id") or "").strip()
+        if aid:
+            pairs.append((f"config:{aid}", cid))
+    for agent, cid in linked:
+        name = str(agent.get("name") or "").strip()
+        if name and name not in all_config_ids:
+            pairs.append((f"config:{name}", cid))
+
     for old_key, new_cid in dict.fromkeys(pairs):
         try:
             moved = await view_store.rekey_agent(old_key, new_cid)
             if moved:
-                total += moved
                 logger.info(
                     "agent_owner migration: rekeyed agent_view %r -> %r for %d user(s)",
                     old_key, new_cid, moved,
@@ -111,14 +154,15 @@ async def rekey_config_agent_views(
                 "agent_owner migration: could not rekey agent_view %r -> %r",
                 old_key, new_cid,
             )
-    return total
+    return dirty
 
 
 async def run_agent_owner_startup(config, registry, auth_mgr, view_store, save_fn) -> list[str]:
     """Run ownership assignment, persist config, and only then rekey agent views."""
-    rekey_map: dict[str, str] = {}
-    assigned = await assign_ownerless_agents(config, registry, auth_mgr, rekey_map=rekey_map)
+    assigned = await assign_ownerless_agents(config, registry, auth_mgr)
     if assigned and config.config_path and config.config_path.exists():
         await save_fn(config, config.config_path)
-    await rekey_config_agent_views(config, view_store, extra_rekeys=rekey_map)
+    dirty = await rekey_config_agent_views(config, view_store)
+    if dirty and config.config_path and config.config_path.exists():
+        await save_fn(config, config.config_path)
     return assigned

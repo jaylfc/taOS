@@ -12,6 +12,8 @@ from collections.abc import Awaitable, Callable
 
 from fastapi.responses import JSONResponse
 
+from tinyagentos.config import load_config
+
 logger = logging.getLogger(__name__)
 
 
@@ -61,6 +63,22 @@ async def rollback_registered_agent(request, canonical_id: str | None) -> None:
         logger.exception("agent_registry.delete(%s) rollback failed", canonical_id)
 
 
+def _canonical_id_on_disk(config_path, canonical_id: str | None) -> bool:
+    """Return True iff *canonical_id* is already persisted in *config_path*."""
+    if not canonical_id or not config_path:
+        return False
+    try:
+        if not config_path.exists():
+            return False
+        loaded = load_config(config_path)
+    except Exception:  # noqa: BLE001 - unreadable disk config means not confirmed
+        return False
+    return any(
+        isinstance(a, dict) and a.get("registry_canonical_id") == canonical_id
+        for a in getattr(loaded, "agents", [])
+    )
+
+
 async def persist_registered_agent(
     request,
     config,
@@ -71,7 +89,12 @@ async def persist_registered_agent(
     framework: str | None = None,
     cleanup_fn: Callable[[], None] | None = None,
 ) -> JSONResponse | None:
-    """Register *agent*, append it to *config*, and save; roll back on error."""
+    """Register *agent*, append it to *config*, and save; roll back on error.
+
+    If *save_fn* raises *after* atomically replacing ``config.yaml`` on disk
+    (so ``canonical_id`` is already persisted), keep both the config entry and
+    the registry row, log a warning, and continue as success.
+    """
     canonical_id, reg_err = await register_config_agent_for_request(
         request, display_name, framework=framework or agent.get("framework") or "none",
     )
@@ -84,7 +107,13 @@ async def persist_registered_agent(
     config.agents.append(agent)
     try:
         await save_fn(config, config.config_path)
-    except Exception:
+    except Exception as exc:
+        if _canonical_id_on_disk(getattr(config, "config_path", None), canonical_id):
+            logger.warning(
+                "save_config_locked raised after persisting %s to disk; keeping entry and registry row: %s",
+                canonical_id, exc,
+            )
+            return None
         if agent in config.agents:
             config.agents.remove(agent)
         await rollback_registered_agent(request, canonical_id)
@@ -92,3 +121,33 @@ async def persist_registered_agent(
             cleanup_fn()
         raise
     return None
+
+
+async def remove_failed_import_agent(
+    request,
+    config,
+    agent: dict | None,
+    *,
+    save_fn: Callable[..., Awaitable[None]],
+) -> bool:
+    """Remove *agent* from *config*, save, and only then delete its registry row.
+
+    If saving *config* fails, keep both the config entry and its registry row
+    and return False so neither becomes an orphan.
+    """
+    if agent is None:
+        return False
+    canonical_id = agent.get("registry_canonical_id")
+    removed = False
+    if agent in config.agents:
+        config.agents.remove(agent)
+        removed = True
+    try:
+        await save_fn(config, config.config_path)
+    except Exception:  # noqa: BLE001 - keep both entry and registry row on save failure
+        if removed and agent not in config.agents:
+            config.agents.append(agent)
+        logger.exception("import cleanup: failed to save config after removing %r; keeping registry row", agent.get("name"))
+        return False
+    await rollback_registered_agent(request, canonical_id)
+    return True
