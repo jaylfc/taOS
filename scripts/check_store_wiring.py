@@ -12,7 +12,8 @@ Algorithm:
   3. For each modified file, find classes whose ``class Foo(BaseStore)``
      definition line appears in the added diff lines.
   4. For each newly-added store class, check that its class name appears
-     somewhere in tinyagentos/app.py (name-level check). Checked BEFORE the
+     somewhere in tinyagentos/app.py (name-level check), or that a helper
+     app.py imports and calls assigns it to app.state. Checked BEFORE the
      exemption below, so a base that IS wired is logged as wired.
   5. Skip classes that some other class under tinyagentos/ subclasses AND
      that declare no SCHEMA of their own: such a base exists to be inherited
@@ -34,7 +35,6 @@ from __future__ import annotations
 import argparse
 import ast
 import os
-import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -42,6 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _gitutil import parse_name_status as _parse_name_status, run_git  # noqa: E402
+from _store_wiring_detect import _is_wired_in_app_py, is_wired_through_helper  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TRAILER = "Store-Unwired-Intentionally:"
@@ -106,71 +107,6 @@ def _class_def_in_added_lines(
         return True
 
     return not has_in_base
-
-
-def _is_wired_ast(app_py_content: str, class_name: str) -> bool:
-    """Return True if class_name is instantiated and assigned to app.state.
-
-    Handles:
-      app.state.X = ClassName(...)
-      x = ClassName(...); app.state.X = x
-      x = ClassName(...); y = x; app.state.Y = y
-    """
-    try:
-        tree = ast.parse(app_py_content)
-    except SyntaxError:
-        return False
-
-    instance_vars: set[str] = set()
-
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Assign):
-            continue
-        if isinstance(node.value, ast.Call):
-            func = node.value.func
-            if isinstance(func, ast.Name) and func.id == class_name:
-                for target in node.targets:
-                    if isinstance(target, ast.Name):
-                        instance_vars.add(target.id)
-
-    changed = True
-    while changed:
-        changed = False
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Assign):
-                if isinstance(node.value, ast.Name) and node.value.id in instance_vars:
-                    for target in node.targets:
-                        if isinstance(target, ast.Name) and target.id not in instance_vars:
-                            instance_vars.add(target.id)
-                            changed = True
-
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Assign):
-            continue
-        for target in node.targets:
-            if not isinstance(target, ast.Attribute):
-                continue
-            if not (isinstance(target.value, ast.Name) and target.value.id == "app" and target.attr == "state"):
-                continue
-            if isinstance(node.value, ast.Call):
-                func = node.value.func
-                if isinstance(func, ast.Name) and func.id == class_name:
-                    return True
-            if isinstance(node.value, ast.Name) and node.value.id in instance_vars:
-                return True
-
-    return False
-
-
-def _is_wired_in_app_py(app_py_content: str, class_name: str) -> tuple[bool, str]:
-    ast_ok = _is_wired_ast(app_py_content, class_name)
-    if ast_ok:
-        return True, "AST"
-    code_only = re.sub(r"#.*", "", app_py_content)
-    name_ok = bool(re.search(rf"\b{re.escape(class_name)}\b", code_only))
-    if name_ok:
-        return True, "name-level-fallback"
-    return False, "unwired"
 
 
 def _base_names(node: ast.ClassDef) -> set[str]:
@@ -473,7 +409,7 @@ def check_store_wiring(
             # is reported as wired rather than as an exempt base nobody can
             # reach.  Both paths pass, so this only changes the audit trail.
             wired, how = _is_wired_in_app_py(app_py_content, class_name)
-            if wired:
+            if wired or is_wired_through_helper(app_py_content, class_name, repo_root):
                 continue
 
             if (file_path, class_name) in intermediate_bases and not class_declares_schema(
