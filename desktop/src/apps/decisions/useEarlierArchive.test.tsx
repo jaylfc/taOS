@@ -99,7 +99,7 @@ describe("useEarlierArchive out-of-order and race guarantees", () => {
       morePromise = result.current.loadMore();
     });
     rerender({ q: "fresh" });
-    expect(result.current.cursor).toBeNull();
+    expect(result.current.hasMore).toBe(false);
 
     await waitFor(() => expect(result.current.rows?.map((r) => r.id)).toEqual(["fresh-1"]));
     expect(result.current.cursor).toBe("cf2");
@@ -254,5 +254,71 @@ describe("useEarlierArchive out-of-order and race guarantees", () => {
       await p1;
     });
     expect(result.current.rows?.map((r) => r.id)).toEqual(["newer-row"]);
+  });
+
+  it("replaces rows and cursor on silent refresh when rowsQuery differs from desiredQuery", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/decisions/earlier?limit=50&status=decided&q=x") {
+          return Promise.resolve(pageResp(["x-1"], "cur-x", 1700000500));
+        }
+        return Promise.resolve(pageResp(["all-1"], "cur-all", 1700001000));
+      }),
+    );
+
+    const { result, rerender } = renderHook(
+      ({ tab, q }) => useEarlierArchive(tab, q),
+      { initialProps: { tab: "answered", q: "x" } },
+    );
+    await waitFor(() => expect(result.current.rows?.map((r) => r.id)).toEqual(["x-1"]));
+    expect(result.current.cursor).toBe("cur-x");
+
+    // Switch to Pending, clear query, and receive a live event (silent refresh for "")
+    rerender({ tab: "pending", q: "x" });
+    rerender({ tab: "pending", q: "" });
+    await act(async () => {
+      await result.current.loadArchive({ silent: true });
+    });
+
+    // Must REPLACE (not merge into x-1) and update cursor to cur-all
+    expect(result.current.rows?.map((r) => r.id)).toEqual(["all-1"]);
+    expect(result.current.cursor).toBe("cur-all");
+  });
+
+  it("hides and blocks Load more while query differs, and restores it when returning within 180ms", async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/decisions/earlier?limit=50&status=decided&q=a") {
+        return Promise.resolve(pageResp(["a-1"], "cur-a"));
+      }
+      if (url === "/api/decisions/earlier?limit=50&status=decided&cursor=cur-a&q=a") {
+        return Promise.resolve(pageResp(["a-2"], null));
+      }
+      return Promise.resolve(pageResp([]));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { result, rerender } = renderHook(
+      ({ q }) => useEarlierArchive("answered", q),
+      { initialProps: { q: "a" } },
+    );
+    await waitFor(() => expect(result.current.rows?.map((r) => r.id)).toEqual(["a-1"]));
+    expect(result.current.hasMore).toBe(true);
+    expect(result.current.cursor).toBe("cur-a");
+
+    // Type "ab" (within 180ms): hasMore becomes false & loadMore is blocked, cursor preserved
+    rerender({ q: "ab" });
+    expect(result.current.hasMore).toBe(false);
+    await act(async () => {
+      await result.current.loadMore();
+    });
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("cursor=cur-a"), expect.anything());
+
+    // Return to "a" within 180ms: Load more is immediately back with cur-a
+    rerender({ q: "a" });
+    expect(result.current.hasMore).toBe(true);
+    expect(result.current.cursor).toBe("cur-a");
   });
 });

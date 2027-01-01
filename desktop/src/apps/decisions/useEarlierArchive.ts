@@ -23,10 +23,12 @@ export interface EarlierArchiveState {
  * - Every page-1 request (load, silent refresh, search, fallback) gets the
  *   next monotonic `reqId` and may write ONLY if its `reqQuery` still equals
  *   `desiredQuery` AND `reqId > lastWrittenReqId`.
+ * - Silent merge happens ONLY when `rowsQuery === reqQuery`; otherwise the
+ *   response replaces rows and cursor (`replaceGen + 1`).
  * - An obsolete answer returns at once and never starts the legacy fallback.
  * - `loadMore` does not participate in `lastWrittenReqId`: its rule is solely
- *   same `desiredQuery` and unchanged `replaceGen`, so a silent refresh and
- *   `loadMore` never cancel each other.
+ *   `desiredQuery === rowsQuery` and unchanged `replaceGen`, and `hasMore` is
+ *   surfaced as false while `rawQuery.trim() !== state.query`.
  */
 export function useEarlierArchive(tab: string, rawQuery: string) {
   const [state, setState] = useState<EarlierArchiveState>({
@@ -44,6 +46,7 @@ export function useEarlierArchive(tab: string, rawQuery: string) {
   const replaceGen = useRef(0);
   const desiredQuery = useRef("");
   const lastRequestedQuery = useRef("");
+  const rowsQuery = useRef("");
   const rowsRef = useRef<EarlierItem[] | null>(null);
   const cursorRef = useRef<string | null>(null);
   const hasMoreRef = useRef(false);
@@ -65,7 +68,6 @@ export function useEarlierArchive(tab: string, rawQuery: string) {
       replaceGen.current += 1;
       setState((s) => ({
         ...s,
-        query: reqQuery,
         cursor: null,
         hasMore: false,
         error: null,
@@ -84,10 +86,11 @@ export function useEarlierArchive(tab: string, rawQuery: string) {
     if (page) {
       lastWrittenReqId.current = reqId;
       const prev = rowsRef.current;
-      if (opts?.silent && prev !== null) {
+      if (opts?.silent && prev !== null && rowsQuery.current === reqQuery) {
         const merged = mergeEarlierPage1(prev, page.items, { hasMore: page.hasMore });
         if (merged.replaced) {
           replaceGen.current += 1;
+          rowsQuery.current = reqQuery;
           setState((s) => ({
             ...s,
             rows: merged.items,
@@ -97,6 +100,7 @@ export function useEarlierArchive(tab: string, rawQuery: string) {
             error: null,
           }));
         } else {
+          rowsQuery.current = reqQuery;
           setState((s) => ({
             ...s,
             rows: merged.items,
@@ -106,6 +110,7 @@ export function useEarlierArchive(tab: string, rawQuery: string) {
         }
       } else {
         replaceGen.current += 1;
+        rowsQuery.current = reqQuery;
         setState((s) => ({
           ...s,
           rows: page.items,
@@ -133,6 +138,7 @@ export function useEarlierArchive(tab: string, rawQuery: string) {
         if (!canWrite(reqId, reqQuery)) return true;
         lastWrittenReqId.current = reqId;
         replaceGen.current += 1;
+        rowsQuery.current = reqQuery;
         setState((s) => ({
           ...s,
           rows: null,
@@ -157,6 +163,7 @@ export function useEarlierArchive(tab: string, rawQuery: string) {
   const loadMore = useCallback(async () => {
     const cur = cursorRef.current;
     if (!cur || !hasMoreRef.current || loadingMoreRef.current) return;
+    if (desiredQuery.current !== rowsQuery.current) return;
     const reqQuery = desiredQuery.current;
     const baseGen = replaceGen.current;
     setState((s) => ({ ...s, loadingMore: true, error: s.error === "loadMore" ? null : s.error }));
@@ -168,7 +175,7 @@ export function useEarlierArchive(tab: string, rawQuery: string) {
     } finally {
       setState((s) => ({ ...s, loadingMore: false }));
     }
-    if (replaceGen.current !== baseGen || reqQuery !== desiredQuery.current) return;
+    if (replaceGen.current !== baseGen || reqQuery !== desiredQuery.current || reqQuery !== rowsQuery.current) return;
     if (page) {
       setState((s) => ({
         ...s,
@@ -187,22 +194,21 @@ export function useEarlierArchive(tab: string, rawQuery: string) {
     void loadArchive({ searchWord: word, isSearch: true });
   }, [loadArchive]);
 
+  const trimmed = rawQuery.trim();
   useEffect(() => {
-    const trimmed = rawQuery.trim();
     desiredQuery.current = trimmed;
     if (tab !== "answered") return;
-    if (trimmed === lastRequestedQuery.current) return;
-    // Clear cursor at once on a new search so "Load more" waits for its first page.
-    replaceGen.current += 1;
-    setState((s) => ({ ...s, cursor: null, hasMore: false, error: s.error === "search" ? null : s.error }));
+    if (trimmed === lastRequestedQuery.current && trimmed === rowsQuery.current) return;
     const timer = setTimeout(() => {
       void loadArchive({ searchWord: trimmed, isSearch: true });
     }, 180);
     return () => clearTimeout(timer);
-  }, [rawQuery, tab, loadArchive]);
+  }, [trimmed, tab, loadArchive]);
 
+  const queryMatchesRows = trimmed === state.query;
   return {
     ...state,
+    hasMore: state.hasMore && queryMatchesRows,
     loadArchive,
     loadMore,
     retrySearch,
