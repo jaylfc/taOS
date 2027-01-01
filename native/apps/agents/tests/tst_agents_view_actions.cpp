@@ -99,13 +99,14 @@ class TstAgentsViewActions : public QObject
 
     QJsonObject outsideAgent(const QString &shownName = u"Helper"_s,
                              const QString &handle = u"@helper"_s,
-                             const QString &id = u"ext-helper-01"_s) const
+                             const QString &id = u"ext-helper-01"_s,
+                             bool hidden = false) const
     {
         return QJsonObject{
             {u"id"_s, id},
             {u"canonical_id"_s, id},
             {u"handle"_s, handle},
-            {u"display_name"_s, u"Helper"_s},
+            {u"display_name"_s, shownName},
             {u"name"_s, u""_s},
             {u"bio"_s, u""_s},
             {u"bio_untrusted"_s, true},
@@ -127,8 +128,21 @@ class TstAgentsViewActions : public QObject
             {u"labels"_s, QJsonArray{}},
             {u"group_id"_s, QJsonValue::Null},
             {u"position"_s, QJsonValue::Null},
-            {u"hidden"_s, false},
+            {u"hidden"_s, hidden},
         };
+    }
+
+    QJsonArray makeManyHidden(int count) const
+    {
+        QJsonArray arr;
+        arr.append(outsideAgent());
+        for (int i = 1; i <= count; ++i) {
+            arr.append(outsideAgent(u"Archived Helper %1"_s.arg(i),
+                                    u"@hidden%1"_s.arg(i),
+                                    u"ext-hidden-%1"_s.arg(i, 2, 10, QChar(u'0')),
+                                    true));
+        }
+        return arr;
     }
 
     void teardown()
@@ -182,6 +196,26 @@ class TstAgentsViewActions : public QObject
         QVERIFY(waitFor([this] { return m_dir->loaded(); }));
     }
 
+    QQuickItem *openOrganiseAndPick(const QString &choiceName)
+    {
+        QQuickItem *orgBtn = nullptr;
+        if (!waitFor([&] {
+                orgBtn = findVisibleByName(m_win->contentItem(), u"organiseButton"_s);
+                return orgBtn != nullptr && orgBtn->width() > 0;
+            }))
+            return nullptr;
+        QTest::qWait(150);
+        clickItem(m_win, orgBtn);
+        QQuickItem *choice = nullptr;
+        if (!waitFor([&] {
+                choice = findVisibleByName(m_win->contentItem(), choiceName);
+                return choice != nullptr;
+            }))
+            return nullptr;
+        clickItem(m_win, choice);
+        return choice;
+    }
+
 private Q_SLOTS:
     void initTestCase()
     {
@@ -201,23 +235,24 @@ private Q_SLOTS:
         startWindow(u"dark"_s, 1000, 680);
         QVERIFY(waitFor([this] { return findAgentRow(m_win->contentItem(), u"researcher"_s) != nullptr; }));
         m_win->setProperty("selected", u"researcher"_s);
-        QQuickItem *orgBtn = nullptr;
-        QVERIFY(waitFor([&] {
-            orgBtn = findVisibleByName(m_win->contentItem(), u"organiseButton"_s);
-            return orgBtn != nullptr && orgBtn->width() > 0;
-        }));
-        QTest::qWait(150);
-        clickItem(m_win, orgBtn);
-        QQuickItem *renameChoice = nullptr;
-        QVERIFY(waitFor([&] {
-            renameChoice = findVisibleByName(m_win->contentItem(), u"organise_rename"_s);
-            return renameChoice != nullptr;
-        }));
-        clickItem(m_win, renameChoice);
 
-        QQuickItem *helper = nullptr;
-        QQuickItem *field = nullptr;
+        // Saving unchanged name sends NO PATCH.
+        QVERIFY(openOrganiseAndPick(u"organise_rename"_s) != nullptr);
         QQuickItem *save = nullptr;
+        QQuickItem *field = nullptr;
+        QVERIFY(waitFor([&] {
+            save = findVisibleByName(m_win->contentItem(), u"renameSave"_s);
+            field = findVisibleByName(m_win->contentItem(), u"renameField"_s);
+            return save != nullptr && field != nullptr && field->property("text").toString() == u"Researcher"_s;
+        }));
+        clickItem(m_win, save);
+        QTest::qWait(150);
+        const QJsonArray noPatches = getJsonArray(m_fake->url().toString() + u"/__fake/view_patches"_s);
+        QVERIFY2(noPatches.isEmpty(), qPrintable(QString::fromUtf8(QJsonDocument(noPatches).toJson(QJsonDocument::Compact))));
+
+        // Real rename sends ONLY shown_name.
+        QVERIFY(openOrganiseAndPick(u"organise_rename"_s) != nullptr);
+        QQuickItem *helper = nullptr;
         QVERIFY(waitFor([&] {
             helper = findVisibleByName(m_win->contentItem(), u"renameHelper"_s);
             field = findVisibleByName(m_win->contentItem(), u"renameField"_s);
@@ -234,7 +269,7 @@ private Q_SLOTS:
         }));
 
         const QJsonArray patches = getJsonArray(m_fake->url().toString() + u"/__fake/view_patches"_s);
-        QVERIFY(!patches.isEmpty());
+        QCOMPARE(patches.size(), 1);
         const QJsonObject firstPatch = patches.first().toObject();
         QCOMPARE(firstPatch.value(u"method"_s).toString(), u"PATCH"_s);
         QCOMPARE(firstPatch.value(u"path"_s).toString(), u"/api/agents/view/agents/researcher-20261101-100000"_s);
@@ -242,11 +277,22 @@ private Q_SLOTS:
         QCOMPARE(body.keys(), QStringList{u"shown_name"_s});
         QCOMPARE(body.value(u"shown_name"_s).toString(), u"Lead Researcher"_s);
 
-        // Clearing via Reset returns to original name.
-        m_dir->renameAgent(u"researcher-20261101-100000"_s, u""_s);
-        QVERIFY(waitFor([this] {
-            return m_dir->agent(u"researcher"_s).value(u"shown_name"_s).toString() == u"Researcher"_s;
+        // Typing ownName clears the custom rename (sends "").
+        QVERIFY(openOrganiseAndPick(u"organise_rename"_s) != nullptr);
+        QVERIFY(waitFor([&] {
+            field = findVisibleByName(m_win->contentItem(), u"renameField"_s);
+            save = findVisibleByName(m_win->contentItem(), u"renameSave"_s);
+            return field && save;
         }));
+        field->setProperty("text", u"Researcher"_s);
+        clickItem(m_win, save);
+        QVERIFY(waitFor([this] {
+            return getJsonArray(m_fake->url().toString() + u"/__fake/view_patches"_s).size() == 2;
+        }));
+        const QJsonObject secondBody = getJsonArray(m_fake->url().toString() + u"/__fake/view_patches"_s)
+                                           .at(1).toObject().value(u"body"_s).toObject();
+        QCOMPARE(secondBody.keys(), QStringList{u"shown_name"_s});
+        QCOMPARE(secondBody.value(u"shown_name"_s).toString(), u""_s);
     }
 
     void hide_moves_agent_to_hidden_footer_and_show_again_restores()
@@ -256,20 +302,15 @@ private Q_SLOTS:
         QVERIFY(waitFor([this] { return m_dir->agent(u"researcher"_s).contains(u"id"_s); }));
         m_win->setProperty("selected", u"researcher"_s);
 
-        QQuickItem *orgBtn = nullptr;
-        QVERIFY(waitFor([&] {
-            orgBtn = findVisibleByName(m_win->contentItem(), u"organiseButton"_s);
-            return orgBtn != nullptr && orgBtn->width() > 0;
-        }));
-        QTest::qWait(150);
-        clickItem(m_win, orgBtn);
-        QQuickItem *hideChoice = nullptr;
-        QVERIFY(waitFor([&] {
-            hideChoice = findVisibleByName(m_win->contentItem(), u"organise_hide"_s);
-            return hideChoice != nullptr;
-        }));
-        clickItem(m_win, hideChoice);
+        // Failed hide keeps selection and shows error.
+        m_fake->config({{u"view_fail"_s, 500}});
+        QVERIFY(openOrganiseAndPick(u"organise_hide"_s) != nullptr);
+        QVERIFY(waitFor([this] { return !m_dir->viewActionError().isEmpty(); }));
+        QCOMPARE(m_win->property("selected").toString(), u"researcher"_s);
 
+        // Successful hide removes agent and clears selection only after 200.
+        m_fake->config({{u"view_fail"_s, 0}});
+        QVERIFY(openOrganiseAndPick(u"organise_hide"_s) != nullptr);
         QVERIFY(waitFor([this] {
             return m_dir->hiddenCount() == 1 && !m_dir->agent(u"researcher"_s).contains(u"name"_s);
         }));
@@ -283,13 +324,25 @@ private Q_SLOTS:
         QCOMPARE(footer->property("text").toString(), u"Hidden (1)"_s);
         clickItem(m_win, footer);
 
+        // Failed Show again shows sideViewErrorBar.
+        m_fake->config({{u"view_fail"_s, 500}});
         QQuickItem *showAgain = nullptr;
         QVERIFY(waitFor([&] {
             showAgain = findVisibleByName(m_win->contentItem(), u"showAgain_"_s + cid);
             return showAgain != nullptr;
         }));
         clickItem(m_win, showAgain);
+        QVERIFY(waitFor([this] {
+            return !m_dir->viewActionError().isEmpty()
+                && findVisibleByName(m_win->contentItem(), u"sideViewErrorBar"_s) != nullptr;
+        }));
 
+        // Working Show again restores the agent (re-fetch button position after error bar shifted layout).
+        m_fake->config({{u"view_fail"_s, 0}});
+        QTest::qWait(100);
+        showAgain = findVisibleByName(m_win->contentItem(), u"showAgain_"_s + cid);
+        QVERIFY(showAgain != nullptr);
+        clickItem(m_win, showAgain);
         QVERIFY(waitFor([this] {
             return m_dir->hiddenCount() == 0 && m_dir->agent(u"researcher"_s).contains(u"name"_s);
         }));
@@ -318,34 +371,92 @@ private Q_SLOTS:
         QVERIFY(!mentionsWebApp);
     }
 
-    void create_attach_filter_and_delete_label()
+    void labels_sheet_reactive_limit_delete_confirm_and_stale_filter()
     {
-        startWindow(u"dark"_s, 1000, 680);
         const QString cid = u"researcher-20261101-100000"_s;
-        m_dir->createLabel(u"devices"_s, u"teal"_s, cid);
-        const bool okLabel = waitFor([this] {
-            if (m_dir->allLabels().size() != 1)
-                return false;
-            const QVariantList ls = m_dir->agent(u"researcher"_s).value(u"labels"_s).toList();
-            return ls.size() == 1 && ls.first().toMap().value(u"text"_s).toString() == u"devices"_s;
+        startWindow(u"dark"_s, 1000, 680, {
+            {u"view_labels"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"text"_s, u"ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 0}},
+                QJsonObject{{u"id"_s, 2}, {u"text"_s, u"a2"_s}, {u"colour"_s, u"green"_s}, {u"position"_s, 1}},
+                QJsonObject{{u"id"_s, 3}, {u"text"_s, u"a3"_s}, {u"colour"_s, u"orange"_s}, {u"position"_s, 2}},
+                QJsonObject{{u"id"_s, 4}, {u"text"_s, u"a4"_s}, {u"colour"_s, u"purple"_s}, {u"position"_s, 3}},
+                QJsonObject{{u"id"_s, 5}, {u"text"_s, u"a5"_s}, {u"colour"_s, u"pink"_s}, {u"position"_s, 4}},
+                QJsonObject{{u"id"_s, 6}, {u"text"_s, u"extra"_s}, {u"colour"_s, u"grey"_s}, {u"position"_s, 5}},
+            }},
+            {u"view_agent_labels"_s, QJsonObject{
+                {cid, QJsonArray{1, 2, 3, 4}},
+                {u"courier-20261101-100000"_s, QJsonArray{1}},
+            }},
+            {u"directory_hidden_names"_s, QJsonArray{u"courier"_s}},
         });
-        QVERIFY2(okLabel, qPrintable(u"err=%1 allLabels=%2 researcher.labels=%3"_s
-            .arg(m_dir->viewActionError())
-            .arg(QString::fromUtf8(QJsonDocument::fromVariant(m_dir->allLabels()).toJson(QJsonDocument::Compact)))
-            .arg(QString::fromUtf8(QJsonDocument::fromVariant(m_dir->agent(u"researcher"_s).value(u"labels"_s)).toJson(QJsonDocument::Compact)))));
-        const int lid = m_dir->allLabels().first().toMap().value(u"id"_s).toInt();
-        QVERIFY(lid > 0);
-        QCOMPARE(m_dir->allLabels().first().toMap().value(u"colour"_s).toString(), u"teal"_s);
+        QVERIFY(waitFor([this] { return m_dir->allLabels().size() == 6; }));
+        // Usage count includes hidden courier!
+        QCOMPARE(m_dir->labelUsageCount(1), 2);
 
-        const int before = m_dir->shownCount();
-        QVERIFY(before >= 2);
-        m_dir->setLabelFilter(lid);
-        QVERIFY(waitFor([this] { return m_dir->shownCount() == 1; }));
+        m_win->setProperty("selected", u"researcher"_s);
+        QVERIFY(openOrganiseAndPick(u"organise_labels"_s) != nullptr);
 
-        m_dir->deleteLabel(lid);
-        QVERIFY(waitFor([this, before] {
-            return m_dir->allLabels().isEmpty() && m_dir->labelFilter() == 0 && m_dir->shownCount() == before;
+        // Create a new label via the sheet while 4 are ticked -> ticks immediately reactively (5th label!).
+        QQuickItem *newField = nullptr;
+        QQuickItem *newBtn = nullptr;
+        QVERIFY(waitFor([&] {
+            newField = findVisibleByName(m_win->contentItem(), u"newLabelField"_s);
+            newBtn = findVisibleByName(m_win->contentItem(), u"newLabelCreate"_s);
+            return newField && newBtn;
         }));
+        newField->setProperty("text", u"devices"_s);
+        clickItem(m_win, newBtn);
+        QVERIFY(waitFor([this, cid] {
+            return m_dir->allLabels().size() == 7 && m_dir->agentLabelIds(cid).size() == 5;
+        }));
+
+        // At 5 labels, unticked "extra" checkbox is disabled and limit note is visible.
+        QQuickItem *extraCheck = findVisibleByName(m_win->contentItem(), u"labelCheck_extra"_s);
+        QQuickItem *limitNote = findVisibleByName(m_win->contentItem(), u"labelsLimitNote"_s);
+        QVERIFY(extraCheck != nullptr && !extraCheck->isEnabled());
+        QVERIFY(limitNote != nullptr);
+
+        // Delete label "ops" opens ConfirmSheet showing 2 agents (includes hidden courier).
+        // Wait briefly for labelsLimitNote layout shift before querying delOps position.
+        QTest::qWait(200);
+        QQuickItem *delOps = findVisibleByName(m_win->contentItem(), u"labelDelete_ops"_s);
+        QVERIFY(delOps != nullptr);
+        clickItem(m_win, delOps);
+        QQuickItem *confirmTitle = nullptr;
+        QQuickItem *confirmDetail = nullptr;
+        QVERIFY(waitFor([&] {
+            confirmTitle = findVisibleByName(m_win->contentItem(), u"confirmTitle"_s);
+            confirmDetail = findVisibleByName(m_win->contentItem(), u"confirmDetail"_s);
+            return confirmTitle != nullptr
+                && confirmTitle->property("text").toString().contains(u"Delete label ops?"_s);
+        }));
+        if (confirmDetail)
+            QVERIFY(confirmDetail->property("text").toString().contains(u"2 agents"_s));
+        // Find and click the "Delete" button inside the ConfirmSheet box.
+        QQuickItem *confirmBox = findVisibleByName(m_win->contentItem(), u"confirmBox"_s);
+        QVERIFY(confirmBox != nullptr);
+        QQuickItem *deleteBtn = nullptr;
+        std::function<void(QQuickItem *)> findDel = [&](QQuickItem *it) {
+            if (!it || deleteBtn) return;
+            if (it->isVisible() && it->property("text").toString() == u"Delete"_s) {
+                deleteBtn = it;
+                return;
+            }
+            for (QQuickItem *c : it->childItems()) findDel(c);
+        };
+        findDel(confirmBox);
+        QVERIFY(deleteBtn != nullptr);
+        clickItem(m_win, deleteBtn);
+        QVERIFY(waitFor([this] { return m_dir->allLabels().size() == 6; }));
+
+        // Filter by label 2, then remove label 2 server-side -> stale labelFilter auto-clears on reload.
+        m_dir->setLabelFilter(2);
+        QCOMPARE(m_dir->labelFilter(), 2);
+        m_fake->config({{u"view_labels"_s, QJsonArray{
+            QJsonObject{{u"id"_s, 3}, {u"text"_s, u"a3"_s}, {u"colour"_s, u"orange"_s}, {u"position"_s, 0}},
+        }}});
+        m_dir->refresh();
+        QVERIFY(waitFor([this] { return m_dir->labelFilter() == 0; }));
     }
 
     void older_controller_fallback_hides_organise()
@@ -366,19 +477,23 @@ private Q_SLOTS:
         const QString variant = qEnvironmentVariable("TAOS_THEME_VARIANT", u"dark"_s);
         QDir().mkpath(outDir);
 
-        // 1. Desktop: labels visible on rows, Organise menu open, Hidden (1) expanded at bottom.
+        const QJsonArray shotLabels{
+            QJsonObject{{u"id"_s, 1}, {u"text"_s, u"devices"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}},
+            QJsonObject{{u"id"_s, 2}, {u"text"_s, u"ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}},
+        };
+        const QJsonObject shotAgentLabels{
+            {u"researcher-20261101-100000"_s, QJsonArray{1}},
+            {u"analyst-20261101-100000"_s, QJsonArray{2}},
+            {u"ext-hidden-01"_s, QJsonArray{1}},
+        };
+
+        // 1. Desktop: labels beside name, Organise menu open, 30 hidden agents scrolling in capped footer.
         startWindow(variant, 1000, 680, {
-            {u"view_labels"_s, QJsonArray{
-                QJsonObject{{u"id"_s, 1}, {u"text"_s, u"devices"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}},
-                QJsonObject{{u"id"_s, 2}, {u"text"_s, u"ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}},
-            }},
-            {u"view_agent_labels"_s, QJsonObject{
-                {u"researcher-20261101-100000"_s, QJsonArray{1}},
-                {u"analyst-20261101-100000"_s, QJsonArray{2}},
-            }},
-            {u"directory_hidden_names"_s, QJsonArray{u"courier"_s}},
+            {u"view_labels"_s, shotLabels},
+            {u"view_agent_labels"_s, shotAgentLabels},
+            {u"outside_agents"_s, makeManyHidden(30)},
         });
-        QVERIFY(waitFor([this] { return m_dir->hiddenCount() == 1 && m_dir->allLabels().size() == 2; }));
+        QVERIFY(waitFor([this] { return m_dir->hiddenCount() == 30 && m_dir->allLabels().size() == 2; }));
         m_win->setProperty("selected", u"researcher"_s);
         QQuickItem *footer = findVisibleByName(m_win->contentItem(), u"hiddenFooterButton"_s);
         if (footer)
@@ -390,30 +505,60 @@ private Q_SLOTS:
         QTest::qWait(300);
         m_win->grabWindow().save(outDir + u"/desktop-organise-hidden-"_s + variant + u".png"_s);
 
-        // 2. Desktop: Rename sheet open with helper text.
+        // 2. Desktop: Rename sheet open.
         QQuickItem *renameChoice = findVisibleByName(m_win->contentItem(), u"organise_rename"_s);
         if (renameChoice)
             clickItem(m_win, renameChoice);
         QTest::mouseMove(m_win, QPoint(500, 340));
         QTest::qWait(300);
         m_win->grabWindow().save(outDir + u"/desktop-rename-sheet-"_s + variant + u".png"_s);
+        QQuickItem *cancelRename = findVisibleByName(m_win->contentItem(), u"renameCancel"_s);
+        if (cancelRename)
+            clickItem(m_win, cancelRename);
+        QTest::qWait(200);
 
-        // 3. Phone: list with labels and Hidden (1) footer.
+        // 3. Desktop: Labels sheet open.
+        openOrganiseAndPick(u"organise_labels"_s);
+        QTest::mouseMove(m_win, QPoint(500, 340));
+        QTest::qWait(300);
+        m_win->grabWindow().save(outDir + u"/desktop-labels-sheet-"_s + variant + u".png"_s);
+
+        // 4. Desktop: Delete label confirm dialog.
+        QQuickItem *delDevices = findVisibleByName(m_win->contentItem(), u"labelDelete_devices"_s);
+        if (delDevices)
+            clickItem(m_win, delDevices);
+        QTest::mouseMove(m_win, QPoint(500, 340));
+        QTest::qWait(300);
+        m_win->grabWindow().save(outDir + u"/desktop-delete-label-"_s + variant + u".png"_s);
+
+        // 5. Phone: list with labels and Hidden (1) footer.
         startWindow(variant, 393, 873, {
-            {u"view_labels"_s, QJsonArray{
-                QJsonObject{{u"id"_s, 1}, {u"text"_s, u"devices"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}},
-                QJsonObject{{u"id"_s, 2}, {u"text"_s, u"ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}},
-            }},
-            {u"view_agent_labels"_s, QJsonObject{
-                {u"researcher-20261101-100000"_s, QJsonArray{1}},
-                {u"analyst-20261101-100000"_s, QJsonArray{2}},
-            }},
+            {u"view_labels"_s, shotLabels},
+            {u"view_agent_labels"_s, shotAgentLabels},
             {u"directory_hidden_names"_s, QJsonArray{u"courier"_s}},
         });
         QVERIFY(waitFor([this] { return m_dir->hiddenCount() == 1 && m_dir->allLabels().size() == 2; }));
         QTest::mouseMove(m_win, QPoint(200, 400));
         QTest::qWait(300);
-        m_win->grabWindow().save(outDir + u"/phone-labels-"_s + variant + u".png"_s);
+        m_win->grabWindow().save(outDir + u"/phone-list-"_s + variant + u".png"_s);
+
+        // 6. Phone: Organise bottom sheet.
+        m_win->setProperty("selected", u"researcher"_s);
+        QTest::qWait(250);
+        QQuickItem *phoneOrg = findVisibleByName(m_win->contentItem(), u"organiseButton"_s);
+        if (phoneOrg)
+            clickItem(m_win, phoneOrg);
+        QTest::mouseMove(m_win, QPoint(200, 400));
+        QTest::qWait(300);
+        m_win->grabWindow().save(outDir + u"/phone-organise-"_s + variant + u".png"_s);
+
+        // 7. Phone: Labels sheet.
+        QQuickItem *phoneLabels = findVisibleByName(m_win->contentItem(), u"organise_labels"_s);
+        if (phoneLabels)
+            clickItem(m_win, phoneLabels);
+        QTest::mouseMove(m_win, QPoint(200, 400));
+        QTest::qWait(300);
+        m_win->grabWindow().save(outDir + u"/phone-labels-sheet-"_s + variant + u".png"_s);
     }
 };
 

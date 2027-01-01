@@ -57,6 +57,7 @@ SideList {
     Item {
         Layout.fillWidth: true
         Layout.fillHeight: true
+        clip: true
 
         Column {
             objectName: "skeleton"
@@ -190,35 +191,59 @@ SideList {
             }
         }
 
-        ColumnLayout {
+        ListView {
+            id: hiddenList
             objectName: "hiddenAgentsList"
             Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(contentHeight, Math.max(44, Math.round(side.height / 3)))
             visible: side.hiddenExpanded && side.dir.hiddenAgents.length > 0
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
             spacing: Look.space1
-            Repeater {
-                model: side.dir.hiddenAgents
-                delegate: RowLayout {
-                    required property var modelData
-                    objectName: "hiddenRow_" + modelData.id
+            model: side.dir.hiddenAgents
+            C.ScrollBar.vertical: TaosScrollBar { interactive: !side.touch }
+            delegate: RowLayout {
+                required property var modelData
+                objectName: "hiddenRow_" + modelData.id
+                width: hiddenList.width - 20
+                x: 10
+                spacing: Look.space2
+                TaosText {
                     Layout.fillWidth: true
-                    Layout.leftMargin: 10
-                    Layout.rightMargin: 10
-                    spacing: Look.space2
-                    TaosText {
-                        Layout.fillWidth: true
-                        text: modelData.shownName || modelData.name || modelData.id
-                        elide: Text.ElideRight
-                        color: Look.textSecondary
-                        font.pixelSize: Look.small
-                    }
-                    PillButton {
-                        objectName: "showAgain_" + modelData.id
-                        text: qsTr("Show again")
-                        accessibleName: qsTr("Show %1 again").arg(modelData.shownName || modelData.name || modelData.id)
-                        onClicked: side.dir.setAgentHidden(modelData.id, false)
-                    }
+                    text: modelData.shownName || modelData.name || modelData.id
+                    elide: Text.ElideRight
+                    color: Look.textSecondary
+                    font.pixelSize: Look.small
+                }
+                PillButton {
+                    objectName: "showAgain_" + modelData.id
+                    text: qsTr("Show again")
+                    accessibleName: qsTr("Show %1 again").arg(modelData.shownName || modelData.name || modelData.id)
+                    onClicked: side.dir.setAgentHidden(modelData.id, false)
                 }
             }
+        }
+    }
+
+    RowLayout {
+        objectName: "sideViewErrorBar"
+        Layout.fillWidth: true
+        Layout.leftMargin: 10
+        Layout.rightMargin: 10
+        visible: side.dir.viewActionError !== ""
+        spacing: Look.space2
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: side.dir.viewActionError
+        TaosText {
+            Layout.fillWidth: true
+            text: side.dir.viewActionError
+            wrapMode: Text.Wrap
+            color: Look.danger
+            font.pixelSize: Look.small
+        }
+        PillButton {
+            text: qsTr("Dismiss")
+            onClicked: side.dir.clearViewActionError()
         }
     }
 

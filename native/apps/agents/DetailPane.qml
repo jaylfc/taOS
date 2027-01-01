@@ -42,15 +42,18 @@ Item {
         id: organiseMenu
         anchor: organiseButton
         onRenameRequested: renameSheet.open()
-        onLabelsRequested: {
-            labelsSheet.selectedIds = pane.agentLabelIds.slice()
-            labelsSheet.open()
-        }
+        onLabelsRequested: labelsSheet.open()
         onHideRequested: {
-            if (pane.agentId !== "") {
+            if (pane.agentId !== "")
                 pane.dir.setAgentHidden(pane.agentId, true)
+        }
+    }
+
+    Connections {
+        target: pane.dir
+        function onAgentHiddenSucceeded(hiddenId) {
+            if (hiddenId === pane.agentId)
                 pane.back()
-            }
         }
     }
 
@@ -68,7 +71,6 @@ Item {
         dir: pane.dir
         agentId: pane.agentId
         agentTitle: pane.title
-        selectedIds: pane.agentLabelIds.slice()
     }
 
     onAgentNameChanged: {
@@ -136,10 +138,28 @@ Item {
                         id: who
                         Layout.fillWidth: true
                         spacing: 2
-                        TaosText {
-                            Layout.fillWidth: true; text: pane.title; elide: Text.ElideRight
-                            font.pixelSize: Look.pageTitle; font.weight: Font.Bold
-                            Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: Look.space2
+                            TaosText {
+                                text: pane.title; elide: Text.ElideRight
+                                font.pixelSize: Look.pageTitle; font.weight: Font.Bold
+                                Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text
+                            }
+                            Flow {
+                                objectName: "detailLabels"
+                                visible: pane.agentLabels.length > 0
+                                spacing: Look.space2
+                                Repeater {
+                                    model: pane.agentLabels
+                                    delegate: ColorLabel {
+                                        required property var modelData
+                                        height: 30
+                                        text: modelData.text
+                                        tone: modelData.tone || (modelData.colour ? modelData.colour : "grey")
+                                    }
+                                }
+                            }
                         }
                         TaosText {
                             objectName: "detailState"
@@ -147,20 +167,6 @@ Item {
                             color: pane.agentState === "error" && pane.busy === "" ? Look.danger : Look.textSecondary
                             Accessible.ignored: false; Accessible.role: Accessible.StaticText
                             Accessible.name: qsTr("State: %1").arg(text)
-                        }
-                        Flow {
-                            objectName: "detailLabels"
-                            Layout.fillWidth: true
-                            visible: pane.agentLabels.length > 0
-                            spacing: Look.space2
-                            Repeater {
-                                model: pane.agentLabels
-                                delegate: ColorLabel {
-                                    required property var modelData
-                                    text: modelData.text
-                                    tone: modelData.tone || (modelData.colour ? modelData.colour : "grey")
-                                }
-                            }
                         }
                     }
                 }
@@ -198,7 +204,7 @@ Item {
                         objectName: "organiseButton"
                         visible: pane.canOrganise
                         big: true
-                        glyph: "more"
+                        glyph: "folder"
                         text: qsTr("Organise")
                         accessibleName: qsTr("Organise %1").arg(pane.title)
                         onClicked: organiseMenu.visible ? organiseMenu.close() : organiseMenu.open()

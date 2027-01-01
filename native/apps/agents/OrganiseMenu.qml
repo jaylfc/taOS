@@ -63,7 +63,7 @@ C.Popup {
             objectName: "organise_hide"
             width: parent.width
             choice: false
-            glyph: "circle-x"
+            glyph: "eye-off"
             label: qsTr("Hide")
             onClicked: { root.close(); root.hideRequested() }
         }

@@ -155,6 +155,8 @@ public:
     Q_INVOKABLE void updateLabel(int labelId, const QString &text, const QString &colour);
     Q_INVOKABLE void deleteLabel(int labelId);
     Q_INVOKABLE void clearViewActionError();
+    Q_INVOKABLE QVariantList agentLabelIds(const QString &agentId) const;
+    Q_INVOKABLE int labelUsageCount(int labelId) const;
     Q_INVOKABLE void refresh();
     /// Launch `taos-messages --agent <name>`; false when that binary is not installed.
     Q_INVOKABLE bool messageAgent(const QString &name);
@@ -171,6 +173,8 @@ Q_SIGNALS:
     void runningChanged();
     void stateChanged();
     void viewChanged();
+    void filterChanged();
+    void agentHiddenSucceeded(const QString &agentId);
     void taosAgentChanged();
     void activityChanged();
     void viewActionErrorChanged();
@@ -187,7 +191,9 @@ private:
     void onLoaded(const QJsonObject &obj);
     void loadTaosAgent();
     void setViewActionError(const QString &text);
-    void patchAgentView(const QString &agentId, const QJsonObject &body);
+    void patchAgentView(const QString &agentId, const QJsonObject &body,
+                        std::function<void(bool ok)> done = {});
+    void sendQueuedLabels(const QString &agentId);
     QString refusalText(const Taos::Error &e, const QString &action) const;
 
     QPointer<Taos::Client> m_client;
@@ -200,6 +206,9 @@ private:
     bool m_running = false, m_loaded = false, m_hasCompleteList = false, m_loading = false, m_pending = false, m_live = false, m_group = false, m_fallback = false;
     QString m_errorText, m_errorKind, m_text, m_state, m_device, m_viewActionError;
     QHash<QString, QString> m_busy, m_errors;
+    QHash<QString, bool> m_labelPatchInFlight;
+    QHash<QString, QVariantList> m_queuedLabels;
+    QHash<int, int> m_labelUsage;
     QVariantMap m_taos;
     QVariantList m_activity, m_hiddenAgents, m_allLabels;
     QString m_activityState, m_activityFor;

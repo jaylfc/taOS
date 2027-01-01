@@ -286,7 +286,8 @@ class H(fc.H):
                 return self.send_json({"detail": "label text invalid"}, 400)
             if colour not in _VALID_COLOURS:
                 return self.send_json({"detail": "colour invalid"}, 400)
-            lid = int(st.get("view_next_label_id", 1))
+            existing_max = max((int(l.get("id", 0)) for l in st.get("view_labels", [])), default=0)
+            lid = max(int(st.get("view_next_label_id", 1)), existing_max + 1)
             st["view_next_label_id"] = lid + 1
             st.setdefault("view_labels", []).append(dict(id=lid, text=text, colour=colour, position=len(st.get("view_labels", []))))
             st["view_revision"] = int(st.get("view_revision", 1)) + 1

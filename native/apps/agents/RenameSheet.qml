@@ -21,6 +21,8 @@ FormSheet {
         : qsTr("Only changes how it is shown.")
 
     onOpened: {
+        if (dir)
+            dir.clearViewActionError()
         field.text = currentShownName
         field.forceActiveFocus()
         field.selectAll()
@@ -29,7 +31,14 @@ FormSheet {
     function saveName() {
         if (!dir || agentId === "")
             return
-        dir.renameAgent(agentId, field.text.trim())
+        const trimmed = field.text.trim()
+        // Unchanged shown name: just close without sending a PATCH.
+        if (trimmed === currentShownName) {
+            close()
+            return
+        }
+        // Typing the agent's own name clears the custom rename.
+        dir.renameAgent(agentId, trimmed === ownName ? "" : trimmed)
         close()
     }
 

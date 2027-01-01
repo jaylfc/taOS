@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
+import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
 
@@ -14,9 +15,27 @@ FormSheet {
     property var dir: null
     property string agentId: ""
     property string agentTitle: ""
-    property var selectedIds: []
+    readonly property var selectedIds: (root.dir && root.agentId !== "")
+        ? (function () { root.dir.revision; return root.dir.agentLabelIds(root.agentId) })()
+        : []
+    readonly property bool atLimit: selectedIds.length >= 5
     property string newColour: "teal"
-    readonly property var colours: ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown", "grey"]
+    property int pendingDeleteId: 0
+    property string pendingDeleteText: ""
+    property int pendingDeleteCount: 0
+    readonly property bool touch: Look.phoneRoom(parent ? parent.width : 0)
+    readonly property var colours: [
+        { key: "red", name: qsTr("Red") },
+        { key: "orange", name: qsTr("Orange") },
+        { key: "yellow", name: qsTr("Yellow") },
+        { key: "green", name: qsTr("Green") },
+        { key: "teal", name: qsTr("Teal") },
+        { key: "blue", name: qsTr("Blue") },
+        { key: "purple", name: qsTr("Purple") },
+        { key: "pink", name: qsTr("Pink") },
+        { key: "brown", name: qsTr("Brown") },
+        { key: "grey", name: qsTr("Grey") }
+    ]
 
     function hasLabel(id) {
         return selectedIds.indexOf(id) >= 0
@@ -34,9 +53,11 @@ FormSheet {
                 next.push(selectedIds[i])
             }
         }
-        if (!found)
+        if (!found) {
+            if (next.length >= 5)
+                return
             next.push(id)
-        selectedIds = next
+        }
         dir.setAgentLabels(agentId, next)
     }
 
@@ -44,14 +65,56 @@ FormSheet {
         const text = newField.text.trim()
         if (!dir || text === "")
             return
-        dir.createLabel(text, newColour, agentId)
+        const attach = root.atLimit ? "" : agentId
+        dir.createLabel(text, newColour, attach)
         newField.text = ""
     }
 
+    function askDelete(label) {
+        pendingDeleteId = label.id
+        pendingDeleteText = label.text
+        pendingDeleteCount = dir ? dir.labelUsageCount(label.id) : 0
+        deleteConfirm.open()
+    }
+
+    function moveColour(delta) {
+        let idx = 0
+        for (let i = 0; i < colours.length; i++) {
+            if (colours[i].key === newColour) {
+                idx = i
+                break
+            }
+        }
+        idx = (idx + delta + colours.length) % colours.length
+        newColour = colours[idx].key
+        const item = swatchRepeater.itemAt(idx)
+        if (item)
+            item.forceActiveFocus(Qt.TabFocusReason)
+    }
+
     onOpened: {
+        if (dir)
+            dir.clearViewActionError()
         newField.text = ""
         newColour = "teal"
         newField.forceActiveFocus()
+    }
+
+    ConfirmSheet {
+        id: deleteConfirm
+        objectName: "deleteLabelConfirm"
+        z: 100
+        title: qsTr("Delete label %1?").arg(root.pendingDeleteText)
+        detail: root.pendingDeleteCount === 1
+            ? qsTr("It comes off 1 agent.")
+            : qsTr("It comes off %1 agents.").arg(root.pendingDeleteCount)
+        confirmText: qsTr("Delete")
+        destructive: true
+        onAccepted: {
+            if (root.dir && root.pendingDeleteId > 0)
+                root.dir.deleteLabel(root.pendingDeleteId)
+            close()
+        }
     }
 
     TaosText {
@@ -71,6 +134,16 @@ FormSheet {
         font.pixelSize: Look.small
     }
 
+    TaosText {
+        objectName: "labelsLimitNote"
+        visible: root.atLimit
+        Layout.fillWidth: true
+        wrapMode: Text.Wrap
+        text: qsTr("At most 5 labels per agent.")
+        color: Look.textSecondary
+        font.pixelSize: Look.small
+    }
+
     ColumnLayout {
         Layout.fillWidth: true
         spacing: Look.space1
@@ -79,11 +152,13 @@ FormSheet {
             model: root.dir ? root.dir.allLabels : []
             delegate: RowLayout {
                 required property var modelData
+                readonly property bool isTicked: root.hasLabel(modelData.id)
                 Layout.fillWidth: true
                 spacing: Look.space2
                 TaosCheck {
                     objectName: "labelCheck_" + modelData.text
-                    checked: root.hasLabel(modelData.id)
+                    checked: isTicked
+                    enabled: isTicked || !root.atLimit
                     text: ""
                     Accessible.name: modelData.text
                     onToggled: root.toggleLabel(modelData.id)
@@ -97,7 +172,7 @@ FormSheet {
                     objectName: "labelDelete_" + modelData.text
                     glyph: "trash"
                     accessibleName: qsTr("Delete label %1").arg(modelData.text)
-                    onClicked: root.dir.deleteLabel(modelData.id)
+                    onClicked: root.askDelete(modelData)
                 }
             }
         }
@@ -151,23 +226,40 @@ FormSheet {
         Layout.fillWidth: true
         spacing: Look.space2
         Repeater {
+            id: swatchRepeater
             model: root.colours
-            delegate: Rectangle {
-                required property string modelData
-                objectName: "labelColour_" + modelData
-                width: 24
-                height: 24
-                radius: 12
-                color: Look.hue(modelData)
-                border.width: root.newColour === modelData ? 2 : 0
-                border.color: Look.text
+            delegate: C.AbstractButton {
+                id: swatch
+                required property var modelData
+                readonly property bool chosen: root.newColour === modelData.key
+                objectName: "labelColour_" + modelData.key
+                implicitWidth: root.touch ? Look.minHit : 28
+                implicitHeight: root.touch ? Look.minHit : 28
+                focusPolicy: Qt.StrongFocus
                 Accessible.role: Accessible.RadioButton
-                Accessible.name: modelData
-                Accessible.checked: root.newColour === modelData
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.newColour = parent.modelData
+                Accessible.name: modelData.name
+                Accessible.checked: chosen
+                Accessible.onPressAction: clicked()
+                onClicked: root.newColour = modelData.key
+                Keys.onLeftPressed: root.moveColour(-1)
+                Keys.onRightPressed: root.moveColour(1)
+                background: Item {
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: root.touch ? 32 : 24
+                        height: root.touch ? 32 : 24
+                        radius: width / 2
+                        color: Look.hue(swatch.modelData.key)
+                        border.width: swatch.chosen ? 2 : 0
+                        border.color: Look.text
+                    }
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: width / 2
+                        color: "transparent"
+                        border.width: swatch.visualFocus ? 2 : 0
+                        border.color: Look.focusRing
+                    }
                 }
             }
         }

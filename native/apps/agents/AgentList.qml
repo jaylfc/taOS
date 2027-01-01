@@ -58,11 +58,16 @@ ListView {
         onObjectRemoved: list.recount()
     }
 
-    // The menu of a row: open it, write to it, and what its own page offers.
+    // The menu of a row: open it, write to it, organise (for all agents when supported), and what its own page offers.
     function openMenu(name, row, point) {
         const opts = [{ id: "open", text: qsTr("Open"), glyph: "sliders" }]
         if (dir.canMessage)
             opts.push({ id: "message", text: qsTr("Message"), glyph: "message" })
+        if (dir.viewSupported && name !== "taos-agent") {
+            opts.push({ id: "rename", text: qsTr("Rename"), glyph: "pencil" })
+            opts.push({ id: "labels", text: qsTr("Labels"), glyph: "tag" })
+            opts.push({ id: "hide", text: qsTr("Hide"), glyph: "eye-off" })
+        }
         for (const act of dir.agent(name).actions || [])
             opts.push({ id: act, text: Tone.actionLabel(act), glyph: Tone.actionGlyph(act), danger: act === "stop" })
         menu.agent = name
@@ -120,10 +125,13 @@ ListView {
         // the gap is part of the row, so a closed group leaves nothing behind
         height: visible ? line.implicitHeight + gap : 0
         readonly property int gap: 2
+        // Guard against Qt software-backend Shape bleed from rows scrolled out of the viewport.
+        readonly property bool inViewport: (y + height > list.contentY) && (y < list.contentY + list.height)
         AgentRow {
             id: line
             anchors.fill: parent
             anchors.bottomMargin: cell.gap
+            opacity: cell.inViewport ? 1 : 0
             focus: true
             agentName: cell.name
             name: cell.title
@@ -164,6 +172,28 @@ ListView {
         sheet: Look.phoneRoom(list.Window.width)
         function run(id) {
             if (id === "open") { list.chosen(agent); return }
+            if (id === "rename") {
+                const a = list.dir.agent(agent)
+                rowRenameSheet.agentId = a.id || ""
+                rowRenameSheet.currentShownName = a.shown_name || a.display_name || agent
+                rowRenameSheet.ownName = a.ownName || a.display_name || agent
+                rowRenameSheet.handle = a.handle || ""
+                rowRenameSheet.open()
+                return
+            }
+            if (id === "labels") {
+                const a = list.dir.agent(agent)
+                rowLabelsSheet.agentId = a.id || ""
+                rowLabelsSheet.agentTitle = a.shown_name || a.display_name || agent
+                rowLabelsSheet.open()
+                return
+            }
+            if (id === "hide") {
+                const a = list.dir.agent(agent)
+                if (a.id)
+                    list.dir.setAgentHidden(a.id, true)
+                return
+            }
             if (Tone.needsConfirm(id)) { confirm.action = id; confirm.open(); return }
             focusRow()
             if (id === "message") list.dir.messageAgent(agent)
@@ -187,5 +217,13 @@ ListView {
         destructive: true
         onClosed: menu.focusRow()
         onAccepted: { list.dir.act(menu.agent, action); close() }
+    }
+    RenameSheet {
+        id: rowRenameSheet
+        dir: list.dir
+    }
+    LabelsSheet {
+        id: rowLabelsSheet
+        dir: list.dir
     }
 }
