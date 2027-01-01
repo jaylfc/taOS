@@ -664,6 +664,7 @@ def evaluate_rules(
     pin_only_paths: set[str] | None = None,
     commit_paths: list[set[str]] | None = None,
     existing_toplevel_dirs: set[str] | None = None,
+    repo_root: Path | None = None,
 ) -> list[str]:
     """Layer B: run every configured rule against a changeset.
 
@@ -690,9 +691,12 @@ def evaluate_rules(
     legacy caller): every trailer then covers every path, which is the
     single-commit meaning the commit-msg hook relies on.
     existing_toplevel_dirs: top-level directory names that already existed
-    before this change set. When provided, the `apps` rule filters out added
-    files inside those directories so that new files in existing apps do not
-    trip the rule.
+    before this change set. When provided, rules with structural_scope =
+    "new_toplevel_dir" filter out added files inside those directories so
+    that new files in existing apps do not trip the rule.
+    repo_root: repository root path. When provided and a rule has
+    structural_scope = "new_toplevel_dir" but existing_toplevel_dirs is not
+    given, the function computes the existing directories from the repo.
     """
     trailer = get_trailer(config)
     rules = config.get("rules", [])
@@ -733,14 +737,23 @@ def evaluate_rules(
 
         triggering = [p for p in rule_structural_paths if _match_any(p, when_changed)]
 
-        if name == "apps" and existing_toplevel_dirs is not None:
-            added_paths = {path for status, path in changed_status if status == "A"}
-            triggering = [
-                p
-                for p in triggering
-                if p not in added_paths
-                or not _is_path_in_existing_app(p, existing_toplevel_dirs)
-            ]
+        # Apply structural scope filtering when configured. The "new_toplevel_dir"
+        # scope filters out files inside existing top-level directories, so the
+        # rule only fires when a genuinely new directory is added.
+        structural_scope = rule.get("structural_scope")
+        if structural_scope == "new_toplevel_dir":
+            # Compute existing dirs from repo if not provided
+            effective_toplevel_dirs = existing_toplevel_dirs
+            if effective_toplevel_dirs is None and repo_root is not None:
+                effective_toplevel_dirs = _existing_toplevel_app_dirs(repo_root, None)
+            if effective_toplevel_dirs is not None:
+                added_paths = {path for status, path in changed_status if status == "A"}
+                triggering = [
+                    p
+                    for p in triggering
+                    if p not in added_paths
+                    or not _is_path_in_existing_app(p, effective_toplevel_dirs)
+                ]
 
         if not triggering:
             continue
