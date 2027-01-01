@@ -164,19 +164,42 @@ async def retire_request_and_notify(
     source: str,
     kind: str,
     request_id: str,
-    outcome: str = "allowed",
+    outcome: str,
 ) -> None:
-    """Archive a request's bell notification and publish a live ``request.decided`` SSE event."""
-    notifs = getattr(request.app.state, "notifications", None)
+    """Archive a request's bell notification and publish a live ``request.decided`` SSE event.
+
+    Delivers to the deciding user, any archived-notification recipients, and
+    the same visibility set as GET /api/decisions/earlier (admins for auth and
+    scope requests, plus the agent's owner for scope requests) even when no
+    bell notification row was stored.
+    """
+    from tinyagentos.notification_labels import admin_user_ids
+
+    app_state = request.app.state
+    notifs = getattr(app_state, "notifications", None)
     hit = []
     if notifs is not None:
         try:
             hit = await notifs.archive_by_data_ref(source, "request_id", request_id) or []
         except Exception:
             pass
-    uids = [h.get("user_id") for h in hit if isinstance(h, dict) and h.get("user_id")]
+    uids: list[str] = [h.get("user_id") for h in hit if isinstance(h, dict) and h.get("user_id")]
     if getattr(request.state, "user_id", None):
         uids.append(request.state.user_id)
+    uids.extend(admin_user_ids(app_state))
+    if kind == "scope_request":
+        sstore = getattr(app_state, "agent_scope_requests", None)
+        reg = getattr(app_state, "agent_registry", None)
+        if sstore is not None and reg is not None:
+            try:
+                rec = await sstore.get(request_id)
+                cid = rec.get("canonical_id") if isinstance(rec, dict) else None
+                agent = await reg.get(cid) if cid else None
+                owner = agent.get("user_id") if isinstance(agent, dict) else None
+                if owner:
+                    uids.append(str(owner))
+            except Exception:
+                pass
     await publish_request_decided(
         request, kind=kind, request_id=request_id, outcome=outcome, user_ids=uids
     )

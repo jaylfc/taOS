@@ -335,7 +335,7 @@ async def _classify_proof(
 
 
 async def _retire_request_notification(
-    request: Request, request_id: str, *, outcome: str = "allowed"
+    request: Request, request_id: str, *, outcome: str
 ) -> None:
     from tinyagentos.decision_events import retire_request_and_notify
 
@@ -345,7 +345,7 @@ async def _retire_request_notification(
 
 
 async def _retire_scope_request_notification(
-    request: Request, request_id: str, *, outcome: str = "allowed"
+    request: Request, request_id: str, *, outcome: str
 ) -> None:
     from tinyagentos.decision_events import retire_request_and_notify
 
@@ -1218,7 +1218,7 @@ async def approve_request_record(
                 # wrote, then surface the original error.
                 await _undo_reuse_writes()
                 raise
-            await _retire_request_notification(request, record["id"])
+            await _retire_request_notification(request, record["id"], outcome="allowed")
             return {"status": "accepted", "canonical_id": existing_cid}
         raise HTTPException(
             status_code=409,
@@ -1611,7 +1611,7 @@ async def approve_request_record(
             approval_started_ts=approval_started_ts,
         )
         raise
-    await _retire_request_notification(request, record["id"])
+    await _retire_request_notification(request, record["id"], outcome="allowed")
     return {"status": "accepted", "canonical_id": canonical_id}
 
 
@@ -3017,7 +3017,7 @@ async def approve_scope_request(
                 detail="request was decided concurrently; check current status",
             )
 
-    await _retire_scope_request_notification(request, req_id)
+    await _retire_scope_request_notification(request, req_id, outcome="allowed")
     return {
         "status": "accepted",
         "canonical_id": canonical_id,

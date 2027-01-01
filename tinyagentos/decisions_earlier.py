@@ -19,6 +19,37 @@ from tinyagentos.notification_labels import with_asker_names
 
 _DECISION_OUTCOME_REFUSED = frozenset({"deny", "denied", "refuse", "refused", "reject", "rejected", "no"})
 
+# Shared plain-word scope labels so server ?q= search matches the exact words
+# people see in the Decisions UI (kept in parity with desktop EarlierDetail.tsx).
+SCOPE_PLAIN_LABELS: dict[str, str] = {
+    "files_read": "Read files",
+    "files_write": "Change files",
+    "canvas_read": "Read the canvas",
+    "canvas_write": "Change the canvas",
+    "project_tasks": "Work on project tasks",
+    "project_tasks_create": "Create project tasks",
+    "project_members_read": "See project members",
+    "project_notes_read": "Read project notes",
+    "project_notes_write": "Change project notes",
+    "a2a_send": "Send messages",
+    "a2a_receive": "Receive messages",
+    "chat_session": "Chat session",
+    "memory_read": "Read memory",
+    "memory_write": "Write memory",
+    "decisions_read": "Read decisions",
+    "decisions_write": "Ask you for decisions",
+    "notifications_write": "Send notifications",
+    "cluster_read": "View cluster",
+    "secrets_read_own": "Read own secrets",
+    "registry_feeds_read": "Read registry feeds",
+    "observatory_control": "Observatory control",
+    "gpu_render": "GPU rendering",
+}
+
+
+def plain_scope_label(scope: str) -> str:
+    return SCOPE_PLAIN_LABELS.get(scope) or scope.replace("_", " ")
+
 
 def _iso_to_epoch(value: Any) -> float:
     if isinstance(value, (int, float)):
@@ -207,6 +238,38 @@ async def _enrich_page_asker_names(app_state: Any, page: list[dict[str, Any]]) -
             page[idx]["withdrawn_by_name"] = row["withdrawn_by_name"]
 
 
+async def _attach_decision_notes(app_state: Any, page: list[dict[str, Any]]) -> None:
+    """Load stored decision_notes for all decision/pairing rows on the page in one query."""
+    store = getattr(app_state, "decision_store", None)
+    if store is None or getattr(store, "_db", None) is None:
+        return
+    dec_ids = [r["id"] for r in page if r["kind"] in ("decision", "pairing")]
+    if not dec_ids:
+        return
+    ph = ",".join("?" for _ in dec_ids)
+    sql = (
+        "SELECT id, decision_id, author, source, text, created_at "
+        f"FROM decision_notes WHERE decision_id IN ({ph}) ORDER BY created_at ASC"
+    )
+    try:
+        async with store._db.execute(sql, dec_ids) as cur:
+            rows = await cur.fetchall()
+    except Exception:
+        return
+    by_dec: dict[str, list[dict[str, Any]]] = {}
+    for nid, did, author, source, text, created_at in rows:
+        by_dec.setdefault(str(did), []).append({
+            "id": nid,
+            "author": author,
+            "source": source,
+            "text": text,
+            "created_at": created_at,
+        })
+    for r in page:
+        if r["kind"] in ("decision", "pairing"):
+            r["notes"] = by_dec.get(r["id"], [])
+
+
 async def _load_decided_scope_requests(app_state: Any, user: CurrentUser) -> list[dict[str, Any]]:
     store = getattr(app_state, "agent_scope_requests", None)
     reg = getattr(app_state, "agent_registry", None)
@@ -312,12 +375,21 @@ def _parse_json_list(raw: Any) -> list[str]:
 
 
 def _matches_query(row: dict[str, Any], q_lower: str) -> bool:
+    granted = row.get("granted")
+    granted_parts = (
+        [f"{s} {plain_scope_label(s)}" for s in granted]
+        if isinstance(granted, list)
+        else [str(granted or "")]
+    )
+    req_scopes = row.get("requested_scopes") or []
+    req_parts = [f"{s} {plain_scope_label(s)}" for s in req_scopes] if isinstance(req_scopes, list) else []
     hay = " ".join(
         [
             str(row.get("who_asked") or ""),
             str(row.get("summary") or ""),
             str(row.get("outcome") or ""),
-            " ".join(row["granted"]) if isinstance(row.get("granted"), list) else str(row.get("granted") or ""),
+            *granted_parts,
+            *req_parts,
         ]
     ).lower()
     return q_lower in hay
@@ -363,8 +435,10 @@ async def build_earlier_decisions(
         combined = [r for r in combined if _sort_key(r) > cursor_key]
 
     page = combined[:page_limit]
-    if not has_query and page:
-        await _enrich_page_asker_names(app_state, page)
+    if page:
+        if not has_query:
+            await _enrich_page_asker_names(app_state, page)
+        await _attach_decision_notes(app_state, page)
 
     has_more = len(combined) > page_limit
     next_cursor = (

@@ -15,8 +15,9 @@ import { TAB_LABEL } from "./decisions/types";
 import { asDecisionList, relativeTime } from "./decisions/format";
 import { DecisionRow } from "./decisions/DecisionRow";
 import { DecisionDetail } from "./decisions/DecisionDetail";
-import { EarlierDetail, plainScopeLabel, type EarlierItem } from "./decisions/EarlierDetail";
-import { appendEarlierPage, earlierKey, fetchEarlierPage, mergeEarlierPage1 } from "./decisions/earlier";
+import { EarlierDetail, type EarlierItem } from "./decisions/EarlierDetail";
+import { earlierKey } from "./decisions/earlier";
+import { useEarlierArchive } from "./decisions/useEarlierArchive";
 
 const TABS: { id: TabKey; label: string }[] = [
   { id: "pending", label: "Pending" },
@@ -85,14 +86,6 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
   const compact = useCompact(root);
   const [tab, setTab] = useState<TabKey>("pending");
   const [pending, setPending] = useState<Decision[]>([]);
-  const [answeredFallback, setAnsweredFallback] = useState<Decision[]>([]);
-  const [earlierArchive, setEarlierArchive] = useState<EarlierItem[] | null>(null);
-  const [earlierCursor, setEarlierCursor] = useState<string | null>(null);
-  const [earlierReachedEnd, setEarlierReachedEnd] = useState(false);
-  const [earlierLoadingMore, setEarlierLoadingMore] = useState(false);
-  const [earlierPartialError, setEarlierPartialError] = useState(false);
-  const [earlierLoadMoreError, setEarlierLoadMoreError] = useState(false);
-  const [archiveSearchError, setArchiveSearchError] = useState(false);
   const [withdrawn, setWithdrawn] = useState<Decision[]>([]);
   const [authRequests, setAuthRequests] = useState<AuthRequest[]>([]);
   const [scopeRequests, setScopeRequests] = useState<ScopeRequest[]>([]);
@@ -104,20 +97,23 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
   // itself: a second click must never land on somebody else's request.
   const [rest, setRest] = useState<"saved" | "gone" | null>(null);
   const latestSeq = useRef(0);
-  const reloadEpoch = useRef(0);
-  const activeArchiveQuery = useRef("");
-  const desiredArchiveQuery = useRef("");
-  const earlierArchiveRef = useRef<EarlierItem[] | null>(null);
-  earlierArchiveRef.current = earlierArchive;
+  const archive = useEarlierArchive(tab, query);
+  const earlierArchive = archive.rows;
+  const answeredFallback = archive.fallbackRows;
+  const earlierCursor = archive.cursor;
+  const earlierReachedEnd = !archive.hasMore;
+  const earlierLoadingMore = archive.loadingMore;
+  const earlierPartialError = archive.error === "partial";
+  const earlierLoadMoreError = archive.error === "loadMore";
+  const archiveSearchError = archive.error === "search";
+  const loadMoreEarlier = archive.loadMore;
+  const runArchiveSearch = archive.retrySearch;
 
   const load = useCallback(async (opts?: { silent?: boolean }) => {
     const seq = ++latestSeq.current;
     if (!opts?.silent) {
-      reloadEpoch.current += 1;
       setLoading(true);
       setFailed(NONE_FAILED);
-      setEarlierPartialError(false);
-      setEarlierLoadMoreError(false);
     }
     void (async () => {
       try {
@@ -146,51 +142,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
         if (seq === latestSeq.current) setAuthRequests(Array.isArray(reqs) ? reqs : []);
       }
 
-      // Unified Archive from GET /api/decisions/earlier (one source, newest-first).
-      // On silent refresh (live event / focus), merge page 1 into already-loaded pages
-      // without touching earlierCursor once pages are loaded (unless a >50-new gap forces replace).
-      let earlierOk = false;
-      let answeredOk = false;
-      try {
-        const searchQ = activeArchiveQuery.current;
-        const page = await fetchEarlierPage({ q: searchQ || undefined });
-        if (page && seq === latestSeq.current && searchQ === activeArchiveQuery.current) {
-          earlierOk = true;
-          answeredOk = true;
-          setEarlierPartialError(false);
-          const prev = earlierArchiveRef.current;
-          if (opts?.silent && prev !== null) {
-            const merged = mergeEarlierPage1(prev, page.items, { hasMore: page.hasMore });
-            setEarlierArchive(merged.items);
-            if (merged.replaced) {
-              setEarlierCursor(page.nextCursor);
-              setEarlierReachedEnd(!page.hasMore);
-            }
-          } else {
-            setEarlierArchive(page.items);
-            setEarlierCursor(page.nextCursor);
-            setEarlierReachedEnd(!page.hasMore);
-          }
-        }
-      } catch {
-        earlierOk = false;
-      }
-      if (!earlierOk) {
-        if (seq === latestSeq.current) setEarlierPartialError(true);
-        try {
-          const aRes = await fetch("/api/decisions?status=answered", { credentials: "include" });
-          answeredOk = aRes.ok;
-          if (aRes.ok) {
-            const next = asDecisionList(await aRes.json());
-            if (seq === latestSeq.current) {
-              setEarlierArchive(null);
-              setAnsweredFallback(next);
-            }
-          }
-        } catch {
-          answeredOk = false;
-        }
-      }
+      const answeredOk = await archive.loadArchive({ silent: opts?.silent });
 
       let withdrawnOk = false;
       try {
@@ -209,7 +161,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
     } finally {
       if (!opts?.silent) setLoading(false);
     }
-  }, []);
+  }, [archive.loadArchive]);
 
   useEffect(() => {
     void load();
@@ -220,66 +172,6 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
   const { stale } = useOsEvents(["decision.answered", "decision.note", "decision.withdrawn", "request.decided"], () => {
     void refreshSilently();
   });
-
-  const loadMoreEarlier = useCallback(async () => {
-    if (!earlierCursor || earlierReachedEnd || earlierLoadingMore) return;
-    const epoch = reloadEpoch.current;
-    const searchQ = activeArchiveQuery.current;
-    setEarlierLoadingMore(true);
-    setEarlierLoadMoreError(false);
-    try {
-      const page = await fetchEarlierPage({ cursor: earlierCursor, q: searchQ || undefined });
-      if (epoch !== reloadEpoch.current || searchQ !== activeArchiveQuery.current) return;
-      if (page) {
-        setEarlierArchive((prev) => appendEarlierPage(prev ?? [], page.items));
-        setEarlierCursor(page.nextCursor);
-        setEarlierReachedEnd(!page.hasMore);
-      } else {
-        setEarlierLoadMoreError(true);
-      }
-    } catch {
-      if (epoch === reloadEpoch.current) setEarlierLoadMoreError(true);
-    } finally {
-      setEarlierLoadingMore(false);
-    }
-  }, [earlierCursor, earlierReachedEnd, earlierLoadingMore]);
-
-  const runArchiveSearch = useCallback(async (searchWord: string) => {
-    activeArchiveQuery.current = searchWord;
-    reloadEpoch.current += 1;
-    setEarlierLoadMoreError(false);
-    setArchiveSearchError(false);
-    try {
-      const page = await fetchEarlierPage({ q: searchWord || undefined });
-      if (searchWord !== desiredArchiveQuery.current) return;
-      if (page) {
-        setEarlierPartialError(false);
-        setArchiveSearchError(false);
-        setEarlierArchive(page.items);
-        setEarlierCursor(page.nextCursor);
-        setEarlierReachedEnd(!page.hasMore);
-      } else {
-        setArchiveSearchError(true);
-      }
-    } catch {
-      if (searchWord === desiredArchiveQuery.current) {
-        setArchiveSearchError(true);
-      }
-    }
-  }, []);
-
-  // Server-backed search for the Archive tab: debounced q query matched by word
-  // (not a counter), so typing "a" -> "ab" -> "a" within 180ms still accepts "a".
-  useEffect(() => {
-    const trimmed = query.trim();
-    desiredArchiveQuery.current = trimmed;
-    if (trimmed === activeArchiveQuery.current) return;
-    if (tab !== "answered" && trimmed === "") return;
-    const timer = setTimeout(() => {
-      void runArchiveSearch(trimmed);
-    }, 180);
-    return () => clearTimeout(timer);
-  }, [query, tab, runArchiveSearch]);
 
   const answer = useCallback(
     async (id: string, value: string | string[], otherValue?: string, note?: string, deviceRights?: string[]) => {
@@ -460,7 +352,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
       {tab === "answered" && archiveSearchError && (
         <div role="alert" className="mx-2 mt-2 flex items-center justify-between gap-2 rounded-lg bg-shell-surface-active px-2.5 py-1.5 text-xs text-shell-danger">
           <span>Could not search. Try again.</span>
-          <button type="button" onClick={() => void runArchiveSearch(query.trim())} className="underline">Retry</button>
+          <button type="button" onClick={() => void runArchiveSearch()} className="underline">Retry</button>
         </div>
       )}
       {loading ? (
