@@ -3,13 +3,14 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Qml Quick QuickControls2)
 
 # The engine (list, filters, actions) as an OBJECT library: linked straight into
 # the app and the tests so its QML registration is not dropped.
-add_library(taos_agents_engine OBJECT src/agentdirectory.cpp src/agentdirectory.h)
+add_library(taos_agents_engine OBJECT src/agentdirectory.cpp src/agentview.cpp src/agentdirectory.h)
 target_include_directories(taos_agents_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(taos_agents_engine PUBLIC taosqt Qt6::Core Qt6::Gui Qt6::Qml)
 set_target_properties(taos_agents_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 set(TAOS_AGENTS_QML Main.qml
   AgentRow.qml AgentList.qml AgentSide.qml MenuChoice.qml FilterMenu.qml
+  OrganiseMenu.qml RenameSheet.qml LabelsSheet.qml
   ActivityList.qml AgentFacts.qml DetailPane.qml Tone.qml qmldir)
 set(TAOS_AGENTS_PARTS ${TAOS_AGENTS_QML})
 list(REMOVE_ITEM TAOS_AGENTS_PARTS Main.qml)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import QtQuick
+import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
 
@@ -9,6 +10,7 @@ SideList {
     id: side
     property var dir: null
     property string selected: ""
+    property bool hiddenExpanded: false
     readonly property bool menuOpen: menu.visible
     signal chosen(string name)
 
@@ -55,6 +57,7 @@ SideList {
     Item {
         Layout.fillWidth: true
         Layout.fillHeight: true
+        clip: true
 
         Column {
             objectName: "skeleton"
@@ -100,7 +103,7 @@ SideList {
                 glyph: "inbox"
                 title: side.dir.hiddenCount > 0 ? qsTr("All your agents are hidden") : qsTr("No agents of your own yet")
                 detail: side.dir.hiddenCount > 0
-                    ? qsTr("Hidden agents stay out of this list until you show them in the web app.")
+                    ? qsTr("Open Hidden (%1) below to show them again.").arg(side.dir.hiddenCount)
                     : qsTr("An agent is an AI worker that runs in its own container, on the controller or another machine in your cluster. Deploy one from the web app. Deploying from this window is coming.")
             }
             PillButton {
@@ -128,6 +131,119 @@ SideList {
                 detail: side.dir.errorText
             }
             PillButton { Layout.alignment: Qt.AlignHCenter; text: qsTr("Try again"); big: true; onClicked: side.dir.refresh() }
+        }
+    }
+
+    // Collapsible Hidden (n) footer at the bottom of the list
+    ColumnLayout {
+        id: hiddenSection
+        objectName: "hiddenSection"
+        Layout.fillWidth: true
+        visible: side.dir.loaded && side.dir.hiddenCount > 0
+        spacing: Look.space1
+
+        Rectangle {
+            Layout.fillWidth: true
+            height: 1
+            color: Look.hairline
+        }
+
+        C.AbstractButton {
+            id: hiddenFooterBtn
+            objectName: "hiddenFooterButton"
+            Layout.fillWidth: true
+            implicitHeight: side.touch ? Look.minHit : 32
+            hoverEnabled: true
+            focusPolicy: Qt.StrongFocus
+            text: qsTr("Hidden (%1)").arg(side.dir.hiddenCount)
+            Accessible.role: Accessible.Button
+            Accessible.name: text
+            Accessible.description: side.hiddenExpanded ? qsTr("Open. Press to close.") : qsTr("Closed. Press to open.")
+            Accessible.onPressAction: clicked()
+            onClicked: side.hiddenExpanded = !side.hiddenExpanded
+            background: Rectangle {
+                radius: Look.radiusControl
+                color: hiddenFooterBtn.down ? Look.pressed : hiddenFooterBtn.hovered ? Look.hover : "transparent"
+                border.width: hiddenFooterBtn.visualFocus ? 2 : 0
+                border.color: Look.focusRing
+            }
+            contentItem: RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
+                spacing: 8
+                Glyph {
+                    name: "chevron-down"
+                    rotation: side.hiddenExpanded ? 0 : -90
+                    size: 14
+                    stroke: 2.1
+                    color: Look.textTertiary
+                    Behavior on rotation { NumberAnimation { duration: Look.fast; easing.type: Look.ease } }
+                }
+                TaosText {
+                    Layout.fillWidth: true
+                    text: hiddenFooterBtn.text
+                    elide: Text.ElideRight
+                    font.pixelSize: Look.small
+                    font.weight: Font.DemiBold
+                    color: Look.textSecondary
+                }
+            }
+        }
+
+        ListView {
+            id: hiddenList
+            objectName: "hiddenAgentsList"
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(contentHeight, Math.max(44, Math.round(side.height / 3)))
+            visible: side.hiddenExpanded && side.dir.hiddenAgents.length > 0
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            spacing: Look.space1
+            model: side.dir.hiddenAgents
+            C.ScrollBar.vertical: TaosScrollBar { interactive: !side.touch }
+            delegate: RowLayout {
+                required property var modelData
+                objectName: "hiddenRow_" + modelData.id
+                width: hiddenList.width - 20
+                x: 10
+                spacing: Look.space2
+                TaosText {
+                    Layout.fillWidth: true
+                    text: modelData.shownName || modelData.name || modelData.id
+                    elide: Text.ElideRight
+                    color: Look.textSecondary
+                    font.pixelSize: Look.small
+                }
+                PillButton {
+                    objectName: "showAgain_" + modelData.id
+                    text: qsTr("Show again")
+                    accessibleName: qsTr("Show %1 again").arg(modelData.shownName || modelData.name || modelData.id)
+                    onClicked: side.dir.setAgentHidden(modelData.id, false)
+                }
+            }
+        }
+    }
+
+    RowLayout {
+        objectName: "sideViewErrorBar"
+        Layout.fillWidth: true
+        Layout.leftMargin: 10
+        Layout.rightMargin: 10
+        visible: side.dir.viewActionError !== "" && side.selected === ""
+        spacing: Look.space2
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: side.dir.viewActionError
+        TaosText {
+            Layout.fillWidth: true
+            text: side.dir.viewActionError
+            wrapMode: Text.Wrap
+            color: Look.danger
+            font.pixelSize: Look.small
+        }
+        PillButton {
+            text: qsTr("Dismiss")
+            onClicked: side.dir.clearViewActionError()
         }
     }
 

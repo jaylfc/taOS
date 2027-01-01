@@ -24,7 +24,54 @@ Item {
     readonly property string busy: { dir.revision; return dir.busyAction(agentName) }
     readonly property string failure: { dir.revision; return dir.actionError(agentName) }
     readonly property var actions: (!isTaos && a && a.deployed !== false && a.actions) ? a.actions : []
+    readonly property string agentId: (!isTaos && a && a.id) ? a.id : ""
+    readonly property string ownName: (!isTaos && a && a.ownName) ? a.ownName : title
+    readonly property string handle: (!isTaos && a && a.handle) ? a.handle : ""
+    readonly property var agentLabels: (!isTaos && a && a.labels) ? a.labels : []
+    readonly property var agentLabelIds: (!isTaos && a && a.labelIds) ? a.labelIds : []
+    readonly property bool canOrganise: !isTaos && pane.present && pane.dir && pane.dir.viewSupported && pane.agentId !== ""
     property string confirming: ""
+
+    Shortcut {
+        sequence: "F2"
+        enabled: pane.visible && pane.canOrganise && !renameSheet.visible && !labelsSheet.visible
+        onActivated: renameSheet.open()
+    }
+
+    OrganiseMenu {
+        id: organiseMenu
+        anchor: organiseButton
+        onRenameRequested: renameSheet.open()
+        onLabelsRequested: labelsSheet.open()
+        onHideRequested: {
+            if (pane.agentId !== "")
+                pane.dir.setAgentHidden(pane.agentId, true)
+        }
+    }
+
+    Connections {
+        target: pane.dir
+        function onAgentHiddenSucceeded(hiddenId) {
+            if (hiddenId === pane.agentId)
+                pane.back()
+        }
+    }
+
+    RenameSheet {
+        id: renameSheet
+        dir: pane.dir
+        agentId: pane.agentId
+        currentShownName: pane.title
+        ownName: pane.ownName
+        handle: pane.handle
+    }
+
+    LabelsSheet {
+        id: labelsSheet
+        dir: pane.dir
+        agentId: pane.agentId
+        agentTitle: pane.title
+    }
 
     onAgentNameChanged: {
         confirming = ""
@@ -91,10 +138,43 @@ Item {
                         id: who
                         Layout.fillWidth: true
                         spacing: 2
-                        TaosText {
-                            Layout.fillWidth: true; text: pane.title; elide: Text.ElideRight
-                            font.pixelSize: Look.pageTitle; font.weight: Font.Bold
-                            Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: Look.space2
+                            TaosText {
+                                id: detailNameText
+                                width: Math.min(implicitWidth, parent.width)
+                                text: pane.title; elide: Text.ElideRight
+                                font.pixelSize: Look.pageTitle; font.weight: Font.Bold
+                                Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text
+                            }
+                            Flow {
+                                id: detailLabels
+                                objectName: "detailLabels"
+                                readonly property real natural: {
+                                    let w = 0
+                                    for (const c of children) if (c.implicitWidth > 0) w += c.implicitWidth + spacing
+                                    return Math.max(0, w - spacing)
+                                }
+                                width: Math.min(natural, parent.width)
+                                visible: pane.agentLabels.length > 0
+                                spacing: Look.space2
+                                Repeater {
+                                    model: pane.agentLabels
+                                    delegate: Item {
+                                        required property var modelData
+                                        implicitWidth: labelChip.implicitWidth
+                                        width: labelChip.implicitWidth
+                                        height: detailNameText.height
+                                        ColorLabel {
+                                            id: labelChip
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: modelData.text
+                                            tone: modelData.tone || (modelData.colour ? modelData.colour : "grey")
+                                        }
+                                    }
+                                }
+                            }
                         }
                         TaosText {
                             objectName: "detailState"
@@ -133,6 +213,16 @@ Item {
                         onClicked: pane.dir.messageAgent(pane.agentName)
                         C.ToolTip.visible: hovered && !pane.dir.canMessage
                         C.ToolTip.text: qsTr("The Messages app is not installed on this device.")
+                    }
+                    PillButton {
+                        id: organiseButton
+                        objectName: "organiseButton"
+                        visible: pane.canOrganise
+                        big: true
+                        glyph: "folder"
+                        text: qsTr("Organise")
+                        accessibleName: qsTr("Organise %1").arg(pane.title)
+                        onClicked: organiseMenu.visible ? organiseMenu.close() : organiseMenu.open()
                     }
                     Repeater {
                         model: pane.actions
@@ -215,6 +305,17 @@ Item {
                 Glyph { name: pane.failure.indexOf("not allowed") >= 0 ? "lock" : "alert"; size: 16; color: Look.danger }
                 TaosText { Layout.fillWidth: true; text: pane.failure; wrapMode: Text.Wrap }
                 PillButton { text: qsTr("Dismiss"); big: true; onClicked: pane.dir.clearActionError(pane.agentName) }
+            }
+            RowLayout {
+                objectName: "viewErrorBar"
+                visible: pane.dir && pane.dir.viewActionError !== ""
+                Layout.fillWidth: true
+                spacing: Look.space3
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: pane.dir ? pane.dir.viewActionError : ""
+                Glyph { name: "alert"; size: 16; color: Look.danger }
+                TaosText { Layout.fillWidth: true; text: pane.dir ? pane.dir.viewActionError : ""; wrapMode: Text.Wrap }
+                PillButton { text: qsTr("Dismiss"); big: true; onClicked: pane.dir.clearViewActionError() }
             }
 
             ActivityList { visible: !pane.isTaos; Layout.fillWidth: true; dir: pane.dir }

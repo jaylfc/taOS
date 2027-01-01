@@ -356,8 +356,8 @@ private Q_SLOTS:
                 idle << (b->objectName() + u" \""_s + b->property("text").toString() + u'"');
         }
         QVERIFY2(idle.isEmpty(), qPrintable(u"buttons that do nothing: "_s + idle.join(u", "_s)));
-        // no Session, Organise, tabs or labels: nothing is behind them yet
-        for (const QString &word : {u"Session"_s, u"Organise"_s, u"Permissions"_s, u"Settings"_s})
+        // no Session, Permissions or Settings: nothing is behind them yet
+        for (const QString &word : {u"Session"_s, u"Permissions"_s, u"Settings"_s})
             QVERIFY2(!findItem(m_win->contentItem(), [&](QQuickItem *i) { return i->isVisible() && i->property("text").toString() == word; }),
                      qPrintable(word));
     }

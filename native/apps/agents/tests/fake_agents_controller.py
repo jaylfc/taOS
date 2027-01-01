@@ -45,6 +45,17 @@ def seed():
     fc.state["directory_other_owners_count"] = 0
     fc.state["directory_hidden_names"] = []
     fc.state["outside_agents"] = []
+    fc.state["view_labels"] = []
+    fc.state["view_next_label_id"] = 1
+    fc.state["view_agent_labels"] = {}
+    fc.state["view_hidden_ids"] = set()
+    fc.state["view_shown_names"] = {}
+    fc.state["view_colours"] = {}
+    fc.state["view_revision"] = 1
+    fc.state["view_patches"] = []
+    fc.state["view_fail"] = 0
+    fc.state["view_fail_patch"] = False
+    fc.state["view_delay_ms"] = 0
     fc.state["moods"] = {}
     fc.state["agent_rows"] = [
         agent("researcher", "Researcher", "openclaw", "qwen3-8b", vectors=1204),
@@ -71,6 +82,75 @@ def public(a):
 
 
 
+def _emit_view_changed(rev):
+    import json
+    payload = json.dumps({"kind": "agents.view.changed", "revision": rev})
+    for q in list(fc.state.get("sse_queues") or []):
+        try:
+            q.put(payload)
+        except Exception:
+            pass
+
+
+def _all_visible_ids(st):
+    ids = set()
+    for a in st.get("agent_rows", []):
+        ids.add(a["registry_canonical_id"])
+    for ext in st.get("outside_agents", []):
+        if ext.get("id"):
+            ids.add(ext["id"])
+    return ids
+
+
+def _view_snapshot(st):
+    labels = [dict(l) for l in st.get("view_labels", [])]
+    hidden_ids = set(st.get("view_hidden_ids") or set())
+    shown_map = st.get("view_shown_names") or {}
+    colour_map = st.get("view_colours") or {}
+    al_map = st.get("view_agent_labels") or {}
+    agents = []
+    for a in st.get("agent_rows", []):
+        cid = a["registry_canonical_id"]
+        own = a.get("display_name") or a["name"]
+        stored = shown_map.get(cid, "")
+        agents.append(dict(
+            agent_id=cid,
+            shown_name=stored if stored else own,
+            own_name=own,
+            renamed=bool(stored),
+            colour=colour_map.get(cid, ""),
+            labels=list(al_map.get(cid, [])),
+            group_id=None,
+            position=None,
+            hidden=(cid in hidden_ids),
+        ))
+    for ext in st.get("outside_agents", []):
+        cid = ext.get("id", "")
+        own = ext.get("display_name") or ext.get("handle") or cid
+        stored = shown_map.get(cid, "")
+        agents.append(dict(
+            agent_id=cid,
+            shown_name=stored if stored else own,
+            own_name=own,
+            renamed=bool(stored),
+            colour=colour_map.get(cid, ""),
+            labels=list(al_map.get(cid, [])),
+            group_id=None,
+            position=None,
+            hidden=(cid in hidden_ids),
+        ))
+    return dict(
+        revision=int(st.get("view_revision", 1)),
+        agents=agents,
+        groups=[],
+        labels=labels,
+        incomplete=[],
+    )
+
+
+_VALID_COLOURS = {"", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown", "grey"}
+
+
 class H(fc.H):
     def record(self, path):
         fc.state.setdefault("agents_calls", []).append(dict(path=path))
@@ -79,6 +159,8 @@ class H(fc.H):
         st = fc.state
         if path == "/__fake/calls":
             return self.send_json(st.get("agents_calls", []))
+        if path == "/__fake/view_patches":
+            return self.send_json(st.get("view_patches", []))
         if path == "/auth/me" and self.headers.get("Authorization", "") == "":
             return self.send_json({"user": {"id": "usr_1", "username": "alex", "is_admin": bool(st.get("admin"))}})
         if path == "/api/agents/working":
@@ -102,9 +184,18 @@ class H(fc.H):
                     incomplete=inc,
                 ))
             hidden_names = set(st.get("directory_hidden_names") or [])
+            hidden_ids = set(st.get("view_hidden_ids") or set())
+            shown_map = st.get("view_shown_names") or {}
+            colour_map = st.get("view_colours") or {}
+            al_map = st.get("view_agent_labels") or {}
             rows = []
+            hidden_count = 0
             for a in st["agent_rows"]:
                 cid = a["registry_canonical_id"]
+                is_hidden = (a["name"] in hidden_names) or (cid in hidden_ids)
+                if is_hidden:
+                    hidden_count += 1
+                shown = shown_map.get(cid) or a.get("shown_name") or a.get("display_name") or a["name"]
                 rows.append(dict(
                     id=cid,
                     canonical_id=cid,
@@ -126,21 +217,34 @@ class H(fc.H):
                     state=a.get("status", "running"),
                     last_seen=None,
                     machine=a.get("remote", ""),
-                    shown_name=a.get("shown_name") or a.get("display_name") or a["name"],
-                    colour="",
-                    labels=[],
+                    shown_name=shown,
+                    colour=colour_map.get(cid, ""),
+                    labels=list(al_map.get(cid, [])),
                     group_id=None,
                     position=None,
-                    hidden=(a["name"] in hidden_names),
+                    hidden=is_hidden,
                 ))
             for ext in st.get("outside_agents", []):
-                rows.append(dict(ext))
+                row = dict(ext)
+                cid = row.get("id", "")
+                if cid in hidden_ids:
+                    row["hidden"] = True
+                if row.get("hidden"):
+                    hidden_count += 1
+                if cid in shown_map:
+                    row["shown_name"] = shown_map[cid] or row.get("display_name") or row.get("handle") or cid
+                if cid in colour_map:
+                    row["colour"] = colour_map[cid]
+                if cid in al_map:
+                    row["labels"] = list(al_map[cid])
+                rows.append(row)
+            explicit_hc = int(st.get("directory_hidden_count", 0))
             return self.send_json(dict(
                 agents=rows,
                 groups=[],
-                labels=[],
-                revision=1,
-                hidden_count=int(st.get("directory_hidden_count", 0)),
+                labels=[dict(l) for l in st.get("view_labels", [])],
+                revision=int(st.get("view_revision", 1)),
+                hidden_count=max(hidden_count, explicit_hc),
                 other_owners_count=int(st.get("directory_other_owners_count", 0)),
                 unresolved_count=0,
                 incomplete=[],
@@ -173,6 +277,26 @@ class H(fc.H):
     def r_POST(self, path, q):
         st = fc.state
         parts = path.strip("/").split("/")
+        if path == "/api/agents/view/labels":
+            body = self.body()
+            st.setdefault("view_patches", []).append(dict(method="POST", path=path, body=body))
+            if st.get("view_delay_ms"):
+                time.sleep(int(st["view_delay_ms"]) / 1000.0)
+            if st.get("view_fail"):
+                return self.send_json({"detail": "view error"}, st["view_fail"])
+            text = str(body.get("text") or "").strip()
+            colour = str(body.get("colour") or "")
+            if not text or len(text) > 16:
+                return self.send_json({"detail": "label text invalid"}, 400)
+            if colour not in _VALID_COLOURS:
+                return self.send_json({"detail": "colour invalid"}, 400)
+            existing_max = max((int(l.get("id", 0)) for l in st.get("view_labels", [])), default=0)
+            lid = max(int(st.get("view_next_label_id", 1)), existing_max + 1)
+            st["view_next_label_id"] = lid + 1
+            st.setdefault("view_labels", []).append(dict(id=lid, text=text, colour=colour, position=len(st.get("view_labels", []))))
+            st["view_revision"] = int(st.get("view_revision", 1)) + 1
+            _emit_view_changed(st["view_revision"])
+            return self.send_json(_view_snapshot(st))
         if parts[:2] == ["api", "agents"] and len(parts) == 4 and parts[3] in ("start", "stop", "restart", "pause", "resume"):
             name, action = parts[2], parts[3]
             self.record(path)
@@ -198,6 +322,107 @@ class H(fc.H):
             return self.send_json(dict(success=True))
         return super().r_POST(path, q)
 
+    def do_PATCH(self):
+        self.route("PATCH")
+
+    def r_PATCH(self, path, q):
+        from urllib.parse import unquote
+        st = fc.state
+        parts = path.strip("/").split("/")
+        body = self.body()
+        st.setdefault("view_patches", []).append(dict(method="PATCH", path=path, body=body))
+        if st.get("view_delay_ms"):
+            time.sleep(int(st["view_delay_ms"]) / 1000.0)
+        if st.get("view_fail"):
+            return self.send_json({"detail": "view error"}, st["view_fail"])
+        if st.get("view_fail_patch"):
+            return self.send_json({"detail": "label update refused"}, 400)
+        if parts[:4] == ["api", "agents", "view", "agents"] and len(parts) == 5:
+            agent_id = unquote(parts[4])
+            if agent_id not in _all_visible_ids(st):
+                return self.send_json({"detail": "not found"}, 404)
+            changed = False
+            if "shown_name" in body and body["shown_name"] is not None:
+                cleaned = str(body["shown_name"]).strip()
+                if len(cleaned) > 40:
+                    return self.send_json({"detail": "shown_name too long"}, 400)
+                if cleaned:
+                    st.setdefault("view_shown_names", {})[agent_id] = cleaned
+                else:
+                    st.setdefault("view_shown_names", {}).pop(agent_id, None)
+                changed = True
+            if "colour" in body and body["colour"] is not None:
+                col = str(body["colour"])
+                if col not in _VALID_COLOURS:
+                    return self.send_json({"detail": "colour invalid"}, 400)
+                st.setdefault("view_colours", {})[agent_id] = col
+                changed = True
+            if "hidden" in body and body["hidden"] is not None:
+                hset = st.setdefault("view_hidden_ids", set())
+                if body["hidden"]:
+                    hset.add(agent_id)
+                else:
+                    hset.discard(agent_id)
+                changed = True
+            if "labels" in body and body["labels"] is not None:
+                valid_ids = {l["id"] for l in st.get("view_labels", [])}
+                lids = [int(x) for x in body["labels"]]
+                if len(lids) > 5:
+                    return self.send_json({"detail": "too many labels"}, 400)
+                if any(x not in valid_ids for x in lids):
+                    return self.send_json({"detail": "not found"}, 404)
+                st.setdefault("view_agent_labels", {})[agent_id] = lids
+                changed = True
+            if changed:
+                st["view_revision"] = int(st.get("view_revision", 1)) + 1
+                _emit_view_changed(st["view_revision"])
+            return self.send_json(_view_snapshot(st))
+        if parts[:4] == ["api", "agents", "view", "labels"] and len(parts) == 5:
+            try:
+                lid = int(parts[4])
+            except ValueError:
+                return self.send_json({"detail": "not found"}, 404)
+            target = next((l for l in st.get("view_labels", []) if l["id"] == lid), None)
+            if target is None:
+                return self.send_json({"detail": "not found"}, 404)
+            if "text" in body and body["text"] is not None:
+                t = str(body["text"]).strip()
+                if not t or len(t) > 16:
+                    return self.send_json({"detail": "label text invalid"}, 400)
+                target["text"] = t
+            if "colour" in body and body["colour"] is not None:
+                c = str(body["colour"])
+                if c not in _VALID_COLOURS:
+                    return self.send_json({"detail": "colour invalid"}, 400)
+                target["colour"] = c
+            st["view_revision"] = int(st.get("view_revision", 1)) + 1
+            _emit_view_changed(st["view_revision"])
+            return self.send_json(_view_snapshot(st))
+        return self.send_json({"detail": "not found"}, 404)
+
+    def r_DELETE(self, path, q):
+        st = fc.state
+        parts = path.strip("/").split("/")
+        st.setdefault("view_patches", []).append(dict(method="DELETE", path=path, body=None))
+        if st.get("view_fail"):
+            return self.send_json({"detail": "view error"}, st["view_fail"])
+        if parts[:4] == ["api", "agents", "view", "labels"] and len(parts) == 5:
+            try:
+                lid = int(parts[4])
+            except ValueError:
+                return self.send_json({"detail": "not found"}, 404)
+            before = len(st.get("view_labels", []))
+            st["view_labels"] = [l for l in st.get("view_labels", []) if l["id"] != lid]
+            if len(st["view_labels"]) == before:
+                return self.send_json({"detail": "not found"}, 404)
+            al_map = st.get("view_agent_labels") or {}
+            for aid in list(al_map.keys()):
+                al_map[aid] = [x for x in al_map[aid] if x != lid]
+            st["view_revision"] = int(st.get("view_revision", 1)) + 1
+            _emit_view_changed(st["view_revision"])
+            return self.send_json(_view_snapshot(st))
+        return self.send_json({"detail": "not found"}, 404)
+
 
 _orig_control = fc.H.control
 
@@ -205,6 +430,8 @@ _orig_control = fc.H.control
 def control(self, verb, path):
     if path == "/__fake/calls":
         return self.send_json(fc.state.get("agents_calls", []))
+    if path == "/__fake/view_patches":
+        return self.send_json(fc.state.get("view_patches", []))
     body = self.body()
     handled = False
     with fc.lock:
@@ -215,7 +442,9 @@ def control(self, verb, path):
         for k in ("admin", "outcome", "agent_delay_ms", "list_fail", "trace", "moods",
                   "directory_404", "directory_status", "directory_incomplete",
                   "directory_hidden_count", "directory_other_owners_count",
-                  "directory_hidden_names", "outside_agents"):
+                  "directory_hidden_names", "outside_agents",
+                  "view_labels", "view_agent_labels", "view_shown_names", "view_fail",
+                  "view_fail_patch", "view_delay_ms"):
             if k in body:
                 fc.state[k] = body[k]; handled = True
         if "sitting" in body:

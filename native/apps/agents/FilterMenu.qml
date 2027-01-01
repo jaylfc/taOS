@@ -11,7 +11,7 @@ C.Popup {
     property var dir: null
     property Item anchor: null
     readonly property bool sheet: Look.phoneRoom(anchor ? anchor.Window.width : 0)
-    readonly property bool filtersOn: dir.stateFilter !== "" || dir.deviceFilter !== ""
+    readonly property bool filtersOn: dir.stateFilter !== "" || dir.deviceFilter !== "" || dir.labelFilter > 0
     // what the filters that are on say, for the button's name
     readonly property string summary: {
         const out = []
@@ -19,6 +19,10 @@ C.Popup {
         if (dir.deviceFilter !== "") {
             const d = devices.value.find(x => x.value === dir.deviceFilter)
             out.push(d ? d.label : dir.deviceFilter)
+        }
+        if (dir.labelFilter > 0) {
+            const l = root.dir.allLabels.find(x => x.id === root.dir.labelFilter)
+            if (l) out.push(l.text)
         }
         return out.join(", ")
     }
@@ -146,6 +150,32 @@ C.Popup {
                     }
                 }
             }
+            Column {
+                objectName: "labelFilter"
+                width: parent.width
+                visible: root.dir.allLabels.length > 0 || root.dir.labelFilter > 0
+                Accessible.role: Accessible.Grouping
+                Accessible.name: qsTr("Filter by label")
+                Line {}
+                MenuChoice {
+                    objectName: "label_all"
+                    width: parent.width
+                    label: qsTr("All labels")
+                    on: root.dir.labelFilter === 0
+                    onClicked: root.pick(() => root.dir.labelFilter = 0)
+                }
+                Repeater {
+                    model: root.dir.allLabels
+                    delegate: MenuChoice {
+                        required property var modelData
+                        objectName: "labelFilter_" + modelData.text
+                        width: column.width
+                        label: modelData.text
+                        on: root.dir.labelFilter === modelData.id
+                        onClicked: root.pick(() => root.dir.labelFilter = modelData.id)
+                    }
+                }
+            }
             Line {}
             MenuChoice {
                 objectName: "groupToggle"
@@ -170,7 +200,7 @@ C.Popup {
                 choice: false
                 glyph: "x"
                 label: qsTr("Clear filters")
-                onClicked: root.pick(() => { root.dir.stateFilter = ""; root.dir.deviceFilter = "" })
+                onClicked: root.pick(() => root.dir.clearFilters())
             }
         }
     }
