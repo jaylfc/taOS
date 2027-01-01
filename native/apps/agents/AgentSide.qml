@@ -82,6 +82,90 @@ SideList {
             onChosen: (name) => side.chosen(name)
         }
 
+        // Single list-level touch controller (never tied to a delegate item).
+        // mouseEnabled: false leaves all mouse clicks, right-clicks, hover, wheel, and mouse drag untouched.
+        // Handles touch tap (select/toggle), quick swipe (scrolls contentY), hold >= 400ms (lift -> release menu / move drag),
+        // and TouchCancel (cancels drag/hold, never sends a PUT).
+        MultiPointTouchArea {
+            id: listTouchArea
+            anchors.fill: list
+            z: 20
+            enabled: list.visible
+            mouseEnabled: false
+            minimumTouchPoints: 1
+            maximumTouchPoints: 1
+            property bool swiping: false
+            property real swipeStartContentY: 0
+            property real pressX: 0
+            property real pressY: 0
+            touchPoints: [ TouchPoint { id: tp1 } ]
+            onPressed: (pts) => {
+                if (pts.length === 0) return
+                const pt = pts[0]
+                swiping = false
+                swipeStartContentY = list.contentY
+                pressX = pt.x
+                pressY = pt.y
+                list.onTouchPointUpdate({
+                    pressed: true,
+                    position: Qt.point(pt.x, pt.y),
+                    pressPosition: Qt.point(pt.x, pt.y)
+                })
+            }
+            onUpdated: (pts) => {
+                if (pts.length === 0) return
+                const pt = pts[0]
+                const dx = Math.abs(pt.x - pressX)
+                const dy = Math.abs(pt.y - pressY)
+                if (list.heldRowKey === "" && list.dragKind === "" && (swiping || dx > 8 || dy > 8)) {
+                    swiping = true
+                    list.onTouchPointUpdate({
+                        pressed: true,
+                        position: Qt.point(pt.x, pt.y),
+                        pressPosition: Qt.point(pressX, pressY)
+                    })
+                    const maxY = Math.max(0, list.contentHeight - list.height)
+                    if (maxY > 0)
+                        list.contentY = Math.max(0, Math.min(maxY, swipeStartContentY - (pt.y - pressY)))
+                    return
+                }
+                list.onTouchPointUpdate({
+                    pressed: true,
+                    position: Qt.point(pt.x, pt.y),
+                    pressPosition: Qt.point(pressX, pressY)
+                })
+            }
+            onReleased: (pts) => {
+                const wasSwiping = swiping
+                const wasHeldOrDrag = (list.heldRowKey !== "" || list.dragKind !== "")
+                swiping = false
+                list.onTouchPointUpdate({
+                    pressed: false,
+                    position: Qt.point(pressX, pressY),
+                    pressPosition: Qt.point(pressX, pressY)
+                })
+                if (!wasSwiping && !wasHeldOrDrag) {
+                    const idx = list.indexAt(Math.max(1, pressX), pressY + list.contentY)
+                    if (idx >= 0) {
+                        const info = list.dir.flatRowInfo(idx)
+                        if (info && info.rowKind === "agent") {
+                            list.currentIndex = idx
+                            list.chosen(info.name)
+                        } else if (info && info.rowKind === "group") {
+                            const gm = list.dir.groups.find(g => g.id === info.groupId)
+                            list.dir.setGroupCollapsed(info.groupId, !(gm && gm.collapsed))
+                        } else if (info && info.rowKind === "not-grouped") {
+                            list.dir.notGroupedCollapsed = !list.dir.notGroupedCollapsed
+                        }
+                    }
+                }
+            }
+            onCanceled: {
+                swiping = false
+                list.onTouchCancel()
+            }
+        }
+
         EmptyState {
             objectName: "noMatches"
             anchors.centerIn: parent

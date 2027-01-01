@@ -1125,6 +1125,386 @@ private Q_SLOTS:
         QCOMPARE(m_dir->agent(u"researcher"_s).value(u"shown_name"_s).toString(), u"Fresh Name"_s);
     }
 
+    void real_mouse_drag_60_agents_edge_scroll_destroys_source_row()
+    {
+        QJsonArray outside;
+        QJsonObject groupIds;
+        QJsonObject positions;
+        for (int i = 0; i < 60; ++i) {
+            const QString id = u"mbot-%1"_s.arg(i, 2, 10, QLatin1Char('0'));
+            const int gid = (i / 20) + 1;
+            outside.append(QJsonObject{
+                {u"id"_s, id}, {u"handle"_s, u"@"_s + id}, {u"display_name"_s, u"MBot "_s + QString::number(i)},
+                {u"shown_name"_s, u"MBot "_s + QString::number(i)}, {u"origin"_s, u"external"_s},
+                {u"deployed"_s, false}, {u"state"_s, u"online"_s}, {u"status"_s, u"active"_s},
+            });
+            groupIds.insert(id, gid);
+            positions.insert(id, i % 20);
+        }
+        const QString base = m_fake->url().toString();
+        startWindow(u"dark"_s, 1000, 680, {
+            {u"outside_agents"_s, outside},
+            {u"view_groups"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"name"_s, u"Alpha"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}, {u"collapsed"_s, false}},
+                QJsonObject{{u"id"_s, 2}, {u"name"_s, u"Beta"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}, {u"collapsed"_s, false}},
+                QJsonObject{{u"id"_s, 3}, {u"name"_s, u"Gamma"_s}, {u"colour"_s, u"orange"_s}, {u"position"_s, 2}, {u"collapsed"_s, false}},
+            }},
+            {u"view_group_ids"_s, groupIds},
+            {u"view_positions"_s, positions},
+        });
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 3 && m_dir->totalCount() >= 60; }));
+        QQuickItem *agentList = findVisibleByName(m_win->contentItem(), u"agentList"_s);
+        QVERIFY(agentList);
+        // Find row 1 (mbot-00, right below Alpha heading at index 0).
+        QQuickItem *srcItem = nullptr;
+        QVERIFY(waitFor([&] {
+            QMetaObject::invokeMethod(agentList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, srcItem), Q_ARG(int, 1));
+            return srcItem != nullptr;
+        }));
+        const QPoint startPt = srcItem->mapToScene(QPointF(srcItem->width() * 0.5, srcItem->height() * 0.5)).toPoint();
+        const QPoint edgePt = agentList->mapToScene(QPointF(agentList->width() * 0.5, agentList->height() - 10.0)).toPoint();
+        const int putsBefore = countPutLayouts(base);
+
+        // Real mouse press -> drag to bottom edge -> wait until Gamma is in view AND source row 1 delegate is destroyed.
+        QTest::mousePress(m_win, Qt::LeftButton, Qt::NoModifier, startPt);
+        for (int s = 1; s <= 12; ++s) {
+            const QPoint p(startPt.x(), startPt.y() + (edgePt.y() - startPt.y()) * s / 12);
+            QMouseEvent mv(QEvent::MouseMove, QPointF(p), QPointF(p), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(m_win, &mv);
+            QTest::qWait(10);
+        }
+        QVERIFY2(waitFor([this] { return m_dir->isDragging(); }, 1000), "real mouse drag did not start");
+        const bool scrolled = waitFor([agentList] {
+            QQuickItem *srcNow = nullptr;
+            QMetaObject::invokeMethod(agentList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, srcNow), Q_ARG(int, 1));
+            if (srcNow != nullptr)
+                return false;
+            const QPointF listTopLeft = agentList->mapToScene(QPointF(0, 0));
+            const qreal listBottom = listTopLeft.y() + agentList->height();
+            const int gn = agentList->property("count").toInt();
+            for (int i = 0; i < gn; ++i) {
+                QQuickItem *it = nullptr;
+                QMetaObject::invokeMethod(agentList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, it), Q_ARG(int, i));
+                if (it && it->property("name").toString().startsWith(u"mbot-5"_s)) {
+                    const QPointF c = it->mapToScene(QPointF(it->width() * 0.5, it->height() * 0.5));
+                    if (c.y() > listTopLeft.y() + 10 && c.y() < listBottom - 10)
+                        return true;
+                }
+            }
+            return false;
+        }, 5000);
+        QVERIFY2(scrolled, "edge scroll did not destroy source row 1 and reach last group");
+
+        // Move onto a visible Gamma row (mbot-5x) strictly inside the viewport and release.
+        const QPointF listTopLeft = agentList->mapToScene(QPointF(0, 0));
+        const qreal listBottom = listTopLeft.y() + agentList->height();
+        QQuickItem *gammaItem = nullptr;
+        const int gn = agentList->property("count").toInt();
+        for (int i = 0; i < gn; ++i) {
+            QQuickItem *it = nullptr;
+            QMetaObject::invokeMethod(agentList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, it), Q_ARG(int, i));
+            if (it && it->property("name").toString().startsWith(u"mbot-5"_s)) {
+                const QPointF c = it->mapToScene(QPointF(it->width() * 0.5, it->height() * 0.5));
+                if (c.y() > listTopLeft.y() + 10 && c.y() < listBottom - 10) {
+                    gammaItem = it;
+                    break;
+                }
+            }
+        }
+        QVERIFY(gammaItem);
+        const QPoint dropPt = gammaItem->mapToScene(QPointF(gammaItem->width() * 0.5, gammaItem->height() * 0.5)).toPoint();
+        QMouseEvent mvDrop(QEvent::MouseMove, QPointF(dropPt), QPointF(dropPt), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(m_win, &mvDrop);
+        QTest::qWait(30);
+        QTest::mouseRelease(m_win, Qt::LeftButton, Qt::NoModifier, dropPt);
+
+        QVERIFY2(waitFor([&] { return !m_dir->isDragging() && countPutLayouts(base) == putsBefore + 1; }, 4000),
+                 "real mouse drop after source row destroyed did not send PUT");
+        const int srvGid = serverAgent(base, u"mbot-00"_s).value(u"group_id"_s).toInt();
+        QVERIFY2(srvGid == 3, qPrintable(u"expected mbot-00 in group 3 (Gamma), got group_id=%1"_s.arg(srvGid)));
+        // Next poll applies cleanly.
+        const int revBefore = m_dir->viewRevision();
+        m_fake->config({{u"external_reorder"_s, QJsonObject{{u"ungrouped"_s, QJsonArray{u"mbot-01"_s}}}}});
+        m_dir->refresh();
+        QVERIFY(waitFor([this, revBefore] { return m_dir->viewRevision() > revBefore; }, 3000));
+    }
+
+    void real_touch_hold_drag_60_agents_edge_scroll_destroys_source_row()
+    {
+        QJsonArray outside;
+        QJsonObject groupIds;
+        QJsonObject positions;
+        for (int i = 0; i < 60; ++i) {
+            const QString id = u"tbot-%1"_s.arg(i, 2, 10, QLatin1Char('0'));
+            const int gid = (i / 20) + 1;
+            outside.append(QJsonObject{
+                {u"id"_s, id}, {u"handle"_s, u"@"_s + id}, {u"display_name"_s, u"TBot "_s + QString::number(i)},
+                {u"shown_name"_s, u"TBot "_s + QString::number(i)}, {u"origin"_s, u"external"_s},
+                {u"deployed"_s, false}, {u"state"_s, u"online"_s}, {u"status"_s, u"active"_s},
+            });
+            groupIds.insert(id, gid);
+            positions.insert(id, i % 20);
+        }
+        const QString base = m_fake->url().toString();
+        startWindow(u"dark"_s, 393, 873, {
+            {u"outside_agents"_s, outside},
+            {u"view_groups"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"name"_s, u"Alpha"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}, {u"collapsed"_s, false}},
+                QJsonObject{{u"id"_s, 2}, {u"name"_s, u"Beta"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}, {u"collapsed"_s, false}},
+                QJsonObject{{u"id"_s, 3}, {u"name"_s, u"Gamma"_s}, {u"colour"_s, u"orange"_s}, {u"position"_s, 2}, {u"collapsed"_s, false}},
+            }},
+            {u"view_group_ids"_s, groupIds},
+            {u"view_positions"_s, positions},
+        });
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 3 && m_dir->totalCount() >= 60; }));
+        QQuickItem *agentList = findVisibleByName(m_win->contentItem(), u"agentList"_s);
+        QVERIFY(agentList);
+        QQuickItem *srcItem = nullptr;
+        QVERIFY(waitFor([&] {
+            QMetaObject::invokeMethod(agentList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, srcItem), Q_ARG(int, 1));
+            return srcItem != nullptr;
+        }));
+        const QPoint startPt = srcItem->mapToScene(QPointF(srcItem->width() * 0.5, srcItem->height() * 0.5)).toPoint();
+        const QPoint edgePt = agentList->mapToScene(QPointF(agentList->width() * 0.5, agentList->height() - 10.0)).toPoint();
+        const int putsBefore = countPutLayouts(base);
+
+        std::unique_ptr<QPointingDevice> touch(QTest::createTouchDevice());
+        QTest::touchEvent(m_win, touch.get()).press(0, startPt, m_win);
+        QTest::qWait(500);
+        for (int s = 1; s <= 12; ++s) {
+            const QPoint p(startPt.x(), startPt.y() + (edgePt.y() - startPt.y()) * s / 12);
+            QTest::touchEvent(m_win, touch.get()).move(0, p, m_win);
+            QTest::qWait(10);
+        }
+        QVERIFY2(waitFor([this] { return m_dir->isDragging(); }, 1000), "real touch hold+drag did not start");
+        const bool scrolled = waitFor([agentList] {
+            QQuickItem *srcNow = nullptr;
+            QMetaObject::invokeMethod(agentList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, srcNow), Q_ARG(int, 1));
+            if (srcNow != nullptr)
+                return false;
+            const QPointF listTopLeft = agentList->mapToScene(QPointF(0, 0));
+            const qreal listBottom = listTopLeft.y() + agentList->height();
+            const int gn = agentList->property("count").toInt();
+            for (int i = 0; i < gn; ++i) {
+                QQuickItem *it = nullptr;
+                QMetaObject::invokeMethod(agentList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, it), Q_ARG(int, i));
+                if (it && it->property("name").toString().startsWith(u"tbot-5"_s)) {
+                    const QPointF c = it->mapToScene(QPointF(it->width() * 0.5, it->height() * 0.5));
+                    if (c.y() > listTopLeft.y() + 10 && c.y() < listBottom - 10)
+                        return true;
+                }
+            }
+            return false;
+        }, 6000);
+        QVERIFY2(scrolled, "touch edge scroll did not destroy source row 1 and reach last group");
+
+        const QPointF listTopLeft = agentList->mapToScene(QPointF(0, 0));
+        const qreal listBottom = listTopLeft.y() + agentList->height();
+        QQuickItem *gammaItem = nullptr;
+        const int gn = agentList->property("count").toInt();
+        for (int i = 0; i < gn; ++i) {
+            QQuickItem *it = nullptr;
+            QMetaObject::invokeMethod(agentList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, it), Q_ARG(int, i));
+            if (it && it->property("name").toString().startsWith(u"tbot-5"_s)) {
+                const QPointF c = it->mapToScene(QPointF(it->width() * 0.5, it->height() * 0.5));
+                if (c.y() > listTopLeft.y() + 10 && c.y() < listBottom - 10) {
+                    gammaItem = it;
+                    break;
+                }
+            }
+        }
+        QVERIFY(gammaItem);
+        const QPoint dropPt = gammaItem->mapToScene(QPointF(gammaItem->width() * 0.5, gammaItem->height() * 0.5)).toPoint();
+        QTest::touchEvent(m_win, touch.get()).move(0, dropPt, m_win);
+        QTest::qWait(30);
+        QTest::touchEvent(m_win, touch.get()).release(0, dropPt, m_win);
+
+        QVERIFY2(waitFor([&] { return !m_dir->isDragging() && countPutLayouts(base) == putsBefore + 1; }, 4000),
+                 "real touch drop after source row destroyed did not send PUT");
+        const int srvGid = serverAgent(base, u"tbot-00"_s).value(u"group_id"_s).toInt();
+        QVERIFY2(srvGid == 3, qPrintable(u"expected tbot-00 in group 3 (Gamma), got group_id=%1"_s.arg(srvGid)));
+        const int revBefore = m_dir->viewRevision();
+        m_fake->config({{u"external_reorder"_s, QJsonObject{{u"ungrouped"_s, QJsonArray{u"tbot-01"_s}}}}});
+        m_dir->refresh();
+        QVERIFY(waitFor([this, revBefore] { return m_dir->viewRevision() > revBefore; }, 3000));
+    }
+
+    void real_touch_cancel_mid_drag_sends_no_put_and_clears_held()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        const QString base = m_fake->url().toString();
+        startWindow(u"dark"_s, 393, 873, {
+            {u"view_groups"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"name"_s, u"Research"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}, {u"collapsed"_s, false}},
+                QJsonObject{{u"id"_s, 2}, {u"name"_s, u"Ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}, {u"collapsed"_s, false}},
+            }},
+            {u"view_group_ids"_s, QJsonObject{{rId, 1}, {aId, 2}}},
+            {u"view_positions"_s, QJsonObject{{rId, 0}, {aId, 1}}},
+        });
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 2; }));
+        QQuickItem *agentList = findVisibleByName(m_win->contentItem(), u"agentList"_s);
+        QVERIFY(agentList);
+        QQuickItem *srcItem = nullptr;
+        QVERIFY(waitFor([&] {
+            QMetaObject::invokeMethod(agentList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, srcItem), Q_ARG(int, 1));
+            return srcItem != nullptr;
+        }));
+        const QPoint startPt = srcItem->mapToScene(QPointF(srcItem->width() * 0.5, srcItem->height() * 0.5)).toPoint();
+        const int putsBefore = countPutLayouts(base);
+
+        std::unique_ptr<QPointingDevice> touch(QTest::createTouchDevice());
+        QTest::touchEvent(m_win, touch.get()).press(0, startPt, m_win);
+        QTest::qWait(500);
+        for (int dy = 6; dy <= 36; dy += 6) {
+            QTest::touchEvent(m_win, touch.get()).move(0, QPoint(startPt.x(), startPt.y() + dy), m_win);
+            QTest::qWait(15);
+        }
+        QVERIFY2(waitFor([this] { return m_dir->isDragging(); }, 1000), "touch drag did not start before TouchCancel");
+
+        // Send a genuine QEvent::TouchCancel.
+        QTouchEvent cancelEv(QEvent::TouchCancel, touch.get(), Qt::NoModifier);
+        QCoreApplication::sendEvent(m_win, &cancelEv);
+        QTest::qWait(200);
+        QVERIFY2(!m_dir->isDragging(), "isDragging still true after TouchCancel!");
+        QCOMPARE(agentList->property("heldRowKey").toString(), QString());
+        QCOMPARE(countPutLayouts(base), putsBefore);
+
+        // Next tap must select/open normally.
+        QTest::mouseClick(m_win, Qt::LeftButton, Qt::NoModifier, startPt);
+        QVERIFY(waitFor([this] { return !m_win->property("selected").toString().isEmpty(); }, 1500));
+    }
+
+    void real_mouse_hold_1500ms_no_menu_then_move_drags()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        startWindow(u"dark"_s, 1000, 680, {
+            {u"view_groups"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"name"_s, u"Research"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}, {u"collapsed"_s, false}},
+                QJsonObject{{u"id"_s, 2}, {u"name"_s, u"Ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}, {u"collapsed"_s, false}},
+            }},
+            {u"view_group_ids"_s, QJsonObject{{rId, 1}, {aId, 2}}},
+            {u"view_positions"_s, QJsonObject{{rId, 0}, {aId, 1}}},
+        });
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 2; }));
+        QQuickItem *agentList = findVisibleByName(m_win->contentItem(), u"agentList"_s);
+        QVERIFY(agentList);
+        QQuickItem *srcItem = nullptr;
+        QVERIFY(waitFor([&] {
+            QMetaObject::invokeMethod(agentList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, srcItem), Q_ARG(int, 1));
+            return srcItem != nullptr;
+        }));
+        const QPoint startPt = srcItem->mapToScene(QPointF(srcItem->width() * 0.5, srcItem->height() * 0.5)).toPoint();
+        QObject *agentMenu = m_win->findChild<QObject *>(u"agentMenu"_s);
+        QVERIFY(agentMenu);
+
+        QTest::mousePress(m_win, Qt::LeftButton, Qt::NoModifier, startPt);
+        QTest::qWait(1500);
+        QVERIFY2(!agentMenu->property("visible").toBool(), "mouse hold opened menu!");
+        for (int dy = 6; dy <= 30; dy += 6) {
+            QMouseEvent mv(QEvent::MouseMove, QPointF(startPt.x(), startPt.y() + dy),
+                           QPointF(startPt.x(), startPt.y() + dy), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(m_win, &mv);
+            QTest::qWait(15);
+        }
+        QVERIFY2(waitFor([this] { return m_dir->isDragging(); }, 1000), "mouse move after 1500ms hold did not drag!");
+        QTest::mouseRelease(m_win, Qt::LeftButton, Qt::NoModifier, QPoint(startPt.x(), startPt.y() + 30));
+    }
+
+    void real_touch_hold_1500ms_no_menu_while_down_then_menu_on_release()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        startWindow(u"dark"_s, 393, 873, {
+            {u"view_groups"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"name"_s, u"Research"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}, {u"collapsed"_s, false}},
+                QJsonObject{{u"id"_s, 2}, {u"name"_s, u"Ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}, {u"collapsed"_s, false}},
+            }},
+            {u"view_group_ids"_s, QJsonObject{{rId, 1}, {aId, 2}}},
+            {u"view_positions"_s, QJsonObject{{rId, 0}, {aId, 1}}},
+        });
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 2; }));
+        QQuickItem *agentList = findVisibleByName(m_win->contentItem(), u"agentList"_s);
+        QVERIFY(agentList);
+        QQuickItem *srcItem = nullptr;
+        QVERIFY(waitFor([&] {
+            QMetaObject::invokeMethod(agentList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, srcItem), Q_ARG(int, 1));
+            return srcItem != nullptr;
+        }));
+        const QPoint startPt = srcItem->mapToScene(QPointF(srcItem->width() * 0.5, srcItem->height() * 0.5)).toPoint();
+        QObject *agentMenu = m_win->findChild<QObject *>(u"agentMenu"_s);
+        QVERIFY(agentMenu);
+
+        std::unique_ptr<QPointingDevice> touch(QTest::createTouchDevice());
+        QTest::touchEvent(m_win, touch.get()).press(0, startPt, m_win);
+        QTest::qWait(1500);
+        QVERIFY2(!agentMenu->property("visible").toBool(), "menu opened while finger was still down!");
+        QVERIFY2(!agentList->property("heldRowKey").toString().isEmpty(),
+                 qPrintable(u"row not lifted! touchActive=%1 start=%2,%3 wasCanceled=%4 dragKind=%5"_s
+                                .arg(agentList->property("touchActive").toBool())
+                                .arg(agentList->property("touchStartX").toDouble())
+                                .arg(agentList->property("touchStartY").toDouble())
+                                .arg(agentList->property("touchWasCanceled").toBool())
+                                .arg(agentList->property("dragKind").toString())));
+        QTest::touchEvent(m_win, touch.get()).release(0, startPt, m_win);
+        QVERIFY2(waitFor([agentMenu] { return agentMenu->property("opened").toBool(); }, 1500),
+                 "menu did not open on release after touch hold!");
+        QCOMPARE(agentList->property("heldRowKey").toString(), QString());
+    }
+
+    void real_fast_touch_swipe_scrolls_at_1000px_and_393px()
+    {
+        QJsonArray outside;
+        QJsonObject groupIds;
+        QJsonObject positions;
+        for (int i = 0; i < 60; ++i) {
+            const QString id = u"fbot-%1"_s.arg(i, 2, 10, QLatin1Char('0'));
+            const int gid = (i / 20) + 1;
+            outside.append(QJsonObject{
+                {u"id"_s, id}, {u"handle"_s, u"@"_s + id}, {u"display_name"_s, u"FBot "_s + QString::number(i)},
+                {u"shown_name"_s, u"FBot "_s + QString::number(i)}, {u"origin"_s, u"external"_s},
+                {u"deployed"_s, false}, {u"state"_s, u"online"_s}, {u"status"_s, u"active"_s},
+            });
+            groupIds.insert(id, gid);
+            positions.insert(id, i % 20);
+        }
+        for (const QSize sz : {QSize(1000, 680), QSize(393, 873)}) {
+            const QString base = m_fake->url().toString();
+            startWindow(u"dark"_s, sz.width(), sz.height(), {
+                {u"outside_agents"_s, outside},
+                {u"view_groups"_s, QJsonArray{
+                    QJsonObject{{u"id"_s, 1}, {u"name"_s, u"Alpha"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}, {u"collapsed"_s, false}},
+                    QJsonObject{{u"id"_s, 2}, {u"name"_s, u"Beta"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}, {u"collapsed"_s, false}},
+                    QJsonObject{{u"id"_s, 3}, {u"name"_s, u"Gamma"_s}, {u"colour"_s, u"orange"_s}, {u"position"_s, 2}, {u"collapsed"_s, false}},
+                }},
+                {u"view_group_ids"_s, groupIds},
+                {u"view_positions"_s, positions},
+            });
+            QVERIFY(waitFor([this] { return m_dir->groups().size() == 3 && m_dir->totalCount() >= 60; }));
+            QQuickItem *agentList = findVisibleByName(m_win->contentItem(), u"agentList"_s);
+            QVERIFY(agentList);
+            const QPoint startPt = agentList->mapToScene(QPointF(agentList->width() * 0.5, agentList->height() * 0.7)).toPoint();
+            const double startY = agentList->property("contentY").toDouble();
+            const int putsBefore = countPutLayouts(base);
+            const QString selBefore = m_win->property("selected").toString();
+
+            std::unique_ptr<QPointingDevice> touch(QTest::createTouchDevice());
+            QTest::touchEvent(m_win, touch.get()).press(0, startPt, m_win);
+            for (int dy = 20; dy <= 200; dy += 20) {
+                QTest::touchEvent(m_win, touch.get()).move(0, QPoint(startPt.x(), startPt.y() - dy), m_win);
+                QTest::qWait(8);
+            }
+            QTest::touchEvent(m_win, touch.get()).release(0, QPoint(startPt.x(), startPt.y() - 200), m_win);
+            QVERIFY2(waitFor([agentList, startY] { return agentList->property("contentY").toDouble() > startY + 20.0; }, 1500),
+                     qPrintable(u"fast touch swipe at %1x%2 did not scroll contentY (start=%3 now=%4)"_s
+                                    .arg(sz.width()).arg(sz.height()).arg(startY)
+                                    .arg(agentList->property("contentY").toDouble())));
+            QCOMPARE(countPutLayouts(base), putsBefore);
+            QCOMPARE(m_win->property("selected").toString(), selBefore);
+        }
+    }
+
     void scrolled_60_agents_drop_uses_flatmodel_group_and_index()
     {
         QJsonArray outside;

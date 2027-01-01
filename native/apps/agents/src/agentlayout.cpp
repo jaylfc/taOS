@@ -712,6 +712,26 @@ bool AgentDirectory::flatModelContainsKey(const QString &rowKey) const
     return m_flatModel->indexOfKey(rowKey) >= 0;
 }
 
+QVariantMap AgentDirectory::flatRowInfo(int flatRow) const
+{
+    if (!m_flatModel)
+        return {};
+    const auto &entries = m_flatModel->entries();
+    if (flatRow < 0 || flatRow >= entries.size())
+        return {};
+    const AgentListEntry &e = entries.at(flatRow);
+    return QVariantMap{
+        {u"rowKey"_s, e.rowKey},
+        {u"rowKind"_s, e.rowKind},
+        {u"id"_s, e.id},
+        {u"name"_s, e.name},
+        {u"title"_s, e.title},
+        {u"groupId"_s, e.groupId},
+        {u"groupName"_s, e.groupName},
+        {u"groupColour"_s, e.groupColour},
+    };
+}
+
 QVariantMap AgentDirectory::dropTargetForFlatRow(int flatRow, bool lowerHalf, bool draggingGroup) const
 {
     QVariantMap out{

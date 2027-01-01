@@ -221,7 +221,8 @@ private Q_SLOTS:
         auto *confirm = m_win->findChild<QObject *>(u"agentConfirm"_s);
         QVERIFY(menu && confirm);
         const auto stop = [&] {
-            QMetaObject::invokeMethod(rowFor(m_win, u"researcher"_s), "pressAndHold");
+            rowFor(m_win, u"researcher"_s)->forceActiveFocus();
+            QTest::keyClick(m_win, Qt::Key_Menu);
             if (!waitFor([&] { return menu->property("opened").toBool(); }))
                 return false;
             QMetaObject::invokeMethod(menu, "close"); // as a press on the entry does

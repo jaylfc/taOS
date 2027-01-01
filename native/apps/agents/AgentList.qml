@@ -38,6 +38,12 @@ ListView {
     property bool dropOnHeading: false    // true when hovering directly over a group heading
     property real dropLineY: -10          // list-viewport Y coordinate for dragDropLine
     property string heldRowKey: ""        // raised highlight on touch hold (before release or move)
+    property var heldRowInfo: null
+    property bool dragCanceled: false
+    property real touchStartY: 0
+    property real touchStartX: 0
+    property bool touchActive: false
+    property bool touchWasCanceled: false
     signal chosen(string name)
 
     function clearLocalDrag() {
@@ -52,6 +58,9 @@ ListView {
         dropOnHeading = false
         dropLineY = -10
         heldRowKey = ""
+        heldRowInfo = null
+        dragCanceled = false
+        list.interactive = true
     }
     function startAgentDrag(agentId, agentName, label) {
         if (!canReorder || !agentId || agentName === "taos-agent") return false
@@ -88,8 +97,13 @@ ListView {
     function updateDropAtY(viewY) {
         if (dragKind === "") return
         dragPointerY = viewY
-        const docY = Math.max(0, viewY + list.contentY)
-        let idx = list.indexAt(Math.max(1, list.width * 0.5), docY)
+        const docY = Math.max(0, Math.min(Math.max(0, list.contentHeight - 2), viewY + list.contentY))
+        const probeX = Math.max(1, list.width * 0.5)
+        let idx = list.indexAt(probeX, docY)
+        if (idx < 0 && docY >= 4)
+            idx = list.indexAt(probeX, docY - 4)
+        if (idx < 0 && docY + 4 < list.contentHeight)
+            idx = list.indexAt(probeX, docY + 4)
         let lowerHalf = false
         if (idx < 0) {
             if (list.count === 0) return
@@ -199,6 +213,161 @@ ListView {
             }
             event.accepted = true
         }
+    }
+
+    // A+B: ONE list-level mouse DragHandler (never tied to a delegate item).
+    DragHandler {
+        id: listMouseDrag
+        parent: list
+        target: null
+        enabled: list.canReorder
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        acceptedButtons: Qt.LeftButton
+        dragThreshold: 6
+        grabPermissions: PointerHandler.CanTakeOverFromAnything
+        onActiveChanged: {
+            if (active) {
+                list.dragCanceled = false
+                const pp = list.mapFromItem(null, centroid.scenePressPosition)
+                const idx = list.indexAt(Math.max(1, pp.x), pp.y + list.contentY)
+                if (idx < 0) return
+                const info = list.dir.flatRowInfo(idx)
+                if (!info || !info.rowKind) return
+                if (info.rowKind === "agent" && info.name !== "taos-agent" && info.id !== "") {
+                    list.startAgentDrag(info.id, info.name, info.title)
+                    list.updateDropAtY(list.mapFromItem(null, centroid.scenePosition).y)
+                } else if (info.rowKind === "group" && info.groupId > 0) {
+                    list.startGroupDrag(info.groupId, info.groupName)
+                    list.updateDropAtY(list.mapFromItem(null, centroid.scenePosition).y)
+                }
+            } else if (list.dragKind !== "") {
+                if (list.dragCanceled)
+                    list.cancelActiveDrag()
+                else
+                    list.commitDrop()
+            }
+        }
+        onCentroidChanged: {
+            if (active && list.dragKind !== "")
+                list.updateDropAtY(list.mapFromItem(null, centroid.scenePosition).y)
+        }
+        onGrabChanged: (transition, point) => {
+            if (transition === PointerDevice.CancelGrabExclusive || transition === PointerDevice.CancelGrabPassive) {
+                list.dragCanceled = true
+                if (list.dragKind !== "")
+                    list.cancelActiveDrag()
+            }
+        }
+        onCanceled: {
+            list.dragCanceled = true
+            list.cancelActiveDrag()
+        }
+    }
+
+    // A+B+C+D+E: ONE passive list-level touch PointHandler + Timer.
+    // Fast swipes scroll ListView 100% natively (timer cancels past 8px).
+    // Holding >= 400ms lifts the row (no menu yet). Release opens menu; move drags.
+    // TouchCancel / lost grab cancels everything and never sends a PUT.
+    Timer {
+        id: touchHoldTimer
+        interval: 400
+        repeat: false
+        onTriggered: {
+            if (!list.touchActive || list.touchWasCanceled || list.dragKind !== "") return
+            const idx = list.indexAt(Math.max(1, list.touchStartX), list.touchStartY + list.contentY)
+            if (idx < 0) return
+            const info = list.dir.flatRowInfo(idx)
+            if (!info || !info.rowKind || info.rowKind === "not-grouped") return
+            list.heldRowKey = info.rowKey
+            list.heldRowInfo = info
+        }
+    }
+
+    // A+B+C+D+E: helper methods called by the passive PointHandler declared in AgentSide.qml.
+    function onTouchPointUpdate(p) {
+        if (!p.pressed) {
+            if (list.touchActive) {
+                touchHoldTimer.stop()
+                list.touchActive = false
+                if (list.touchWasCanceled) {
+                    list.touchWasCanceled = false
+                    list.cancelActiveDrag()
+                    list.heldRowKey = ""
+                    list.heldRowInfo = null
+                    list.interactive = true
+                    return
+                }
+                if (list.dragKind !== "") {
+                    if (list.dragCanceled)
+                        list.cancelActiveDrag()
+                    else
+                        list.commitDrop()
+                    return
+                }
+                if (list.heldRowKey !== "" && list.heldRowInfo) {
+                    const info = list.heldRowInfo
+                    list.heldRowKey = ""
+                    list.heldRowInfo = null
+                    list.interactive = true
+                    if (info.rowKind === "group" && info.groupId > 0) {
+                        const gi = list.indexAt(Math.max(1, list.touchStartX), list.touchStartY + list.contentY)
+                        const gItem = gi >= 0 ? list.itemAtIndex(gi) : null
+                        list.openGroupMenu(info.groupId, info.groupName, info.groupColour || "", gItem || list)
+                    } else if (info.rowKind === "agent") {
+                        const ai = list.indexAt(Math.max(1, list.touchStartX), list.touchStartY + list.contentY)
+                        const aItem = ai >= 0 ? list.itemAtIndex(ai) : null
+                        list.openMenu(info.name, aItem || list, null)
+                    }
+                }
+            }
+            return
+        }
+        if (!list.touchActive) {
+            list.touchActive = true
+            list.touchWasCanceled = false
+            list.touchStartX = p.pressPosition.x
+            list.touchStartY = p.pressPosition.y
+            touchHoldTimer.restart()
+            return
+        }
+        const dx = Math.abs(p.position.x - list.touchStartX)
+        const dy = Math.abs(p.position.y - list.touchStartY)
+        if (list.heldRowKey === "" && list.dragKind === "") {
+            // Quick swipe before hold finishes: cancel hold timer so ListView scrolls natively.
+            if (dx > 8 || dy > 8)
+                touchHoldTimer.stop()
+            return
+        }
+        if (list.heldRowKey !== "" && list.dragKind === "" && (dx > 6 || dy > 6)) {
+            const info = list.heldRowInfo
+            if (list.canReorder && info) {
+                if (info.rowKind === "agent" && info.name !== "taos-agent" && info.id !== "") {
+                    list.interactive = false
+                    list.dragCanceled = false
+                    list.startAgentDrag(info.id, info.name, info.title)
+                    list.updateDropAtY(p.position.y)
+                } else if (info.rowKind === "group" && info.groupId > 0) {
+                    list.interactive = false
+                    list.dragCanceled = false
+                    list.startGroupDrag(info.groupId, info.groupName)
+                    list.updateDropAtY(p.position.y)
+                }
+            }
+            return
+        }
+        if (list.dragKind !== "")
+            list.updateDropAtY(p.position.y)
+    }
+    function onTouchCancel() {
+        touchHoldTimer.stop()
+        list.touchWasCanceled = true
+        list.dragCanceled = true
+        list.touchActive = false
+        list.heldRowKey = ""
+        list.heldRowInfo = null
+        list.interactive = true
+        if (list.dragKind !== "")
+            list.cancelActiveDrag()
     }
 
     function setClosed(device, on) {
@@ -421,8 +590,8 @@ ListView {
                 background: Rectangle {
                     radius: Look.radiusControl
                     color: gToggle.down ? Look.pressed : gToggle.hovered ? Look.hover : "transparent"
-                    border.width: cell.isDropHeading ? 2 : (gToggle.visualFocus ? 2 : 0)
-                    border.color: cell.isDropHeading ? Look.accent : Look.focusRing
+                    border.width: (cell.isDropHeading || list.heldRowKey === cell.rowKey) ? 2 : (gToggle.visualFocus ? 2 : 0)
+                    border.color: (cell.isDropHeading || list.heldRowKey === cell.rowKey) ? Look.accent : Look.focusRing
                 }
                 contentItem: RowLayout {
                     spacing: 8
@@ -451,74 +620,6 @@ ListView {
                     acceptedButtons: Qt.RightButton
                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                     onTapped: if (cell.isCustomGroup) list.openGroupMenu(cell.groupId, cell.groupName, cell.groupColour, gMore)
-                }
-                // #3+#4+#5: device-aware drag/hold (mouse drags on move > 6px; touch scrolls on swipe, holds to lift -> menu or drag).
-                DragHandler {
-                    id: groupMouseDrag
-                    target: null
-                    enabled: cell.isCustomGroup && list.canReorder
-                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                    acceptedButtons: Qt.LeftButton
-                    dragThreshold: 6
-                    onActiveChanged: {
-                        if (active) {
-                            list.startGroupDrag(cell.groupId, cell.groupName)
-                            const pt = mapToItem(list, centroid.position.x, centroid.position.y)
-                            list.updateDropAtY(pt.y)
-                        } else if (list.dragKind === "group") {
-                            list.commitDrop()
-                        }
-                    }
-                    onCentroidChanged: {
-                        if (active && list.dragKind === "group") {
-                            const pt = mapToItem(list, centroid.position.x, centroid.position.y)
-                            list.updateDropAtY(pt.y)
-                        }
-                    }
-                }
-                TapHandler {
-                    id: groupTouchHold
-                    enabled: cell.isCustomGroup
-                    acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus
-                    longPressThreshold: 0.4
-                    onLongPressed: {
-                        if (list.canReorder)
-                            list.heldRowKey = cell.rowKey
-                    }
-                    onPressedChanged: {
-                        if (!pressed && list.heldRowKey === cell.rowKey && list.dragKind === "") {
-                            if (point.position.x !== 0 || point.position.y !== 0) {
-                                const dx = Math.abs(point.position.x - point.pressPosition.x)
-                                const dy = Math.abs(point.position.y - point.pressPosition.y)
-                                if (dx < 6 && dy < 6) {
-                                    list.heldRowKey = ""
-                                    list.openGroupMenu(cell.groupId, cell.groupName, cell.groupColour, gMore)
-                                }
-                            }
-                        }
-                    }
-                }
-                DragHandler {
-                    id: groupTouchDrag
-                    target: null
-                    enabled: cell.isCustomGroup && list.canReorder
-                    acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus
-                    dragThreshold: 6
-                    onActiveChanged: {
-                        if (active && list.heldRowKey === cell.rowKey) {
-                            list.startGroupDrag(cell.groupId, cell.groupName)
-                            const pt = mapToItem(list, centroid.position.x, centroid.position.y)
-                            list.updateDropAtY(pt.y)
-                        } else if (!active && list.dragKind === "group") {
-                            list.commitDrop()
-                        }
-                    }
-                    onCentroidChanged: {
-                        if (active && list.dragKind === "group") {
-                            const pt = mapToItem(list, centroid.position.x, centroid.position.y)
-                            list.updateDropAtY(pt.y)
-                        }
-                    }
                 }
             }
 
@@ -553,7 +654,6 @@ ListView {
             agentLabels: cell.labels || []
             selected: list.selected === cell.name
             onClicked: { if (list.heldRowKey === "" && list.dragKind === "") { list.currentIndex = cell.index; list.chosen(cell.name) } }
-            onPressAndHold: list.openMenu(cell.name, line, Qt.point(pressX, pressY))
             Keys.onMenuPressed: list.openMenu(cell.name, line, null)
             Keys.onPressed: (e) => {
                 if (e.key === Qt.Key_F10 && (e.modifiers & Qt.ShiftModifier)) { list.openMenu(cell.name, line, null); e.accepted = true }
@@ -563,7 +663,7 @@ ListView {
                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 onTapped: (point) => list.openMenu(cell.name, line, point.position)
             }
-            // #3+#4+#5+#9: device-aware drag/hold (mouse drags on move > 6px; mouse hold does nothing; touch swipes scroll natively; touch hold lifts then menu/drag).
+            // Raised border while touch-held (before release opens menu or move drags).
             Rectangle {
                 anchors.fill: parent
                 radius: Look.radiusRow
@@ -572,77 +672,6 @@ ListView {
                 border.width: 2
                 border.color: Look.accent
                 z: 5
-            }
-            DragHandler {
-                id: agentMouseDrag
-                target: null
-                enabled: cell.name !== "taos-agent" && cell.id !== "" && list.canReorder
-                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                acceptedButtons: Qt.LeftButton
-                dragThreshold: 6
-                onActiveChanged: {
-                    if (active) {
-                        list.startAgentDrag(cell.id, cell.name, cell.title)
-                        const pt = mapToItem(list, centroid.position.x, centroid.position.y)
-                        list.updateDropAtY(pt.y)
-                    } else if (list.dragKind === "agent") {
-                        list.commitDrop()
-                    }
-                }
-                onCentroidChanged: {
-                    if (active && list.dragKind === "agent") {
-                        const pt = mapToItem(list, centroid.position.x, centroid.position.y)
-                        list.updateDropAtY(pt.y)
-                    }
-                }
-            }
-            TapHandler {
-                id: agentTouchHold
-                enabled: cell.name !== "taos-agent" && cell.id !== ""
-                acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus
-                gesturePolicy: TapHandler.ReleaseWithinBounds
-                longPressThreshold: 0.4
-                onLongPressed: {
-                    if (list.canReorder)
-                        list.heldRowKey = cell.rowKey
-                    else
-                        list.openMenu(cell.name, line, null)
-                }
-                onPressedChanged: {
-                    if (!pressed && list.heldRowKey === cell.rowKey && list.dragKind === "") {
-                        if (point.position.x !== 0 || point.position.y !== 0) {
-                            const dx = Math.abs(point.position.x - point.pressPosition.x)
-                            const dy = Math.abs(point.position.y - point.pressPosition.y)
-                            if (dx < 6 && dy < 6) {
-                                list.heldRowKey = ""
-                                list.openMenu(cell.name, line, null)
-                            }
-                        }
-                    }
-                }
-            }
-            DragHandler {
-                id: agentTouchDrag
-                target: null
-                enabled: cell.name !== "taos-agent" && cell.id !== "" && list.canReorder
-                acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus
-                dragThreshold: 6
-                onActiveChanged: {
-                    if (active && list.heldRowKey === cell.rowKey) {
-                        if (menu.visible) menu.close()
-                        list.startAgentDrag(cell.id, cell.name, cell.title)
-                        const pt = mapToItem(list, centroid.position.x, centroid.position.y)
-                        list.updateDropAtY(pt.y)
-                    } else if (!active && list.dragKind === "agent") {
-                        list.commitDrop()
-                    }
-                }
-                onCentroidChanged: {
-                    if (active && list.dragKind === "agent") {
-                        const pt = mapToItem(list, centroid.position.x, centroid.position.y)
-                        list.updateDropAtY(pt.y)
-                    }
-                }
             }
         }
     }

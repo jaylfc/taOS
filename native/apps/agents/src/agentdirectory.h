@@ -191,6 +191,7 @@ public:
     Q_INVOKABLE void putLayout(int expectedRevision, const QVariantList &groups,
                                const QVariantList &ungrouped);
     Q_INVOKABLE QVariantMap dropTargetForFlatRow(int flatRow, bool lowerHalf, bool draggingGroup) const;
+    Q_INVOKABLE QVariantMap flatRowInfo(int flatRow) const;
     Q_INVOKABLE bool flatModelContainsKey(const QString &rowKey) const;
     Q_INVOKABLE void beginDrag();
     Q_INVOKABLE void cancelDrag();
