@@ -234,7 +234,7 @@ private Q_SLOTS:
             {u"isLocal"_s, false},
             {u"reactions"_s, QVariantList{}},
         };
-        QMetaObject::invokeMethod(host, "openFor", Q_ARG(QVariant, modelMap));
+        QMetaObject::invokeMethod(host, "openFor", Q_ARG(QVariant, modelMap), Q_ARG(QVariant, QVariant()));
         QVERIFY(waitFor([&] { return sheet->property("opened").toBool(); }));
         QTest::qWait(200);
 
@@ -248,8 +248,9 @@ private Q_SLOTS:
         QVERIFY(!editBtn);
         QVERIFY(!delBtn);
 
-        // Touch-target check on phone overlay: every quick reaction and action button >= 44px
-        for (int i = 0; i < 6; ++i) {
+        // Touch-target check on phone overlay: all 5 quick reactions and action buttons >= 44px,
+        // and both quickReactionBar and actionPreviewBubble stay inside window with bar above preview.
+        for (int i = 0; i < 5; ++i) {
             const QString nm = u"quickReaction_"_s + QString::number(i);
             QQuickItem *rxBtn = findItem(m_win->contentItem(), [&](QQuickItem *it) {
                 return it->objectName() == nm && it->isVisible();
@@ -262,6 +263,15 @@ private Q_SLOTS:
                     .arg(host->property("phone").toBool())
                     .arg(m_win->width())));
         }
+        QQuickItem *bar = findItem(m_win->contentItem(), [](QQuickItem *i) {
+            return i->objectName() == u"quickReactionBar"_s && i->isVisible();
+        });
+        QQuickItem *preview = findItem(m_win->contentItem(), [](QQuickItem *i) {
+            return i->objectName() == u"actionPreviewBubble"_s && i->isVisible();
+        });
+        QVERIFY(bar && preview);
+        QVERIFY(bar->y() >= 0 && bar->y() + bar->height() <= preview->y());
+        QVERIFY(preview->y() + preview->height() <= m_win->height());
         for (const QString &act : {u"msgAction_reply"_s, u"msgAction_copy"_s, u"msgAction_pin"_s, u"msgAction_unread"_s}) {
             QQuickItem *ab = findItem(m_win->contentItem(), [&](QQuickItem *it) {
                 return it->objectName() == act && it->isVisible();
@@ -277,6 +287,62 @@ private Q_SLOTS:
         QVERIFY(copyBtn);
         QMetaObject::invokeMethod(copyBtn, "clicked");
         QVERIFY(waitFor([&] { return QGuiApplication::clipboard()->text() == m.content; }));
+    }
+
+    void banner_keeps_end_only_when_at_end_and_edit_race_preserves_new_draft()
+    {
+        open(false);
+        // Send two own messages so we can test edit race (Point 5) and scroll stick (Point 3).
+        m_engine->send(u"First own message"_s);
+        m_engine->send(u"Second own message"_s);
+        QString id1, id2;
+        QVERIFY(waitFor([&] {
+            for (const Msg &m : m_engine->messageModel()->msgs()) {
+                if (m.content == u"First own message"_s && m.localId.isEmpty()) id1 = m.id;
+                if (m.content == u"Second own message"_s && m.localId.isEmpty()) id2 = m.id;
+            }
+            return !id1.isEmpty() && !id2.isEmpty();
+        }));
+        QTest::qWait(250);
+
+        // Point 3: at bottom -> opening reply banner keeps list at end.
+        QQuickItem *view = findItem(m_win->contentItem(), [](QQuickItem *i) {
+            return i->objectName() == u"transcript"_s && i->isVisible();
+        });
+        QVERIFY(view);
+        const auto distFromEnd = [&] {
+            return view->property("originY").toReal()
+                   + view->property("contentHeight").toReal()
+                   - view->property("contentY").toReal()
+                   - view->height();
+        };
+        QVERIFY2(distFromEnd() < 60.0, qPrintable(QString::number(distFromEnd())));
+        m_engine->startReply(id1);
+        QTest::qWait(150);
+        QVERIFY2(distFromEnd() < 60.0, qPrintable(QString::number(distFromEnd())));
+        m_engine->cancelReply();
+
+        // Point 3: scrolled up -> opening reply banner does NOT jump to bottom.
+        view->setProperty("contentY", view->property("originY").toReal());
+        QTest::qWait(100);
+        const qreal yBefore = view->property("contentY").toReal();
+        m_engine->startReply(id1);
+        QTest::qWait(150);
+        QCOMPARE(view->property("contentY").toReal(), yBefore);
+        m_engine->cancelReply();
+
+        // Point 5: submitEdit on id1, then immediately switch to editing id2 ->
+        // id1's reply must NOT cancel id2's edit session.
+        m_engine->startEdit(id1);
+        m_engine->submitEdit(u"First edited"_s);
+        m_engine->startEdit(id2);
+        QCOMPARE(m_engine->editingId(), id2);
+        QVERIFY(waitFor([&] {
+            const int r = m_engine->messageModel()->indexOfId(id1);
+            return r >= 0 && m_engine->messageModel()->msgs()[r].content == u"First edited"_s;
+        }));
+        QCOMPARE(m_engine->editingId(), id2);
+        m_engine->cancelEdit();
     }
 
     void capture_s2_shots()
@@ -363,7 +429,7 @@ private Q_SLOTS:
             {u"isLocal"_s, false},
             {u"reactions"_s, QVariantList{}},
         };
-        QMetaObject::invokeMethod(sheet->parent(), "openFor", Q_ARG(QVariant, ownMap));
+        QMetaObject::invokeMethod(sheet->parent(), "openFor", Q_ARG(QVariant, ownMap), Q_ARG(QVariant, QVariant()));
         QVERIFY(waitFor([&] { return sheet->property("opened").toBool(); }));
         grab(u"phone-long-press"_s);
 
@@ -374,6 +440,26 @@ private Q_SLOTS:
         QMetaObject::invokeMethod(delBtn, "clicked");
         QTest::qWait(250);
         grab(u"phone-delete-confirm"_s);
+
+        // Close confirm sheet and open long-press on a message at the very top of the screen
+        if (QObject *dc = m_win->findChild<QObject *>(u"deleteMessageConfirm"_s))
+            QMetaObject::invokeMethod(dc, "close");
+        QTest::qWait(150);
+        QVariantMap topMap{
+            {u"msgId"_s, pOtherId},
+            {u"content"_s, m_engine->messageModel()->msgs()[pOther].content},
+            {u"authorName"_s, u"Alpha"_s},
+            {u"own"_s, false},
+            {u"pinned"_s, true},
+            {u"deleted"_s, false},
+            {u"isLocal"_s, false},
+            {u"reactions"_s, QVariantList{}},
+        };
+        sheet->parent()->setProperty("anchorY", 0);
+        QMetaObject::invokeMethod(sheet->parent(), "openFor", Q_ARG(QVariant, topMap), Q_ARG(QVariant, QVariant()));
+        sheet->parent()->setProperty("anchorY", 8);
+        QVERIFY(waitFor([&] { return sheet->property("opened").toBool(); }));
+        grab(u"phone-long-press-top"_s);
     }
 };
 

@@ -11,7 +11,7 @@ Item {
     required property var model
     required property var engine
     required property int index
-    signal actionsRequested(var msgModel)
+    signal actionsRequested(var msgModel, var bubbleItem)
     width: ListView.view ? ListView.view.width : 600
     implicitHeight: col.implicitHeight
     height: implicitHeight
@@ -120,12 +120,12 @@ Item {
                     enabled: root.phone && !root.deleted && !root.model.isLocal
                     acceptedDevices: PointerDevice.TouchScreen
                     longPressThreshold: 0.5
-                    onLongPressed: root.actionsRequested(root.model)
+                    onLongPressed: root.actionsRequested(root.model, bubble)
                 }
                 TapHandler {
                     enabled: !root.phone && !root.deleted && !root.model.isLocal
                     acceptedButtons: Qt.RightButton
-                    onTapped: root.actionsRequested(root.model)
+                    onTapped: root.actionsRequested(root.model, bubble)
                 }
             }
 
@@ -309,11 +309,14 @@ Item {
                 }
 
                 // Status / actions under bubble, on its side (grows left for own messages, never leaves the pane).
+                // Tight to its own bubble (4 px via rowBody.spacing), with extra space below so it
+                // clearly belongs to this message rather than the next one (>= 12 px).
                 Column {
                     id: statusBlock
                     objectName: "statusBlock"
                     width: parent.width
                     spacing: 4
+                    bottomPadding: 10
                     visible: !root.deleted && (root.model.isLong || root.showWorking
                              || root.model.state === "streaming" || root.model.state === "error"
                              || root.model.reactionsText !== "" || root.model.replyCount > 0
@@ -471,7 +474,7 @@ Item {
                     width: 24; height: 24
                     focusPolicy: Qt.StrongFocus; hoverEnabled: true
                     Accessible.role: Accessible.Button; Accessible.name: qsTr("Add reaction")
-                    onClicked: root.actionsRequested(root.model)
+                    onClicked: root.actionsRequested(root.model, bubble)
                     background: Rectangle { radius: 5; color: reactBtn.hovered ? Look.raised : "transparent"
                         border.width: reactBtn.visualFocus ? 2 : 0; border.color: Look.focusRing }
                     contentItem: MIcon { anchors.centerIn: parent; name: "smile"; size: 14; color: Look.textSecondary }
@@ -504,7 +507,7 @@ Item {
                     width: 24; height: 24
                     focusPolicy: Qt.StrongFocus; hoverEnabled: true
                     Accessible.role: Accessible.Button; Accessible.name: qsTr("More message actions")
-                    onClicked: root.actionsRequested(root.model)
+                    onClicked: root.actionsRequested(root.model, bubble)
                     background: Rectangle { radius: 5; color: moreActionBtn.hovered ? Look.raised : "transparent"
                         border.width: moreActionBtn.visualFocus ? 2 : 0; border.color: Look.focusRing }
                     contentItem: MIcon { anchors.centerIn: parent; name: "more"; size: 14; color: Look.textSecondary }

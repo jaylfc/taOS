@@ -4,6 +4,7 @@
 #include "chatengine.h"
 
 #include <QDateTime>
+#include <QRegularExpression>
 #include <QUrl>
 
 using namespace Qt::StringLiterals;
@@ -19,6 +20,21 @@ QString messagePath(const QString &id)
 QString channelPath(const QString &id)
 {
     return u"/api/chat/channels/"_s + QString::fromLatin1(QUrl::toPercentEncoding(id));
+}
+
+QString plainPreview(const QString &raw)
+{
+    QString s = raw;
+    // Strip markdown links [label](url) -> label, code fences/backticks, emphasis, headings, list markers.
+    static const QRegularExpression linkRe(uR"(\[([^\]]+)\]\([^)]+\))"_s);
+    static const QRegularExpression fenceRe(uR"(```[^\n]*)"_s);
+    static const QRegularExpression linePrefixRe(uR"((^|\n)\s*(#{1,6}\s+|[-*+]\s+|\d+\.\s+|>\s*))"_s);
+    static const QRegularExpression emphasisRe(uR"(\*\*|__|~~|`)"_s);
+    s.replace(linkRe, u"\\1"_s);
+    s.replace(fenceRe, u" "_s);
+    s.replace(linePrefixRe, u" "_s);
+    s.replace(emphasisRe, QString());
+    return s.simplified();
 }
 } // namespace
 
@@ -46,10 +62,7 @@ void ChatEngine::startReply(const QString &messageId)
     cancelEdit();
     m_replyToId = m.id;
     m_replyToAuthor = m_messageModel.data(m_messageModel.index(row), MessageModel::AuthorNameRole).toString();
-    QString preview = m.content.simplified();
-    if (preview.size() > 80)
-        preview = preview.left(77) + u"..."_s;
-    m_replyToPreview = preview;
+    m_replyToPreview = plainPreview(m.content);
     Q_EMIT replyChanged();
 }
 
@@ -115,7 +128,8 @@ void ChatEngine::submitEdit(const QString &newContent)
             if (!frame.contains(u"edited_at"_s))
                 frame.insert(u"edited_at"_s, double(QDateTime::currentMSecsSinceEpoch()) / 1000.0);
             m_messageModel.applyEdit(id, frame);
-            cancelEdit();
+            if (m_editingId == id)
+                cancelEdit();
             Q_EMIT messageActionFinished(id, true, QString());
         });
 }

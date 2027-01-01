@@ -126,7 +126,7 @@ Item {
                 footer: Item { width: view.width; height: 8 }
                 delegate: MessageRow {
                     engine: root.engine
-                    onActionsRequested: (m) => actionSheet.openFor(m)
+                    onActionsRequested: (m, b) => actionSheet.openFor(m, b)
                 }
                 property real heightBefore: 0
                 // Where the reader last put the view. Rows that grow as they are laid out
@@ -158,6 +158,12 @@ Item {
                 }
                 onContentHeightChanged: holdEnd()
                 onOriginYChanged: holdEnd()
+                onHeightChanged: {
+                    if (stick) {
+                        toEnd()
+                        Qt.callLater(toEnd)
+                    }
+                }
                 onMovingChanged: if (moving) settling.stop()
                 onContentYChanged: {
                     if (!toEndRunning) stick = originY + contentHeight - contentY - height < 60
