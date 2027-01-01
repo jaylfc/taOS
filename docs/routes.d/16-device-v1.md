@@ -8,11 +8,11 @@ are bearer-authenticated. Public routes: `POST /api/devices/pair-requests`,
 
 **Scope:** `agents:read` (device bearer).
 
-Returns the agents of the person the device is paired to (by registry owner),
-plus server version, time, and demo flag. Agents nobody owns are listed only on
+Returns the agents of the person the device is paired to (registry owner),
+plus server version, time, demo flag. Agents nobody owns are listed only on
 an administrator's device. Events and avatars follow the same rule.
-String fields are capped: `name` 48, `status` 120, `last_recap` 180,
-`question` 280, each `option` 40.
+Capped: `name`, `shown_name` 48, `status` 120, `last_recap` 180,
+`question` 280, each `option` 40. Owner's view: `device-api-v1.md`.
 
 **Errors:** `401` missing/invalid bearer, `403` scope missing.
 

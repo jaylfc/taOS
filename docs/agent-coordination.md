@@ -5260,3 +5260,4 @@ Some routes act for the whole install or decide on a person's behalf.
 - `/api/archive/*`: administrator only (reads, record, tracking switch and compression). Export and daily dates are `YYYY-MM-DD`.
 - `POST /api/chat/messages` from a signed-in session follows the channel read rule of `/ws/chat`.
 - `/api/notifications*` and `/api/dashboard/activity` answer the single-password owner.
+- `GET /api/device/v1/state` and `/api/device/v1/events` apply only the paired device owner's `agent_view.db` view (names, colours, labels, groups, order, hidden flag); another user's view is never used.

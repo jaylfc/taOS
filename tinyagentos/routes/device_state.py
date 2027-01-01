@@ -178,7 +178,7 @@ async def _transform_agent(agent: dict, agent_messages) -> dict:
     framework = str(agent.get("framework") or "").lower()
     hue = _hue_for(original_name)
     ahash = avatar_hash(original_name)
-    return {
+    out = {
         "name": name,
         "status": status,
         "framework": framework,
@@ -192,10 +192,24 @@ async def _transform_agent(agent: dict, agent_messages) -> dict:
         "last_recap": "" if agent.get("outside") else await _last_recap(agent.get("name", ""), agent_messages),
         "decision": _decision_for_agent(agent),
     }
+    if "shown_name" in agent:
+        out["shown_name"] = _cap(str(agent["shown_name"]), _CAP_NAME)
+        out["colour"] = str(agent.get("colour") or "")
+        out["labels"] = agent.get("labels") or []
+        out["group"] = agent.get("group")
+        out["position"] = agent.get("position")
+    return out
 
 
 def _agent_change_key(agent: dict) -> tuple:
     av = agent.get("avatar") or {}
+    grp = agent.get("group")
+    grp_key = (grp.get("id"), grp.get("name"), grp.get("colour"), grp.get("position")) if isinstance(grp, dict) else None
+    labels_key = tuple(
+        (str(lbl.get("text") or ""), str(lbl.get("colour") or ""))
+        for lbl in (agent.get("labels") or ())
+        if isinstance(lbl, dict)
+    )
     return (
         agent.get("name"),
         agent.get("status"),
@@ -205,6 +219,11 @@ def _agent_change_key(agent: dict) -> tuple:
         agent.get("attention"),
         tuple(agent.get("ids") or ()),
         agent.get("last_seen"),
+        agent.get("shown_name"),
+        agent.get("colour"),
+        labels_key,
+        grp_key,
+        agent.get("position"),
     )
 
 
@@ -223,7 +242,7 @@ async def _events_stream(request: Request, device: dict):
     except ValueError:
         last_event_id = 0
 
-    base_agents = await device_agents(request, owner_id)
+    base_agents = await device_agents(request, owner_id, with_view=True)
     transformed = [
         await _transform_agent(a, agent_messages)
         for a in base_agents
@@ -305,7 +324,7 @@ async def _events_stream(request: Request, device: dict):
         if now - last_poll >= _POLL_INTERVAL_S:
             last_poll = now
 
-            base_agents = await device_agents(request, owner_id)
+            base_agents = await device_agents(request, owner_id, with_view=True)
             transformed = [
                 await _transform_agent(a, agent_messages)
                 for a in base_agents
@@ -412,7 +431,7 @@ async def device_state(request: Request, _device: dict = Depends(device_scope(AG
     except AttributeError:
         owner_id = None
 
-    base_agents = await device_agents(request, owner_id)
+    base_agents = await device_agents(request, owner_id, with_view=True)
 
     agent_messages = getattr(request.app.state, "agent_messages", None)
 

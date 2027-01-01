@@ -14,6 +14,7 @@ from fastapi import Request
 
 from tinyagentos.agent_avatars import _avatar_slug
 from tinyagentos.coding_live.agent_sessions import agents_with_sessions
+from tinyagentos.device_agents_view import apply_owner_view, load_owner_view, view_preserved_ids
 from tinyagentos.a2a_bus_access import (
     _bus_read_headers,
     _bus_url,
@@ -168,7 +169,11 @@ def _status(age: float) -> str:
     return "idle" if age <= _IDLE_S else "offline"
 
 
-async def _outside_agents(request: Request, owner_id: str | None) -> list[dict]:
+async def _outside_agents(
+    request: Request,
+    owner_id: str | None,
+    preserved_ids: set[str] | None = None,
+) -> list[dict]:
     state = request.app.state
     # Demo mode shows invented agents; real ones must not join them.
     if _demo_value("TAOS_LOCK_DEMO_AGENTS", request):
@@ -202,17 +207,20 @@ async def _outside_agents(request: Request, owner_id: str | None) -> list[dict]:
         logger.warning("device agents: the linked sessions cannot be read", exc_info=True)
         live = set()
     now = _clock()
+    preserved = preserved_ids or set()
     found = []
     for agent in candidates:
         if agent["keys"] & taken:
             continue
         last = max((seen.get(k, 0.0) for k in agent["keys"]), default=0.0)
-        if now - last > _SEEN_WINDOW_S and not live & set(agent["ids"]):
+        is_recent = now - last <= _SEEN_WINDOW_S or bool(live & set(agent["ids"]))
+        is_preserved = bool(preserved & set(agent["ids"]))
+        if not is_recent and not is_preserved:
             continue
         found.append({
             "name": agent["name"],
             "framework": agent["framework"],
-            "status": _status(now - last),
+            "status": _status(now - last) if last else "offline",
             "outside": True,
             "ids": agent["ids"],
             "last_seen": last or None,
@@ -222,24 +230,42 @@ async def _outside_agents(request: Request, owner_id: str | None) -> list[dict]:
     return found
 
 
-async def device_agents(request: Request, owner_id: str | None) -> list[dict]:
+async def device_agents(
+    request: Request,
+    owner_id: str | None,
+    *,
+    with_view: bool = False,
+) -> list[dict]:
     """Deployed and outside agents of this owner, in the order a device shows.
 
-    Waiting for an answer first, then online, then the rest by name.
+    When ``with_view`` is True and the owner has an agent_view, hidden agents
+    are dropped, view fields are attached, and an explicit group/position order
+    overrides the default attention/running/name sort. With ``with_view=False``
+    (the default) or without a view, the answer is unchanged.
     """
-    extra = await _outside_agents(request, owner_id)
+    owner_view = await load_owner_view(request.app.state, owner_id) if with_view else None
+    extra = await _outside_agents(request, owner_id, view_preserved_ids(owner_view))
     agents = [
         a for a in await assemble_lock_agents(request, owner_id=owner_id, extra=extra)
         if not a.get("system")
     ]
-    registered = {
-        str(e.get("name")): e["registry_canonical_id"]
-        for e in getattr(request.app.state.config, "agents", None) or []
-        if isinstance(e, dict) and e.get("registry_canonical_id") and e.get("user_id") in (None, "", owner_id)
-    }
+    registered: dict[str, str] = {}
+    config_id_map: dict[str, str] = {}
+    for e in getattr(request.app.state.config, "agents", None) or []:
+        if not isinstance(e, dict) or e.get("user_id") not in (None, "", owner_id):
+            continue
+        name = str(e.get("name") or "")
+        if e.get("registry_canonical_id"):
+            registered[name] = e["registry_canonical_id"]
+        else:
+            key = str(e.get("id") or e.get("name") or "").strip()
+            if key:
+                config_id_map[name] = f"config:{key}"
     for agent in agents:
         if not agent.get("outside") and agent["name"] in registered:
             agent["ids"] = [registered[agent["name"]]]
+    if owner_view is not None:
+        return apply_owner_view(agents, owner_view, MAX_AGENTS, config_id_map=config_id_map)
     agents.sort(key=lambda a: (
         not a.get("attention"),
         str(a.get("status") or "").lower() != "running",

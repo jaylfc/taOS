@@ -89,8 +89,10 @@ class AgentViewStore(AgentViewGroupsMixin, AgentViewLayoutMixin, BaseStore):
                 (user_id, agent_id, label_id),
             )
 
-    async def snapshot(self, user_id: str, agent_ids: list[str]) -> dict:
+    async def snapshot(self, user_id: str, agent_ids: list[str] | None) -> dict:
         """Everything the view shows, with the revision it belongs to.
+
+        ``agent_ids`` picks whose labels are read; None means every agent's.
 
         Waits for a running write: reads share its connection, so without the
         lock they would see new rows beside the old revision.
@@ -101,7 +103,10 @@ class AgentViewStore(AgentViewGroupsMixin, AgentViewLayoutMixin, BaseStore):
                 "rows": await self.all_rows(user_id),
                 "groups": await self.list_groups(user_id),
                 "labels": await self.list_labels(user_id),
-                "agent_labels": await self.agent_labels(user_id, agent_ids),
+                "agent_labels": (
+                    await self.all_agent_labels(user_id) if agent_ids is None
+                    else await self.agent_labels(user_id, agent_ids)
+                ),
             }
 
     async def all_rows(self, user_id: str) -> list[dict]:
@@ -132,6 +137,17 @@ class AgentViewStore(AgentViewGroupsMixin, AgentViewLayoutMixin, BaseStore):
             "SELECT agent_id, label_id FROM agent_view_agent_label "
             f"WHERE user_id = ? AND agent_id IN ({placeholders})",
             [user_id, *agent_ids],
+        ) as cur:
+            for agent_id, label_id in await cur.fetchall():
+                result.setdefault(agent_id, []).append(label_id)
+        return result
+
+    async def all_agent_labels(self, user_id: str) -> dict[str, list[int]]:
+        """All label ids per agent for *user_id*, including label-only agents."""
+        result: dict[str, list[int]] = {}
+        async with self._db.execute(
+            "SELECT agent_id, label_id FROM agent_view_agent_label WHERE user_id = ? ORDER BY label_id",
+            (user_id,),
         ) as cur:
             for agent_id, label_id in await cur.fetchall():
                 result.setdefault(agent_id, []).append(label_id)

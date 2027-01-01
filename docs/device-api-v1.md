@@ -367,8 +367,37 @@ order are left out; deployed agents never are. The avatar route answers for the
 outside agents' names too, for their owner only.
 
 The bus is read at most every 10 seconds. While it cannot be read the last
-known times are used; after a controller restart with the bus down, no outside
-agent is listed until it answers.
+known times are used; after a controller restart with the bus down, unarranged
+outside agents are not listed until it answers, while outside agents the owner
+has named, grouped or ordered are still listed with `status: "offline"`.
+
+### Owner view fields and order
+
+When the device owner has saved rows, groups or labels in `agent_view.db`:
+
+- Each returned agent keeps `name` unchanged (so avatars and decision matching
+  stay linked to it) and adds:
+  - `shown_name` (string, capped at 48 chars; defaults to `name`)
+  - `colour` (palette name string, or `""`)
+  - `labels` (`[{"text": "<str>", "colour": "<str>"}]`)
+  - `group` (`{"id", "name", "colour", "position"}` or `null`)
+  - `position` (integer or `null`)
+- Hidden agents (`hidden = true`) are omitted from both `/state` and `/events`.
+- When at least one visible agent has a group or position set, grouped agents
+  come first ordered by group position then item position, followed by
+  ungrouped agents ordered by position. An agent with `attention: true` keeps
+  that flag but does not jump ahead of the owner's order. Without any group or
+  position set, the default order (`attention`, `running`, `name`) stays.
+- An outside agent the owner has named, grouped or ordered is not dropped by
+  the 7-day bus activity window; it is sent with `status: "offline"` when
+  older than 7 days (or never seen).
+- `MAX_AGENTS` (64) never drops an arranged agent (grouped or positioned)
+  before an unarranged agent. Among unarranged agents, deployed agents are kept
+  before outside agents.
+- When the owner has no view rows, groups or labels, none of the new keys are
+  added and the response matches the previous shape.
+- `/api/device/v1/events` includes `shown_name`, `colour`, `labels`, `group`
+  and `position` in its change detection so view edits emit `agent.upsert`.
 
 ## Tasks (read only)
 
