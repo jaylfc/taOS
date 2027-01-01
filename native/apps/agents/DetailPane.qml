@@ -33,8 +33,9 @@ Item {
     readonly property var agentLabelIds: (!isTaos && a && a.labelIds) ? a.labelIds : []
     readonly property bool canOrganise: !isTaos && pane.present && pane.dir && pane.dir.viewSupported && pane.agentId !== ""
     readonly property bool filterActive: pane.dir && (pane.dir.filterText !== "" || pane.dir.stateFilter !== "" || pane.dir.deviceFilter !== "" || pane.dir.labelFilter > 0)
-    readonly property bool canReorder: pane.dir && !pane.dir.incomplete && !pane.filterActive && !pane.dir.groupByDevice
+    readonly property bool canReorder: pane.dir && !pane.dir.incomplete && !pane.dir.groupWriteBusy && !pane.filterActive && !pane.dir.groupByDevice
     readonly property string reorderReason: !pane.dir ? ""
+        : pane.dir.groupWriteBusy ? qsTr("Saving...")
         : pane.dir.incomplete ? qsTr("Waiting for all devices to load")
         : pane.dir.groupByDevice ? qsTr("Turn off group by device to reorder")
         : pane.filterActive ? qsTr("Clear search or filter to reorder")
@@ -51,7 +52,7 @@ Item {
         id: organiseMenu
         anchor: organiseButton
         canReorder: pane.canReorder
-        canGroup: pane.dir && !pane.dir.incomplete
+        canGroup: pane.dir && !pane.dir.incomplete && !pane.dir.groupWriteBusy
         reorderReason: pane.reorderReason
         canMoveUp: { pane.dir.revision; return pane.agentId !== "" && pane.dir.canMoveAgentUp(pane.agentId) }
         canMoveDown: { pane.dir.revision; return pane.agentId !== "" && pane.dir.canMoveAgentDown(pane.agentId) }

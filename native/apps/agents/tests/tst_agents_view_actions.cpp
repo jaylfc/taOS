@@ -906,12 +906,117 @@ private Q_SLOTS:
         }
         QVERIFY(!analystPresent);
 
+        // Real keyboard walk (Down / Up) over heading -> row -> folded Ops heading -> Not grouped heading.
+        QQuickItem *g1Toggle = findVisibleByName(m_win->contentItem(), u"customGroupToggle_1"_s);
+        QVERIFY(g1Toggle != nullptr);
+        QQuickItem *listView = findVisibleByName(m_win->contentItem(), u"agentList"_s);
+        QVERIFY(listView != nullptr);
+        listView->setProperty("currentIndex", 0); // Research heading
+        g1Toggle->forceActiveFocus(Qt::TabFocusReason);
+        QCOMPARE(m_win->activeFocusItem()->objectName(), u"customGroupToggle_1"_s);
+        QTest::keyClick(m_win, Qt::Key_Down);
+        QTest::qWait(50);
+        QVERIFY(m_win->activeFocusItem() != nullptr);
+        QCOMPARE(m_win->activeFocusItem()->property("agentName").toString(), u"researcher"_s);
+        QTest::keyClick(m_win, Qt::Key_Down);
+        QTest::qWait(50);
+        QCOMPARE(m_win->activeFocusItem()->objectName(), u"customGroupToggle_2"_s); // Ops (folded)
+        QTest::keyClick(m_win, Qt::Key_Down);
+        QTest::qWait(50);
+        // Folded analyst is skipped: lands straight on "Not grouped" heading.
+        QCOMPARE(m_win->activeFocusItem()->objectName(), u"notGroupedToggle"_s);
+        QTest::keyClick(m_win, Qt::Key_Up);
+        QTest::qWait(50);
+        QCOMPARE(m_win->activeFocusItem()->objectName(), u"customGroupToggle_2"_s);
+        QTest::keyClick(m_win, Qt::Key_Up);
+        QTest::qWait(50);
+        QCOMPARE(m_win->activeFocusItem()->property("agentName").toString(), u"researcher"_s);
+
         // Persist notGroupedCollapsed via QSettings across a new AgentDirectory instance.
         m_dir->setNotGroupedCollapsed(true);
         QCOMPARE(m_dir->notGroupedCollapsed(), true);
         AgentDirectory fresh;
         QCOMPARE(fresh.notGroupedCollapsed(), true);
         m_dir->setNotGroupedCollapsed(false);
+    }
+
+    void foreign_order_survives_rename_then_move_before_refresh()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        const QString bId = u"builder-20261101-100000"_s;
+        startWindow(u"dark"_s, 1000, 680);
+
+        // Foreign device reorders [builder, researcher, analyst] before our rename lands.
+        m_fake->config({
+            {u"external_reorder"_s, QJsonObject{{u"ungrouped"_s, QJsonArray{bId, rId, aId}}}},
+            {u"dir_delay_ms"_s, 400},
+        });
+        // Rename answers with the full snapshot containing the foreign order (no layout queued).
+        m_dir->renameAgent(rId, u"Lead Researcher"_s);
+        QVERIFY(waitFor([this] {
+            return m_dir->agent(u"researcher"_s).value(u"shown_name"_s).toString() == u"Lead Researcher"_s;
+        }, 6000));
+        // BEFORE the delayed directory refresh completes, move analyst up once:
+        // base order must already be [builder, researcher, analyst] -> [builder, analyst, researcher].
+        m_dir->moveAgentUp(aId);
+        m_fake->config({{u"dir_delay_ms"_s, 0}});
+        QVERIFY(waitFor([this] {
+            return m_dir->agent(u"builder"_s).value(u"position"_s).toInt()
+                 < m_dir->agent(u"analyst"_s).value(u"position"_s).toInt()
+                && m_dir->agent(u"analyst"_s).value(u"position"_s).toInt()
+                 < m_dir->agent(u"researcher"_s).value(u"position"_s).toInt();
+        }, 8000));
+    }
+
+    void create_group_with_agent_then_move_other_keeps_agent_in_group()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        const QString bId = u"builder-20261101-100000"_s;
+        startWindow(u"dark"_s, 1000, 680);
+
+        m_fake->config({{u"dir_delay_ms"_s, 400}});
+        m_dir->createGroup(u"Squad"_s, u"teal"_s, QVariantList{aId});
+        QVERIFY(waitFor([this] {
+            return m_dir->groups().size() == 1 && m_dir->groups().first().toMap().value(u"name"_s).toString() == u"Squad"_s;
+        }, 6000));
+        const int squadId = m_dir->groups().first().toMap().value(u"id"_s).toInt();
+        // Right after createGroup's 200 answer (before directory refresh completes), move another agent.
+        m_dir->moveAgentUp(bId);
+        QTest::qWait(50);
+        m_fake->config({{u"dir_delay_ms"_s, 0}});
+        m_dir->refresh();
+        QVERIFY(waitFor([this, squadId] {
+            return m_dir->agent(u"analyst"_s).value(u"group_id"_s).toInt() == squadId
+                && m_dir->groups().first().toMap().value(u"id"_s).toInt() == squadId;
+        }, 8000));
+    }
+
+    void stale_directory_read_started_before_write_dropped_whole()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        startWindow(u"dark"_s, 1000, 680);
+        const int initialRev = m_dir->viewRevision();
+
+        // Start a slow directory read (350ms).
+        m_fake->config({{u"dir_delay_ms"_s, 350}});
+        m_dir->refresh();
+        QTest::qWait(40);
+
+        // Perform a write while the stale directory read is still in flight.
+        m_fake->config({{u"dir_delay_ms"_s, 0}});
+        m_dir->renameAgent(rId, u"Fresh Name"_s);
+        QVERIFY(waitFor([this, initialRev] {
+            return m_dir->viewRevision() > initialRev
+                && m_dir->agent(u"researcher"_s).value(u"shown_name"_s).toString() == u"Fresh Name"_s;
+        }, 6000));
+        const int afterWriteRev = m_dir->viewRevision();
+
+        // Wait past the slow read completing: neither revision nor shown_name may roll back!
+        QTest::qWait(500);
+        QVERIFY(m_dir->viewRevision() >= afterWriteRev);
+        QCOMPARE(m_dir->agent(u"researcher"_s).value(u"shown_name"_s).toString(), u"Fresh Name"_s);
     }
 
     void capture_5c1_shots()

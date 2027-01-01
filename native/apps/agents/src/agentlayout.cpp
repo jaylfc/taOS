@@ -31,6 +31,17 @@ bool agentLessThan(const AgentSortEntry &a, const AgentSortEntry &b)
 }
 } // namespace
 
+bool AgentDirectory::isGroupWriteBusy() const
+{
+    if (m_inFlightGroupStructural)
+        return true;
+    for (const ViewWriteOp &op : m_viewWriteQueue) {
+        if (op.isGroupStructural)
+            return true;
+    }
+    return false;
+}
+
 void AgentDirectory::applyViewSnapshot(const QJsonObject &snap)
 {
     if (snap.contains(u"revision"_s))
@@ -416,6 +427,7 @@ void AgentDirectory::createGroup(const QString &name, const QString &colour, con
     op.method = u"POST"_s;
     op.path = u"/api/agents/view/groups"_s;
     op.body = QJsonObject{{u"name"_s, trimmed}, {u"colour"_s, colour.trimmed()}, {u"agents"_s, members}};
+    op.isGroupStructural = true;
     enqueueViewWrite(std::move(op));
 }
 
@@ -469,6 +481,7 @@ void AgentDirectory::deleteGroup(int groupId)
     ViewWriteOp op;
     op.method = u"DELETE"_s;
     op.path = u"/api/agents/view/groups/"_s + QString::number(groupId);
+    op.isGroupStructural = true;
     enqueueViewWrite(std::move(op));
 }
 

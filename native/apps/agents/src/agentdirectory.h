@@ -78,6 +78,7 @@ class AgentDirectory : public QObject
     Q_PROPERTY(QVariantList hiddenAgents READ hiddenAgents NOTIFY stateChanged)
     Q_PROPERTY(QVariantList allLabels READ allLabels NOTIFY labelsCatalogChanged)
     Q_PROPERTY(QVariantList groups READ groups NOTIFY stateChanged)
+    Q_PROPERTY(bool groupWriteBusy READ isGroupWriteBusy NOTIFY stateChanged)
     Q_PROPERTY(bool incomplete READ isIncomplete NOTIFY stateChanged)
     Q_PROPERTY(int viewRevision READ viewRevision NOTIFY stateChanged)
     Q_PROPERTY(int labelFilter READ labelFilter WRITE setLabelFilter NOTIFY viewChanged)
@@ -123,6 +124,7 @@ public:
     QVariantList hiddenAgents() const { return m_hiddenAgents; }
     QVariantList allLabels() const { return m_allLabels; }
     QVariantList groups() const { return m_groups; }
+    bool isGroupWriteBusy() const;
     bool isIncomplete() const { return m_incomplete; }
     int viewRevision() const { return m_viewRevision; }
     int labelFilter() const { return m_labelFilter; }
@@ -231,6 +233,7 @@ private:
         bool isLayout = false;
         int expectedRevision = 0;
         bool isLabelPatch = false;
+        bool isGroupStructural = false;
         QString labelAgentId;
         bool prepend = false;
         std::function<void(const Taos::Result &r)> onDone;
@@ -255,7 +258,7 @@ private:
     AgentProxy *m_proxy;
     AgentListModel *m_flatModel = nullptr;
     QTimer m_poll;
-    bool m_running = false, m_loaded = false, m_hasCompleteList = false, m_loading = false, m_pending = false, m_live = false, m_group = false, m_notGroupedCollapsed = false, m_fallback = false, m_incomplete = false, m_viewWriteInFlight = false;
+    bool m_running = false, m_loaded = false, m_hasCompleteList = false, m_loading = false, m_pending = false, m_live = false, m_group = false, m_notGroupedCollapsed = false, m_fallback = false, m_incomplete = false, m_viewWriteInFlight = false, m_inFlightGroupStructural = false;
     QString m_errorText, m_errorKind, m_text, m_state, m_device, m_viewActionError;
     QHash<QString, QString> m_busy, m_errors;
     QList<ViewWriteOp> m_viewWriteQueue;

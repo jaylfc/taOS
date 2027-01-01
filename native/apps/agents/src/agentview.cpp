@@ -54,10 +54,13 @@ int AgentDirectory::labelUsageCount(int labelId) const
 
 void AgentDirectory::enqueueViewWrite(ViewWriteOp op)
 {
+    const bool wasBusy = isGroupWriteBusy();
     if (op.prepend)
         m_viewWriteQueue.prepend(std::move(op));
     else
         m_viewWriteQueue.append(std::move(op));
+    if (isGroupWriteBusy() != wasBusy)
+        Q_EMIT stateChanged();
     drainViewWriteQueue();
 }
 
@@ -67,7 +70,10 @@ void AgentDirectory::drainViewWriteQueue()
         return;
     Taos::Client *c = client();
     if (!c) {
+        const bool wasBusy = isGroupWriteBusy();
         m_viewWriteQueue.clear();
+        if (wasBusy)
+            Q_EMIT stateChanged();
         return;
     }
 
@@ -77,9 +83,19 @@ void AgentDirectory::drainViewWriteQueue()
         op.body.insert(u"revision"_s, op.expectedRevision);
 
     m_viewWriteInFlight = true;
+    m_inFlightGroupStructural = op.isGroupStructural;
     c->http(op.method, op.path, {}, op.body)
         ->then(this, [this, op = std::move(op), revBefore](const Taos::Result &r) {
+            const bool wasBusy = isGroupWriteBusy();
             m_viewWriteInFlight = false;
+            m_inFlightGroupStructural = false;
+            auto finishQueue = [this, wasBusy](bool doRefresh) {
+                if (isGroupWriteBusy() != wasBusy)
+                    Q_EMIT stateChanged();
+                if (doRefresh && m_running)
+                    fetchDirectory();
+                drainViewWriteQueue();
+            };
             if (!r.ok()) {
                 if (op.isLayout && (r.error.kind() == Taos::Error::Conflict || r.error.httpStatus() == 409)) {
                     // Drop any queued layout ops; never auto-retry a stale layout.
@@ -92,9 +108,7 @@ void AgentDirectory::drainViewWriteQueue()
                     if (fields.contains(u"current"_s) && fields.value(u"current"_s).isObject())
                         applyViewSnapshot(fields.value(u"current"_s).toObject());
                     setViewActionError(tr("Order changed on another device; reloaded the latest layout."));
-                    if (m_running)
-                        fetchDirectory();
-                    drainViewWriteQueue();
+                    finishQueue(true);
                     return;
                 }
                 if (op.isLayout && r.error.httpStatus() == 503) {
@@ -103,9 +117,7 @@ void AgentDirectory::drainViewWriteQueue()
                     setViewActionError(msg.isEmpty()
                                            ? tr("Agent list is incomplete; wait for all devices to load before reordering.")
                                            : r.error.userMessage());
-                    if (m_running)
-                        fetchDirectory();
-                    drainViewWriteQueue();
+                    finishQueue(true);
                     return;
                 }
                 if (op.isLayout)
@@ -120,9 +132,7 @@ void AgentDirectory::drainViewWriteQueue()
                 }
                 if (op.onDone)
                     op.onDone(r);
-                if (m_running)
-                    fetchDirectory();
-                drainViewWriteQueue();
+                finishQueue(true);
                 return;
             }
 
@@ -148,15 +158,18 @@ void AgentDirectory::drainViewWriteQueue()
                         clearWantedLayout();
                         applyViewSnapshot(snap);
                         setViewActionError(tr("Order changed on another device; reloaded the latest layout."));
-                        if (m_running)
-                            fetchDirectory();
-                        drainViewWriteQueue();
+                        finishQueue(true);
                         return;
                     }
-                    m_viewRevision = newRev;
-                    for (ViewWriteOp &queued : m_viewWriteQueue) {
-                        if (queued.isLayout && queued.expectedRevision == revBefore)
-                            queued.expectedRevision = newRev;
+                    if (!m_wantedLayout.active) {
+                        // Apply the snapshot TOGETHER with m_viewRevision so rows never lag behind revision.
+                        applyViewSnapshot(snap);
+                    } else {
+                        m_viewRevision = newRev;
+                        for (ViewWriteOp &queued : m_viewWriteQueue) {
+                            if (queued.isLayout && queued.expectedRevision == revBefore)
+                                queued.expectedRevision = newRev;
+                        }
                     }
                 }
             }
@@ -184,9 +197,7 @@ void AgentDirectory::drainViewWriteQueue()
             }
             if (op.onDone)
                 op.onDone(r);
-            if (m_running && m_viewWriteQueue.isEmpty())
-                fetchDirectory();
-            drainViewWriteQueue();
+            finishQueue(m_viewWriteQueue.isEmpty());
         });
 }
 

@@ -15,8 +15,9 @@ ListView {
     property var counts: ({})             // device name -> rows in the filtered list
     readonly property bool filterActive: dir && (dir.filterText !== "" || dir.stateFilter !== "" || dir.deviceFilter !== "" || dir.labelFilter > 0)
     readonly property bool useCustomGroups: dir && dir.groups.length > 0 && !dir.groupByDevice
-    readonly property bool canReorder: dir && !dir.incomplete && !filterActive && !dir.groupByDevice
+    readonly property bool canReorder: dir && !dir.incomplete && !dir.groupWriteBusy && !filterActive && !dir.groupByDevice
     readonly property string reorderReason: !dir ? ""
+        : dir.groupWriteBusy ? qsTr("Saving...")
         : dir.incomplete ? qsTr("Waiting for all devices to load")
         : dir.groupByDevice ? qsTr("Turn off group by device to reorder")
         : filterActive ? qsTr("Clear search or filter to reorder")
@@ -81,8 +82,9 @@ ListView {
             opts.push({ id: "rename", text: qsTr("Rename"), glyph: "pencil" })
             opts.push({
                 id: "group", text: qsTr("Add to group"), glyph: "folder",
-                enabled: !dir.incomplete,
-                reason: dir.incomplete ? qsTr("Waiting for all devices to load") : ""
+                enabled: !dir.incomplete && !dir.groupWriteBusy,
+                reason: dir.groupWriteBusy ? qsTr("Saving...")
+                      : dir.incomplete ? qsTr("Waiting for all devices to load") : ""
             })
             opts.push({ id: "labels", text: qsTr("Labels"), glyph: "tag" })
             opts.push({ id: "colour", text: qsTr("Colour"), glyph: "palette" })

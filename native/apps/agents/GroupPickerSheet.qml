@@ -21,6 +21,7 @@ FormSheet {
     property string filterQuery: ""
     readonly property bool touch: Look.phoneRoom(parent ? parent.width : 0) || Look.isCompact(parent ? parent.width : 0)
     readonly property bool isIncomplete: root.dir && root.dir.incomplete
+    readonly property bool groupBusy: root.dir && root.dir.groupWriteBusy
 
     readonly property var filteredGroups: {
         const all = root.dir ? root.dir.groups : []
@@ -104,7 +105,7 @@ FormSheet {
     MenuChoice {
         objectName: "groupPickerRemove"
         visible: root.currentGroupId > 0
-        enabled: !root.isIncomplete
+        enabled: !root.isIncomplete && !root.groupBusy
         Layout.fillWidth: true
         choice: false
         glyph: "minus"
@@ -116,9 +117,9 @@ FormSheet {
         }
     }
     TaosText {
-        visible: root.isIncomplete
+        visible: root.isIncomplete || root.groupBusy
         Layout.fillWidth: true
-        text: qsTr("Waiting for all devices to load")
+        text: root.groupBusy ? qsTr("Saving...") : qsTr("Waiting for all devices to load")
         font.pixelSize: Look.caption
         color: Look.textTertiary
     }

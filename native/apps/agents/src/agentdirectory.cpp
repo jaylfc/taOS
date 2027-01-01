@@ -359,6 +359,12 @@ void AgentDirectory::refresh()
 
 void AgentDirectory::onLoaded(const QJsonObject &obj, int fetchSeq)
 {
+    // Drop stale directory reads that started before our last completed write whole.
+    if (fetchSeq > 0 && fetchSeq <= m_lastWriteFetchSeq) {
+        if (m_running && !m_viewWriteInFlight && m_viewWriteQueue.isEmpty())
+            fetchDirectory();
+        return;
+    }
     if (m_machines)
         m_machines->refresh(); // a rename shows with the next list
     const QJsonArray incomplete = obj.value(u"incomplete"_s).toArray();

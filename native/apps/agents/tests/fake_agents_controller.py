@@ -60,6 +60,7 @@ def seed():
     fc.state["view_fail"] = 0
     fc.state["view_fail_patch"] = False
     fc.state["view_delay_ms"] = 0
+    fc.state["dir_delay_ms"] = 0
     fc.state["bump_rev_on_next_patch"] = False
     fc.state["moods"] = {}
     fc.state["agent_rows"] = [
@@ -177,6 +178,8 @@ class H(fc.H):
         if path == "/api/agents" and st.get("list_fail"):
             return self.send_json({"detail": "forbidden"}, st["list_fail"])
         if path == "/api/agents/directory":
+            if st.get("dir_delay_ms"):
+                time.sleep(int(st["dir_delay_ms"]) / 1000.0)
             if st.get("directory_404"):
                 return self.send_json({"detail": "not found"}, 404)
             if st.get("directory_status"):
@@ -585,7 +588,7 @@ def control(self, verb, path):
                   "directory_hidden_count", "directory_other_owners_count",
                   "directory_hidden_names", "outside_agents",
                   "view_labels", "view_agent_labels", "view_shown_names", "view_fail",
-                  "view_fail_patch", "view_delay_ms",
+                  "view_fail_patch", "view_delay_ms", "dir_delay_ms",
                   "bump_rev_on_next_patch",
                   "view_groups", "view_group_ids", "view_positions", "view_revision"):
             if k in body:
