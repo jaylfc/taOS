@@ -732,6 +732,16 @@ DecisionCard {
     // tsk-5denph (5): 501 answered and 501 withdrawn stop cleanly at 500 with a plain note, never asking > 500
     void cap_at_500_shows_end_note_and_never_asks_above_500()
     {
+        // The count changes before the longer list has its new height: on a busy machine one single scroll lands short
+        // of the end, and nothing more is asked for. So scroll again at every look, as a person at the end would.
+        const auto scrollUntil = [](QQuickItem *list, int wanted) {
+            return waitFor([&] {
+                if (list->property("count").toInt() >= wanted)
+                    return true;
+                list->setProperty("contentY", qMax(0.0, list->property("contentHeight").toReal() - list->height()));
+                return false;
+            }, 15000);
+        };
         m_fake->reseed();
         QJsonArray extra;
         const double base = 1700000000.0;
@@ -779,10 +789,8 @@ DecisionCard {
                 && aList->property("contentHeight").toReal() > aList->height()
                 && m_win->property("answeredHasMore").toBool();
         }));
-        aList->setProperty("contentY", aList->property("contentHeight").toReal() - aList->height());
-        QVERIFY(waitFor([&] { return aList->property("count").toInt() == 400; }, 5000));
-        aList->setProperty("contentY", aList->property("contentHeight").toReal() - aList->height());
-        QVERIFY(waitFor([&] { return aList->property("count").toInt() == 500; }, 5000));
+        QVERIFY(scrollUntil(aList, 400));
+        QVERIFY(scrollUntil(aList, 500));
         QQuickItem *aNote = byObjectName(m_win, u"answeredCapNote"_s);
         QVERIFY2(aNote && aNote->isVisible(), "answeredCapNote missing at 500");
         QCOMPARE(aNote->property("text").toString(), u"Older decisions are not shown yet."_s);
@@ -798,8 +806,7 @@ DecisionCard {
                 && wList->property("contentHeight").toReal() > wList->height()
                 && m_win->property("withdrawnHasMore").toBool();
         }, 5000));
-        wList->setProperty("contentY", wList->property("contentHeight").toReal() - wList->height());
-        QVERIFY2(waitFor([&] { return wList->property("count").toInt() == 400; }, 5000),
+        QVERIFY2(scrollUntil(wList, 400),
                  qPrintable(QStringLiteral("wList count=%1 limit=%2 hasMore=%3 ch=%4 h=%5 cy=%6")
                      .arg(wList->property("count").toInt())
                      .arg(m_win->property("withdrawnLimit").toInt())
@@ -807,8 +814,7 @@ DecisionCard {
                      .arg(wList->property("contentHeight").toReal())
                      .arg(wList->height())
                      .arg(wList->property("contentY").toReal())));
-        wList->setProperty("contentY", wList->property("contentHeight").toReal() - wList->height());
-        QVERIFY(waitFor([&] { return wList->property("count").toInt() == 500; }, 5000));
+        QVERIFY(scrollUntil(wList, 500));
         QQuickItem *wNote = byObjectName(m_win, u"withdrawnCapNote"_s);
         QVERIFY2(wNote && wNote->isVisible(), "withdrawnCapNote missing at 500");
         QCOMPARE(wNote->property("text").toString(), u"Older decisions are not shown yet."_s);
@@ -818,10 +824,13 @@ DecisionCard {
         // Verify the app never requested limit > 500
         const QJsonArray calls = m_fake->callsTo(u"/api/decisions"_s);
         QVERIFY(!calls.isEmpty());
+        QSet<int> asked;
         for (const QJsonValue &v : calls) {
             const int lim = v.toObject().value(u"body"_s).toObject().value(u"limit"_s).toString().toInt();
             QVERIFY2(lim <= 500, qPrintable(QStringLiteral("requested limit %1 > 500").arg(lim)));
+            asked.insert(lim);
         }
+        QVERIFY2(asked.contains(400) && asked.contains(500), "the list did not grow in steps of 200 up to the cap");
     }
 };
 
