@@ -34,6 +34,17 @@ jobs:
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          fetch-depth: 0
+
+      # A security fix must never stay dev-only: refuse to publish while a
+      # security-tagged dev commit (Security: trailer, or a changelog fragment
+      # with a "### Security" heading) is absent from master. See
+      # docs/changelog-fragments.md "Security fixes and the release gate".
+      - name: Refuse the release if a security fix is only on dev
+        run: |
+          git fetch origin dev master
+          python3 scripts/check_security_in_master.py --master origin/master --dev origin/dev
 
       - name: Check the tag matches the release commit's version
         run: |

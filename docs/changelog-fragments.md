@@ -79,3 +79,19 @@ The collator does not currently inject `(#PR)` references into the folded
 output. If that is ever needed, the injection point would live in
 `scripts/collate_changelog.py` alongside the bullet-grouping logic; that is a
 separate card.
+
+## Security fixes and the release gate
+
+A security fix must never be left only on `dev`. Tag it one of two ways:
+
+- put a `### Security` heading in its changelog fragment, or
+- add a `Security: <short note>` trailer to the commit message.
+
+When a version tag is pushed, the Release workflow runs
+`scripts/check_security_in_master.py` and refuses to publish if any tagged
+commit in `master..dev` is missing from master. A commit counts as present when
+it is reachable from master, is a clean cherry-pick (patch-equivalent), or a
+master commit carries `Backport-Of: <sha>` (or `cherry picked from commit <sha>`)
+for an adapted backport. To hold a fix back on purpose (for example a hotfix
+that must not carry it), add `<full sha> <reason>` to
+`.github/security-release-waivers.txt`; a waiver without a reason is ignored.
