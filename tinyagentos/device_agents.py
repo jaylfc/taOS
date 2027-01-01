@@ -230,14 +230,20 @@ async def _outside_agents(
     return found
 
 
-async def device_agents(request: Request, owner_id: str | None) -> list[dict]:
+async def device_agents(
+    request: Request,
+    owner_id: str | None,
+    *,
+    with_view: bool = False,
+) -> list[dict]:
     """Deployed and outside agents of this owner, in the order a device shows.
 
-    When the owner has an agent_view, hidden agents are dropped, view fields
-    are attached, and an explicit group/position order overrides the default
-    attention/running/name sort. Without a view, the answer is unchanged.
+    When ``with_view`` is True and the owner has an agent_view, hidden agents
+    are dropped, view fields are attached, and an explicit group/position order
+    overrides the default attention/running/name sort. With ``with_view=False``
+    (the default) or without a view, the answer is unchanged.
     """
-    owner_view = await load_owner_view(request.app.state, owner_id)
+    owner_view = await load_owner_view(request.app.state, owner_id) if with_view else None
     extra = await _outside_agents(request, owner_id, view_preserved_ids(owner_view))
     agents = [
         a for a in await assemble_lock_agents(request, owner_id=owner_id, extra=extra)
@@ -251,8 +257,10 @@ async def device_agents(request: Request, owner_id: str | None) -> list[dict]:
         name = str(e.get("name") or "")
         if e.get("registry_canonical_id"):
             registered[name] = e["registry_canonical_id"]
-        if e.get("id"):
-            config_id_map[name] = f"config:{e['id']}"
+        else:
+            key = str(e.get("id") or e.get("name") or "").strip()
+            if key:
+                config_id_map[name] = f"config:{key}"
     for agent in agents:
         if not agent.get("outside") and agent["name"] in registered:
             agent["ids"] = [registered[agent["name"]]]

@@ -336,3 +336,48 @@ def test_agent_change_key_detects_view_field_changes():
     assert _agent_change_key({**base, "labels": [{"text": "dev", "colour": "red"}]}) != base_key
     assert _agent_change_key({**base, "group": {"id": 1, "name": "Ops", "colour": "green", "position": 1}}) != base_key
     assert _agent_change_key({**base, "position": 2}) != base_key
+
+
+@pytest.mark.asyncio
+async def test_default_device_agents_ignores_owner_view(vapp, monkeypatch):
+    """Default device_agents(req, owner) keeps with_view=False so callers like moods/activity stay untouched."""
+    from starlette.requests import Request
+
+    app = vapp
+    deployed = await _reg(app, "u1", "dep-hidden")
+    old_ext = await _reg(app, "u1", "old-ext", origin="external-selfjoin", framework="claude-code")
+    app.state.config.agents = [
+        {"name": "dep-hidden", "framework": "openclaw", "user_id": "u1", "registry_canonical_id": deployed["canonical_id"]},
+    ]
+    monkeypatch.setattr(da_mod, "_fetch_bus", AsyncMock(return_value=[]))
+    monkeypatch.setattr(da_mod, "agents_with_sessions", AsyncMock(return_value=set()))
+    await app.state.agent_view.patch_agent("u1", deployed["canonical_id"], {"hidden": True}, None)
+    await app.state.agent_view.patch_agent("u1", old_ext["canonical_id"], {"shown_name": "Old Renamed"}, None)
+
+    req = Request({"type": "http", "method": "GET", "path": "/", "headers": [], "app": app})
+    plain = await da_mod.device_agents(req, "u1")
+    with_view = await da_mod.device_agents(req, "u1", with_view=True)
+
+    assert [a["name"] for a in plain] == ["dep-hidden"]
+    assert "shown_name" not in plain[0]
+    assert [a["name"] for a in with_view] == ["old-ext"]
+    assert with_view[0]["shown_name"] == "Old Renamed"
+
+
+@pytest.mark.asyncio
+async def test_exact_directory_key_no_config_name_fallback(vapp):
+    """When config agents share id vs name without registry ids, config:<name> fallback must not collide."""
+    app = vapp
+    app.state.config.agents = [
+        {"id": "shared-id", "name": "alpha", "framework": "openclaw", "user_id": "u1"},
+        {"id": "other-id", "name": "shared-id", "framework": "openclaw", "user_id": "u1"},
+    ]
+    await app.state.agent_view.patch_agent("u1", "config:shared-id", {"hidden": True}, None)
+
+    tok = await _device(app, "u1")
+    async with _client(app) as c:
+        r = await c.get("/api/device/v1/state", headers=_bearer(tok))
+    assert r.status_code == 200, r.text
+    agents = r.json()["agents"]
+    assert [a["name"] for a in agents] == ["shared-id"]
+    assert agents[0]["shown_name"] == "shared-id"

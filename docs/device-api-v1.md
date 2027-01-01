@@ -367,8 +367,9 @@ order are left out; deployed agents never are. The avatar route answers for the
 outside agents' names too, for their owner only.
 
 The bus is read at most every 10 seconds. While it cannot be read the last
-known times are used; after a controller restart with the bus down, no outside
-agent is listed until it answers.
+known times are used; after a controller restart with the bus down, unarranged
+outside agents are not listed until it answers, while outside agents the owner
+has named, grouped or ordered are still listed with `status: "offline"`.
 
 ### Owner view fields and order
 

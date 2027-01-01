@@ -242,7 +242,7 @@ async def _events_stream(request: Request, device: dict):
     except ValueError:
         last_event_id = 0
 
-    base_agents = await device_agents(request, owner_id)
+    base_agents = await device_agents(request, owner_id, with_view=True)
     transformed = [
         await _transform_agent(a, agent_messages)
         for a in base_agents
@@ -324,7 +324,7 @@ async def _events_stream(request: Request, device: dict):
         if now - last_poll >= _POLL_INTERVAL_S:
             last_poll = now
 
-            base_agents = await device_agents(request, owner_id)
+            base_agents = await device_agents(request, owner_id, with_view=True)
             transformed = [
                 await _transform_agent(a, agent_messages)
                 for a in base_agents
@@ -431,7 +431,7 @@ async def device_state(request: Request, _device: dict = Depends(device_scope(AG
     except AttributeError:
         owner_id = None
 
-    base_agents = await device_agents(request, owner_id)
+    base_agents = await device_agents(request, owner_id, with_view=True)
 
     agent_messages = getattr(request.app.state, "agent_messages", None)
 

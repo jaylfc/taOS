@@ -21,7 +21,7 @@ async def load_owner_view(state, owner_id: str | None) -> dict | None:
         agent_labels = await store.all_agent_labels(owner_id)
         if not rows and not groups and not labels and not agent_labels:
             return None
-    except (sqlite3.Error, RuntimeError, AttributeError):
+    except (sqlite3.Error, RuntimeError):
         logger.warning("device agents: agent_view cannot be read", exc_info=True)
         return None
     rows_by_id = {r["agent_id"]: r for r in rows}
@@ -63,16 +63,13 @@ def _candidate_ids(agent: dict, config_id_map: dict[str, str] | None) -> list[st
         cid = str(raw or "").strip()
         if cid and cid not in cids:
             cids.append(cid)
-    if not agent.get("outside"):
+    if cids:
+        return cids
+    if not agent.get("outside") and config_id_map:
         name = str(agent.get("name") or "").strip()
-        if config_id_map:
-            mapped = config_id_map.get(name)
-            if mapped and mapped not in cids:
-                cids.append(mapped)
-        if name:
-            fallback = f"config:{name}"
-            if fallback not in cids:
-                cids.append(fallback)
+        mapped = config_id_map.get(name)
+        if mapped:
+            cids.append(mapped)
     return cids
 
 
