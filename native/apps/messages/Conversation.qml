@@ -17,6 +17,7 @@ Item {
 
     property int newCount: 0
     readonly property bool atBottom: view.originY + view.contentHeight - view.contentY - view.height < 60
+    function openSearch() { root.engine.openSearch(); searchBar.focusField() }
 
     Rectangle { anchors.fill: parent; color: Look.ground }
 
@@ -99,7 +100,27 @@ Item {
                     accessibleName: qsTr("live updates paused")
                     objectName: "pausedChip"
                 }
+                RoundButton {
+                    id: searchChatBtn
+                    objectName: "searchChatBtn"
+                    glyph: "search"
+                    size: root.narrow || header.phone ? Look.minHit : 36
+                    accessibleName: qsTr("Search in conversation")
+                    visible: root.engine.selectedId !== ""
+                    onClicked: {
+                        if (root.engine.searchOpen)
+                            root.engine.closeSearch()
+                        else
+                            root.openSearch()
+                    }
+                }
             }
+        }
+
+        SearchBar {
+            id: searchBar
+            engine: root.engine
+            Layout.fillWidth: true
         }
 
         // ---- transcript -----------------------------------------------------------------------
@@ -127,6 +148,7 @@ Item {
                 delegate: MessageRow {
                     engine: root.engine
                     hiddenForAction: actionSheet.open && actionSheet.phone && actionSheet.messageId === model.msgId
+                    highlighted: root.engine.highlightedMessageId === model.msgId
                     onActionsRequested: (m, b, a, lx, ly) => actionSheet.openFor(m, b, a, lx, ly)
                 }
                 property real heightBefore: 0
@@ -176,6 +198,7 @@ Item {
                     target: root.engine
                     function onConversationLoaded() {
                         if (!view.follow) return
+                        if (root.engine.hasPendingJump || root.engine.highlightedMessageId !== "") return
                         root.newCount = 0
                         view.stick = true
                         settling.restart()
@@ -185,7 +208,18 @@ Item {
                         if (own || root.atBottom) snap.restart()
                         else root.newCount += 1
                     }
-                    function onOlderLoaded(count) { Qt.callLater(() => { view.contentY += view.contentHeight - view.heightBefore }) }
+                    function onOlderLoaded(count) {
+                        if (root.engine.hasPendingJump) return
+                        Qt.callLater(() => { view.contentY += view.contentHeight - view.heightBefore })
+                    }
+                    function onJumpRequested(row) {
+                        snap.stop()
+                        settling.stop()
+                        view.stick = false
+                        view.follow = false
+                        view.positionViewAtIndex(row, ListView.Center)
+                        Qt.callLater(() => view.positionViewAtIndex(row, ListView.Center))
+                    }
                 }
                 Timer { id: snap; interval: 30; onTriggered: { view.toEnd(); view.toEnd(); settling.restart() } }
             }

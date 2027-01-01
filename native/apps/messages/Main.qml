@@ -42,6 +42,7 @@ TaosWindow {
     }
 
     Shortcut { sequences: ["Ctrl+K"]; onActivated: switcher.show() }
+    Shortcut { sequences: [StandardKey.Find]; onActivated: if (chat.selectedId !== "") conv.openSearch() }
     Shortcut { sequences: ["Alt+Up"]; onActivated: win.step(-1) }
     Shortcut { sequences: ["Alt+Down"]; onActivated: win.step(1) }
     Shortcut { sequences: ["Ctrl+L"]; onActivated: conv.composer.focusInput() }

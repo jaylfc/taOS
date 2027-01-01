@@ -63,6 +63,13 @@ class ChatEngine : public QObject
     Q_PROPERTY(QString editingId READ editingId NOTIFY editingChanged)
     Q_PROPERTY(QString editingOriginal READ editingOriginal NOTIFY editingChanged)
     Q_PROPERTY(QString messageActionError READ messageActionError NOTIFY messageActionErrorChanged)
+    Q_PROPERTY(bool searchOpen READ searchOpen WRITE setSearchOpen NOTIFY searchChanged)
+    Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY searchChanged)
+    Q_PROPERTY(bool searchLoading READ searchLoading NOTIFY searchChanged)
+    Q_PROPERTY(QString searchError READ searchError NOTIFY searchChanged)
+    Q_PROPERTY(QVariantList searchResults READ searchResults NOTIFY searchChanged)
+    Q_PROPERTY(QString highlightedMessageId READ highlightedMessageId NOTIFY highlightedMessageChanged)
+    Q_PROPERTY(bool hasPendingJump READ hasPendingJump NOTIFY highlightedMessageChanged)
 public:
     explicit ChatEngine(QObject *parent = nullptr);
     ~ChatEngine() override;
@@ -121,6 +128,15 @@ public:
     QString editingId() const { return m_editingId; }
     QString editingOriginal() const { return m_editingOriginal; }
     QString messageActionError() const { return m_messageActionError; }
+    bool searchOpen() const { return m_searchOpen; }
+    void setSearchOpen(bool open);
+    QString searchQuery() const { return m_searchQuery; }
+    void setSearchQuery(const QString &query);
+    bool searchLoading() const { return m_searchLoading; }
+    QString searchError() const { return m_searchError; }
+    QVariantList searchResults() const { return m_searchResults; }
+    QString highlightedMessageId() const { return m_highlightedMessageId; }
+    bool hasPendingJump() const { return !m_pendingJumpId.isEmpty(); }
     static bool isSafeAttachmentUrl(const QString &apiUrl);
     static bool isSafeDirectOpen(const QString &localFilePath, const QString &filename);
     void setDownloadsDirForTest(const QString &dir) { m_downloadsDirOverride = dir; }
@@ -183,6 +199,12 @@ public:
     Q_INVOKABLE void togglePin(const QString &messageId);
     Q_INVOKABLE void markUnreadFrom(const QString &messageId);
     Q_INVOKABLE void clearMessageActionError();
+    /// In-conversation search and jump-to-message (messagesearch.cpp).
+    Q_INVOKABLE void openSearch();
+    Q_INVOKABLE void closeSearch();
+    Q_INVOKABLE void runSearch(const QString &query);
+    Q_INVOKABLE void jumpToMessage(const QString &messageId);
+    Q_INVOKABLE void clearHighlight();
 
 Q_SIGNALS:
     void runningChanged();
@@ -217,6 +239,9 @@ Q_SIGNALS:
     void editingChanged();
     void messageActionErrorChanged();
     void messageActionFinished(const QString &id, bool ok, const QString &words);
+    void searchChanged();
+    void highlightedMessageChanged();
+    void jumpRequested(int row);
 
 private:
     Taos::Client *client() const;
@@ -243,6 +268,8 @@ private:
     void setAttachmentNotice(const QString &msg);
     void setMessageActionError(const QString &msg);
     void fetchPins(const QString &channelId);
+    void resetSearchState(bool keepPendingJump = false);
+    void resolvePendingJump();
     void sendLocal(const QString &localId, const QString &text, const QJsonArray &attachments = {}, const QString &threadId = {});
     void markGap(); // the socket dropped: what arrives from now on may have a hole before it
     void resync();  // the socket is up (again): ask for what it did not deliver
@@ -337,6 +364,16 @@ private:
     QString m_editingId;
     QString m_editingOriginal;
     QString m_messageActionError;
+    bool m_searchOpen = false;
+    QString m_searchQuery;
+    bool m_searchLoading = false;
+    QString m_searchError;
+    QVariantList m_searchResults;
+    int m_searchSeq = 0;
+    QString m_highlightedMessageId;
+    QString m_pendingJumpId;
+    int m_pendingJumpPages = 0;
+    QTimer m_highlightTimer;
     friend class TstMessages;
 };
 

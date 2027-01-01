@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 find_package(Qt6 6.8 REQUIRED COMPONENTS Qml Quick QuickControls2 Gui)
 
-set(MESSAGES_QML Main.qml ChannelList.qml ChatRowMenu.qml AgentInfoSheet.qml Conversation.qml MessageRow.qml MessageParts.qml MessageActionSheet.qml Composer.qml Switcher.qml MIcon.qml MEmpty.qml)
+set(MESSAGES_QML Main.qml ChannelList.qml ChatRowMenu.qml AgentInfoSheet.qml Conversation.qml MessageRow.qml MessageParts.qml MessageActionSheet.qml SearchBar.qml Composer.qml Switcher.qml MIcon.qml MEmpty.qml)
 set(MESSAGES_CPP chatlogic.cpp chatlogic.h chatmodels.cpp chatmodels.h chatengine.cpp chatengine.h
-    chatactions.cpp messageactions.cpp chathistory.cpp chatpeople.cpp messagemerge.cpp)
+    chatactions.cpp messageactions.cpp messagesearch.cpp chathistory.cpp chatpeople.cpp messagemerge.cpp)
 
 # The engine and its models, linked into the app and into the tests.
 add_library(taos_messages_engine OBJECT ${MESSAGES_CPP})
@@ -17,7 +17,7 @@ taos_add_native_app(
   COMMENT "Chat with your agents and channels"
   CATEGORIES Network InstantMessaging
   QML_MAIN Main.qml
-  QML_FILES ChannelList.qml ChatRowMenu.qml AgentInfoSheet.qml Conversation.qml MessageRow.qml MessageParts.qml MessageActionSheet.qml Composer.qml Switcher.qml MIcon.qml MEmpty.qml
+  QML_FILES ChannelList.qml ChatRowMenu.qml AgentInfoSheet.qml Conversation.qml MessageRow.qml MessageParts.qml MessageActionSheet.qml SearchBar.qml Composer.qml Switcher.qml MIcon.qml MEmpty.qml
   LIBS Qt6::Quick Qt6::QuickControls2)
 taos_apps_use_common(taos-messages)
 target_link_libraries(taos-messages PRIVATE taos_messages_engine)
@@ -159,3 +159,15 @@ add_test(NAME apps_tst_message_actions COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTI
          XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/cfg_message_actions
          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_message_actions>)
 set_tests_properties(apps_tst_message_actions PROPERTIES TIMEOUT 300)
+
+# Message search (S3): in-conversation search, jump-to-message, --message deep link.
+add_executable(tst_message_search tests/tst_message_search.cpp)
+target_link_libraries(tst_message_search PRIVATE taos_messages_engine taosqt Qt6::Test Qt6::Quick Qt6::QuickControls2 Qt6::Qml)
+target_include_directories(tst_message_search PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../tests)
+target_compile_definitions(tst_message_search PRIVATE FAKE_APPS_PY="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_chat_controller.py")
+taos_apps_use_common(tst_message_search)
+qt_add_resources(tst_message_search "tst_message_search_qml" PREFIX "/my.taos.messages" BASE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${_abs})
+add_test(NAME apps_tst_message_search COMMAND ${CMAKE_COMMAND} -E env XDG_RUNTIME_DIR=${CMAKE_CURRENT_BINARY_DIR}/rt_message_search
+         XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/cfg_message_search
+         QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software $<TARGET_FILE:tst_message_search>)
+set_tests_properties(apps_tst_message_search PROPERTIES TIMEOUT 300)

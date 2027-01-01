@@ -49,6 +49,9 @@ ChatEngine::ChatEngine(QObject *parent) : QObject(parent)
             fetchArchivedChannels();
         }
     });
+    m_highlightTimer.setSingleShot(true);
+    m_highlightTimer.setInterval(3500);
+    connect(&m_highlightTimer, &QTimer::timeout, this, &ChatEngine::clearHighlight);
     connect(this, &ChatEngine::selectedChanged, this, &ChatEngine::selectedInfoChanged);
 }
 
@@ -512,6 +515,9 @@ void ChatEngine::openFailed(const QString &why)
 
 void ChatEngine::applyArguments(const QStringList &args)
 {
+    QString targetMsg;
+    QString targetChannel;
+    QString targetAgent;
     for (int i = 0; i < args.size(); ++i) {
         const QString &a = args[i];
         auto val = [&](const QString &flag) -> QString {
@@ -521,14 +527,27 @@ void ChatEngine::applyArguments(const QStringList &args)
                 return a.mid(flag.size() + 1);
             return QString();
         };
-        if (const QString c = val(u"--channel"_s); !c.isEmpty()) {
-            if (m_channelsLoaded)
-                openChannel(c);
-            else
-                m_pendingChannel = c;
-        } else if (const QString n = val(u"--agent"_s); !n.isEmpty()) {
-            openAgent(n);
-        }
+        if (const QString c = val(u"--channel"_s); !c.isEmpty())
+            targetChannel = c;
+        else if (const QString n = val(u"--agent"_s); !n.isEmpty())
+            targetAgent = n;
+        else if (const QString m = val(u"--message"_s); !m.isEmpty())
+            targetMsg = m;
+    }
+    if (!targetMsg.isEmpty()) {
+        m_pendingJumpId = targetMsg;
+        m_pendingJumpPages = 0;
+        Q_EMIT highlightedMessageChanged();
+    }
+    if (!targetChannel.isEmpty()) {
+        if (m_channelsLoaded)
+            openChannel(targetChannel);
+        else
+            m_pendingChannel = targetChannel;
+    } else if (!targetAgent.isEmpty()) {
+        openAgent(targetAgent);
+    } else if (!targetMsg.isEmpty() && m_pageShown) {
+        resolvePendingJump();
     }
 }
 
@@ -538,6 +557,8 @@ void ChatEngine::openChannel(const QString &id)
         return;
     if (id == m_selected && m_messageModel.count() > 0) {
         Q_EMIT selectedBumped();
+        if (!m_pendingJumpId.isEmpty())
+            resolvePendingJump();
         return;
     }
     if (!m_selected.isEmpty())
@@ -551,6 +572,7 @@ void ChatEngine::openChannel(const QString &id)
     cancelReply();
     cancelEdit();
     setMessageActionError(QString());
+    resetSearchState(/*keepPendingJump=*/!m_pendingJumpId.isEmpty());
     m_messageModel.clear();
     m_typing.clear();
     m_hasOlder = false;

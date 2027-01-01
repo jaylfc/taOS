@@ -99,6 +99,7 @@ void ChatEngine::fetchMessages()
                 m_hasOlder = arr.size() >= 50;
             Q_EMIT messagesStateChanged();
             Q_EMIT conversationLoaded();
+            resolvePendingJump();
             markRead();
         });
 }
@@ -216,6 +217,7 @@ void ChatEngine::loadOlder()
                 Q_EMIT olderLoaded(m_messageModel.count() - had);
             }
             Q_EMIT messagesStateChanged();
+            resolvePendingJump();
         });
 }
 
