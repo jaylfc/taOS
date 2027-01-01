@@ -4,22 +4,52 @@ tinyagentos/routes/routines.py and tinyagentos/projects/routines_store.py.
 
 Routes handled:
 - GET /api/projects/{pid}/routines -> {"items": [...]}
-- PATCH /api/projects/{pid}/routines/{rid} (enabled) -> updated routine
+- POST /api/projects/{pid}/routines -> the new routine
+- PATCH /api/projects/{pid}/routines/{rid} (changed fields only) -> the routine
 - POST /api/projects/{pid}/routines/{rid}/trigger -> {"ok": true, "task": {...}}
 - DELETE /api/projects/{pid}/routines/{rid} -> {"ok": true}
+
+The trigger kind of an existing routine cannot be changed: the route ignores it.
 
 Control (POST /__fake/projects): {"routines": {"fail_next": {...}, "delay_ms": n}}
 GET /__fake/projects -> adds {"routine_reqs": [...]}
 """
 import json
+import secrets
 import threading
 import time
-from urllib.parse import urlparse, parse_qs
 
 lk = threading.RLock()
 R = {}
 
 VALID_TRIGGER_KINDS = {"cron", "webhook", "api"}
+
+# Five cron fields: minute, hour, day-of-month, month, day-of-week.
+_CRON_RANGES = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 6))
+
+
+def valid_cron(expr):
+    """True for a simple five-field expression where every field is `*`, a number in
+    range, or `*/n`. Everything else is a bad pattern the controller refuses."""
+    f = (expr or "").split()
+    if len(f) != 5:
+        return False
+    for field, (lo, hi) in zip(f, _CRON_RANGES):
+        if field == u"*":
+            continue
+        if field.startswith(u"*/"):
+            n = field[2:]
+            if not n.isdigit():
+                return False
+            n = int(n)
+        else:
+            if not field.isdigit():
+                return False
+            n = int(field)
+        if not lo <= n <= hi:
+            return False
+    return True
+
 
 def seed():
     with lk:
@@ -104,10 +134,7 @@ def _parse_project_and_rest(path):
 
 def _get_fixture_admin(h):
     """Extract is_admin from the auth cookie/session."""
-    # The test signs in as usr_1 (alex) which is an admin in the fixture
-    # We check the Authorization header or cookie - but the fake controller
-    # sets is_admin based on the fixture. For simplicity, return True since
-    # the test user is admin.
+    # The test signs in as usr_1 (alex) which is an admin in the fixture.
     return True
 
 
@@ -135,7 +162,7 @@ def handle(h, verb, path, query, body):
     pid, rest = _parse_project_and_rest(path)
     if pid is None or not rest or rest[0] != "routines" or query:
         return False
-    owned = (len(rest) == 1 and verb == "GET") \
+    owned = (len(rest) == 1 and verb in ("GET", "POST")) \
         or (len(rest) == 2 and verb in ("PATCH", "DELETE")) \
         or (len(rest) == 3 and rest[2] == "trigger" and verb == "POST")
     if not owned:
@@ -158,9 +185,14 @@ def handle(h, verb, path, query, body):
         time.sleep(delay / 1000.0)
 
     if len(rest) == 1:
-        with lk:
-            rows = [dict(r) for r in R["routines"].get(pid, [])]
-        return answer(h, {"items": rows})
+        # GET /api/projects/{pid}/routines -> list
+        # POST /api/projects/{pid}/routines -> create
+        if verb == "GET":
+            with lk:
+                rows = [dict(r) for r in R["routines"].get(pid, [])]
+            return answer(h, {"items": rows})
+        if verb == "POST":
+            return create_routine(h, pid, body or {})
 
     with lk:
         routine = next((r for r in R["routines"].get(pid, []) if r["id"] == rest[1]), None)
@@ -171,13 +203,7 @@ def handle(h, verb, path, query, body):
         fail = failed(path)
         if fail:
             return answer(h, {"error": fail.get("error", "injected failure")}, fail.get("status", 500))
-        with lk:
-            if "enabled" in body:
-                routine["enabled"] = bool(body["enabled"])
-                routine["updated_at"] = time.time()
-                if not (routine["trigger_kind"] == "cron" and routine["enabled"]):
-                    routine["next_fire"] = None
-        return answer(h, dict(routine))
+        return update_routine(h, routine, body or {})
 
     if len(rest) == 2 and verb == "DELETE":
         fail = failed(path)
@@ -207,3 +233,58 @@ def handle(h, verb, path, query, body):
         routine["last_fired"] = now
         routine["updated_at"] = now
     return answer(h, dict(ok=True, task=task))
+
+
+def create_routine(h, pid, body):
+    title = body.get("title", "")
+    body_template = body.get("body_template", "")
+    assignee_id = body.get("assignee_id", None)
+    trigger_kind = body.get("trigger_kind", "cron")
+    cron_expr = body.get("cron_expr", None)
+    enabled = body.get("enabled", True)
+
+    if trigger_kind not in ("cron", "webhook", "api"):
+        return answer(h, {"kind": "bad_request", "message": "invalid trigger kind"}, 400)
+    if trigger_kind == "cron":
+        if not cron_expr:
+            return answer(h, {"kind": "bad_request", "message": "cron expression is required for a schedule"}, 400)
+        if not valid_cron(cron_expr):
+            return answer(h, {"kind": "bad_request", "message": "invalid cron expression"}, 400)
+
+    now = time.time()
+    webhook_token = secrets.token_urlsafe(32) if trigger_kind == "webhook" else None
+    with lk:
+        R["seq"] += 1
+        rid = "rtn-%06x" % R["seq"]
+        new_routine = dict(id=rid, project_id=pid, title=title,
+                           body_template=body_template, assignee_id=assignee_id,
+                           trigger_kind=trigger_kind, cron_expr=cron_expr,
+                           webhook_token=webhook_token, enabled=int(enabled),
+                           last_fired=None, next_fire=None,
+                           created_by="usr_1", created_at=now, updated_at=now)
+        R["routines"].setdefault(pid, []).append(new_routine)
+    return answer(h, new_routine)
+
+
+def update_routine(h, routine, body):
+    if "trigger_kind" in body and body["trigger_kind"] != routine["trigger_kind"]:
+        return answer(h, {"kind": "bad_request",
+                          "message": "the trigger kind cannot be changed once a routine is created"}, 400)
+    with lk:
+        if "title" in body:
+            routine["title"] = body["title"]
+        if "body_template" in body:
+            routine["body_template"] = body["body_template"]
+        if "assignee_id" in body:
+            routine["assignee_id"] = body["assignee_id"]
+        if "cron_expr" in body:
+            if routine["trigger_kind"] == "cron" and body["cron_expr"] is not None:
+                if not valid_cron(body["cron_expr"]):
+                    return answer(h, {"kind": "bad_request", "message": "invalid cron expression"}, 400)
+            routine["cron_expr"] = body["cron_expr"]
+        if "enabled" in body:
+            routine["enabled"] = bool(body["enabled"])
+            if not (routine["trigger_kind"] == "cron" and routine["enabled"]):
+                routine["next_fire"] = None
+        routine["updated_at"] = time.time()
+    return answer(h, dict(routine))

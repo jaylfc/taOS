@@ -36,6 +36,8 @@ class RoutinesEngine : public QObject
     Q_PROPERTY(QVariantMap lastRunTask READ lastRunTask NOTIFY lastRunTaskChanged)
     /// The controller's base URL (for building webhook links).
     Q_PROPERTY(QString baseUrl READ baseUrl NOTIFY baseUrlChanged)
+    /// The controller's own words for the last create refusal, shown beside the cron field.
+    Q_PROPERTY(QString createError READ createError NOTIFY createErrorChanged)
 public:
     explicit RoutinesEngine(QObject *parent = nullptr);
     static void registerTypes();
@@ -49,6 +51,7 @@ public:
     bool canManage() const { return m_canManage; }
     QVariantList routines() const { return m_routines; }
     QVariantMap assigneeNames() const { return m_assigneeNames; }
+    QString createError() const { return m_createError; }
     bool assigneeNamesReady() const { return m_assigneeNamesReady; }
     bool triggering() const { return m_triggering; }
     QString triggeringId() const { return m_triggeringId; }
@@ -65,6 +68,14 @@ public:
     Q_INVOKABLE void deleteRoutine(const QString &routineId);
     Q_INVOKABLE void clearActionError();
     Q_INVOKABLE void clearLastRun();
+    /// Create a routine: POST, then add it to the list. A refused create reports createError.
+    Q_INVOKABLE void createRoutine(const QString &title, const QString &bodyTemplate,
+                                   const QString &assigneeId, const QString &triggerKind,
+                                   const QString &cronExpr);
+    /// Edit a routine: PATCH with only the changed, non-empty fields. The trigger kind is locked.
+    Q_INVOKABLE void updateRoutine(const QString &routineId, const QVariantMap &changes);
+    /// Clear the create refusal shown beside the cron field (the person re-typed it).
+    Q_INVOKABLE void clearCreateError();
 
 Q_SIGNALS:
     void projectIdChanged();
@@ -73,6 +84,11 @@ Q_SIGNALS:
     void assigneeNamesChanged();
     void triggeringChanged();
     void actionErrorChanged();
+    void createErrorChanged();
+    /// A create was accepted: the routine (as the controller returned it).
+    void routineCreated(const QVariantMap &routine);
+    /// An edit was accepted: {id, ...changed fields}.
+    void routineUpdated(const QVariantMap &routine);
     void lastRunTaskChanged();
     void baseUrlChanged();
 
@@ -80,6 +96,7 @@ private:
     Taos::Client *client() const;
     void setState(const QString &s, const QString &err = {});
     void setActionError(const QString &e);
+    void setCreateError(const QString &e);
     void fetchRoutines(int gen, const std::function<void()> &landed = {});
     QVariantList buildRows(const QJsonArray &rows) const;
     void applyRoutines(const QJsonArray &rows, int gen);
@@ -98,6 +115,7 @@ private:
     bool m_triggering = false;
     QString m_triggeringId;
     QString m_actionError;
+    QString m_createError;    ///< the controller's own words for the last create refusal
     QVariantMap m_lastRunTask;
     QString m_baseUrl;
     int m_gen = 0;   ///< bumped on every refresh and project switch: older replies are dropped

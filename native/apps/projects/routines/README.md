@@ -26,6 +26,23 @@ assignee agent.
 - **Delete**: two-step: first click shows "Cancel / Delete", second confirms; webhook
   routines warn that the address stops working
 
+## Creating and editing routines
+
+New routines are created from the "New routine" button on the tab. The form asks for:
+
+- **Title**: the routine's name (required)
+- **Instructions**: what the task should do (optional)
+- **Who**: nobody, or one of the project's members by name
+- **What starts it**: a cron schedule, a webhook, or by hand (API)
+
+For schedules the form offers presets (Every hour, Every day at 3, Every 15 minutes,
+Every week on a day at a time) and a Custom field with the five cron fields. The words below the field
+follow as you type and say UTC. A bad pattern is refused with the controller's own message beside the field;
+nothing typed is lost.
+
+Editing opens the same form pre-filled with the routine. Only changed, non-empty fields are sent (PATCH).
+The trigger kind is locked once a routine is created: the form says so instead of pretending it can change.
+
 ## Webhook routines
 
 When `trigger_kind` is `webhook`, the row shows a **Copy address** field with the full webhook
@@ -34,12 +51,15 @@ opaque secret. It is held in the routine data but never written to logs or expos
 names until the person presses Show or copies it. The hidden address is always 12 dots, and a Show / Hide button
 reveals it.
 
+After a webhook routine is made, its address is shown on the row with Copy.
+
 ## Routes
 
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/projects/{id}/routines` | List routines for the project |
-| PATCH | `/api/projects/{id}/routines/{rid}` | Update a routine (enabled flag) |
+| POST | `/api/projects/{id}/routines` | Create a new routine |
+| PATCH | `/api/projects/{id}/routines/{rid}` | Update a routine (changed fields only) |
 | POST | `/api/projects/{id}/routines/{rid}/trigger` | Run a routine now |
 | DELETE | `/api/projects/{id}/routines/{rid}` | Delete a routine |
 | POST | `/api/webhooks/routines/{token}` | Inbound webhook trigger (no session auth) |
@@ -54,6 +74,8 @@ distinguishing the reason.
 | Web feature | Native state | Note |
 |-------------|--------------|------|
 | List routines | ✅ | Skeleton while loading, empty state when none |
+| Create routine | ✅ | Title, instructions, who, schedule/webhook/API |
+| Edit routine | ✅ | PATCH with changed fields only; trigger kind locked |
 | Toggle enabled | ✅ | Switch rolls back on refusal |
 | Run now | ✅ | Busy state, no double-fire |
 | Delete with confirm | ✅ | Two-step, webhook warns address stops |
@@ -81,15 +103,23 @@ distinguishing the reason.
 - Touch targets at least 44 px
 - No sideways page scroll
 - Delete confirm and webhook URL fit in the column
+- The form opens as a bottom sheet
 
 ## Known limits
 
-- Creating new routines is not supported in the native app (web only)
-- Editing routine title, body, assignee, or cron expression is not supported (web only)
-- The `api` trigger kind shows no schedule and no last/next run
-- Next run comes from the controller's `next_fire`; the app never computes it
-- Agent tokens (webhook) are not accepted by the project-scoped routes; the webhook endpoint
-  uses a separate token in the URL and is not gated by session scopes
+- Editing title, body, assignee, or cron expression is done via the PATCH endpoint directly if needed;
+  the native UI supports all of these.
+- The `api` trigger kind (manual only) has no schedule and no webhook token.
+- Next run times shown in the UI are the controller's `next_fire`, written in the
+  person's own local time; the app does not compute them. A routine with no next run
+  reads "Not planned".
+- The project-scoped routes (`/api/projects/{id}/routines*`) **require a session cookie** and
+  the `require_owner_or_admin` gate. An agent token (Bearer) is **not accepted**: these routes
+  only work with the browser's cookie session. An agent cannot use its personal access token to
+  list or manage routines here.
+- The webhook route (`/api/webhooks/routines/{token}`) **does not accept session cookies or
+  agent tokens**. It only accepts the opaque token in the URL path. An agent that wants to fire
+  a routine via webhook must have the webhook URL (which contains the token).
 
 ## Engine
 
@@ -100,6 +130,11 @@ Logic is in `src/routinesengine.cpp` (C++ `RoutinesEngine`), QML only presents.
 
 `tests/tst_projects_routines.cpp` runs against `tests/fake_routines.py` (mirrors the controller
 routes). Test cases:
+- `each_preset_sends_its_pattern`
+- `a_bad_pattern_keeps_the_form`
+- `edit_sends_only_changes`
+- `the_start_kind_is_locked_in_edit`
+- `the_phone_uses_a_sheet`
 - `presets_read_as_words_and_others_as_custom`
 - `a_refused_switch_rolls_back`
 - `run_now_sends_once`
