@@ -28,7 +28,9 @@ Item {
         "smile": "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M8 14s1.5 2 4 2 4-2 4-2 M9 9h.01 M15 9h.01",
         "more": "M5 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2 M12 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2 M19 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2",
         "trash": "M3 6h18 M8 6V4h8v2 M6 6l1 14h10l1-14",
-        "unread": "M4 6h16v12H4z M4 7l8 6 8-6"
+        "unread": "M4 6h16v12H4z M4 7l8 6 8-6",
+        "chevron-up": "M18 15l-6-6-6 6",
+        "chevron-down": "M6 9l6 6 6-6"
     })
     Shape {
         // centred like Glyph: a button's contentItem stretches this item
