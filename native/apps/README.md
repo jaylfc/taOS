@@ -54,3 +54,7 @@ In `common/`: `FormSheet` (a sheet that asks for something), `CardGroup` and `Ca
 ## Weather
 
 The native Weather app (`weather`, `taos-weather`) follows the same steps as the other apps above; see `../README.md` for its entry.
+
+## Messages
+
+The native Messages app (`messages`, `taos-messages`) provides message actions via a dimmed long-press action sheet with message preview on phone and a compact non-dimming menu (right-click or hover buttons) on desktop. Actions cover five quick reactions (no full emoji picker yet), reply, copy, edit, pin, mark unread from here, and delete (kept in place as "Message deleted").
