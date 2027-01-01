@@ -10,7 +10,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function pageResp(ids: string[], nextCursor: string | null = null) {
+function pageResp(ids: string[], nextCursor: string | null = null, baseTs = 1700001000) {
   return {
     ok: true,
     json: async () => ({
@@ -21,7 +21,7 @@ function pageResp(ids: string[], nextCursor: string | null = null) {
         summary: id,
         outcome: "answered",
         granted: "ok",
-        decided_at: 1700001000 - i * 10,
+        decided_at: baseTs - i * 10,
       })),
       next_cursor: nextCursor,
       has_more: nextCursor !== null,
@@ -61,11 +61,9 @@ describe("useEarlierArchive out-of-order and race guarantees", () => {
     act(() => {
       loadPromise = result.current.loadArchive();
     });
-    // User types "cat" before initial load resolves
     rerender({ q: "cat" });
     await waitFor(() => expect(result.current.rows?.map((r) => r.id)).toEqual(["cat-1"]));
 
-    // Initial load now fails -> must be ignored and NEVER trigger legacy fallback
     await act(async () => {
       first.resolve({ ok: false, status: 500, json: async () => ({}) } as Response);
       await loadPromise;
@@ -100,20 +98,133 @@ describe("useEarlierArchive out-of-order and race guarantees", () => {
     act(() => {
       morePromise = result.current.loadMore();
     });
-    // New search clears cursor at once and invalidates in-flight loadMore
     rerender({ q: "fresh" });
     expect(result.current.cursor).toBeNull();
 
     await waitFor(() => expect(result.current.rows?.map((r) => r.id)).toEqual(["fresh-1"]));
     expect(result.current.cursor).toBe("cf2");
 
-    // Old page2 arrives late -> dropped
     await act(async () => {
       page2.resolve(pageResp(["stale-p2"]));
       await morePromise;
     });
     expect(result.current.rows?.map((r) => r.id)).toEqual(["fresh-1"]);
     expect(result.current.cursor).toBe("cf2");
+  });
+
+  it("re-queries Archive after clearing search on Pending tab and after switching tab within 180ms", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/decisions/earlier?limit=50&status=decided&q=x") return Promise.resolve(pageResp(["x-1"]));
+        if (url === "/api/decisions/earlier?limit=50&status=decided&q=y") return Promise.resolve(pageResp(["y-1"]));
+        return Promise.resolve(pageResp(["all-1"]));
+      }),
+    );
+
+    const { result, rerender } = renderHook(
+      ({ tab, q }) => useEarlierArchive(tab, q),
+      { initialProps: { tab: "answered", q: "" } },
+    );
+    await act(async () => {
+      await result.current.loadArchive();
+    });
+    expect(result.current.rows?.map((r) => r.id)).toEqual(["all-1"]);
+
+    // Search "x" in Archive -> switch to Pending -> clear box -> return to Archive: must reload ""
+    rerender({ tab: "answered", q: "x" });
+    await waitFor(() => expect(result.current.rows?.map((r) => r.id)).toEqual(["x-1"]));
+    rerender({ tab: "pending", q: "x" });
+    rerender({ tab: "pending", q: "" });
+    rerender({ tab: "answered", q: "" });
+    await waitFor(() => expect(result.current.rows?.map((r) => r.id)).toEqual(["all-1"]));
+
+    // Type "y" -> switch to Pending within 180ms (cancels timer) -> return to Archive: must run "y"
+    rerender({ tab: "answered", q: "y" });
+    rerender({ tab: "pending", q: "y" });
+    rerender({ tab: "answered", q: "y" });
+    await waitFor(() => expect(result.current.rows?.map((r) => r.id)).toEqual(["y-1"]));
+  });
+
+  it("allows silent refresh and loadMore to both complete regardless of arrival order", async () => {
+    const p2A = deferred<Response>();
+    const silentA = deferred<Response>();
+    let page1Calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/decisions/earlier?limit=50&status=decided") {
+          page1Calls += 1;
+          if (page1Calls === 1) return Promise.resolve(pageResp(["p1"], "c2", 1700001000));
+          return silentA.promise;
+        }
+        if (url === "/api/decisions/earlier?limit=50&status=decided&cursor=c2") return p2A.promise;
+        return Promise.resolve(pageResp([]));
+      }),
+    );
+
+    const { result } = renderHook(() => useEarlierArchive("answered", ""));
+    await act(async () => {
+      await result.current.loadArchive();
+    });
+
+    // Order A: silent refresh lands first, then loadMore lands -> BOTH rows present
+    let moreP!: Promise<void>;
+    let silentP!: Promise<boolean>;
+    act(() => {
+      moreP = result.current.loadMore();
+      silentP = result.current.loadArchive({ silent: true });
+    });
+    await act(async () => {
+      silentA.resolve(pageResp(["new-top", "p1"], "c2", 1700001010));
+      await silentP;
+    });
+    expect(result.current.rows?.map((r) => r.id)).toEqual(["new-top", "p1"]);
+    await act(async () => {
+      p2A.resolve(pageResp(["p2"], null, 1700000900));
+      await moreP;
+    });
+    expect(result.current.rows?.map((r) => r.id)).toEqual(["new-top", "p1", "p2"]);
+
+    // Order B: loadMore lands first, then silent refresh lands -> BOTH rows present
+    const p2B = deferred<Response>();
+    const silentB = deferred<Response>();
+    let bCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/decisions/earlier?limit=50&status=decided") {
+          bCalls += 1;
+          if (bCalls === 1) return Promise.resolve(pageResp(["b1"], "bc2", 1700001000));
+          return silentB.promise;
+        }
+        if (url === "/api/decisions/earlier?limit=50&status=decided&cursor=bc2") return p2B.promise;
+        return Promise.resolve(pageResp([]));
+      }),
+    );
+    const { result: resB } = renderHook(() => useEarlierArchive("answered", ""));
+    await act(async () => {
+      await resB.current.loadArchive();
+    });
+    let moreB!: Promise<void>;
+    let silB!: Promise<boolean>;
+    act(() => {
+      moreB = resB.current.loadMore();
+      silB = resB.current.loadArchive({ silent: true });
+    });
+    await act(async () => {
+      p2B.resolve(pageResp(["b2"], null, 1700000900));
+      await moreB;
+    });
+    expect(resB.current.rows?.map((r) => r.id)).toEqual(["b1", "b2"]);
+    await act(async () => {
+      silentB.resolve(pageResp(["b-new", "b1"], "bc2", 1700001010));
+      await silB;
+    });
+    expect(resB.current.rows?.map((r) => r.id)).toEqual(["b-new", "b1", "b2"]);
   });
 
   it("rejects older response arriving after newer response for same query", async () => {

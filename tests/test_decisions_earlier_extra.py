@@ -144,14 +144,21 @@ async def test_request_decided_sse_reaches_owner_without_notification_and_sweep_
 
 
 def test_scope_plain_labels_match_web_earlier_detail():
-    """Server SCOPE_PLAIN_LABELS stays in parity with web EXTRA_SCOPE_LABELS in EarlierDetail.tsx."""
+    """Server SCOPE_PLAIN_LABELS stays in parity with web presets.ts + EarlierDetail.tsx."""
     from tinyagentos.decisions_earlier import SCOPE_PLAIN_LABELS
 
     root = Path(__file__).resolve().parents[1]
+    presets = (root / "desktop/src/apps/ProjectsApp/invite/presets.ts").read_text(encoding="utf-8")
+    preset_pairs = dict(re.findall(r'value:\s*"(\w+)"\s*,\s*label:\s*"([^"]+)"', presets))
+    assert preset_pairs, "no entries parsed from SCOPE_PRESETS in presets.ts"
+
     tsx = (root / "desktop/src/apps/decisions/EarlierDetail.tsx").read_text(encoding="utf-8")
     m = re.search(r"EXTRA_SCOPE_LABELS[^=]*=\s*\{(.*?)\};", tsx, re.S)
     assert m, "EXTRA_SCOPE_LABELS not found in EarlierDetail.tsx"
-    web_pairs = dict(re.findall(r"(\w+)\s*:\s*\"([^\"]+)\"", m.group(1)))
-    assert web_pairs, "no entries parsed from EXTRA_SCOPE_LABELS"
-    for scope, label in web_pairs.items():
+    extra_pairs = dict(re.findall(r"(\w+)\s*:\s*\"([^\"]+)\"", m.group(1)))
+    assert extra_pairs, "no entries parsed from EXTRA_SCOPE_LABELS"
+
+    # Web plainScopeLabel checks presets.ts first, then EXTRA_SCOPE_LABELS.
+    combined_web = {**extra_pairs, **preset_pairs}
+    for scope, label in combined_web.items():
         assert SCOPE_PLAIN_LABELS.get(scope) == label, (scope, label, SCOPE_PLAIN_LABELS.get(scope))

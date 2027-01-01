@@ -20,14 +20,15 @@ from tinyagentos.notification_labels import with_asker_names
 _DECISION_OUTCOME_REFUSED = frozenset({"deny", "denied", "refuse", "refused", "reject", "rejected", "no"})
 
 # Shared plain-word scope labels so server ?q= search matches the exact words
-# people see in the Decisions UI (kept in parity with desktop EarlierDetail.tsx).
+# people see in the Decisions UI (kept in parity with ProjectsApp/invite/presets.ts
+# and desktop/src/apps/decisions/EarlierDetail.tsx).
 SCOPE_PLAIN_LABELS: dict[str, str] = {
     "files_read": "Read files",
-    "files_write": "Change files",
-    "canvas_read": "Read the canvas",
-    "canvas_write": "Change the canvas",
-    "project_tasks": "Work on project tasks",
-    "project_tasks_create": "Create project tasks",
+    "files_write": "Add and change files",
+    "canvas_read": "See the canvas",
+    "canvas_write": "Draw on the canvas",
+    "project_tasks": "See and work on tasks",
+    "project_tasks_create": "Add new tasks",
     "project_members_read": "See project members",
     "project_notes_read": "Read project notes",
     "project_notes_write": "Change project notes",
