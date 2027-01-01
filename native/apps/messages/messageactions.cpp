@@ -4,7 +4,6 @@
 #include "chatengine.h"
 
 #include <QDateTime>
-#include <QRegularExpression>
 #include <QUrl>
 
 using namespace Qt::StringLiterals;
@@ -20,21 +19,6 @@ QString messagePath(const QString &id)
 QString channelPath(const QString &id)
 {
     return u"/api/chat/channels/"_s + QString::fromLatin1(QUrl::toPercentEncoding(id));
-}
-
-QString plainPreview(const QString &raw)
-{
-    QString s = raw;
-    // Strip markdown links [label](url) -> label, code fences/backticks, emphasis, headings, list markers.
-    static const QRegularExpression linkRe(uR"(\[([^\]]+)\]\([^)]+\))"_s);
-    static const QRegularExpression fenceRe(uR"(```[^\n]*)"_s);
-    static const QRegularExpression linePrefixRe(uR"((^|\n)\s*(#{1,6}\s+|[-*+]\s+|\d+\.\s+|>\s*))"_s);
-    static const QRegularExpression emphasisRe(uR"(\*\*|__|~~|`)"_s);
-    s.replace(linkRe, u"\\1"_s);
-    s.replace(fenceRe, u" "_s);
-    s.replace(linePrefixRe, u" "_s);
-    s.replace(emphasisRe, QString());
-    return s.simplified();
 }
 } // namespace
 

@@ -11,7 +11,8 @@ Item {
     required property var model
     required property var engine
     required property int index
-    signal actionsRequested(var msgModel, var bubbleItem)
+    property bool hiddenForAction: false
+    signal actionsRequested(var msgModel, var bubbleItem, var anchorItem, real localX, real localY)
     width: ListView.view ? ListView.view.width : 600
     implicitHeight: col.implicitHeight
     height: implicitHeight
@@ -120,12 +121,12 @@ Item {
                     enabled: root.phone && !root.deleted && !root.model.isLocal
                     acceptedDevices: PointerDevice.TouchScreen
                     longPressThreshold: 0.5
-                    onLongPressed: root.actionsRequested(root.model, bubble)
+                    onLongPressed: root.actionsRequested(root.model, bubble, bubble, 0, 0)
                 }
                 TapHandler {
                     enabled: !root.phone && !root.deleted && !root.model.isLocal
                     acceptedButtons: Qt.RightButton
-                    onTapped: root.actionsRequested(root.model, bubble)
+                    onTapped: (ev) => root.actionsRequested(root.model, bubble, bubblePressArea, ev.position.x, ev.position.y)
                 }
             }
 
@@ -206,6 +207,7 @@ Item {
                     id: bubble
                     objectName: "bubble"
                     visible: root.showBubble || root.deleted
+                    opacity: root.hiddenForAction ? 0 : 1
                     x: root.own ? parent.width - width : 0
                     width: root.bubbleWidth
                     radius: 20
@@ -372,7 +374,9 @@ Item {
                     Row {
                         id: pinnedBadge
                         objectName: "pinnedBadge"
+                        readonly property real pinTop: root.y + rowContainer.y + rowBody.y + statusBlock.y + y
                         visible: root.model.pinned && !root.deleted
+                                 && (!root.listView || (pinTop >= root.viewTop && pinTop + implicitHeight <= root.viewBottom))
                         x: root.own ? parent.width - implicitWidth : 0
                         spacing: 4
                         MIcon { name: "pin"; size: 12; color: Look.textTertiary; anchors.verticalCenter: parent.verticalCenter }
@@ -474,7 +478,7 @@ Item {
                     width: 24; height: 24
                     focusPolicy: Qt.StrongFocus; hoverEnabled: true
                     Accessible.role: Accessible.Button; Accessible.name: qsTr("Add reaction")
-                    onClicked: root.actionsRequested(root.model, bubble)
+                    onClicked: root.actionsRequested(root.model, bubble, reactBtn, reactBtn.width / 2, reactBtn.height)
                     background: Rectangle { radius: 5; color: reactBtn.hovered ? Look.raised : "transparent"
                         border.width: reactBtn.visualFocus ? 2 : 0; border.color: Look.focusRing }
                     contentItem: MIcon { anchors.centerIn: parent; name: "smile"; size: 14; color: Look.textSecondary }
@@ -507,7 +511,7 @@ Item {
                     width: 24; height: 24
                     focusPolicy: Qt.StrongFocus; hoverEnabled: true
                     Accessible.role: Accessible.Button; Accessible.name: qsTr("More message actions")
-                    onClicked: root.actionsRequested(root.model, bubble)
+                    onClicked: root.actionsRequested(root.model, bubble, moreActionBtn, moreActionBtn.width / 2, moreActionBtn.height)
                     background: Rectangle { radius: 5; color: moreActionBtn.hovered ? Look.raised : "transparent"
                         border.width: moreActionBtn.visualFocus ? 2 : 0; border.color: Look.focusRing }
                     contentItem: MIcon { anchors.centerIn: parent; name: "more"; size: 14; color: Look.textSecondary }

@@ -3,7 +3,6 @@
 
 #include <QDateTime>
 #include <QJsonValue>
-#include <QRegularExpression>
 #include <algorithm>
 
 #include "chatlogic.h"
@@ -180,16 +179,7 @@ QVariant MessageModel::data(const QModelIndex &i, int role) const
         const Msg &pm = m_msgs[p];
         if (pm.deleted)
             return u"Message deleted"_s;
-        QString text = pm.content;
-        static const QRegularExpression linkRe(uR"(\[([^\]]+)\]\([^)]+\))"_s);
-        static const QRegularExpression fenceRe(uR"(```[^\n]*)"_s);
-        static const QRegularExpression linePrefixRe(uR"((^|\n)\s*(#{1,6}\s+|[-*+]\s+|\d+\.\s+|>\s*))"_s);
-        static const QRegularExpression emphasisRe(uR"(\*\*|__|~~|`)"_s);
-        text.replace(linkRe, u"\\1"_s);
-        text.replace(fenceRe, u" "_s);
-        text.replace(linePrefixRe, u" "_s);
-        text.replace(emphasisRe, QString());
-        return text.simplified();
+        return plainPreview(pm.content);
     }
     }
     return {};

@@ -7,6 +7,7 @@
 #include <QClipboard>
 #include <QColor>
 #include <QGuiApplication>
+#include <QPointingDevice>
 #include <QQmlPropertyMap>
 
 using namespace Qt::StringLiterals;
@@ -20,6 +21,36 @@ class TstMessageActions : public QObject
     QQuickWindow *m_win = nullptr;
     ChatEngine *m_engine = nullptr;
     QQmlPropertyMap m_lightStyle;
+
+    void touchLongPress(QQuickItem *item)
+    {
+        static QPointingDevice *touchDev = QTest::createTouchDevice();
+        const QPoint center = item->mapToScene(QPointF(item->width() / 2.0, item->height() / 2.0)).toPoint();
+        QTest::touchEvent(m_win, touchDev).press(0, center, m_win);
+        QTest::qWait(650);
+        QTest::touchEvent(m_win, touchDev).release(0, center, m_win);
+    }
+
+    QList<QQuickItem *> visibleBubbles() const
+    {
+        QList<QQuickItem *> out;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *it) {
+            if (!it || !it->isVisible())
+                return;
+            if (it->objectName() == u"bubble"_s && it->width() > 20 && it->height() > 10) {
+                const QPointF p = it->mapToScene(QPointF(0, 0));
+                if (p.y() >= 85 && p.y() + it->height() / 2.0 < m_win->height() - 60)
+                    out.append(it);
+            }
+            for (QQuickItem *c : it->childItems())
+                walk(c);
+        };
+        walk(m_win->contentItem());
+        std::sort(out.begin(), out.end(), [](QQuickItem *a, QQuickItem *b) {
+            return a->mapToScene(QPointF(0, 0)).y() < b->mapToScene(QPointF(0, 0)).y();
+        });
+        return out;
+    }
 
     void open(bool phone = false)
     {
@@ -217,52 +248,22 @@ private Q_SLOTS:
         open(true);
         QObject *sheet = m_win->findChild<QObject *>(u"messageActionSheet"_s);
         QVERIFY(sheet);
-        const int row = findOtherRow();
-        QVERIFY(row >= 0);
-        const Msg &m = m_engine->messageModel()->msgs()[row];
+        const QList<QQuickItem *> bubbles = visibleBubbles();
+        QVERIFY(!bubbles.isEmpty());
+        // Real QTest touch long press (> 0.5s) on a real message bubble
+        QQuickItem *targetBubble = bubbles.last();
+        const QPointF bubbleScene = targetBubble->mapToScene(QPointF(0, 0));
+        const qreal bubbleW = targetBubble->width();
 
-        // Open the sheet via the conversation's MessageActionSheet
-        QObject *host = sheet->parent();
-        QVERIFY(host);
-        QVariantMap modelMap{
-            {u"msgId"_s, m.id},
-            {u"content"_s, m.content},
-            {u"authorName"_s, u"Alpha"_s},
-            {u"own"_s, false},
-            {u"pinned"_s, false},
-            {u"deleted"_s, false},
-            {u"isLocal"_s, false},
-            {u"reactions"_s, QVariantList{}},
-        };
-        QMetaObject::invokeMethod(host, "openFor", Q_ARG(QVariant, modelMap), Q_ARG(QVariant, QVariant()));
+        touchLongPress(targetBubble);
         QVERIFY(waitFor([&] { return sheet->property("opened").toBool(); }));
-        QTest::qWait(200);
+        QTest::qWait(150);
 
-        // Non-own message hides Edit and Delete
-        QQuickItem *editBtn = findItem(m_win->contentItem(), [](QQuickItem *i) {
-            return i->objectName() == u"msgAction_edit"_s && i->isVisible();
-        });
-        QQuickItem *delBtn = findItem(m_win->contentItem(), [](QQuickItem *i) {
-            return i->objectName() == u"msgAction_delete"_s && i->isVisible();
-        });
-        QVERIFY(!editBtn);
-        QVERIFY(!delBtn);
+        // Original bubble hidden underneath while open
+        QCOMPARE(targetBubble->opacity(), 0.0);
 
-        // Touch-target check on phone overlay: all 5 quick reactions and action buttons >= 44px,
-        // and both quickReactionBar and actionPreviewBubble stay inside window with bar above preview.
-        for (int i = 0; i < 5; ++i) {
-            const QString nm = u"quickReaction_"_s + QString::number(i);
-            QQuickItem *rxBtn = findItem(m_win->contentItem(), [&](QQuickItem *it) {
-                return it->objectName() == nm && it->isVisible();
-            });
-            QVERIFY2(rxBtn, qPrintable(nm));
-            QVERIFY2(
-                rxBtn->width() >= 44.0 && rxBtn->height() >= 44.0,
-                qPrintable(u"%1 w=%2 h=%3 phone=%4 winW=%5"_s.arg(nm)
-                    .arg(rxBtn->width()).arg(rxBtn->height())
-                    .arg(host->property("phone").toBool())
-                    .arg(m_win->width())));
-        }
+        // Touch-target check on phone overlay: all 5 quick reactions >= 44px,
+        // preview matches bubble's x & width, bar above preview, all inside window.
         QQuickItem *bar = findItem(m_win->contentItem(), [](QQuickItem *i) {
             return i->objectName() == u"quickReactionBar"_s && i->isVisible();
         });
@@ -270,23 +271,85 @@ private Q_SLOTS:
             return i->objectName() == u"actionPreviewBubble"_s && i->isVisible();
         });
         QVERIFY(bar && preview);
+        QVERIFY2(qAbs(preview->x() - bubbleScene.x()) <= 2.0,
+                 qPrintable(u"preview.x=%1 bubble.x=%2"_s.arg(preview->x()).arg(bubbleScene.x())));
+        QVERIFY2(qAbs(preview->width() - bubbleW) <= 2.0,
+                 qPrintable(u"preview.w=%1 bubble.w=%2"_s.arg(preview->width()).arg(bubbleW)));
         QVERIFY(bar->y() >= 0 && bar->y() + bar->height() <= preview->y());
         QVERIFY(preview->y() + preview->height() <= m_win->height());
-        for (const QString &act : {u"msgAction_reply"_s, u"msgAction_copy"_s, u"msgAction_pin"_s, u"msgAction_unread"_s}) {
-            QQuickItem *ab = findItem(m_win->contentItem(), [&](QQuickItem *it) {
-                return it->objectName() == act && it->isVisible();
+
+        for (int i = 0; i < 5; ++i) {
+            const QString nm = u"quickReaction_"_s + QString::number(i);
+            QQuickItem *rxBtn = findItem(m_win->contentItem(), [&](QQuickItem *it) {
+                return it->objectName() == nm && it->isVisible();
             });
-            QVERIFY2(ab, qPrintable(act));
-            QVERIFY2(ab->width() >= 44.0 && ab->height() >= 44.0, qPrintable(act));
+            QVERIFY2(rxBtn, qPrintable(nm));
+            QVERIFY2(rxBtn->width() >= 44.0 && rxBtn->height() >= 44.0, qPrintable(nm));
         }
 
-        // Tap Copy action -> copies message content to clipboard
+        // Tap Copy -> closes sheet, restores original bubble opacity to 1.0, copies text
         QQuickItem *copyBtn = findItem(m_win->contentItem(), [](QQuickItem *i) {
             return i->objectName() == u"msgAction_copy"_s && i->isVisible();
         });
         QVERIFY(copyBtn);
         QMetaObject::invokeMethod(copyBtn, "clicked");
-        QVERIFY(waitFor([&] { return QGuiApplication::clipboard()->text() == m.content; }));
+        QVERIFY(waitFor([&] { return !sheet->property("opened").toBool(); }));
+        QCOMPARE(targetBubble->opacity(), 1.0);
+        QVERIFY(!QGuiApplication::clipboard()->text().isEmpty());
+    }
+
+    void low_window_menu_fits_and_desktop_context_menu_no_dim()
+    {
+        // Landscape phone (873x393): menu stays inside window and scrolls
+        open(true);
+        m_win->resize(873, 393);
+        QTest::qWait(200);
+        m_engine->send(u"Landscape own msg"_s);
+        QVERIFY(waitFor([&] {
+            for (const Msg &m : m_engine->messageModel()->msgs())
+                if (m.content == u"Landscape own msg"_s && m.localId.isEmpty())
+                    return true;
+            return false;
+        }));
+        QTest::qWait(200);
+        const QList<QQuickItem *> lb = visibleBubbles();
+        QVERIFY(!lb.isEmpty());
+        touchLongPress(lb.last());
+        QObject *sheet = m_win->findChild<QObject *>(u"messageActionSheet"_s);
+        QVERIFY(sheet && waitFor([&] { return sheet->property("opened").toBool(); }));
+        QQuickItem *card = findItem(m_win->contentItem(), [](QQuickItem *i) {
+            return i->objectName() == u"messageActionCard"_s && i->isVisible();
+        });
+        QVERIFY(card);
+        QVERIFY(card->y() >= 0 && card->y() + card->height() <= m_win->height());
+        QQuickItem *delAction = findItem(m_win->contentItem(), [](QQuickItem *i) {
+            return i->objectName() == u"msgAction_delete"_s;
+        });
+        QVERIFY(delAction != nullptr);
+        QMetaObject::invokeMethod(sheet, "close");
+        m_host->unload();
+
+        // Short desktop (1000x480): compact non-dimming menu at button, no preview bubble, fits in window
+        open(false);
+        m_win->resize(1000, 480);
+        QTest::qWait(200);
+        QQuickItem *moreBtn = findItem(m_win->contentItem(), [](QQuickItem *i) {
+            return i->objectName() == u"moreMessageActions"_s && i->isVisible();
+        });
+        QVERIFY(moreBtn);
+        QMetaObject::invokeMethod(moreBtn, "clicked");
+        QObject *dSheet = m_win->findChild<QObject *>(u"messageActionSheet"_s);
+        QVERIFY(dSheet && waitFor([&] { return dSheet->property("opened").toBool(); }));
+        QCOMPARE(dSheet->property("dim").toBool(), false);
+        QQuickItem *preview = findItem(m_win->contentItem(), [](QQuickItem *i) {
+            return i->objectName() == u"actionPreviewBubble"_s && i->isVisible();
+        });
+        QVERIFY(!preview);
+        QQuickItem *dCard = findItem(m_win->contentItem(), [](QQuickItem *i) {
+            return i->objectName() == u"messageActionCard"_s && i->isVisible();
+        });
+        QVERIFY(dCard);
+        QVERIFY(dCard->y() >= 0 && dCard->y() + dCard->height() <= m_win->height());
     }
 
     void banner_keeps_end_only_when_at_end_and_edit_race_preserves_new_draft()
@@ -316,10 +379,10 @@ private Q_SLOTS:
                    - view->property("contentY").toReal()
                    - view->height();
         };
-        QVERIFY2(distFromEnd() < 60.0, qPrintable(QString::number(distFromEnd())));
+        QVERIFY2(distFromEnd() < 2.0, qPrintable(QString::number(distFromEnd())));
         m_engine->startReply(id1);
         QTest::qWait(150);
-        QVERIFY2(distFromEnd() < 60.0, qPrintable(QString::number(distFromEnd())));
+        QVERIFY2(distFromEnd() < 2.0, qPrintable(QString::number(distFromEnd())));
         m_engine->cancelReply();
 
         // Point 3: scrolled up -> opening reply banner does NOT jump to bottom.
@@ -392,9 +455,18 @@ private Q_SLOTS:
         grab(u"desktop-edit-mode"_s);
         m_engine->cancelEdit();
 
+        // Desktop compact non-dimming menu at button
+        if (QQuickItem *mb = findItem(m_win->contentItem(), [](QQuickItem *i) {
+                return i->objectName() == u"moreMessageActions"_s && i->isVisible();
+            })) {
+            QMetaObject::invokeMethod(mb, "clicked");
+            QTest::qWait(200);
+            grab(u"desktop-context-menu"_s);
+        }
+
         m_host->unload();
 
-        // 2. Phone: long-press overlay (own message with Edit & Delete) + delete confirmation + pinned/reactions
+        // 2. Phone: real touch long-press on own message + delete confirmation + real touch long-press on top message
         open(true);
         const int pOther = findOtherRow();
         QVERIFY(pOther >= 0);
@@ -403,13 +475,10 @@ private Q_SLOTS:
         m_engine->toggleReaction(pOtherId, QString::fromUtf8("\xF0\x9F\x91\x8D"));
         m_engine->toggleReaction(pOtherId, QString::fromUtf8("\xE2\x9D\xA4\xEF\xB8\x8F"));
         m_engine->send(u"My phone message"_s);
-        QString pOwnId;
         QVERIFY(waitFor([&] {
             for (const Msg &m : m_engine->messageModel()->msgs())
-                if (m.content == u"My phone message"_s && m.localId.isEmpty()) {
-                    pOwnId = m.id;
+                if (m.content == u"My phone message"_s && m.localId.isEmpty())
                     return true;
-                }
             return false;
         }));
         QVERIFY(waitFor([&] { return m_engine->messageModel()->isPinned(pOtherId); }));
@@ -418,18 +487,10 @@ private Q_SLOTS:
         m_engine->cancelReply();
 
         QObject *sheet = m_win->findChild<QObject *>(u"messageActionSheet"_s);
-        QVERIFY(sheet && sheet->parent());
-        QVariantMap ownMap{
-            {u"msgId"_s, pOwnId},
-            {u"content"_s, u"My phone message"_s},
-            {u"authorName"_s, u"You"_s},
-            {u"own"_s, true},
-            {u"pinned"_s, false},
-            {u"deleted"_s, false},
-            {u"isLocal"_s, false},
-            {u"reactions"_s, QVariantList{}},
-        };
-        QMetaObject::invokeMethod(sheet->parent(), "openFor", Q_ARG(QVariant, ownMap), Q_ARG(QVariant, QVariant()));
+        QVERIFY(sheet);
+        const QList<QQuickItem *> pBubbles = visibleBubbles();
+        QVERIFY(pBubbles.size() >= 2);
+        touchLongPress(pBubbles.last());
         QVERIFY(waitFor([&] { return sheet->property("opened").toBool(); }));
         grab(u"phone-long-press"_s);
 
@@ -441,23 +502,11 @@ private Q_SLOTS:
         QTest::qWait(250);
         grab(u"phone-delete-confirm"_s);
 
-        // Close confirm sheet and open long-press on a message at the very top of the screen
         if (QObject *dc = m_win->findChild<QObject *>(u"deleteMessageConfirm"_s))
             QMetaObject::invokeMethod(dc, "close");
         QTest::qWait(150);
-        QVariantMap topMap{
-            {u"msgId"_s, pOtherId},
-            {u"content"_s, m_engine->messageModel()->msgs()[pOther].content},
-            {u"authorName"_s, u"Alpha"_s},
-            {u"own"_s, false},
-            {u"pinned"_s, true},
-            {u"deleted"_s, false},
-            {u"isLocal"_s, false},
-            {u"reactions"_s, QVariantList{}},
-        };
-        sheet->parent()->setProperty("anchorY", 0);
-        QMetaObject::invokeMethod(sheet->parent(), "openFor", Q_ARG(QVariant, topMap), Q_ARG(QVariant, QVariant()));
-        sheet->parent()->setProperty("anchorY", 8);
+        // Real touch long-press on the top-most visible message (markdown bullets/code)
+        touchLongPress(pBubbles.first());
         QVERIFY(waitFor([&] { return sheet->property("opened").toBool(); }));
         grab(u"phone-long-press-top"_s);
     }

@@ -126,7 +126,8 @@ Item {
                 footer: Item { width: view.width; height: 8 }
                 delegate: MessageRow {
                     engine: root.engine
-                    onActionsRequested: (m, b) => actionSheet.openFor(m, b)
+                    hiddenForAction: actionSheet.open && actionSheet.phone && actionSheet.messageId === model.msgId
+                    onActionsRequested: (m, b, a, lx, ly) => actionSheet.openFor(m, b, a, lx, ly)
                 }
                 property real heightBefore: 0
                 // Where the reader last put the view. Rows that grow as they are laid out
