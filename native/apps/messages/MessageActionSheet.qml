@@ -29,7 +29,7 @@ Item {
         "\uD83D\uDE02",
         "\uD83D\uDE2E",
         "\uD83D\uDE22",
-        "\uD83D\uDE4F"
+        "\uD83D\uDC4E"
     ]
 
     function openFor(model) {
@@ -76,14 +76,14 @@ Item {
     C.Popup {
         id: sheet
         objectName: "messageActionSheet"
-        parent: root.parent
+        parent: C.Overlay.overlay
         modal: true
         focus: true
         dim: true
         closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutside
-        x: root.phone ? 12 : Math.round((parent.width - width) / 2)
-        y: root.phone ? Math.max(16, parent.height - height - 16) : Math.round((parent.height - height) / 2)
-        width: root.phone ? Math.max(240, parent.width - 24) : Math.min(340, parent.width - 32)
+        x: root.phone ? 12 : Math.round(((parent ? parent.width : 360) - width) / 2)
+        y: root.phone ? Math.max(16, (parent ? parent.height : 600) - height - 16) : Math.round(((parent ? parent.height : 600) - height) / 2)
+        width: root.phone ? Math.max(240, (parent ? parent.width : 393) - 24) : Math.min(340, (parent ? parent.width : 1000) - 32)
         padding: 0
         background: Item {}
         onClosed: root.open = false
@@ -242,7 +242,7 @@ Item {
     ConfirmSheet {
         id: deleteConfirm
         objectName: "deleteMessageConfirm"
-        parent: root.parent
+        parent: C.Overlay.overlay
         title: qsTr("Delete message")
         detail: qsTr("Delete this message? Its text will be replaced with \u201cMessage deleted\u201d in this conversation.")
         confirmText: qsTr("Delete message")

@@ -5,7 +5,9 @@
 #include "chatengine.h"
 
 #include <QClipboard>
+#include <QColor>
 #include <QGuiApplication>
+#include <QQmlPropertyMap>
 
 using namespace Qt::StringLiterals;
 using namespace Taos::Messages;
@@ -17,6 +19,7 @@ class TstMessageActions : public QObject
     AppHost *m_host = nullptr;
     QQuickWindow *m_win = nullptr;
     ChatEngine *m_engine = nullptr;
+    QQmlPropertyMap m_lightStyle;
 
     void open(bool phone = false)
     {
@@ -31,6 +34,8 @@ class TstMessageActions : public QObject
         QVERIFY(m_engine);
         QVERIFY(waitFor([this] { return m_engine->channelsLoaded(); }));
         m_engine->openChannel(u"ch-general"_s);
+        if (phone)
+            m_win->setProperty("showList", false);
         QVERIFY(waitFor([this] { return !m_engine->messagesLoading() && m_engine->messageModel()->count() >= 2; }));
         QTest::qWait(200);
     }
@@ -59,6 +64,22 @@ private Q_SLOTS:
         m_fake = new FakeHost;
         QVERIFY2(m_fake->ok(), "fake chat controller did not start");
         m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.messages"_s);
+        if (qEnvironmentVariable("TAOS_THEME_VARIANT") == u"light"_s) {
+            const std::pair<const char *, const char *> colours[] = {
+                {"ground", "#F6F7F9"}, {"surface", "#FFFFFF"}, {"raised", "#ECEEF2"}, {"text", "#1A1D23"}, {"textSecondary", "#5A6270"},
+                {"textTertiary", "#6A7280"}, {"accent", "#2F6FDB"}, {"accentText", "#FFFFFF"}, {"focusRing", "#2F6FDB"},
+                {"danger", "#C44A42"}, {"warning", "#B07A1A"}, {"ok", "#1E8E54"}, {"live", "#2F6FDB"}, {"hairline", "#14000000"},
+                {"stroke", "#14000000"}, {"scrim", "#331A1D23"}, {"scrollbar", "#401A1D23"}, {"selection", "#292F6FDB"},
+                {"series1", "#2F6FDB"}, {"series2", "#801A1D23"}, {"track", "#141A1D23"}, {"glassTint", "#85FFFFFF"},
+                {"glassStroke", "#3D1A1D23"}, {"glassVeil", "#40FFFFFF"}, {"glassHighlight", "#38FFFFFF"}};
+            for (const auto &[name, value] : colours)
+                m_lightStyle.insert(QString::fromLatin1(name), QColor(QString::fromLatin1(value)));
+            m_lightStyle.insert(u"dark"_s, false);
+            m_lightStyle.insert(u"blurRadius"_s, 64.0);
+            m_lightStyle.insert(u"reduceMotion"_s, true);
+            m_lightStyle.insert(u"windowButtons"_s, u"left"_s);
+            m_host->setStyle(&m_lightStyle);
+        }
         QVERIFY(m_host->waitSignedIn());
     }
     void cleanupTestCase()
@@ -256,6 +277,103 @@ private Q_SLOTS:
         QVERIFY(copyBtn);
         QMetaObject::invokeMethod(copyBtn, "clicked");
         QVERIFY(waitFor([&] { return QGuiApplication::clipboard()->text() == m.content; }));
+    }
+
+    void capture_s2_shots()
+    {
+        const QString outDir = qEnvironmentVariable("S2_SHOTS_DIR");
+        if (outDir.isEmpty())
+            QSKIP("S2_SHOTS_DIR not set");
+        const QString variant = qEnvironmentVariable("TAOS_THEME_VARIANT", u"dark"_s);
+        auto grab = [&](const QString &name) {
+            QTest::qWait(250);
+            const QImage img = m_win->grabWindow();
+            QVERIFY(!img.isNull());
+            QVERIFY(img.save(outDir + u"/"_s + name + u"-"_s + variant + u".png"_s));
+        };
+
+        // 1. Desktop: pinned + reactions + hover bar + reply banner + edit mode
+        open(false);
+        const int otherRow = findOtherRow();
+        QVERIFY(otherRow >= 0);
+        const QString otherId = m_engine->messageModel()->msgs()[otherRow].id;
+        m_engine->togglePin(otherId);
+        m_engine->toggleReaction(otherId, QString::fromUtf8("\xF0\x9F\x91\x8D"));
+        m_engine->send(u"Looks great, let's ship it!"_s);
+        QString ownId;
+        QVERIFY(waitFor([&] {
+            for (const Msg &m : m_engine->messageModel()->msgs())
+                if (m.content == u"Looks great, let's ship it!"_s && m.localId.isEmpty()) {
+                    ownId = m.id;
+                    return true;
+                }
+            return false;
+        }));
+        QVERIFY(waitFor([&] { return m_engine->messageModel()->isPinned(otherId); }));
+        QTest::qWait(250);
+        if (QQuickItem *hb = findItem(m_win->contentItem(), [](QQuickItem *i) {
+                return i->objectName() == u"messageHoverBar"_s && i->isVisible();
+            })) {
+            hb->setOpacity(1.0);
+        }
+        grab(u"desktop-hover-pinned"_s);
+
+        m_engine->startReply(otherId);
+        grab(u"desktop-reply-banner"_s);
+        m_engine->cancelReply();
+
+        m_engine->startEdit(ownId);
+        grab(u"desktop-edit-mode"_s);
+        m_engine->cancelEdit();
+
+        m_host->unload();
+
+        // 2. Phone: long-press overlay (own message with Edit & Delete) + delete confirmation + pinned/reactions
+        open(true);
+        const int pOther = findOtherRow();
+        QVERIFY(pOther >= 0);
+        const QString pOtherId = m_engine->messageModel()->msgs()[pOther].id;
+        m_engine->togglePin(pOtherId);
+        m_engine->toggleReaction(pOtherId, QString::fromUtf8("\xF0\x9F\x91\x8D"));
+        m_engine->toggleReaction(pOtherId, QString::fromUtf8("\xE2\x9D\xA4\xEF\xB8\x8F"));
+        m_engine->send(u"My phone message"_s);
+        QString pOwnId;
+        QVERIFY(waitFor([&] {
+            for (const Msg &m : m_engine->messageModel()->msgs())
+                if (m.content == u"My phone message"_s && m.localId.isEmpty()) {
+                    pOwnId = m.id;
+                    return true;
+                }
+            return false;
+        }));
+        QVERIFY(waitFor([&] { return m_engine->messageModel()->isPinned(pOtherId); }));
+        m_engine->startReply(pOtherId);
+        grab(u"phone-pinned-reactions-reply"_s);
+        m_engine->cancelReply();
+
+        QObject *sheet = m_win->findChild<QObject *>(u"messageActionSheet"_s);
+        QVERIFY(sheet && sheet->parent());
+        QVariantMap ownMap{
+            {u"msgId"_s, pOwnId},
+            {u"content"_s, u"My phone message"_s},
+            {u"authorName"_s, u"You"_s},
+            {u"own"_s, true},
+            {u"pinned"_s, false},
+            {u"deleted"_s, false},
+            {u"isLocal"_s, false},
+            {u"reactions"_s, QVariantList{}},
+        };
+        QMetaObject::invokeMethod(sheet->parent(), "openFor", Q_ARG(QVariant, ownMap));
+        QVERIFY(waitFor([&] { return sheet->property("opened").toBool(); }));
+        grab(u"phone-long-press"_s);
+
+        QQuickItem *delBtn = findItem(m_win->contentItem(), [](QQuickItem *i) {
+            return i->objectName() == u"msgAction_delete"_s && i->isVisible();
+        });
+        QVERIFY(delBtn);
+        QMetaObject::invokeMethod(delBtn, "clicked");
+        QTest::qWait(250);
+        grab(u"phone-delete-confirm"_s);
     }
 };
 
