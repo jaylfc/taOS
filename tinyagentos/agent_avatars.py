@@ -11,7 +11,7 @@ from pathlib import Path
 LOCK_AVATAR_DIR = os.environ.get("TAOS_LOCK_AVATAR_DIR", "/var/lib/taos/lock-avatars")
 
 
-_MAX_AVATAR_SLUG_LEN = 128
+_MAX_AVATAR_FILENAME_BYTES = 255
 
 
 def _avatar_slug(name: str) -> str:
@@ -20,7 +20,8 @@ def _avatar_slug(name: str) -> str:
     Anything outside [a-z0-9-] is dropped rather than escaped: this value is
     used to build a filesystem path, so a conservative whitelist is the control
     that keeps "../" and absolute paths out, not a sanitiser that tries to spot
-    bad input. Capped so long external names never exceed NAME_MAX.
+    bad input. Never truncated (truncation could collide with another agent's
+    picture); over-long slugs are rejected in ``avatar_source_path``.
     """
     out = []
     for ch in name.strip().lower():
@@ -28,13 +29,13 @@ def _avatar_slug(name: str) -> str:
             out.append(ch)
         elif out and out[-1] != "-":
             out.append("-")
-    return "".join(out).strip("-")[:_MAX_AVATAR_SLUG_LEN].strip("-")
+    return "".join(out).strip("-")
 
 
 def avatar_source_path(name: str) -> Path | None:
     """Path to the avatar image file for *name*, or None if it is not installed."""
     slug = _avatar_slug(name)
-    if not slug:
+    if not slug or len(slug.encode("utf-8")) + 4 > _MAX_AVATAR_FILENAME_BYTES:
         return None
     path = Path(LOCK_AVATAR_DIR) / f"{slug}.jpg"
     try:

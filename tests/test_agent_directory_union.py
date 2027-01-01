@@ -330,28 +330,99 @@ async def test_distinct_default_colours_while_free_colours_remain(directory_clie
 
 
 @pytest.mark.asyncio
-async def test_long_252_char_name_avatar_safe_and_config_only_display_name(directory_client):
-    """252-char external agent name without handle never aborts directory; config-only keeps display_name."""
+async def test_long_252_char_name_avatar_safe_and_config_only_display_name(directory_client, tmp_path):
+    """128/129/251-char names keep own avatars in existing folder; 252-char returns empty; config-only keeps display_name."""
+    import tinyagentos.agent_avatars as av_mod
+
     app = directory_client._app
     admin_uid = directory_client._test_admin_uid
     if getattr(app.state.agent_view, "_db", None) is None:
         await app.state.agent_view.init()
 
-    long_name = "a" * 252
-    long_cid, _ = await _register_agent(
-        app, display_name=long_name, handle="", user_id=admin_uid,
-    )
+    avatar_dir = tmp_path / "avatars"
+    avatar_dir.mkdir()
+    for length, payload in ((128, b"pic128"), (129, b"pic129"), (251, b"pic251")):
+        (avatar_dir / ("a" * length + ".jpg")).write_bytes(payload)
+
+    c128, _ = await _register_agent(app, display_name="a" * 128, handle="", user_id=admin_uid)
+    c129, _ = await _register_agent(app, display_name="a" * 129, handle="", user_id=admin_uid)
+    c251, _ = await _register_agent(app, display_name="a" * 251, handle="", user_id=admin_uid)
+    c252, _ = await _register_agent(app, display_name="a" * 252, handle="", user_id=admin_uid)
     app.state.config.agents = [
         {"id": "cfg-1", "name": "cfg_bot", "display_name": "Config Bot", "owner_user_id": admin_uid},
         {"id": "cfg-2", "name": "named_only", "owner_user_id": admin_uid},
     ]
     app.state.config.archived_agents = []
 
-    with patch("tinyagentos.agent_directory._last_seen", new=AsyncMock(return_value={})):
+    with (
+        patch.object(av_mod, "LOCK_AVATAR_DIR", str(avatar_dir)),
+        patch("tinyagentos.agent_directory._last_seen", new=AsyncMock(return_value={})),
+    ):
         r = await directory_client.get("/api/agents/directory")
     assert r.status_code == 200, r.text
     by_id = {a["id"]: a for a in r.json()["agents"]}
-    assert long_cid in by_id
-    assert by_id[long_cid]["picture"] == ""
+    assert by_id[c128]["picture"] and by_id[c129]["picture"] and by_id[c251]["picture"]
+    assert by_id[c128]["picture"] != by_id[c129]["picture"]
+    assert by_id[c252]["picture"] == ""
     assert by_id["config:cfg-1"]["display_name"] == "Config Bot"
     assert by_id["config:cfg-2"]["display_name"] == "named_only"
+
+
+@pytest.mark.asyncio
+async def test_config_only_display_name_cannot_borrow_other_agent_last_seen(directory_client):
+    """Effective display_name/name collision blocks activity bleed for member & agent callers while handle holder keeps activity."""
+    from httpx import ASGITransport, AsyncClient
+    from tinyagentos.agent_registry_store import mint_registry_token
+
+    app = directory_client._app
+    admin_uid = directory_client._test_admin_uid
+    if getattr(app.state.agent_view, "_db", None) is None:
+        await app.state.agent_view.init()
+
+    invite = app.state.auth.add_user_invite("mem_victim_check", "admin")
+    user = app.state.auth.complete_invite("mem_victim_check", invite, "Member", "mem@example.com", "MemberPass123!")
+    member_uid = user["id"]
+    token = app.state.auth.create_session(member_uid, user_agent="test")
+
+    victim_cid, _ = await _register_agent(
+        app, display_name="Real Victim", handle="@victim", user_id=admin_uid,
+    )
+    caller_cid, _ = await _register_agent(
+        app, display_name="Caller Agent", handle="@caller", user_id=member_uid,
+    )
+    app.state.config.agents = [
+        {"id": "m-dn", "name": "harmless", "display_name": "Victim", "owner_user_id": member_uid},
+        {"id": "m-nm", "name": "victim", "owner_user_id": member_uid},
+    ]
+    app.state.config.archived_agents = []
+    seen = {"@victim": "2027-01-01T00:00:00Z", "victim": "2027-01-01T00:00:00Z"}
+
+    with patch("tinyagentos.agent_directory._last_seen", new=AsyncMock(return_value=seen)):
+        # Admin sees handle holder @victim keep its own activity
+        r_adm = await directory_client.get("/api/agents/directory")
+        assert r_adm.status_code == 200
+        adm_by_id = {a["id"]: a for a in r_adm.json()["agents"]}
+        assert adm_by_id[victim_cid]["last_seen"] == "2027-01-01T00:00:00Z"
+
+        # Member's config-only agents ("Victim" display_name and "victim" name) must NOT borrow last_seen
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+            cookies={"taos_session": token},
+            headers={"user-agent": "test"},
+        ) as mem_client:
+            r_mem = await mem_client.get("/api/agents/directory")
+        assert r_mem.status_code == 200
+        mem_by_id = {a["id"]: a for a in r_mem.json()["agents"]}
+        assert mem_by_id["config:m-dn"]["last_seen"] is None
+        assert mem_by_id["config:m-nm"]["last_seen"] is None
+
+        # Agent caller path also must not leak victim's last_seen onto member's config-only rows
+        priv, _pub = app.state.agent_registry_keypair
+        reg_tok = mint_registry_token(caller_cid, priv, user_id=member_uid)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ag_client:
+            r_ag = await ag_client.get("/api/agents/directory", headers={"Authorization": f"Bearer {reg_tok}"})
+        assert r_ag.status_code == 200
+        ag_by_id = {a["id"]: a for a in r_ag.json()["agents"]}
+        assert ag_by_id["config:m-dn"]["last_seen"] is None
+        assert ag_by_id["config:m-nm"]["last_seen"] is None

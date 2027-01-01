@@ -281,20 +281,30 @@ async def build_agent_directory(
             secondary_ids=[c["canonical_id"] for c in ordered_other],
         )
 
-    # Count normalised names across active candidates only so handle/name/
-    # display_name activity attaches exclusively to the active row holding it.
+    def _effective_names(cand: dict[str, Any]) -> tuple[str, str, str]:
+        rec_c = cand["rec"]
+        cfg_c = cand["cfg"] or {}
+        nm = str(cfg_c.get("name") or "") if cfg_c else ""
+        hdl = str(rec_c.get("handle") or "")
+        dn = str(
+            rec_c.get("display_name")
+            or (cfg_c.get("display_name") if cfg_c else "")
+            or nm
+            or ""
+        )
+        return hdl, dn, nm
+
+    # Compute effective names once per active candidate (before any visibility
+    # filter) so counting and lookup always use the exact same values.
+    eff_names: dict[str, tuple[str, str, str]] = {
+        c["canonical_id"]: _effective_names(c) for c in candidates
+    }
     name_key_counts: Counter[str] = Counter()
     for c in candidates:
         if c["status"] != "active":
             continue
-        rec = c["rec"]
-        cfg = c["cfg"] or {}
-        row_keys = {
-            _key(rec.get("handle") or ""),
-            _key(rec.get("display_name") or ""),
-            _key(cfg.get("name") or "") if cfg else "",
-        } - {""}
-        for k in row_keys:
+        hdl, dn, nm = eff_names[c["canonical_id"]]
+        for k in ({_key(hdl), _key(dn), _key(nm)} - {""}):
             name_key_counts[k] += 1
 
     agents: list[dict] = []
@@ -303,14 +313,7 @@ async def build_agent_directory(
         rec = c["rec"]
         cfg = c["cfg"] or {}
         cid = c["canonical_id"]
-        name = str(cfg.get("name") or "") if cfg else ""
-        handle = str(rec.get("handle") or "")
-        display_name = str(
-            rec.get("display_name")
-            or (cfg.get("display_name") if cfg else "")
-            or name
-            or ""
-        )
+        handle, display_name, name = eff_names[cid]
         projects = list(c["projects"])
         if reachable is not None:
             projects = [pid for pid in projects if pid in reachable]
