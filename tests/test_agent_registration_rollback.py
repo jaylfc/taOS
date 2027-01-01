@@ -282,9 +282,14 @@ async def test_hermes_background_deploy_failure_deletes_registry_row_and_save_er
     assert cfg_a.agents == []
     assert await registry.get(cid_a) is None
 
+    # Case B: deploy_agent raises -> keep entry (status=failed + failure_reason) and registry row together
     cfg_b, cid_b = await _run_import("Hermes Fail B", AsyncMock(side_effect=RuntimeError("boom")))
-    assert cfg_b.agents == []
-    assert await registry.get(cid_b) is None
+    assert len(cfg_b.agents) == 1
+    assert cfg_b.agents[0]["status"] == "failed"
+    assert "boom" in cfg_b.agents[0]["failure_reason"]
+    assert cfg_b.agents[0]["registry_canonical_id"] == cid_b
+    reg_b = await registry.get(cid_b)
+    assert reg_b is not None and reg_b["canonical_id"] == cid_b
 
     cfg_c, cid_c = await _run_import(
         "Hermes Fail C", AsyncMock(return_value={"success": False, "error": "boom"}), fail_cleanup_save=True,

@@ -340,7 +340,6 @@ async def import_hermes_agent(
 
         async def _background_import():
             from tinyagentos.deployer import DeployRequest, deploy_agent
-            deployed = False
             try:
                 result = await deploy_agent(DeployRequest(
                     name=unique_slug,
@@ -375,7 +374,6 @@ async def import_hermes_agent(
                     await _notify_failure(request, unique_slug, err_msg)
                     await remove_failed_import_agent(request, config, agent, save_fn=save_config_locked)
                     return
-                deployed = True
 
                 if agent is not None:
                     agent["host"] = result.get("ip", "")
@@ -409,10 +407,8 @@ async def import_hermes_agent(
                     "dropped_files": dropped_files,
                 }
                 await _notify_failure(request, unique_slug, err_msg)
-                if not deployed:
-                    await remove_failed_import_agent(request, config, agent, save_fn=save_config_locked)
-                else:
-                    await save_config_locked(config, config.config_path)
+                # Keep agent record on import failure (marked as failed with reason)
+                await save_config_locked(config, config.config_path)
             finally:
                 _safe_unlink(_BUNDLE_PATHS.pop(unique_slug, None))
                 await save_config_locked(config, config.config_path)
