@@ -16,7 +16,7 @@ Item {
     property bool resultsExpanded: true
     signal closedByUser()
 
-    visible: engine.searchOpen
+    visible: engine.searchOpen || engine.jumpNotice !== ""
     implicitHeight: visible ? col.implicitHeight : 0
     height: implicitHeight
     objectName: "convSearchBar"
@@ -75,6 +75,7 @@ Item {
         spacing: 6
 
         Rectangle {
+            visible: root.engine.searchOpen
             Layout.fillWidth: true
             implicitHeight: root.phone ? Look.minHit : 38
             radius: 10
@@ -204,11 +205,11 @@ Item {
             }
         }
 
-        // Jump progress / unreachable status line (Item 3)
+        // Jump progress / unreachable status line (also shown without the search bar for --message)
         TaosText {
             id: jumpNoticeLabel
             objectName: "convJumpNotice"
-            visible: root.visible && root.engine.jumpNotice !== ""
+            visible: root.engine.jumpNotice !== ""
             Layout.fillWidth: true
             Layout.leftMargin: 4
             text: root.engine.jumpNotice
@@ -223,7 +224,7 @@ Item {
             objectName: "convSearchResults"
             readonly property bool hasQuery: root.engine.searchQuery.trim().length >= 2
             readonly property bool showExisting: root.hitCount > 0 && root.engine.searchError === ""
-            visible: root.visible && hasQuery && root.resultsExpanded
+            visible: root.engine.searchOpen && hasQuery && root.resultsExpanded
             Layout.fillWidth: true
             implicitHeight: {
                 if (!visible) return 0

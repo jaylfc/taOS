@@ -377,6 +377,7 @@ private:
     QString m_pendingJumpChannel;
     QString m_jumpNotice;
     QTimer m_highlightTimer;
+    QTimer m_jumpNoticeTimer;
     friend class TstMessages;
 };
 

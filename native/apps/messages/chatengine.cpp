@@ -52,6 +52,14 @@ ChatEngine::ChatEngine(QObject *parent) : QObject(parent)
     m_highlightTimer.setSingleShot(true);
     m_highlightTimer.setInterval(3500);
     connect(&m_highlightTimer, &QTimer::timeout, this, &ChatEngine::clearHighlight);
+    m_jumpNoticeTimer.setSingleShot(true);
+    m_jumpNoticeTimer.setInterval(5000);
+    connect(&m_jumpNoticeTimer, &QTimer::timeout, this, [this] {
+        if (!m_pendingJumpId.isEmpty() || m_jumpNotice.isEmpty())
+            return;
+        m_jumpNotice.clear();
+        Q_EMIT highlightedMessageChanged();
+    });
     connect(this, &ChatEngine::selectedChanged, this, &ChatEngine::selectedInfoChanged);
 }
 

@@ -187,6 +187,17 @@ private Q_SLOTS:
         open(false, {u"--channel"_s, u"ch-general"_s, u"--message"_s, targetId});
         QVERIFY(waitFor([&] { return m_engine->highlightedMessageId() == targetId; }, 5000));
         QVERIFY(!m_engine->hasPendingJump());
+
+        // Missing --message target shows notice even while search bar is closed, and clears on openSearch.
+        m_host->unload();
+        m_win = nullptr;
+        m_engine = nullptr;
+        open(false, {u"--channel"_s, u"ch-general"_s, u"--message"_s, u"no-such-msg-id"_s});
+        QVERIFY(waitFor([&] { return m_engine->jumpNotice() == u"Could not reach this message"_s; }, 5000));
+        QVERIFY(!m_engine->searchOpen());
+        QVERIFY(findByName(u"convJumpNotice"_s));
+        m_engine->openSearch();
+        QVERIFY(m_engine->jumpNotice().isEmpty());
     }
 
     void stale_search_response_after_channel_switch_is_dropped()

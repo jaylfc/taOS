@@ -37,6 +37,11 @@ void ChatEngine::openSearch()
 {
     if (m_selected.isEmpty())
         return;
+    if (m_pendingJumpId.isEmpty() && !m_jumpNotice.isEmpty()) {
+        m_jumpNoticeTimer.stop();
+        m_jumpNotice.clear();
+        Q_EMIT highlightedMessageChanged();
+    }
     if (m_searchOpen)
         return;
     m_searchOpen = true;
@@ -47,6 +52,7 @@ void ChatEngine::closeSearch()
 {
     const bool hadJump = !m_pendingJumpId.isEmpty() || !m_jumpNotice.isEmpty();
     if (hadJump) {
+        m_jumpNoticeTimer.stop();
         m_pendingJumpId.clear();
         m_pendingJumpChannel.clear();
         m_jumpNotice.clear();
@@ -169,9 +175,11 @@ void ChatEngine::jumpToMessage(const QString &messageId)
         m_pendingJumpId.clear();
         m_pendingJumpChannel.clear();
         m_jumpNotice = tr("Could not reach this message");
+        m_jumpNoticeTimer.start();
         Q_EMIT highlightedMessageChanged();
         return;
     }
+    m_jumpNoticeTimer.stop();
     m_pendingJumpId = messageId;
     m_pendingJumpChannel = m_selected;
     m_jumpNotice = tr("Loading older messages...");
@@ -213,6 +221,7 @@ void ChatEngine::resolvePendingJump(bool loadOk)
     m_pendingJumpId.clear();
     m_pendingJumpChannel.clear();
     m_jumpNotice = tr("Could not reach this message");
+    m_jumpNoticeTimer.start();
     Q_EMIT highlightedMessageChanged();
 }
 
