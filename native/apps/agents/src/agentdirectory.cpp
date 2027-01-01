@@ -5,6 +5,7 @@
 #include <QDesktopServices>
 #include <QJsonArray>
 #include <QProcess>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QUrl>
 #include <QtQml/qqml.h>
@@ -218,8 +219,10 @@ bool AgentProxy::lessThan(const QModelIndex &l, const QModelIndex &r) const
 
 // ---- AgentDirectory --------------------------------------------------------------
 
-AgentDirectory::AgentDirectory(QObject *parent) : QObject(parent), m_proxy(new AgentProxy(this))
+AgentDirectory::AgentDirectory(QObject *parent)
+    : QObject(parent), m_proxy(new AgentProxy(this)), m_flatModel(new AgentListModel(this))
 {
+    m_notGroupedCollapsed = QSettings(u"taos"_s, u"taos-agents"_s).value(u"notGroupedCollapsed"_s, false).toBool();
     m_poll.setInterval(5000);
     connect(&m_poll, &QTimer::timeout, this, [this] {
         if (m_running && !m_loading)
@@ -294,9 +297,10 @@ void AgentDirectory::ensureQuery()
         if (m_running)
             m_stream->start();
     }
-    connect(m_proxy, &QAbstractItemModel::rowsInserted, this, &AgentDirectory::viewChanged);
-    connect(m_proxy, &QAbstractItemModel::rowsRemoved, this, &AgentDirectory::viewChanged);
-    connect(m_proxy, &QAbstractItemModel::modelReset, this, &AgentDirectory::viewChanged);
+    connect(m_proxy, &QAbstractItemModel::rowsInserted, this, [this] { rebuildFlatModel(); Q_EMIT viewChanged(); });
+    connect(m_proxy, &QAbstractItemModel::rowsRemoved, this, [this] { rebuildFlatModel(); Q_EMIT viewChanged(); });
+    connect(m_proxy, &QAbstractItemModel::modelReset, this, [this] { rebuildFlatModel(); Q_EMIT viewChanged(); });
+    connect(m_proxy, &QAbstractItemModel::dataChanged, this, [this] { rebuildFlatModel(); });
 }
 
 void AgentDirectory::fetchDirectory()
@@ -373,7 +377,8 @@ void AgentDirectory::onLoaded(const QJsonObject &obj, int fetchSeq)
         return;
     }
     m_fallback = obj.value(u"fallback"_s).toBool(false);
-    if (obj.contains(u"revision"_s))
+    const bool staleFetch = (fetchSeq > 0 && fetchSeq <= m_lastWriteFetchSeq);
+    if (!staleFetch && obj.contains(u"revision"_s))
         m_viewRevision = obj.value(u"revision"_s).toInt();
     m_incomplete = !missing.isEmpty();
     m_hiddenCount = obj.value(u"hidden_count"_s).toInt();
@@ -531,44 +536,63 @@ void AgentDirectory::onLoaded(const QJsonObject &obj, int fetchSeq)
             ++it;
         }
     }
+    // Retire optimistic m_wantedLayout only after a fetch started AFTER the last layout PATCH finished.
+    if (m_wantedLayout.active) {
+        bool layoutBusy = false;
+        for (const ViewWriteOp &queued : m_viewWriteQueue) {
+            if (queued.isLayout) {
+                layoutBusy = true;
+                break;
+            }
+        }
+        if (!layoutBusy && !m_viewWriteInFlight && fetchSeq > m_wantedLayoutSeq) {
+            m_wantedLayout.active = false;
+            m_wantedLayout.groups.clear();
+            m_wantedLayout.ungrouped.clear();
+            m_wantedLayoutSeq = 0;
+        }
+    }
     // Parse groups (sorted by position, id) and count visible non-hidden, non-taos agents per group.
-    QHash<int, int> groupCounts;
-    for (const QJsonValue &rv : normalized) {
-        const QJsonObject ro = rv.toObject();
-        const QString rid = ro.value(u"id"_s).toString();
-        if (rid == u"taos-agent"_s || ro.value(u"name"_s).toString() == u"taos-agent"_s)
-            continue;
-        const int gid = ro.value(u"group_id"_s).toInt(0);
-        if (gid > 0)
-            groupCounts[gid] = groupCounts.value(gid, 0) + 1;
-    }
-    QList<QVariantMap> parsedGroups;
-    for (const QJsonValue &gv : obj.value(u"groups"_s).toArray()) {
-        const QJsonObject go = gv.toObject();
-        const int gid = go.value(u"id"_s).toInt();
-        if (gid <= 0)
-            continue;
-        parsedGroups.append(QVariantMap{
-            {u"id"_s, gid},
-            {u"name"_s, go.value(u"name"_s).toString()},
-            {u"colour"_s, go.value(u"colour"_s).toString()},
-            {u"position"_s, go.value(u"position"_s).toInt()},
-            {u"collapsed"_s, go.value(u"collapsed"_s).toBool(false)},
-            {u"count"_s, groupCounts.value(gid, 0)},
+    if (!staleFetch && !m_wantedLayout.active) {
+        QHash<int, int> groupCounts;
+        for (const QJsonValue &rv : normalized) {
+            const QJsonObject ro = rv.toObject();
+            const QString rid = ro.value(u"id"_s).toString();
+            if (rid == u"taos-agent"_s || ro.value(u"name"_s).toString() == u"taos-agent"_s)
+                continue;
+            const int gid = ro.value(u"group_id"_s).toInt(0);
+            if (gid > 0)
+                groupCounts[gid] = groupCounts.value(gid, 0) + 1;
+        }
+        QList<QVariantMap> parsedGroups;
+        for (const QJsonValue &gv : obj.value(u"groups"_s).toArray()) {
+            const QJsonObject go = gv.toObject();
+            const int gid = go.value(u"id"_s).toInt();
+            if (gid <= 0)
+                continue;
+            parsedGroups.append(QVariantMap{
+                {u"id"_s, gid},
+                {u"name"_s, go.value(u"name"_s).toString()},
+                {u"colour"_s, go.value(u"colour"_s).toString()},
+                {u"position"_s, go.value(u"position"_s).toInt()},
+                {u"collapsed"_s, go.value(u"collapsed"_s).toBool(false)},
+                {u"count"_s, groupCounts.value(gid, 0)},
+            });
+        }
+        std::sort(parsedGroups.begin(), parsedGroups.end(), [](const QVariantMap &a, const QVariantMap &b) {
+            const int pa = a.value(u"position"_s).toInt();
+            const int pb = b.value(u"position"_s).toInt();
+            if (pa != pb)
+                return pa < pb;
+            return a.value(u"id"_s).toInt() < b.value(u"id"_s).toInt();
         });
+        m_groups.clear();
+        for (const QVariantMap &g : parsedGroups)
+            m_groups.append(g);
     }
-    std::sort(parsedGroups.begin(), parsedGroups.end(), [](const QVariantMap &a, const QVariantMap &b) {
-        const int pa = a.value(u"position"_s).toInt();
-        const int pb = b.value(u"position"_s).toInt();
-        if (pa != pb)
-            return pa < pb;
-        return a.value(u"id"_s).toInt() < b.value(u"id"_s).toInt();
-    });
-    m_groups.clear();
-    for (const QVariantMap &g : parsedGroups)
-        m_groups.append(g);
     if (m_model)
         m_model->setRows(normalized);
+    rebuildFlatModel();
     m_loaded = true;
     if (!missing.isEmpty()) {
         m_errorKind = u"incomplete"_s;
@@ -673,6 +697,17 @@ void AgentDirectory::setGroupByDevice(bool on)
         return;
     m_group = on;
     m_proxy->setGroupByDevice(on);
+    rebuildFlatModel();
+    Q_EMIT viewChanged();
+}
+
+void AgentDirectory::setNotGroupedCollapsed(bool on)
+{
+    if (m_notGroupedCollapsed == on)
+        return;
+    m_notGroupedCollapsed = on;
+    QSettings(u"taos"_s, u"taos-agents"_s).setValue(u"notGroupedCollapsed"_s, on);
+    rebuildFlatModel();
     Q_EMIT viewChanged();
 }
 

@@ -12,6 +12,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include "agentlistmodel.h"
 #include "taosqt/client.h"
 #include "taosqt/eventstream.h"
 #include "taosqt/jsonmodel.h"
@@ -64,6 +65,7 @@ class AgentDirectory : public QObject
     Q_PROPERTY(Taos::Session *session READ session WRITE setSession NOTIFY sessionChanged)
     Q_PROPERTY(bool running READ running WRITE setRunning NOTIFY runningChanged)
     Q_PROPERTY(QAbstractItemModel *model READ model CONSTANT)
+    Q_PROPERTY(QAbstractItemModel *flatModel READ flatModel CONSTANT)
     Q_PROPERTY(bool loaded READ loaded NOTIFY stateChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY stateChanged)
     Q_PROPERTY(bool live READ live NOTIFY stateChanged)
@@ -87,6 +89,7 @@ class AgentDirectory : public QObject
     Q_PROPERTY(QString stateFilter READ stateFilter WRITE setStateFilter NOTIFY viewChanged)
     Q_PROPERTY(QString deviceFilter READ deviceFilter WRITE setDeviceFilter NOTIFY viewChanged)
     Q_PROPERTY(bool groupByDevice READ groupByDevice WRITE setGroupByDevice NOTIFY viewChanged)
+    Q_PROPERTY(bool notGroupedCollapsed READ notGroupedCollapsed WRITE setNotGroupedCollapsed NOTIFY viewChanged)
     /// The machines present in the list ("@local" is the controller), for the filter.
     Q_PROPERTY(QVariantList devices READ devices NOTIFY stateChanged)
     Q_PROPERTY(QVariantMap stateCounts READ stateCounts NOTIFY stateChanged)
@@ -108,6 +111,7 @@ public:
     bool running() const { return m_running; }
     void setRunning(bool on);
     QAbstractItemModel *model() const { return m_proxy; }
+    QAbstractItemModel *flatModel() const { return m_flatModel; }
     bool loaded() const { return m_loaded; }
     bool loading() const { return m_loading; }
     bool live() const { return m_live; }
@@ -135,6 +139,8 @@ public:
     void setDeviceFilter(const QString &d);
     bool groupByDevice() const { return m_group; }
     void setGroupByDevice(bool on);
+    bool notGroupedCollapsed() const { return m_notGroupedCollapsed; }
+    void setNotGroupedCollapsed(bool on);
     QVariantList devices() const;
     QVariantMap stateCounts() const;
     int revision() const { return m_revision; }
@@ -232,6 +238,9 @@ private:
     void enqueueViewWrite(ViewWriteOp op);
     void drainViewWriteQueue();
     void applyViewSnapshot(const QJsonObject &snap);
+    void rebuildFlatModel();
+    void commitWantedLayout(const QList<QPair<int, QStringList>> &groups, const QStringList &ungrouped);
+    void clearWantedLayout();
     void buildVisibleLayout(QList<QPair<int, QStringList>> &groupsOut, QStringList &ungroupedOut) const;
     void enqueueLayoutFromLists(int expectedRevision, const QList<QPair<int, QStringList>> &groups,
                                 const QStringList &ungrouped);
@@ -244,11 +253,18 @@ private:
     QPointer<Taos::EventStream> m_stream;
     Taos::JsonListModel *m_model = nullptr;
     AgentProxy *m_proxy;
+    AgentListModel *m_flatModel = nullptr;
     QTimer m_poll;
-    bool m_running = false, m_loaded = false, m_hasCompleteList = false, m_loading = false, m_pending = false, m_live = false, m_group = false, m_fallback = false, m_incomplete = false, m_viewWriteInFlight = false;
+    bool m_running = false, m_loaded = false, m_hasCompleteList = false, m_loading = false, m_pending = false, m_live = false, m_group = false, m_notGroupedCollapsed = false, m_fallback = false, m_incomplete = false, m_viewWriteInFlight = false;
     QString m_errorText, m_errorKind, m_text, m_state, m_device, m_viewActionError;
     QHash<QString, QString> m_busy, m_errors;
     QList<ViewWriteOp> m_viewWriteQueue;
+    struct WantedLayout {
+        bool active = false;
+        QList<QPair<int, QStringList>> groups;
+        QStringList ungrouped;
+    } m_wantedLayout;
+    int m_wantedLayoutSeq = 0, m_lastWriteFetchSeq = 0;
     QHash<QString, QVariantList> m_wantedLabels;
     QHash<QString, int> m_wantedLabelSeq;
     QHash<int, int> m_labelUsage;

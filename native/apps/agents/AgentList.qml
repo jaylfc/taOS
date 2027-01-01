@@ -4,15 +4,14 @@ import QtQuick.Controls.Basic as C
 import QtQuick.Layouts
 import Taos.Apps 1.0
 
-// The rows of the agents the filters let through, grouped either by device
-// (when groupByDevice is on) or by the person's own groups (when groups exist).
-// When there are no groups and groupByDevice is off, no headings are shown.
+// ONE diff-updated ListView over dir.flatModel.
+// Holds either flat agent rows (grouped by device when groupByDevice is on) or
+// taOS Agent + coloured group headings + folded-filtered members + "Not grouped".
 ListView {
     id: list
     property var dir: null
     property string selected: ""
     property var closed: ({})             // device name -> true
-    property bool notGroupedClosed: false
     property var counts: ({})             // device name -> rows in the filtered list
     readonly property bool filterActive: dir && (dir.filterText !== "" || dir.stateFilter !== "" || dir.deviceFilter !== "" || dir.labelFilter > 0)
     readonly property bool useCustomGroups: dir && dir.groups.length > 0 && !dir.groupByDevice
@@ -44,7 +43,7 @@ ListView {
             currentIndex = i
             positionViewAtIndex(i, ListView.Contain)
             const item = itemAtIndex(i)
-            if (item) item.row.forceActiveFocus(Qt.TabFocusReason)
+            if (item && item.focusTarget) item.focusTarget.forceActiveFocus(Qt.TabFocusReason)
             return
         }
     }
@@ -56,57 +55,16 @@ ListView {
         const next = {}
         for (let i = 0; i < rows.count; i++) {
             const o = rows.objectAt(i)
-            if (o) next[o.deviceName] = (next[o.deviceName] || 0) + 1
+            if (o && o.rowKind === "agent") next[o.deviceName] = (next[o.deviceName] || 0) + 1
         }
         counts = next
     }
 
-    // Filtered non-taos agents belonging to groupId (0 = ungrouped), ordered by server _sort_key.
-    function agentsInGroup(groupId) {
-        if (!dir) return []
-        dir.revision // reactive dependency
-        const groupIds = {}
-        for (let g = 0; g < dir.groups.length; g++)
-            groupIds[dir.groups[g].id] = true
-        const out = []
-        for (let i = 0; i < list.count; i++) {
-            const item = list.model.index(i, 0)
-            const id = list.model.data(item, roleId("id"))
-            const name = list.model.data(item, roleId("name"))
-            if (!name || name === "taos-agent" || id === "taos-agent") continue
-            const rawGid = list.model.data(item, roleId("group_id"))
-            const gid = (rawGid !== undefined && rawGid !== null && groupIds[rawGid]) ? rawGid : 0
-            if (gid !== groupId) continue
-            out.push({
-                id: id,
-                name: name,
-                title: list.model.data(item, roleId("title")) || name,
-                agentState: list.model.data(item, roleId("agentState")) || "",
-                busy: list.model.data(item, roleId("busy")) || "",
-                actionError: list.model.data(item, roleId("actionError")) || "",
-                ownerLabel: list.model.data(item, roleId("ownerLabel")) || "",
-                colour: list.model.data(item, roleId("colour")) || "",
-                deviceName: list.model.data(item, roleId("deviceName")) || "",
-                deviceKind: list.model.data(item, roleId("deviceKind")) || "",
-                deviceReach: list.model.data(item, roleId("deviceReach")) || "",
-                labels: list.model.data(item, roleId("labels")) || []
-            })
-        }
-        return out
-    }
-    readonly property var ungroupedRows: useCustomGroups ? agentsInGroup(0) : []
-    property var _roleCache: ({})
-    function roleId(roleName) {
-        if (_roleCache[roleName] !== undefined) return _roleCache[roleName]
-        const r = list.model && list.model.roleOfName ? list.model.roleOfName(roleName) : -1
-        if (r >= 0) _roleCache[roleName] = r
-        return r
-    }
-
     Instantiator {
         id: rows
-        model: list.dir.model
+        model: list.dir.flatModel
         delegate: QtObject {
+            required property string rowKind
             required property string deviceName
             onDeviceNameChanged: list.recount()
         }
@@ -114,7 +72,6 @@ ListView {
         onObjectRemoved: list.recount()
     }
 
-    // The row context / long-press menu: open, message, organise, lifecycle actions.
     function openMenu(name, row, point) {
         const a = dir.agent(name)
         const opts = [{ id: "open", text: qsTr("Open"), glyph: "sliders" }]
@@ -122,7 +79,11 @@ ListView {
             opts.push({ id: "message", text: qsTr("Message"), glyph: "message" })
         if (dir.viewSupported && name !== "taos-agent" && a.id) {
             opts.push({ id: "rename", text: qsTr("Rename"), glyph: "pencil" })
-            opts.push({ id: "group", text: qsTr("Add to group"), glyph: "folder" })
+            opts.push({
+                id: "group", text: qsTr("Add to group"), glyph: "folder",
+                enabled: !dir.incomplete,
+                reason: dir.incomplete ? qsTr("Waiting for all devices to load") : ""
+            })
             opts.push({ id: "labels", text: qsTr("Labels"), glyph: "tag" })
             opts.push({ id: "colour", text: qsTr("Colour"), glyph: "palette" })
             opts.push({
@@ -145,16 +106,16 @@ ListView {
         menu.openAt(row, point)
     }
 
-    function openGroupMenu(group, anchorItem) {
-        menuGroupId = group.id
-        menuGroupName = group.name
-        menuGroupColour = group.colour || ""
+    function openGroupMenu(gid, gname, gcolour, anchorItem) {
+        menuGroupId = gid
+        menuGroupName = gname
+        menuGroupColour = gcolour || ""
         groupMenu.anchor = anchorItem
         groupMenu.open()
     }
 
     clip: true
-    model: dir.model
+    model: dir.flatModel
     currentIndex: -1
     keyNavigationEnabled: false
     boundsBehavior: Flickable.StopAtBounds
@@ -163,10 +124,7 @@ ListView {
     Accessible.name: qsTr("Agents")
     Keys.onUpPressed: moveRow(-1)
     Keys.onDownPressed: moveRow(1)
-    C.ScrollBar.vertical: TaosScrollBar {
-        visible: !list.useCustomGroups
-        interactive: !Look.phoneRoom(Window.width)
-    }
+    C.ScrollBar.vertical: TaosScrollBar { interactive: !Look.phoneRoom(Window.width) }
 
     section.property: dir.groupByDevice ? "deviceName" : ""
     section.criteria: ViewSection.FullString
@@ -188,6 +146,8 @@ ListView {
     delegate: Item {
         id: cell
         required property int index
+        required property string rowKey
+        required property string rowKind
         required property string name
         required property string title
         required property string agentState
@@ -199,17 +159,110 @@ ListView {
         required property string deviceKind
         required property string deviceReach
         required property var labels
+        required property int groupId
+        required property string groupName
+        required property string groupColour
+        required property int groupCount
+        required property bool groupCollapsed
+        readonly property bool isHeading: rowKind === "group" || rowKind === "not-grouped"
+        readonly property bool isCustomGroup: rowKind === "group"
         readonly property Item row: line
-        width: list.width
-        visible: !list.useCustomGroups && !(list.dir.groupByDevice && !!list.closed[deviceName])
-        height: visible ? line.implicitHeight + gap : 0
+        readonly property Item focusTarget: isHeading ? gToggle : line
         readonly property int gap: 2
-        // Guard against Qt software-backend Shape bleed from rows scrolled out of the viewport.
         readonly property bool inViewport: (y + height > list.contentY) && (y < list.contentY + list.height)
+
+        width: list.width
+        visible: isHeading || !(list.dir.groupByDevice && !!list.closed[deviceName])
+        height: visible ? (isHeading ? gHeaderRow.implicitHeight : line.implicitHeight) + gap : 0
+
+        RowLayout {
+            id: gHeaderRow
+            objectName: cell.isCustomGroup ? ("customGroupHeader_" + cell.groupId) : "notGroupedSection"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            visible: cell.isHeading
+            spacing: 2
+
+            C.AbstractButton {
+                id: gToggle
+                objectName: cell.isCustomGroup ? ("customGroupToggle_" + cell.groupId) : "notGroupedToggle"
+                Layout.fillWidth: true
+                implicitHeight: Look.phoneRoom(Window.width) ? Look.minHit : 30
+                leftPadding: 10
+                rightPadding: cell.isCustomGroup ? 6 : 10
+                hoverEnabled: true
+                focusPolicy: Qt.StrongFocus
+                text: cell.groupName
+                Accessible.role: Accessible.Heading
+                Accessible.name: qsTr("%1, %2, %3")
+                    .arg(cell.groupName)
+                    .arg(cell.groupCount)
+                    .arg(cell.groupCollapsed ? qsTr("collapsed") : qsTr("expanded"))
+                onClicked: {
+                    if (cell.isCustomGroup)
+                        list.dir.setGroupCollapsed(cell.groupId, !cell.groupCollapsed)
+                    else
+                        list.dir.notGroupedCollapsed = !cell.groupCollapsed
+                }
+                Keys.onMenuPressed: if (cell.isCustomGroup) list.openGroupMenu(cell.groupId, cell.groupName, cell.groupColour, gMore)
+                Keys.onPressed: (e) => {
+                    if (cell.isCustomGroup && e.key === Qt.Key_F10 && (e.modifiers & Qt.ShiftModifier)) {
+                        list.openGroupMenu(cell.groupId, cell.groupName, cell.groupColour, gMore)
+                        e.accepted = true
+                    }
+                }
+                background: Rectangle {
+                    radius: Look.radiusControl
+                    color: gToggle.down ? Look.pressed : gToggle.hovered ? Look.hover : "transparent"
+                    border.width: gToggle.visualFocus ? 2 : 0
+                    border.color: Look.focusRing
+                }
+                contentItem: RowLayout {
+                    spacing: 8
+                    Glyph {
+                        name: cell.groupCollapsed ? "chevron-right" : "chevron-down"
+                        size: 13
+                        stroke: 2.1
+                        color: cell.isCustomGroup && cell.groupColour !== "" ? Look.hue(cell.groupColour) : Look.textSecondary
+                    }
+                    TaosText {
+                        Layout.fillWidth: true
+                        text: cell.groupName
+                        elide: Text.ElideRight
+                        font.pixelSize: Look.small
+                        font.weight: Font.DemiBold
+                        color: cell.isCustomGroup && cell.groupColour !== "" ? Look.hue(cell.groupColour) : Look.textSecondary
+                    }
+                    TaosText {
+                        text: String(cell.groupCount)
+                        tabular: true
+                        font.pixelSize: Look.caption
+                        color: Look.textTertiary
+                    }
+                }
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    onTapped: if (cell.isCustomGroup) list.openGroupMenu(cell.groupId, cell.groupName, cell.groupColour, gMore)
+                }
+            }
+
+            RoundButton {
+                id: gMore
+                objectName: "customGroupMore_" + cell.groupId
+                visible: cell.isCustomGroup
+                size: Look.phoneRoom(Window.width) ? Look.minHit : 28
+                glyph: "more"
+                accessibleName: qsTr("Options for group %1").arg(cell.groupName)
+                onClicked: list.openGroupMenu(cell.groupId, cell.groupName, cell.groupColour, gMore)
+            }
+        }
+
         AgentRow {
             id: line
             anchors.fill: parent
             anchors.bottomMargin: cell.gap
+            visible: !cell.isHeading
             opacity: cell.inViewport ? 1 : 0
             focus: true
             agentName: cell.name
@@ -234,224 +287,6 @@ ListView {
                 acceptedButtons: Qt.RightButton
                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 onTapped: (point) => list.openMenu(cell.name, line, point.position)
-            }
-        }
-    }
-
-    // ---- Custom person groups overlay (when dir.groups.length > 0 && !dir.groupByDevice) ----
-    Flickable {
-        id: customGroupsView
-        objectName: "customGroupsView"
-        anchors.fill: parent
-        visible: list.useCustomGroups
-        clip: true
-        contentWidth: width
-        contentHeight: customCol.implicitHeight
-        boundsBehavior: Flickable.StopAtBounds
-        C.ScrollBar.vertical: TaosScrollBar { interactive: !Look.phoneRoom(Window.width) }
-
-        Column {
-            id: customCol
-            width: customGroupsView.width
-            spacing: 2
-
-            Repeater {
-                model: list.useCustomGroups ? list.dir.groups : []
-                delegate: Column {
-                    id: groupBlock
-                    required property var modelData
-                    readonly property var members: list.agentsInGroup(modelData.id)
-                    readonly property bool showGroup: !list.filterActive || members.length > 0
-                    width: customCol.width
-                    visible: showGroup
-                    spacing: 2
-
-                    RowLayout {
-                        id: gHeaderRow
-                        objectName: "customGroupHeader_" + groupBlock.modelData.id
-                        width: groupBlock.width
-                        spacing: 2
-
-                        C.AbstractButton {
-                            id: gToggle
-                            objectName: "customGroupToggle_" + groupBlock.modelData.id
-                            Layout.fillWidth: true
-                            implicitHeight: Look.phoneRoom(Window.width) ? Look.minHit : 30
-                            leftPadding: 10
-                            rightPadding: 6
-                            hoverEnabled: true
-                            focusPolicy: Qt.StrongFocus
-                            text: groupBlock.modelData.name
-                            Accessible.role: Accessible.Heading
-                            Accessible.name: qsTr("%1, %2").arg(groupBlock.modelData.name).arg(groupBlock.members.length)
-                            onClicked: list.dir.setGroupCollapsed(groupBlock.modelData.id, !groupBlock.modelData.collapsed)
-                            background: Rectangle {
-                                radius: Look.radiusControl
-                                color: gToggle.down ? Look.pressed : gToggle.hovered ? Look.hover : "transparent"
-                                border.width: gToggle.visualFocus ? 2 : 0
-                                border.color: Look.focusRing
-                            }
-                            contentItem: RowLayout {
-                                spacing: 8
-                                Glyph {
-                                    name: groupBlock.modelData.collapsed ? "chevron-right" : "chevron-down"
-                                    size: 13
-                                    stroke: 2.1
-                                    color: groupBlock.modelData.colour !== "" ? Look.hue(groupBlock.modelData.colour) : Look.textSecondary
-                                }
-                                TaosText {
-                                    Layout.fillWidth: true
-                                    text: groupBlock.modelData.name
-                                    elide: Text.ElideRight
-                                    font.pixelSize: Look.small
-                                    font.weight: Font.DemiBold
-                                    color: groupBlock.modelData.colour !== "" ? Look.hue(groupBlock.modelData.colour) : Look.textSecondary
-                                }
-                                TaosText {
-                                    text: String(list.filterActive ? groupBlock.members.length : (groupBlock.modelData.count || groupBlock.members.length))
-                                    tabular: true
-                                    font.pixelSize: Look.caption
-                                    color: Look.textTertiary
-                                }
-                            }
-                            TapHandler {
-                                acceptedButtons: Qt.RightButton
-                                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                                onTapped: list.openGroupMenu(groupBlock.modelData, gMore)
-                            }
-                        }
-
-                        RoundButton {
-                            id: gMore
-                            objectName: "customGroupMore_" + groupBlock.modelData.id
-                            size: Look.phoneRoom(Window.width) ? Look.minHit : 28
-                            glyph: "more"
-                            accessibleName: qsTr("Options for group %1").arg(groupBlock.modelData.name)
-                            onClicked: list.openGroupMenu(groupBlock.modelData, gMore)
-                        }
-                    }
-
-                    Column {
-                        width: groupBlock.width
-                        visible: !groupBlock.modelData.collapsed
-                        spacing: 2
-                        Repeater {
-                            model: groupBlock.members
-                            delegate: AgentRow {
-                                id: gRow
-                                required property var modelData
-                                width: groupBlock.width
-                                agentName: modelData.name
-                                name: modelData.title
-                                agentState: modelData.agentState
-                                busyLabel: modelData.busy !== "" ? list.dir.progressLabel(modelData.busy) : ""
-                                errorText: modelData.actionError
-                                ownerName: list.dir.isAdmin ? modelData.ownerLabel : ""
-                                colourName: modelData.colour || ""
-                                deviceName: modelData.deviceName
-                                deviceKind: modelData.deviceKind
-                                deviceReach: modelData.deviceReach
-                                agentLabels: modelData.labels || []
-                                selected: list.selected === modelData.name
-                                onClicked: list.chosen(modelData.name)
-                                onPressAndHold: list.openMenu(modelData.name, gRow, Qt.point(pressX, pressY))
-                                Keys.onMenuPressed: list.openMenu(modelData.name, gRow, null)
-                                TapHandler {
-                                    acceptedButtons: Qt.RightButton
-                                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                                    onTapped: (point) => list.openMenu(modelData.name, gRow, point.position)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ---- Not grouped section at bottom ----
-            Column {
-                objectName: "notGroupedSection"
-                width: customCol.width
-                visible: list.useCustomGroups && list.ungroupedRows.length > 0
-                spacing: 2
-
-                C.AbstractButton {
-                    id: ngToggle
-                    objectName: "notGroupedToggle"
-                    width: parent.width
-                    implicitHeight: Look.phoneRoom(Window.width) ? Look.minHit : 30
-                    hoverEnabled: true
-                    focusPolicy: Qt.StrongFocus
-                    text: qsTr("Not grouped")
-                    Accessible.role: Accessible.Heading
-                    Accessible.name: qsTr("Not grouped, %1").arg(list.ungroupedRows.length)
-                    onClicked: list.notGroupedClosed = !list.notGroupedClosed
-                    background: Rectangle {
-                        radius: Look.radiusControl
-                        color: ngToggle.down ? Look.pressed : ngToggle.hovered ? Look.hover : "transparent"
-                        border.width: ngToggle.visualFocus ? 2 : 0
-                        border.color: Look.focusRing
-                    }
-                    contentItem: RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 10
-                        spacing: 8
-                        Glyph {
-                            name: list.notGroupedClosed ? "chevron-right" : "chevron-down"
-                            size: 13
-                            stroke: 2.1
-                            color: Look.textSecondary
-                        }
-                        TaosText {
-                            Layout.fillWidth: true
-                            text: qsTr("Not grouped")
-                            elide: Text.ElideRight
-                            font.pixelSize: Look.small
-                            font.weight: Font.DemiBold
-                            color: Look.textSecondary
-                        }
-                        TaosText {
-                            text: String(list.ungroupedRows.length)
-                            tabular: true
-                            font.pixelSize: Look.caption
-                            color: Look.textTertiary
-                        }
-                    }
-                }
-
-                Column {
-                    width: parent.width
-                    visible: !list.notGroupedClosed
-                    spacing: 2
-                    Repeater {
-                        model: list.ungroupedRows
-                        delegate: AgentRow {
-                            id: ngRow
-                            required property var modelData
-                            width: customCol.width
-                            agentName: modelData.name
-                            name: modelData.title
-                            agentState: modelData.agentState
-                            busyLabel: modelData.busy !== "" ? list.dir.progressLabel(modelData.busy) : ""
-                            errorText: modelData.actionError
-                            ownerName: list.dir.isAdmin ? modelData.ownerLabel : ""
-                            colourName: modelData.colour || ""
-                            deviceName: modelData.deviceName
-                            deviceKind: modelData.deviceKind
-                            deviceReach: modelData.deviceReach
-                            agentLabels: modelData.labels || []
-                            selected: list.selected === modelData.name
-                            onClicked: list.chosen(modelData.name)
-                            onPressAndHold: list.openMenu(modelData.name, ngRow, Qt.point(pressX, pressY))
-                            Keys.onMenuPressed: list.openMenu(modelData.name, ngRow, null)
-                            TapHandler {
-                                acceptedButtons: Qt.RightButton
-                                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                                onTapped: (point) => list.openMenu(modelData.name, ngRow, point.position)
-                            }
-                        }
-                    }
-                }
             }
         }
     }

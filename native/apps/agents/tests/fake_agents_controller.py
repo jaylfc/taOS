@@ -60,6 +60,7 @@ def seed():
     fc.state["view_fail"] = 0
     fc.state["view_fail_patch"] = False
     fc.state["view_delay_ms"] = 0
+    fc.state["bump_rev_on_next_patch"] = False
     fc.state["moods"] = {}
     fc.state["agent_rows"] = [
         agent("researcher", "Researcher", "openclaw", "qwen3-8b", vectors=1204),
@@ -431,6 +432,9 @@ class H(fc.H):
         st.setdefault("view_patches", []).append(dict(method="PATCH", path=path, body=body))
         if st.get("view_delay_ms"):
             time.sleep(int(st["view_delay_ms"]) / 1000.0)
+        if st.get("bump_rev_on_next_patch"):
+            st["bump_rev_on_next_patch"] = False
+            st["view_revision"] = int(st.get("view_revision", 1)) + 1
         if st.get("view_fail"):
             return self.send_json({"detail": "view error"}, st["view_fail"])
         if st.get("view_fail_patch"):
@@ -582,6 +586,7 @@ def control(self, verb, path):
                   "directory_hidden_names", "outside_agents",
                   "view_labels", "view_agent_labels", "view_shown_names", "view_fail",
                   "view_fail_patch", "view_delay_ms",
+                  "bump_rev_on_next_patch",
                   "view_groups", "view_group_ids", "view_positions", "view_revision"):
             if k in body:
                 fc.state[k] = body[k]; handled = True

@@ -51,6 +51,7 @@ Item {
         id: organiseMenu
         anchor: organiseButton
         canReorder: pane.canReorder
+        canGroup: pane.dir && !pane.dir.incomplete
         reorderReason: pane.reorderReason
         canMoveUp: { pane.dir.revision; return pane.agentId !== "" && pane.dir.canMoveAgentUp(pane.agentId) }
         canMoveDown: { pane.dir.revision; return pane.agentId !== "" && pane.dir.canMoveAgentDown(pane.agentId) }

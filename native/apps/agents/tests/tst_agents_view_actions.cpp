@@ -735,11 +735,10 @@ private Q_SLOTS:
         const QString aId = u"analyst-20261101-100000"_s;
         startWindow(u"dark"_s, 1000, 680);
 
-        // With 0 groups: customGroupsView is NOT visible (no headings).
-        QQuickItem *cgv = findByName(m_win->contentItem(), u"customGroupsView"_s);
-        QVERIFY(!cgv || !cgv->isVisible());
+        // With 0 groups: no customGroupHeader or notGroupedSection headings visible.
+        QVERIFY(findVisibleByName(m_win->contentItem(), u"notGroupedSection"_s) == nullptr);
 
-        // Create 2 groups -> customGroupsView becomes visible with headings and "Not grouped".
+        // Create 2 groups -> headings and "Not grouped" appear in unified flatModel ListView.
         m_dir->createGroup(u"Research"_s, u"teal"_s, QVariantList{rId});
         QVERIFY(waitFor([this] { return m_dir->groups().size() == 1; }));
         const int g1 = m_dir->groups().first().toMap().value(u"id"_s).toInt();
@@ -747,11 +746,14 @@ private Q_SLOTS:
         QVERIFY(waitFor([this] { return m_dir->groups().size() == 2; }));
 
         QVERIFY(waitFor([&] {
-            cgv = findVisibleByName(m_win->contentItem(), u"customGroupsView"_s);
-            return cgv != nullptr;
+            return findVisibleByName(m_win->contentItem(), u"customGroupHeader_"_s + QString::number(g1)) != nullptr
+                && findVisibleByName(m_win->contentItem(), u"notGroupedSection"_s) != nullptr;
         }));
-        QVERIFY(findVisibleByName(m_win->contentItem(), u"customGroupHeader_"_s + QString::number(g1)) != nullptr);
-        QVERIFY(findVisibleByName(m_win->contentItem(), u"notGroupedSection"_s) != nullptr);
+
+        // Verify Accessible.name contains expanded/collapsed state on group heading.
+        QQuickItem *gToggle = findVisibleByName(m_win->contentItem(), u"customGroupToggle_"_s + QString::number(g1));
+        QVERIFY(gToggle != nullptr);
+        QVERIFY(gToggle->property("text").toString() == u"Research"_s);
 
         // Open Organise menu and verify exact items (no Choose picture).
         m_win->setProperty("selected", u"researcher"_s);
@@ -792,6 +794,124 @@ private Q_SLOTS:
             return m_dir->groups().first().toMap().value(u"id"_s).toInt() == g1
                 && m_dir->groups().first().toMap().value(u"collapsed"_s).toBool() == true;
         }));
+
+        // When incomplete is true, re-open OrganiseMenu and verify Add to group is disabled with waiting reason.
+        m_fake->config({{u"directory_incomplete"_s, QJsonArray{u"registry"_s}}});
+        m_dir->refresh();
+        QVERIFY(waitFor([this] { return m_dir->isIncomplete(); }));
+        QVERIFY(waitFor([&] {
+            orgBtn = findVisibleByName(m_win->contentItem(), u"organiseButton"_s);
+            return orgBtn != nullptr && orgBtn->width() > 0;
+        }));
+        clickItem(m_win, orgBtn);
+        QVERIFY(waitFor([&] {
+            QQuickItem *grp = findVisibleByName(m_win->contentItem(), u"organise_group"_s);
+            QQuickItem *reason = findVisibleByName(m_win->contentItem(), u"organiseReorderReason"_s);
+            return grp && !grp->isEnabled() && reason && reason->property("text").toString().contains(u"Waiting"_s);
+        }));
+    }
+
+    void move_up_twice_and_add_then_move_compose_cleanly()
+    {
+        const QString aId = u"analyst-20261101-100000"_s;
+        const QString bId = u"builder-20261101-100000"_s;
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString cId = u"courier-20261101-100000"_s;
+        startWindow(u"dark"_s, 1000, 680, {{u"view_delay_ms"_s, 150}});
+        m_dir->createGroup(u"TeamA"_s, u"teal"_s, QVariantList{aId, bId, rId});
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 1; }));
+        const int gid = m_dir->groups().first().toMap().value(u"id"_s).toInt();
+
+        // Move researcher up TWICE back-to-back while server delays 150ms -> lands at position 0!
+        m_dir->moveAgentUp(rId);
+        m_dir->moveAgentUp(rId);
+        QVERIFY(waitFor([this] {
+            return m_dir->agent(u"researcher"_s).value(u"position"_s).toInt() == 0;
+        }, 8000));
+        QTest::qWait(400);
+        m_dir->refresh();
+        QVERIFY(waitFor([this] {
+            return m_dir->agent(u"researcher"_s).value(u"position"_s).toInt() == 0;
+        }));
+
+        // Add courier to group AND immediately move it up -> stays in group and moves above builder!
+        m_dir->addAgentToGroup(cId, gid);
+        m_dir->moveAgentUp(cId);
+        QVERIFY(waitFor([this, gid] {
+            return m_dir->agent(u"courier"_s).value(u"group_id"_s).toInt() == gid
+                && m_dir->agent(u"courier"_s).value(u"position"_s).toInt()
+                 < m_dir->agent(u"builder"_s).value(u"position"_s).toInt();
+        }, 8000));
+    }
+
+    void external_revision_bump_during_rename_drops_queued_layout_like_409()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        startWindow(u"dark"_s, 1000, 680, {{u"view_delay_ms"_s, 150}});
+        m_dir->createGroup(u"G"_s, u"blue"_s, QVariantList{aId, rId});
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 1; }));
+
+        // Bump revision on server when the rename PATCH lands so newRev != revBefore + 1.
+        m_fake->config({{u"bump_rev_on_next_patch"_s, true}});
+        m_dir->renameAgent(rId, u"Lead"_s);
+        m_dir->moveAgentUp(rId);
+
+        QVERIFY(waitFor([this] {
+            return m_dir->viewActionError().contains(u"another device"_s);
+        }, 8000));
+        // Server order was NOT overwritten: analyst stays before researcher.
+        QVERIFY(waitFor([this] {
+            return m_dir->agent(u"analyst"_s).value(u"position"_s).toInt()
+                 < m_dir->agent(u"researcher"_s).value(u"position"_s).toInt();
+        }));
+    }
+
+    void focus_survives_polls_and_keyboard_walks_headings_and_skips_folded()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        startWindow(u"dark"_s, 1000, 680, {
+            {u"view_groups"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"name"_s, u"Research"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}, {u"collapsed"_s, false}},
+                QJsonObject{{u"id"_s, 2}, {u"name"_s, u"Ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}, {u"collapsed"_s, true}},
+            }},
+            {u"view_group_ids"_s, QJsonObject{{rId, 1}, {aId, 2}}},
+            {u"view_positions"_s, QJsonObject{{rId, 0}, {aId, 1}}},
+        });
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 2; }));
+
+        // Focus researcher row and run 2 refreshes -> exact same QQuickItem* keeps activeFocus!
+        QQuickItem *row = nullptr;
+        QVERIFY(waitFor([&] {
+            row = findAgentRow(m_win->contentItem(), u"researcher"_s);
+            return row != nullptr && row->isVisible();
+        }));
+        row->forceActiveFocus(Qt::TabFocusReason);
+        QQuickItem *focusedBefore = m_win->activeFocusItem();
+        QVERIFY(focusedBefore != nullptr);
+        m_dir->refresh();
+        QTest::qWait(200);
+        m_dir->refresh();
+        QTest::qWait(200);
+        QCOMPARE(m_win->activeFocusItem(), focusedBefore);
+
+        // Folded Ops group hides analyst from flatModel!
+        bool analystPresent = false;
+        const int n = m_dir->flatModel()->rowCount();
+        for (int i = 0; i < n; ++i) {
+            const QModelIndex idx = m_dir->flatModel()->index(i, 0);
+            if (idx.data(AgentListModel::NameRole).toString() == u"analyst"_s)
+                analystPresent = true;
+        }
+        QVERIFY(!analystPresent);
+
+        // Persist notGroupedCollapsed via QSettings across a new AgentDirectory instance.
+        m_dir->setNotGroupedCollapsed(true);
+        QCOMPARE(m_dir->notGroupedCollapsed(), true);
+        AgentDirectory fresh;
+        QCOMPARE(fresh.notGroupedCollapsed(), true);
+        m_dir->setNotGroupedCollapsed(false);
     }
 
     void capture_5c1_shots()

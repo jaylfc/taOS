@@ -97,13 +97,196 @@ void AgentDirectory::applyViewSnapshot(const QJsonObject &snap)
     for (const QVariantMap &g : parsedGroups)
         m_groups.append(g);
 
+    rebuildFlatModel();
     ++m_revision;
     Q_EMIT stateChanged();
     Q_EMIT viewChanged();
 }
 
+void AgentDirectory::commitWantedLayout(const QList<QPair<int, QStringList>> &groups,
+                                        const QStringList &ungrouped)
+{
+    m_wantedLayout.active = true;
+    m_wantedLayout.groups = groups;
+    m_wantedLayout.ungrouped = ungrouped;
+    m_wantedLayoutSeq = 0x7fffffff;
+
+    // Update effective m_groups order and counts immediately for UI responsiveness.
+    QHash<int, QVariantMap> groupMap;
+    for (const QVariant &gv : m_groups) {
+        const QVariantMap gm = gv.toMap();
+        groupMap.insert(gm.value(u"id"_s).toInt(), gm);
+    }
+    QVariantList reordered;
+    for (int i = 0; i < groups.size(); ++i) {
+        const int gid = groups.at(i).first;
+        if (groupMap.contains(gid)) {
+            QVariantMap gm = groupMap.value(gid);
+            gm.insert(u"position"_s, i);
+            gm.insert(u"count"_s, groups.at(i).second.size());
+            reordered.append(gm);
+        }
+    }
+    if (!reordered.isEmpty())
+        m_groups = reordered;
+
+    rebuildFlatModel();
+    ++m_revision;
+    Q_EMIT stateChanged();
+    Q_EMIT viewChanged();
+}
+
+void AgentDirectory::clearWantedLayout()
+{
+    m_wantedLayout.active = false;
+    m_wantedLayout.groups.clear();
+    m_wantedLayout.ungrouped.clear();
+    m_wantedLayoutSeq = 0;
+    rebuildFlatModel();
+}
+
+void AgentDirectory::rebuildFlatModel()
+{
+    if (!m_flatModel || !m_proxy)
+        return;
+
+    const bool filterActive = !m_text.isEmpty() || !m_state.isEmpty() || !m_device.isEmpty() || m_labelFilter > 0;
+    const int nProxy = m_proxy->rowCount();
+    const bool useCustomGroups = !m_groups.isEmpty() && !m_group;
+
+    auto entryFromProxyRow = [this](int pr) {
+        AgentListEntry e;
+        const QModelIndex idx = m_proxy->index(pr, 0);
+        auto roleVal = [this, &idx](const char *role) {
+            const int r = m_proxy->roleOf(role);
+            return r >= 0 ? m_proxy->data(idx, r) : QVariant();
+        };
+        e.rowKind = u"agent"_s;
+        e.id = roleVal("id").toString();
+        e.name = roleVal("name").toString();
+        e.rowKey = (e.name == u"taos-agent"_s) ? u"taos-agent"_s : (u"agent:"_s + e.name);
+        e.title = roleVal("title").toString();
+        e.agentState = roleVal("agentState").toString();
+        e.busy = roleVal("busy").toString();
+        e.actionError = roleVal("actionError").toString();
+        e.ownerLabel = roleVal("ownerLabel").toString();
+        e.colour = roleVal("colour").toString();
+        e.deviceName = roleVal("deviceName").toString();
+        e.deviceKind = roleVal("deviceKind").toString();
+        e.deviceReach = roleVal("deviceReach").toString();
+        e.labels = roleVal("labels").toList();
+        e.groupId = roleVal("group_id").toInt(0);
+        return e;
+    };
+
+    QList<AgentListEntry> out;
+    if (!useCustomGroups) {
+        for (int i = 0; i < nProxy; ++i)
+            out.append(entryFromProxyRow(i));
+        m_flatModel->setEntries(out);
+        return;
+    }
+
+    // Index all visible proxy agents by id and preserve taOS Agent pinned first.
+    QHash<QString, AgentListEntry> byId;
+    QStringList proxyIds;
+    bool hasTaos = false;
+    AgentListEntry taosEntry;
+    for (int i = 0; i < nProxy; ++i) {
+        AgentListEntry e = entryFromProxyRow(i);
+        if (e.name == u"taos-agent"_s || e.id == u"taos-agent"_s) {
+            hasTaos = true;
+            taosEntry = e;
+            continue;
+        }
+        byId.insert(e.id, e);
+        proxyIds.append(e.id);
+    }
+    if (hasTaos)
+        out.append(taosEntry);
+
+    QList<QPair<int, QStringList>> layoutGroups;
+    QStringList layoutUngrouped;
+    buildVisibleLayout(layoutGroups, layoutUngrouped);
+
+    QHash<int, QVariantMap> groupMeta;
+    for (const QVariant &gv : m_groups) {
+        const QVariantMap gm = gv.toMap();
+        groupMeta.insert(gm.value(u"id"_s).toInt(), gm);
+    }
+
+    QSet<QString> placed;
+    for (int gi = 0; gi < layoutGroups.size(); ++gi) {
+        const int gid = layoutGroups.at(gi).first;
+        const QVariantMap gm = groupMeta.value(gid);
+        QList<AgentListEntry> members;
+        for (const QString &aid : layoutGroups.at(gi).second) {
+            if (byId.contains(aid)) {
+                AgentListEntry e = byId.value(aid);
+                e.groupId = gid;
+                members.append(e);
+                placed.insert(aid);
+            }
+        }
+        if (filterActive && members.isEmpty())
+            continue;
+        AgentListEntry head;
+        head.rowKey = u"group:"_s + QString::number(gid);
+        head.rowKind = u"group"_s;
+        head.groupId = gid;
+        head.groupName = gm.value(u"name"_s).toString();
+        head.groupColour = gm.value(u"colour"_s).toString();
+        head.groupCount = filterActive ? members.size() : layoutGroups.at(gi).second.size();
+        head.groupCollapsed = gm.value(u"collapsed"_s).toBool();
+        head.groupIndex = gi;
+        out.append(head);
+        if (!head.groupCollapsed) {
+            for (const AgentListEntry &m : members)
+                out.append(m);
+        }
+    }
+
+    QList<AgentListEntry> loose;
+    for (const QString &aid : layoutUngrouped) {
+        if (byId.contains(aid) && !placed.contains(aid)) {
+            AgentListEntry e = byId.value(aid);
+            e.groupId = 0;
+            loose.append(e);
+            placed.insert(aid);
+        }
+    }
+    for (const QString &aid : proxyIds) {
+        if (!placed.contains(aid)) {
+            AgentListEntry e = byId.value(aid);
+            e.groupId = 0;
+            loose.append(e);
+        }
+    }
+    if (!loose.isEmpty()) {
+        AgentListEntry head;
+        head.rowKey = u"not-grouped"_s;
+        head.rowKind = u"not-grouped"_s;
+        head.groupId = 0;
+        head.groupName = tr("Not grouped");
+        head.groupCount = loose.size();
+        head.groupCollapsed = m_notGroupedCollapsed;
+        out.append(head);
+        if (!m_notGroupedCollapsed) {
+            for (const AgentListEntry &m : loose)
+                out.append(m);
+        }
+    }
+
+    m_flatModel->setEntries(out);
+}
+
 void AgentDirectory::buildVisibleLayout(QList<QPair<int, QStringList>> &groupsOut, QStringList &ungroupedOut) const
 {
+    if (m_wantedLayout.active) {
+        groupsOut = m_wantedLayout.groups;
+        ungroupedOut = m_wantedLayout.ungrouped;
+        return;
+    }
     groupsOut.clear();
     ungroupedOut.clear();
     QHash<int, int> groupIndex;
@@ -179,6 +362,7 @@ void AgentDirectory::enqueueLayoutFromLists(int expectedRevision,
             ungroupedJson.append(aid);
     }
 
+    commitWantedLayout(groups, ungrouped);
     ViewWriteOp op;
     op.method = u"PUT"_s;
     op.path = u"/api/agents/view/layout"_s;
@@ -268,6 +452,7 @@ void AgentDirectory::setGroupCollapsed(int groupId, bool collapsed)
         if (gm.value(u"id"_s).toInt() == groupId) {
             gm.insert(u"collapsed"_s, collapsed);
             m_groups[i] = gm;
+            rebuildFlatModel();
             ++m_revision;
             Q_EMIT stateChanged();
             Q_EMIT viewChanged();

@@ -20,19 +20,7 @@ FormSheet {
     property string newColour: "teal"
     property string filterQuery: ""
     readonly property bool touch: Look.phoneRoom(parent ? parent.width : 0) || Look.isCompact(parent ? parent.width : 0)
-
-    readonly property var colours: [
-        { key: "red", name: qsTr("Red") },
-        { key: "orange", name: qsTr("Orange") },
-        { key: "yellow", name: qsTr("Yellow") },
-        { key: "green", name: qsTr("Green") },
-        { key: "teal", name: qsTr("Teal") },
-        { key: "blue", name: qsTr("Blue") },
-        { key: "purple", name: qsTr("Purple") },
-        { key: "pink", name: qsTr("Pink") },
-        { key: "brown", name: qsTr("Brown") },
-        { key: "grey", name: qsTr("Grey") }
-    ]
+    readonly property bool isIncomplete: root.dir && root.dir.incomplete
 
     readonly property var filteredGroups: {
         const all = root.dir ? root.dir.groups : []
@@ -116,6 +104,7 @@ FormSheet {
     MenuChoice {
         objectName: "groupPickerRemove"
         visible: root.currentGroupId > 0
+        enabled: !root.isIncomplete
         Layout.fillWidth: true
         choice: false
         glyph: "minus"
@@ -125,6 +114,13 @@ FormSheet {
                 root.dir.removeAgentFromGroup(root.agentId)
             root.close()
         }
+    }
+    TaosText {
+        visible: root.isIncomplete
+        Layout.fillWidth: true
+        text: qsTr("Waiting for all devices to load")
+        font.pixelSize: Look.caption
+        color: Look.textTertiary
     }
 
     Rectangle {
@@ -175,50 +171,13 @@ FormSheet {
             }
         }
 
-        Flow {
+        ColourSwatches {
             Layout.fillWidth: true
-            spacing: Look.space2
-            Repeater {
-                model: root.colours
-                delegate: C.AbstractButton {
-                    id: gswatch
-                    required property var modelData
-                    readonly property bool chosen: root.newColour === modelData.key
-                    objectName: "newGroupColour_" + modelData.key
-                    implicitWidth: root.touch ? Look.minHit : 28
-                    implicitHeight: root.touch ? Look.minHit : 28
-                    focusPolicy: Qt.StrongFocus
-                    Accessible.role: Accessible.RadioButton
-                    Accessible.name: modelData.name
-                    Accessible.checked: chosen
-                    Accessible.onPressAction: clicked()
-                    onClicked: root.newColour = modelData.key
-                    background: Item {
-                        Rectangle {
-                            anchors.centerIn: parent
-                            width: root.touch ? 32 : 24
-                            height: root.touch ? 32 : 24
-                            radius: width / 2
-                            color: Look.hue(gswatch.modelData.key)
-                            border.width: gswatch.chosen ? 2 : 0
-                            border.color: Look.text
-                        }
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: width / 2
-                            color: "transparent"
-                            border.width: gswatch.visualFocus ? 2 : 0
-                            border.color: Look.focusRing
-                        }
-                    }
-                }
-            }
-            PillButton {
-                objectName: "newGroupColour_none"
-                text: qsTr("None")
-                variant: root.newColour === "" ? "tint" : "ghost"
-                onClicked: root.newColour = ""
-            }
+            selectedColour: root.newColour
+            objectNamePrefix: "newGroupColour_"
+            showNone: true
+            touch: root.touch
+            onPicked: (c) => root.newColour = c
         }
     }
 

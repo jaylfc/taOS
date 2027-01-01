@@ -10,6 +10,7 @@ C.Popup {
     id: root
     property Item anchor: null
     property bool canReorder: true
+    property bool canGroup: true
     property string reorderReason: ""
     property bool canMoveUp: false
     property bool canMoveDown: false
@@ -67,6 +68,7 @@ C.Popup {
             choice: false
             glyph: "folder"
             label: qsTr("Add to group")
+            enabled: root.canGroup
             onClicked: { root.close(); root.groupRequested() }
         }
         MenuChoice {

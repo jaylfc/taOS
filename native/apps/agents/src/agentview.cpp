@@ -87,6 +87,7 @@ void AgentDirectory::drainViewWriteQueue()
                         if (m_viewWriteQueue.at(i).isLayout)
                             m_viewWriteQueue.removeAt(i);
                     }
+                    clearWantedLayout();
                     const QJsonObject fields = r.error.fields().toObject();
                     if (fields.contains(u"current"_s) && fields.value(u"current"_s).isObject())
                         applyViewSnapshot(fields.value(u"current"_s).toObject());
@@ -97,6 +98,7 @@ void AgentDirectory::drainViewWriteQueue()
                     return;
                 }
                 if (op.isLayout && r.error.httpStatus() == 503) {
+                    clearWantedLayout();
                     const QString msg = r.error.message().trimmed();
                     setViewActionError(msg.isEmpty()
                                            ? tr("Agent list is incomplete; wait for all devices to load before reordering.")
@@ -106,6 +108,8 @@ void AgentDirectory::drainViewWriteQueue()
                     drainViewWriteQueue();
                     return;
                 }
+                if (op.isLayout)
+                    clearWantedLayout();
                 setViewActionError(r.error.userMessage());
                 if (op.isLabelPatch && !op.labelAgentId.isEmpty()) {
                     m_wantedLabels.remove(op.labelAgentId);
@@ -127,13 +131,45 @@ void AgentDirectory::drainViewWriteQueue()
             if (snap.contains(u"revision"_s)) {
                 const int newRev = snap.value(u"revision"_s).toInt();
                 if (newRev > 0) {
+                    m_lastWriteFetchSeq = m_fetchSeq;
+                    bool hasQueuedLayout = false;
+                    for (const ViewWriteOp &queued : m_viewWriteQueue) {
+                        if (queued.isLayout) {
+                            hasQueuedLayout = true;
+                            break;
+                        }
+                    }
+                    // Strict chaining: advance queued layouts ONLY when newRev == revBefore + 1.
+                    if (hasQueuedLayout && revBefore > 0 && newRev != revBefore + 1) {
+                        for (int i = m_viewWriteQueue.size() - 1; i >= 0; --i) {
+                            if (m_viewWriteQueue.at(i).isLayout)
+                                m_viewWriteQueue.removeAt(i);
+                        }
+                        clearWantedLayout();
+                        applyViewSnapshot(snap);
+                        setViewActionError(tr("Order changed on another device; reloaded the latest layout."));
+                        if (m_running)
+                            fetchDirectory();
+                        drainViewWriteQueue();
+                        return;
+                    }
                     m_viewRevision = newRev;
-                    // Revision chaining: advance queued layout ops that were based on our previous revision.
                     for (ViewWriteOp &queued : m_viewWriteQueue) {
                         if (queued.isLayout && queued.expectedRevision == revBefore)
                             queued.expectedRevision = newRev;
                     }
                 }
+            }
+            if (op.isLayout) {
+                bool moreLayout = false;
+                for (const ViewWriteOp &queued : m_viewWriteQueue) {
+                    if (queued.isLayout) {
+                        moreLayout = true;
+                        break;
+                    }
+                }
+                if (!moreLayout)
+                    m_wantedLayoutSeq = m_fetchSeq;
             }
             if (op.isLabelPatch && !op.labelAgentId.isEmpty()) {
                 bool moreForAgent = false;
