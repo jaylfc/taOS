@@ -121,6 +121,7 @@ Item {
             id: searchBar
             engine: root.engine
             Layout.fillWidth: true
+            onClosedByUser: if (!root.narrow) composer.focusInput()
         }
 
         // ---- transcript -----------------------------------------------------------------------

@@ -225,6 +225,113 @@ private Q_SLOTS:
         QVERIFY(!m_engine->searchOpen());
     }
 
+    void pending_jump_clears_when_missing_or_load_fails()
+    {
+        open(false);
+        // Case A: page shown, hasOlder == false, target missing -> must clear immediately.
+        QVERIFY(!m_engine->hasOlder());
+        m_engine->jumpToMessage(u"does-not-exist-anywhere"_s);
+        QVERIFY(!m_engine->hasPendingJump());
+        QCOMPARE(m_engine->jumpNotice(), u"Could not reach this message"_s);
+
+        // Case B: hasOlder == true, loadOlder fails (HTTP 500) -> must clear pending jump.
+        QJsonArray extra;
+        for (int i = 0; i < 65; ++i) {
+            extra.append(QJsonObject{
+                {u"id"_s, QString(u"fail-old-%1"_s).arg(i)},
+                {u"channel_id"_s, u"ch-general"_s},
+                {u"author_id"_s, u"alpha"_s},
+                {u"author_type"_s, u"agent"_s},
+                {u"content"_s, QString(u"line %1"_s).arg(i)},
+                {u"created_at"_s, 1700000000.0 + i},
+            });
+        }
+        m_fake->post("/__fake/chat", {{u"replace_messages"_s, QJsonObject{{u"ch-general"_s, extra}}}});
+        m_engine->reloadMessages();
+        QVERIFY(waitFor([this] { return !m_engine->messagesLoading() && m_engine->hasOlder(); }));
+        m_fake->post("/__fake/chat", {{u"fail_older"_s, true}});
+
+        m_engine->jumpToMessage(u"fail-old-1"_s);
+        QVERIFY(waitFor([this] { return !m_engine->loadingOlder() && !m_engine->hasPendingJump(); }, 5000));
+        QCOMPARE(m_engine->jumpNotice(), u"Could not reach this message"_s);
+    }
+
+    void switching_channel_drops_pending_jump_from_previous_channel()
+    {
+        open(false);
+        QJsonArray extra;
+        for (int i = 0; i < 65; ++i) {
+            extra.append(QJsonObject{
+                {u"id"_s, QString(u"chan-a-old-%1"_s).arg(i)},
+                {u"channel_id"_s, u"ch-general"_s},
+                {u"author_id"_s, u"alpha"_s},
+                {u"author_type"_s, u"agent"_s},
+                {u"content"_s, QString(u"line %1"_s).arg(i)},
+                {u"created_at"_s, 1700000000.0 + i},
+            });
+        }
+        m_fake->post("/__fake/chat", {{u"replace_messages"_s, QJsonObject{{u"ch-general"_s, extra}}}});
+        m_engine->reloadMessages();
+        QVERIFY(waitFor([this] { return !m_engine->messagesLoading() && m_engine->hasOlder(); }));
+
+        m_engine->jumpToMessage(u"chan-a-old-1"_s);
+        QVERIFY(m_engine->hasPendingJump());
+
+        // Switching to ch-build must drop ch-general's pending jump immediately.
+        m_engine->openChannel(u"ch-build"_s);
+        QVERIFY(!m_engine->hasPendingJump());
+        QVERIFY(m_engine->jumpNotice().isEmpty());
+    }
+
+    void deep_jump_past_eight_pages_reports_progress_and_reaches_or_stops()
+    {
+        open(false);
+        // 460 messages = 10 pages of 50 (past old 8-page cap).
+        QJsonArray many;
+        for (int i = 0; i < 460; ++i) {
+            many.append(QJsonObject{
+                {u"id"_s, QString(u"deep-msg-%1"_s).arg(i)},
+                {u"channel_id"_s, u"ch-general"_s},
+                {u"author_id"_s, u"alpha"_s},
+                {u"author_type"_s, u"agent"_s},
+                {u"content"_s, i == 3 ? u"very-ancient-needle"_s : QString(u"deep line %1"_s).arg(i)},
+                {u"created_at"_s, 1700000000.0 + i},
+            });
+        }
+        m_fake->post("/__fake/chat", {{u"replace_messages"_s, QJsonObject{{u"ch-general"_s, many}}}});
+        m_engine->reloadMessages();
+        QVERIFY(waitFor([this] { return !m_engine->messagesLoading() && m_engine->hasOlder(); }));
+
+        m_engine->openSearch();
+        m_engine->jumpToMessage(u"deep-msg-3"_s);
+        QCOMPARE(m_engine->jumpNotice(), u"Loading older messages..."_s);
+        QVERIFY(waitFor([this] { return m_engine->highlightedMessageId() == u"deep-msg-3"_s; }, 12000));
+        QVERIFY(!m_engine->hasPendingJump());
+        QVERIFY(m_engine->jumpNotice().isEmpty());
+    }
+
+    void enter_steps_through_matches_and_shift_enter_goes_back()
+    {
+        open(false);
+        m_engine->openSearch();
+        m_engine->runSearch(u"tag"_s);
+        QVERIFY(waitFor([this] { return !m_engine->searchLoading() && m_engine->searchResults().size() >= 2; }));
+        const QString id0 = m_engine->searchResults()[0].toMap().value(u"id"_s).toString();
+        const QString id1 = m_engine->searchResults()[1].toMap().value(u"id"_s).toString();
+
+        QQuickItem *field = findByName(u"convSearchField"_s);
+        QVERIFY(field);
+        field->forceActiveFocus();
+
+        // First Enter jumps to match 0; second Enter advances to match 1; Shift+Enter goes back to match 0.
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QCOMPARE(m_engine->highlightedMessageId(), id0);
+        QTest::keyClick(m_win, Qt::Key_Return);
+        QCOMPARE(m_engine->highlightedMessageId(), id1);
+        QTest::keyClick(m_win, Qt::Key_Return, Qt::ShiftModifier);
+        QCOMPARE(m_engine->highlightedMessageId(), id0);
+    }
+
     void capture_s3_shots()
     {
         const QString outDir = qEnvironmentVariable("S3_SHOTS_DIR");

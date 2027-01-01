@@ -70,6 +70,7 @@ class ChatEngine : public QObject
     Q_PROPERTY(QVariantList searchResults READ searchResults NOTIFY searchChanged)
     Q_PROPERTY(QString highlightedMessageId READ highlightedMessageId NOTIFY highlightedMessageChanged)
     Q_PROPERTY(bool hasPendingJump READ hasPendingJump NOTIFY highlightedMessageChanged)
+    Q_PROPERTY(QString jumpNotice READ jumpNotice NOTIFY highlightedMessageChanged)
 public:
     explicit ChatEngine(QObject *parent = nullptr);
     ~ChatEngine() override;
@@ -137,6 +138,7 @@ public:
     QVariantList searchResults() const { return m_searchResults; }
     QString highlightedMessageId() const { return m_highlightedMessageId; }
     bool hasPendingJump() const { return !m_pendingJumpId.isEmpty(); }
+    QString jumpNotice() const { return m_jumpNotice; }
     static bool isSafeAttachmentUrl(const QString &apiUrl);
     static bool isSafeDirectOpen(const QString &localFilePath, const QString &filename);
     void setDownloadsDirForTest(const QString &dir) { m_downloadsDirOverride = dir; }
@@ -269,7 +271,7 @@ private:
     void setMessageActionError(const QString &msg);
     void fetchPins(const QString &channelId);
     void resetSearchState(bool keepPendingJump = false);
-    void resolvePendingJump();
+    void resolvePendingJump(bool loadOk = true);
     void sendLocal(const QString &localId, const QString &text, const QJsonArray &attachments = {}, const QString &threadId = {});
     void markGap(); // the socket dropped: what arrives from now on may have a hole before it
     void resync();  // the socket is up (again): ask for what it did not deliver
@@ -372,7 +374,8 @@ private:
     int m_searchSeq = 0;
     QString m_highlightedMessageId;
     QString m_pendingJumpId;
-    int m_pendingJumpPages = 0;
+    QString m_pendingJumpChannel;
+    QString m_jumpNotice;
     QTimer m_highlightTimer;
     friend class TstMessages;
 };

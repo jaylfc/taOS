@@ -12,7 +12,9 @@ Item {
     readonly property bool phone: Look.phoneRoom(Window.width) || Look.isCompact(Window.width)
     readonly property int hitCount: engine.searchResults.length
     property int currentHit: 0
+    property bool jumpedCurrent: false
     property bool resultsExpanded: true
+    signal closedByUser()
 
     visible: engine.searchOpen
     implicitHeight: visible ? col.implicitHeight : 0
@@ -29,6 +31,7 @@ Item {
         if (hitCount <= 0)
             return
         currentHit = (currentHit + delta + hitCount) % hitCount
+        jumpedCurrent = true
         const hit = engine.searchResults[currentHit]
         if (hit && hit.id)
             engine.jumpToMessage(hit.id)
@@ -40,12 +43,15 @@ Item {
             if (!root.engine.searchOpen) {
                 searchField.text = ""
                 root.currentHit = 0
+                root.jumpedCurrent = false
                 root.resultsExpanded = true
             } else {
                 if (searchField.text !== root.engine.searchQuery && !searchField.activeFocus)
                     searchField.text = root.engine.searchQuery
-                if (root.currentHit >= root.hitCount)
+                if (root.currentHit >= root.hitCount) {
                     root.currentHit = 0
+                    root.jumpedCurrent = false
+                }
             }
         }
     }
@@ -55,6 +61,7 @@ Item {
         interval: 180
         onTriggered: {
             root.currentHit = 0
+            root.jumpedCurrent = false
             root.resultsExpanded = true
             root.engine.runSearch(searchField.text)
         }
@@ -100,26 +107,52 @@ Item {
                         if (text !== root.engine.searchQuery)
                             debounce.restart()
                     }
-                    Keys.onEscapePressed: root.engine.closeSearch()
-                    Keys.onReturnPressed: {
+                    onPressed: root.resultsExpanded = true
+                    onActiveFocusChanged: if (activeFocus) root.resultsExpanded = true
+                    Keys.onEscapePressed: {
+                        root.engine.closeSearch()
+                        root.closedByUser()
+                    }
+                    Keys.onReturnPressed: (event) => {
                         debounce.stop()
-                        if (text !== root.engine.searchQuery)
+                        if (text !== root.engine.searchQuery) {
+                            root.currentHit = 0
+                            root.jumpedCurrent = false
+                            root.resultsExpanded = true
                             root.engine.runSearch(text)
-                        else if (root.hitCount > 0)
-                            root.stepHit(0)
+                        } else if (root.hitCount > 0) {
+                            if (event.modifiers & Qt.ShiftModifier)
+                                root.stepHit(-1)
+                            else if (!root.jumpedCurrent)
+                                root.stepHit(0)
+                            else
+                                root.stepHit(1)
+                        }
                     }
                 }
 
-                TaosText {
-                    id: countLabel
-                    objectName: "convSearchCount"
-                    visible: root.engine.searchQuery.trim().length >= 2 && !root.engine.searchLoading && root.engine.searchError === ""
-                    text: root.hitCount === 0
-                        ? qsTr("0 matches")
-                        : qsTr("%1 / %2").arg(root.currentHit + 1).arg(root.hitCount)
-                    font.pixelSize: Look.small
-                    color: Look.textSecondary
-                    font.features: { "tnum": 1 }
+                Item {
+                    visible: root.engine.searchQuery.trim().length >= 2 && root.engine.searchError === "" && (!root.engine.searchLoading || root.hitCount > 0)
+                    implicitWidth: countLabel.implicitWidth + 8
+                    implicitHeight: root.phone ? Look.minHit : 28
+                    TaosText {
+                        id: countLabel
+                        objectName: "convSearchCount"
+                        anchors.centerIn: parent
+                        text: root.hitCount === 0
+                            ? qsTr("0 matches")
+                            : (root.hitCount >= 50
+                                ? qsTr("%1 / 50+").arg(root.currentHit + 1)
+                                : qsTr("%1 / %2").arg(root.currentHit + 1).arg(root.hitCount))
+                        font.pixelSize: Look.small
+                        color: Look.textSecondary
+                        font.features: { "tnum": 1 }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.resultsExpanded = true
+                    }
                 }
 
                 C.AbstractButton {
@@ -161,25 +194,42 @@ Item {
                     hoverEnabled: true
                     Accessible.role: Accessible.Button
                     Accessible.name: qsTr("Close search")
-                    onClicked: root.engine.closeSearch()
+                    onClicked: {
+                        root.engine.closeSearch()
+                        root.closedByUser()
+                    }
                     background: Rectangle { radius: 6; color: closeBtn.hovered ? Look.hover : "transparent" }
                     contentItem: MIcon { name: "x"; size: 15; color: Look.textSecondary }
                 }
             }
         }
 
-        // Results drawer (visible once query has >= 2 chars)
+        // Jump progress / unreachable status line (Item 3)
+        TaosText {
+            id: jumpNoticeLabel
+            objectName: "convJumpNotice"
+            visible: root.visible && root.engine.jumpNotice !== ""
+            Layout.fillWidth: true
+            Layout.leftMargin: 4
+            text: root.engine.jumpNotice
+            font.pixelSize: Look.small
+            color: root.engine.hasPendingJump ? Look.textSecondary : Look.warning
+            elide: Text.ElideRight
+        }
+
+        // Results drawer (keeps previous matches visible while typing/loading)
         Rectangle {
             id: resultsCard
             objectName: "convSearchResults"
             readonly property bool hasQuery: root.engine.searchQuery.trim().length >= 2
+            readonly property bool showExisting: root.hitCount > 0 && root.engine.searchError === ""
             visible: root.visible && hasQuery && root.resultsExpanded
             Layout.fillWidth: true
             implicitHeight: {
                 if (!visible) return 0
-                if (root.engine.searchLoading || root.engine.searchError !== "" || root.hitCount === 0)
-                    return 42
-                return Math.min(220, resultsList.contentHeight + 8)
+                if (showExisting)
+                    return Math.min(220, resultsList.contentHeight + 8)
+                return 42
             }
             radius: 10
             color: Look.card
@@ -189,7 +239,7 @@ Item {
 
             TaosText {
                 anchors.centerIn: parent
-                visible: root.engine.searchLoading
+                visible: root.engine.searchLoading && !resultsCard.showExisting
                 text: qsTr("Searching...")
                 font.pixelSize: Look.small
                 color: Look.textTertiary
@@ -216,7 +266,7 @@ Item {
                 id: resultsList
                 anchors.fill: parent
                 anchors.margins: 4
-                visible: !root.engine.searchLoading && root.engine.searchError === "" && root.hitCount > 0
+                visible: resultsCard.showExisting
                 model: root.engine.searchResults
                 clip: true
                 spacing: 2
@@ -240,6 +290,7 @@ Item {
                     Accessible.name: modelData.author + ": " + modelData.preview
                     onClicked: {
                         root.currentHit = index
+                        root.jumpedCurrent = true
                         root.engine.jumpToMessage(modelData.id)
                         if (root.phone)
                             root.resultsExpanded = false

@@ -536,7 +536,8 @@ void ChatEngine::applyArguments(const QStringList &args)
     }
     if (!targetMsg.isEmpty()) {
         m_pendingJumpId = targetMsg;
-        m_pendingJumpPages = 0;
+        m_pendingJumpChannel = targetChannel; // empty for --agent or current channel, bound on open
+        m_jumpNotice.clear();
         Q_EMIT highlightedMessageChanged();
     }
     if (!targetChannel.isEmpty()) {
@@ -547,6 +548,7 @@ void ChatEngine::applyArguments(const QStringList &args)
     } else if (!targetAgent.isEmpty()) {
         openAgent(targetAgent);
     } else if (!targetMsg.isEmpty() && m_pageShown) {
+        m_pendingJumpChannel = m_selected;
         resolvePendingJump();
     }
 }
@@ -557,7 +559,7 @@ void ChatEngine::openChannel(const QString &id)
         return;
     if (id == m_selected && m_messageModel.count() > 0) {
         Q_EMIT selectedBumped();
-        if (!m_pendingJumpId.isEmpty())
+        if (!m_pendingJumpId.isEmpty() && (m_pendingJumpChannel.isEmpty() || m_pendingJumpChannel == id))
             resolvePendingJump();
         return;
     }
@@ -572,7 +574,11 @@ void ChatEngine::openChannel(const QString &id)
     cancelReply();
     cancelEdit();
     setMessageActionError(QString());
-    resetSearchState(/*keepPendingJump=*/!m_pendingJumpId.isEmpty());
+    const bool keepJump = !m_pendingJumpId.isEmpty()
+                          && (m_pendingJumpChannel.isEmpty() || m_pendingJumpChannel == id);
+    resetSearchState(keepJump);
+    if (keepJump)
+        m_pendingJumpChannel = id;
     m_messageModel.clear();
     m_typing.clear();
     m_hasOlder = false;

@@ -11,8 +11,6 @@ using namespace Qt::StringLiterals;
 namespace Taos::Messages {
 
 namespace {
-constexpr int kMaxJumpPages = 8;
-
 QString formatHitTime(double epochSec)
 {
     if (epochSec <= 0)
@@ -47,6 +45,13 @@ void ChatEngine::openSearch()
 
 void ChatEngine::closeSearch()
 {
+    const bool hadJump = !m_pendingJumpId.isEmpty() || !m_jumpNotice.isEmpty();
+    if (hadJump) {
+        m_pendingJumpId.clear();
+        m_pendingJumpChannel.clear();
+        m_jumpNotice.clear();
+        Q_EMIT highlightedMessageChanged();
+    }
     if (!m_searchOpen && m_searchQuery.isEmpty() && m_searchResults.isEmpty()
         && m_searchError.isEmpty() && !m_searchLoading)
         return;
@@ -69,6 +74,12 @@ void ChatEngine::runSearch(const QString &query)
     const QString trimmed = query.trimmed();
     m_searchQuery = query;
     ++m_searchSeq;
+    if (!m_pendingJumpId.isEmpty() || !m_jumpNotice.isEmpty()) {
+        m_pendingJumpId.clear();
+        m_pendingJumpChannel.clear();
+        m_jumpNotice.clear();
+        Q_EMIT highlightedMessageChanged();
+    }
     if (m_selected.isEmpty() || trimmed.size() < 2) {
         m_searchLoading = false;
         m_searchError.clear();
@@ -145,47 +156,63 @@ void ChatEngine::jumpToMessage(const QString &messageId)
         return;
     const int row = m_messageModel.indexOfId(messageId);
     if (row >= 0) {
-        const bool hadPending = !m_pendingJumpId.isEmpty();
         m_pendingJumpId.clear();
-        m_pendingJumpPages = 0;
+        m_pendingJumpChannel.clear();
+        m_jumpNotice.clear();
         m_highlightedMessageId = messageId;
         m_highlightTimer.start();
-        if (hadPending || !m_highlightedMessageId.isEmpty())
-            Q_EMIT highlightedMessageChanged();
+        Q_EMIT highlightedMessageChanged();
         Q_EMIT jumpRequested(row);
         return;
     }
-    m_pendingJumpId = messageId;
-    m_pendingJumpPages = 0;
-    Q_EMIT highlightedMessageChanged();
-    if (m_pageShown && m_hasOlder && !m_loadingOlder) {
-        ++m_pendingJumpPages;
-        loadOlder();
+    if (m_pageShown && !m_hasOlder) {
+        m_pendingJumpId.clear();
+        m_pendingJumpChannel.clear();
+        m_jumpNotice = tr("Could not reach this message");
+        Q_EMIT highlightedMessageChanged();
+        return;
     }
+    m_pendingJumpId = messageId;
+    m_pendingJumpChannel = m_selected;
+    m_jumpNotice = tr("Loading older messages...");
+    Q_EMIT highlightedMessageChanged();
+    if (m_pageShown && m_hasOlder && !m_loadingOlder)
+        loadOlder();
 }
 
-void ChatEngine::resolvePendingJump()
+void ChatEngine::resolvePendingJump(bool loadOk)
 {
     if (m_pendingJumpId.isEmpty() || m_selected.isEmpty())
         return;
+    if (!m_pendingJumpChannel.isEmpty() && m_pendingJumpChannel != m_selected) {
+        m_pendingJumpId.clear();
+        m_pendingJumpChannel.clear();
+        m_jumpNotice.clear();
+        Q_EMIT highlightedMessageChanged();
+        return;
+    }
     const int row = m_messageModel.indexOfId(m_pendingJumpId);
     if (row >= 0) {
         const QString target = m_pendingJumpId;
         m_pendingJumpId.clear();
-        m_pendingJumpPages = 0;
+        m_pendingJumpChannel.clear();
+        m_jumpNotice.clear();
         m_highlightedMessageId = target;
         m_highlightTimer.start();
         Q_EMIT highlightedMessageChanged();
         Q_EMIT jumpRequested(row);
         return;
     }
-    if (m_hasOlder && !m_loadingOlder && m_pendingJumpPages < kMaxJumpPages) {
-        ++m_pendingJumpPages;
+    if (loadOk && m_hasOlder && !m_loadingOlder) {
+        m_pendingJumpChannel = m_selected;
+        m_jumpNotice = tr("Loading older messages...");
+        Q_EMIT highlightedMessageChanged();
         loadOlder();
         return;
     }
     m_pendingJumpId.clear();
-    m_pendingJumpPages = 0;
+    m_pendingJumpChannel.clear();
+    m_jumpNotice = tr("Could not reach this message");
     Q_EMIT highlightedMessageChanged();
 }
 
@@ -213,12 +240,13 @@ void ChatEngine::resetSearchState(bool keepPendingJump)
         Q_EMIT searchChanged();
 
     const bool hlDirty = !m_highlightedMessageId.isEmpty()
-                         || (!keepPendingJump && !m_pendingJumpId.isEmpty());
+                         || (!keepPendingJump && (!m_pendingJumpId.isEmpty() || !m_jumpNotice.isEmpty()));
     m_highlightTimer.stop();
     m_highlightedMessageId.clear();
     if (!keepPendingJump) {
         m_pendingJumpId.clear();
-        m_pendingJumpPages = 0;
+        m_pendingJumpChannel.clear();
+        m_jumpNotice.clear();
     }
     if (hlDirty)
         Q_EMIT highlightedMessageChanged();

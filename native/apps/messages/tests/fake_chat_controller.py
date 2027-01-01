@@ -245,6 +245,8 @@ class H(fc.H):
                 return self.send_json({"error": "Channel not found"}, 404)
             limit = int(q.get("limit", "50"))
             if "before" in q:
+                if chat.get("fail_older"):
+                    return self.send_json({"error": "history unavailable"}, 500)
                 msgs = [x for x in msgs if x["created_at"] < float(q["before"])]
             with lk:  # a copy: what is stored after this is not in the answer
                 page = json.loads(json.dumps(msgs[-limit:]))
@@ -656,6 +658,9 @@ class H(fc.H):
             if "hold_searchs" in b:
                 with lk:
                     chat["hold_searchs"] = bool(b["hold_searchs"])
+            if "fail_older" in b:
+                with lk:
+                    chat["fail_older"] = bool(b["fail_older"])
             if "channels" in b:
                 with lk:
                     chat["channels"] = b["channels"]
