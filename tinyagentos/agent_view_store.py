@@ -137,6 +137,17 @@ class AgentViewStore(AgentViewGroupsMixin, AgentViewLayoutMixin, BaseStore):
                 result.setdefault(agent_id, []).append(label_id)
         return result
 
+    async def all_agent_labels(self, user_id: str) -> dict[str, list[int]]:
+        """All label ids per agent for *user_id*, including label-only agents."""
+        result: dict[str, list[int]] = {}
+        async with self._db.execute(
+            "SELECT agent_id, label_id FROM agent_view_agent_label WHERE user_id = ? ORDER BY label_id",
+            (user_id,),
+        ) as cur:
+            for agent_id, label_id in await cur.fetchall():
+                result.setdefault(agent_id, []).append(label_id)
+        return result
+
     async def rekey_agent(self, old_id: str, new_id: str) -> int:
         """Move all per-user view rows and labels from *old_id* to *new_id* in one transaction.
 
