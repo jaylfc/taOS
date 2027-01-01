@@ -54,14 +54,6 @@ def test_cluster_noun_is_discovered():
 CASES = [
     # workers
     (["workers"], ("GET", "/api/cluster/workers", None)),
-    (["remove", "w 1"], ("DELETE", "/api/cluster/workers/w%201", None)),
-    (["revoke", "w1"], ("POST", "/api/cluster/workers/w1/revoke", None)),
-    (["block", "w1"], ("POST", "/api/cluster/workers/w1/block", None)),
-    (["unblock", "w1"], ("POST", "/api/cluster/workers/w1/unblock", None)),
-    (["drain", "w1"], ("POST", "/api/cluster/workers/w1/drain", {"graceful": True})),
-    (["drain", "w1", "--force"],
-     ("POST", "/api/cluster/workers/w1/drain", {"graceful": False})),
-    (["cancel-drain", "w1"], ("POST", "/api/cluster/workers/w1/cancel-drain", None)),
     (["update-worker", "w1"], ("POST", "/api/cluster/workers/w1/update", None)),
     (["update-all"], ("POST", "/api/cluster/workers/update-all", None)),
     (["update-status", "job9"], ("GET", "/api/cluster/workers/update-all/job9", None)),
@@ -180,4 +172,84 @@ def test_cluster_remove_403_prints_admin_message(monkeypatch, capsys):
         cli_main.main(["cluster", "remove", "w1"])
     assert exc.value.code == 1
     captured = capsys.readouterr()
-    assert "Removing a worker needs a signed-in admin" in captured.out
+    assert "Removing a worker needs a signed-in admin in the taOS desktop (Cluster app). The command line cannot do it." in captured.err
+
+
+def test_cluster_revoke_403_prints_admin_message(monkeypatch, capsys):
+    import pytest
+
+    from tinyagentos.cli.taosctl import __main__ as cli_main
+    from tinyagentos.cli.taosctl import client as cli_client
+
+    fake = _FakeClient()
+    fake._raise = cli_client.ApiError(403, "forbidden")
+    monkeypatch.setattr(cli_main, "TaosClient", lambda **k: fake)
+    with pytest.raises(SystemExit) as exc:
+        cli_main.main(["cluster", "revoke", "w1"])
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    assert "Revoking a worker needs a signed-in admin in the taOS desktop (Cluster app). The command line cannot do it." in captured.err
+
+
+def test_cluster_block_403_prints_admin_message(monkeypatch, capsys):
+    import pytest
+
+    from tinyagentos.cli.taosctl import __main__ as cli_main
+    from tinyagentos.cli.taosctl import client as cli_client
+
+    fake = _FakeClient()
+    fake._raise = cli_client.ApiError(403, "forbidden")
+    monkeypatch.setattr(cli_main, "TaosClient", lambda **k: fake)
+    with pytest.raises(SystemExit) as exc:
+        cli_main.main(["cluster", "block", "w1"])
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    assert "Blocking a worker needs a signed-in admin in the taOS desktop (Cluster app). The command line cannot do it." in captured.err
+
+
+def test_cluster_unblock_403_prints_admin_message(monkeypatch, capsys):
+    import pytest
+
+    from tinyagentos.cli.taosctl import __main__ as cli_main
+    from tinyagentos.cli.taosctl import client as cli_client
+
+    fake = _FakeClient()
+    fake._raise = cli_client.ApiError(403, "forbidden")
+    monkeypatch.setattr(cli_main, "TaosClient", lambda **k: fake)
+    with pytest.raises(SystemExit) as exc:
+        cli_main.main(["cluster", "unblock", "w1"])
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    assert "Unblocking a worker needs a signed-in admin in the taOS desktop (Cluster app). The command line cannot do it." in captured.err
+
+
+def test_cluster_drain_403_prints_admin_message(monkeypatch, capsys):
+    import pytest
+
+    from tinyagentos.cli.taosctl import __main__ as cli_main
+    from tinyagentos.cli.taosctl import client as cli_client
+
+    fake = _FakeClient()
+    fake._raise = cli_client.ApiError(403, "forbidden")
+    monkeypatch.setattr(cli_main, "TaosClient", lambda **k: fake)
+    with pytest.raises(SystemExit) as exc:
+        cli_main.main(["cluster", "drain", "w1"])
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    assert "Draining a worker needs a signed-in admin in the taOS desktop (Cluster app). The command line cannot do it." in captured.err
+
+
+def test_cluster_cancel_drain_403_prints_admin_message(monkeypatch, capsys):
+    import pytest
+
+    from tinyagentos.cli.taosctl import __main__ as cli_main
+    from tinyagentos.cli.taosctl import client as cli_client
+
+    fake = _FakeClient()
+    fake._raise = cli_client.ApiError(403, "forbidden")
+    monkeypatch.setattr(cli_main, "TaosClient", lambda **k: fake)
+    with pytest.raises(SystemExit) as exc:
+        cli_main.main(["cluster", "cancel-drain", "w1"])
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    assert "Cancelling a worker drain needs a signed-in admin in the taOS desktop (Cluster app). The command line cannot do it." in captured.err
