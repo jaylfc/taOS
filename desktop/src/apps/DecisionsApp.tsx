@@ -15,6 +15,9 @@ import { TAB_LABEL } from "./decisions/types";
 import { asDecisionList, relativeTime } from "./decisions/format";
 import { DecisionRow } from "./decisions/DecisionRow";
 import { DecisionDetail } from "./decisions/DecisionDetail";
+import { EarlierDetail, type EarlierItem } from "./decisions/EarlierDetail";
+import { earlierKey } from "./decisions/earlier";
+import { useEarlierArchive } from "./decisions/useEarlierArchive";
 
 const TABS: { id: TabKey; label: string }[] = [
   { id: "pending", label: "Pending" },
@@ -27,13 +30,15 @@ const NONE_FAILED: Record<TabKey, boolean> = { pending: false, answered: false, 
 type Selected =
   | { kind: "decision"; id: string }
   | { kind: "auth"; id: string }
-  | { kind: "scope"; id: string };
+  | { kind: "scope"; id: string }
+  | { kind: "earlier"; id: string; itemKind: "scope_request" | "auth_request" };
 
 function RequestRow({
   id,
   name,
   status,
   icon,
+  dot = true,
   selected,
   onOpen,
 }: {
@@ -41,6 +46,7 @@ function RequestRow({
   name: string;
   status: string;
   icon: typeof ShieldQuestion;
+  dot?: boolean;
   selected: boolean;
   onOpen: () => void;
 }) {
@@ -53,7 +59,7 @@ function RequestRow({
         name={name}
         status={status}
         icon={icon}
-        dot
+        dot={dot}
         selected={selected}
         onClick={onOpen}
       />
@@ -62,12 +68,24 @@ function RequestRow({
   );
 }
 
+function formatArchiveRequestStatus(item: EarlierItem): string {
+  const outcomeLabel =
+    item.outcome === "allowed"
+      ? "Allowed"
+      : item.outcome === "refused"
+        ? "Refused"
+        : item.outcome
+          ? item.outcome.charAt(0).toUpperCase() + item.outcome.slice(1)
+          : "";
+  const when = item.decided_at ? relativeTime(new Date(item.decided_at * 1000).toISOString()) : "";
+  return [outcomeLabel, when].filter(Boolean).join(" \u00B7 ");
+}
+
 export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
   const root = useRef<HTMLDivElement>(null);
   const compact = useCompact(root);
   const [tab, setTab] = useState<TabKey>("pending");
   const [pending, setPending] = useState<Decision[]>([]);
-  const [answered, setAnswered] = useState<Decision[]>([]);
   const [withdrawn, setWithdrawn] = useState<Decision[]>([]);
   const [authRequests, setAuthRequests] = useState<AuthRequest[]>([]);
   const [scopeRequests, setScopeRequests] = useState<ScopeRequest[]>([]);
@@ -79,6 +97,17 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
   // itself: a second click must never land on somebody else's request.
   const [rest, setRest] = useState<"saved" | "gone" | null>(null);
   const latestSeq = useRef(0);
+  const archive = useEarlierArchive(tab, query);
+  const earlierArchive = archive.rows;
+  const answeredFallback = archive.fallbackRows;
+  const earlierCursor = archive.cursor;
+  const earlierReachedEnd = !archive.hasMore;
+  const earlierLoadingMore = archive.loadingMore;
+  const earlierPartialError = archive.error === "partial";
+  const earlierLoadMoreError = archive.error === "loadMore";
+  const archiveSearchError = archive.error === "search";
+  const loadMoreEarlier = archive.loadMore;
+  const runArchiveSearch = archive.retrySearch;
 
   const load = useCallback(async (opts?: { silent?: boolean }) => {
     const seq = ++latestSeq.current;
@@ -99,50 +128,40 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
       }
     })();
     try {
-      const [pRes, aRes, rRes] = await Promise.all([
+      const [pRes, rRes] = await Promise.all([
         fetch("/api/decisions?status=pending", { credentials: "include" }),
-        fetch("/api/decisions?status=answered", { credentials: "include" }),
         fetch("/api/agents/auth-requests?status=pending", { credentials: "include" }),
       ]);
       if (pRes.ok) {
         const next = asDecisionList(await pRes.json());
-        if (seq === latestSeq.current) {
-          setPending(next);
-        }
-      }
-      if (aRes.ok) {
-        const next = asDecisionList(await aRes.json());
-        if (seq === latestSeq.current) {
-          setAnswered(next);
-        }
+        if (seq === latestSeq.current) setPending(next);
       }
       if (rRes.ok) {
         const data = await rRes.json();
         const reqs = (data?.requests ?? data ?? []) as AuthRequest[];
-        if (seq === latestSeq.current) {
-          setAuthRequests(Array.isArray(reqs) ? reqs : []);
-        }
+        if (seq === latestSeq.current) setAuthRequests(Array.isArray(reqs) ? reqs : []);
       }
+
+      const answeredOk = await archive.loadArchive({ silent: opts?.silent });
+
       let withdrawnOk = false;
       try {
         const wRes = await fetch("/api/decisions?status=withdrawn", { credentials: "include" });
         withdrawnOk = wRes.ok;
         if (wRes.ok) {
           const next = asDecisionList(await wRes.json());
-          if (seq === latestSeq.current) {
-            setWithdrawn(next);
-          }
+          if (seq === latestSeq.current) setWithdrawn(next);
         }
       } catch {
         withdrawnOk = false;
       }
-      if (seq === latestSeq.current) setFailed({ pending: !pRes.ok, answered: !aRes.ok, withdrawn: !withdrawnOk });
+      if (seq === latestSeq.current) setFailed({ pending: !pRes.ok, answered: !answeredOk, withdrawn: !withdrawnOk });
     } catch {
       if (seq === latestSeq.current) setFailed({ pending: true, answered: true, withdrawn: true });
     } finally {
       if (!opts?.silent) setLoading(false);
     }
-  }, []);
+  }, [archive.loadArchive]);
 
   useEffect(() => {
     void load();
@@ -150,7 +169,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
 
   const refreshSilently = useCallback(() => load({ silent: true }), [load]);
   useRefreshOnFocus(refreshSilently);
-  const { stale } = useOsEvents(["decision.answered", "decision.note", "decision.withdrawn"], () => {
+  const { stale } = useOsEvents(["decision.answered", "decision.note", "decision.withdrawn", "request.decided"], () => {
     void refreshSilently();
   });
 
@@ -197,9 +216,10 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
     void load({ silent: true });
   }, [load]);
 
-  const list = tab === "pending" ? pending : tab === "answered" ? answered : withdrawn;
+  const list = tab === "pending" ? pending : tab === "answered" ? answeredFallback : withdrawn;
   const q = query.trim().toLowerCase();
   const filtered = useMemo(() => {
+    if (tab === "answered" && earlierArchive !== null) return [];
     if (!q) return list;
     return list.filter((d) => {
       const name = d.from_name ?? "";
@@ -207,12 +227,20 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
       const hay = `${d.question} ${d.from_agent} ${name} ${withdrawnBy} ${d.project_id ?? ""} ${d.context ?? ""}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [list, q]);
+  }, [list, q, tab, earlierArchive]);
+
+  const filteredArchive = useMemo(() => {
+    if (tab !== "answered" || earlierArchive === null) return [];
+    // When Archive search is active, results already come from the server's q filter.
+    return earlierArchive;
+  }, [earlierArchive, tab]);
+
   const filteredAuth = useMemo(() => {
     if (tab !== "pending") return [];
     if (!q) return authRequests;
     return authRequests.filter((r) => `${r.identity_claim} ${r.framework} ${r.reason ?? ""}`.toLowerCase().includes(q));
   }, [authRequests, q, tab]);
+
   const filteredScope = useMemo(() => {
     if (tab !== "pending") return [];
     if (!q) return scopeRequests;
@@ -223,34 +251,74 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
 
   useEffect(() => {
     if (!selected) return;
+    if (tab === "answered" && earlierArchive !== null) {
+      const ok = filteredArchive.some((it) =>
+        selected.kind === "earlier"
+          ? it.kind === selected.itemKind && it.id === selected.id
+          : selected.kind === "decision" && (it.kind === "decision" || it.kind === "pairing") && it.id === selected.id,
+      );
+      if (ok) return;
+      setSelected(null);
+      setRest((was) => was ?? "gone");
+      return;
+    }
     const shown = selected.kind === "decision" ? filtered : selected.kind === "auth" ? filteredAuth : filteredScope;
     if (shown.some((entry) => entry.id === selected.id)) return;
     setSelected(null);
     setRest((was) => was ?? "gone");
-  }, [filtered, filteredAuth, filteredScope, selected]);
+  }, [filtered, filteredArchive, filteredAuth, filteredScope, selected, tab, earlierArchive]);
 
   useEffect(() => {
-    if (compact || selected) return;
-    if (rest) return;
+    if (compact || selected || rest) return;
     if (tab === "pending") {
       if (filteredAuth[0]) { setSelected({ kind: "auth", id: filteredAuth[0].id }); return; }
       if (filteredScope[0]) { setSelected({ kind: "scope", id: filteredScope[0].id }); return; }
       if (filtered[0]) { setSelected({ kind: "decision", id: filtered[0].id }); return; }
       return;
     }
+    if (tab === "answered" && earlierArchive !== null) {
+      const first = filteredArchive[0];
+      if (!first) return;
+      if (first.kind === "scope_request" || first.kind === "auth_request") {
+        setSelected({ kind: "earlier", id: first.id, itemKind: first.kind });
+      } else {
+        setSelected({ kind: "decision", id: first.id });
+      }
+      return;
+    }
     if (filtered[0]) setSelected({ kind: "decision", id: filtered[0].id });
-  }, [compact, selected, tab, filtered, filteredAuth, filteredScope, rest]);
+  }, [compact, selected, tab, filtered, filteredArchive, filteredAuth, filteredScope, rest, earlierArchive]);
 
-  const selectedDecision = selected?.kind === "decision" ? list.find((d) => d.id === selected.id) ?? null : null;
+  const selectedDecision = useMemo(() => {
+    if (selected?.kind !== "decision") return null;
+    if (tab === "answered" && earlierArchive !== null) {
+      const found = earlierArchive.find(
+        (it) => (it.kind === "decision" || it.kind === "pairing") && it.id === selected.id,
+      );
+      return found ? (found as unknown as Decision) : null;
+    }
+    return list.find((d) => d.id === selected.id) ?? null;
+  }, [selected, tab, earlierArchive, list]);
+
   const selectedAuth = selected?.kind === "auth" ? authRequests.find((r) => r.id === selected.id) ?? null : null;
   const selectedScope = selected?.kind === "scope" ? scopeRequests.find((r) => r.id === selected.id) ?? null : null;
-  const paneOpen = Boolean(selectedDecision || selectedAuth || selectedScope);
+  const selectedEarlier =
+    selected?.kind === "earlier" && earlierArchive !== null
+      ? earlierArchive.find((r) => r.id === selected.id && r.kind === selected.itemKind) ?? null
+      : null;
+  const paneOpen = Boolean(selectedDecision || selectedAuth || selectedScope || selectedEarlier);
 
   const pendingCount = pending.length + authRequests.length + scopeRequests.length;
   const tabItems = TABS.map((t) => ({
     ...t,
     label: t.id === "pending" && pendingCount > 0 ? `Pending (${pendingCount})` : t.label,
   }));
+
+  const isEmpty =
+    filtered.length === 0 &&
+    filteredArchive.length === 0 &&
+    filteredAuth.length === 0 &&
+    filteredScope.length === 0;
 
   const side = (
     <SideList
@@ -275,9 +343,21 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
         />
       </div>
       {stale && <p className="m-0 px-2.5 pt-2 text-[11px] text-shell-text/70" aria-label="live updates paused">Live updates paused</p>}
+      {tab === "answered" && earlierPartialError && !failed.answered && (
+        <div role="alert" className="mx-2 mt-2 flex items-center justify-between gap-2 rounded-lg bg-shell-surface-active px-2.5 py-1.5 text-xs text-shell-danger">
+          <span>Access-request history unavailable.</span>
+          <button type="button" onClick={() => void load()} className="underline">Retry</button>
+        </div>
+      )}
+      {tab === "answered" && archiveSearchError && (
+        <div role="alert" className="mx-2 mt-2 flex items-center justify-between gap-2 rounded-lg bg-shell-surface-active px-2.5 py-1.5 text-xs text-shell-danger">
+          <span>Could not search. Try again.</span>
+          <button type="button" onClick={() => void runArchiveSearch()} className="underline">Retry</button>
+        </div>
+      )}
       {loading ? (
         <p className="m-0 px-2.5 py-4 text-sm text-shell-text/70">Loading...</p>
-      ) : failed[tab] && list.length === 0 && filteredAuth.length === 0 && filteredScope.length === 0 ? (
+      ) : failed[tab] && isEmpty ? (
         <div role="alert" className="flex flex-col items-start gap-2 px-2.5 py-4">
           <p className="m-0 text-sm text-shell-danger">Could not load decisions. Check your connection and try again.</p>
           <button type="button" onClick={() => void load()} className="inline-flex min-h-11 items-center gap-2 rounded-full bg-shell-surface-active px-4 text-sm font-medium text-shell-text">
@@ -285,7 +365,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
             Try again
           </button>
         </div>
-      ) : filtered.length === 0 && filteredAuth.length === 0 && filteredScope.length === 0 ? (
+      ) : isEmpty ? (
         <div className="flex flex-col items-center gap-2 px-2.5 py-10 text-center">
           <Inbox size={24} className="text-shell-text/50" aria-hidden="true" />
           <p className="m-0 text-sm text-shell-text/70">
@@ -306,13 +386,10 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
                 <RequestRow
                   id={req.id}
                   name={req.identity_claim}
-                  status={`${req.framework} · Asks for access · ${req.created_ts ? relativeTime(req.created_ts) : "just now"}`}
+                  status={`${req.framework} \u00B7 Asks for access \u00B7 ${req.created_ts ? relativeTime(req.created_ts) : "just now"}`}
                   icon={ShieldQuestion}
                   selected={selected?.kind === "auth" && selected.id === req.id}
-                  onOpen={() => {
-                    setRest(null);
-                    setSelected({ kind: "auth", id: req.id });
-                  }}
+                  onOpen={() => { setRest(null); setSelected({ kind: "auth", id: req.id }); }}
                 />
               </div>
             ))}
@@ -322,37 +399,81 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
                 <RequestRow
                   id={req.id}
                   name={req.agent_display_name?.trim() || req.canonical_id}
-                  status={`${req.canonical_id} · Asks for more rights · ${req.created_ts ? relativeTime(req.created_ts) : "just now"}`}
+                  status={`${req.canonical_id} \u00B7 Asks for more rights \u00B7 ${req.created_ts ? relativeTime(req.created_ts) : "just now"}`}
                   icon={KeyRound}
                   selected={selected?.kind === "scope" && selected.id === req.id}
-                  onOpen={() => {
-                    setRest(null);
-                    setSelected({ kind: "scope", id: req.id });
-                  }}
+                  onOpen={() => { setRest(null); setSelected({ kind: "scope", id: req.id }); }}
                 />
               </div>
             ))}
-          {filtered.map((d) => (
-            <div role="listitem" key={d.id}>
-              <DecisionRow
-                decision={d}
-                selected={selected?.kind === "decision" && selected.id === d.id}
-                onOpen={() => {
-                  setRest(null);
-                  setSelected({ kind: "decision", id: d.id });
-                }}
-                menu={() => [
-                  {
-                    label: "Open",
-                    action: () => {
-                      setRest(null);
-                      setSelected({ kind: "decision", id: d.id });
-                    },
-                  },
-                ]}
-              />
+          {tab === "answered" && earlierArchive !== null
+            ? filteredArchive.map((item) =>
+                item.kind === "scope_request" || item.kind === "auth_request" ? (
+                  <div role="listitem" key={earlierKey(item)}>
+                    <RequestRow
+                      id={item.id}
+                      name={item.who_asked || item.id}
+                      status={formatArchiveRequestStatus(item)}
+                      icon={item.kind === "scope_request" ? KeyRound : ShieldQuestion}
+                      dot={false}
+                      selected={selected?.kind === "earlier" && selected.id === item.id && selected.itemKind === item.kind}
+                      onOpen={() => {
+                        setRest(null);
+                        setSelected({ kind: "earlier", id: item.id, itemKind: item.kind as "scope_request" | "auth_request" });
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <div role="listitem" key={earlierKey(item)}>
+                    <DecisionRow
+                      decision={item as unknown as Decision}
+                      selected={selected?.kind === "decision" && selected.id === item.id}
+                      onOpen={() => { setRest(null); setSelected({ kind: "decision", id: item.id }); }}
+                      menu={() => [{ label: "Open", action: () => { setRest(null); setSelected({ kind: "decision", id: item.id }); } }]}
+                    />
+                  </div>
+                ),
+              )
+            : filtered.map((d) => (
+                <div role="listitem" key={d.id}>
+                  <DecisionRow
+                    decision={d}
+                    selected={selected?.kind === "decision" && selected.id === d.id}
+                    onOpen={() => { setRest(null); setSelected({ kind: "decision", id: d.id }); }}
+                    menu={() => [{ label: "Open", action: () => { setRest(null); setSelected({ kind: "decision", id: d.id }); } }]}
+                  />
+                </div>
+              ))}
+          {tab === "answered" && earlierArchive !== null && earlierCursor && !earlierReachedEnd && (
+            <div className="flex w-full flex-col gap-1 px-1 py-2">
+              {earlierLoadMoreError && (
+                <p role="alert" className="m-0 text-center text-xs text-shell-danger">Could not load older items. Try again.</p>
+              )}
+              <button
+                type="button"
+                onClick={() => void loadMoreEarlier()}
+                disabled={earlierLoadingMore}
+                className="inline-flex min-h-11 w-full items-center justify-center rounded-full bg-shell-surface-active px-4 text-sm font-medium text-shell-text"
+              >
+                {earlierLoadingMore ? "Loading..." : "Load more"}
+              </button>
             </div>
-          ))}
+          )}
+        </div>
+      )}
+      {!loading && isEmpty && tab === "answered" && earlierArchive !== null && earlierCursor && !earlierReachedEnd && (
+        <div className="flex w-full flex-col gap-1 px-1 pb-4">
+          {earlierLoadMoreError && (
+            <p role="alert" className="m-0 text-center text-xs text-shell-danger">Could not load older items. Try again.</p>
+          )}
+          <button
+            type="button"
+            onClick={() => void loadMoreEarlier()}
+            disabled={earlierLoadingMore}
+            className="inline-flex min-h-11 w-full items-center justify-center rounded-full bg-shell-surface-active px-4 text-sm font-medium text-shell-text"
+          >
+            {earlierLoadingMore ? "Loading..." : "Load more"}
+          </button>
         </div>
       )}
     </SideList>
@@ -376,6 +497,8 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
             </ul>
           </section>
         </div>
+      ) : selectedEarlier ? (
+        <EarlierDetail item={selectedEarlier} />
       ) : selectedDecision ? (
         <DecisionDetail key={selectedDecision.id} decision={selectedDecision} onAnswer={answer} onAddNote={addNote} />
       ) : (
@@ -397,7 +520,9 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
     ? selectedAuth.identity_claim
     : selectedScope
       ? selectedScope.agent_display_name?.trim() || selectedScope.canonical_id
-      : selectedDecision?.question ?? "";
+      : selectedEarlier
+        ? selectedEarlier.who_asked
+        : selectedDecision?.question ?? "";
 
   return (
     <div ref={root} className="flex h-full min-h-0 overflow-hidden bg-shell-bg text-shell-text">

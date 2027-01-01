@@ -2052,7 +2052,7 @@ The device-bearer self-service allowlist in `tinyagentos/auth_middleware.py`
 covers:
 
 - `PATCH /api/devices/{id}/push-token` — scope `push:register`
-- `GET /api/decisions`, `GET /api/decisions/{id}`, `GET /api/decisions/{id}/history` — scope `agents:read`
+- `GET /api/decisions`, `GET /api/decisions/earlier`, `GET /api/decisions/{id}`, `GET /api/decisions/{id}/history` -- scope `agents:read` (`GET /api/decisions/earlier` returns one read-only, cursor-paged, newest-first history of answered/withdrawn decisions, pairing decisions, decided scope requests, and admin-only decided joining requests; agent tokens receive HTTP 403; deciding a scope/auth request publishes a best-effort `request.decided` SSE event to the owner/decider's user channel)
 - `POST /api/decisions/{id}/answer` — scope `decisions:answer`
 - `POST /api/library/ingest` — scope `library:ingest`
 - `POST /api/projects/{slug}/files/upload` — scope `files:upload`
