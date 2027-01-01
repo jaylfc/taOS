@@ -10,6 +10,7 @@ set_target_properties(taos_agents_engine PROPERTIES POSITION_INDEPENDENT_CODE ON
 
 set(TAOS_AGENTS_QML Main.qml
   AgentRow.qml AgentList.qml AgentSide.qml MenuChoice.qml FilterMenu.qml
+  OrganiseMenu.qml RenameSheet.qml LabelsSheet.qml
   ActivityList.qml AgentFacts.qml DetailPane.qml Tone.qml qmldir)
 set(TAOS_AGENTS_PARTS ${TAOS_AGENTS_QML})
 list(REMOVE_ITEM TAOS_AGENTS_PARTS Main.qml)

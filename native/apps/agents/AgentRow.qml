@@ -14,6 +14,7 @@ PersonRow {
     property string deviceKind: ""
     property string deviceReach: ""
     property string ownerName: ""
+    property var agentLabels: []
 
     readonly property string words: {
         const first = busyLabel !== "" ? busyLabel + "..." : Tone.stateLabel(agentState)
@@ -28,5 +29,17 @@ PersonRow {
     status: errorText !== "" ? qsTr("Action failed. %1").arg(words) : words
     problem: agentState === "error" || errorText !== ""
     offline: deviceReach === "offline"
-    labels: ownerName !== "" ? [{ text: ownerName, tone: "grey" }] : []
+    labels: {
+        const out = []
+        if (agentLabels && agentLabels.length > 0) {
+            for (let i = 0; i < agentLabels.length; i++) {
+                const l = agentLabels[i]
+                if (l && l.text)
+                    out.push({ text: l.text, tone: l.tone || (l.colour ? l.colour : "grey") })
+            }
+        }
+        if (ownerName !== "")
+            out.push({ text: ownerName, tone: "grey" })
+        return out
+    }
 }

@@ -19,7 +19,8 @@ const QStringList kRoles = {u"id"_s, u"canonical_id"_s, u"name"_s, u"handle"_s, 
                             u"deployed"_s, u"model"_s, u"state"_s, u"status"_s, u"frozen"_s, u"vectors"_s,
                             u"paused"_s, u"owner_id"_s, u"actions"_s, u"protected"_s, u"device"_s, u"remote"_s,
                             u"machine"_s, u"container"_s, u"registry_canonical_id"_s, u"memory_mode"_s,
-                            u"framework_version_sha"_s, u"labels"_s, u"group_id"_s, u"position"_s, u"hidden"_s};
+                            u"framework_version_sha"_s, u"labels"_s, u"labelIds"_s, u"ownName"_s,
+                            u"group_id"_s, u"position"_s, u"hidden"_s};
 const QStringList kVirtual = {u"title"_s, u"deviceName"_s, u"deviceKind"_s, u"deviceReach"_s, u"busy"_s,
                               u"actionError"_s, u"ownerLabel"_s, u"agentState"_s, u"chatModel"_s};
 const QStringList kActions = {u"start"_s, u"stop"_s, u"restart"_s, u"pause"_s, u"resume"_s};
@@ -111,11 +112,12 @@ QVariant AgentProxy::data(const QModelIndex &index, int role) const
     return {};
 }
 
-void AgentProxy::setFilters(const QString &text, const QString &state, const QString &device)
+void AgentProxy::setFilters(const QString &text, const QString &state, const QString &device, int labelId)
 {
     m_text = text.trimmed().toLower();
     m_state = state;
     m_device = device;
+    m_labelId = labelId;
     invalidateFilter();
 }
 
@@ -147,6 +149,18 @@ bool AgentProxy::filterAcceptsRow(int row, const QModelIndex &) const
 {
     if (!m_state.isEmpty() && src(row, "state").toString() != m_state)
         return false;
+    if (m_labelId > 0) {
+        const QVariantList ids = src(row, "labelIds").toList();
+        bool found = false;
+        for (const QVariant &v : ids) {
+            if (v.toInt() == m_labelId) {
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+            return false;
+    }
     const QVariantMap dev = src(row, "device").toMap();
     if (!m_device.isEmpty()) {
         const bool local = dev.value(u"local"_s).toBool();
@@ -347,8 +361,30 @@ void AgentDirectory::onLoaded(const QJsonObject &obj)
         Q_EMIT stateChanged();
         return;
     }
+    m_fallback = obj.value(u"fallback"_s).toBool(false);
     m_hiddenCount = obj.value(u"hidden_count"_s).toInt();
     m_otherOwnersCount = obj.value(u"other_owners_count"_s).toInt();
+    // Parse view labels once so each agent row can hold resolved label objects alongside raw labelIds.
+    m_allLabels.clear();
+    QHash<int, QJsonObject> labelsById;
+    for (const QJsonValue &lv : obj.value(u"labels"_s).toArray()) {
+        const QJsonObject lo = lv.toObject();
+        const int lid = lo.value(u"id"_s).toInt();
+        if (lid <= 0)
+            continue;
+        const QString ltext = lo.value(u"text"_s).toString();
+        const QString lcol = lo.value(u"colour"_s).toString();
+        const QString tone = lcol.isEmpty() ? u"grey"_s : lcol;
+        m_allLabels.append(QVariantMap{{u"id"_s, lid},
+                                       {u"text"_s, ltext},
+                                       {u"colour"_s, lcol},
+                                       {u"tone"_s, tone},
+                                       {u"position"_s, lo.value(u"position"_s).toInt()}});
+        labelsById.insert(lid, QJsonObject{{u"id"_s, lid},
+                                           {u"text"_s, ltext},
+                                           {u"colour"_s, lcol},
+                                           {u"tone"_s, tone}});
+    }
     const QJsonArray raw = obj.value(u"agents"_s).toArray();
     // Pass 1: reserve "taos-agent" and every deployed agent's name (even hidden) so outside handles cannot collide.
     QSet<QString> usedNames = {u"taos-agent"_s};
@@ -361,6 +397,7 @@ void AgentDirectory::onLoaded(const QJsonObject &obj)
         }
     }
     QJsonArray normalized;
+    QVariantList hiddenList;
     for (const QJsonValue &v : raw) {
         QJsonObject row = v.toObject();
         const bool deployed = row.value(u"deployed"_s).toBool(true);
@@ -400,18 +437,51 @@ void AgentDirectory::onLoaded(const QJsonObject &obj)
             }
             row.insert(u"actions"_s, kept);
         }
-        if (row.value(u"hidden"_s).toBool(false))
-            continue;
-        if (id.isEmpty())
-            row.insert(u"id"_s, name);
-        const QString shown = row.value(u"shown_name"_s).toString();
+        const QString effectiveId = id.isEmpty() ? name : id;
         const QString disp = row.value(u"display_name"_s).toString();
+        const QString handle = row.value(u"handle"_s).toString();
+        const QString ownName = !disp.isEmpty() ? disp : (!handle.isEmpty() ? handle : name);
+        const QString shown = row.value(u"shown_name"_s).toString();
+        if (row.value(u"hidden"_s).toBool(false)) {
+            hiddenList.append(QVariantMap{{u"id"_s, effectiveId},
+                                          {u"name"_s, name},
+                                          {u"shownName"_s, shown.isEmpty() ? ownName : shown},
+                                          {u"handle"_s, handle},
+                                          {u"deployed"_s, deployed}});
+            continue;
+        }
+        row.insert(u"id"_s, effectiveId);
+        row.insert(u"ownName"_s, ownName);
         if (shown.isEmpty())
             row.insert(u"shown_name"_s, disp.isEmpty() ? name : disp);
         if (disp.isEmpty())
             row.insert(u"display_name"_s, row.value(u"shown_name"_s).toString());
+        // Resolve row label IDs into label objects for display while keeping raw IDs for filtering.
+        QJsonArray resolvedLabels;
+        QJsonArray rawLabelIds;
+        for (const QJsonValue &lv : row.value(u"labels"_s).toArray()) {
+            if (lv.isObject()) {
+                const QJsonObject lo = lv.toObject();
+                const int lid = lo.value(u"id"_s).toInt();
+                if (lid > 0) {
+                    rawLabelIds.append(lid);
+                    resolvedLabels.append(labelsById.contains(lid) ? labelsById.value(lid) : lo);
+                }
+            } else {
+                const int lid = lv.toInt();
+                if (lid > 0 && labelsById.contains(lid)) {
+                    rawLabelIds.append(lid);
+                    resolvedLabels.append(labelsById.value(lid));
+                }
+            }
+        }
+        row.insert(u"labels"_s, resolvedLabels);
+        row.insert(u"labelIds"_s, rawLabelIds);
         normalized.append(row);
     }
+    m_hiddenAgents = hiddenList;
+    if (m_hiddenCount < m_hiddenAgents.size())
+        m_hiddenCount = m_hiddenAgents.size();
     if (m_model)
         m_model->setRows(normalized);
     m_loaded = true;
@@ -466,7 +536,7 @@ void AgentDirectory::setFilterText(const QString &t)
     if (m_text == t)
         return;
     m_text = t;
-    m_proxy->setFilters(m_text, m_state, m_device);
+    m_proxy->setFilters(m_text, m_state, m_device, m_labelFilter);
     Q_EMIT viewChanged();
 }
 void AgentDirectory::setStateFilter(const QString &s)
@@ -474,7 +544,7 @@ void AgentDirectory::setStateFilter(const QString &s)
     if (m_state == s)
         return;
     m_state = s;
-    m_proxy->setFilters(m_text, m_state, m_device);
+    m_proxy->setFilters(m_text, m_state, m_device, m_labelFilter);
     Q_EMIT viewChanged();
 }
 void AgentDirectory::setDeviceFilter(const QString &d)
@@ -482,7 +552,25 @@ void AgentDirectory::setDeviceFilter(const QString &d)
     if (m_device == d)
         return;
     m_device = d;
-    m_proxy->setFilters(m_text, m_state, m_device);
+    m_proxy->setFilters(m_text, m_state, m_device, m_labelFilter);
+    Q_EMIT viewChanged();
+}
+void AgentDirectory::setLabelFilter(int id)
+{
+    if (m_labelFilter == id)
+        return;
+    m_labelFilter = id;
+    m_proxy->setFilters(m_text, m_state, m_device, m_labelFilter);
+    Q_EMIT viewChanged();
+}
+void AgentDirectory::clearFilters()
+{
+    if (m_state.isEmpty() && m_device.isEmpty() && m_labelFilter == 0)
+        return;
+    m_state.clear();
+    m_device.clear();
+    m_labelFilter = 0;
+    m_proxy->setFilters(m_text, m_state, m_device, m_labelFilter);
     Q_EMIT viewChanged();
 }
 void AgentDirectory::setGroupByDevice(bool on)
@@ -638,6 +726,161 @@ void AgentDirectory::clearActionError(const QString &name)
     m_proxy->setActionError(name, {});
     ++m_revision;
     Q_EMIT stateChanged();
+}
+
+void AgentDirectory::setViewActionError(const QString &text)
+{
+    if (m_viewActionError == text)
+        return;
+    m_viewActionError = text;
+    Q_EMIT viewActionErrorChanged();
+}
+
+void AgentDirectory::clearViewActionError()
+{
+    setViewActionError({});
+}
+
+void AgentDirectory::patchAgentView(const QString &agentId, const QJsonObject &body)
+{
+    Taos::Client *c = client();
+    if (!c || agentId.isEmpty())
+        return;
+    const QString path = u"/api/agents/view/agents/"_s + QString::fromUtf8(QUrl::toPercentEncoding(agentId));
+    c->http(u"PATCH"_s, path, {}, body)->then(this, [this](const Taos::Result &r) {
+        if (!r.ok()) {
+            setViewActionError(r.error.userMessage());
+            return;
+        }
+        setViewActionError({});
+        if (m_running)
+            fetchDirectory();
+    });
+}
+
+void AgentDirectory::renameAgent(const QString &agentId, const QString &shownName)
+{
+    // Send ONLY shown_name so unrelated view fields are never touched.
+    QJsonObject body;
+    body.insert(u"shown_name"_s, shownName.trimmed());
+    patchAgentView(agentId, body);
+}
+
+void AgentDirectory::setAgentHidden(const QString &agentId, bool hidden)
+{
+    QJsonObject body;
+    body.insert(u"hidden"_s, hidden);
+    patchAgentView(agentId, body);
+}
+
+void AgentDirectory::setAgentLabels(const QString &agentId, const QVariantList &labelIds)
+{
+    QJsonArray ids;
+    QSet<int> seen;
+    for (const QVariant &v : labelIds) {
+        const int lid = v.toInt();
+        if (lid > 0 && !seen.contains(lid)) {
+            seen.insert(lid);
+            ids.append(lid);
+        }
+    }
+    QJsonObject body;
+    body.insert(u"labels"_s, ids);
+    patchAgentView(agentId, body);
+}
+
+void AgentDirectory::createLabel(const QString &text, const QString &colour, const QString &attachAgentId)
+{
+    Taos::Client *c = client();
+    if (!c)
+        return;
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty())
+        return;
+    QSet<int> existingIds;
+    for (const QVariant &v : m_allLabels)
+        existingIds.insert(v.toMap().value(u"id"_s).toInt());
+    QJsonObject body{{u"text"_s, trimmed}, {u"colour"_s, colour}};
+    c->http(u"POST"_s, u"/api/agents/view/labels"_s, {}, body)
+        ->then(this, [this, existingIds, trimmed, attachAgentId](const Taos::Result &r) {
+            if (!r.ok()) {
+                setViewActionError(r.error.userMessage());
+                return;
+            }
+            setViewActionError({});
+            if (!attachAgentId.isEmpty()) {
+                const QJsonObject snap = r.value.toObject();
+                int newId = 0;
+                for (const QJsonValue &lv : snap.value(u"labels"_s).toArray()) {
+                    const QJsonObject lo = lv.toObject();
+                    const int lid = lo.value(u"id"_s).toInt();
+                    if (lid > 0 && !existingIds.contains(lid) && lo.value(u"text"_s).toString() == trimmed)
+                        newId = lid;
+                }
+                if (newId == 0) {
+                    for (const QJsonValue &lv : snap.value(u"labels"_s).toArray()) {
+                        const QJsonObject lo = lv.toObject();
+                        const int lid = lo.value(u"id"_s).toInt();
+                        if (lid > newId && !existingIds.contains(lid))
+                            newId = lid;
+                    }
+                }
+                if (newId > 0) {
+                    QVariantList next;
+                    for (const QJsonValue &av : snap.value(u"agents"_s).toArray()) {
+                        const QJsonObject ao = av.toObject();
+                        if (ao.value(u"agent_id"_s).toString() == attachAgentId) {
+                            for (const QJsonValue &lv : ao.value(u"labels"_s).toArray())
+                                next.append(lv.toInt());
+                            break;
+                        }
+                    }
+                    if (!next.contains(newId))
+                        next.append(newId);
+                    setAgentLabels(attachAgentId, next);
+                    return;
+                }
+            }
+            if (m_running)
+                fetchDirectory();
+        });
+}
+
+void AgentDirectory::updateLabel(int labelId, const QString &text, const QString &colour)
+{
+    Taos::Client *c = client();
+    if (!c || labelId <= 0)
+        return;
+    QJsonObject body{{u"text"_s, text.trimmed()}, {u"colour"_s, colour}};
+    c->http(u"PATCH"_s, u"/api/agents/view/labels/"_s + QString::number(labelId), {}, body)
+        ->then(this, [this](const Taos::Result &r) {
+            if (!r.ok()) {
+                setViewActionError(r.error.userMessage());
+                return;
+            }
+            setViewActionError({});
+            if (m_running)
+                fetchDirectory();
+        });
+}
+
+void AgentDirectory::deleteLabel(int labelId)
+{
+    Taos::Client *c = client();
+    if (!c || labelId <= 0)
+        return;
+    c->http(u"DELETE"_s, u"/api/agents/view/labels/"_s + QString::number(labelId))
+        ->then(this, [this, labelId](const Taos::Result &r) {
+            if (!r.ok()) {
+                setViewActionError(r.error.userMessage());
+                return;
+            }
+            setViewActionError({});
+            if (m_labelFilter == labelId)
+                setLabelFilter(0);
+            if (m_running)
+                fetchDirectory();
+        });
 }
 
 bool AgentDirectory::canMessage() const

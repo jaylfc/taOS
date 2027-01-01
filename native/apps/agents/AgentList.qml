@@ -113,6 +113,7 @@ ListView {
         required property string deviceName
         required property string deviceKind
         required property string deviceReach
+        required property var labels
         readonly property Item row: line
         width: list.width
         visible: !(list.dir.groupByDevice && !!list.closed[deviceName])
@@ -133,6 +134,7 @@ ListView {
             deviceName: cell.deviceName
             deviceKind: cell.deviceKind
             deviceReach: cell.deviceReach
+            agentLabels: cell.labels || []
             selected: list.selected === cell.name
             onClicked: { list.currentIndex = cell.index; list.chosen(cell.name) }
             // no click follows a press and hold, and a list that starts to scroll takes the press away

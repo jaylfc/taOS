@@ -30,7 +30,7 @@ class AgentProxy : public QSortFilterProxyModel
 public:
     explicit AgentProxy(QObject *parent = nullptr);
     void setSourceModelChecked(QAbstractItemModel *m);
-    void setFilters(const QString &text, const QString &state, const QString &device);
+    void setFilters(const QString &text, const QString &state, const QString &device, int labelId = 0);
     void setGroupByDevice(bool on);
     void setBusy(const QString &name, const QString &action);
     void setActionError(const QString &name, const QString &text);
@@ -51,6 +51,7 @@ private:
     QVariant src(int sourceRow, const char *role) const;
     QPointer<Taos::Machines> m_machines;
     QString m_text, m_state, m_device;
+    int m_labelId = 0;
     bool m_group = false;
     QHash<QString, QString> m_busy, m_errors;
     static constexpr int kVirtualBase = Qt::UserRole + 200;
@@ -71,6 +72,11 @@ class AgentDirectory : public QObject
     Q_PROPERTY(int totalCount READ totalCount NOTIFY stateChanged)
     Q_PROPERTY(int shownCount READ shownCount NOTIFY viewChanged)
     Q_PROPERTY(int hiddenCount READ hiddenCount NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList hiddenAgents READ hiddenAgents NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList allLabels READ allLabels NOTIFY stateChanged)
+    Q_PROPERTY(int labelFilter READ labelFilter WRITE setLabelFilter NOTIFY viewChanged)
+    Q_PROPERTY(QString viewActionError READ viewActionError NOTIFY viewActionErrorChanged)
+    Q_PROPERTY(bool viewSupported READ viewSupported NOTIFY stateChanged)
     Q_PROPERTY(int otherOwnersCount READ otherOwnersCount NOTIFY stateChanged)
     Q_PROPERTY(bool isAdmin READ isAdmin NOTIFY stateChanged)
     Q_PROPERTY(QString filterText READ filterText WRITE setFilterText NOTIFY viewChanged)
@@ -106,6 +112,12 @@ public:
     int totalCount() const;
     int shownCount() const { return m_proxy->rowCount(); }
     int hiddenCount() const { return m_hiddenCount; }
+    QVariantList hiddenAgents() const { return m_hiddenAgents; }
+    QVariantList allLabels() const { return m_allLabels; }
+    int labelFilter() const { return m_labelFilter; }
+    void setLabelFilter(int id);
+    QString viewActionError() const { return m_viewActionError; }
+    bool viewSupported() const { return !m_fallback; }
     int otherOwnersCount() const { return m_otherOwnersCount; }
     bool isAdmin() const;
     QString filterText() const { return m_text; }
@@ -134,6 +146,15 @@ public:
     Q_INVOKABLE QString busyAction(const QString &name) const { return m_busy.value(name); }
     Q_INVOKABLE QString actionError(const QString &name) const { return m_errors.value(name); }
     Q_INVOKABLE void clearActionError(const QString &name);
+    Q_INVOKABLE void clearFilters();
+    Q_INVOKABLE void renameAgent(const QString &agentId, const QString &shownName);
+    Q_INVOKABLE void setAgentHidden(const QString &agentId, bool hidden);
+    Q_INVOKABLE void setAgentLabels(const QString &agentId, const QVariantList &labelIds);
+    Q_INVOKABLE void createLabel(const QString &text, const QString &colour,
+                                 const QString &attachAgentId = QString());
+    Q_INVOKABLE void updateLabel(int labelId, const QString &text, const QString &colour);
+    Q_INVOKABLE void deleteLabel(int labelId);
+    Q_INVOKABLE void clearViewActionError();
     Q_INVOKABLE void refresh();
     /// Launch `taos-messages --agent <name>`; false when that binary is not installed.
     Q_INVOKABLE bool messageAgent(const QString &name);
@@ -152,6 +173,7 @@ Q_SIGNALS:
     void viewChanged();
     void taosAgentChanged();
     void activityChanged();
+    void viewActionErrorChanged();
     /// `ok` false: `text` is the sentence to show (also kept as actionError).
     void actionFinished(const QString &name, const QString &action, bool ok, const QString &text);
     void launchFailed(const QString &text);
@@ -164,6 +186,8 @@ private:
     void onFailed(const Taos::Error &e);
     void onLoaded(const QJsonObject &obj);
     void loadTaosAgent();
+    void setViewActionError(const QString &text);
+    void patchAgentView(const QString &agentId, const QJsonObject &body);
     QString refusalText(const Taos::Error &e, const QString &action) const;
 
     QPointer<Taos::Client> m_client;
@@ -173,13 +197,13 @@ private:
     Taos::JsonListModel *m_model = nullptr;
     AgentProxy *m_proxy;
     QTimer m_poll;
-    bool m_running = false, m_loaded = false, m_hasCompleteList = false, m_loading = false, m_pending = false, m_live = false, m_group = false;
-    QString m_errorText, m_errorKind, m_text, m_state, m_device;
+    bool m_running = false, m_loaded = false, m_hasCompleteList = false, m_loading = false, m_pending = false, m_live = false, m_group = false, m_fallback = false;
+    QString m_errorText, m_errorKind, m_text, m_state, m_device, m_viewActionError;
     QHash<QString, QString> m_busy, m_errors;
     QVariantMap m_taos;
-    QVariantList m_activity;
+    QVariantList m_activity, m_hiddenAgents, m_allLabels;
     QString m_activityState, m_activityFor;
-    int m_revision = 0, m_hiddenCount = 0, m_otherOwnersCount = 0;
+    int m_revision = 0, m_hiddenCount = 0, m_otherOwnersCount = 0, m_labelFilter = 0;
 };
 
 void registerAgentsQmlTypes();
