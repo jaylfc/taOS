@@ -71,12 +71,14 @@ def seed():
         hold_pages=False,
         hold_sends=False,
         hold_lists=False,
+        hold_searchs=False,
         levels={},     # channel id -> the person's notification level
         row_fail=False,
         old_controller=False,
         held_pages=0,
         held_sends=0,
         held_lists=0,
+        held_searchs=0,
         users={},      # session token -> what /auth/me answers for it (default: the fixture)
         gets=[],       # chat GET paths, in order
         ws_tokens=[],  # the session of each chat socket opened
@@ -207,6 +209,28 @@ class H(fc.H):
         if path == "/api/chat/unread":
             return self.send_json({"unread": {k: v for k, v in chat["unread"].items() if v},
                                    "notification_levels": chat["levels"]})
+        if path == "/api/chat/search":
+            query = q.get("q", "").strip()
+            if len(query) < 2:
+                return self.send_json({"results": [], "query": query})
+            cid_filter = q.get("channel_id")
+            limit = int(q.get("limit", "20"))
+            needle = query.lower()
+            hits = []
+            with lk:
+                cids = [cid_filter] if cid_filter else list(chat["messages"].keys())
+                for cid in cids:
+                    for m in reversed(chat["messages"].get(cid, [])):
+                        if m.get("deleted_at") or m.get("deleted"):
+                            continue
+                        if needle in str(m.get("content", "")).lower():
+                            hits.append(json.loads(json.dumps(m)))
+                            if len(hits) >= limit:
+                                break
+                    if len(hits) >= limit:
+                        break
+            hold("search")
+            return self.send_json({"results": hits, "query": query})
         if path.startswith("/api/chat/channels/") and path.endswith("/notification-level"):
             return self.send_json({"level": chat.get("levels", {}).get(path.split("/")[4], "all")})
         if path.startswith("/api/chat/channels/") and path.endswith("/pins"):
@@ -221,6 +245,8 @@ class H(fc.H):
                 return self.send_json({"error": "Channel not found"}, 404)
             limit = int(q.get("limit", "50"))
             if "before" in q:
+                if chat.get("fail_older"):
+                    return self.send_json({"error": "history unavailable"}, 500)
                 msgs = [x for x in msgs if x["created_at"] < float(q["before"])]
             with lk:  # a copy: what is stored after this is not in the answer
                 page = json.loads(json.dumps(msgs[-limit:]))
@@ -629,9 +655,19 @@ class H(fc.H):
                                state=b.get("state", "complete"))
                     chat["messages"][b["channel_id"]].append(row)
                 broadcast(b["channel_id"], dict(type="message", **row))
+            if "hold_searchs" in b:
+                with lk:
+                    chat["hold_searchs"] = bool(b["hold_searchs"])
+            if "fail_older" in b:
+                with lk:
+                    chat["fail_older"] = bool(b["fail_older"])
             if "channels" in b:
                 with lk:
                     chat["channels"] = b["channels"]
+            if "replace_messages" in b:
+                with lk:
+                    for cid, rows in b["replace_messages"].items():
+                        chat["messages"][cid] = list(rows)
             if "agents" in b:
                 with lk:
                     chat["agents"] = b["agents"]
