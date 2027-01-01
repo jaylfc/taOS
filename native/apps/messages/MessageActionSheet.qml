@@ -154,7 +154,7 @@ Item {
         padding: 0
         background: Item {}
         onClosed: root.open = false
-        C.Overlay.modal: Rectangle { color: root.phone ? Qt.rgba(0, 0, 0, 0.52) : "transparent" }
+        C.Overlay.modal: Rectangle { color: root.phone ? Look.scrim : "transparent" }
 
         MouseArea {
             anchors.fill: parent
