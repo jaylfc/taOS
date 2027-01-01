@@ -300,6 +300,25 @@ class ChatMessageStore(BaseStore):
                 return None
             return _parse(row, cursor.description)
 
+    async def get_message_by_openclaw_msg_id(
+        self, channel_id: str, openclaw_msg_id: str
+    ) -> dict | None:
+        """Find a message by openclaw_msg_id stored in metadata JSON.
+
+        Returns the most recent matching message, or None if not found.
+        """
+        async with self._db.execute(
+            """SELECT * FROM chat_messages
+               WHERE channel_id = ?
+                 AND json_extract(metadata, '$.openclaw_msg_id') = ?
+               ORDER BY created_at DESC LIMIT 1""",
+            (channel_id, openclaw_msg_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+            if row is None:
+                return None
+            return _parse(row, cursor.description)
+
     async def get_messages(
         self,
         channel_id: str,
