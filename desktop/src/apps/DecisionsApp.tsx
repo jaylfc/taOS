@@ -76,12 +76,8 @@ function formatArchiveRequestStatus(item: EarlierItem): string {
         : item.outcome
           ? item.outcome.charAt(0).toUpperCase() + item.outcome.slice(1)
           : "";
-  const detail =
-    Array.isArray(item.granted) && item.granted.length > 0
-      ? item.granted.map(plainScopeLabel).join(", ")
-      : item.summary;
   const when = item.decided_at ? relativeTime(new Date(item.decided_at * 1000).toISOString()) : "";
-  return [outcomeLabel, detail, when].filter(Boolean).join(" \u00B7 ");
+  return [outcomeLabel, when].filter(Boolean).join(" \u00B7 ");
 }
 
 export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
@@ -96,6 +92,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
   const [earlierLoadingMore, setEarlierLoadingMore] = useState(false);
   const [earlierPartialError, setEarlierPartialError] = useState(false);
   const [earlierLoadMoreError, setEarlierLoadMoreError] = useState(false);
+  const [archiveSearchError, setArchiveSearchError] = useState(false);
   const [withdrawn, setWithdrawn] = useState<Decision[]>([]);
   const [authRequests, setAuthRequests] = useState<AuthRequest[]>([]);
   const [scopeRequests, setScopeRequests] = useState<ScopeRequest[]>([]);
@@ -108,8 +105,8 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
   const [rest, setRest] = useState<"saved" | "gone" | null>(null);
   const latestSeq = useRef(0);
   const reloadEpoch = useRef(0);
-  const archiveSearchSeq = useRef(0);
   const activeArchiveQuery = useRef("");
+  const desiredArchiveQuery = useRef("");
   const earlierArchiveRef = useRef<EarlierItem[] | null>(null);
   earlierArchiveRef.current = earlierArchive;
 
@@ -163,7 +160,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
           setEarlierPartialError(false);
           const prev = earlierArchiveRef.current;
           if (opts?.silent && prev !== null) {
-            const merged = mergeEarlierPage1(prev, page.items);
+            const merged = mergeEarlierPage1(prev, page.items, { hasMore: page.hasMore });
             setEarlierArchive(merged.items);
             if (merged.replaced) {
               setEarlierCursor(page.nextCursor);
@@ -247,33 +244,42 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
     }
   }, [earlierCursor, earlierReachedEnd, earlierLoadingMore]);
 
-  // Server-backed search for the Archive tab: debounced q query with stale-response drop.
+  const runArchiveSearch = useCallback(async (searchWord: string) => {
+    activeArchiveQuery.current = searchWord;
+    reloadEpoch.current += 1;
+    setEarlierLoadMoreError(false);
+    setArchiveSearchError(false);
+    try {
+      const page = await fetchEarlierPage({ q: searchWord || undefined });
+      if (searchWord !== desiredArchiveQuery.current) return;
+      if (page) {
+        setEarlierPartialError(false);
+        setArchiveSearchError(false);
+        setEarlierArchive(page.items);
+        setEarlierCursor(page.nextCursor);
+        setEarlierReachedEnd(!page.hasMore);
+      } else {
+        setArchiveSearchError(true);
+      }
+    } catch {
+      if (searchWord === desiredArchiveQuery.current) {
+        setArchiveSearchError(true);
+      }
+    }
+  }, []);
+
+  // Server-backed search for the Archive tab: debounced q query matched by word
+  // (not a counter), so typing "a" -> "ab" -> "a" within 180ms still accepts "a".
   useEffect(() => {
     const trimmed = query.trim();
+    desiredArchiveQuery.current = trimmed;
     if (trimmed === activeArchiveQuery.current) return;
     if (tab !== "answered" && trimmed === "") return;
-    const seq = ++archiveSearchSeq.current;
     const timer = setTimeout(() => {
-      activeArchiveQuery.current = trimmed;
-      reloadEpoch.current += 1;
-      setEarlierLoadMoreError(false);
-      void (async () => {
-        try {
-          const page = await fetchEarlierPage({ q: trimmed || undefined });
-          if (seq !== archiveSearchSeq.current) return;
-          if (page) {
-            setEarlierPartialError(false);
-            setEarlierArchive(page.items);
-            setEarlierCursor(page.nextCursor);
-            setEarlierReachedEnd(!page.hasMore);
-          }
-        } catch {
-          // Keep current rows visible on transient search failure.
-        }
-      })();
+      void runArchiveSearch(trimmed);
     }, 180);
     return () => clearTimeout(timer);
-  }, [query, tab]);
+  }, [query, tab, runArchiveSearch]);
 
   const answer = useCallback(
     async (id: string, value: string | string[], otherValue?: string, note?: string, deviceRights?: string[]) => {
@@ -449,6 +455,12 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
         <div role="alert" className="mx-2 mt-2 flex items-center justify-between gap-2 rounded-lg bg-shell-surface-active px-2.5 py-1.5 text-xs text-shell-danger">
           <span>Access-request history unavailable.</span>
           <button type="button" onClick={() => void load()} className="underline">Retry</button>
+        </div>
+      )}
+      {tab === "answered" && archiveSearchError && (
+        <div role="alert" className="mx-2 mt-2 flex items-center justify-between gap-2 rounded-lg bg-shell-surface-active px-2.5 py-1.5 text-xs text-shell-danger">
+          <span>Could not search. Try again.</span>
+          <button type="button" onClick={() => void runArchiveSearch(query.trim())} className="underline">Retry</button>
         </div>
       )}
       {loading ? (

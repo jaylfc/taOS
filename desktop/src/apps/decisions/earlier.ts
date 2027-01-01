@@ -22,8 +22,9 @@ function isStrictlyOlder(a: EarlierItem, b: EarlierItem): boolean {
 
 /**
  * Merge a fresh page 1 into already-loaded Archive pages on a silent refresh:
- * - Rows within fresh page 1's time range that are no longer in `fresh` (e.g.
- *   withdrawn or reopened) are dropped.
+ * - If the fresh page is the complete list (`!hasMore` or fewer than `pageSize`
+ *   rows), nothing older can exist: replace outright so withdrawn tail rows go.
+ * - Rows within fresh page 1's time range that are no longer in `fresh` are dropped.
  * - Only existing rows strictly older than the last row of `fresh` stay.
  * - If a full page of brand-new rows arrived with no overlap against `existing`,
  *   there is a gap between page 1 and the old rows: replace instead of merging.
@@ -31,19 +32,22 @@ function isStrictlyOlder(a: EarlierItem, b: EarlierItem): boolean {
 export function mergeEarlierPage1(
   existing: EarlierItem[],
   fresh: EarlierItem[],
-  pageSize: number = EARLIER_PAGE_SIZE,
+  opts?: { pageSize?: number; hasMore?: boolean },
 ): { items: EarlierItem[]; replaced: boolean } {
-  if (existing.length === 0) return { items: fresh, replaced: true };
-  if (fresh.length === 0) return { items: [], replaced: true };
+  const pageSize = opts?.pageSize ?? EARLIER_PAGE_SIZE;
+  const hasMore = opts?.hasMore ?? fresh.length >= pageSize;
+  const oldestFresh = fresh[fresh.length - 1];
+  if (!oldestFresh || existing.length === 0 || !hasMore) {
+    return { items: fresh, replaced: true };
+  }
 
   const existingKeys = new Set(existing.map(earlierKey));
   const hasOverlap = fresh.some((item) => existingKeys.has(earlierKey(item)));
-  if (!hasOverlap && fresh.length >= pageSize) {
+  if (!hasOverlap) {
     return { items: fresh, replaced: true };
   }
 
   const freshKeys = new Set(fresh.map(earlierKey));
-  const oldestFresh = fresh[fresh.length - 1];
   const olderTail = existing.filter(
     (item) => !freshKeys.has(earlierKey(item)) && isStrictlyOlder(item, oldestFresh),
   );

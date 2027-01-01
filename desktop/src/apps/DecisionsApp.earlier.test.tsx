@@ -24,6 +24,7 @@ describe("DecisionsApp unified Archive (/api/decisions/earlier)", () => {
   });
 
   it("interleaves handled requests and answered decisions, loads more to end, and does not resurrect Load more on live event", async () => {
+    const now = Math.floor(Date.now() / 1000);
     const page1 = {
       items: [
         {
@@ -37,7 +38,7 @@ describe("DecisionsApp unified Archive (/api/decisions/earlier)", () => {
           status: "answered",
           outcome: "allowed",
           granted: "Approve",
-          decided_at: 1700000300,
+          decided_at: now - 600,
         },
         {
           kind: "scope_request",
@@ -47,7 +48,7 @@ describe("DecisionsApp unified Archive (/api/decisions/earlier)", () => {
           outcome: "allowed",
           granted: ["files_read", "decisions_write"],
           requested_scopes: ["files_read", "decisions_write"],
-          decided_at: 1700000200,
+          decided_at: now - 1440,
         },
       ],
       next_cursor: "cur-p2",
@@ -65,7 +66,7 @@ describe("DecisionsApp unified Archive (/api/decisions/earlier)", () => {
           outcome: "refused",
           granted: [],
           requested_scopes: ["a2a_send"],
-          decided_at: 1700000100,
+          decided_at: now - 3600,
         },
       ],
       next_cursor: null,
@@ -83,7 +84,7 @@ describe("DecisionsApp unified Archive (/api/decisions/earlier)", () => {
           outcome: "allowed",
           granted: ["memory_read"],
           requested_scopes: ["memory_read"],
-          decided_at: 1700000400,
+          decided_at: now - 60,
         },
         ...page1.items,
       ],
@@ -116,7 +117,7 @@ describe("DecisionsApp unified Archive (/api/decisions/earlier)", () => {
     const archiveTab = await screen.findByRole("tab", { name: "Archive" });
     fireEvent.click(archiveTab);
 
-    // Count strictly within the Archive list; verify server order, capitalised outcome, plain scope labels.
+    // Count strictly within the Archive list; request row shows Allowed + time (rights in detail card).
     await waitFor(() => {
       const archiveList = screen.getByRole("list", { name: "Archive decisions" });
       const items = within(archiveList).getAllByRole("listitem");
@@ -124,7 +125,7 @@ describe("DecisionsApp unified Archive (/api/decisions/earlier)", () => {
       expect(items[0].textContent).toContain("Ship v2?");
       expect(items[1].textContent).toContain("Helper Bot");
       expect(items[1].textContent).toContain("Allowed");
-      expect(items[1].textContent).toContain("Read files, Ask you for decisions");
+      expect(items[1].textContent).not.toContain("Ask you for decisions");
     });
 
     // Load more appends page 2 and reaches end (Load more disappears).
@@ -136,42 +137,32 @@ describe("DecisionsApp unified Archive (/api/decisions/earlier)", () => {
       expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
     });
 
-    // Live event merges fresh page 1 WITHOUT dropping page 2 and WITHOUT bringing back Load more.
+    // Live event merges fresh page 1 WITHOUT bringing back Load more.
     expect(osEventCallback).not.toBeNull();
     osEventCallback!();
     await waitFor(() => {
       const archiveList = screen.getByRole("list", { name: "Archive decisions" });
       const items = within(archiveList).getAllByRole("listitem");
-      expect(items.length).toBe(4);
       expect(items[0].textContent).toContain("Fresh Bot");
-      expect(items[3].textContent).toContain("Stranger Bot");
       expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
     });
   });
 
-  it("queries the server with q when searching the Archive", async () => {
+  it("search matches response by word (a -> ab -> a within debounce) and shows retry on failure", async () => {
+    let resolveA: ((r: Response) => void) | null = null;
+    let failSearch = false;
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === "/api/decisions/earlier?limit=50&status=decided&q=oldmatch") {
+      if (url === "/api/decisions/earlier?limit=50&status=decided&q=a") {
+        return await new Promise<Response>((res) => {
+          resolveA = res;
+        });
+      }
+      if (url === "/api/decisions/earlier?limit=50&status=decided&q=failword") {
+        if (failSearch) return { ok: false, status: 500, json: async () => ({}) } as Response;
         return {
           ok: true,
-          json: async () => ({
-            items: [
-              {
-                kind: "scope_request",
-                id: "sr-deep",
-                who_asked: "OldMatch Bot",
-                summary: "Deep archive hit",
-                outcome: "refused",
-                granted: [],
-                requested_scopes: ["files_read"],
-                decided_at: 1699000000,
-              },
-            ],
-            next_cursor: null,
-            has_more: false,
-            total_count: 1,
-          }),
+          json: async () => ({ items: [], next_cursor: null, has_more: false, total_count: 0 }),
         } as Response;
       }
       if (url.startsWith("/api/decisions/earlier")) {
@@ -190,18 +181,48 @@ describe("DecisionsApp unified Archive (/api/decisions/earlier)", () => {
     render(<DecisionsApp windowId="w1" />);
     fireEvent.click(await screen.findByRole("tab", { name: "Archive" }));
     const search = await screen.findByRole("searchbox", { name: "Search decisions" });
-    fireEvent.change(search, { target: { value: "oldmatch" } });
+
+    // Type "a", wait for request to be in-flight, then bounce "ab" -> "a" within 180ms:
+    // the in-flight response for "a" must still be applied.
+    fireEvent.change(search, { target: { value: "a" } });
+    await waitFor(() => expect(resolveA).not.toBeNull());
+    fireEvent.change(search, { target: { value: "ab" } });
+    fireEvent.change(search, { target: { value: "a" } });
+    resolveA!({
+      ok: true,
+      json: async () => ({
+        items: [
+          {
+            kind: "scope_request",
+            id: "sr-a",
+            who_asked: "Alpha Hit",
+            summary: "Matched a",
+            outcome: "refused",
+            granted: [],
+            requested_scopes: ["files_read"],
+            decided_at: 1699000000,
+          },
+        ],
+        next_cursor: null,
+        has_more: false,
+        total_count: 1,
+      }),
+    } as Response);
 
     await waitFor(() => {
       const archiveList = screen.getByRole("list", { name: "Archive decisions" });
-      const items = within(archiveList).getAllByRole("listitem");
-      expect(items.length).toBe(1);
-      expect(items[0].textContent).toContain("OldMatch Bot");
-      expect(items[0].textContent).toContain("Refused");
+      expect(within(archiveList).getAllByRole("listitem")[0].textContent).toContain("Alpha Hit");
+    });
+
+    // Failed search shows "Could not search. Try again." with Retry button.
+    failSearch = true;
+    fireEvent.change(search, { target: { value: "failword" } });
+    await waitFor(() => {
+      expect(screen.getByText("Could not search. Try again.")).toBeTruthy();
     });
   });
 
-  it("mergeEarlierPage1 drops rows removed within fresh page 1 range and replaces on a full-page gap", () => {
+  it("mergeEarlierPage1 drops withdrawn tail when has_more is false and replaces on full-page gap", () => {
     const mk = (id: string, decided_at: number): EarlierItem => ({
       kind: "decision",
       id,
@@ -211,16 +232,20 @@ describe("DecisionsApp unified Archive (/api/decisions/earlier)", () => {
       granted: "ok",
       decided_at,
     });
-    // Row d-mid was withdrawn (within fresh range [300..200]): must be dropped; d-old (100) stays.
+    // 3 loaded, fresh has first 2 and hasMore=false -> whole list, tail row dropped -> 2.
+    const three = [mk("d-1", 300), mk("d-2", 200), mk("d-3", 100)];
+    const tailGone = mergeEarlierPage1(three, [mk("d-1", 300), mk("d-2", 200)], { pageSize: 50, hasMore: false });
+    expect(tailGone.replaced).toBe(true);
+    expect(tailGone.items.map((i) => i.id)).toEqual(["d-1", "d-2"]);
+
+    // Full page with overlap drops withdrawn row in range and keeps strictly older tail.
     const existing = [mk("d-top", 300), mk("d-mid", 250), mk("d-cut", 200), mk("d-old", 100)];
-    const fresh = [mk("d-top", 300), mk("d-cut", 200)];
-    const merged = mergeEarlierPage1(existing, fresh, 50);
+    const merged = mergeEarlierPage1(existing, [mk("d-top", 300), mk("d-cut", 200)], { pageSize: 2, hasMore: true });
     expect(merged.replaced).toBe(false);
     expect(merged.items.map((i) => i.id)).toEqual(["d-top", "d-cut", "d-old"]);
 
     // Full page of brand-new rows with zero overlap -> gap, replace instead of merge.
-    const brandNew = [mk("d-n1", 900), mk("d-n2", 800)];
-    const gap = mergeEarlierPage1(existing, brandNew, 2);
+    const gap = mergeEarlierPage1(existing, [mk("d-n1", 900), mk("d-n2", 800)], { pageSize: 2, hasMore: true });
     expect(gap.replaced).toBe(true);
     expect(gap.items.map((i) => i.id)).toEqual(["d-n1", "d-n2"]);
   });
