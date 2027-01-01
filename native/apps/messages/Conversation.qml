@@ -124,7 +124,10 @@ Item {
                     TaosText { anchors.centerIn: parent; visible: root.engine.loadingOlder; text: qsTr("Loading earlier messages..."); color: Look.textTertiary; font.pixelSize: Look.small }
                 }
                 footer: Item { width: view.width; height: 8 }
-                delegate: MessageRow { engine: root.engine }
+                delegate: MessageRow {
+                    engine: root.engine
+                    onActionsRequested: (m) => actionSheet.openFor(m)
+                }
                 property real heightBefore: 0
                 // Where the reader last put the view. Rows that grow as they are laid out
                 // move the end away without moving contentY, so it cannot be measured later.
@@ -302,6 +305,12 @@ Item {
                 objectName: "sendError"
                 Accessible.ignored: false; Accessible.role: Accessible.AlertMessage; Accessible.name: text
             }
+            TaosText {
+                visible: root.engine.messageActionError !== ""
+                width: parent.width; text: root.engine.messageActionError; font.pixelSize: Look.small; color: Look.danger; wrapMode: Text.Wrap
+                objectName: "messageActionError"
+                Accessible.ignored: false; Accessible.role: Accessible.AlertMessage; Accessible.name: text
+            }
         }
 
         Composer {
@@ -343,6 +352,15 @@ Item {
             target: root.engine
             function onIncomingMessage(author, text) { live.announcement = author + ": " + text }
         }
+    }
+
+    // Message actions overlay (S2): quick reactions + Reply/Copy/Edit/Pin/Unread/Delete
+    MessageActionSheet {
+        id: actionSheet
+        engine: root.engine
+        parent: root
+        narrow: root.narrow
+        onFocusComposerRequested: composer.focusInput()
     }
 
     // In-app image lightbox (S1)

@@ -209,6 +209,11 @@ class H(fc.H):
                                    "notification_levels": chat["levels"]})
         if path.startswith("/api/chat/channels/") and path.endswith("/notification-level"):
             return self.send_json({"level": chat.get("levels", {}).get(path.split("/")[4], "all")})
+        if path.startswith("/api/chat/channels/") and path.endswith("/pins"):
+            cid = path.split("/")[4]
+            with lk:
+                pins = [{"message_id": mid, "channel_id": cid} for mid in sorted(chat.get("pins", {}).get(cid, set()))]
+            return self.send_json({"pins": pins})
         if path.startswith("/api/chat/channels/") and path.endswith("/messages"):
             cid = path.split("/")[4]
             msgs = chat["messages"].get(cid)
@@ -291,11 +296,60 @@ class H(fc.H):
                            content=body.get("content", ""), content_type="text", created_at=time.time(), state="complete")
                 if body.get("attachments"):
                     msg["attachments"] = body["attachments"]
+                if body.get("thread_id"):
+                    msg["thread_id"] = body["thread_id"]
                 chat["messages"].setdefault(body["channel_id"], []).append(msg)
                 chat["posts"].append(dict(body))
             broadcast(body["channel_id"], dict(type="message", **msg))
             hold("send")
             return self.send_json(msg)
+        if path.startswith("/api/chat/messages/") and path.endswith("/reactions"):
+            mid = path.split("/")[4]
+            body = self.body()
+            emoji = body.get("emoji", "")
+            actor = body.get("author_id", "usr_1")
+            if self.change("POST", path, body):
+                return None
+            cid = None
+            with lk:
+                for ch_id, mlist in chat["messages"].items():
+                    for m in mlist:
+                        if m["id"] == mid:
+                            rx = dict(m.get("reactions") or {})
+                            users = list(rx.get(emoji) or [])
+                            if actor not in users:
+                                users.append(actor)
+                            rx[emoji] = users
+                            m["reactions"] = rx
+                            cid = ch_id
+                            break
+            if cid is None:
+                return self.send_json({"error": "message not found"}, 404)
+            broadcast(cid, dict(type="reaction_added", message_id=mid, emoji=emoji, author_id=actor))
+            return self.send_json({"ok": True})
+        if path.startswith("/api/chat/messages/") and path.endswith("/pin"):
+            mid = path.split("/")[4]
+            if self.change("POST", path):
+                return None
+            cid = None
+            with lk:
+                for ch_id, mlist in chat["messages"].items():
+                    if any(m["id"] == mid for m in mlist):
+                        cid = ch_id
+                        chat.setdefault("pins", {}).setdefault(ch_id, set()).add(mid)
+                        break
+            if cid is None:
+                return self.send_json({"error": "message not found"}, 404)
+            broadcast(cid, dict(type="pin", channel_id=cid, message_id=mid, pinned_by="user:usr_1"))
+            return self.send_json({"ok": True, "pinned_by": "user:usr_1"})
+        if path.startswith("/api/chat/channels/") and path.endswith("/read-cursor/rewind"):
+            cid = path.split("/")[4]
+            body = self.body()
+            if self.change("POST", path, body):
+                return None
+            with lk:
+                chat["unread"][cid] = chat["unread"].get(cid, 0) + 1
+            return self.send_json({"ok": True})
         if path.startswith("/api/chat/channels/") and path.endswith("/mark-read"):
             cid = path.split("/")[4]
             with lk:
@@ -346,6 +400,23 @@ class H(fc.H):
         body = self.body()
         if self.change("PATCH", path, body):
             return None
+        if path.startswith("/api/chat/messages/"):
+            mid = path.split("/")[4]
+            updated = None
+            cid = None
+            with lk:
+                for ch_id, mlist in chat["messages"].items():
+                    for m in mlist:
+                        if m["id"] == mid:
+                            m["content"] = body.get("content", m["content"])
+                            m["edited_at"] = time.time()
+                            updated = dict(m)
+                            cid = ch_id
+                            break
+            if updated is None:
+                return self.send_json({"error": "message not found"}, 404)
+            broadcast(cid, dict(type="message_edit", message_id=mid, content=updated["content"], edited_at=updated["edited_at"]))
+            return self.send_json(updated)
         if not chat["old_controller"]:  # one that answers "ok" and does nothing
             with lk:
                 for c in chat["channels"]:
@@ -364,6 +435,55 @@ class H(fc.H):
     def r_DELETE(self, path, q):
         if self.change("DELETE", path):
             return None
+        if path.startswith("/api/chat/messages/") and "/reactions/" in path:
+            parts = path.split("/")
+            mid = parts[4]
+            emoji = urllib.parse.unquote(parts[6])
+            actor = q.get("author_id", "usr_1")
+            cid = None
+            with lk:
+                for ch_id, mlist in chat["messages"].items():
+                    for m in mlist:
+                        if m["id"] == mid:
+                            rx = dict(m.get("reactions") or {})
+                            users = [u for u in (rx.get(emoji) or []) if u != actor]
+                            if users:
+                                rx[emoji] = users
+                            else:
+                                rx.pop(emoji, None)
+                            m["reactions"] = rx
+                            cid = ch_id
+                            break
+            if cid is not None:
+                broadcast(cid, dict(type="reaction_removed", message_id=mid, emoji=emoji, author_id=actor))
+            return self.send_json({"ok": True})
+        if path.startswith("/api/chat/messages/") and path.endswith("/pin"):
+            mid = path.split("/")[4]
+            cid = None
+            with lk:
+                for ch_id, pset in chat.get("pins", {}).items():
+                    if mid in pset:
+                        pset.discard(mid)
+                        cid = ch_id
+                        break
+            if cid is not None:
+                broadcast(cid, dict(type="unpin", channel_id=cid, message_id=mid))
+            return self.send_json({"ok": True})
+        if path.startswith("/api/chat/messages/"):
+            mid = path.split("/")[4]
+            now = time.time()
+            cid = None
+            with lk:
+                for ch_id, mlist in chat["messages"].items():
+                    for m in mlist:
+                        if m["id"] == mid:
+                            m["deleted_at"] = now
+                            cid = ch_id
+                            break
+            if cid is None:
+                return self.send_json({"error": "message not found"}, 404)
+            broadcast(cid, dict(type="message_delete", message_id=mid, deleted_at=now))
+            return self.send_json({"ok": True})
         with lk:
             chat["channels"] = [c for c in chat["channels"] if c["id"] != path.split("/")[4]]
         return self.send_json({"status": "deleted"})

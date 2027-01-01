@@ -57,6 +57,12 @@ class ChatEngine : public QObject
     Q_PROPERTY(bool hasFailedAttachments READ hasFailedAttachments NOTIFY pendingAttachmentsChanged)
     Q_PROPERTY(int attachmentCacheVersion READ attachmentCacheVersion NOTIFY attachmentCacheChanged)
     Q_PROPERTY(QString attachmentNotice READ attachmentNotice NOTIFY attachmentNoticeChanged)
+    Q_PROPERTY(QString replyToId READ replyToId NOTIFY replyChanged)
+    Q_PROPERTY(QString replyToAuthor READ replyToAuthor NOTIFY replyChanged)
+    Q_PROPERTY(QString replyToPreview READ replyToPreview NOTIFY replyChanged)
+    Q_PROPERTY(QString editingId READ editingId NOTIFY editingChanged)
+    Q_PROPERTY(QString editingOriginal READ editingOriginal NOTIFY editingChanged)
+    Q_PROPERTY(QString messageActionError READ messageActionError NOTIFY messageActionErrorChanged)
 public:
     explicit ChatEngine(QObject *parent = nullptr);
     ~ChatEngine() override;
@@ -109,6 +115,12 @@ public:
     bool hasFailedAttachments() const;
     int attachmentCacheVersion() const { return m_attachmentCacheVersion; }
     QString attachmentNotice() const { return m_attachmentNotice; }
+    QString replyToId() const { return m_replyToId; }
+    QString replyToAuthor() const { return m_replyToAuthor; }
+    QString replyToPreview() const { return m_replyToPreview; }
+    QString editingId() const { return m_editingId; }
+    QString editingOriginal() const { return m_editingOriginal; }
+    QString messageActionError() const { return m_messageActionError; }
     static bool isSafeAttachmentUrl(const QString &apiUrl);
     static bool isSafeDirectOpen(const QString &localFilePath, const QString &filename);
     void setDownloadsDirForTest(const QString &dir) { m_downloadsDirOverride = dir; }
@@ -160,6 +172,17 @@ public:
     Q_INVOKABLE QString attachmentFileUrl(const QString &apiUrl);
     Q_INVOKABLE void openAttachment(const QString &apiUrl, const QString &filename);
     Q_INVOKABLE void requestLightbox(const QString &apiUrl, const QString &filename, const QString &localPath = {});
+    /// Message actions (messageactions.cpp): reactions, reply, edit, delete, pin, mark unread.
+    Q_INVOKABLE void startReply(const QString &messageId);
+    Q_INVOKABLE void cancelReply();
+    Q_INVOKABLE void startEdit(const QString &messageId);
+    Q_INVOKABLE void cancelEdit();
+    Q_INVOKABLE void submitEdit(const QString &newContent);
+    Q_INVOKABLE void deleteMessage(const QString &messageId);
+    Q_INVOKABLE void toggleReaction(const QString &messageId, const QString &emoji);
+    Q_INVOKABLE void togglePin(const QString &messageId);
+    Q_INVOKABLE void markUnreadFrom(const QString &messageId);
+    Q_INVOKABLE void clearMessageActionError();
 
 Q_SIGNALS:
     void runningChanged();
@@ -190,6 +213,10 @@ Q_SIGNALS:
     void attachmentCacheChanged();
     void attachmentNoticeChanged();
     void lightboxRequested(const QString &apiUrl, const QString &filename, const QString &localPath);
+    void replyChanged();
+    void editingChanged();
+    void messageActionErrorChanged();
+    void messageActionFinished(const QString &id, bool ok, const QString &words);
 
 private:
     Taos::Client *client() const;
@@ -214,7 +241,9 @@ private:
     void startPendingUpload(const QString &pendingId, const QString &absPath, const QString &channel, int seq);
     void openOrSaveDownloaded(const QString &localPath, const QString &filename);
     void setAttachmentNotice(const QString &msg);
-    void sendLocal(const QString &localId, const QString &text, const QJsonArray &attachments = {});
+    void setMessageActionError(const QString &msg);
+    void fetchPins(const QString &channelId);
+    void sendLocal(const QString &localId, const QString &text, const QJsonArray &attachments = {}, const QString &threadId = {});
     void markGap(); // the socket dropped: what arrives from now on may have a hole before it
     void resync();  // the socket is up (again): ask for what it did not deliver
     // What reaches the open conversation while its newest page is on its way is newer than the page.
@@ -302,6 +331,12 @@ private:
     int m_attachmentCacheVersion = 0;
     QString m_attachmentNotice;
     QString m_downloadsDirOverride;
+    QString m_replyToId;
+    QString m_replyToAuthor;
+    QString m_replyToPreview;
+    QString m_editingId;
+    QString m_editingOriginal;
+    QString m_messageActionError;
     friend class TstMessages;
 };
 

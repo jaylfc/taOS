@@ -42,6 +42,12 @@ Item {
         candidates = []
     }
     function submit() {
+        if (root.engine.editingId !== "") {
+            if (area.text.trim() === "") return
+            engine.submitEdit(area.text)
+            candidates = []
+            return
+        }
         if (root.engine.uploading || root.engine.hasFailedAttachments) return
         if (area.text.trim() === "" && !root.engine.hasReadyAttachments) return
         engine.send(area.text)
@@ -68,6 +74,19 @@ Item {
     Connections {
         target: root.engine
         function onSelectedChanged() { root.loadDraft(); root.focusOnOpen() }
+        function onEditingChanged() {
+            if (root.engine.editingId !== "") {
+                area.text = root.engine.editingOriginal
+                area.cursorPosition = area.text.length
+                root.focusInput()
+            } else {
+                root.loadDraft()
+            }
+        }
+        function onReplyChanged() {
+            if (root.engine.replyToId !== "")
+                root.focusInput()
+        }
     }
 
     // mention popup, above the field
@@ -123,6 +142,76 @@ Item {
         y: 0
         width: parent.width - (root.narrow ? 24 : 72)
         spacing: 8
+
+        Rectangle {
+            id: modeBanner
+            objectName: "composerModeBanner"
+            readonly property bool isEditing: root.engine.editingId !== ""
+            readonly property bool isReplying: !isEditing && root.engine.replyToId !== ""
+            visible: isEditing || isReplying
+            width: parent.width
+            height: visible ? (root.narrow ? Math.max(Look.minHit, bannerRow.implicitHeight + 10) : Math.max(36, bannerRow.implicitHeight + 10)) : 0
+            radius: 12
+            color: Look.card
+            border.width: 1
+            border.color: Look.hairline
+
+            RowLayout {
+                id: bannerRow
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 6
+                spacing: 8
+                MIcon {
+                    name: modeBanner.isEditing ? "edit" : "reply"
+                    size: 14
+                    color: Look.accent
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 0
+                    TaosText {
+                        Layout.fillWidth: true
+                        text: modeBanner.isEditing
+                            ? qsTr("Editing message")
+                            : qsTr("Replying to %1").arg(root.engine.replyToAuthor)
+                        font.pixelSize: Look.caption
+                        font.weight: Font.DemiBold
+                        color: Look.accent
+                        elide: Text.ElideRight
+                    }
+                    TaosText {
+                        Layout.fillWidth: true
+                        visible: !modeBanner.isEditing && root.engine.replyToPreview !== ""
+                        text: root.engine.replyToPreview
+                        font.pixelSize: Look.small
+                        color: Look.textSecondary
+                        elide: Text.ElideRight
+                    }
+                }
+                C.AbstractButton {
+                    id: cancelModeBtn
+                    objectName: "cancelComposerMode"
+                    implicitWidth: root.narrow ? Look.minHit : 28
+                    implicitHeight: root.narrow ? Look.minHit : 28
+                    hoverEnabled: true
+                    focusPolicy: Qt.StrongFocus
+                    Accessible.role: Accessible.Button
+                    Accessible.name: modeBanner.isEditing ? qsTr("Cancel edit") : qsTr("Cancel reply")
+                    onClicked: {
+                        if (modeBanner.isEditing) root.engine.cancelEdit()
+                        else root.engine.cancelReply()
+                    }
+                    background: Rectangle {
+                        radius: height / 2
+                        color: cancelModeBtn.hovered ? Look.hover : "transparent"
+                        border.width: cancelModeBtn.visualFocus ? 2 : 0
+                        border.color: Look.focusRing
+                    }
+                    contentItem: MIcon { anchors.centerIn: parent; name: "x"; size: 14; color: Look.textSecondary }
+                }
+            }
+        }
 
         Flickable {
             id: pendingStrip
@@ -298,7 +387,7 @@ Item {
                         Accessible.name: qsTr("Message")
                         Accessible.role: Accessible.EditableText
                         onTextChanged: {
-                            if (root.engine.selectedId !== "") {
+                            if (root.engine.selectedId !== "" && root.engine.editingId === "") {
                                 root.engine.setDraft(root.engine.selectedId, text)
                                 if (text !== "") root.engine.noteTyping()
                             }
@@ -308,6 +397,10 @@ Item {
                         Keys.onPressed: (e) => {
                             const popup = root.candidates.length > 0
                             if (popup && e.key === Qt.Key_Escape) { root.candidates = []; e.accepted = true; return }
+                            if (!popup && e.key === Qt.Key_Escape) {
+                                if (root.engine.editingId !== "") { root.engine.cancelEdit(); e.accepted = true; return }
+                                if (root.engine.replyToId !== "") { root.engine.cancelReply(); e.accepted = true; return }
+                            }
                             if (popup && e.key === Qt.Key_Down) { root.candidateIndex = Math.min(root.candidates.length - 1, root.candidateIndex + 1); e.accepted = true; return }
                             if (popup && e.key === Qt.Key_Up) { root.candidateIndex = Math.max(0, root.candidateIndex - 1); e.accepted = true; return }
                             if (popup && (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Tab)) {
@@ -342,9 +435,11 @@ Item {
                 Layout.alignment: Qt.AlignBottom
                 size: 44
                 primary: true
-                glyph: "arrow-up"
-                accessibleName: qsTr("Send message")
-                enabled: (area.text.trim() !== "" || root.engine.hasReadyAttachments) && !root.engine.uploading && !root.engine.hasFailedAttachments && root.engine.selectedId !== ""
+                glyph: root.engine.editingId !== "" ? "check" : "arrow-up"
+                accessibleName: root.engine.editingId !== "" ? qsTr("Save edit") : qsTr("Send message")
+                enabled: root.engine.editingId !== ""
+                    ? (area.text.trim() !== "" && root.engine.selectedId !== "")
+                    : ((area.text.trim() !== "" || root.engine.hasReadyAttachments) && !root.engine.uploading && !root.engine.hasFailedAttachments && root.engine.selectedId !== "")
                 onClicked: { root.submit(); root.focusInput() }
             }
         }
