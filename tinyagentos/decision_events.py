@@ -168,7 +168,7 @@ async def retire_request_and_notify(
 ) -> None:
     """Archive a request's bell notification and publish a live ``request.decided`` SSE event.
 
-    Delivers to the deciding user, any archived-notification recipients, and
+    Delivers to the deciding user (an expiry has none), any archived-notification recipients, and
     the same visibility set as GET /api/decisions/earlier (admins for auth and
     scope requests, plus the agent's owner for scope requests) even when no
     bell notification row was stored.
@@ -184,7 +184,8 @@ async def retire_request_and_notify(
         except Exception:
             pass
     uids: list[str] = [h.get("user_id") for h in hit if isinstance(h, dict) and h.get("user_id")]
-    if getattr(request.state, "user_id", None):
+    # An expiry is swept inside whoever's GET came by: that caller decided nothing and may not see the request.
+    if outcome != "expired" and getattr(request.state, "user_id", None):
         uids.append(request.state.user_id)
     uids.extend(admin_user_ids(app_state))
     if kind == "scope_request":

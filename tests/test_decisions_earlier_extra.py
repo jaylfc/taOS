@@ -143,6 +143,55 @@ async def test_request_decided_sse_reaches_owner_without_notification_and_sweep_
         await bus.unsubscribe(f"user:{admin_uid}", q_adm)
 
 
+@pytest.mark.asyncio
+async def test_expiry_is_not_sent_to_whoever_opened_the_list(earlier_client):
+    """The sweep runs inside anybody's GET: that person decided nothing and may not see the request."""
+    from types import SimpleNamespace
+    from tinyagentos.agent_request_sweep import sweep_auth_requests, sweep_scope_requests
+    from tinyagentos.events.bus import EventBus
+
+    app = earlier_client._app
+    admin_uid = earlier_client._admin_uid
+    if getattr(app.state, "event_bus", None) is None:
+        app.state.event_bus = EventBus()
+    bus = app.state.event_bus
+    owner_uid = (await _make_member(app))._uid
+    bot = await app.state.agent_registry.register(
+        framework="taosmd", display_name="Owned Bot", user_id=owner_uid,
+        origin="taos-deployed", handle="@expirybot", allow_reserved=True,
+    )
+    joining = await app.state.auth_requests.create(
+        identity_claim="stale-join", framework="ext", requested_scopes=["a2a_send"], reason="old",
+    )
+    rights = await app.state.agent_scope_requests.create(
+        canonical_id=bot["canonical_id"], requested_scopes=["files_read"], reason="old",
+    )
+    past = "2020-01-01T00:00:00+00:00"
+    for store, table, rid in (
+        (app.state.auth_requests, "auth_requests", joining["id"]),
+        (app.state.agent_scope_requests, "agent_scope_requests", rights["id"]),
+    ):
+        await store._db.execute(f"UPDATE {table} SET created_ts = ? WHERE id = ?", (past, rid))
+        await store._db.commit()
+
+    queues = {uid: await bus.subscribe(f"user:{uid}") for uid in ("outsider", owner_uid, admin_uid)}
+    try:
+        opened_by = SimpleNamespace(app=app, state=SimpleNamespace(user_id="outsider"))
+        await sweep_auth_requests(opened_by)
+        await sweep_scope_requests(opened_by)
+        got = {
+            uid: {(ev.payload["request_id"], ev.payload["outcome"])
+                  for ev in [q.get_nowait() for _ in range(q.qsize())] if ev.kind == "request.decided"}
+            for uid, q in queues.items()
+        }
+    finally:
+        for uid, q in queues.items():
+            await bus.unsubscribe(f"user:{uid}", q)
+    assert got[admin_uid] == {(joining["id"], "expired"), (rights["id"], "expired")}
+    assert got[owner_uid] == {(rights["id"], "expired")}
+    assert got["outsider"] == set()
+
+
 def test_scope_plain_labels_match_web_earlier_detail():
     """Server SCOPE_PLAIN_LABELS stays in parity with web presets.ts + EarlierDetail.tsx."""
     from tinyagentos.decisions_earlier import SCOPE_PLAIN_LABELS
