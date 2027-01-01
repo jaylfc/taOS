@@ -327,3 +327,31 @@ async def test_distinct_default_colours_while_free_colours_remain(directory_clie
     assert by_id1[cids[0]] == "teal"
     assert all(c in COLOURS for c in by_id1.values())
     assert len(set(by_id1.values())) == len(cids)
+
+
+@pytest.mark.asyncio
+async def test_long_252_char_name_avatar_safe_and_config_only_display_name(directory_client):
+    """252-char external agent name without handle never aborts directory; config-only keeps display_name."""
+    app = directory_client._app
+    admin_uid = directory_client._test_admin_uid
+    if getattr(app.state.agent_view, "_db", None) is None:
+        await app.state.agent_view.init()
+
+    long_name = "a" * 252
+    long_cid, _ = await _register_agent(
+        app, display_name=long_name, handle="", user_id=admin_uid,
+    )
+    app.state.config.agents = [
+        {"id": "cfg-1", "name": "cfg_bot", "display_name": "Config Bot", "owner_user_id": admin_uid},
+        {"id": "cfg-2", "name": "named_only", "owner_user_id": admin_uid},
+    ]
+    app.state.config.archived_agents = []
+
+    with patch("tinyagentos.agent_directory._last_seen", new=AsyncMock(return_value={})):
+        r = await directory_client.get("/api/agents/directory")
+    assert r.status_code == 200, r.text
+    by_id = {a["id"]: a for a in r.json()["agents"]}
+    assert long_cid in by_id
+    assert by_id[long_cid]["picture"] == ""
+    assert by_id["config:cfg-1"]["display_name"] == "Config Bot"
+    assert by_id["config:cfg-2"]["display_name"] == "named_only"

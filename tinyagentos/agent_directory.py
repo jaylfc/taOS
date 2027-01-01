@@ -305,7 +305,12 @@ async def build_agent_directory(
         cid = c["canonical_id"]
         name = str(cfg.get("name") or "") if cfg else ""
         handle = str(rec.get("handle") or "")
-        display_name = str(rec.get("display_name") or "")
+        display_name = str(
+            rec.get("display_name")
+            or (cfg.get("display_name") if cfg else "")
+            or name
+            or ""
+        )
         projects = list(c["projects"])
         if reachable is not None:
             projects = [pid for pid in projects if pid in reachable]
@@ -331,7 +336,12 @@ async def build_agent_directory(
         )
 
         avatar_key = name or handle.lstrip("@") or display_name
-        pic = await asyncio.to_thread(avatar_hash, avatar_key) if avatar_key else None
+        pic: str | None = None
+        if avatar_key:
+            try:
+                pic = await asyncio.to_thread(avatar_hash, avatar_key)
+            except Exception:
+                pic = None
 
         row: dict[str, Any] = {
             "id": cid,
