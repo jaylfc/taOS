@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import io
 import tarfile
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -26,6 +27,7 @@ import pytest_asyncio
 from fastapi import FastAPI, UploadFile
 from httpx import ASGITransport, AsyncClient
 
+from tinyagentos import agent_registration
 from tinyagentos.agent_registry_store import AgentRegistryStore
 from tinyagentos.config import load_config, save_config_locked
 from tinyagentos.routes import agent_import, agents as agents_route
@@ -321,3 +323,88 @@ async def test_persist_registered_agent_keeps_both_when_save_raises_after_disk_r
     assert len(config.agents) == 1
     cid = config.agents[0]["registry_canonical_id"]
     assert await registry.get(cid) is not None
+
+
+def _plain_request(registry, auth=None, user_id="owner-1"):
+    return SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(agent_registry=registry, auth=auth)),
+        state=SimpleNamespace(user_id=user_id),
+    )
+
+
+@pytest.mark.asyncio
+async def test_failed_save_with_unreadable_config_keeps_the_identity(registry, tmp_path):
+    """The file was replaced, then neither the save nor the look back succeeds:
+    the entry on disk still names the id, so its registry row must stay."""
+    config = _make_real_config(tmp_path)
+
+    async def _save_then_raise(cfg, path):
+        await save_config_locked(cfg, path)
+        raise OSError("post-replace sync failed")
+
+    with patch.object(agent_registration, "load_config", side_effect=OSError("disk gone")):
+        with pytest.raises(OSError, match="post-replace sync failed"):
+            await agent_registration.persist_registered_agent(
+                _plain_request(registry), config, {"name": "kept", "host": "h1"}, "Kept",
+                save_fn=_save_then_raise,
+            )
+
+    on_disk = load_config(config.config_path).agents
+    assert [a["name"] for a in on_disk] == ["kept"]
+    assert [a["name"] for a in config.agents] == ["kept"]
+    assert await registry.get(on_disk[0]["registry_canonical_id"]) is not None
+
+
+@pytest.mark.asyncio
+async def test_save_by_another_request_cannot_persist_an_entry_being_rolled_back(registry, tmp_path):
+    """Another agent is saved while the failed one is being looked up on disk."""
+    config = _make_real_config(tmp_path)
+    looked, go_on = threading.Event(), threading.Event()
+    real_look = agent_registration._canonical_id_on_disk
+
+    def _slow_look(path, cid):
+        found = real_look(path, cid)
+        looked.set()
+        assert go_on.wait(10)
+        return found
+
+    async def _save_fails(_cfg, _path):
+        raise OSError("disk full")
+
+    async def _other_request():
+        assert await asyncio.to_thread(looked.wait, 10)
+        config.agents.append({"name": "other", "host": "h1"})
+        saving = asyncio.create_task(save_config_locked(config, config.config_path))
+        await asyncio.sleep(0.2)  # the save runs here unless the lock holds it back
+        go_on.set()
+        await saving
+
+    request = _plain_request(registry)
+    with patch.object(agent_registration, "_canonical_id_on_disk", side_effect=_slow_look):
+        failed, _ = await asyncio.gather(
+            agent_registration.persist_registered_agent(
+                request, config, {"name": "gone", "host": "h1"}, "Gone", save_fn=_save_fails,
+            ),
+            _other_request(),
+            return_exceptions=True,
+        )
+
+    assert isinstance(failed, OSError)
+    assert [a["name"] for a in config.agents] == ["other"]
+    assert [a["name"] for a in load_config(config.config_path).agents] == ["other"]
+
+
+@pytest.mark.asyncio
+async def test_owner_lookup_does_not_run_on_the_event_loop(registry):
+    seen = []
+
+    def _primary():
+        seen.append(threading.current_thread() is threading.main_thread())
+        return {"id": "owner-1"}
+
+    cid, err = await agent_registration.register_config_agent_for_request(
+        _plain_request(registry, SimpleNamespace(get_primary_user=_primary), user_id=""), "Plain",
+    )
+    assert err is None
+    assert (await registry.get(cid))["user_id"] == "owner-1"
+    assert seen == [False]

@@ -83,7 +83,7 @@ async def rekey_config_agent_views(config, view_store) -> bool:
        once ``rekey_agent`` succeeds so failures retry on the next start).
     2. ``config:<id>`` for every linked agent.
     3. ``config:<name>`` for every linked agent whose ``name`` is not any
-       agent's config ``id``.
+       agent's config ``id`` and not the id an archived agent is listed under.
 
     Returns True when any ``view_rekey_from`` list changed and config should
     be saved again.
@@ -102,6 +102,19 @@ async def rekey_config_agent_views(config, view_store) -> bool:
         cid = str(agent.get("registry_canonical_id") or "").strip()
         if cid:
             linked.append((agent, cid))
+
+    # An archived agent without a registry id is listed as ``config:<id>`` (see
+    # agent_directory_join): its saved view must not go to a namesake of that id.
+    archived_ids: set[str] = set()
+    for arch in getattr(config, "archived_agents", None) or []:
+        if not isinstance(arch, dict):
+            continue
+        orig = arch.get("original") if isinstance(arch.get("original"), dict) else {}
+        if str(orig.get("registry_canonical_id") or "").strip():
+            continue
+        archived_ids.add(str(
+            arch.get("id") or arch.get("archived_slug") or orig.get("id") or orig.get("name") or ""
+        ).strip())
 
     dirty = False
     for agent, cid in linked:
@@ -138,7 +151,7 @@ async def rekey_config_agent_views(config, view_store) -> bool:
             pairs.append((f"config:{aid}", cid))
     for agent, cid in linked:
         name = str(agent.get("name") or "").strip()
-        if name and name not in all_config_ids:
+        if name and name not in all_config_ids and name not in archived_ids:
             pairs.append((f"config:{name}", cid))
 
     for old_key, new_cid in dict.fromkeys(pairs):

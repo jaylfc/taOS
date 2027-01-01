@@ -283,3 +283,36 @@ async def test_replaced_dangling_id_persists_in_view_rekey_from_across_two_start
     snap = await view.snapshot("user-a", [new_cid, "dangling-old-cid"])
     assert [r["agent_id"] for r in snap["rows"]] == [new_cid]
     assert snap["rows"][0]["shown_name"] == "Survives Failure"
+
+
+@pytest.mark.asyncio
+async def test_rekey_keeps_the_label_limit_and_prefers_newer_choices(stores):
+    _registry, view = stores
+    ids = []
+    for n in range(8):
+        lid, _ = await view.create_label_and_bump("user-a", f"label-{n}", "blue")
+        ids.append(lid)
+    old, new = ids[:5], ids[4:8]  # four on the new id, one of them on both
+    await view.patch_agent("user-a", "config:many", {}, old)
+    await view.patch_agent("user-a", "many-canon", {}, new)
+
+    await view.rekey_agent("config:many", "many-canon")
+
+    labels = await view.agent_labels("user-a", ["config:many", "many-canon"])
+    assert labels["config:many"] == []
+    assert sorted(labels["many-canon"]) == sorted([*new, ids[0]])
+    await view.patch_agent("user-a", "many-canon", {}, labels["many-canon"])  # still accepted
+
+
+@pytest.mark.asyncio
+async def test_rekey_name_does_not_take_the_view_of_an_archived_agent(stores, tmp_path):
+    registry, view = stores
+    config = _make_config(tmp_path, [{"id": "new-1", "name": "abc123def456", "host": "h1"}])
+    config.archived_agents = [{"id": "abc123def456", "original": {"name": "old-one"}}]
+    await view.patch_agent("user-a", "config:abc123def456", {"shown_name": "Old one"}, None)
+
+    await run_agent_owner_startup(config, registry, _auth_mgr("user-a"), view, AsyncMock())
+
+    cid = config.agents[0]["registry_canonical_id"]
+    snap = await view.snapshot("user-a", [cid, "config:abc123def456"])
+    assert [(r["agent_id"], r["shown_name"]) for r in snap["rows"]] == [("config:abc123def456", "Old one")]

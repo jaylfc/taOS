@@ -142,8 +142,9 @@ class AgentViewStore(AgentViewGroupsMixin, AgentViewLayoutMixin, BaseStore):
 
         Used when a config-only agent (previously keyed ``config:<id>``) gains a
         canonical registry id so saved names, colours, groups, positions, hidden
-        flags and labels survive the transition. Returns the number of users
-        whose view was updated.
+        flags and labels survive the transition. Labels already on *new_id* come
+        first; old ones only fill up to ``MAX_LABELS_PER_AGENT``. Returns the
+        number of users whose view was updated.
         """
         if not old_id or not new_id or old_id == new_id:
             return 0
@@ -165,10 +166,20 @@ class AgentViewStore(AgentViewGroupsMixin, AgentViewLayoutMixin, BaseStore):
                 "DELETE FROM agent_view WHERE agent_id = ?",
                 (old_id,),
             )
-            await self._db.execute(
-                "UPDATE OR IGNORE agent_view_agent_label SET agent_id = ? WHERE agent_id = ?",
-                (new_id, old_id),
-            )
+            for user_id in users:
+                async with self._db.execute(
+                    "SELECT COUNT(*) FROM agent_view_agent_label WHERE user_id = ? AND agent_id = ?",
+                    (user_id, new_id),
+                ) as cur:
+                    free = max(0, MAX_LABELS_PER_AGENT - (await cur.fetchone())[0])
+                await self._db.execute(
+                    "UPDATE agent_view_agent_label SET agent_id = ? "
+                    "WHERE user_id = ? AND agent_id = ? AND label_id IN ("
+                    "SELECT label_id FROM agent_view_agent_label WHERE user_id = ? AND agent_id = ? "
+                    "AND label_id NOT IN (SELECT label_id FROM agent_view_agent_label "
+                    "WHERE user_id = ? AND agent_id = ?) ORDER BY label_id LIMIT ?)",
+                    (new_id, user_id, old_id, user_id, old_id, user_id, new_id, free),
+                )
             await self._db.execute(
                 "DELETE FROM agent_view_agent_label WHERE agent_id = ?",
                 (old_id,),
