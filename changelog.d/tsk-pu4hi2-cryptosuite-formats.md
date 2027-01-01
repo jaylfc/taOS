@@ -1,0 +1,3 @@
+### Security
+
+- New `tinyagentos.cryptosuite` module: the shared, crypto-agile formats that device keys, relay and face links will build on. It has an algorithm registry (Ed25519, P-256, ML-DSA-65, X-Wing) and key sets named by `ksid`. Every signature is framed with its kind, and every key in the set must sign. It adds strict canonical JSON and one hybrid post-quantum sealing suite (HPKE with X-Wing). The minimum version and the per-device table are compiled in, and the module refuses to load where the hybrid KEM is unavailable. Committed test vectors let other clients check against it. Nothing calls it yet. Format: `docs/specs/cryptosuite-v2.md`.
