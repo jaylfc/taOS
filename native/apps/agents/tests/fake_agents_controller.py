@@ -54,6 +54,8 @@ def seed():
     fc.state["view_revision"] = 1
     fc.state["view_patches"] = []
     fc.state["view_fail"] = 0
+    fc.state["view_fail_patch"] = False
+    fc.state["view_delay_ms"] = 0
     fc.state["moods"] = {}
     fc.state["agent_rows"] = [
         agent("researcher", "Researcher", "openclaw", "qwen3-8b", vectors=1204),
@@ -278,6 +280,8 @@ class H(fc.H):
         if path == "/api/agents/view/labels":
             body = self.body()
             st.setdefault("view_patches", []).append(dict(method="POST", path=path, body=body))
+            if st.get("view_delay_ms"):
+                time.sleep(int(st["view_delay_ms"]) / 1000.0)
             if st.get("view_fail"):
                 return self.send_json({"detail": "view error"}, st["view_fail"])
             text = str(body.get("text") or "").strip()
@@ -327,8 +331,12 @@ class H(fc.H):
         parts = path.strip("/").split("/")
         body = self.body()
         st.setdefault("view_patches", []).append(dict(method="PATCH", path=path, body=body))
+        if st.get("view_delay_ms"):
+            time.sleep(int(st["view_delay_ms"]) / 1000.0)
         if st.get("view_fail"):
             return self.send_json({"detail": "view error"}, st["view_fail"])
+        if st.get("view_fail_patch"):
+            return self.send_json({"detail": "label update refused"}, 400)
         if parts[:4] == ["api", "agents", "view", "agents"] and len(parts) == 5:
             agent_id = unquote(parts[4])
             if agent_id not in _all_visible_ids(st):
@@ -435,7 +443,8 @@ def control(self, verb, path):
                   "directory_404", "directory_status", "directory_incomplete",
                   "directory_hidden_count", "directory_other_owners_count",
                   "directory_hidden_names", "outside_agents",
-                  "view_labels", "view_agent_labels", "view_shown_names", "view_fail"):
+                  "view_labels", "view_agent_labels", "view_shown_names", "view_fail",
+                  "view_fail_patch", "view_delay_ms"):
             if k in body:
                 fc.state[k] = body[k]; handled = True
         if "sitting" in body:

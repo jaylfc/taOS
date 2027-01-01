@@ -24,7 +24,11 @@ void AgentDirectory::clearViewActionError()
 
 QVariantList AgentDirectory::agentLabelIds(const QString &agentId) const
 {
-    if (!m_model || agentId.isEmpty())
+    if (agentId.isEmpty())
+        return {};
+    if (m_wantedLabels.contains(agentId))
+        return m_wantedLabels.value(agentId);
+    if (!m_model)
         return {};
     for (int i = 0; i < m_model->rowCount(); ++i) {
         const QJsonObject row = m_model->row(i);
@@ -95,24 +99,33 @@ void AgentDirectory::sendQueuedLabels(const QString &agentId)
 {
     if (!m_queuedLabels.contains(agentId)) {
         m_labelPatchInFlight.remove(agentId);
+        // Mark the fetch generation so only a fetch started AFTER this finishes drops m_wantedLabels.
+        m_wantedLabelSeq.insert(agentId, m_fetchSeq);
         return;
     }
     const QVariantList next = m_queuedLabels.take(agentId);
     QJsonArray ids;
-    QSet<int> seen;
     for (const QVariant &v : next) {
         const int lid = v.toInt();
-        if (lid > 0 && !seen.contains(lid)) {
-            seen.insert(lid);
+        if (lid > 0)
             ids.append(lid);
-        }
     }
     QJsonObject body;
     body.insert(u"labels"_s, ids);
     m_labelPatchInFlight.insert(agentId, true);
     patchAgentView(agentId, body, [this, agentId](bool ok) {
-        if (!ok && m_running)
-            fetchDirectory(); // revert UI to server state on refusal
+        if (!ok) {
+            m_wantedLabels.remove(agentId);
+            m_wantedLabelSeq.remove(agentId);
+            m_queuedLabels.remove(agentId);
+            m_labelPatchInFlight.remove(agentId);
+            ++m_revision;
+            Q_EMIT stateChanged();
+            Q_EMIT viewChanged();
+            if (m_running)
+                fetchDirectory();
+            return;
+        }
         sendQueuedLabels(agentId);
     });
 }
@@ -121,7 +134,22 @@ void AgentDirectory::setAgentLabels(const QString &agentId, const QVariantList &
 {
     if (agentId.isEmpty())
         return;
-    m_queuedLabels.insert(agentId, labelIds);
+    QVariantList clean;
+    QSet<int> seen;
+    for (const QVariant &v : labelIds) {
+        const int lid = v.toInt();
+        if (lid > 0 && !seen.contains(lid)) {
+            seen.insert(lid);
+            clean.append(lid);
+        }
+    }
+    // Optimistically record desired labels so rapid clicks & label creation compose cleanly.
+    m_wantedLabels.insert(agentId, clean);
+    m_wantedLabelSeq.insert(agentId, 0x7fffffff);
+    m_queuedLabels.insert(agentId, clean);
+    ++m_revision;
+    Q_EMIT stateChanged();
+    Q_EMIT viewChanged();
     if (m_labelPatchInFlight.value(agentId, false))
         return;
     sendQueuedLabels(agentId);
@@ -164,15 +192,8 @@ void AgentDirectory::createLabel(const QString &text, const QString &colour, con
                     }
                 }
                 if (newId > 0) {
-                    QVariantList next;
-                    for (const QJsonValue &av : snap.value(u"agents"_s).toArray()) {
-                        const QJsonObject ao = av.toObject();
-                        if (ao.value(u"agent_id"_s).toString() == attachAgentId) {
-                            for (const QJsonValue &lv : ao.value(u"labels"_s).toArray())
-                                next.append(lv.toInt());
-                            break;
-                        }
-                    }
+                    // Base on agentLabelIds() so optimistic clicks during POST are preserved.
+                    QVariantList next = agentLabelIds(attachAgentId);
                     if (!next.contains(newId))
                         next.append(newId);
                     setAgentLabels(attachAgentId, next);

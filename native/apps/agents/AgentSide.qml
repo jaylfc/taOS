@@ -230,7 +230,7 @@ SideList {
         Layout.fillWidth: true
         Layout.leftMargin: 10
         Layout.rightMargin: 10
-        visible: side.dir.viewActionError !== ""
+        visible: side.dir.viewActionError !== "" && side.selected === ""
         spacing: Look.space2
         Accessible.role: Accessible.AlertMessage
         Accessible.name: side.dir.viewActionError

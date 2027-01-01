@@ -142,21 +142,36 @@ Item {
                             Layout.fillWidth: true
                             spacing: Look.space2
                             TaosText {
+                                id: detailNameText
+                                width: Math.min(implicitWidth, parent.width)
                                 text: pane.title; elide: Text.ElideRight
                                 font.pixelSize: Look.pageTitle; font.weight: Font.Bold
                                 Accessible.ignored: false; Accessible.role: Accessible.Heading; Accessible.name: text
                             }
                             Flow {
+                                id: detailLabels
                                 objectName: "detailLabels"
+                                readonly property real natural: {
+                                    let w = 0
+                                    for (const c of children) if (c.implicitWidth > 0) w += c.implicitWidth + spacing
+                                    return Math.max(0, w - spacing)
+                                }
+                                width: Math.min(natural, parent.width)
                                 visible: pane.agentLabels.length > 0
                                 spacing: Look.space2
                                 Repeater {
                                     model: pane.agentLabels
-                                    delegate: ColorLabel {
+                                    delegate: Item {
                                         required property var modelData
-                                        height: 30
-                                        text: modelData.text
-                                        tone: modelData.tone || (modelData.colour ? modelData.colour : "grey")
+                                        implicitWidth: labelChip.implicitWidth
+                                        width: labelChip.implicitWidth
+                                        height: detailNameText.height
+                                        ColorLabel {
+                                            id: labelChip
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: modelData.text
+                                            tone: modelData.tone || (modelData.colour ? modelData.colour : "grey")
+                                        }
                                     }
                                 }
                             }

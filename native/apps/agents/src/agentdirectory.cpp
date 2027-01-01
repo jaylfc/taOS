@@ -302,11 +302,12 @@ void AgentDirectory::fetchDirectory()
     }
     m_loading = true;
     Q_EMIT stateChanged();
+    const int fetchSeq = ++m_fetchSeq;
     c->call(u"agents.directory"_s, {{u"with_owners"_s, isAdmin()}})
-        ->then(this, [this](const Taos::Result &r) {
+        ->then(this, [this, fetchSeq](const Taos::Result &r) {
             m_loading = false;
             if (r.ok())
-                onLoaded(r.value.toObject());
+                onLoaded(r.value.toObject(), fetchSeq);
             else
                 onFailed(r.error);
             if (m_pending && m_running) {
@@ -343,7 +344,7 @@ void AgentDirectory::refresh()
     loadTaosAgent();
 }
 
-void AgentDirectory::onLoaded(const QJsonObject &obj)
+void AgentDirectory::onLoaded(const QJsonObject &obj, int fetchSeq)
 {
     if (m_machines)
         m_machines->refresh(); // a rename shows with the next list
@@ -497,6 +498,17 @@ void AgentDirectory::onLoaded(const QJsonObject &obj)
         m_labelFilter = 0;
         m_proxy->setFilters(m_text, m_state, m_device, 0);
         filterCleared = true;
+    }
+    // Retire optimistic m_wantedLabels entries only after a fetch started AFTER the last PATCH finished.
+    for (auto it = m_wantedLabels.begin(); it != m_wantedLabels.end(); ) {
+        const QString aid = it.key();
+        if (!m_labelPatchInFlight.value(aid, false) && !m_queuedLabels.contains(aid)
+            && fetchSeq > m_wantedLabelSeq.value(aid, 0)) {
+            m_wantedLabelSeq.remove(aid);
+            it = m_wantedLabels.erase(it);
+        } else {
+            ++it;
+        }
     }
     if (m_model)
         m_model->setRows(normalized);

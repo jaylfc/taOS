@@ -9,6 +9,7 @@ C.Popup {
     id: root
     property Item anchor: null
     readonly property bool sheet: Look.phoneRoom(anchor ? anchor.Window.width : 0)
+                                  || Look.isCompact(anchor ? anchor.Window.width : 0)
     signal renameRequested()
     signal labelsRequested()
     signal hideRequested()

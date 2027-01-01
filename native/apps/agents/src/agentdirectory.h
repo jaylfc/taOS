@@ -188,7 +188,7 @@ private:
     void fetchDirectory();
     void machinesChanged();
     void onFailed(const Taos::Error &e);
-    void onLoaded(const QJsonObject &obj);
+    void onLoaded(const QJsonObject &obj, int fetchSeq = 0);
     void loadTaosAgent();
     void setViewActionError(const QString &text);
     void patchAgentView(const QString &agentId, const QJsonObject &body,
@@ -207,8 +207,10 @@ private:
     QString m_errorText, m_errorKind, m_text, m_state, m_device, m_viewActionError;
     QHash<QString, QString> m_busy, m_errors;
     QHash<QString, bool> m_labelPatchInFlight;
-    QHash<QString, QVariantList> m_queuedLabels;
+    QHash<QString, QVariantList> m_queuedLabels, m_wantedLabels;
+    QHash<QString, int> m_wantedLabelSeq;
     QHash<int, int> m_labelUsage;
+    int m_fetchSeq = 0;
     QVariantMap m_taos;
     QVariantList m_activity, m_hiddenAgents, m_allLabels;
     QString m_activityState, m_activityFor;

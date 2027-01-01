@@ -459,6 +459,84 @@ private Q_SLOTS:
         QVERIFY(waitFor([this] { return m_dir->labelFilter() == 0; }));
     }
 
+    void rapid_label_ticks_and_create_compose_cleanly()
+    {
+        const QString cid = u"researcher-20261101-100000"_s;
+        startWindow(u"dark"_s, 1000, 680, {
+            {u"view_delay_ms"_s, 150},
+            {u"view_labels"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"text"_s, u"ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 0}},
+                QJsonObject{{u"id"_s, 2}, {u"text"_s, u"gpu"_s}, {u"colour"_s, u"green"_s}, {u"position"_s, 1}},
+                QJsonObject{{u"id"_s, 3}, {u"text"_s, u"lab"_s}, {u"colour"_s, u"purple"_s}, {u"position"_s, 2}},
+            }},
+        });
+        QVERIFY(waitFor([this] { return m_dir->allLabels().size() == 3; }));
+        m_win->setProperty("selected", u"researcher"_s);
+        QVERIFY(openOrganiseAndPick(u"organise_labels"_s) != nullptr);
+
+        QQuickItem *checkOps = nullptr;
+        QQuickItem *checkGpu = nullptr;
+        QQuickItem *checkLab = nullptr;
+        QQuickItem *newField = nullptr;
+        QQuickItem *newBtn = nullptr;
+        QVERIFY(waitFor([&] {
+            checkOps = findVisibleByName(m_win->contentItem(), u"labelCheck_ops"_s);
+            checkGpu = findVisibleByName(m_win->contentItem(), u"labelCheck_gpu"_s);
+            checkLab = findVisibleByName(m_win->contentItem(), u"labelCheck_lab"_s);
+            newField = findVisibleByName(m_win->contentItem(), u"newLabelField"_s);
+            newBtn = findVisibleByName(m_win->contentItem(), u"newLabelCreate"_s);
+            return checkOps && checkGpu && checkLab && newField && newBtn;
+        }));
+
+        // Click two checkboxes back-to-back while PATCH is delayed 150ms -> BOTH end up attached.
+        clickItem(m_win, checkOps);
+        clickItem(m_win, checkGpu);
+        QVERIFY(waitFor([this, cid] {
+            const QVariantList ids = m_dir->agentLabelIds(cid);
+            return ids.contains(1) && ids.contains(2);
+        }));
+        // Wait for server PATCHes to settle and verify both persisted.
+        QTest::qWait(600);
+        const QVariantList afterTwo = m_dir->agentLabelIds(cid);
+        QVERIFY(afterTwo.contains(1) && afterTwo.contains(2));
+
+        // Create a new label AND immediately tick "lab" during the 150ms POST delay -> BOTH persist.
+        newField->setProperty("text", u"edge"_s);
+        clickItem(m_win, newBtn);
+        clickItem(m_win, checkLab);
+        QVERIFY(waitFor([this, cid] {
+            return m_dir->allLabels().size() == 4 && m_dir->agentLabelIds(cid).size() == 4;
+        }, 8000));
+        QTest::qWait(600);
+        QCOMPARE(m_dir->agentLabelIds(cid).size(), 4);
+    }
+
+    void refused_label_tick_reverts_checkbox()
+    {
+        const QString cid = u"researcher-20261101-100000"_s;
+        startWindow(u"dark"_s, 1000, 680, {
+            {u"view_fail_patch"_s, true},
+            {u"view_labels"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"text"_s, u"ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 0}},
+            }},
+        });
+        QVERIFY(waitFor([this] { return m_dir->allLabels().size() == 1; }));
+        m_win->setProperty("selected", u"researcher"_s);
+        QVERIFY(openOrganiseAndPick(u"organise_labels"_s) != nullptr);
+
+        QQuickItem *checkOps = nullptr;
+        QVERIFY(waitFor([&] {
+            checkOps = findVisibleByName(m_win->contentItem(), u"labelCheck_ops"_s);
+            return checkOps != nullptr;
+        }));
+        QCOMPARE(checkOps->property("checked").toBool(), false);
+        clickItem(m_win, checkOps);
+        QVERIFY(waitFor([this, checkOps] {
+            return !m_dir->viewActionError().isEmpty() && !checkOps->property("checked").toBool();
+        }));
+        QVERIFY(!m_dir->agentLabelIds(cid).contains(1));
+    }
+
     void older_controller_fallback_hides_organise()
     {
         startWindow(u"dark"_s, 1000, 680, {{u"directory_404"_s, true}, {u"outside_agents"_s, QJsonArray{}}});
@@ -559,6 +637,26 @@ private Q_SLOTS:
         QTest::mouseMove(m_win, QPoint(200, 400));
         QTest::qWait(300);
         m_win->grabWindow().save(outDir + u"/phone-labels-sheet-"_s + variant + u".png"_s);
+
+        // 8. Phone: 40-char name + 3 labels eliding cleanly without horizontal overflow.
+        startWindow(variant, 393, 873, {
+            {u"view_labels"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"text"_s, u"devices"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}},
+                QJsonObject{{u"id"_s, 2}, {u"text"_s, u"ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}},
+                QJsonObject{{u"id"_s, 3}, {u"text"_s, u"priority"_s}, {u"colour"_s, u"orange"_s}, {u"position"_s, 2}},
+            }},
+            {u"view_agent_labels"_s, QJsonObject{
+                {u"researcher-20261101-100000"_s, QJsonArray{1, 2, 3}},
+            }},
+            {u"view_shown_names"_s, QJsonObject{
+                {u"researcher-20261101-100000"_s, u"Very Long Research Assistant Name Number"_s},
+            }},
+        });
+        QVERIFY(waitFor([this] { return m_dir->allLabels().size() == 3; }));
+        m_win->setProperty("selected", u"researcher"_s);
+        QTest::mouseMove(m_win, QPoint(200, 400));
+        QTest::qWait(300);
+        m_win->grabWindow().save(outDir + u"/phone-long-name-labels-"_s + variant + u".png"_s);
     }
 };
 
