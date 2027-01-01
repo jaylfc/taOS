@@ -15,14 +15,15 @@ async def load_owner_view(state, owner_id: str | None) -> dict | None:
     if store is None or getattr(store, "_db", None) is None:
         return None
     try:
-        rows = await store.all_rows(owner_id)
-        groups = await store.list_groups(owner_id)
-        labels = await store.list_labels(owner_id)
-        agent_labels = await store.all_agent_labels(owner_id)
-        if not rows and not groups and not labels and not agent_labels:
-            return None
+        # One locked read: a change that is still being written never shows.
+        view = await store.snapshot(owner_id, None)
     except (sqlite3.Error, RuntimeError):
         logger.warning("device agents: agent_view cannot be read", exc_info=True)
+        return None
+    rows, groups, labels, agent_labels = (
+        view["rows"], view["groups"], view["labels"], view["agent_labels"],
+    )
+    if not rows and not groups and not labels and not agent_labels:
         return None
     rows_by_id = {r["agent_id"]: r for r in rows}
     groups_by_id = {g["id"]: g for g in groups}
@@ -164,13 +165,12 @@ def apply_owner_view(
         return ordered
 
     # Keep arranged agents before unarranged; among unarranged, deployed before outside.
-    priority = sorted(
-        range(len(ordered)),
-        key=lambda i: (
-            not (ordered[i]["group"] is not None or ordered[i]["position"] is not None),
-            bool(ordered[i].get("outside")),
-            i,
-        ),
-    )
+    def _keep_key(i: int) -> tuple:
+        agent = ordered[i]
+        if agent["group"] is not None or agent["position"] is not None:
+            return (0, False, i)
+        return (1, bool(agent.get("outside")), i)
+
+    priority = sorted(range(len(ordered)), key=_keep_key)
     keep_indices = set(priority[:max_agents])
     return [a for i, a in enumerate(ordered) if i in keep_indices]

@@ -381,3 +381,41 @@ async def test_exact_directory_key_no_config_name_fallback(vapp):
     agents = r.json()["agents"]
     assert [a["name"] for a in agents] == ["shared-id"]
     assert agents[0]["shown_name"] == "shared-id"
+
+
+@pytest.mark.asyncio
+async def test_view_is_not_read_in_the_middle_of_a_change(vapp):
+    """A change that is rolled back must never reach a device."""
+    import asyncio
+
+    from tinyagentos.device_agents_view import load_owner_view
+
+    view = vapp.state.agent_view
+    await view.patch_agent("u1", "agent-1", {"shown_name": "One"}, None)
+    written, go_on = asyncio.Event(), asyncio.Event()
+
+    async def _hide_then_fail():
+        await view._upsert_agent_locked("u1", "agent-1", {"hidden": 1})
+        written.set()
+        await go_on.wait()
+        raise ValueError("refused")
+
+    change = asyncio.create_task(view._immediate_write(_hide_then_fail, what="test"))
+    await asyncio.wait_for(written.wait(), 5)
+    reading = asyncio.create_task(load_owner_view(vapp.state, "u1"))
+    await asyncio.sleep(0.2)  # without the lock the read is over by now
+    go_on.set()
+    with pytest.raises(ValueError, match="refused"):
+        await change
+    seen = await asyncio.wait_for(reading, 5)
+    assert seen["rows_by_id"]["agent-1"]["hidden"] is False
+
+
+def test_limit_drops_the_last_arranged_agent_not_the_first_outside_one():
+    from tinyagentos.device_agents_view import apply_owner_view
+
+    agents = [{"name": f"d{i}", "ids": [f"d{i}"]} for i in range(1, 4)]
+    agents.append({"name": "out", "ids": ["out"], "outside": True})
+    rows = {"out": {"position": 0}, **{f"d{i}": {"position": i} for i in range(1, 4)}}
+    data = {"rows_by_id": rows, "groups_by_id": {}, "group_order": {}, "labels_by_id": {}, "agent_labels": {}}
+    assert [a["name"] for a in apply_owner_view(agents, data, 3)] == ["out", "d1", "d2"]
