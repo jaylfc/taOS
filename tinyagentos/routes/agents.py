@@ -37,6 +37,7 @@ from tinyagentos.config import (
     validate_agent_name,
 )
 from tinyagentos.llm_gateway.cutover import llm_gateway_live_port, llm_gateway_models_check
+from tinyagentos.migrations.agent_owner import register_config_agent_for_request
 from tinyagentos.notification_recipient import person_of_request
 from tinyagentos.routes import agent_archive, agent_deploy, agent_import
 
@@ -517,6 +518,13 @@ async def add_agent(request: Request, body: AgentCreate):
             agent = body.model_dump()
             agent["name"] = unique_slug
             agent["display_name"] = display_name
+            canonical_id, reg_err = await register_config_agent_for_request(request, display_name)
+            if reg_err is not None:
+                if scoped_key and idempotency_cache is not None:
+                    idempotency_cache.set(scoped_key, reg_err.status_code, json.loads(reg_err.body))
+                return reg_err
+            if canonical_id:
+                agent["registry_canonical_id"] = canonical_id
             config.agents.append(agent)
             await save_config_locked(config, config.config_path)
             result = {"status": "created", "name": unique_slug, "display_name": display_name}
@@ -1726,6 +1734,11 @@ async def _import_agent_json(request: Request, body: AgentImport):
         agent = agent_in.model_dump(exclude_unset=True)
         agent["name"] = slug
         agent["display_name"] = name
+        canonical_id, reg_err = await register_config_agent_for_request(request, name)
+        if reg_err is not None:
+            return reg_err
+        if canonical_id:
+            agent["registry_canonical_id"] = canonical_id
         config.agents.append(agent)
         await save_config_locked(config, config.config_path)
 

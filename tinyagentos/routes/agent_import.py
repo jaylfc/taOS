@@ -37,6 +37,7 @@ from tinyagentos.config import (
 )
 from tinyagentos.kilo_agent.owner_identity import owner_for_user
 from tinyagentos.llm_gateway.cutover import llm_gateway_live_port, llm_gateway_models_check
+from tinyagentos.migrations.agent_owner import register_config_agent_for_request
 from tinyagentos.notification_recipient import person_of_request
 from tinyagentos.routes.agent_deploy import safe_unlink as _safe_unlink
 
@@ -295,6 +296,13 @@ async def import_hermes_agent(
                 {"error": f"Could not register agent with taosmd: {e}"}, status_code=500
             )
 
+        canonical_id, reg_err = await register_config_agent_for_request(
+            request, display_name, framework=SUPPORTED_IMPORT_FRAMEWORK,
+        )
+        if reg_err is not None:
+            _safe_unlink(tmp_path)
+            return reg_err
+
         new_agent = normalize_agent({
             "name": unique_slug,
             "display_name": display_name,
@@ -304,6 +312,8 @@ async def import_hermes_agent(
             "framework": SUPPORTED_IMPORT_FRAMEWORK,
         })
         new_agent["migrated_to_v2_personas"] = True
+        if canonical_id:
+            new_agent["registry_canonical_id"] = canonical_id
         if source_host:
             new_agent["import_source_host"] = source_host
         config.agents.append(new_agent)
