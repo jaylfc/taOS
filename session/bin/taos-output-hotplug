@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""taos-output-hotplug -- re-power sway outputs after a DRM hotplug event.
+
+ROOT CAUSE (taosdesktop, sway 1.12/swayfx, 3840x1200@120): when a monitor is
+switched off and back on, its DRM connector re-appears but sway/wlroots does not
+re-run link training or the modeset on reconnect. sway keeps reporting the
+output as active AND powered while the panel stays blank; only re-powering it
+(`swaymsg output <name> power off` then `power on`) forces a modeset and
+restores the picture. This GPU needs the link training that never gets re-run.
+
+This supersedes the per-user stopgap at ~/.local/bin/taos-output-rewake (udev
+drm change events -> re-power active outputs). It ships with the session, runs
+inside sway via exec_always, needs no privilege (udevadm monitor reads the
+broadcast kernel uevent socket; every swaymsg is a call the user could type),
+and once it is shipped the stopgap can be removed from taosdesktop.
+
+It listens for udev DRM "change" events, debounces them (one re-power per
+burst, never one per event line), and re-applies power to every output sway
+still considers active. Each re-power is logged to stderr (the journal when run
+under systemd).
+"""
+from __future__ import annotations
+
+import json
+import os
+import select
+import subprocess
+import sys
+import time
+
+#: Seconds of quiet after the last DRM change before the single re-power runs.
+#: Taosdesktop: one disconnect/connect pair must become one re-power, not one
+#: per uevent line. Override with TAOS_OUTPUT_HOTPLUG_DEBOUNCE_SECS.
+DEBOUNCE_SECS = float(os.environ.get("TAOS_OUTPUT_HOTPLUG_DEBOUNCE_SECS", "1"))
+
+#: How long to wait before retrying when udevadm exits (it should not; a
+#: restart spin loop would burn CPU).
+RESTART_SLEEP_SECS = 1.0
+
+
+def log(msg: str) -> None:
+    print("taos-output-hotplug: %s" % msg, file=sys.stderr, flush=True)
+
+
+def swaymsg(*args) -> subprocess.CompletedProcess:
+    """Run one swaymsg; never fatal, never slows the udev loop."""
+    try:
+        return subprocess.run(
+            ["swaymsg", *args], capture_output=True, text=True, timeout=5
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return subprocess.CompletedProcess(list(args), 1, "", str(exc))
+
+
+def active_output_names() -> list[str]:
+    """Outputs sway still reports as active: only those get re-powered."""
+    res = swaymsg("-t", "get_outputs")
+    if res.returncode != 0 or not res.stdout.strip():
+        return []
+    try:
+        outputs = json.loads(res.stdout)
+    except ValueError:
+        log("could not parse sway outputs; skipping this re-power")
+        return []
+    names = []
+    for out in outputs:
+        if isinstance(out, dict) and out.get("active") and out.get("name"):
+            names.append(str(out["name"]))
+    return names
+
+
+def re_power_active() -> None:
+    """Re-apply power once to every active output: forces a modeset."""
+    for name in active_output_names():
+        swaymsg("output", name, "power", "off")
+        swaymsg("output", name, "power", "on")
+        log("re-powered output %s after DRM hotplug (sway reports it active)" % name)
+
+
+def run_forever() -> None:
+    log("watching udev DRM change events")
+    while True:
+        try:
+            proc = subprocess.Popen(
+                ["udevadm", "monitor", "--kernel", "--subsystem-match=drm"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+        except OSError as exc:
+            log("udevadm monitor unavailable: %s" % exc)
+            return
+        assert proc.stdout is not None
+        deadline: float | None = None
+        try:
+            while True:
+                timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
+                ready, _, _ = select.select([proc.stdout], [], [], timeout)
+                if deadline is not None and time.monotonic() >= deadline:
+                    # Debounce expired with no newer event: re-power once.
+                    re_power_active()
+                    deadline = None
+                    continue
+                if not ready:
+                    continue
+                line = proc.stdout.readline()
+                if not line:
+                    break  # udevadm went away
+                if "change" not in line:
+                    continue
+                # A DRM connector changed: (re)arm the debounce timer.
+                deadline = time.monotonic() + DEBOUNCE_SECS
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        # udevadm monitor should not exit; wait before restarting so a broken
+        # udevadm does not spin at full CPU.
+        time.sleep(RESTART_SLEEP_SECS)
+
+
+def main() -> int:
+    if not os.environ.get("SWAYSOCK"):
+        log("no SWAYSOCK; not running outside a sway session")
+        return 0
+    run_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
