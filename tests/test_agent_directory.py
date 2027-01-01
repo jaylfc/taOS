@@ -152,13 +152,10 @@ class TestAgentDirectoryRoute:
         self, directory_client
     ):
         app = directory_client._app
+        app.state.config.agents = []
         registry = app.state.agent_registry
-        cid_a, _ = await _register_agent(
-            app, display_name="Directory Alice", handle="@alice", role="lead"
-        )
-        cid_b, _ = await _register_agent(
-            app, display_name="Directory Bob", handle="@bob", role="worker"
-        )
+        cid_a, _ = await _register_agent(app, display_name="Directory Alice", handle="@alice", role="lead", user_id=directory_client._test_admin_uid)
+        cid_b, _ = await _register_agent(app, display_name="Directory Bob", handle="@bob", role="worker", user_id="")
         await registry.set_bio(cid_a, "Lead on the keep; owns deploys.")
         await registry.set_bio(cid_b, "Worker; libraries and tests.")
         await registry.set_sponsorship(cid_a, "proj-keep", "contact-1")
@@ -192,7 +189,7 @@ class TestAgentDirectoryRoute:
         cid_a, _ = await _register_agent(
             app, display_name="PA Alice", handle="@paalice", user_id=admin_uid
         )
-        cid_b, _ = await _register_agent(app, display_name="Other Bob", handle="@otherbob")
+        cid_b, _ = await _register_agent(app, display_name="Other Bob", handle="@otherbob", user_id="")
 
         settings = app.state.desktop_settings
         await settings.save_preference(
@@ -498,17 +495,16 @@ async def _visibility_world(app, member_uid):
 class TestDirectoryVisibility:
     async def test_member_sees_own_and_shared_not_outsider(self, directory_client):
         app = directory_client._app
+        app.state.config.agents = []
         async with await _member_client(app) as member:
             world = await _visibility_world(app, member._member_uid)
             resp = await member.get("/api/agents/directory")
         assert resp.status_code == 200, resp.text
         entries = {e["canonical_id"]: e for e in resp.json()["agents"]}
-        # Own agent + the admin's agent shared via the shared project.
-        assert set(entries) == {world["cid_member"], world["cid_admin"]}
-        # Project membership leaks only for projects the member is in.
-        assert entries[world["cid_admin"]]["projects"] == [world["shared"]]
+        # Jay 2026-12-31 amendment: members see only their own agents.
+        assert set(entries) == {world["cid_member"]}
         assert entries[world["cid_member"]]["projects"] == [world["shared"]]
-        # The outsider is absent through every field, not just the id list.
+        assert world["cid_admin"] not in entries
         assert world["cid_outsider"] not in entries
         assert "outsider secret bio" not in resp.text
         assert "Remote Agent" not in resp.text
@@ -536,20 +532,20 @@ class TestDirectoryVisibility:
 
     async def test_admin_sees_all_agents_and_projects(self, directory_client):
         app = directory_client._app
+        app.state.config.agents = []
         member = await _member_client(app)
         world = await _visibility_world(app, member._member_uid)
         resp = await directory_client.get("/api/agents/directory")
         assert resp.status_code == 200, resp.text
-        entries = {e["canonical_id"]: e for e in resp.json()["agents"]}
-        assert set(entries) == {
-            world["cid_admin"],
-            world["cid_member"],
-            world["cid_outsider"],
-        }
+        body = resp.json()
+        entries = {e["canonical_id"]: e for e in body["agents"]}
+        # Jay 2026-12-31 amendment: admin sees own + unclaimed; other owners' agents are excluded and counted.
+        assert set(entries) == {world["cid_admin"]}
         assert sorted(entries[world["cid_admin"]]["projects"]) == sorted(
             [world["shared"], world["admin_only"]]
         )
-        assert entries[world["cid_outsider"]]["bio"] == "outsider secret bio"
+        assert world["cid_member"] not in entries and world["cid_outsider"] not in entries
+        assert body["other_owners_count"] == 2 and "outsider secret bio" not in resp.text
 
 
 
@@ -600,9 +596,9 @@ class TestDirectoryVisibility:
         async with member:
             resp = await member.get("/api/agents/directory")
             entries = {e["canonical_id"]: e for e in resp.json()["agents"]}
-            # Not the member's membership: the admin's agent still shows
-            # only the project the member actually owns.
-            assert entries[world["cid_admin"]]["projects"] == [world["shared"]]
+            # Not the member's agent or membership: admin's agent stays absent.
+            assert world["cid_admin"] not in entries
+            assert entries[world["cid_member"]]["projects"] == [world["shared"]]
 
             # Planted under the member's own user id via the same route:
             # still not a membership -- session ids are not contact ids.
@@ -613,7 +609,8 @@ class TestDirectoryVisibility:
             assert resp.status_code == 200, resp.text
             resp = await member.get("/api/agents/directory")
             entries = {e["canonical_id"]: e for e in resp.json()["agents"]}
-            assert entries[world["cid_admin"]]["projects"] == [world["shared"]]
+            assert world["cid_admin"] not in entries
+            assert entries[world["cid_member"]]["projects"] == [world["shared"]]
 
     async def test_native_agent_caller_gets_the_agent_view(self, directory_client):
         """The middleware stamps a native agent's OWNER as user_id; the
@@ -696,14 +693,14 @@ class TestPaPerOwner:
         resp = await directory_client.get("/api/agents/directory")
         entries = {e["canonical_id"]: e for e in resp.json()["agents"]}
         assert entries[world["cid_admin"]]["is_pa"] is True
-        assert entries[world["cid_member"]]["is_pa"] is False
-        assert entries[world["cid_outsider"]]["is_pa"] is False
+        assert world["cid_member"] not in entries
+        assert world["cid_outsider"] not in entries
 
         async with member:
             resp = await member.get("/api/agents/directory")
         entries = {e["canonical_id"]: e for e in resp.json()["agents"]}
         assert entries[world["cid_member"]]["is_pa"] is True
-        assert entries[world["cid_admin"]]["is_pa"] is False
+        assert world["cid_admin"] not in entries
 
     async def test_pick_naming_another_persons_agent_is_not_marked(
         self, directory_client
@@ -712,8 +709,7 @@ class TestPaPerOwner:
         member = await _member_client(app)
         world = await _visibility_world(app, member._member_uid)
         settings = app.state.desktop_settings
-        # The member's pick names the ADMIN's agent: visible via the shared
-        # project, but it is not the member's PA and must not be marked.
+        # The member's pick names the ADMIN's agent: not owned by member, so absent and not marked.
         await settings.save_preference(
             member._member_uid, "assistant_studio",
             {"pa_canonical_id": world["cid_admin"]},
@@ -721,7 +717,7 @@ class TestPaPerOwner:
         async with member:
             resp = await member.get("/api/agents/directory")
         entries = {e["canonical_id"]: e for e in resp.json()["agents"]}
-        assert entries[world["cid_admin"]]["is_pa"] is False
+        assert world["cid_admin"] not in entries
         assert entries[world["cid_member"]]["is_pa"] is False
 
     async def test_studio_sync_writes_the_per_owner_key(self, directory_client):

@@ -395,8 +395,11 @@ def normalize_agent(agent: dict) -> dict:
         agent = normalize_agent({...})
     """
     import uuid as _uuid
+    from datetime import datetime, timezone
     if not agent.get("id"):
         agent["id"] = _uuid.uuid4().hex[:12]
+        if not agent.get("created_at"):
+            agent["created_at"] = datetime.now(timezone.utc).isoformat()
     if "fallback_models" not in agent:
         agent["fallback_models"] = []
     if "on_worker_failure" not in agent:

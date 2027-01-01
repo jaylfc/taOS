@@ -14,11 +14,11 @@ from tinyagentos.auth_context import CurrentUser
 from tinyagentos.routes.agent_view_auth import (
     _clean_colour_or_400,
     _clean_or_400,
+    _directory_with_status,
     _get_store,
     _owner,
     _person,
     _publish_changed,
-    _visible_agent_ids,
     _write,
 )
 
@@ -57,8 +57,13 @@ async def _answered(request: Request, user: CurrentUser):
 async def _require_visible_agents(request: Request, user: CurrentUser, agent_ids: list[str]) -> None:
     if not agent_ids:
         return
-    visible = await _visible_agent_ids(request, user)
+    _by_id, visible, incomplete = await _directory_with_status(request, user)
     if any(agent_id not in visible for agent_id in agent_ids):
+        if incomplete:
+            raise HTTPException(
+                status_code=503,
+                detail="agent list is incomplete; try again",
+            )
         raise HTTPException(status_code=404, detail="not found")
 
 

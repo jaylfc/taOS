@@ -87,11 +87,18 @@ async def _visible_agent_ids(request: Request, user: CurrentUser) -> set[str]:
     return visible
 
 
-async def _directory(request: Request, user: CurrentUser):
-    """The directory rows plus the visible-id set, fetched once."""
+async def _directory_with_status(request: Request, user: CurrentUser):
+    """The directory rows, visible-id set, and ``incomplete`` list, fetched once."""
     resp = await get_agent_directory(request)
     by_id = {agent["canonical_id"]: agent for agent in resp["agents"]}
-    return by_id, set(by_id)
+    incomplete = list(resp.get("incomplete") or [])
+    return by_id, set(by_id), incomplete
+
+
+async def _directory(request: Request, user: CurrentUser):
+    """The directory rows plus the visible-id set, fetched once."""
+    by_id, visible, _incomplete = await _directory_with_status(request, user)
+    return by_id, visible
 
 
 def _event(request: Request, user_id: str, revision: int) -> SystemEvent:

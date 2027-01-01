@@ -75,7 +75,7 @@ def _bare(app) -> AsyncClient:
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 
-async def _register_agent(app, *, display_name, handle="", user_id="owner-1", origin="taos-deployed"):
+async def _register_agent(app, *, display_name, handle="", user_id="", origin="taos-deployed"):
     registry = app.state.agent_registry
     priv, _pub = app.state.agent_registry_keypair
     rec = await registry.register(

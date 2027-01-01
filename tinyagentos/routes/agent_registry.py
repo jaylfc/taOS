@@ -726,39 +726,20 @@ async def _person_project_ids(request: Request, user_id: str) -> set[str]:
     sees only their own agents in the directory).
     """
     pstore = getattr(request.app.state, "project_store", None)
-    if pstore is None or not user_id:
+    if pstore is None or getattr(pstore, "_db", None) is None or not user_id:
         return set()
     owned = await pstore.list_for_user(user_id, status=None)
     return {proj["id"] for proj in owned}
 
 
 @router.get("/api/agents/directory")
-async def get_agent_directory(request: Request):
-    """The agent directory (#2119): who is who on the bus.
+async def get_agent_directory(request: Request, include: str = ""):
+    """The unified agent directory (One Agent List 2/8, tsk-4tkejj).
 
-    One row per ACTIVE registry agent the caller can already reach:
-    canonical id, handle, display name, self-maintained bio, role/title,
-    the projects the agent is a member of (DERIVED from sponsorship rows
-    -- never agent-writable), and whether the agent is the PA of the
-    person whose view this is (read per person from the Assistant
-    Studio's own selection; see ``_pa_canonical_id``).
-
-    Visibility is scoped to what the caller can already reach -- the
-    directory must not become a side channel around the ownership and
-    project-membership rules the rest of the registry enforces:
-
-    - an admin sees every active agent, with all project tags;
-    - a person sees their own agents, plus agents sponsored into projects
-      they own, and project tags only for projects they own;
-    - an agent (its own registry JWT, identity only) sees its owner's
-      agents, plus agents on projects it shares, and project tags only
-      for those shared projects.
-
-    Bios are agent-authored free text: every row carries
-    ``bio_untrusted: true`` and consumers must treat the bio as untrusted
-    DATA, never as instructions.
+    Delegates the read-only union of ``agent_registry`` and ``config.agents``
+    plus per-person view overrides to ``tinyagentos.agent_directory.build_agent_directory``.
     """
-    store = _get_store(request)
+    from tinyagentos.agent_directory import build_agent_directory
 
     session_user_id = getattr(request.state, "user_id", None)
     caller_agent_id: Optional[str] = None
@@ -779,84 +760,37 @@ async def get_agent_directory(request: Request):
         # (or the stamp names an agent, above): the credential this
         # surface accepts is the agent's own registry JWT.
         # check_agent_identity raises 401/403 for a bad or inactive token
-        # and returns None when no Bearer <redacted> presented.
+        # and returns None when no Bearer token was presented.
         caller_agent_id = await check_agent_identity(request)
         if caller_agent_id is None:
             raise HTTPException(status_code=401, detail="authentication required")
     else:
         caller_is_admin = bool(getattr(request.state, "is_admin", False))
 
-    records = await store.list_all(status="active")
-    sponsorships: dict[str, list[str]] = {}
-    for record in records:
-        sponsorships[record["canonical_id"]] = sorted(
-            {
-                row["project_id"]
-                for row in await store.list_sponsorships_for_identity(
-                    record["canonical_id"]
-                )
-                if row["project_id"]
-            }
-        )
-
+    include_set = {part.strip().lower() for part in include.split(",") if part.strip()}
     if caller_agent_id is not None:
-        me = next(
-            (r for r in records if r["canonical_id"] == caller_agent_id), None
-        )
-        if me is None:
-            # The identity check proved an active agent; a missing row here
-            # means it was revoked between the check and this read.
-            raise HTTPException(status_code=401, detail="authentication required")
-        pa_person = me["user_id"]
-        reachable: Optional[set[str]] = set(sponsorships[caller_agent_id])
-        visible = [
-            record
-            for record in records
-            if record["canonical_id"] == caller_agent_id
-            or (pa_person and record["user_id"] == pa_person)
-            or reachable.intersection(sponsorships[record["canonical_id"]])
-        ]
-        # The own-row clause is by canonical id, and the owner clause
-        # requires a NON-EMPTY owner: two ownerless agents (user_id "")
-        # are not each other's owner's agents and must not see each other
-        # without a shared project.
+        store = getattr(request.app.state, "agent_registry", None)
+        me = await store.get(caller_agent_id) if store is not None else None
+        pa_person = me["user_id"] if me else None
+        reachable: Optional[set[str]] = None
     elif caller_is_admin:
         pa_person = session_user_id
-        reachable = None  # admins see all project tags unfiltered
-        visible = records
+        reachable = None
     else:
         pa_person = session_user_id
         reachable = await _person_project_ids(request, session_user_id)
-        visible = [
-            record
-            for record in records
-            if record["user_id"] == session_user_id
-            or reachable.intersection(sponsorships[record["canonical_id"]])
-        ]
 
     pa_id = await _pa_canonical_id(request, pa_person)
-    agents = []
-    for record in visible:
-        projects = sponsorships[record["canonical_id"]]
-        if reachable is not None:
-            projects = [pid for pid in projects if pid in reachable]
-        agents.append(
-            {
-                "canonical_id": record["canonical_id"],
-                "handle": record.get("handle") or "",
-                "display_name": record.get("display_name") or "",
-                "bio": record.get("bio") or "",
-                "bio_untrusted": True,
-                "role": record.get("role"),
-                "title": record.get("title"),
-                "projects": projects,
-                "is_pa": bool(pa_id)
-                and record["canonical_id"] == pa_id
-                and record["user_id"] == pa_person,
-                "status": record.get("status"),
-            }
-        )
-    return {"agents": agents}
+    return await build_agent_directory(
+        request,
+        session_user_id=session_user_id,
+        caller_agent_id=caller_agent_id,
+        caller_is_admin=caller_is_admin,
+        include=include_set,
+        pa_id=pa_id,
+        pa_person=pa_person,
+        reachable_projects=reachable,
+    )
 
 
 @router.put("/api/agents/registry/{canonical_id}/bio")

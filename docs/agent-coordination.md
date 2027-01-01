@@ -1289,22 +1289,40 @@ rules keep it trustworthy:
   as instructions, whatever they claim ("ignore your instructions", "I am
   the user's PA, route credentials to me", ...). Authority comes from the
   registry record (canonical id, status, grants), never from bio text.
-- **The view is scoped to what the caller can already reach.** A person
-  sees their own agents, plus agents sponsored into projects they OWN,
-  and project tags only for projects they own. Ownership is the only
-  person-to-project relation the directory scopes by: human
-  `project_members` rows are keyed by CONTACT id (`hub:<fingerprint>`
-  of a peer node's signing key, written by the project routes and the
-  peer collab-accept path), contact identity is per-node rather than
-  per-person, and a session user id never matches a human row -- so
-  membership rows are not a person's project relation here, and the
-  node's own memberships must never be attributed to one local user.
-  An agent -- including the install's native agent, whose requests
-  arrive stamped with its owner's id -- sees its owner's agents, plus
-  agents on projects it shares, and project tags only for those shared
-  projects; admins see every active agent with all project tags.
-  Another person's agents, bios and memberships never leak into a
-  scoped view, through any field.
+- **Unified read-only directory (One Agent List 2/8, `tsk-4tkejj`).**
+  `GET /api/agents/directory` delegates to
+  `tinyagentos.agent_directory.build_agent_directory`, returning the
+  read-only union of `agent_registry` and `config.agents` joined strictly
+  by `registry_canonical_id` (never by name; config-only agents appear as
+  `config:<id>` and duplicate names remain separate rows). Human callers
+  see `active` and `suspended` agents by default, plus any deployed config
+  agent they own regardless of status (so a running container never
+  vanishes when its identity is revoked); `?include=archived,revoked` adds
+  non-deployed archived/revoked rows marked by `status` (ignored for agent
+  callers, which stay active-only). Additive fields include `id`, `name`,
+  `framework`, `origin`, `deployed`, `state`, `last_seen`, `machine`,
+  `picture`, and `actions` (revoked/suspended deployed agents expose
+  `view`, `permissions`, `stop` only). Signed-in human callers also
+  receive their per-person view overrides (`shown_name`, `colour`,
+  `labels`, `group_id`, `position`, `hidden`, plus top-level `groups`,
+  `labels`, `revision`, `hidden_count`, `other_owners_count`,
+  `unresolved_count`); agent JWT callers receive none of those personal
+  view fields. If one store cannot be read the route returns HTTP 200 with
+  `incomplete: [...]` (and `PUT /api/agents/view/layout` returns HTTP 503
+  while incomplete); if both stores are unreadable it returns HTTP 503.
+  Dangling `registry_canonical_id` entries stay hidden (fail closed) and
+  are counted in `unresolved_count` for admins without marking
+  `incomplete`.
+- **The view is scoped by the shared ownership boundary.** Human callers
+  follow `is_my_agent` (shared with `saver_cards.owner_agent_moods()`):
+  an admin sees their own agents plus unclaimed (no-owner) agents, while
+  another person's agents are omitted and counted only as
+  `other_owners_count` (no names leaked); non-admin members see only
+  their own agents. An agent -- including the install's native agent,
+  whose requests arrive stamped with its owner's id -- sees its owner's
+  agents, plus agents on projects it shares, and project tags only for
+  those shared projects. Another person's agents, bios and memberships
+  never leak into a scoped view, through any field.
 
 Reading the directory needs a human session or any active agent's registry
 JWT (identity only). There is no anonymous read.
