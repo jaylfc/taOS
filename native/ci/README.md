@@ -26,8 +26,9 @@ a build started by hand does not count for a pull request. On pushes to `native`
 Qt version, SHA-256 of the bundle and of the session package, the changes in plain words from `changelog.d`)
 and, for a merge commit pushed to `native` only, attests it with `actions/attest-build-provenance` (a GitHub
 build attestation; no key is stored). The attestation is published as `update-manifest.sigstore.json`. A
-direct push or a manual run publishes the bundle but no attestation, and leaves the previous verified manifest
-on `native-latest`. This guard is against accidents: someone who can push to `native` can also edit the
+direct push, a squash or rebase merge, or a manual run publishes the bundle but no attestation, and leaves the
+previous verified manifest on `native-latest`, so no desktop is offered that build. Merge pull requests to `native`
+with a merge commit; a push that stays unsigned puts a warning on its run. This guard is against accidents: someone who can push to `native` can also edit the
 workflow. Branch protection with required checks is what narrows that.
 
 ## Libraries in the bundle
