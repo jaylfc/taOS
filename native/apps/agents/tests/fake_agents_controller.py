@@ -43,6 +43,7 @@ def seed():
     fc.state["directory_incomplete"] = []
     fc.state["directory_hidden_count"] = 0
     fc.state["directory_other_owners_count"] = 0
+    fc.state["directory_hidden_names"] = []
     fc.state["outside_agents"] = []
     fc.state["moods"] = {}
     fc.state["agent_rows"] = [
@@ -94,11 +95,13 @@ class H(fc.H):
                 return self.send_json({"detail": "forbidden"}, st["list_fail"])
             inc = list(st.get("directory_incomplete") or [])
             if inc:
+                extra = [dict(x) for x in st.get("outside_agents", [])]
                 return self.send_json(dict(
-                    agents=[], groups=[], labels=[], revision=0,
+                    agents=extra, groups=[], labels=[], revision=0,
                     hidden_count=0, other_owners_count=0, unresolved_count=0,
                     incomplete=inc,
                 ))
+            hidden_names = set(st.get("directory_hidden_names") or [])
             rows = []
             for a in st["agent_rows"]:
                 cid = a["registry_canonical_id"]
@@ -128,7 +131,7 @@ class H(fc.H):
                     labels=[],
                     group_id=None,
                     position=None,
-                    hidden=False,
+                    hidden=(a["name"] in hidden_names),
                 ))
             for ext in st.get("outside_agents", []):
                 rows.append(dict(ext))
@@ -211,7 +214,8 @@ def control(self, verb, path):
             seed(); fc.state["agent_rows"] = []; fc.state["containers"] = {}; handled = True
         for k in ("admin", "outcome", "agent_delay_ms", "list_fail", "trace", "moods",
                   "directory_404", "directory_status", "directory_incomplete",
-                  "directory_hidden_count", "directory_other_owners_count", "outside_agents"):
+                  "directory_hidden_count", "directory_other_owners_count",
+                  "directory_hidden_names", "outside_agents"):
             if k in body:
                 fc.state[k] = body[k]; handled = True
         if "sitting" in body:

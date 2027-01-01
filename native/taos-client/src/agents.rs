@@ -405,13 +405,9 @@ impl Agents {
     pub async fn directory(
         &self,
         with_owners: bool,
-        include_hidden: bool,
         include_archived: bool,
     ) -> Result<serde_json::Value> {
         let mut req = Req::get("/api/agents/directory");
-        if include_hidden {
-            req = req.query("include_hidden", "true");
-        }
         if include_archived {
             req = req.query("include", "archived");
         }

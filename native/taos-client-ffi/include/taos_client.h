@@ -115,7 +115,7 @@ int taos_client_free(TaosClient *c);
  *   decisions.answer         {id, value?: string|[string], other?, note?}
  *   decisions.add_note       {id, text}
  *   agents.list              {with_owners?} -> [agent], live state applied
- *   agents.directory         {with_owners?, include_hidden?, include_archived?} -> {agents, groups, labels, revision, hidden_count, other_owners_count, unresolved_count, incomplete, fallback?}
+ *   agents.directory         {with_owners?, include_archived?} -> {agents, groups, labels, revision, hidden_count, other_owners_count, unresolved_count, incomplete, fallback?}
  *   agents.get               {name}
  *   agents.act               {name, action: start|stop|restart|pause|resume} -> {ok, message}
  *   agents.taos_agent

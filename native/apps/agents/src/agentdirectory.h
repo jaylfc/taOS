@@ -173,7 +173,7 @@ private:
     Taos::JsonListModel *m_model = nullptr;
     AgentProxy *m_proxy;
     QTimer m_poll;
-    bool m_running = false, m_loaded = false, m_loading = false, m_pending = false, m_live = false, m_group = false;
+    bool m_running = false, m_loaded = false, m_hasCompleteList = false, m_loading = false, m_pending = false, m_live = false, m_group = false;
     QString m_errorText, m_errorKind, m_text, m_state, m_device;
     QHash<QString, QString> m_busy, m_errors;
     QVariantMap m_taos;

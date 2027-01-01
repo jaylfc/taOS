@@ -392,7 +392,7 @@ async fn directory_returns_deployed_and_outside_agents() {
         .await;
     let res = client
         .agents()
-        .directory(false, false, false)
+        .directory(false, false)
         .await
         .expect("directory");
     assert_eq!(res["hidden_count"], 1);
@@ -416,7 +416,7 @@ async fn directory_falls_back_to_list_on_404() {
     get_fixture(&server, "/api/agents", "agents_list.json").await;
     let res = client
         .agents()
-        .directory(false, false, false)
+        .directory(false, false)
         .await
         .expect("fallback");
     assert_eq!(res["fallback"], true);
@@ -440,7 +440,7 @@ async fn directory_does_not_fall_back_on_401_or_503() {
             .await;
         let err = client
             .agents()
-            .directory(false, false, false)
+            .directory(false, false)
             .await
             .expect_err("must not fall back");
         if code == 401 {
@@ -520,7 +520,7 @@ async fn directory_merges_list_fields_and_filters_actions_strictly() {
         .await;
     let res = client
         .agents()
-        .directory(false, false, false)
+        .directory(false, false)
         .await
         .expect("directory");
     let rows = res["agents"].as_array().unwrap();

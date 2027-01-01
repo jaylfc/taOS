@@ -175,17 +175,11 @@ pub async fn run(c: &Client, op: &str, args: Value) -> Result<Value> {
                 .get("with_owners")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            let include_hidden = args
-                .get("include_hidden")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
             let include_archived = args
                 .get("include_archived")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            c.agents()
-                .directory(owners, include_hidden, include_archived)
-                .await
+            c.agents().directory(owners, include_archived).await
         }
         "agents.get" => to_value(&c.agents().get(arg_str(&args, "name")?).await?),
         "agents.act" => {

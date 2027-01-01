@@ -261,22 +261,71 @@ private Q_SLOTS:
 
     void handle_collision_uses_canonical_id()
     {
-        startEngine({{u"outside_agents"_s, QJsonArray{outsideAgent(u"Outside Researcher"_s, u"@researcher"_s, u"ext-res-99"_s)}}});
-        QVERIFY(waitFor([this] { return m_dir->loaded() && m_dir->totalCount() == 6; }));
+        startEngine({{u"outside_agents"_s, QJsonArray{
+            outsideAgent(u"Outside Researcher"_s, u"@researcher"_s, u"ext-res-99"_s),
+            outsideAgent(u"Outside Taos"_s, u"@taos-agent"_s, u"ext-taos-77"_s),
+        }}});
+        QVERIFY(waitFor([this] { return m_dir->loaded() && m_dir->totalCount() == 7; }));
         QVERIFY(m_dir->agent(u"researcher"_s).value(u"deployed"_s).toBool());
         const QVariantMap ext = m_dir->agent(u"ext-res-99"_s);
         QVERIFY(!ext.isEmpty());
         QVERIFY(!ext.value(u"deployed"_s).toBool());
+        const QVariantMap extTaos = m_dir->agent(u"ext-taos-77"_s);
+        QVERIFY(!extTaos.isEmpty());
+        QCOMPARE(extTaos.value(u"name"_s).toString(), u"ext-taos-77"_s);
+    }
+
+    void hidden_rows_excluded_and_all_hidden_empty_state()
+    {
+        QJsonObject hiddenExt = outsideAgent(u"Hidden Ext"_s, u"@hid-ext"_s, u"ext-hid-1"_s);
+        hiddenExt.insert(u"hidden"_s, true);
+        startEngine({
+            {u"directory_hidden_names"_s, QJsonArray{u"researcher"_s}},
+            {u"outside_agents"_s, QJsonArray{hiddenExt}},
+            {u"directory_hidden_count"_s, 2},
+        });
+        QVERIFY(waitFor([this] { return m_dir->loaded() && m_dir->totalCount() == 4; }));
+        QCOMPARE(m_dir->hiddenCount(), 2);
+        QVERIFY(m_dir->agent(u"researcher"_s).isEmpty());
+        QVERIFY(m_dir->agent(u"hid-ext"_s).isEmpty());
+
+        // When all agents are hidden, emptyState says "All your agents are hidden".
+        startWindow(u"dark"_s, 1000, 680, {
+            {u"agents"_s, u"empty"_s},
+            {u"outside_agents"_s, QJsonArray{hiddenExt}},
+            {u"directory_hidden_count"_s, 1},
+        });
+        QVERIFY(waitFor([this] { return m_dir->loaded() && m_dir->totalCount() == 0; }));
+        QVERIFY(waitFor([this] {
+            auto *es = findByName(m_win->contentItem(), u"emptyState"_s);
+            return es && es->isVisible();
+        }));
+        auto *title = findItem(findByName(m_win->contentItem(), u"emptyState"_s), [](QQuickItem *i) {
+            return i->property("text").toString() == u"All your agents are hidden"_s;
+        });
+        QVERIFY(title != nullptr);
     }
 
     void incomplete_view_only_and_first_load()
     {
-        // ["view"] only -> no incomplete error.
-        startEngine();
-        QVERIFY(waitFor([this] { return m_dir->loaded() && m_dir->totalCount() == 6; }));
-        // First load with missing registry shows rows with plain message (NOT "last complete list").
-        startEngine({{u"directory_incomplete"_s, QJsonArray{u"registry"_s}}});
-        QVERIFY(waitFor([this] { return m_dir->errorKind() == u"incomplete"_s; }));
+        // Two incomplete answers in a row, second with one more agent:
+        // updates to include the new agent and does NOT say "last complete list".
+        startEngine({
+            {u"directory_incomplete"_s, QJsonArray{u"registry"_s}},
+            {u"outside_agents"_s, QJsonArray{outsideAgent(u"One"_s, u"@one"_s, u"ext-1"_s)}},
+        });
+        QVERIFY(waitFor([this] { return m_dir->loaded() && m_dir->errorKind() == u"incomplete"_s; }));
+        QCOMPARE(m_dir->totalCount(), 1);
+        QVERIFY(!m_dir->errorText().contains(u"last complete list"_s));
+
+        m_fake->config({
+            {u"outside_agents"_s, QJsonArray{
+                outsideAgent(u"One"_s, u"@one"_s, u"ext-1"_s),
+                outsideAgent(u"Two"_s, u"@two"_s, u"ext-2"_s),
+            }},
+        });
+        m_dir->refresh();
+        QVERIFY(waitFor([this] { return m_dir->totalCount() == 2; }));
         QVERIFY(!m_dir->errorText().contains(u"last complete list"_s));
     }
 
@@ -313,6 +362,7 @@ private Q_SLOTS:
             auto *st = findByName(m_win->contentItem(), u"detailState"_s);
             return st && st->property("text").toString() == u"Idle"_s;
         }));
+        QTest::mouseMove(m_win, QPoint(500, 340));
         QTest::qWait(250);
         QVERIFY(m_win->grabWindow().save(outDir + u"/desktop-outside-%1.png"_s.arg(variant)));
 

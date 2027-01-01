@@ -340,8 +340,7 @@ void AgentDirectory::onLoaded(const QJsonObject &obj)
         if (!part.isEmpty() && part != u"view"_s)
             missing << part;
     }
-    const bool hasPrevious = m_loaded && m_model && m_model->rowCount() > 0;
-    if (!missing.isEmpty() && hasPrevious) {
+    if (!missing.isEmpty() && m_hasCompleteList) {
         // Keep the last complete list when one store cannot be read.
         m_errorKind = u"incomplete"_s;
         m_errorText = tr("Agent list is incomplete (missing: %1). Showing the last complete list.").arg(missing.join(u", "_s));
@@ -351,8 +350,8 @@ void AgentDirectory::onLoaded(const QJsonObject &obj)
     m_hiddenCount = obj.value(u"hidden_count"_s).toInt();
     m_otherOwnersCount = obj.value(u"other_owners_count"_s).toInt();
     const QJsonArray raw = obj.value(u"agents"_s).toArray();
-    // Pass 1: reserve every deployed agent's name so outside handles cannot collide.
-    QSet<QString> usedNames;
+    // Pass 1: reserve "taos-agent" and every deployed agent's name (even hidden) so outside handles cannot collide.
+    QSet<QString> usedNames = {u"taos-agent"_s};
     for (const QJsonValue &v : raw) {
         const QJsonObject row = v.toObject();
         if (row.value(u"deployed"_s).toBool(true)) {
@@ -401,6 +400,8 @@ void AgentDirectory::onLoaded(const QJsonObject &obj)
             }
             row.insert(u"actions"_s, kept);
         }
+        if (row.value(u"hidden"_s).toBool(false))
+            continue;
         if (id.isEmpty())
             row.insert(u"id"_s, name);
         const QString shown = row.value(u"shown_name"_s).toString();
@@ -418,6 +419,7 @@ void AgentDirectory::onLoaded(const QJsonObject &obj)
         m_errorKind = u"incomplete"_s;
         m_errorText = tr("Some agents could not be loaded (missing: %1).").arg(missing.join(u", "_s));
     } else {
+        m_hasCompleteList = true;
         m_errorText.clear();
         m_errorKind.clear();
     }
