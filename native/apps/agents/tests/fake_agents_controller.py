@@ -601,6 +601,11 @@ def control(self, verb, path):
                 fc.state[k] = body[k]; handled = True
         if body.get("external_reorder"):
             ext = body["external_reorder"]
+            for g in (ext.get("groups") or []):
+                gid = int(g["id"])
+                for idx, aid in enumerate(g.get("agents") or []):
+                    fc.state.setdefault("view_group_ids", {})[aid] = gid
+                    fc.state.setdefault("view_positions", {})[aid] = idx
             for idx, aid in enumerate(ext.get("ungrouped") or []):
                 fc.state.setdefault("view_group_ids", {})[aid] = None
                 fc.state.setdefault("view_positions", {})[aid] = idx

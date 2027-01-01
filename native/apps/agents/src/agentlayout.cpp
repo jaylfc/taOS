@@ -655,4 +655,286 @@ void AgentDirectory::moveGroupDown(int groupId)
     }
 }
 
+void AgentDirectory::clearUndo()
+{
+    if (!m_undo.available)
+        return;
+    m_undo = {};
+    Q_EMIT undoChanged();
+}
+
+void AgentDirectory::dismissUndo()
+{
+    clearUndo();
+}
+
+void AgentDirectory::beginDrag()
+{
+    m_dragBaseRevision = m_viewRevision;
+    m_hasDeferredLoaded = false;
+    m_deferredObj = {};
+    m_deferredFetchSeq = 0;
+    if (!m_dragging) {
+        m_dragging = true;
+        Q_EMIT dragChanged();
+    }
+}
+
+void AgentDirectory::cancelDrag()
+{
+    if (!m_dragging)
+        return;
+    m_dragging = false;
+    Q_EMIT dragChanged();
+    if (m_hasDeferredLoaded) {
+        const QJsonObject obj = m_deferredObj;
+        const int seq = m_deferredFetchSeq;
+        m_hasDeferredLoaded = false;
+        m_deferredObj = {};
+        m_deferredFetchSeq = 0;
+        onLoaded(obj, seq);
+    }
+}
+
+void AgentDirectory::dropAgentAt(const QString &agentId, int targetGroupId, int targetIndexInGroup)
+{
+    if (agentId.isEmpty() || agentId == u"taos-agent"_s || m_incomplete || isGroupWriteBusy()) {
+        cancelDrag();
+        return;
+    }
+    const int baseRev = m_dragging ? m_dragBaseRevision : m_viewRevision;
+    const bool wasDragging = m_dragging;
+    m_dragging = false;
+    m_hasDeferredLoaded = false;
+    m_deferredObj = {};
+    m_deferredFetchSeq = 0;
+    if (wasDragging)
+        Q_EMIT dragChanged();
+
+    QList<QPair<int, QStringList>> prevGroups;
+    QStringList prevUngrouped;
+    buildVisibleLayout(prevGroups, prevUngrouped);
+
+    int curGroupId = -1;
+    int curIdx = -1;
+    for (const auto &pair : prevGroups) {
+        const int idx = pair.second.indexOf(agentId);
+        if (idx >= 0) {
+            curGroupId = pair.first;
+            curIdx = idx;
+            break;
+        }
+    }
+    if (curGroupId < 0) {
+        const int idx = prevUngrouped.indexOf(agentId);
+        if (idx >= 0) {
+            curGroupId = 0;
+            curIdx = idx;
+        }
+    }
+    if (curGroupId < 0)
+        return;
+
+    int targetPairIdx = -1;
+    if (targetGroupId > 0) {
+        for (int i = 0; i < prevGroups.size(); ++i) {
+            if (prevGroups.at(i).first == targetGroupId) {
+                targetPairIdx = i;
+                break;
+            }
+        }
+        if (targetPairIdx < 0)
+            return;
+    }
+
+    QList<QPair<int, QStringList>> nextGroups = prevGroups;
+    QStringList nextUngrouped = prevUngrouped;
+    if (curGroupId == 0) {
+        nextUngrouped.removeAll(agentId);
+    } else {
+        for (auto &pair : nextGroups)
+            pair.second.removeAll(agentId);
+    }
+
+    int insertIdx = targetIndexInGroup;
+    if (curGroupId == targetGroupId && targetIndexInGroup > curIdx)
+        insertIdx = targetIndexInGroup - 1;
+    if (targetGroupId == 0) {
+        insertIdx = qBound(0, insertIdx, nextUngrouped.size());
+        nextUngrouped.insert(insertIdx, agentId);
+    } else {
+        auto &dest = nextGroups[targetPairIdx].second;
+        insertIdx = qBound(0, insertIdx, dest.size());
+        dest.insert(insertIdx, agentId);
+    }
+
+    if (nextGroups == prevGroups && nextUngrouped == prevUngrouped)
+        return;
+
+    QString agentTitle = agentId;
+    if (m_model) {
+        for (int i = 0; i < m_model->rowCount(); ++i) {
+            const QJsonObject row = m_model->row(i);
+            if (row.value(u"id"_s).toString() == agentId) {
+                const QString sn = row.value(u"shown_name"_s).toString();
+                const QString dn = row.value(u"display_name"_s).toString();
+                const QString nm = row.value(u"name"_s).toString();
+                agentTitle = !sn.isEmpty() ? sn : (!dn.isEmpty() ? dn : (!nm.isEmpty() ? nm : agentId));
+                break;
+            }
+        }
+    }
+
+    QJsonArray groupsJson;
+    for (const auto &pair : nextGroups) {
+        QJsonArray members;
+        for (const QString &aid : pair.second) {
+            if (!aid.isEmpty() && aid != u"taos-agent"_s)
+                members.append(aid);
+        }
+        groupsJson.append(QJsonObject{{u"id"_s, pair.first}, {u"agents"_s, members}});
+    }
+    QJsonArray ungroupedJson;
+    for (const QString &aid : nextUngrouped) {
+        if (!aid.isEmpty() && aid != u"taos-agent"_s)
+            ungroupedJson.append(aid);
+    }
+
+    commitWantedLayout(nextGroups, nextUngrouped);
+    ViewWriteOp op;
+    op.method = u"PUT"_s;
+    op.path = u"/api/agents/view/layout"_s;
+    op.body = QJsonObject{
+        {u"revision"_s, baseRev},
+        {u"groups"_s, groupsJson},
+        {u"ungrouped"_s, ungroupedJson},
+    };
+    op.isLayout = true;
+    op.expectedRevision = baseRev;
+    op.recordUndo = true;
+    op.undoLabel = tr("Moved %1").arg(agentTitle);
+    op.undoGroups = prevGroups;
+    op.undoUngrouped = prevUngrouped;
+    enqueueViewWrite(std::move(op));
+}
+
+void AgentDirectory::dropGroupAt(int groupId, int targetGroupIndex)
+{
+    if (groupId <= 0 || m_incomplete || isGroupWriteBusy()) {
+        cancelDrag();
+        return;
+    }
+    const int baseRev = m_dragging ? m_dragBaseRevision : m_viewRevision;
+    const bool wasDragging = m_dragging;
+    m_dragging = false;
+    m_hasDeferredLoaded = false;
+    m_deferredObj = {};
+    m_deferredFetchSeq = 0;
+    if (wasDragging)
+        Q_EMIT dragChanged();
+
+    QList<QPair<int, QStringList>> prevGroups;
+    QStringList prevUngrouped;
+    buildVisibleLayout(prevGroups, prevUngrouped);
+
+    int curIdx = -1;
+    for (int i = 0; i < prevGroups.size(); ++i) {
+        if (prevGroups.at(i).first == groupId) {
+            curIdx = i;
+            break;
+        }
+    }
+    if (curIdx < 0)
+        return;
+
+    QList<QPair<int, QStringList>> nextGroups = prevGroups;
+    const auto moving = nextGroups.takeAt(curIdx);
+    int insertIdx = (targetGroupIndex > curIdx) ? targetGroupIndex - 1 : targetGroupIndex;
+    insertIdx = qBound(0, insertIdx, nextGroups.size());
+    nextGroups.insert(insertIdx, moving);
+
+    if (nextGroups == prevGroups)
+        return;
+
+    QString gName = tr("group");
+    for (const QVariant &gv : m_groups) {
+        const QVariantMap gm = gv.toMap();
+        if (gm.value(u"id"_s).toInt() == groupId) {
+            gName = gm.value(u"name"_s).toString();
+            break;
+        }
+    }
+
+    QJsonArray groupsJson;
+    for (const auto &pair : nextGroups) {
+        QJsonArray members;
+        for (const QString &aid : pair.second) {
+            if (!aid.isEmpty() && aid != u"taos-agent"_s)
+                members.append(aid);
+        }
+        groupsJson.append(QJsonObject{{u"id"_s, pair.first}, {u"agents"_s, members}});
+    }
+    QJsonArray ungroupedJson;
+    for (const QString &aid : prevUngrouped) {
+        if (!aid.isEmpty() && aid != u"taos-agent"_s)
+            ungroupedJson.append(aid);
+    }
+
+    commitWantedLayout(nextGroups, prevUngrouped);
+    ViewWriteOp op;
+    op.method = u"PUT"_s;
+    op.path = u"/api/agents/view/layout"_s;
+    op.body = QJsonObject{
+        {u"revision"_s, baseRev},
+        {u"groups"_s, groupsJson},
+        {u"ungrouped"_s, ungroupedJson},
+    };
+    op.isLayout = true;
+    op.expectedRevision = baseRev;
+    op.recordUndo = true;
+    op.undoLabel = tr("Moved %1").arg(gName);
+    op.undoGroups = prevGroups;
+    op.undoUngrouped = prevUngrouped;
+    enqueueViewWrite(std::move(op));
+}
+
+void AgentDirectory::undoLastDrag()
+{
+    if (!m_undo.available || m_incomplete || isGroupWriteBusy())
+        return;
+    const int expectedRev = m_undo.expectedRevision;
+    const QList<QPair<int, QStringList>> groups = m_undo.groups;
+    const QStringList ungrouped = m_undo.ungrouped;
+    clearUndo();
+
+    QJsonArray groupsJson;
+    for (const auto &pair : groups) {
+        QJsonArray members;
+        for (const QString &aid : pair.second) {
+            if (!aid.isEmpty() && aid != u"taos-agent"_s)
+                members.append(aid);
+        }
+        groupsJson.append(QJsonObject{{u"id"_s, pair.first}, {u"agents"_s, members}});
+    }
+    QJsonArray ungroupedJson;
+    for (const QString &aid : ungrouped) {
+        if (!aid.isEmpty() && aid != u"taos-agent"_s)
+            ungroupedJson.append(aid);
+    }
+
+    commitWantedLayout(groups, ungrouped);
+    ViewWriteOp op;
+    op.method = u"PUT"_s;
+    op.path = u"/api/agents/view/layout"_s;
+    op.body = QJsonObject{
+        {u"revision"_s, expectedRev},
+        {u"groups"_s, groupsJson},
+        {u"ungrouped"_s, ungroupedJson},
+    };
+    op.isLayout = true;
+    op.expectedRevision = expectedRev;
+    op.isUndo = true;
+    enqueueViewWrite(std::move(op));
+}
+
 } // namespace Taos::Apps

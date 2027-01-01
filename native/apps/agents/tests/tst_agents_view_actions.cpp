@@ -1125,6 +1125,300 @@ private Q_SLOTS:
         QCOMPARE(m_dir->agent(u"researcher"_s).value(u"shown_name"_s).toString(), u"Fresh Name"_s);
     }
 
+    void drag_agent_between_groups_sends_one_put_and_undo_restores()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        const QString bId = u"builder-20261101-100000"_s;
+        const QString base = m_fake->url().toString();
+        startWindow(u"dark"_s, 1000, 680, {
+            {u"view_groups"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"name"_s, u"Research"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}, {u"collapsed"_s, false}},
+                QJsonObject{{u"id"_s, 2}, {u"name"_s, u"Ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}, {u"collapsed"_s, false}},
+            }},
+            {u"view_group_ids"_s, QJsonObject{{rId, 1}, {aId, 2}, {bId, 2}}},
+            {u"view_positions"_s, QJsonObject{{rId, 0}, {aId, 1}, {bId, 2}}},
+        });
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 2; }));
+        const int putsBefore = countPutLayouts(base);
+
+        // Drag Researcher from group 1 into group 2 at index 1.
+        m_dir->beginDrag();
+        QVERIFY(m_dir->isDragging());
+        m_dir->dropAgentAt(rId, 2, 1);
+        QVERIFY(!m_dir->isDragging());
+        QVERIFY(waitFor([this, &base, putsBefore] {
+            return countPutLayouts(base) == putsBefore + 1 && m_dir->undoAvailable();
+        }));
+        QCOMPARE(countPutLayouts(base), putsBefore + 1);
+        QVERIFY(m_dir->undoLabel().contains(u"Researcher"_s));
+        QCOMPARE(serverAgent(base, rId).value(u"group_id"_s).toInt(), 2);
+
+        const int putRev = getJsonObject(base + u"/__fake/view_snapshot"_s).value(u"revision"_s).toInt();
+        // Undo sends exactly ONE PUT with the PUT's returned revision and restores Researcher to group 1.
+        m_dir->undoLastDrag();
+        QVERIFY(!m_dir->undoAvailable());
+        QVERIFY(waitFor([&] {
+            return countPutLayouts(base) == putsBefore + 2
+                && serverAgent(base, rId).value(u"group_id"_s).toInt() == 1;
+        }));
+        const QJsonArray patches = QJsonDocument::fromJson(m_fake->get("/__fake/view_patches")).array();
+        QJsonObject undoPut;
+        for (const QJsonValue &v : patches) {
+            const QJsonObject p = v.toObject();
+            if (p.value(u"method"_s).toString() == u"PUT"_s && p.value(u"path"_s).toString() == u"/api/agents/view/layout"_s)
+                undoPut = p.value(u"body"_s).toObject();
+        }
+        QCOMPARE(undoPut.value(u"revision"_s).toInt(), putRev);
+    }
+
+    void drag_group_reorders_groups_and_undo_restores()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        const QString base = m_fake->url().toString();
+        startWindow(u"dark"_s, 1000, 680, {
+            {u"view_groups"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"name"_s, u"Research"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}, {u"collapsed"_s, false}},
+                QJsonObject{{u"id"_s, 2}, {u"name"_s, u"Ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}, {u"collapsed"_s, false}},
+            }},
+            {u"view_group_ids"_s, QJsonObject{{rId, 1}, {aId, 2}}},
+            {u"view_positions"_s, QJsonObject{{rId, 0}, {aId, 1}}},
+        });
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 2; }));
+        const int putsBefore = countPutLayouts(base);
+
+        // Drag Ops (id 2) to index 0 (before Research).
+        m_dir->beginDrag();
+        m_dir->dropGroupAt(2, 0);
+        QVERIFY(waitFor([this, &base, putsBefore] {
+            return countPutLayouts(base) == putsBefore + 1
+                && m_dir->undoAvailable()
+                && m_dir->groups().first().toMap().value(u"id"_s).toInt() == 2;
+        }));
+        QVERIFY(m_dir->undoLabel().contains(u"Ops"_s));
+
+        m_dir->undoLastDrag();
+        QVERIFY(waitFor([this, &base, putsBefore] {
+            return countPutLayouts(base) == putsBefore + 2
+                && m_dir->groups().first().toMap().value(u"id"_s).toInt() == 1;
+        }));
+    }
+
+    void poll_raises_revision_during_drag_returns_409_and_reloads_nothing_overwritten()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        const QString bId = u"builder-20261101-100000"_s;
+        const QString base = m_fake->url().toString();
+        startWindow(u"dark"_s, 1000, 680, {
+            {u"view_groups"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"name"_s, u"Research"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}, {u"collapsed"_s, false}},
+                QJsonObject{{u"id"_s, 2}, {u"name"_s, u"Ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}, {u"collapsed"_s, false}},
+            }},
+            {u"view_group_ids"_s, QJsonObject{{rId, 1}, {aId, 2}, {bId, 2}}},
+            {u"view_positions"_s, QJsonObject{{rId, 0}, {aId, 1}, {bId, 2}}},
+        });
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 2; }));
+        const int revAtStart = m_dir->viewRevision();
+
+        // Start drag at revAtStart.
+        m_dir->beginDrag();
+        QVERIFY(m_dir->isDragging());
+
+        // External device bumps revision and moves Analyst to group 1 while drag is active.
+        m_fake->config({{u"external_reorder"_s, QJsonObject{
+            {u"groups"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"agents"_s, QJsonArray{aId, rId}}},
+                QJsonObject{{u"id"_s, 2}, {u"agents"_s, QJsonArray{bId}}},
+            }},
+            {u"ungrouped"_s, QJsonArray{}},
+        }}});
+        // Trigger a poll during the drag: it must be deferred (viewRevision stays revAtStart).
+        m_dir->refresh();
+        QTest::qWait(250);
+        QCOMPARE(m_dir->viewRevision(), revAtStart);
+
+        // Now drop Researcher into group 2: must send revAtStart -> 409, reload external order, set error!
+        m_dir->dropAgentAt(rId, 2, 0);
+        QVERIFY(waitFor([this] { return !m_dir->viewActionError().isEmpty(); }));
+        QVERIFY(m_dir->viewActionError().contains(u"another device"_s, Qt::CaseInsensitive));
+        QCOMPARE(serverAgent(base, rId).value(u"group_id"_s).toInt(), 1);
+        QCOMPARE(serverAgent(base, aId).value(u"group_id"_s).toInt(), 1);
+        QVERIFY(!m_dir->undoAvailable());
+    }
+
+    void undo_disappears_after_external_or_local_view_change()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        const QString bId = u"builder-20261101-100000"_s;
+        startWindow(u"dark"_s, 1000, 680, {
+            {u"view_groups"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"name"_s, u"Research"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}, {u"collapsed"_s, false}},
+                QJsonObject{{u"id"_s, 2}, {u"name"_s, u"Ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}, {u"collapsed"_s, false}},
+            }},
+            {u"view_group_ids"_s, QJsonObject{{rId, 1}, {aId, 2}, {bId, 2}}},
+            {u"view_positions"_s, QJsonObject{{rId, 0}, {aId, 1}, {bId, 2}}},
+        });
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 2; }));
+
+        // Case 1: external bump + poll clears undo.
+        m_dir->beginDrag();
+        m_dir->dropAgentAt(rId, 2, 0);
+        QVERIFY(waitFor([this] { return m_dir->undoAvailable(); }));
+        m_fake->config({{u"external_reorder"_s, QJsonObject{{u"ungrouped"_s, QJsonArray{bId, aId, rId}}}}});
+        m_dir->refresh();
+        QVERIFY(waitFor([this] { return !m_dir->undoAvailable(); }));
+
+        // Case 2: local rename clears undo immediately.
+        m_dir->beginDrag();
+        m_dir->dropAgentAt(aId, 1, 0);
+        QVERIFY(waitFor([this] { return m_dir->undoAvailable(); }));
+        m_dir->renameAgent(rId, u"Chief Researcher"_s);
+        QVERIFY(!m_dir->undoAvailable());
+    }
+
+    void phone_hold_release_opens_menu_and_hold_move_drags()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        const QString bId = u"builder-20261101-100000"_s;
+        startWindow(u"dark"_s, 393, 873, {
+            {u"view_groups"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"name"_s, u"Research"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}, {u"collapsed"_s, false}},
+                QJsonObject{{u"id"_s, 2}, {u"name"_s, u"Ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}, {u"collapsed"_s, false}},
+            }},
+            {u"view_group_ids"_s, QJsonObject{{rId, 1}, {aId, 2}, {bId, 2}}},
+            {u"view_positions"_s, QJsonObject{{rId, 0}, {aId, 1}, {bId, 2}}},
+        });
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 2; }));
+        // Verify no drag handle exists anywhere in the phone list.
+        QVERIFY(!findVisibleByName(m_win->contentItem(), u"dragHandle"_s));
+
+        QQuickItem *agentList = findVisibleByName(m_win->contentItem(), u"agentList"_s);
+        QVERIFY(agentList);
+        auto findRowByName = [agentList](const QString &targetName) -> QQuickItem * {
+            const int n = agentList->property("count").toInt();
+            for (int i = 0; i < n; ++i) {
+                QQuickItem *it = nullptr;
+                QMetaObject::invokeMethod(agentList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, it), Q_ARG(int, i));
+                if (it && it->property("name").toString() == targetName)
+                    return it;
+            }
+            return nullptr;
+        };
+        QQuickItem *rowItem = findRowByName(u"researcher"_s);
+        QVERIFY(rowItem);
+        const QPointF rowCenter = rowItem->mapToScene(QPointF(rowItem->width() * 0.5, rowItem->height() * 0.5));
+
+        // Hold + release opens the menu (no drag).
+        QTest::mousePress(m_win, Qt::LeftButton, Qt::NoModifier, rowCenter.toPoint());
+        QTest::qWait(900);
+        QVERIFY(!m_dir->isDragging());
+        QTest::mouseRelease(m_win, Qt::LeftButton, Qt::NoModifier, rowCenter.toPoint());
+        QObject *agentMenu = m_win->findChild<QObject *>(u"agentMenu"_s);
+        QVERIFY(agentMenu);
+        QVERIFY(waitFor([agentMenu] { return agentMenu->property("opened").toBool(); }, 3000));
+        // Dismiss menu and wait until the phone bottom-sheet overlay is fully gone.
+        QTest::keyClick(m_win, Qt::Key_Escape);
+        QVERIFY(waitFor([agentMenu] { return !agentMenu->property("visible").toBool(); }, 2000));
+        QTest::qWait(300);
+
+        // Hold + move starts drag and reorders.
+        rowItem = findRowByName(u"researcher"_s);
+        QVERIFY(rowItem);
+        const QPoint startPt = rowItem->mapToScene(QPointF(rowItem->width() * 0.5, rowItem->height() * 0.5)).toPoint();
+        QQuickItem *opsRow = findRowByName(u"analyst"_s);
+        QVERIFY(opsRow);
+        const QPoint endPt = opsRow->mapToScene(QPointF(opsRow->width() * 0.5, opsRow->height() * 0.5)).toPoint();
+
+        QTest::mousePress(m_win, Qt::LeftButton, Qt::NoModifier, startPt);
+        QTest::qWait(900);
+        // Move in small steps with LeftButton held so ListView/MouseArea deliver onPositionChanged cleanly.
+        for (int dy = 4; dy <= 28; dy += 4) {
+            QMouseEvent mv(QEvent::MouseMove, QPointF(startPt.x(), startPt.y() + dy),
+                           QPointF(startPt.x(), startPt.y() + dy), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(m_win, &mv);
+            QTest::qWait(15);
+        }
+        QQuickItem *da = findVisibleByName(m_win->contentItem(), u"dragArea_researcher"_s);
+        QVERIFY2(waitFor([this] { return m_dir->isDragging(); }, 1500),
+                 qPrintable(u"isDragging=false canReorder=%1 dragKind=%2 held=%3 moved=%4 start=%5,%6"_s
+                                .arg(agentList->property("canReorder").toBool())
+                                .arg(agentList->property("dragKind").toString())
+                                .arg(da ? da->property("held").toBool() : -1)
+                                .arg(da ? da->property("moved").toBool() : -1)
+                                .arg(startPt.x()).arg(startPt.y())));
+        QMouseEvent mvEnd(QEvent::MouseMove, QPointF(endPt), QPointF(endPt),
+                          Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(m_win, &mvEnd);
+        QTest::qWait(50);
+        QTest::mouseRelease(m_win, Qt::LeftButton, Qt::NoModifier, endPt);
+        QVERIFY(waitFor([this] { return m_dir->undoAvailable(); }, 4000));
+    }
+
+    void capture_5c2_shots()
+    {
+        const QString outDir = qEnvironmentVariable("AGENTS_5C2_SHOTS_DIR");
+        if (outDir.isEmpty())
+            QSKIP("AGENTS_5C2_SHOTS_DIR not set");
+        const QString variant = qEnvironmentVariable("TAOS_THEME_VARIANT", u"dark"_s);
+        QDir().mkpath(outDir);
+
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        const QString bId = u"builder-20261101-100000"_s;
+
+        // 1. Desktop: mid-drag with dimmed row and crisp accent drop line between groups.
+        startWindow(variant, 1000, 680, {
+            {u"view_groups"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"name"_s, u"Research"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}, {u"collapsed"_s, false}},
+                QJsonObject{{u"id"_s, 2}, {u"name"_s, u"Ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}, {u"collapsed"_s, false}},
+            }},
+            {u"view_group_ids"_s, QJsonObject{{rId, 1}, {aId, 2}, {bId, 2}}},
+            {u"view_positions"_s, QJsonObject{{rId, 0}, {aId, 1}, {bId, 2}}},
+        });
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 2; }));
+        m_win->setProperty("selected", u"analyst"_s);
+        QQuickItem *agentList = findVisibleByName(m_win->contentItem(), u"agentList"_s);
+        QVERIFY(agentList);
+        QMetaObject::invokeMethod(agentList, "startAgentDrag",
+                                  Q_ARG(QVariant, rId), Q_ARG(QVariant, u"researcher"_s), Q_ARG(QVariant, u"Researcher"_s));
+        // Position drop line between Ops group heading and Analyst (or after Analyst).
+        QQuickItem *opsMember = nullptr;
+        QMetaObject::invokeMethod(agentList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, opsMember), Q_ARG(int, 4));
+        const qreal dropY = opsMember ? (opsMember->y() + opsMember->height() - 2) : 220.0;
+        QMetaObject::invokeMethod(agentList, "updateDropAtY", Q_ARG(QVariant, dropY));
+        QTest::mouseMove(m_win, QPoint(500, 340));
+        QTest::qWait(300);
+        m_win->grabWindow().save(outDir + u"/desktop-drag-drop-line-"_s + variant + u".png"_s);
+
+        // 2. Desktop: after drop showing Undo bar at bottom of sidebar.
+        QMetaObject::invokeMethod(agentList, "commitDrop");
+        QVERIFY(waitFor([this] { return m_dir->undoAvailable(); }));
+        QTest::mouseMove(m_win, QPoint(500, 340));
+        QTest::qWait(300);
+        m_win->grabWindow().save(outDir + u"/desktop-undo-bar-"_s + variant + u".png"_s);
+
+        // 3. Phone (393x873): showing Undo bar after drop.
+        startWindow(variant, 393, 873, {
+            {u"view_groups"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"name"_s, u"Research"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}, {u"collapsed"_s, false}},
+                QJsonObject{{u"id"_s, 2}, {u"name"_s, u"Ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}, {u"collapsed"_s, false}},
+            }},
+            {u"view_group_ids"_s, QJsonObject{{rId, 1}, {aId, 2}, {bId, 2}}},
+            {u"view_positions"_s, QJsonObject{{rId, 0}, {aId, 1}, {bId, 2}}},
+        });
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 2; }));
+        m_dir->beginDrag();
+        m_dir->dropAgentAt(rId, 2, 0);
+        QVERIFY(waitFor([this] { return m_dir->undoAvailable(); }));
+        QTest::mouseMove(m_win, QPoint(200, 400));
+        QTest::qWait(300);
+        m_win->grabWindow().save(outDir + u"/phone-undo-bar-"_s + variant + u".png"_s);
+    }
+
     void capture_5c1_shots()
     {
         const QString outDir = qEnvironmentVariable("AGENTS_5C1_SHOTS_DIR");

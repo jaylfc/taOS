@@ -365,6 +365,12 @@ void AgentDirectory::onLoaded(const QJsonObject &obj, int fetchSeq)
             fetchDirectory();
         return;
     }
+    if (m_dragging) {
+        m_hasDeferredLoaded = true;
+        m_deferredObj = obj;
+        m_deferredFetchSeq = fetchSeq;
+        return;
+    }
     if (m_machines)
         m_machines->refresh(); // a rename shows with the next list
     const QJsonArray incomplete = obj.value(u"incomplete"_s).toArray();
@@ -383,8 +389,12 @@ void AgentDirectory::onLoaded(const QJsonObject &obj, int fetchSeq)
         return;
     }
     m_fallback = obj.value(u"fallback"_s).toBool(false);
-    if (obj.contains(u"revision"_s))
-        m_viewRevision = obj.value(u"revision"_s).toInt();
+    if (obj.contains(u"revision"_s)) {
+        const int srvRev = obj.value(u"revision"_s).toInt();
+        m_viewRevision = srvRev;
+        if (m_undo.available && srvRev != m_undo.expectedRevision)
+            clearUndo();
+    }
     m_incomplete = !missing.isEmpty();
     m_hiddenCount = obj.value(u"hidden_count"_s).toInt();
     m_otherOwnersCount = obj.value(u"other_owners_count"_s).toInt();

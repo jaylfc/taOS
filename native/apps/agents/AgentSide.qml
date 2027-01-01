@@ -247,6 +247,70 @@ SideList {
         }
     }
 
+    // Undo bar shown after a drag reorder (auto-dismisses after 6s).
+    Rectangle {
+        id: dragUndoBar
+        objectName: "dragUndoBar"
+        Layout.fillWidth: true
+        Layout.leftMargin: 8
+        Layout.rightMargin: 8
+        visible: side.dir.undoAvailable
+        implicitHeight: undoRow.implicitHeight + Look.space2 * 2
+        radius: Look.radiusControl
+        color: Look.surface
+        border.width: 1
+        border.color: Look.hairline
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: side.dir.undoLabel
+
+        Timer {
+            id: undoTimer
+            interval: 6000
+            repeat: false
+            running: side.dir.undoAvailable
+            onTriggered: side.dir.dismissUndo()
+        }
+        Connections {
+            target: side.dir
+            function onUndoChanged() {
+                if (side.dir.undoAvailable)
+                    undoTimer.restart()
+                else
+                    undoTimer.stop()
+            }
+        }
+
+        RowLayout {
+            id: undoRow
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: Look.space3
+            anchors.rightMargin: Look.space2
+            spacing: Look.space2
+            TaosText {
+                Layout.fillWidth: true
+                text: side.dir.undoLabel
+                elide: Text.ElideRight
+                font.pixelSize: Look.small
+                color: Look.text
+            }
+            PillButton {
+                objectName: "dragUndoButton"
+                text: qsTr("Undo")
+                variant: "primary"
+                onClicked: side.dir.undoLastDrag()
+            }
+            RoundButton {
+                objectName: "dragUndoDismiss"
+                size: side.touch ? Look.minHit : 26
+                glyph: "x"
+                accessibleName: qsTr("Dismiss undo")
+                onClicked: side.dir.dismissUndo()
+            }
+        }
+    }
+
     // a failed refresh keeps the last list and says so
     TaosText {
         objectName: "staleBar"

@@ -80,6 +80,9 @@ class AgentDirectory : public QObject
     Q_PROPERTY(QVariantList groups READ groups NOTIFY stateChanged)
     Q_PROPERTY(bool groupWriteBusy READ isGroupWriteBusy NOTIFY stateChanged)
     Q_PROPERTY(bool incomplete READ isIncomplete NOTIFY stateChanged)
+    Q_PROPERTY(bool dragging READ isDragging NOTIFY dragChanged)
+    Q_PROPERTY(bool undoAvailable READ undoAvailable NOTIFY undoChanged)
+    Q_PROPERTY(QString undoLabel READ undoLabel NOTIFY undoChanged)
     Q_PROPERTY(int viewRevision READ viewRevision NOTIFY stateChanged)
     Q_PROPERTY(int labelFilter READ labelFilter WRITE setLabelFilter NOTIFY viewChanged)
     Q_PROPERTY(QString viewActionError READ viewActionError NOTIFY viewActionErrorChanged)
@@ -126,6 +129,9 @@ public:
     QVariantList groups() const { return m_groups; }
     bool isGroupWriteBusy() const;
     bool isIncomplete() const { return m_incomplete; }
+    bool isDragging() const { return m_dragging; }
+    bool undoAvailable() const { return m_undo.available; }
+    QString undoLabel() const { return m_undo.label; }
     int viewRevision() const { return m_viewRevision; }
     int labelFilter() const { return m_labelFilter; }
     void setLabelFilter(int id);
@@ -184,6 +190,12 @@ public:
     Q_INVOKABLE void moveGroupDown(int groupId);
     Q_INVOKABLE void putLayout(int expectedRevision, const QVariantList &groups,
                                const QVariantList &ungrouped);
+    Q_INVOKABLE void beginDrag();
+    Q_INVOKABLE void cancelDrag();
+    Q_INVOKABLE void dropAgentAt(const QString &agentId, int targetGroupId, int targetIndexInGroup);
+    Q_INVOKABLE void dropGroupAt(int groupId, int targetGroupIndex);
+    Q_INVOKABLE void undoLastDrag();
+    Q_INVOKABLE void dismissUndo();
     Q_INVOKABLE bool canMoveAgentUp(const QString &agentId) const;
     Q_INVOKABLE bool canMoveAgentDown(const QString &agentId) const;
     Q_INVOKABLE bool canMoveGroupUp(int groupId) const;
@@ -213,6 +225,8 @@ Q_SIGNALS:
     void taosAgentChanged();
     void activityChanged();
     void viewActionErrorChanged();
+    void dragChanged();
+    void undoChanged();
     /// `ok` false: `text` is the sentence to show (also kept as actionError).
     void actionFinished(const QString &name, const QString &action, bool ok, const QString &text);
     void launchFailed(const QString &text);
@@ -232,12 +246,18 @@ private:
         QJsonObject body;
         bool isLayout = false;
         int expectedRevision = 0;
+        bool recordUndo = false;
+        bool isUndo = false;
+        QString undoLabel;
+        QList<QPair<int, QStringList>> undoGroups;
+        QStringList undoUngrouped;
         bool isLabelPatch = false;
         bool isGroupStructural = false;
         QString labelAgentId;
         bool prepend = false;
         std::function<void(const Taos::Result &r)> onDone;
     };
+    void clearUndo();
     void enqueueViewWrite(ViewWriteOp op);
     void drainViewWriteQueue();
     void applyViewSnapshot(const QJsonObject &snap);
@@ -267,6 +287,18 @@ private:
         QList<QPair<int, QStringList>> groups;
         QStringList ungrouped;
     } m_wantedLayout;
+    bool m_dragging = false;
+    int m_dragBaseRevision = 0;
+    bool m_hasDeferredLoaded = false;
+    QJsonObject m_deferredObj;
+    int m_deferredFetchSeq = 0;
+    struct UndoState {
+        bool available = false;
+        int expectedRevision = 0;
+        QList<QPair<int, QStringList>> groups;
+        QStringList ungrouped;
+        QString label;
+    } m_undo;
     int m_lastWriteFetchSeq = 0;
     QHash<QString, QVariantList> m_wantedLabels;
     QHash<QString, int> m_wantedLabelSeq;

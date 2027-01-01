@@ -54,6 +54,8 @@ int AgentDirectory::labelUsageCount(int labelId) const
 
 void AgentDirectory::enqueueViewWrite(ViewWriteOp op)
 {
+    if (!op.isUndo)
+        clearUndo();
     const bool wasBusy = isGroupWriteBusy();
     if (op.prepend)
         m_viewWriteQueue.prepend(std::move(op));
@@ -174,6 +176,14 @@ void AgentDirectory::drainViewWriteQueue()
                             if (queued.isLayout && queued.expectedRevision == revBefore)
                                 queued.expectedRevision = newRev;
                         }
+                    }
+                    if (op.isLayout && op.recordUndo) {
+                        m_undo.available = true;
+                        m_undo.expectedRevision = newRev;
+                        m_undo.groups = op.undoGroups;
+                        m_undo.ungrouped = op.undoUngrouped;
+                        m_undo.label = op.undoLabel;
+                        Q_EMIT undoChanged();
                     }
                 }
             } else if (op.isLayout && !moreLayout) {
