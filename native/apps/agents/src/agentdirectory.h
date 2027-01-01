@@ -267,7 +267,7 @@ private:
         QList<QPair<int, QStringList>> groups;
         QStringList ungrouped;
     } m_wantedLayout;
-    int m_wantedLayoutSeq = 0, m_lastWriteFetchSeq = 0;
+    int m_lastWriteFetchSeq = 0;
     QHash<QString, QVariantList> m_wantedLabels;
     QHash<QString, int> m_wantedLabelSeq;
     QHash<int, int> m_labelUsage;

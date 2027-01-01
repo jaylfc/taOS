@@ -383,8 +383,7 @@ void AgentDirectory::onLoaded(const QJsonObject &obj, int fetchSeq)
         return;
     }
     m_fallback = obj.value(u"fallback"_s).toBool(false);
-    const bool staleFetch = (fetchSeq > 0 && fetchSeq <= m_lastWriteFetchSeq);
-    if (!staleFetch && obj.contains(u"revision"_s))
+    if (obj.contains(u"revision"_s))
         m_viewRevision = obj.value(u"revision"_s).toInt();
     m_incomplete = !missing.isEmpty();
     m_hiddenCount = obj.value(u"hidden_count"_s).toInt();
@@ -542,24 +541,8 @@ void AgentDirectory::onLoaded(const QJsonObject &obj, int fetchSeq)
             ++it;
         }
     }
-    // Retire optimistic m_wantedLayout only after a fetch started AFTER the last layout PATCH finished.
-    if (m_wantedLayout.active) {
-        bool layoutBusy = false;
-        for (const ViewWriteOp &queued : m_viewWriteQueue) {
-            if (queued.isLayout) {
-                layoutBusy = true;
-                break;
-            }
-        }
-        if (!layoutBusy && !m_viewWriteInFlight && fetchSeq > m_wantedLayoutSeq) {
-            m_wantedLayout.active = false;
-            m_wantedLayout.groups.clear();
-            m_wantedLayout.ungrouped.clear();
-            m_wantedLayoutSeq = 0;
-        }
-    }
     // Parse groups (sorted by position, id) and count visible non-hidden, non-taos agents per group.
-    if (!staleFetch && !m_wantedLayout.active) {
+    if (!m_wantedLayout.active) {
         QHash<int, int> groupCounts;
         for (const QJsonValue &rv : normalized) {
             const QJsonObject ro = rv.toObject();

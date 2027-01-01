@@ -138,19 +138,19 @@ void AgentDirectory::drainViewWriteQueue()
 
             setViewActionError({});
             const QJsonObject snap = r.value.toObject();
+            bool moreLayout = false;
+            for (const ViewWriteOp &queued : m_viewWriteQueue) {
+                if (queued.isLayout) {
+                    moreLayout = true;
+                    break;
+                }
+            }
             if (snap.contains(u"revision"_s)) {
                 const int newRev = snap.value(u"revision"_s).toInt();
                 if (newRev > 0) {
                     m_lastWriteFetchSeq = m_fetchSeq;
-                    bool hasQueuedLayout = false;
-                    for (const ViewWriteOp &queued : m_viewWriteQueue) {
-                        if (queued.isLayout) {
-                            hasQueuedLayout = true;
-                            break;
-                        }
-                    }
                     // Strict chaining: advance queued layouts ONLY when newRev == revBefore + 1.
-                    if (hasQueuedLayout && revBefore > 0 && newRev != revBefore + 1) {
+                    if (moreLayout && revBefore > 0 && newRev != revBefore + 1) {
                         for (int i = m_viewWriteQueue.size() - 1; i >= 0; --i) {
                             if (m_viewWriteQueue.at(i).isLayout)
                                 m_viewWriteQueue.removeAt(i);
@@ -161,7 +161,11 @@ void AgentDirectory::drainViewWriteQueue()
                         finishQueue(true);
                         return;
                     }
-                    if (!m_wantedLayout.active) {
+                    if (op.isLayout && !moreLayout) {
+                        // Last layout write finished: clear optimistic state and apply server snapshot together.
+                        clearWantedLayout();
+                        applyViewSnapshot(snap);
+                    } else if (!m_wantedLayout.active) {
                         // Apply the snapshot TOGETHER with m_viewRevision so rows never lag behind revision.
                         applyViewSnapshot(snap);
                     } else {
@@ -172,17 +176,8 @@ void AgentDirectory::drainViewWriteQueue()
                         }
                     }
                 }
-            }
-            if (op.isLayout) {
-                bool moreLayout = false;
-                for (const ViewWriteOp &queued : m_viewWriteQueue) {
-                    if (queued.isLayout) {
-                        moreLayout = true;
-                        break;
-                    }
-                }
-                if (!moreLayout)
-                    m_wantedLayoutSeq = m_fetchSeq;
+            } else if (op.isLayout && !moreLayout) {
+                clearWantedLayout();
             }
             if (op.isLabelPatch && !op.labelAgentId.isEmpty()) {
                 bool moreForAgent = false;

@@ -120,7 +120,6 @@ void AgentDirectory::commitWantedLayout(const QList<QPair<int, QStringList>> &gr
     m_wantedLayout.active = true;
     m_wantedLayout.groups = groups;
     m_wantedLayout.ungrouped = ungrouped;
-    m_wantedLayoutSeq = 0x7fffffff;
 
     // Update effective m_groups order and counts immediately for UI responsiveness.
     QHash<int, QVariantMap> groupMap;
@@ -152,7 +151,6 @@ void AgentDirectory::clearWantedLayout()
     m_wantedLayout.active = false;
     m_wantedLayout.groups.clear();
     m_wantedLayout.ungrouped.clear();
-    m_wantedLayoutSeq = 0;
     rebuildFlatModel();
 }
 

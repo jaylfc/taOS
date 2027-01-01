@@ -82,6 +82,38 @@ static QJsonArray getJsonArray(const QString &url)
     return QJsonDocument::fromJson(raw).array();
 }
 
+static QJsonObject getJsonObject(const QString &url)
+{
+    QNetworkAccessManager nam;
+    QNetworkReply *reply = nam.get(QNetworkRequest(QUrl(url)));
+    waitFor([reply] { return reply->isFinished(); });
+    const QByteArray raw = reply->readAll();
+    reply->deleteLater();
+    return QJsonDocument::fromJson(raw).object();
+}
+
+static int countPutLayouts(const QString &fakeUrl)
+{
+    int count = 0;
+    for (const QJsonValue &v : getJsonArray(fakeUrl + u"/__fake/view_patches"_s)) {
+        const QJsonObject o = v.toObject();
+        if (o.value(u"method"_s).toString() == u"PUT"_s && o.value(u"path"_s).toString() == u"/api/agents/view/layout"_s)
+            ++count;
+    }
+    return count;
+}
+
+static QJsonObject serverAgent(const QString &fakeUrl, const QString &agentId)
+{
+    const QJsonObject snap = getJsonObject(fakeUrl + u"/__fake/view_snapshot"_s);
+    for (const QJsonValue &v : snap.value(u"agents"_s).toArray()) {
+        const QJsonObject o = v.toObject();
+        if (o.value(u"agent_id"_s).toString() == agentId)
+            return o;
+    }
+    return {};
+}
+
 static void clickItem(QQuickWindow *win, QQuickItem *item)
 {
     const QPointF pt = item->mapToScene(QPointF(item->width() / 2.0, item->height() / 2.0));
@@ -971,26 +1003,92 @@ private Q_SLOTS:
 
     void create_group_with_agent_then_move_other_keeps_agent_in_group()
     {
-        const QString rId = u"researcher-20261101-100000"_s;
         const QString aId = u"analyst-20261101-100000"_s;
-        const QString bId = u"builder-20261101-100000"_s;
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString base = m_fake->url().toString();
         startWindow(u"dark"_s, 1000, 680);
 
+        const int putsBefore = countPutLayouts(base);
         m_fake->config({{u"dir_delay_ms"_s, 400}});
         m_dir->createGroup(u"Squad"_s, u"teal"_s, QVariantList{aId});
         QVERIFY(waitFor([this] {
             return m_dir->groups().size() == 1 && m_dir->groups().first().toMap().value(u"name"_s).toString() == u"Squad"_s;
         }, 6000));
         const int squadId = m_dir->groups().first().toMap().value(u"id"_s).toInt();
-        // Right after createGroup's 200 answer (before directory refresh completes), move another agent.
-        m_dir->moveAgentUp(bId);
-        QTest::qWait(50);
+        // Right after createGroup's 200 answer (before directory refresh completes), move researcher (not at index 0!).
+        m_dir->moveAgentUp(rId);
+        QVERIFY(waitFor([&] { return countPutLayouts(base) == putsBefore + 1; }, 6000));
         m_fake->config({{u"dir_delay_ms"_s, 0}});
-        m_dir->refresh();
-        QVERIFY(waitFor([this, squadId] {
-            return m_dir->agent(u"analyst"_s).value(u"group_id"_s).toInt() == squadId
-                && m_dir->groups().first().toMap().value(u"id"_s).toInt() == squadId;
-        }, 8000));
+        const QJsonObject srvA = serverAgent(base, aId);
+        const QJsonObject srvR = serverAgent(base, rId);
+        QCOMPARE(srvA.value(u"group_id"_s).toInt(), squadId);
+        QVERIFY(srvR.value(u"position"_s).toInt() >= 0);
+    }
+
+    void move_up_then_create_group_then_move_keeps_agent_in_group_on_server()
+    {
+        const QString aId = u"analyst-20261101-100000"_s;
+        const QString bId = u"builder-20261101-100000"_s;
+        const QString base = m_fake->url().toString();
+        startWindow(u"dark"_s, 1000, 680, {{u"view_delay_ms"_s, 150}, {u"dir_delay_ms"_s, 500}});
+
+        // Queue moveAgentUp(B) + createGroup("Squad", "teal", [A]) at once.
+        m_dir->moveAgentUp(bId);
+        m_dir->createGroup(u"Squad"_s, u"teal"_s, QVariantList{aId});
+
+        // Wait until createGroup's 200 answer has bumped server revision past the initial layout PUT.
+        QVERIFY(waitFor([&] {
+            const QJsonObject snap = getJsonObject(base + u"/__fake/view_snapshot"_s);
+            return snap.value(u"groups"_s).toArray().size() == 1;
+        }, 6000));
+        const int squadId = getJsonObject(base + u"/__fake/view_snapshot"_s)
+                                .value(u"groups"_s).toArray().first().toObject().value(u"id"_s).toInt();
+        const int putsAfterCreate = countPutLayouts(base);
+        // Right after createGroup's 200 (before the delayed directory read completes), call moveAgentDown(B).
+        QTest::qWait(40);
+        m_dir->moveAgentDown(bId);
+        QVERIFY2(waitFor([&] { return countPutLayouts(base) == putsAfterCreate + 1; }, 4000),
+                 "second moveAgentDown did not send PUT /api/agents/view/layout");
+        const QJsonObject srvA = serverAgent(base, aId);
+        QVERIFY2(srvA.value(u"group_id"_s).toInt() == squadId,
+                 qPrintable(u"expected analyst in Squad (%1), got group_id=%2"_s
+                                .arg(squadId).arg(srvA.value(u"group_id"_s).toVariant().toString())));
+    }
+
+    void move_up_then_rename_with_foreign_order_then_move_uses_foreign_base()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        const QString bId = u"builder-20261101-100000"_s;
+        const QString base = m_fake->url().toString();
+        startWindow(u"dark"_s, 1000, 680, {{u"view_delay_ms"_s, 150}, {u"dir_delay_ms"_s, 500}});
+
+        // Queue moveAgentUp(bId) + renameAgent(rId) at once.
+        m_dir->moveAgentUp(bId);
+        // Wait for moveAgentUp(bId) to finish on the server, THEN inject foreign reorder before rename lands.
+        m_dir->renameAgent(rId, u"Lead Researcher"_s);
+        QTest::qWait(200);
+        m_fake->config({{u"external_reorder"_s, QJsonObject{{u"ungrouped"_s, QJsonArray{bId, rId, aId}}}}});
+
+        // Wait until rename has completed on the server (still before delayed directory read finishes).
+        QVERIFY(waitFor([&] {
+            return serverAgent(base, rId).value(u"shown_name"_s).toString() == u"Lead Researcher"_s;
+        }, 6000));
+        QTest::qWait(40);
+        const int putsBefore = countPutLayouts(base);
+        const int revBeforeMove = getJsonObject(base + u"/__fake/view_snapshot"_s).value(u"revision"_s).toInt();
+        // Now move analyst up once: must use foreign order [b, r, a] -> [b, a, r]!
+        m_dir->moveAgentUp(aId);
+        QVERIFY2(waitFor([&] {
+            return countPutLayouts(base) == putsBefore + 1
+                && getJsonObject(base + u"/__fake/view_snapshot"_s).value(u"revision"_s).toInt() > revBeforeMove;
+        }, 4000),
+                 "moveAgentUp after rename did not complete PUT /api/agents/view/layout");
+        const int posB = serverAgent(base, bId).value(u"position"_s).toInt();
+        const int posA = serverAgent(base, aId).value(u"position"_s).toInt();
+        const int posR = serverAgent(base, rId).value(u"position"_s).toInt();
+        QVERIFY2(posB < posA && posA < posR,
+                 qPrintable(u"expected b < a < r on server, got b=%1 a=%2 r=%3"_s.arg(posB).arg(posA).arg(posR)));
     }
 
     void stale_directory_read_started_before_write_dropped_whole()

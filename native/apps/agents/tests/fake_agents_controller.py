@@ -170,6 +170,10 @@ class H(fc.H):
             return self.send_json(st.get("agents_calls", []))
         if path == "/__fake/view_patches":
             return self.send_json(st.get("view_patches", []))
+        if path == "/__fake/view_snapshot":
+            return self.send_json(_view_snapshot(st))
+        if path == "/api/agents/view":
+            return self.send_json(_view_snapshot(st))
         if path == "/auth/me" and self.headers.get("Authorization", "") == "":
             return self.send_json({"user": {"id": "usr_1", "username": "alex", "is_admin": bool(st.get("admin"))}})
         if path == "/api/agents/working":
@@ -576,6 +580,8 @@ def control(self, verb, path):
         return self.send_json(fc.state.get("agents_calls", []))
     if path == "/__fake/view_patches":
         return self.send_json(fc.state.get("view_patches", []))
+    if path == "/__fake/view_snapshot":
+        return self.send_json(_view_snapshot(fc.state))
     body = self.body()
     handled = False
     with fc.lock:
