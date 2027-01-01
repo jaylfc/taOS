@@ -455,7 +455,10 @@ var document = {
   addEventListener: function(){},
   querySelector: function(sel){ if (sel === 'input[type=password]') return input; return null; }
 };
-var window = { taosOSK: null, location: { assign: function(){} } };
+// replace() as well as assign(): the PIN script navigates with replace() now
+// (tsk-ucux46), and a missing method would land in the script's catch and
+// read as "could not reach taOS" instead of a successful unlock.
+var window = { taosOSK: null, location: { assign: function(){}, replace: function(){} } };
 
 var posts = [];
 var lastStatus = 0;
