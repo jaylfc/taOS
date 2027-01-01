@@ -1082,7 +1082,8 @@ async def maintenance_status():
 _SYSTEM_UNIT = Path("/etc/systemd/system/tinyagentos.service")
 _SYSTEM_STOP_SCRIPT = Path("/usr/local/bin/taos-graceful-stop")
 _DROPIN_NAME = "10-taos-no-drain-on-restart.conf"
-_EXEC_STOP_RE = re.compile(r"(?m)^[ \t]*ExecStop=(.*)$")
+# A line that ends in a backslash goes on (systemd skips comment lines in between).
+_EXEC_STOP_RE = re.compile(r"(?m)^[ \t]*ExecStop=((?:.*\\\n(?:[ \t]*[#;].*\n)*)*.*)$")
 _STOP_SCRIPT_NAME = "taos-graceful-stop"
 
 
@@ -1257,7 +1258,8 @@ async def _refresh_stop_artifacts_for_update(
     """The update routes' entry: a bug in the refresh must be REPORTED in the
     update result and must not stop the restart that follows a merge."""
     try:
-        return await _refresh_graceful_stop_artifacts(project_dir, skip)
+        from tinyagentos.maint import handoff_blocked_refresh
+        return handoff_blocked_refresh(await _refresh_graceful_stop_artifacts(project_dir, skip))
     except Exception as exc:  # noqa: BLE001 - reported, not hidden: see the result's problems
         logger.exception("graceful-stop refresh crashed")
         return StopRefresh(problems=[f"the refresh itself failed: {type(exc).__name__}: {exc}"])
