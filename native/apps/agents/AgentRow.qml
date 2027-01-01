@@ -17,6 +17,8 @@ PersonRow {
 
     readonly property string words: {
         const first = busyLabel !== "" ? busyLabel + "..." : Tone.stateLabel(agentState)
+        if (deviceName === "")
+            return first
         const line = qsTr("%1 on %2").arg(first).arg(deviceName)
         return deviceReach === "offline" ? qsTr("%1, offline").arg(line) : line
     }

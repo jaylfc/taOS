@@ -24,6 +24,12 @@ Flow {
             out.push(row(qsTr("Permitted models"), (a.permitted_models && a.permitted_models.length) ? a.permitted_models.join(", ") : qsTr("None listed")))
             return out
         }
+        if (a.deployed === false) {
+            if (a.machine) out.push(row(qsTr("Runs on"), a.machine))
+            if (a.framework) out.push(row(qsTr("App"), a.framework))
+            if (dir.isAdmin && a.owner_id) out.push(row(qsTr("Owner"), a.owner_id))
+            return out
+        }
         out.push(row(qsTr("Runs on"), (d.isController ? d.label : (d.label || qsTr("Unknown")) + ", " + Tone.deviceKindLabel(d.kind || "")) + ", " + Tone.reachWord(d.reach || "")))
         out.push(row(qsTr("App"), a.framework || qsTr("Not set")))
         out.push(row(qsTr("Model"), a.model || qsTr("Not set")))

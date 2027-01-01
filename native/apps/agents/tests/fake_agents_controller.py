@@ -38,6 +38,13 @@ def seed():
     fc.state["outcome"] = {}
     fc.state["agent_delay_ms"] = 0
     fc.state["list_fail"] = 0
+    fc.state["directory_404"] = False
+    fc.state["directory_status"] = 0
+    fc.state["directory_incomplete"] = []
+    fc.state["directory_hidden_count"] = 0
+    fc.state["directory_other_owners_count"] = 0
+    fc.state["directory_hidden_names"] = []
+    fc.state["outside_agents"] = []
     fc.state["moods"] = {}
     fc.state["agent_rows"] = [
         agent("researcher", "Researcher", "openclaw", "qwen3-8b", vectors=1204),
@@ -79,6 +86,65 @@ class H(fc.H):
             return self.send_json(dict(agents=rows, working=sum(1 for r in rows if r["mood"] == "working")))
         if path == "/api/agents" and st.get("list_fail"):
             return self.send_json({"detail": "forbidden"}, st["list_fail"])
+        if path == "/api/agents/directory":
+            if st.get("directory_404"):
+                return self.send_json({"detail": "not found"}, 404)
+            if st.get("directory_status"):
+                return self.send_json({"detail": "directory error"}, st["directory_status"])
+            if st.get("list_fail"):
+                return self.send_json({"detail": "forbidden"}, st["list_fail"])
+            inc = list(st.get("directory_incomplete") or [])
+            if inc:
+                extra = [dict(x) for x in st.get("outside_agents", [])]
+                return self.send_json(dict(
+                    agents=extra, groups=[], labels=[], revision=0,
+                    hidden_count=0, other_owners_count=0, unresolved_count=0,
+                    incomplete=inc,
+                ))
+            hidden_names = set(st.get("directory_hidden_names") or [])
+            rows = []
+            for a in st["agent_rows"]:
+                cid = a["registry_canonical_id"]
+                rows.append(dict(
+                    id=cid,
+                    canonical_id=cid,
+                    handle="@" + a["name"],
+                    display_name=a.get("display_name") or a["name"],
+                    name=a["name"],
+                    bio="",
+                    bio_untrusted=True,
+                    role=None,
+                    title=None,
+                    projects=[],
+                    is_pa=False,
+                    status="active",
+                    framework=a.get("framework", "openclaw"),
+                    origin="taos-deployed",
+                    deployed=True,
+                    picture="",
+                    actions=["view", "message", "permissions", "start", "stop", "restart"],
+                    state=a.get("status", "running"),
+                    last_seen=None,
+                    machine=a.get("remote", ""),
+                    shown_name=a.get("shown_name") or a.get("display_name") or a["name"],
+                    colour="",
+                    labels=[],
+                    group_id=None,
+                    position=None,
+                    hidden=(a["name"] in hidden_names),
+                ))
+            for ext in st.get("outside_agents", []):
+                rows.append(dict(ext))
+            return self.send_json(dict(
+                agents=rows,
+                groups=[],
+                labels=[],
+                revision=1,
+                hidden_count=int(st.get("directory_hidden_count", 0)),
+                other_owners_count=int(st.get("directory_other_owners_count", 0)),
+                unresolved_count=0,
+                incomplete=[],
+            ))
         if path == "/api/agents":
             return self.send_json([public(a) for a in st["agent_rows"]])
         if path == "/api/agents/containers":
@@ -146,7 +212,10 @@ def control(self, verb, path):
             seed(); fc.state["identity"] = None; fc.state["this_computer"] = None; handled = True
         elif body.get("agents") == "empty":
             seed(); fc.state["agent_rows"] = []; fc.state["containers"] = {}; handled = True
-        for k in ("admin", "outcome", "agent_delay_ms", "list_fail", "trace", "moods"):
+        for k in ("admin", "outcome", "agent_delay_ms", "list_fail", "trace", "moods",
+                  "directory_404", "directory_status", "directory_incomplete",
+                  "directory_hidden_count", "directory_other_owners_count",
+                  "directory_hidden_names", "outside_agents"):
             if k in body:
                 fc.state[k] = body[k]; handled = True
         if "sitting" in body:

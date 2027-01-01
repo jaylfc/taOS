@@ -98,8 +98,10 @@ SideList {
             EmptyState {
                 Layout.fillWidth: true
                 glyph: "inbox"
-                title: qsTr("No agents of your own yet")
-                detail: qsTr("An agent is an AI worker that runs in its own container, on the controller or another machine in your cluster. Deploy one from the web app. Deploying from this window is coming.")
+                title: side.dir.hiddenCount > 0 ? qsTr("All your agents are hidden") : qsTr("No agents of your own yet")
+                detail: side.dir.hiddenCount > 0
+                    ? qsTr("Hidden agents stay out of this list until you show them in the web app.")
+                    : qsTr("An agent is an AI worker that runs in its own container, on the controller or another machine in your cluster. Deploy one from the web app. Deploying from this window is coming.")
             }
             PillButton {
                 objectName: "openWizard"

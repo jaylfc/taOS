@@ -58,3 +58,7 @@ The native Weather app (`weather`, `taos-weather`) follows the same steps as the
 ## Messages
 
 The native Messages app (`messages`, `taos-messages`) provides message actions via a dimmed long-press action sheet with message preview on phone and a compact non-dimming menu (right-click or hover buttons) on desktop. Actions cover five quick reactions (no full emoji picker yet), reply, copy, edit, pin, mark unread from here, and delete (kept in place as "Message deleted"). In-conversation search (header search button or `Ctrl+F`) queries `/api/chat/search`, jumps to matches (loading earlier pages when needed), and highlights the target message; `--message <id>` deep-links directly to a message.
+
+## Agents
+
+The native Agents app (`agents`, `taos-agents`) reads the unified agent list via `agents.directory` (`GET /api/agents/directory`), showing both deployed and outside agents, refreshing on `agents.status.changed` and `agents.view.changed` events plus polling. On older controllers returning 404 it falls back to `agents.list`; 401 and 503 errors are shown directly, and `incomplete` answers keep the last complete list. Outside agents have no lifecycle buttons.

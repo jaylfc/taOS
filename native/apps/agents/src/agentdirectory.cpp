@@ -14,11 +14,12 @@ using namespace Qt::StringLiterals;
 namespace Taos::Apps {
 
 namespace {
-const QStringList kRoles = {u"name"_s, u"display_name"_s, u"host"_s, u"color"_s, u"emoji"_s, u"framework"_s,
-                            u"model"_s, u"state"_s, u"status"_s, u"frozen"_s, u"vectors"_s, u"paused"_s,
-                            u"owner_id"_s, u"actions"_s, u"protected"_s, u"device"_s, u"remote"_s,
-                            u"container"_s, u"registry_canonical_id"_s, u"memory_mode"_s,
-                            u"framework_version_sha"_s};
+const QStringList kRoles = {u"id"_s, u"canonical_id"_s, u"name"_s, u"handle"_s, u"display_name"_s, u"shown_name"_s,
+                            u"host"_s, u"color"_s, u"colour"_s, u"emoji"_s, u"framework"_s, u"origin"_s,
+                            u"deployed"_s, u"model"_s, u"state"_s, u"status"_s, u"frozen"_s, u"vectors"_s,
+                            u"paused"_s, u"owner_id"_s, u"actions"_s, u"protected"_s, u"device"_s, u"remote"_s,
+                            u"machine"_s, u"container"_s, u"registry_canonical_id"_s, u"memory_mode"_s,
+                            u"framework_version_sha"_s, u"labels"_s, u"group_id"_s, u"position"_s, u"hidden"_s};
 const QStringList kVirtual = {u"title"_s, u"deviceName"_s, u"deviceKind"_s, u"deviceReach"_s, u"busy"_s,
                               u"actionError"_s, u"ownerLabel"_s, u"agentState"_s, u"chatModel"_s};
 const QStringList kActions = {u"start"_s, u"stop"_s, u"restart"_s, u"pause"_s, u"resume"_s};
@@ -92,6 +93,9 @@ QVariant AgentProxy::data(const QModelIndex &index, int role) const
     const QString name = src(sr, "name").toString();
     switch (role - kVirtualBase) {
     case 0: {
+        const QString s = src(sr, "shown_name").toString();
+        if (!s.isEmpty())
+            return s;
         const QString d = src(sr, "display_name").toString();
         return d.isEmpty() ? name : d;
     }
@@ -146,12 +150,17 @@ bool AgentProxy::filterAcceptsRow(int row, const QModelIndex &) const
     const QVariantMap dev = src(row, "device").toMap();
     if (!m_device.isEmpty()) {
         const bool local = dev.value(u"local"_s).toBool();
-        if (m_device == u"@local"_s ? !local : (local || dev.value(u"name"_s).toString() != m_device))
+        const bool deployed = src(row, "deployed").toBool();
+        const QString dname = dev.value(u"name"_s).toString();
+        if (m_device == u"@local"_s ? !local
+            : m_device == u"@outside"_s ? (deployed || local || !dname.isEmpty())
+            : (local || dname != m_device))
             return false;
     }
     if (m_text.isEmpty())
         return true;
-    const QStringList hay = {src(row, "name").toString(), src(row, "display_name").toString(),
+    const QStringList hay = {src(row, "name").toString(), src(row, "shown_name").toString(),
+                             src(row, "display_name").toString(), src(row, "handle").toString(),
                              src(row, "framework").toString(), src(row, "model").toString(),
                              deviceLabel(dev), src(row, "owner_id").toString()};
     for (const QString &h : hay)
@@ -172,6 +181,9 @@ bool AgentProxy::lessThan(const QModelIndex &l, const QModelIndex &r) const
             return c < 0;
     }
     auto title = [this](int row) {
+        const QString s = src(row, "shown_name").toString();
+        if (!s.isEmpty())
+            return s;
         const QString d = src(row, "display_name").toString();
         return d.isEmpty() ? src(row, "name").toString() : d;
     };
@@ -187,8 +199,8 @@ AgentDirectory::AgentDirectory(QObject *parent) : QObject(parent), m_proxy(new A
 {
     m_poll.setInterval(5000);
     connect(&m_poll, &QTimer::timeout, this, [this] {
-        if (m_running && m_query && !m_query->loading())
-            m_query->refresh();
+        if (m_running && !m_loading)
+            fetchDirectory();
     });
 }
 
@@ -211,10 +223,8 @@ void AgentDirectory::setSession(Taos::Session *s)
     if (s)
         connect(s, &Taos::Session::userChanged, this, [this] {
             // Admins also get the owner of every agent.
-            if (m_query) {
-                m_query->setArgs({{u"with_owners"_s, isAdmin()}});
-                m_query->refresh();
-            }
+            if (m_running)
+                fetchDirectory();
             Q_EMIT stateChanged();
         });
     Q_EMIT sessionChanged();
@@ -227,25 +237,71 @@ bool AgentDirectory::isAdmin() const
 
 void AgentDirectory::ensureQuery()
 {
-    if (m_query)
+    if (m_model)
         return;
     Taos::Client *c = client();
     if (!c)
         return;
-    m_query = new Taos::LiveQuery(c, u"agents.list"_s, {{u"with_owners"_s, isAdmin()}},
-                                  {u"agents.status.changed"_s}, kRoles, this, u"name"_s);
+    m_model = new Taos::JsonListModel(kRoles, u"id"_s, this);
     m_machines = Taos::Machines::of(c);
     m_proxy->setMachines(m_machines);
     connect(m_machines, &Taos::Machines::changed, this, &AgentDirectory::machinesChanged);
     m_machines->refresh();
-    m_proxy->setSourceModelChecked(m_query->model());
-    connect(m_query, &Taos::LiveQuery::loaded, this, &AgentDirectory::onLoaded);
-    connect(m_query, &Taos::LiveQuery::failed, this, &AgentDirectory::onFailed);
-    connect(m_query, &Taos::LiveQuery::loadingChanged, this, &AgentDirectory::stateChanged);
-    connect(m_query, &Taos::LiveQuery::liveChanged, this, &AgentDirectory::stateChanged);
+    m_proxy->setSourceModelChecked(m_model);
+    m_stream = c->sharedOsEvents();
+    if (m_stream) {
+        m_live = m_stream->state() == Taos::EventStream::Live;
+        connect(m_stream, &Taos::EventStream::stateChanged, this, [this](Taos::EventStream::State st) {
+            const bool on = (st == Taos::EventStream::Live);
+            if (m_live == on)
+                return;
+            m_live = on;
+            Q_EMIT stateChanged();
+        });
+        connect(m_stream, &Taos::EventStream::connected, this, [this] {
+            if (m_running)
+                fetchDirectory();
+        });
+        connect(m_stream, &Taos::EventStream::eventReceived, this,
+                [this](const QString &, const QString &, const QJsonValue &data) {
+            const QString kind = data.toObject().value(u"kind"_s).toString();
+            if (m_running && (kind == u"agents.status.changed"_s || kind == u"agents.view.changed"_s))
+                fetchDirectory();
+        });
+        if (m_running)
+            m_stream->start();
+    }
     connect(m_proxy, &QAbstractItemModel::rowsInserted, this, &AgentDirectory::viewChanged);
     connect(m_proxy, &QAbstractItemModel::rowsRemoved, this, &AgentDirectory::viewChanged);
     connect(m_proxy, &QAbstractItemModel::modelReset, this, &AgentDirectory::viewChanged);
+}
+
+void AgentDirectory::fetchDirectory()
+{
+    Taos::Client *c = client();
+    if (!c)
+        return;
+    ensureQuery();
+    if (m_loading) {
+        m_pending = true;
+        return;
+    }
+    m_loading = true;
+    Q_EMIT stateChanged();
+    c->call(u"agents.directory"_s, {{u"with_owners"_s, isAdmin()}})
+        ->then(this, [this](const Taos::Result &r) {
+            m_loading = false;
+            if (r.ok())
+                onLoaded(r.value.toObject());
+            else
+                onFailed(r.error);
+            if (m_pending && m_running) {
+                m_pending = false;
+                fetchDirectory();
+            } else {
+                m_pending = false;
+            }
+        });
 }
 
 void AgentDirectory::setRunning(bool on)
@@ -255,14 +311,12 @@ void AgentDirectory::setRunning(bool on)
     m_running = on;
     if (on) {
         ensureQuery();
-        if (m_query)
-            m_query->start();
+        fetchDirectory();
         loadTaosAgent();
         m_poll.start();
     } else {
         m_poll.stop();
-        if (m_query)
-            m_query->stop();
+        m_pending = false;
     }
     Q_EMIT runningChanged();
 }
@@ -271,18 +325,104 @@ void AgentDirectory::refresh()
 {
     if (m_machines)
         m_machines->refresh();
-    if (m_query)
-        m_query->refresh();
+    fetchDirectory();
     loadTaosAgent();
 }
 
-void AgentDirectory::onLoaded()
+void AgentDirectory::onLoaded(const QJsonObject &obj)
 {
     if (m_machines)
         m_machines->refresh(); // a rename shows with the next list
+    const QJsonArray incomplete = obj.value(u"incomplete"_s).toArray();
+    QStringList missing;
+    for (const QJsonValue &v : incomplete) {
+        const QString part = v.toString();
+        if (!part.isEmpty() && part != u"view"_s)
+            missing << part;
+    }
+    if (!missing.isEmpty() && m_hasCompleteList) {
+        // Keep the last complete list when one store cannot be read.
+        m_errorKind = u"incomplete"_s;
+        m_errorText = tr("Agent list is incomplete (missing: %1). Showing the last complete list.").arg(missing.join(u", "_s));
+        Q_EMIT stateChanged();
+        return;
+    }
+    m_hiddenCount = obj.value(u"hidden_count"_s).toInt();
+    m_otherOwnersCount = obj.value(u"other_owners_count"_s).toInt();
+    const QJsonArray raw = obj.value(u"agents"_s).toArray();
+    // Pass 1: reserve "taos-agent" and every deployed agent's name (even hidden) so outside handles cannot collide.
+    QSet<QString> usedNames = {u"taos-agent"_s};
+    for (const QJsonValue &v : raw) {
+        const QJsonObject row = v.toObject();
+        if (row.value(u"deployed"_s).toBool(true)) {
+            const QString dn = row.value(u"name"_s).toString();
+            if (!dn.isEmpty())
+                usedNames.insert(dn);
+        }
+    }
+    QJsonArray normalized;
+    for (const QJsonValue &v : raw) {
+        QJsonObject row = v.toObject();
+        const bool deployed = row.value(u"deployed"_s).toBool(true);
+        row.insert(u"deployed"_s, deployed);
+        const QString id = row.value(u"id"_s).toString();
+        QString name = row.value(u"name"_s).toString();
+        if (!deployed) {
+            QString candidate = name;
+            if (candidate.isEmpty()) {
+                const QString h = row.value(u"handle"_s).toString();
+                candidate = h.startsWith(u'@') ? h.mid(1) : h;
+            }
+            if (candidate.isEmpty() || usedNames.contains(candidate))
+                name = !id.isEmpty() ? id : candidate;
+            else
+                name = candidate;
+            usedNames.insert(name);
+            row.insert(u"name"_s, name);
+            row.insert(u"actions"_s, QJsonArray{});
+        } else {
+            if (name.isEmpty()) {
+                name = id;
+                row.insert(u"name"_s, name);
+            }
+            // Keep only real lifecycle verbs; suspended/revoked allow stop only.
+            static const QSet<QString> kLife = {u"start"_s, u"stop"_s, u"restart"_s, u"pause"_s, u"resume"_s};
+            const QString dstatus = row.value(u"status"_s).toString();
+            const bool stopOnly = (dstatus == u"suspended"_s || dstatus == u"revoked"_s);
+            QJsonArray kept;
+            for (const QJsonValue &av : row.value(u"actions"_s).toArray()) {
+                const QString a = av.toString();
+                if (!kLife.contains(a))
+                    continue;
+                if (stopOnly && a != u"stop"_s)
+                    continue;
+                kept.append(a);
+            }
+            row.insert(u"actions"_s, kept);
+        }
+        if (row.value(u"hidden"_s).toBool(false))
+            continue;
+        if (id.isEmpty())
+            row.insert(u"id"_s, name);
+        const QString shown = row.value(u"shown_name"_s).toString();
+        const QString disp = row.value(u"display_name"_s).toString();
+        if (shown.isEmpty())
+            row.insert(u"shown_name"_s, disp.isEmpty() ? name : disp);
+        if (disp.isEmpty())
+            row.insert(u"display_name"_s, row.value(u"shown_name"_s).toString());
+        normalized.append(row);
+    }
+    if (m_model)
+        m_model->setRows(normalized);
     m_loaded = true;
-    m_errorText.clear();
-    m_errorKind.clear();
+    if (!missing.isEmpty()) {
+        m_errorKind = u"incomplete"_s;
+        m_errorText = tr("Some agents could not be loaded (missing: %1).").arg(missing.join(u", "_s));
+    } else {
+        m_hasCompleteList = true;
+        m_errorText.clear();
+        m_errorKind.clear();
+    }
     ++m_revision;
     Q_EMIT stateChanged();
     Q_EMIT viewChanged();
@@ -296,6 +436,7 @@ void AgentDirectory::onFailed(const Taos::Error &e)
     case Taos::Error::Forbidden: m_errorKind = u"forbidden"_s; break;
     case Taos::Error::Unauthenticated: m_errorKind = u"unauthenticated"_s; break;
     case Taos::Error::Network: m_errorKind = u"network"_s; break;
+    case Taos::Error::Server: m_errorKind = u"server"_s; break;
     default: m_errorKind = u"other"_s; break;
     }
     Q_EMIT stateChanged();
@@ -318,7 +459,7 @@ void AgentDirectory::loadTaosAgent()
     });
 }
 
-int AgentDirectory::totalCount() const { return m_query ? m_query->model()->rowCount() : 0; }
+int AgentDirectory::totalCount() const { return m_model ? m_model->rowCount() : 0; }
 
 void AgentDirectory::setFilterText(const QString &t)
 {
@@ -357,18 +498,21 @@ QVariantList AgentDirectory::devices() const
 {
     // [{value, label, kind, reach, count}], this computer, the controller, then by name.
     QMap<QString, QVariantMap> by;
-    if (m_query) {
-        auto *m = m_query->model();
-        for (int i = 0; i < m->rowCount(); ++i) {
-            const QVariantMap d = QJsonObject(m->row(i).value(u"device"_s).toObject()).toVariantMap();
+    if (m_model) {
+        for (int i = 0; i < m_model->rowCount(); ++i) {
+            const QJsonObject row = m_model->row(i);
+            const QVariantMap d = QJsonObject(row.value(u"device"_s).toObject()).toVariantMap();
+            const bool deployed = row.value(u"deployed"_s).toBool(true);
             const bool local = d.value(u"local"_s).toBool();
-            const QString key = local ? u"@local"_s : d.value(u"name"_s).toString();
+            const QString dname = d.value(u"name"_s).toString();
+            const bool isOutside = !deployed && !local && dname.isEmpty();
+            const QString key = isOutside ? u"@outside"_s : (local ? u"@local"_s : dname);
             QVariantMap e = by.value(key);
             e.insert(u"value"_s, key);
-            e.insert(u"label"_s, m_proxy->deviceLabel(d));
-            e.insert(u"rank"_s, m_proxy->deviceRank(d));
-            e.insert(u"kind"_s, d.value(u"kind"_s));
-            e.insert(u"reach"_s, d.value(u"reach"_s));
+            e.insert(u"label"_s, isOutside ? tr("Outside taOS") : m_proxy->deviceLabel(d));
+            e.insert(u"rank"_s, isOutside ? 2 : m_proxy->deviceRank(d));
+            e.insert(u"kind"_s, isOutside ? QVariant(u"outside"_s) : d.value(u"kind"_s));
+            e.insert(u"reach"_s, isOutside ? QVariant(QString()) : d.value(u"reach"_s));
             e.insert(u"count"_s, e.value(u"count"_s).toInt() + 1);
             by.insert(key, e);
         }
@@ -384,11 +528,10 @@ QVariantList AgentDirectory::devices() const
 QVariantMap AgentDirectory::stateCounts() const
 {
     QVariantMap out;
-    if (!m_query)
+    if (!m_model)
         return out;
-    auto *m = m_query->model();
-    for (int i = 0; i < m->rowCount(); ++i) {
-        const QString s = m->row(i).value(u"state"_s).toString();
+    for (int i = 0; i < m_model->rowCount(); ++i) {
+        const QString s = m_model->row(i).value(u"state"_s).toString();
         out.insert(s, out.value(s).toInt() + 1);
     }
     return out;
@@ -396,12 +539,11 @@ QVariantMap AgentDirectory::stateCounts() const
 
 QVariantMap AgentDirectory::agent(const QString &name) const
 {
-    if (!m_query)
+    if (!m_model)
         return {};
-    auto *m = m_query->model();
-    for (int i = 0; i < m->rowCount(); ++i)
-        if (m->row(i).value(u"name"_s).toString() == name) {
-            QVariantMap row = m->row(i).toVariantMap();
+    for (int i = 0; i < m_model->rowCount(); ++i)
+        if (m_model->row(i).value(u"name"_s).toString() == name) {
+            QVariantMap row = m_model->row(i).toVariantMap();
             QVariantMap d = row.value(u"device"_s).toMap();
             if (m_machines) {
                 d.insert(u"label"_s, m_machines->label(d));
@@ -550,7 +692,9 @@ void AgentDirectory::loadActivity(const QString &name)
                 return; // another agent was opened meanwhile
             m_activity.clear();
             if (!r.ok()) {
-                m_activityState = r.error.kind() == Taos::Error::Forbidden ? u"forbidden"_s : u"error"_s;
+                m_activityState = r.error.kind() == Taos::Error::Forbidden ? u"forbidden"_s
+                                : r.error.kind() == Taos::Error::NotFound ? u"empty"_s
+                                : u"error"_s;
             } else {
                 const QJsonArray ev = r.value.toObject().value(u"events"_s).toArray();
                 for (const QJsonValue &v : ev) {

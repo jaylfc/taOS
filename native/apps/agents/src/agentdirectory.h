@@ -13,7 +13,8 @@
 #include <QVariantMap>
 
 #include "taosqt/client.h"
-#include "taosqt/livequery.h"
+#include "taosqt/eventstream.h"
+#include "taosqt/jsonmodel.h"
 #include "taosqt/machines.h"
 #include "taosqt/session.h"
 
@@ -69,6 +70,8 @@ class AgentDirectory : public QObject
     Q_PROPERTY(QString errorKind READ errorKind NOTIFY stateChanged)
     Q_PROPERTY(int totalCount READ totalCount NOTIFY stateChanged)
     Q_PROPERTY(int shownCount READ shownCount NOTIFY viewChanged)
+    Q_PROPERTY(int hiddenCount READ hiddenCount NOTIFY stateChanged)
+    Q_PROPERTY(int otherOwnersCount READ otherOwnersCount NOTIFY stateChanged)
     Q_PROPERTY(bool isAdmin READ isAdmin NOTIFY stateChanged)
     Q_PROPERTY(QString filterText READ filterText WRITE setFilterText NOTIFY viewChanged)
     Q_PROPERTY(QString stateFilter READ stateFilter WRITE setStateFilter NOTIFY viewChanged)
@@ -96,12 +99,14 @@ public:
     void setRunning(bool on);
     QAbstractItemModel *model() const { return m_proxy; }
     bool loaded() const { return m_loaded; }
-    bool loading() const { return m_query && m_query->loading(); }
-    bool live() const { return m_query && m_query->live(); }
+    bool loading() const { return m_loading; }
+    bool live() const { return m_live; }
     QString errorText() const { return m_errorText; }
     QString errorKind() const { return m_errorKind; }
     int totalCount() const;
     int shownCount() const { return m_proxy->rowCount(); }
+    int hiddenCount() const { return m_hiddenCount; }
+    int otherOwnersCount() const { return m_otherOwnersCount; }
     bool isAdmin() const;
     QString filterText() const { return m_text; }
     void setFilterText(const QString &t);
@@ -154,25 +159,27 @@ Q_SIGNALS:
 private:
     Taos::Client *client() const;
     void ensureQuery();
+    void fetchDirectory();
     void machinesChanged();
     void onFailed(const Taos::Error &e);
-    void onLoaded();
+    void onLoaded(const QJsonObject &obj);
     void loadTaosAgent();
     QString refusalText(const Taos::Error &e, const QString &action) const;
 
     QPointer<Taos::Client> m_client;
     QPointer<Taos::Session> m_session;
     QPointer<Taos::Machines> m_machines;
-    Taos::LiveQuery *m_query = nullptr;
+    QPointer<Taos::EventStream> m_stream;
+    Taos::JsonListModel *m_model = nullptr;
     AgentProxy *m_proxy;
     QTimer m_poll;
-    bool m_running = false, m_loaded = false, m_group = false;
+    bool m_running = false, m_loaded = false, m_hasCompleteList = false, m_loading = false, m_pending = false, m_live = false, m_group = false;
     QString m_errorText, m_errorKind, m_text, m_state, m_device;
     QHash<QString, QString> m_busy, m_errors;
     QVariantMap m_taos;
     QVariantList m_activity;
     QString m_activityState, m_activityFor;
-    int m_revision = 0;
+    int m_revision = 0, m_hiddenCount = 0, m_otherOwnersCount = 0;
 };
 
 void registerAgentsQmlTypes();

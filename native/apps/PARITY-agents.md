@@ -28,7 +28,8 @@ line and never computes one.
 
 | Web feature | Route (origin/dev) | Who | Status | Notes |
 |---|---|---|---|---|
-| Agent list, name, framework, model, host, vectors | `GET /api/agents` `A:261` | any session; rows filtered: admin and local token see all, a member sees only agents the registry attributes to them (`_visible_to_caller` `A:213`) | first cut | row fields `name display_name host color emoji status vectors framework model paused ...`; `llm_key` is stripped (`A:187`) |
+| Agent list, name, framework, model, host, vectors | `GET /api/agents/directory` (with 404 fallback to `GET /api/agents` `A:261`) | any session; rows filtered by owner | first cut (PR a) | reads deployed and outside agents via `agents.directory` (`taos-client`), falling back to `agents.list` only on 404 (401 and 503 surface directly); shows `shown_name` when set; outside agents (`deployed == false`) show no lifecycle buttons; `incomplete` keeps the last complete list; `hiddenCount` and `otherOwnersCount` exposed on `AgentDirectory` |
+| Live updates | `/api/os/events` (`agents.status.changed`, `agents.view.changed`) + 5s poll | | first cut (PR a) | refetches on either event, stream reconnect, window activation, and poll |
 | Live status overlay (Running, Frozen, Stopped, Error) | `GET /api/agents/containers` `A:281` | same filter as the list | first cut | web `applyLiveState` (`AgentsApp.tsx:47-62`): Frozen reads as running+paused; a failure of this call must not fail the list (`AgentsApp.tsx:34-44`); the store does the same |
 | Paused chip (flag or Frozen), stopped beats a stale paused flag | n/a (derived) | | first cut | `AgentRow.tsx:228-232`; status always has a text label |
 | Status text: Running, Stopped, Error, Deploying, Paused | n/a (derived) | | first cut | `AgentRow.tsx:19-40` |
