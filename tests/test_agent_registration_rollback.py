@@ -335,8 +335,10 @@ def _plain_request(registry, auth=None, user_id="owner-1"):
 @pytest.mark.asyncio
 async def test_failed_save_with_unreadable_config_keeps_the_identity(registry, tmp_path):
     """The file was replaced, then neither the save nor the look back succeeds:
-    the entry on disk still names the id, so its registry row must stay."""
+    the entry on disk still names the id, so its registry row must stay.
+    The temporary upload goes all the same."""
     config = _make_real_config(tmp_path)
+    cleaned = []
 
     async def _save_then_raise(cfg, path):
         await save_config_locked(cfg, path)
@@ -346,9 +348,10 @@ async def test_failed_save_with_unreadable_config_keeps_the_identity(registry, t
         with pytest.raises(OSError, match="post-replace sync failed"):
             await agent_registration.persist_registered_agent(
                 _plain_request(registry), config, {"name": "kept", "host": "h1"}, "Kept",
-                save_fn=_save_then_raise,
+                save_fn=_save_then_raise, cleanup_fn=lambda: cleaned.append(True),
             )
 
+    assert cleaned == [True]
     on_disk = load_config(config.config_path).agents
     assert [a["name"] for a in on_disk] == ["kept"]
     assert [a["name"] for a in config.agents] == ["kept"]

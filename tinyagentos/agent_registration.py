@@ -124,6 +124,8 @@ async def persist_registered_agent(
             if on_disk is False and agent in config.agents:
                 config.agents.remove(agent)
         if on_disk is None:
+            if cleanup_fn is not None:
+                cleanup_fn()  # the upload only; the identity stays
             raise
         if on_disk:
             logger.warning(
