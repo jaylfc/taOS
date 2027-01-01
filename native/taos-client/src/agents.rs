@@ -398,7 +398,7 @@ impl Agents {
         Ok(agents)
     }
 
-    /// `GET /api/agents/directory`, enriched with live container/worker state
+    /// `GET /api/agents/directory`, enriched in parallel with `list(with_owners)`
     /// for deployed agents. On HTTP 404 (older controller), falls back to
     /// `list(with_owners)` wrapped in the same directory JSON shape with
     /// `"fallback": true`. 401 and 503 are returned directly without fallback.
@@ -415,14 +415,37 @@ impl Agents {
         if include_archived {
             req = req.query("include", "archived");
         }
-        let (dir_res, live, owners, workers) = tokio::join!(
+        let (dir_res, list_res) = tokio::join!(
             self.client.json::<serde_json::Value>(req),
-            self.containers_best_effort(),
-            self.owners_best_effort(with_owners),
-            self.workers_best_effort()
+            self.list(with_owners)
         );
+        const LIFECYCLE: &[&str] = &["start", "stop", "restart", "pause", "resume"];
+        let filter_actions = |val: &serde_json::Value, deployed: bool, dir_status: &str| -> serde_json::Value {
+            if !deployed {
+                return serde_json::json!([]);
+            }
+            let stop_only = matches!(dir_status, "suspended" | "revoked");
+            let arr = val.as_array().cloned().unwrap_or_default();
+            let kept: Vec<serde_json::Value> = arr
+                .into_iter()
+                .filter_map(|v| {
+                    let s = v.as_str()?;
+                    if !LIFECYCLE.contains(&s) {
+                        return None;
+                    }
+                    if stop_only && s != "stop" {
+                        return None;
+                    }
+                    Some(serde_json::Value::String(s.to_string()))
+                })
+                .collect();
+            serde_json::Value::Array(kept)
+        };
         match dir_res {
             Ok(mut val) => {
+                let by_name: HashMap<String, Agent> = list_res
+                    .map(|rows| rows.into_iter().map(|a| (a.name.clone(), a)).collect())
+                    .unwrap_or_default();
                 if let Some(arr) = val
                     .get_mut("agents")
                     .and_then(serde_json::Value::as_array_mut)
@@ -435,78 +458,63 @@ impl Agents {
                             .get("deployed")
                             .and_then(serde_json::Value::as_bool)
                             .unwrap_or(false);
+                        let dir_status = obj
+                            .get("status")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
                         let name = obj
                             .get("name")
                             .and_then(serde_json::Value::as_str)
                             .unwrap_or("")
                             .to_string();
-                        if deployed && !name.is_empty() {
-                            if let Some(c) = live.get(&name) {
-                                let stored_status: StoredStatus = obj
-                                    .get("state")
-                                    .cloned()
-                                    .and_then(|v| serde_json::from_value(v).ok())
-                                    .unwrap_or_default();
-                                let paused = obj
-                                    .get("paused")
-                                    .and_then(serde_json::Value::as_bool)
-                                    .unwrap_or(false);
-                                let mut tmp = Agent {
-                                    name: name.clone(),
-                                    status: stored_status,
-                                    paused,
-                                    protected: obj
-                                        .get("protected")
-                                        .and_then(serde_json::Value::as_bool)
-                                        .unwrap_or(false),
-                                    ..Agent::default()
-                                };
-                                tmp.apply_live(Some(c));
-                                obj.insert(
-                                    "state".into(),
-                                    serde_json::to_value(&tmp.state).unwrap_or_default(),
-                                );
-                                obj.insert("frozen".into(), serde_json::Value::Bool(tmp.frozen));
-                                obj.insert(
-                                    "actions".into(),
-                                    serde_json::to_value(&tmp.actions).unwrap_or_default(),
-                                );
-                                obj.insert(
-                                    "container".into(),
-                                    serde_json::to_value(&tmp.container).unwrap_or_default(),
-                                );
-                            }
-                            let remote = obj
-                                .get("machine")
-                                .and_then(serde_json::Value::as_str)
-                                .unwrap_or("");
-                            let ids: Identity = serde_json::from_value(serde_json::Value::Object(obj.clone()))
-                                .unwrap_or_default();
-                            let dev = device_of(remote, &ids, &workers);
-                            obj.insert(
-                                "device".into(),
-                                serde_json::to_value(&dev).unwrap_or_default(),
-                            );
+                        if !deployed {
+                            obj.insert("actions".into(), serde_json::json!([]));
+                            continue;
                         }
-                        if with_owners && !obj.contains_key("owner_id") {
-                            let cid = obj
-                                .get("canonical_id")
-                                .or_else(|| obj.get("id"))
-                                .and_then(serde_json::Value::as_str)
-                                .unwrap_or("");
-                            if let Some(owner) = owners.get(cid) {
-                                obj.insert(
-                                    "owner_id".into(),
-                                    serde_json::Value::String(owner.clone()),
-                                );
+                        if let Some(agent) = by_name.get(&name) {
+                            let merged = serde_json::to_value(agent).unwrap_or_default();
+                            if let Some(mobj) = merged.as_object() {
+                                for k in [
+                                    "model",
+                                    "vectors",
+                                    "host",
+                                    "emoji",
+                                    "color",
+                                    "paused",
+                                    "protected",
+                                    "memory_mode",
+                                    "framework_version_sha",
+                                    "registry_canonical_id",
+                                    "owner_id",
+                                    "remote",
+                                    "ids",
+                                    "state",
+                                    "actions",
+                                    "container",
+                                    "frozen",
+                                    "device",
+                                ] {
+                                    if let Some(v) = mobj.get(k) {
+                                        obj.insert(k.to_string(), v.clone());
+                                    }
+                                }
                             }
+                            let filtered = filter_actions(
+                                obj.get("actions").unwrap_or(&serde_json::Value::Null),
+                                true,
+                                &dir_status,
+                            );
+                            obj.insert("actions".into(), filtered);
+                        } else {
+                            obj.insert("actions".into(), serde_json::json!([]));
                         }
                     }
                 }
                 Ok(val)
             }
             Err(crate::Error::NotFound { .. }) => {
-                let agents = self.list(with_owners).await?;
+                let agents = list_res?;
                 let wrapped: Vec<serde_json::Value> = agents
                     .into_iter()
                     .map(|a| {
@@ -527,12 +535,12 @@ impl Agents {
                                 .or_insert_with(|| serde_json::Value::String(String::new()));
                             obj.entry("labels".to_string())
                                 .or_insert_with(|| serde_json::json!([]));
-                            if !obj.contains_key("actions") {
-                                obj.insert(
-                                    "actions".into(),
-                                    serde_json::json!(["start", "stop", "restart"]),
-                                );
-                            }
+                            let filtered = filter_actions(
+                                obj.get("actions").unwrap_or(&serde_json::Value::Null),
+                                true,
+                                "",
+                            );
+                            obj.insert("actions".into(), filtered);
                         }
                         v
                     })

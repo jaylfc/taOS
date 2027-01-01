@@ -101,20 +101,31 @@ class H(fc.H):
                 ))
             rows = []
             for a in st["agent_rows"]:
-                pub = public(a)
-                cid = pub["registry_canonical_id"]
+                cid = a["registry_canonical_id"]
                 rows.append(dict(
-                    pub,
                     id=cid,
                     canonical_id=cid,
                     handle="@" + a["name"],
-                    shown_name=a.get("shown_name") or a.get("display_name") or a["name"],
+                    display_name=a.get("display_name") or a["name"],
+                    name=a["name"],
+                    bio="",
+                    bio_untrusted=True,
+                    role=None,
+                    title=None,
+                    projects=[],
+                    is_pa=False,
+                    status="active",
+                    framework=a.get("framework", "openclaw"),
+                    origin="taos-deployed",
                     deployed=True,
+                    picture="",
+                    actions=["view", "message", "permissions", "start", "stop", "restart"],
                     state=a.get("status", "running"),
+                    last_seen=None,
                     machine=a.get("remote", ""),
-                    actions=["start", "stop", "restart"],
-                    labels=[],
+                    shown_name=a.get("shown_name") or a.get("display_name") or a["name"],
                     colour="",
+                    labels=[],
                     group_id=None,
                     position=None,
                     hidden=False,

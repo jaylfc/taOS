@@ -50,24 +50,34 @@ class TstAgentsDirectory : public QObject
     QQuickWindow *m_win = nullptr;
     QQmlPropertyMap m_lightStyle;
 
-    QJsonObject outsideAgent(const QString &shownName = u"Helper"_s) const
+    QJsonObject outsideAgent(const QString &shownName = u"Helper"_s,
+                             const QString &handle = u"@helper"_s,
+                             const QString &id = u"ext-helper-01"_s) const
     {
         return QJsonObject{
-            {u"id"_s, u"ext-helper-01"_s},
-            {u"canonical_id"_s, u"ext-helper-01"_s},
-            {u"name"_s, u""_s},
-            {u"handle"_s, u"@helper"_s},
+            {u"id"_s, id},
+            {u"canonical_id"_s, id},
+            {u"handle"_s, handle},
             {u"display_name"_s, u"Helper"_s},
-            {u"shown_name"_s, shownName},
+            {u"name"_s, u""_s},
+            {u"bio"_s, u""_s},
+            {u"bio_untrusted"_s, true},
+            {u"role"_s, QJsonValue::Null},
+            {u"title"_s, QJsonValue::Null},
+            {u"projects"_s, QJsonArray{}},
+            {u"is_pa"_s, false},
+            {u"status"_s, u"active"_s},
             {u"framework"_s, u"claude-code"_s},
             {u"origin"_s, u"external-selfjoin"_s},
             {u"deployed"_s, false},
-            {u"status"_s, u"active"_s},
-            {u"state"_s, u"idle"_s},
-            {u"actions"_s, QJsonArray{}},
             {u"picture"_s, u""_s},
-            {u"labels"_s, QJsonArray{}},
+            {u"actions"_s, QJsonArray{u"view"_s, u"message"_s, u"permissions"_s}},
+            {u"state"_s, u"idle"_s},
+            {u"last_seen"_s, QJsonValue::Null},
+            {u"machine"_s, u""_s},
+            {u"shown_name"_s, shownName},
             {u"colour"_s, u""_s},
+            {u"labels"_s, QJsonArray{}},
             {u"group_id"_s, QJsonValue::Null},
             {u"position"_s, QJsonValue::Null},
             {u"hidden"_s, false},
@@ -168,6 +178,17 @@ private Q_SLOTS:
         QCOMPARE(ext.value(u"deployed"_s).toBool(), false);
         QVERIFY(ext.value(u"actions"_s).toList().isEmpty());
 
+        // Outside agents get their own "@outside" device filter entry.
+        bool foundOutside = false;
+        for (const QVariant &dv : m_dir->devices()) {
+            const QVariantMap dm = dv.toMap();
+            if (dm.value(u"value"_s).toString() == u"@outside"_s) {
+                foundOutside = true;
+                QCOMPARE(dm.value(u"label"_s).toString(), u"Outside taOS"_s);
+            }
+        }
+        QVERIFY(foundOutside);
+
         QQuickItem *extRow = nullptr;
         QVERIFY(waitFor([&] {
             extRow = findItem(m_win->contentItem(), [](QQuickItem *i) {
@@ -184,6 +205,13 @@ private Q_SLOTS:
         QVERIFY(findByName(m_win->contentItem(), u"action_start"_s) == nullptr);
         QVERIFY(findByName(m_win->contentItem(), u"action_stop"_s) == nullptr);
         QVERIFY(findByName(m_win->contentItem(), u"action_restart"_s) == nullptr);
+        auto *facts = findByName(m_win->contentItem(), u"facts"_s);
+        QVERIFY(facts != nullptr);
+        for (const QVariant &iv : facts->property("items").toList()) {
+            const QString lbl = iv.toMap().value(u"label"_s).toString();
+            QVERIFY2(lbl != u"Container"_s && lbl != u"Model"_s && lbl != u"Memory entries"_s && lbl != u"Address"_s,
+                     qPrintable(lbl));
+        }
     }
 
     void directory_404_falls_back_to_agents_list()
@@ -231,6 +259,27 @@ private Q_SLOTS:
         }));
     }
 
+    void handle_collision_uses_canonical_id()
+    {
+        startEngine({{u"outside_agents"_s, QJsonArray{outsideAgent(u"Outside Researcher"_s, u"@researcher"_s, u"ext-res-99"_s)}}});
+        QVERIFY(waitFor([this] { return m_dir->loaded() && m_dir->totalCount() == 6; }));
+        QVERIFY(m_dir->agent(u"researcher"_s).value(u"deployed"_s).toBool());
+        const QVariantMap ext = m_dir->agent(u"ext-res-99"_s);
+        QVERIFY(!ext.isEmpty());
+        QVERIFY(!ext.value(u"deployed"_s).toBool());
+    }
+
+    void incomplete_view_only_and_first_load()
+    {
+        // ["view"] only -> no incomplete error.
+        startEngine();
+        QVERIFY(waitFor([this] { return m_dir->loaded() && m_dir->totalCount() == 6; }));
+        // First load with missing registry shows rows with plain message (NOT "last complete list").
+        startEngine({{u"directory_incomplete"_s, QJsonArray{u"registry"_s}}});
+        QVERIFY(waitFor([this] { return m_dir->errorKind() == u"incomplete"_s; }));
+        QVERIFY(!m_dir->errorText().contains(u"last complete list"_s));
+    }
+
     void capture_5a_shots()
     {
         const QString outDir = qEnvironmentVariable("AGENTS_5A_SHOTS_DIR");
@@ -238,8 +287,20 @@ private Q_SLOTS:
             QSKIP("AGENTS_5A_SHOTS_DIR not set");
         QDir().mkpath(outDir);
         const QString variant = qEnvironmentVariable("TAOS_THEME_VARIANT", u"dark"_s);
+
         startWindow(variant, 1000, 680);
         QVERIFY(waitFor([this] { return m_dir->loaded() && m_dir->totalCount() == 6; }));
+        QQuickItem *depRow = nullptr;
+        QVERIFY(waitFor([&] {
+            depRow = findItem(m_win->contentItem(), [](QQuickItem *i) {
+                return i->property("agentName").toString() == u"researcher"_s && i->isVisible();
+            });
+            return depRow != nullptr;
+        }));
+        QMetaObject::invokeMethod(depRow, "clicked");
+        QTest::qWait(250);
+        QVERIFY(m_win->grabWindow().save(outDir + u"/desktop-deployed-%1.png"_s.arg(variant)));
+
         QQuickItem *extRow = nullptr;
         QVERIFY(waitFor([&] {
             extRow = findItem(m_win->contentItem(), [](QQuickItem *i) {

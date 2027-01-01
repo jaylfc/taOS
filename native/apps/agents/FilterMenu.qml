@@ -105,11 +105,14 @@ C.Popup {
                 onClicked: root.pick(() => root.dir.stateFilter = "")
             }
             Repeater {
-                model: ["running", "paused", "stopped", "error"]
+                model: ["running", "online", "idle", "offline", "paused", "stopped", "error"]
                 delegate: MenuChoice {
                     required property string modelData
                     objectName: "state_" + modelData
                     width: column.width
+                    visible: (["running", "paused", "stopped", "error"].indexOf(modelData) >= 0)
+                             || (root.dir.stateCounts[modelData] || 0) > 0
+                             || root.dir.stateFilter === modelData
                     label: Tone.stateLabel(modelData)
                     countText: String(root.dir.stateCounts[modelData] || 0)
                     on: root.dir.stateFilter === modelData

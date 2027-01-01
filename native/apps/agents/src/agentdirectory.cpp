@@ -150,7 +150,11 @@ bool AgentProxy::filterAcceptsRow(int row, const QModelIndex &) const
     const QVariantMap dev = src(row, "device").toMap();
     if (!m_device.isEmpty()) {
         const bool local = dev.value(u"local"_s).toBool();
-        if (m_device == u"@local"_s ? !local : (local || dev.value(u"name"_s).toString() != m_device))
+        const bool deployed = src(row, "deployed").toBool();
+        const QString dname = dev.value(u"name"_s).toString();
+        if (m_device == u"@local"_s ? !local
+            : m_device == u"@outside"_s ? (deployed || local || !dname.isEmpty())
+            : (local || dname != m_device))
             return false;
     }
     if (m_text.isEmpty())
@@ -330,11 +334,15 @@ void AgentDirectory::onLoaded(const QJsonObject &obj)
     if (m_machines)
         m_machines->refresh(); // a rename shows with the next list
     const QJsonArray incomplete = obj.value(u"incomplete"_s).toArray();
-    if (!incomplete.isEmpty()) {
+    QStringList missing;
+    for (const QJsonValue &v : incomplete) {
+        const QString part = v.toString();
+        if (!part.isEmpty() && part != u"view"_s)
+            missing << part;
+    }
+    const bool hasPrevious = m_loaded && m_model && m_model->rowCount() > 0;
+    if (!missing.isEmpty() && hasPrevious) {
         // Keep the last complete list when one store cannot be read.
-        QStringList missing;
-        for (const QJsonValue &v : incomplete)
-            missing << v.toString();
         m_errorKind = u"incomplete"_s;
         m_errorText = tr("Agent list is incomplete (missing: %1). Showing the last complete list.").arg(missing.join(u", "_s));
         Q_EMIT stateChanged();
@@ -342,21 +350,58 @@ void AgentDirectory::onLoaded(const QJsonObject &obj)
     }
     m_hiddenCount = obj.value(u"hidden_count"_s).toInt();
     m_otherOwnersCount = obj.value(u"other_owners_count"_s).toInt();
-    QJsonArray normalized;
     const QJsonArray raw = obj.value(u"agents"_s).toArray();
+    // Pass 1: reserve every deployed agent's name so outside handles cannot collide.
+    QSet<QString> usedNames;
+    for (const QJsonValue &v : raw) {
+        const QJsonObject row = v.toObject();
+        if (row.value(u"deployed"_s).toBool(true)) {
+            const QString dn = row.value(u"name"_s).toString();
+            if (!dn.isEmpty())
+                usedNames.insert(dn);
+        }
+    }
+    QJsonArray normalized;
     for (const QJsonValue &v : raw) {
         QJsonObject row = v.toObject();
         const bool deployed = row.value(u"deployed"_s).toBool(true);
         row.insert(u"deployed"_s, deployed);
+        const QString id = row.value(u"id"_s).toString();
         QString name = row.value(u"name"_s).toString();
-        if (name.isEmpty()) {
-            const QString h = row.value(u"handle"_s).toString();
-            name = h.startsWith(u'@') ? h.mid(1) : h;
-            if (name.isEmpty())
-                name = row.value(u"id"_s).toString();
+        if (!deployed) {
+            QString candidate = name;
+            if (candidate.isEmpty()) {
+                const QString h = row.value(u"handle"_s).toString();
+                candidate = h.startsWith(u'@') ? h.mid(1) : h;
+            }
+            if (candidate.isEmpty() || usedNames.contains(candidate))
+                name = !id.isEmpty() ? id : candidate;
+            else
+                name = candidate;
+            usedNames.insert(name);
             row.insert(u"name"_s, name);
+            row.insert(u"actions"_s, QJsonArray{});
+        } else {
+            if (name.isEmpty()) {
+                name = id;
+                row.insert(u"name"_s, name);
+            }
+            // Keep only real lifecycle verbs; suspended/revoked allow stop only.
+            static const QSet<QString> kLife = {u"start"_s, u"stop"_s, u"restart"_s, u"pause"_s, u"resume"_s};
+            const QString dstatus = row.value(u"status"_s).toString();
+            const bool stopOnly = (dstatus == u"suspended"_s || dstatus == u"revoked"_s);
+            QJsonArray kept;
+            for (const QJsonValue &av : row.value(u"actions"_s).toArray()) {
+                const QString a = av.toString();
+                if (!kLife.contains(a))
+                    continue;
+                if (stopOnly && a != u"stop"_s)
+                    continue;
+                kept.append(a);
+            }
+            row.insert(u"actions"_s, kept);
         }
-        if (row.value(u"id"_s).toString().isEmpty())
+        if (id.isEmpty())
             row.insert(u"id"_s, name);
         const QString shown = row.value(u"shown_name"_s).toString();
         const QString disp = row.value(u"display_name"_s).toString();
@@ -364,15 +409,18 @@ void AgentDirectory::onLoaded(const QJsonObject &obj)
             row.insert(u"shown_name"_s, disp.isEmpty() ? name : disp);
         if (disp.isEmpty())
             row.insert(u"display_name"_s, row.value(u"shown_name"_s).toString());
-        if (!deployed)
-            row.insert(u"actions"_s, QJsonArray{});
         normalized.append(row);
     }
     if (m_model)
         m_model->setRows(normalized);
     m_loaded = true;
-    m_errorText.clear();
-    m_errorKind.clear();
+    if (!missing.isEmpty()) {
+        m_errorKind = u"incomplete"_s;
+        m_errorText = tr("Some agents could not be loaded (missing: %1).").arg(missing.join(u", "_s));
+    } else {
+        m_errorText.clear();
+        m_errorKind.clear();
+    }
     ++m_revision;
     Q_EMIT stateChanged();
     Q_EMIT viewChanged();
@@ -450,15 +498,19 @@ QVariantList AgentDirectory::devices() const
     QMap<QString, QVariantMap> by;
     if (m_model) {
         for (int i = 0; i < m_model->rowCount(); ++i) {
-            const QVariantMap d = QJsonObject(m_model->row(i).value(u"device"_s).toObject()).toVariantMap();
+            const QJsonObject row = m_model->row(i);
+            const QVariantMap d = QJsonObject(row.value(u"device"_s).toObject()).toVariantMap();
+            const bool deployed = row.value(u"deployed"_s).toBool(true);
             const bool local = d.value(u"local"_s).toBool();
-            const QString key = local ? u"@local"_s : d.value(u"name"_s).toString();
+            const QString dname = d.value(u"name"_s).toString();
+            const bool isOutside = !deployed && !local && dname.isEmpty();
+            const QString key = isOutside ? u"@outside"_s : (local ? u"@local"_s : dname);
             QVariantMap e = by.value(key);
             e.insert(u"value"_s, key);
-            e.insert(u"label"_s, m_proxy->deviceLabel(d));
-            e.insert(u"rank"_s, m_proxy->deviceRank(d));
-            e.insert(u"kind"_s, d.value(u"kind"_s));
-            e.insert(u"reach"_s, d.value(u"reach"_s));
+            e.insert(u"label"_s, isOutside ? tr("Outside taOS") : m_proxy->deviceLabel(d));
+            e.insert(u"rank"_s, isOutside ? 2 : m_proxy->deviceRank(d));
+            e.insert(u"kind"_s, isOutside ? QVariant(u"outside"_s) : d.value(u"kind"_s));
+            e.insert(u"reach"_s, isOutside ? QVariant(QString()) : d.value(u"reach"_s));
             e.insert(u"count"_s, e.value(u"count"_s).toInt() + 1);
             by.insert(key, e);
         }
@@ -638,7 +690,9 @@ void AgentDirectory::loadActivity(const QString &name)
                 return; // another agent was opened meanwhile
             m_activity.clear();
             if (!r.ok()) {
-                m_activityState = r.error.kind() == Taos::Error::Forbidden ? u"forbidden"_s : u"error"_s;
+                m_activityState = r.error.kind() == Taos::Error::Forbidden ? u"forbidden"_s
+                                : r.error.kind() == Taos::Error::NotFound ? u"empty"_s
+                                : u"error"_s;
             } else {
                 const QJsonArray ev = r.value.toObject().value(u"events"_s).toArray();
                 for (const QJsonValue &v : ev) {

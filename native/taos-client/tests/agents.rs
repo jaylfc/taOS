@@ -450,3 +450,104 @@ async fn directory_does_not_fall_back_on_401_or_503() {
         }
     }
 }
+
+#[tokio::test]
+async fn directory_merges_list_fields_and_filters_actions_strictly() {
+    let (server, client) = signed_in().await;
+    get_fixture(&server, "/api/agents", "agents_list.json").await;
+    Mock::given(method("GET"))
+        .and(path("/api/agents/directory"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "agents": [
+                {
+                    "id": "dep-1",
+                    "canonical_id": "dep-1",
+                    "name": "researcher",
+                    "handle": "@researcher",
+                    "display_name": "Researcher",
+                    "shown_name": "Custom Researcher",
+                    "deployed": true,
+                    "status": "active",
+                    "state": "stopped",
+                    "actions": ["view", "message", "permissions", "start", "stop"]
+                },
+                {
+                    "id": "susp-1",
+                    "canonical_id": "susp-1",
+                    "name": "builder",
+                    "handle": "@builder",
+                    "display_name": "Builder",
+                    "shown_name": "Builder",
+                    "deployed": true,
+                    "status": "suspended",
+                    "state": "running",
+                    "actions": ["view", "start", "stop", "restart", "pause"]
+                },
+                {
+                    "id": "unmatched-1",
+                    "canonical_id": "unmatched-1",
+                    "name": "orphan-cfg",
+                    "handle": "@orphan-cfg",
+                    "display_name": "Orphan",
+                    "shown_name": "Orphan",
+                    "deployed": true,
+                    "status": "active",
+                    "state": "running",
+                    "actions": ["start", "stop"]
+                },
+                {
+                    "id": "ext-1",
+                    "canonical_id": "ext-1",
+                    "name": "",
+                    "handle": "@helper",
+                    "display_name": "Helper",
+                    "shown_name": "Helper",
+                    "deployed": false,
+                    "status": "active",
+                    "state": "idle",
+                    "actions": ["view", "message", "start", "stop"]
+                }
+            ],
+            "groups": [],
+            "labels": [],
+            "revision": 1,
+            "hidden_count": 0,
+            "other_owners_count": 0,
+            "unresolved_count": 0,
+            "incomplete": []
+        })))
+        .mount(&server)
+        .await;
+    let res = client
+        .agents()
+        .directory(false, false, false)
+        .await
+        .expect("directory");
+    let rows = res["agents"].as_array().unwrap();
+    // Directory wins for shown_name; list fills model/vectors.
+    let researcher = &rows[0];
+    assert_eq!(researcher["shown_name"], "Custom Researcher");
+    assert!(researcher.get("model").is_some());
+    assert!(researcher.get("vectors").is_some());
+    let r_actions: Vec<&str> = researcher["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(!r_actions.contains(&"view"));
+    assert!(!r_actions.contains(&"message"));
+    assert!(!r_actions.contains(&"permissions"));
+    // Suspended deployed agent allows stop only (never start/restart/pause/resume).
+    let susp_actions: Vec<&str> = rows[1]["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(susp_actions.iter().all(|a| *a == "stop"), "{susp_actions:?}");
+    // Deployed row with no matching /api/agents entry gets no lifecycle actions.
+    assert_eq!(rows[2]["actions"], serde_json::json!([]));
+    // Outside agent always gets no lifecycle actions.
+    assert_eq!(rows[3]["actions"], serde_json::json!([]));
+}
