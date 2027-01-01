@@ -12,6 +12,7 @@ import base64
 import io
 
 import httpx
+from fastapi.responses import JSONResponse
 from PIL import Image, ImageOps
 
 
@@ -50,6 +51,22 @@ def _require_image(resp: httpx.Response) -> bytes:
     if is_image_type or _looks_like_image(content):
         return content
     raise RuntimeError(f"IOPaint returned non-image response: {resp.text[:300]}")
+
+
+def _refusal_response(exc: httpx.HTTPStatusError) -> JSONResponse | None:
+    """The service's own refusal, when it sent one: a 413 whose JSON body
+    carries an ``error`` string (an oversize picture or result, with the
+    limit in the text). Surface it unchanged at 413 so the user sees the
+    reason; any other status error keeps the route's generic 502."""
+    if exc.response.status_code != 413:
+        return None
+    try:
+        body = exc.response.json()
+    except ValueError:
+        return None
+    if isinstance(body, dict) and isinstance(body.get("error"), str) and body["error"]:
+        return JSONResponse({"error": body["error"]}, status_code=413)
+    return None
 
 
 # The service's upload limit (services/image-edit MAX_UPLOAD_BYTES, 20 MiB):

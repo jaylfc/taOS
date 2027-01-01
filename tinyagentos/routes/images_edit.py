@@ -37,6 +37,7 @@ from tinyagentos.routes.image_edit_client import (
     _NO_BACKEND,
     _NO_BACKEND_OUTPAINT,
     ImageEditClient,
+    _refusal_response,
     _require_image,
     _strip_data_uri,
 )
@@ -385,7 +386,7 @@ def _backend_error_response(exc: Exception) -> JSONResponse:
             status_code=504,
         )
     if isinstance(exc, httpx.HTTPStatusError):
-        return JSONResponse(
+        return _refusal_response(exc) or JSONResponse(
             {"error": f"Editing backend returned error: {exc.response.status_code}"},
             status_code=502,
         )

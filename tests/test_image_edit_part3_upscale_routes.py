@@ -139,12 +139,31 @@ async def test_upscale_route_surfaces_a_refused_size(tmp_path):
 
     user_images_dir = _seed_source(tmp_path, base64.b64decode(_png_b64()))
     respx.post("http://ie/v1/upscale").mock(
-        return_value=httpx.Response(413, json={"error": "upscaled image would exceed the limit"}))
+        return_value=httpx.Response(413, json={"error": "this picture is too large to upscale on this machine: over the tile limit"}))
+    catalog = _FakeCatalog({"upscale": [_backend("ie", "image-edit")]})
+    result = await upscale_image(
+        _route_request(tmp_path, catalog), UpscaleRequest(image_ref="src.png", scale=4))
+    assert result.status_code == 413
+    assert json.loads(result.body)["error"] == (
+        "this picture is too large to upscale on this machine: over the tile limit")
+    assert sorted(p.name for p in user_images_dir.iterdir()) == ["src.png"]
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_upscale_route_keeps_generic_502_for_a_non_413_backend_error(tmp_path):
+    """A non-413 backend error keeps the existing generic 502: the
+    service's own error text is only surfaced for a 413 refusal."""
+    from tinyagentos.routes.images_edit import UpscaleRequest, upscale_image
+
+    _seed_source(tmp_path, base64.b64decode(_png_b64()))
+    respx.post("http://ie/v1/upscale").mock(
+        return_value=httpx.Response(500, json={"error": "backend exploded"}))
     catalog = _FakeCatalog({"upscale": [_backend("ie", "image-edit")]})
     result = await upscale_image(
         _route_request(tmp_path, catalog), UpscaleRequest(image_ref="src.png", scale=4))
     assert result.status_code == 502
-    assert sorted(p.name for p in user_images_dir.iterdir()) == ["src.png"]
+    assert json.loads(result.body)["error"] == "Editing backend returned error: 500"
 
 
 @pytest.mark.asyncio
